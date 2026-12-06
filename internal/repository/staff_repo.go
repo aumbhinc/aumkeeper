@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type StaffRepository interface {
@@ -12,6 +15,10 @@ type StaffRepository interface {
 		ctx context.Context,
 		staff domain.Staff,
 	) (domain.Staff, error)
+
+	// List returns staff for directory views. It deliberately does not
+	// select SSN or other payroll fields.
+	List(ctx context.Context) ([]domain.Staff, error)
 }
 
 type staffRepository struct {
@@ -35,19 +42,19 @@ func (r *staffRepository) Create(
 			first_name,
 			middle_name,
 			last_name,
-			role,
+			job_role,
 			email,
 			phone_number,
-			street,
+			street_address,
 			city,
 			state,
 			zip_code,
 			ssn,
 			tax_file_status,
-			dependent_claims,
+			dependents_claimed,
 			wage,
 			payment_frequency,
-			comments,
+			notes,
 			status
 		)
 		VALUES (
@@ -95,8 +102,43 @@ func (r *staffRepository) Create(
 	)
 
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.Staff{}, ErrDuplicate
+		}
 		return domain.Staff{}, fmt.Errorf("create staff: %w", err)
 	}
 
 	return staff, nil
+}
+
+// ErrDuplicate is returned when a unique field (such as email) already exists.
+var ErrDuplicate = errors.New("duplicate record")
+
+func (r *staffRepository) List(ctx context.Context) ([]domain.Staff, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT id, COALESCE(employee_code, ''), first_name,
+		       COALESCE(middle_name, ''), last_name, job_role, email,
+		       COALESCE(phone_number, ''), status, created_at, updated_at
+		FROM staff
+		ORDER BY last_name, first_name
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list staff: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Staff
+	for rows.Next() {
+		var s domain.Staff
+		if err := rows.Scan(
+			&s.ID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
+			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber,
+			&s.Status, &s.CreatedAt, &s.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan staff: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }

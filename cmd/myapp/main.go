@@ -105,7 +105,7 @@ func main() {
 
 	homeHandler := handlers.NewHomeHandler(renderer)
 	dashboardHandler := handlers.NewDashboardHandler(renderer)
-	staffsHandler := handlers.NewStaffsHandler(renderer)
+	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {

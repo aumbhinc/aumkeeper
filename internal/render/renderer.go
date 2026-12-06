@@ -9,21 +9,21 @@ import (
 )
 
 type FormData struct {
-	FirstName       string
-	MiddleName      string
-	LastName        string
-	Role            string
-	Email           string
-	PhoneNumber     string
-	Street          string
-	City            string
-	State           string
-	ZipCode         string
-	SSN             string
-	DependentClaims string
-	Wage            string
+	FirstName        string
+	MiddleName       string
+	LastName         string
+	Role             string
+	Email            string
+	PhoneNumber      string
+	Street           string
+	City             string
+	State            string
+	ZipCode          string
+	SSN              string
+	DependentClaims  string
+	Wage             string
 	PaymentFrequency string
-	Comments        string
+	Comments         string
 }
 
 type RenderData struct {
@@ -33,6 +33,19 @@ type RenderData struct {
 
 	FormData FormData
 	Errors   map[string]string
+
+	// Staff is the directory list for the staffs page.
+	Staff []StaffRow
+	// StaffUnavailable is set when the list could not be loaded.
+	StaffUnavailable bool
+}
+
+// StaffRow is the view model for one staff directory entry.
+type StaffRow struct {
+	ID     int
+	Name   string
+	Role   string
+	Status string
 }
 
 type Renderer struct {

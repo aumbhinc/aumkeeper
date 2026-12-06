@@ -502,6 +502,9 @@ RESPONSIVE
             class="main-form"
             action="/addstaff"
             method="POST">
+                {{ with index .Errors "form" }}
+                <div class="error-msg form-error" role="alert">{{ . }}</div>
+                {{ end }}
 
             <!-- PERSONAL -->
 

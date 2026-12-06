@@ -1,0 +1,11 @@
+# Secrets: set these with `fly secrets set`, never commit them
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+
+# Build output
+/run-app
+/myapp

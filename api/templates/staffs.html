@@ -409,59 +409,32 @@ body{
 
     <div class="staff-list" id="staff-list">
 
+      {{ range $i, $s := .Staff }}
       <div
-        class="staff-row active"
-        data-id="1"
-        data-name="John Doe"
+        class="staff-row{{ if eq $i 0 }} active{{ end }}"
+        data-id="{{ $s.ID }}"
+        data-name="{{ $s.Name }}"
       >
         <div class="staff-main">
-          <div class="staff-name">John Doe</div>
+          <div class="staff-name">{{ $s.Name }}</div>
           <div class="staff-role">
-            General Manager
+            {{ $s.Role }}
           </div>
         </div>
 
         <div class="staff-load">
-          <strong>4 Active</strong>
-          1 overdue
+          <strong>{{ $s.Status }}</strong>
         </div>
       </div>
-
-      <div
-        class="staff-row"
-        data-id="2"
-        data-name="Jane Smith"
-      >
-        <div class="staff-main">
-          <div class="staff-name">Jane Smith</div>
-          <div class="staff-role">
-            Staff
-          </div>
-        </div>
-
-        <div class="staff-load">
-          <strong>2 Active</strong>
-          0 overdue
-        </div>
+      {{ else }}
+      <div class="staff-empty">
+        {{ if .StaffUnavailable }}
+          Staff list is unavailable right now.
+        {{ else }}
+          No staff yet. Use Add Staff to create the first record.
+        {{ end }}
       </div>
-
-      <div
-        class="staff-row"
-        data-id="3"
-        data-name="Rachel Ying"
-      >
-        <div class="staff-main">
-          <div class="staff-name">Rachel Ying</div>
-          <div class="staff-role">
-            Operations Manager
-          </div>
-        </div>
-
-        <div class="staff-load">
-          <strong>6 Active</strong>
-          2 overdue
-        </div>
-      </div>
+      {{ end }}
 
     </div>
 
@@ -567,10 +540,10 @@ body{
 <script>
 document.addEventListener("DOMContentLoaded", () => {
 
-  let selectedStaff = {
-    id: 1,
-    name: "John Doe"
-  };
+  const firstRow = document.querySelector(".staff-row");
+  let selectedStaff = firstRow
+    ? { id: firstRow.dataset.id, name: firstRow.dataset.name }
+    : null;
 
   /* =====================================
      ROUTING
@@ -652,6 +625,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("assign-task");
 
   assignBtn?.addEventListener("click", () => {
+
+    if (!selectedStaff) return;
 
     alert(
       "Assigning work to " + selectedStaff.name
