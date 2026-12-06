@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"log"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -76,16 +78,40 @@ func (h *AddStaffHandler) ServeHTTP(
 
 			SSN: r.FormValue("ssn"),
 
-			DependentClaims: parseInt(
-				r.FormValue("dependentClaims"),
-			),
-
-			Wage: parseFloat(
-				r.FormValue("wage"),
-			),
-
 			PaymentFrequency: r.FormValue("paymentFrequency"),
 			Comments:         r.FormValue("comments"),
+		}
+
+		// Numbers are parsed strictly: a typo must be reported, never
+		// saved as 0 (a $0 wage would flow into payroll).
+		rawDependents := strings.TrimSpace(r.FormValue("dependentClaims"))
+		rawWage := strings.TrimSpace(r.FormValue("wage"))
+		fieldErrs := map[string]string{}
+
+		if v, ok := parseCount(rawDependents); ok {
+			staff.DependentClaims = v
+		} else {
+			fieldErrs["dependentClaims"] = "Enter a whole number of 0 or more"
+		}
+		if v, ok := parseMoney(rawWage); ok {
+			staff.Wage = v
+		} else {
+			fieldErrs["wage"] = "Enter an amount such as 18.50"
+		}
+
+		if len(fieldErrs) > 0 {
+			fd := formDataFrom(staff)
+			fd.DependentClaims = rawDependents
+			fd.Wage = rawWage
+			fieldErrs["form"] = "Please fix the highlighted fields."
+			h.Renderer.OK(w, "addstaff", &render.RenderData{
+				Title:       "Add Staff",
+				Description: fieldErrs["form"],
+				Page:        "addstaff",
+				FormData:    fd,
+				Errors:      fieldErrs,
+			})
+			return
 		}
 
 		log.Printf("📩 Staff submission received (role=%s)", staff.Role)
@@ -139,36 +165,7 @@ func (h *AddStaffHandler) renderError(
 		Description: msg,
 		Page:        "addstaff",
 
-		FormData: render.FormData{
-			FirstName:  staff.FirstName,
-			MiddleName: staff.MiddleName,
-			LastName:   staff.LastName,
-			Role:       staff.Role,
-
-			Email:       staff.Email,
-			PhoneNumber: staff.PhoneNumber,
-
-			Street:  staff.Street,
-			City:    staff.City,
-			State:   staff.State,
-			ZipCode: staff.ZipCode,
-
-			SSN: staff.SSN,
-
-			DependentClaims: strconv.Itoa(
-				staff.DependentClaims,
-			),
-
-			Wage: strconv.FormatFloat(
-				staff.Wage,
-				'f',
-				2,
-				64,
-			),
-
-			PaymentFrequency: staff.PaymentFrequency,
-			Comments:         staff.Comments,
-		},
+		FormData: formDataFrom(staff),
 
 		Errors: map[string]string{
 			"form": msg,
@@ -176,28 +173,42 @@ func (h *AddStaffHandler) renderError(
 	})
 }
 
-func parseInt(s string) int {
-	if s == "" {
-		return 0
+func formDataFrom(staff domain.Staff) render.FormData {
+	return render.FormData{
+		FirstName:        staff.FirstName,
+		MiddleName:       staff.MiddleName,
+		LastName:         staff.LastName,
+		Role:             staff.Role,
+		Email:            staff.Email,
+		PhoneNumber:      staff.PhoneNumber,
+		Street:           staff.Street,
+		City:             staff.City,
+		State:            staff.State,
+		ZipCode:          staff.ZipCode,
+		SSN:              staff.SSN,
+		DependentClaims:  strconv.Itoa(staff.DependentClaims),
+		Wage:             strconv.FormatFloat(staff.Wage, 'f', 2, 64),
+		PaymentFrequency: staff.PaymentFrequency,
+		Comments:         staff.Comments,
 	}
-
-	v, err := strconv.Atoi(s)
-	if err != nil {
-		return 0
-	}
-
-	return v
 }
 
-func parseFloat(s string) float64 {
+// parseCount parses a non-negative whole number; "" means 0.
+func parseCount(s string) (int, bool) {
 	if s == "" {
-		return 0
+		return 0, true
 	}
+	v, err := strconv.Atoi(s)
+	return v, err == nil && v >= 0
+}
 
+// parseMoney parses a non-negative amount such as "18.50" or "$18.50";
+// "" means 0.
+func parseMoney(s string) (float64, bool) {
+	s = strings.TrimPrefix(s, "$")
+	if s == "" {
+		return 0, true
+	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return 0
-	}
-
-	return v
+	return v, err == nil && v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v)
 }

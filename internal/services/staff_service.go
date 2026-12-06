@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -46,6 +47,14 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 
 	if staff.PhoneNumber == "" {
 		return domain.Staff{}, fmt.Errorf("phone number required")
+	}
+
+	if staff.Wage < 0 || math.IsNaN(staff.Wage) || math.IsInf(staff.Wage, 0) {
+		return domain.Staff{}, fmt.Errorf("wage must be zero or more")
+	}
+
+	if staff.DependentClaims < 0 {
+		return domain.Staff{}, fmt.Errorf("dependents claimed must be zero or more")
 	}
 
 	// ==============================
