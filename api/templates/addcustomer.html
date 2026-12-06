@@ -1,11 +1,11 @@
-{{ define "addstaff" }}
+{{ define "addcustomer" }}
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-<title>Add Staff • AumKeeper ERP</title>
+<title>Add Customer • AumKeeper ERP</title>
 
 <link
     href="https://fonts.googleapis.com/icon?family=Material+Icons"
@@ -423,6 +423,9 @@ RESPONSIVE
 
 }
 
+a.btn{
+    text-decoration:none;
+}
 </style>
 </head>
 
@@ -439,13 +442,13 @@ RESPONSIVE
         <div class="banner-left">
 
             <div class="logo-badge">
-                <span class="material-icons">badge</span>
+                <span class="material-icons">storefront</span>
             </div>
 
             <div class="banner-title">
-                <h1>Add New Staff</h1>
+                <h1>Add New Customer</h1>
                 <p>
-                    Create employee onboarding record for AumKeeper ERP
+                    Add a person or company you sell to
                 </p>
             </div>
 
@@ -453,15 +456,10 @@ RESPONSIVE
 
         <div class="banner-actions">
 
-            <button
-                type="button"
-                class="btn btn-secondary"
-                id="goBackBtn">
-
+            <a class="btn btn-secondary" href="/customers">
                 <span class="material-icons">arrow_back</span>
                 Back
-
-            </button>
+            </a>
 
             <button
                 type="button"
@@ -475,11 +473,11 @@ RESPONSIVE
 
             <button
                 type="submit"
-                form="newStaffForm"
+                form="newCustomerForm"
                 class="btn btn-primary">
 
                 <span class="material-icons">save</span>
-                Save Staff
+                Save Customer
 
             </button>
 
@@ -493,17 +491,18 @@ RESPONSIVE
 
     <div class="content">
 
-        <!-- =======================================================
-        FORM
-        ======================================================== -->
-
         <form
-            id="newStaffForm"
+            id="newCustomerForm"
             class="main-form"
-            action="/addstaff"
-            method="POST">
+            action="/addcustomer"
+            method="POST"
+            novalidate>
 
-            <!-- PERSONAL -->
+            {{ with index .Errors "form" }}
+            <div class="error-msg form-error" role="alert">{{ . }}</div>
+            {{ end }}
+
+            <!-- CUSTOMER -->
 
             <div class="card">
 
@@ -511,11 +510,11 @@ RESPONSIVE
 
                     <div class="card-title">
                         <span class="material-icons">person</span>
-                        Personal Information
+                        Customer
                     </div>
 
                     <div class="card-subtitle">
-                        Basic employee identity and contact information
+                        Enter a person's name, a company, or both
                     </div>
 
                 </div>
@@ -524,78 +523,30 @@ RESPONSIVE
 
                     <div class="form-group">
                         <label for="firstName">First Name</label>
-
-                        <input
-                            type="text"
-                            id="firstName"
-                            name="firstName"
-                            value="{{ .FormData.FirstName }}"
-                            required
-                        />
-
-                        {{ with index .Errors "firstName" }}
-                        <div class="error-msg">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
-                    <div class="form-group">
-                        <label for="middleName">Middle Name</label>
-
-                        <input
-                            type="text"
-                            id="middleName"
-                            name="middleName"
-                            value="{{ .FormData.MiddleName }}"
-                        />
+                        <input type="text" id="firstName" name="firstName" value="{{ .Customers.Form.FirstName }}" autocomplete="off" />
+                        {{ with index .Errors "firstName" }}<div class="error-msg">{{ . }}</div>{{ end }}
                     </div>
 
                     <div class="form-group">
                         <label for="lastName">Last Name</label>
-
-                        <input
-                            type="text"
-                            id="lastName"
-                            name="lastName"
-                            value="{{ .FormData.LastName }}"
-                            required
-                        />
+                        <input type="text" id="lastName" name="lastName" value="{{ .Customers.Form.LastName }}" autocomplete="off" />
+                        {{ with index .Errors "lastName" }}<div class="error-msg">{{ . }}</div>{{ end }}
                     </div>
 
-                    <div class="form-group">
-                        <label for="role">Job Role</label>
-
-                        <input
-                            type="text"
-                            id="role"
-                            name="role"
-                            value="{{ .FormData.Role }}"
-                            placeholder="Store Manager"
-                            required
-                        />
+                    <div class="form-group form-row-full">
+                        <label for="company">Company</label>
+                        <input type="text" id="company" name="company" value="{{ .Customers.Form.Company }}" placeholder="Optional for individuals" autocomplete="off" />
                     </div>
 
                     <div class="form-group">
                         <label for="email">Email Address</label>
-
-                        <input
-                            type="email"
-                            id="email"
-                            name="email"
-                            value="{{ .FormData.Email }}"
-                            required
-                        />
+                        <input type="email" id="email" name="email" value="{{ .Customers.Form.Email }}" autocomplete="off" />
+                        {{ with index .Errors "email" }}<div class="error-msg">{{ . }}</div>{{ end }}
                     </div>
 
                     <div class="form-group">
                         <label for="phoneNumber">Phone Number</label>
-
-                        <input
-                            type="text"
-                            id="phoneNumber"
-                            name="phoneNumber"
-                            value="{{ .FormData.PhoneNumber }}"
-                            required
-                        />
+                        <input type="tel" id="phoneNumber" name="phoneNumber" value="{{ .Customers.Form.PhoneNumber }}" autocomplete="off" />
                     </div>
 
                 </div>
@@ -610,11 +561,11 @@ RESPONSIVE
 
                     <div class="card-title">
                         <span class="material-icons">location_on</span>
-                        Address Information
+                        Address
                     </div>
 
                     <div class="card-subtitle">
-                        Residential and mailing address details
+                        Billing or delivery address (optional)
                     </div>
 
                 </div>
@@ -622,44 +573,20 @@ RESPONSIVE
                 <div class="form-grid">
 
                     <div class="form-group form-row-full">
-
-                        <label for="street">
-                            Street Address
-                        </label>
-
-                        <input
-                            type="text"
-                            id="street"
-                            name="street"
-                            value="{{ .FormData.Street }}"
-                            required
-                        />
-
+                        <label for="street">Street Address</label>
+                        <input type="text" id="street" name="street" value="{{ .Customers.Form.Street }}" autocomplete="off" />
                     </div>
 
                     <div class="form-group">
-
                         <label for="city">City</label>
-
-                        <input
-                            type="text"
-                            id="city"
-                            name="city"
-                            value="{{ .FormData.City }}"
-                            required
-                        />
-
+                        <input type="text" id="city" name="city" value="{{ .Customers.Form.City }}" autocomplete="off" />
                     </div>
 
                     <div class="form-group">
-
                         <label for="state">State</label>
-
-                        <select id="state" name="state" required>
+                        <select id="state" name="state">
                             <option value="">Select State</option>
-                        
-                            {{ $state := .FormData.State }}
-                        
+                            {{ $state := .Customers.Form.State }}
                             <option value="Alabama" {{ if eq $state "Alabama" }}selected{{ end }}>Alabama</option>
                             <option value="Alaska" {{ if eq $state "Alaska" }}selected{{ end }}>Alaska</option>
                             <option value="Arizona" {{ if eq $state "Arizona" }}selected{{ end }}>Arizona</option>
@@ -714,146 +641,36 @@ RESPONSIVE
                     </div>
 
                     <div class="form-group">
-
-                        <label for="zipCode">
-                            ZIP Code
-                        </label>
-
-                        <input
-                            type="text"
-                            id="zipCode"
-                            name="zipCode"
-                            value="{{ .FormData.ZipCode }}"
-                            required
-                        />
-
+                        <label for="zipCode">ZIP Code</label>
+                        <input type="text" id="zipCode" name="zipCode" value="{{ .Customers.Form.ZipCode }}" inputmode="numeric" autocomplete="off" />
                     </div>
 
                 </div>
 
             </div>
 
-            <!-- PAYROLL -->
+            <!-- NOTES -->
 
             <div class="card">
 
                 <div class="card-header">
 
                     <div class="card-title">
-                        <span class="material-icons">
-                            receipt_long
-                        </span>
-
-                        Tax & Payroll Information
+                        <span class="material-icons">sticky_note_2</span>
+                        Notes
                     </div>
 
                     <div class="card-subtitle">
-                        IRS and payroll processing details
+                        Anything your team should know about this customer
                     </div>
 
                 </div>
 
                 <div class="form-grid">
 
-                    <div class="form-group">
-
-                        <label for="ssn">
-                            SSN
-                        </label>
-
-                        <input
-                            type="text"
-                            id="ssn"
-                            name="ssn"
-                            value="{{ .FormData.SSN }}"
-                            placeholder="XXX-XX-XXXX"
-                            
-                        />
-
-                    </div>
-
-                    <div class="form-group">
-
-                        <label for="dependentClaims">
-                            Dependents Claimed
-                        </label>
-
-                        <input
-                            type="number"
-                            id="dependentClaims"
-                            name="dependentClaims"
-                            value="{{ .FormData.DependentClaims }}"
-                        />
-
-                    </div>
-
-                    <div class="form-group">
-
-                        <label for="wage">
-                            Wage / Salary
-                        </label>
-
-                        <input
-                            type="number"
-                            step="0.01"
-                            id="wage"
-                            name="wage"
-                            value="{{ .FormData.Wage }}"
-                        />
-
-                    </div>
-
-                    <div class="form-group">
-
-                        <label for="paymentFrequency">
-                            Payment Frequency
-                        </label>
-
-                        <select
-                            id="paymentFrequency"
-                            name="paymentFrequency"
-                           >
-
-                            <option value="">
-                                Select Frequency
-                            </option>
-
-                            <option value="hourly">
-                                Hourly
-                            </option>
-
-                            <option value="weekly">
-                                Weekly
-                            </option>
-
-                            <option value="biweekly">
-                                Bi-Weekly
-                            </option>
-
-                            <option value="monthly">
-                                Monthly
-                            </option>
-
-                            <option value="salary">
-                                Salary
-                            </option>
-
-                        </select>
-
-                    </div>
-
                     <div class="form-group form-row-full">
-
-                        <label for="comments">
-                            Internal Notes
-                        </label>
-
-                        <textarea
-                            id="comments"
-                            name="comments"
-                            placeholder="Employee notes, onboarding remarks, restrictions, or HR comments..."
-                        >{{ .FormData.Comments }}</textarea>
-
+                        <label for="notes">Internal Notes</label>
+                        <textarea id="notes" name="notes" placeholder="Payment terms, preferences, delivery instructions...">{{ .Customers.Form.Notes }}</textarea>
                     </div>
 
                 </div>
@@ -871,85 +688,24 @@ RESPONSIVE
             <div class="info-box">
 
                 <h3>
-                    Onboarding Checklist
+                    What to enter
                 </h3>
 
                 <div class="info-list">
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
-
-                        <p>
-                            Verify government identification
-                        </p>
+                        <span class="material-icons">check_circle</span>
+                        <p>A first and last name, a company name, or both</p>
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
-
-                        <p>
-                            Collect W-4 payroll tax form
-                        </p>
+                        <span class="material-icons">check_circle</span>
+                        <p>Email and phone are optional, but each email can belong to only one customer</p>
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
-
-                        <p>
-                            Complete I-9 employment verification
-                        </p>
-                    </div>
-
-                    <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
-
-                        <p>
-                            Assign department and permissions
-                        </p>
-                    </div>
-
-                    <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
-
-                        <p>
-                            Configure timeclock access
-                        </p>
-                    </div>
-
-                </div>
-
-            </div>
-
-            <div class="info-box">
-
-                <h3>
-                    AumKeeper ERP
-                </h3>
-
-                <div class="info-list">
-
-                    <div class="info-item">
-
-                        <span class="material-icons">
-                            security
-                        </span>
-
-                        <p>
-                            Staff records are securely managed and
-                            ready for payroll, scheduling, and ERP
-                            integration.
-                        </p>
-
+                        <span class="material-icons">check_circle</span>
+                        <p>Notes are visible to everyone in your workspace</p>
                     </div>
 
                 </div>
@@ -965,23 +721,13 @@ RESPONSIVE
 <script>
 
 document
-.getElementById("goBackBtn")
-.addEventListener("click", () => {
-    window.history.back();
-});
-
-document
 .getElementById("discardBtn")
 .addEventListener("click", () => {
 
-    const confirmed = confirm(
-        "Discard all unsaved changes?"
-    );
-
-    if(confirmed){
-        document
-        .getElementById("newStaffForm")
-        .reset();
+    if (confirm("Discard all unsaved changes?")) {
+        const form = document.getElementById("newCustomerForm");
+        form.querySelectorAll("input, textarea").forEach(el => el.value = "");
+        form.querySelectorAll("select").forEach(el => el.selectedIndex = 0);
     }
 
 });

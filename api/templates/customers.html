@@ -1,4 +1,4 @@
-{{ define "products" }}
+{{ define "customers" }}
 
 <style>
 :root{
@@ -331,6 +331,64 @@ body{
   }
 
 }
+
+a.action-btn{
+  text-decoration:none;
+  display:inline-block;
+}
+
+.customer-empty{
+  padding:24px 18px;
+  color:#64748b;
+  font-size:14px;
+}
+
+.customer-detail{
+  display:none;
+}
+
+.customer-detail.active{
+  display:block;
+}
+
+.detail-section{
+  padding:18px 22px;
+  border-bottom:1px solid #eef2f7;
+}
+
+.detail-label{
+  font-size:12px;
+  font-weight:600;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+  color:#64748b;
+  margin-bottom:6px;
+}
+
+.detail-value{
+  font-size:14px;
+  color:#0f172a;
+  line-height:1.5;
+  white-space:pre-line;
+}
+
+.detail-value a{
+  color:#0284c7;
+  text-decoration:none;
+}
+
+.detail-muted{
+  color:#94a3b8;
+}
+
+.notice{
+  margin:0 0 16px;
+  padding:10px 14px;
+  border-radius:10px;
+  background:#ecfdf5;
+  color:#047857;
+  font-size:14px;
+}
 </style>
 
 <!-- =========================================
@@ -340,42 +398,29 @@ body{
 
   <div class="topbar-left">
     <div class="eyebrow">
-      Workforce Execution System
+      Customer Directory
     </div>
 
     <div class="page-title">
-      Staffs
+      Customers
     </div>
   </div>
 
   <div class="topbar-actions">
+    <a class="action-btn" href="/dashboard">
+      Dashboard
+    </a>
 
-    <!-- CAPACITY -->
-    <button class="action-btn" id="addstaff">
-      Add Staff
-    </button>
-
-    <!-- EXECUTION -->
-    <button class="action-btn primary" id="addtask">
-      Add Task
-    </button>
-
-    <button class="action-btn" id="assign-task">
-      Assign Task
-    </button>
-
-    <!-- CONTROL -->
-    <button class="action-btn" id="timeclock-btn">
-      Timeclock
-    </button>
-
-    <button class="action-btn" id="reports-btn">
-      Reports
-    </button>
-
+    <a class="action-btn primary" href="/addcustomer">
+      Add Customer
+    </a>
   </div>
 
 </section>
+
+{{ with .Customers.Notice }}
+<div class="notice" role="status">{{ . }}</div>
+{{ end }}
 
 <!-- =========================================
      MAIN GRID
@@ -383,182 +428,108 @@ body{
 <section class="staffs-grid">
 
   <!-- =====================================
-       LEFT = STAFF CAPACITY
+       LEFT = CUSTOMER LIST
   ====================================== -->
   <aside class="staffs-left">
 
     <div class="left-header">
 
       <div class="left-title">
-        Workforce Capacity
+        {{ len .Customers.Rows }} {{ if eq (len .Customers.Rows) 1 }}customer{{ else }}customers{{ end }}
       </div>
 
       <div class="left-sub">
-        Select product to inspect status.
+        Select a customer to see their details.
       </div>
 
       <div class="staff-search">
         <input
           type="search"
-          id="staff-search-input"
-          placeholder="Search staff..."
+          id="customer-search-input"
+          placeholder="Search customers..."
+          aria-label="Search customers"
         >
       </div>
 
     </div>
 
-    <div class="staff-list" id="staff-list">
+    <div class="staff-list" id="customer-list">
 
+      {{ $selected := .Customers.SelectedID }}
+      {{ range $i, $c := .Customers.Rows }}
       <div
-        class="staff-row active"
-        data-id="1"
-        data-name="John Doe"
+        class="staff-row{{ if eq $c.ID $selected }} active{{ end }}"
+        data-id="{{ $c.ID }}"
+        data-search="{{ $c.Name }} {{ $c.Company }} {{ $c.Email }} {{ $c.Phone }}"
+        tabindex="0"
       >
         <div class="staff-main">
-          <div class="product-name">coke 12 oz 24 pack</div>
+          <div class="staff-name">{{ $c.Name }}</div>
           <div class="staff-role">
-            General Manager
+            {{ if and $c.Company (ne $c.Company $c.Name) }}{{ $c.Company }}{{ else if $c.Email }}{{ $c.Email }}{{ else }}{{ $c.Phone }}{{ end }}
           </div>
         </div>
 
         <div class="staff-load">
-          <strong>4 Active</strong>
-          1 overdue
+          <strong>{{ $c.Status }}</strong>
+          since {{ $c.Since }}
         </div>
       </div>
-
-      <div
-        class="staff-row"
-        data-id="2"
-        data-name="Jane Smith"
-      >
-        <div class="staff-main">
-          <div class="staff-name">Jane Smith</div>
-          <div class="staff-role">
-            Staff
-          </div>
-        </div>
-
-        <div class="staff-load">
-          <strong>2 Active</strong>
-          0 overdue
-        </div>
+      {{ else }}
+      <div class="customer-empty">
+        {{ if .Customers.Unavailable }}
+          Customer list is unavailable right now.
+        {{ else }}
+          No customers yet. Use Add Customer to create the first one.
+        {{ end }}
       </div>
-
-      <div
-        class="staff-row"
-        data-id="3"
-        data-name="Rachel Ying"
-      >
-        <div class="staff-main">
-          <div class="staff-name">Rachel Ying</div>
-          <div class="staff-role">
-            Operations Manager
-          </div>
-        </div>
-
-        <div class="staff-load">
-          <strong>6 Active</strong>
-          2 overdue
-        </div>
-      </div>
+      {{ end }}
 
     </div>
 
   </aside>
 
   <!-- =====================================
-       RIGHT = ASSIGNMENT EXECUTION FEED
+       RIGHT = CUSTOMER DETAILS
   ====================================== -->
   <main class="staffs-right">
 
+    {{ range .Customers.Rows }}
+    <div class="customer-detail{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
+
+      <div class="right-header">
+        <div class="assignment-title">{{ .Name }}</div>
+        <div class="assignment-sub">
+          {{ if and .Company (ne .Company .Name) }}{{ .Company }} · {{ end }}Customer since {{ .Since }}
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Contact</div>
+        <div class="detail-value">
+          {{ if .Email }}<a href="mailto:{{ .Email }}">{{ .Email }}</a><br>{{ end }}
+          {{ if .Phone }}<a href="tel:{{ .Phone }}">{{ .Phone }}</a>{{ end }}
+          {{ if not (or .Email .Phone) }}<span class="detail-muted">No email or phone</span>{{ end }}
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Address</div>
+        <div class="detail-value">{{ with .Address }}{{ . }}{{ else }}<span class="detail-muted">No address</span>{{ end }}</div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Notes</div>
+        <div class="detail-value">{{ with .Notes }}{{ . }}{{ else }}<span class="detail-muted">No notes</span>{{ end }}</div>
+      </div>
+
+    </div>
+    {{ else }}
     <div class="right-header">
-
-      <div class="assignment-title" id="assignment-title">
-        Assignment Stream
-      </div>
-
-      <div class="assignment-sub" id="assignment-sub">
-        Active work assigned to John Doe
-      </div>
-
+      <div class="assignment-title">Customer details</div>
+      <div class="assignment-sub">Add a customer to see their details here.</div>
     </div>
-
-    <div class="assignment-feed" id="assignment-feed">
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Design AumKeeper inventory workflow
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due tomorrow</span>
-              <span>High priority</span>
-            </div>
-          </div>
-
-          <div class="badge progress">
-            In Progress
-          </div>
-
-        </div>
-
-      </div>
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Review onboarding sequence
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due in 3 days</span>
-              <span>Medium priority</span>
-            </div>
-          </div>
-
-          <div class="badge todo">
-            Assigned
-          </div>
-
-        </div>
-
-      </div>
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Fix renderer deployment issue
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due today</span>
-              <span>Critical</span>
-            </div>
-          </div>
-
-          <div class="badge done">
-            Completed
-          </div>
-
-        </div>
-
-      </div>
-
-    </div>
+    {{ end }}
 
   </main>
 
@@ -567,97 +538,33 @@ body{
 <script>
 document.addEventListener("DOMContentLoaded", () => {
 
-  let selectedStaff = {
-    id: 1,
-    name: "John Doe"
+  const rows = document.querySelectorAll("#customer-list .staff-row");
+  const details = document.querySelectorAll(".customer-detail");
+
+  const select = (row) => {
+    rows.forEach(r => r.classList.toggle("active", r === row));
+    details.forEach(d => d.classList.toggle("active", d.dataset.id === row.dataset.id));
   };
-
-  /* =====================================
-     ROUTING
-  ====================================== */
-  const go = (id, url) => {
-    const el = document.getElementById(id);
-
-    if(!el) return;
-
-    el.addEventListener("click", () => {
-      window.location.href = url;
-    });
-  };
-
-  go("addstaff", "/addstaff");
-  go("addtask", "/addtask");
-  go("timeclock-btn", "/timeclock");
-  go("reports-btn", "/staff-reports");
-
-  /* =====================================
-     STAFF SELECTION
-  ====================================== */
-  const rows = document.querySelectorAll(".staff-row");
-
-  const title = document.getElementById("assignment-title");
-  const sub = document.getElementById("assignment-sub");
 
   rows.forEach(row => {
-
-    row.addEventListener("click", () => {
-
-      rows.forEach(r => r.classList.remove("active"));
-      row.classList.add("active");
-
-      selectedStaff = {
-        id: row.dataset.id,
-        name: row.dataset.name
-      };
-
-      title.innerText = "Assignment Stream";
-      sub.innerText =
-        "Active work assigned to " + selectedStaff.name;
-
-      /*
-        Future:
-        fetch('/api/staff/' + selectedStaff.id + '/assignments')
-      */
-
+    row.addEventListener("click", () => select(row));
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        select(row);
+      }
     });
-
   });
 
-  /* =====================================
-     SEARCH
-  ====================================== */
-  const searchInput =
-    document.getElementById("staff-search-input");
-
-  searchInput?.addEventListener("input", (e) => {
-
-    const q = e.target.value.toLowerCase();
-
-    rows.forEach(row => {
-
-      const name =
-        row.dataset.name.toLowerCase();
-
-      row.style.display =
-        name.includes(q) ? "flex" : "none";
-
+  document
+    .getElementById("customer-search-input")
+    ?.addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase();
+      rows.forEach(row => {
+        row.style.display =
+          row.dataset.search.toLowerCase().includes(q) ? "flex" : "none";
+      });
     });
-
-  });
-
-  /* =====================================
-     ASSIGN TASK
-  ====================================== */
-  const assignBtn =
-    document.getElementById("assign-task");
-
-  assignBtn?.addEventListener("click", () => {
-
-    alert(
-      "Assigning work to " + selectedStaff.name
-    );
-
-  });
 
 });
 </script>

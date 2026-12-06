@@ -27,11 +27,13 @@ func loadTemplates(t *testing.T) *template.Template {
 func TestPagesRenderWithoutDB(t *testing.T) {
 	r := render.NewRenderer(loadTemplates(t), false)
 	pages := map[string]http.Handler{
-		"/":          handlers.NewHomeHandler(r),
-		"/dashboard": handlers.NewDashboardHandler(r),
-		"/staffs":    handlers.NewStaffsHandler(r, nil),
-		"/timeclock": handlers.NewTimeClockHandler(r, nil),
-		"/timesheet": handlers.NewTimesheetHandler(r, nil, nil),
+		"/":            handlers.NewHomeHandler(r),
+		"/dashboard":   handlers.NewDashboardHandler(r),
+		"/staffs":      handlers.NewStaffsHandler(r, nil),
+		"/timeclock":   handlers.NewTimeClockHandler(r, nil),
+		"/timesheet":   handlers.NewTimesheetHandler(r, nil, nil),
+		"/customers":   handlers.NewCustomersHandler(r, nil),
+		"/addcustomer": handlers.NewCustomersHandler(r, nil),
 	}
 	for path, h := range pages {
 		rec := httptest.NewRecorder()

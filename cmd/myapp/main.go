@@ -185,11 +185,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
 	var teamService *services.TeamService
+	var customerService *services.CustomerService
 
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
 		staffService = services.NewStaffService(staffRepo)
+		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
@@ -236,6 +238,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
+	mux.Handle("/customers", protect(customersHandler))
+	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)

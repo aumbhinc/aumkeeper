@@ -57,6 +57,48 @@ type RenderData struct {
 	Team TeamView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
+	// Customers is the view model for the customer list and add form.
+	Customers CustomersView
+}
+
+// CustomersView is everything the customer list and add customer pages render.
+type CustomersView struct {
+	Rows []CustomerRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the customer shown in the detail panel.
+	SelectedID int
+	// Notice is a one-line message, e.g. after adding a customer.
+	Notice string
+	// Form keeps the add form's values after an error.
+	Form CustomerForm
+}
+
+// CustomerRow is one customer in the list and detail panel.
+type CustomerRow struct {
+	ID      int
+	Name    string
+	Company string
+	Email   string
+	Phone   string
+	Address string // multi-line, e.g. "1 Main St\nAustin, Texas 78701"
+	Notes   string
+	Status  string
+	Since   string // e.g. "Dec 6, 2026"
+}
+
+// CustomerForm holds the add customer form's values.
+type CustomerForm struct {
+	FirstName   string
+	LastName    string
+	Company     string
+	Email       string
+	PhoneNumber string
+	Street      string
+	City        string
+	State       string
+	ZipCode     string
+	Notes       string
 }
 
 // TeamView is everything the team and invitation pages render.
