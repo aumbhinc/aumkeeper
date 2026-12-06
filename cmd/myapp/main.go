@@ -96,11 +96,16 @@ func main() {
 	// --------------------------------------------------
 
 	var staffService *services.StaffService
+	var timeClockService *services.TimeClockService
 
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
 		staffService = services.NewStaffService(staffRepo)
+		timeClockService = services.NewTimeClockService(
+			staffRepo,
+			repository.NewTimeEntryRepository(repos),
+		)
 
 		log.Println("✅ Services initialized (DB mode)")
 	} else {
@@ -114,6 +119,7 @@ func main() {
 	homeHandler := handlers.NewHomeHandler(renderer)
 	dashboardHandler := handlers.NewDashboardHandler(renderer)
 	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
+	timeClockHandler := handlers.NewTimeClockHandler(renderer, timeClockService)
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {
@@ -143,6 +149,7 @@ func main() {
 	mux.Handle("/", homeHandler)
 	mux.Handle("/dashboard", dashboardHandler)
 	mux.Handle("/staffs", staffsHandler)
+	mux.Handle("/timeclock", timeClockHandler)
 
 	if addStaffHandler != nil {
 		mux.Handle("/addstaff", addStaffHandler)

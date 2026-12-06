@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// End-to-end: real templates, handler, service and database.
+// Runs only against a disposable database (TEST_DATABASE_URL).
+func TestTimeclockFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_timeclock")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := repository.New(pool)
+	staffRepo := repository.NewStaffRepository(repos)
+	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
+		FirstName: "Jane", LastName: "Doe", Role: "Cashier",
+		Email: "flow@example.com", PhoneNumber: "555",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := handlers.NewTimeClockHandler(
+		render.NewRenderer(loadTemplates(t), false),
+		services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos)),
+	)
+
+	post := func(action string) string {
+		t.Helper()
+		form := url.Values{"staff_id": {"1"}, "action": {action}}
+		req := httptest.NewRequest(http.MethodPost, "/timeclock", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("%s: want 303, got %d", action, rec.Code)
+		}
+		return rec.Header().Get("Location")
+	}
+	get := func(target string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", target, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	if body := get("/timeclock"); !strings.Contains(body, `data-name="Jane Doe"`) || !strings.Contains(body, `data-status="out"`) {
+		t.Fatalf("Jane should be listed as clocked out:\n%s", body)
+	}
+
+	loc := post("in")
+	if loc != "/timeclock?msg=in&staff=1" {
+		t.Fatalf("clock in redirect: %q", loc)
+	}
+	body := get(loc)
+	for _, want := range []string{"Clocked in.", `data-status="in"`, "On the clock: 1", "on shift"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("after clock in, page missing %q", want)
+		}
+	}
+
+	if loc := post("in"); !strings.Contains(loc, "err=already_in") {
+		t.Fatalf("double clock in redirect: %q", loc)
+	}
+	if body := get("/timeclock?err=already_in&staff=1"); !strings.Contains(body, "already clocked in") {
+		t.Error("double clock in should show an error")
+	}
+
+	if loc := post("out"); loc != "/timeclock?msg=out&staff=1" {
+		t.Fatalf("clock out redirect: %q", loc)
+	}
+	body = get("/timeclock?msg=out&staff=1")
+	for _, want := range []string{"Clocked out.", `data-status="out"`, "On the clock: 0", "(0m)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("after clock out, page missing %q", want)
+		}
+	}
+	if loc := post("out"); !strings.Contains(loc, "err=not_in") {
+		t.Fatalf("clock out when not in: %q", loc)
+	}
+}
+
+// isolatedPool returns a pool whose tables live in a fresh schema, so this
+// test cannot collide with other packages' tests running in parallel.
+func isolatedPool(t *testing.T, ctx context.Context, dbURL, schema string) *pgxpool.Pool {
+	t.Helper()
+	admin, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE; CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		if c, err := pgxpool.New(context.Background(), dbURL); err == nil {
+			c.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+			c.Close()
+		}
+	})
+	return pool
+}

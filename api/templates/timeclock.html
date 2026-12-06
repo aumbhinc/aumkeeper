@@ -1,4 +1,4 @@
-{{ define "timeclock_content" }}
+{{ define "timeclock" }}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -136,161 +136,176 @@ button:disabled{opacity:.4;cursor:not-allowed}
   border-radius:6px;
   display:none;
 }
+
+/* ===== STATUS / MESSAGES ===== */
+.staff-item .status{
+  align-self:center;
+  font-size:.75rem;
+  font-weight:600;
+  padding:3px 8px;
+  border-radius:999px;
+  background:#ecf0f1;
+  color:#7f8c8d;
+}
+.staff-item .status.in{background:#e8f8ef;color:var(--in)}
+.empty{background:#fff;padding:14px;border-radius:8px;color:#7f8c8d}
+
+.flash{margin:10px 14px 0;padding:10px 14px;border-radius:6px;font-weight:500}
+.flash.ok{background:#e8f8ef;color:#1e8449}
+.flash.err{background:#fdecea;color:#c0392b}
+
+nav.back{width:100%;max-width:400px;font-size:.85rem}
+nav.back a{color:var(--primary);text-decoration:none}
+
+#log p{padding:4px 0;border-bottom:1px solid var(--border)}
+#log p:last-child{border-bottom:none}
+#log .in{color:var(--in)}
+#log .out{color:var(--out)}
+#log .dur{color:#7f8c8d}
 </style>
 </head>
 
 <body>
 
 <header>
+  <nav class="back"><a href="/staffs">&larr; Staff</a></nav>
   <h2>Timeclock — <span id="clock">--:--:--</span></h2>
   <div class="search-form">
-    <input type="text" id="search-input" placeholder="Search staff...">
-    <button id="search-button">Search</button>
+    <input type="search" id="search-input" placeholder="Search staff..." aria-label="Search staff">
   </div>
 </header>
 
 <div id="summary">
   <span id="activeStaff">Active: None</span>
-  <span id="lastAction">Last Action: -</span>
+  <span id="onClockCount">On the clock: {{ $n := 0 }}{{ range .TimeClock.Staff }}{{ if .OnClock }}{{ $n = add1 $n }}{{ end }}{{ end }}{{ $n }}</span>
 </div>
+
+{{ with .TimeClock.Notice }}<div class="flash ok" role="status">{{ . }}</div>{{ end }}
+{{ with .TimeClock.Error }}<div class="flash err" role="alert">{{ . }}</div>{{ end }}
 
 <main>
 
+{{ if .TimeClock.Unavailable }}
+  <p class="empty">Timeclock is unavailable right now.</p>
+{{ else }}
+
 <ul id="staff-list">
-  <li class="staff-item" data-id="1" data-name="John Doe">
-    <div><strong>John Doe</strong><br>Manager</div>
+  {{ range .TimeClock.Staff }}
+  <li class="staff-item" tabindex="0"
+      data-id="{{ .ID }}" data-name="{{ .Name }}"
+      data-status="{{ if .OnClock }}in{{ else }}out{{ end }}"
+      data-since="{{ .SinceISO }}">
+    <div><strong>{{ .Name }}</strong><br>{{ .Role }}</div>
+    <span class="status{{ if .OnClock }} in{{ end }}">{{ if .OnClock }}On the clock{{ else }}Off{{ end }}</span>
   </li>
-  <li class="staff-item" data-id="2" data-name="Jane Smith">
-    <div><strong>Jane Smith</strong><br>Staff</div>
-  </li>
-  <li class="staff-item" data-id="3" data-name="Rachel Ying">
-    <div><strong>Rachel Ying</strong><br>Staff</div>
-  </li>
+  {{ else }}
+  <li class="empty">No active staff yet. <a href="/addstaff">Add staff</a> to use the timeclock.</li>
+  {{ end }}
 </ul>
 
-<div id="timer">Shift Time: 00:00:00</div>
+<form method="post" action="/timeclock" id="clock-form">
+  <input type="hidden" name="staff_id" id="staff-id" value="">
+  <div id="timer">Shift Time: 00:00:00</div>
+  <div class="clock-buttons">
+    <button type="submit" name="action" value="in" id="clock-in" disabled>Clock In</button>
+    <button type="submit" name="action" value="out" id="clock-out" disabled>Clock Out</button>
+  </div>
+</form>
 
-<div class="clock-buttons">
-  <button id="clock-in" disabled>Clock In</button>
-  <button id="clock-out" disabled>Clock Out</button>
+<div id="log">
+  {{ range .TimeClock.Recent }}
+  <p>
+    <strong>{{ .Name }}</strong>
+    <span class="in">in <time data-local datetime="{{ .InISO }}">{{ .InISO }}</time></span>
+    {{ if .OutISO }}
+    &middot; <span class="out">out <time data-local datetime="{{ .OutISO }}">{{ .OutISO }}</time></span>
+    <span class="dur">({{ .Duration }})</span>
+    {{ else }}
+    &middot; <span class="dur">on shift</span>
+    {{ end }}
+  </p>
+  {{ else }}
+  <p class="dur">No shifts recorded yet.</p>
+  {{ end }}
 </div>
 
-<div id="log"></div>
+{{ end }}
 
 </main>
 
-<div id="toast"></div>
-
 <script>
+(() => {
 // ===== CLOCK =====
-const clockSpan=document.getElementById("clock");
-setInterval(()=>clockSpan.textContent=new Date().toLocaleTimeString(),1000);
+const clockSpan = document.getElementById("clock");
+const tick = () => clockSpan.textContent = new Date().toLocaleTimeString();
+tick(); setInterval(tick, 1000);
 
-// ===== STATE =====
-let activeStaff=null;
-let staffState={};
-let logs=[];
+// ===== LOCAL TIMES (server sends UTC) =====
+document.querySelectorAll("time[data-local]").forEach(t => {
+  const d = new Date(t.getAttribute("datetime"));
+  if (!isNaN(d)) t.textContent = d.toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+});
 
-const staffEls=document.querySelectorAll(".staff-item");
-const clockInBtn=document.getElementById("clock-in");
-const clockOutBtn=document.getElementById("clock-out");
-const activeStaffSpan=document.getElementById("activeStaff");
-const lastActionSpan=document.getElementById("lastAction");
-const timerDiv=document.getElementById("timer");
-const logDiv=document.getElementById("log");
-const toast=document.getElementById("toast");
+const staffEls = document.querySelectorAll(".staff-item[data-id]");
+const clockInBtn = document.getElementById("clock-in");
+const clockOutBtn = document.getElementById("clock-out");
+const staffIdInput = document.getElementById("staff-id");
+const activeStaffSpan = document.getElementById("activeStaff");
+const timerDiv = document.getElementById("timer");
+if (!clockInBtn) return; // unavailable mode
 
-// ===== TOAST =====
-function showToast(msg){
-  toast.textContent=msg;
-  toast.style.display="block";
-  setTimeout(()=>toast.style.display="none",2000);
-}
+let active = null;
 
 // ===== SELECT STAFF =====
-staffEls.forEach(el=>{
-  el.addEventListener("click",()=>{
-    staffEls.forEach(s=>s.classList.remove("active"));
-    el.classList.add("active");
-
-    activeStaff={ id:el.dataset.id, name:el.dataset.name };
-    activeStaffSpan.textContent="Active: "+activeStaff.name;
-
-    if(!staffState[activeStaff.id]){
-      staffState[activeStaff.id]={status:"out"};
-    }
-    updateButtons();
+function select(el) {
+  staffEls.forEach(s => s.classList.remove("active"));
+  el.classList.add("active");
+  active = el;
+  staffIdInput.value = el.dataset.id;
+  activeStaffSpan.textContent = "Active: " + el.dataset.name;
+  const on = el.dataset.status === "in";
+  clockInBtn.disabled = on;
+  clockOutBtn.disabled = !on;
+  renderTimer();
+}
+staffEls.forEach(el => {
+  el.addEventListener("click", () => select(el));
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(el); }
   });
 });
-
-// ===== BUTTON RULES =====
-function updateButtons(){
-  if(!activeStaff){
-    clockInBtn.disabled=true;
-    clockOutBtn.disabled=true;
-    return;
-  }
-  const state=staffState[activeStaff.id].status;
-  clockInBtn.disabled=state==="in";
-  clockOutBtn.disabled=state==="out";
-}
 
 // ===== SHIFT TIMER =====
-setInterval(()=>{
-  if(activeStaff && staffState[activeStaff.id]?.status==="in"){
-    const start=new Date(staffState[activeStaff.id].start);
-    const diff=Math.floor((Date.now()-start)/1000);
-    const h=String(Math.floor(diff/3600)).padStart(2,"0");
-    const m=String(Math.floor(diff%3600/60)).padStart(2,"0");
-    const s=String(diff%60).padStart(2,"0");
-    timerDiv.textContent=`Shift Time: ${h}:${m}:${s}`;
+function renderTimer() {
+  if (active && active.dataset.status === "in" && active.dataset.since) {
+    const diff = Math.max(0, Math.floor((Date.now() - new Date(active.dataset.since)) / 1000));
+    const h = String(Math.floor(diff / 3600)).padStart(2, "0");
+    const m = String(Math.floor(diff % 3600 / 60)).padStart(2, "0");
+    const s = String(diff % 60).padStart(2, "0");
+    timerDiv.textContent = `Shift Time: ${h}:${m}:${s}`;
   } else {
-    timerDiv.textContent="Shift Time: 00:00:00";
+    timerDiv.textContent = "Shift Time: 00:00:00";
   }
-},1000);
-
-// ===== LOG =====
-function addLog(entry){
-  logs.unshift(entry);
-  renderLog();
 }
-function renderLog(){
-  logDiv.innerHTML="";
-  logs.forEach(l=>{
-    const p=document.createElement("p");
-    p.textContent=`${l.staff} ${l.action} at ${l.time}`;
-    p.style.color=l.action==="clocked in"?"var(--in)":"var(--out)";
-    logDiv.appendChild(p);
-  });
-}
+setInterval(renderTimer, 1000);
 
-// ===== CLOCK IN =====
-clockInBtn.addEventListener("click",()=>{
-  if(!activeStaff){showToast("Select staff first");return;}
-  const now=new Date();
-  staffState[activeStaff.id]={status:"in",start:now};
-  addLog({staff:activeStaff.name,action:"clocked in",time:now.toLocaleTimeString()});
-  lastActionSpan.textContent=`Last Action: IN at ${now.toLocaleTimeString()}`;
-  updateButtons();
+// Avoid double submits.
+document.getElementById("clock-form").addEventListener("submit", () => {
+  setTimeout(() => { clockInBtn.disabled = true; clockOutBtn.disabled = true; }, 0);
 });
 
-// ===== CLOCK OUT =====
-clockOutBtn.addEventListener("click",()=>{
-  if(!activeStaff){showToast("Select staff first");return;}
-  const now=new Date();
-  staffState[activeStaff.id].status="out";
-  addLog({staff:activeStaff.name,action:"clocked out",time:now.toLocaleTimeString()});
-  lastActionSpan.textContent=`Last Action: OUT at ${now.toLocaleTimeString()}`;
-  updateButtons();
-});
-
-// ===== SEARCH (UNCHANGED BEHAVIOR) =====
-document.getElementById("search-button").addEventListener("click",()=>{
-  const query=document.getElementById("search-input").value.toLowerCase();
-  staffEls.forEach(staff=>{
-    staff.style.display=staff.dataset.name.toLowerCase().includes(query)?"flex":"none";
+// ===== SEARCH =====
+document.getElementById("search-input").addEventListener("input", e => {
+  const q = e.target.value.toLowerCase();
+  staffEls.forEach(el => {
+    el.style.display = el.dataset.name.toLowerCase().includes(q) ? "flex" : "none";
   });
 });
+
+// Reselect after a clock action.
+const pre = document.querySelector('.staff-item[data-id="{{ .TimeClock.SelectedID }}"]');
+if (pre) select(pre);
+})();
 </script>
 
 </body>

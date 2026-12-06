@@ -38,6 +38,40 @@ type RenderData struct {
 	Staff []StaffRow
 	// StaffUnavailable is set when the list could not be loaded.
 	StaffUnavailable bool
+
+	// TimeClock is the view model for the time clock page.
+	TimeClock TimeClockView
+}
+
+// TimeClockView is everything the time clock page renders.
+type TimeClockView struct {
+	Staff  []TimeClockRow
+	Recent []TimeClockLog
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID preselects a staff member (after a clock action).
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+}
+
+// TimeClockRow is one staff member on the time clock board.
+type TimeClockRow struct {
+	ID      int
+	Name    string
+	Role    string
+	OnClock bool
+	// SinceISO is the open shift's clock-in time (RFC 3339, UTC) when OnClock.
+	SinceISO string
+}
+
+// TimeClockLog is one shift in the activity log.
+type TimeClockLog struct {
+	Name     string
+	InISO    string
+	OutISO   string // empty while the shift is open
+	Duration string // e.g. "7h 32m"; empty while open
 }
 
 // StaffRow is the view model for one staff directory entry.
