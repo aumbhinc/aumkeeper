@@ -25,6 +25,7 @@ var (
 		"role":      "Choose a role.",
 		"member":    "That person already belongs to a workspace.",
 		"forbidden": "Only owners and admins can invite or remove people.",
+		"owneronly": "Only the owner can invite or cancel admins.",
 		"limit":     "You have too many pending invitations. Cancel some first.",
 		"mail":      "We could not send the invitation email. Please try again in a few minutes.",
 		"notfound":  "That invitation no longer exists.",
@@ -89,7 +90,8 @@ func (h *TeamHandler) show(w http.ResponseWriter, r *http.Request) {
 		Notice:     teamNotices[q.Get("msg")],
 		Error:      teamErrors[q.Get("err")],
 		CanManage:  acct.CanManageTeam(),
-		Roles:      services.InviteRoles,
+		Roles:      services.InviteRolesFor(acct),
+		IsOwner:    acct.Role == domain.RoleOwner,
 		InviteRole: domain.RoleMember,
 	}
 	if e, err := services.NormalizeEmail(q.Get("email")); err == nil && view.Error != "" {
@@ -157,6 +159,8 @@ func (h *TeamHandler) invite(w http.ResponseWriter, r *http.Request) {
 		h.back(w, r, "", "email", email, role)
 	case errors.Is(err, services.ErrInvalidRole):
 		h.back(w, r, "", "role", email, role)
+	case errors.Is(err, services.ErrOwnerOnly):
+		h.back(w, r, "", "owneronly", email, "")
 	case errors.Is(err, services.ErrAlreadyMember):
 		h.back(w, r, "", "member", email, role)
 	case errors.Is(err, services.ErrTooManyInvites):
@@ -184,6 +188,8 @@ func (h *TeamHandler) revoke(w http.ResponseWriter, r *http.Request) {
 		h.back(w, r, "revoked", "", "", "")
 	case errors.Is(err, services.ErrForbidden):
 		h.back(w, r, "", "forbidden", "", "")
+	case errors.Is(err, services.ErrOwnerOnly):
+		h.back(w, r, "", "owneronly", "", "")
 	case errors.Is(err, services.ErrInviteNotFound):
 		h.back(w, r, "", "notfound", "", "")
 	default:

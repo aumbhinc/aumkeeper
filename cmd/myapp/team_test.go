@@ -214,6 +214,35 @@ func TestTeamInvitations(t *testing.T) {
 		t.Error("admin should see the invite form")
 	}
 
+	// Only the owner can invite or cancel admins; admins handle members.
+	ginaPage := do(gina, http.MethodGet, "/team", nil).Body.String()
+	if strings.Contains(ginaPage, `<option value="admin"`) {
+		t.Error("admin should not be offered the Admin role")
+	}
+	if !strings.Contains(do(alice, http.MethodGet, "/team", nil).Body.String(), `<option value="admin"`) {
+		t.Error("owner should be offered the Admin role")
+	}
+	if loc := invite(gina, "hal@example.com", "admin"); !strings.Contains(loc, "err=owneronly") {
+		t.Errorf("admin inviting an admin: %q", loc)
+	}
+	if loc := invite(gina, "hal@example.com", "member"); loc != "/team?msg=sent" {
+		t.Errorf("admin inviting a member: %q", loc)
+	}
+	invite(alice, "ivy@example.com", "admin")
+	ivyID := inviteID("ivy@example.com")
+	if strings.Contains(do(gina, http.MethodGet, "/team", nil).Body.String(), `value="`+ivyID+`"`) {
+		t.Error("admin should not get a Cancel button for an admin invite")
+	}
+	if loc := do(gina, http.MethodPost, "/team/revoke", url.Values{"id": {ivyID}}).Header().Get("Location"); !strings.Contains(loc, "err=owneronly") {
+		t.Errorf("admin cancelling an admin invite: %q", loc)
+	}
+	if loc := do(gina, http.MethodPost, "/team/revoke", url.Values{"id": {inviteID("hal@example.com")}}).Header().Get("Location"); loc != "/team?msg=revoked" {
+		t.Errorf("admin cancelling a member invite: %q", loc)
+	}
+	if loc := do(alice, http.MethodPost, "/team/revoke", url.Values{"id": {ivyID}}).Header().Get("Location"); loc != "/team?msg=revoked" {
+		t.Errorf("owner cancelling an admin invite: %q", loc)
+	}
+
 	var members int
 	pool.QueryRow(ctx, `SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE w.name = 'Alice Bakery'`).Scan(&members)
 	if members != 3 {

@@ -15,6 +15,7 @@ import (
 // Team errors shown to users.
 var (
 	ErrForbidden      = errors.New("only owners and admins can manage the team")
+	ErrOwnerOnly      = errors.New("only the owner can invite or cancel admins")
 	ErrInvalidRole    = errors.New("choose a role")
 	ErrAlreadyMember  = errors.New("that person already belongs to a workspace")
 	ErrTooManyInvites = errors.New("too many pending invitations")
@@ -30,6 +31,19 @@ const (
 
 // InviteRoles are the roles an invitation can grant.
 var InviteRoles = []string{domain.RoleMember, domain.RoleAdmin}
+
+// InviteRolesFor is the roles acct may invite people as: owners can
+// invite admins and members, admins only members.
+func InviteRolesFor(acct domain.Account) []string {
+	switch {
+	case !acct.CanManageTeam():
+		return nil
+	case acct.Role == domain.RoleOwner:
+		return InviteRoles
+	default:
+		return []string{domain.RoleMember}
+	}
+}
 
 // TeamService manages workspace members and invitations.
 type TeamService struct {
@@ -72,6 +86,9 @@ func (s *TeamService) Invite(ctx context.Context, acct domain.Account, rawEmail,
 	}
 	if !contains(InviteRoles, role) {
 		return ErrInvalidRole
+	}
+	if !contains(InviteRolesFor(acct), role) {
+		return ErrOwnerOnly
 	}
 	has, err := s.team.EmailHasWorkspace(ctx, email)
 	if err != nil {
@@ -129,8 +146,16 @@ func (s *TeamService) Revoke(ctx context.Context, acct domain.Account, inviteID 
 	if !acct.CanManageTeam() {
 		return ErrForbidden
 	}
-	err := s.team.RevokeInvite(ctx, acct.Workspace.ID, inviteID)
+	onlyRole := ""
+	if acct.Role != domain.RoleOwner {
+		onlyRole = domain.RoleMember
+	}
+	err := s.team.RevokeInvite(ctx, acct.Workspace.ID, inviteID, onlyRole)
 	if errors.Is(err, repository.ErrNotFound) {
+		if onlyRole != "" {
+			// It may exist as an admin invitation the caller cannot cancel.
+			return ErrOwnerOnly
+		}
 		return ErrInviteNotFound
 	}
 	return err

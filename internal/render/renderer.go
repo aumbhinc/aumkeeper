@@ -65,7 +65,9 @@ type TeamView struct {
 	Members   []TeamMember
 	Invites   []TeamInvite
 	CanManage bool
-	Roles     []string
+	// IsOwner can invite and cancel admins; admins only members.
+	IsOwner bool
+	Roles   []string
 	// Values to keep in the invite form after an error.
 	InviteEmail string
 	InviteRole  string

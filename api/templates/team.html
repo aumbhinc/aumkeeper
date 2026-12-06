@@ -18,7 +18,7 @@
         <h1>Invite people</h1>
         <p class="lead">
             Give a manager or partner access to {{ .Account.WorkspaceName }}.
-            Admins can also invite others.
+            {{ if .Team.IsOwner }}Admins can invite members; only you can invite admins.{{ else }}As an admin you can invite members. Ask the owner to add admins.{{ end }}
         </p>
         <form method="POST" action="/team/invite">
             <div class="invite-row">
@@ -69,6 +69,7 @@
             </thead>
             <tbody>
                 {{ $manage := .Team.CanManage }}
+                {{ $owner := .Team.IsOwner }}
                 {{ range .Team.Invites }}
                 <tr data-invite="{{ .Email }}">
                     <td>{{ .Email }}{{ with .InvitedBy }}<div class="muted">Invited by {{ . }}</div>{{ end }}</td>
@@ -76,10 +77,12 @@
                     <td class="hide-sm muted">{{ .ExpiresOn }}</td>
                     {{ if $manage }}
                     <td>
+                        {{ if or $owner (ne .Role "admin") }}
                         <form method="POST" action="/team/revoke">
                             <input type="hidden" name="id" value="{{ .ID }}">
                             <button class="link-button" type="submit">Cancel</button>
                         </form>
+                        {{ end }}
                     </td>
                     {{ end }}
                 </tr>

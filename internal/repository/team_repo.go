@@ -29,8 +29,9 @@ type TeamRepository interface {
 	// CreateInvite replaces any open invitation for the same email in the
 	// workspace with a new one.
 	CreateInvite(ctx context.Context, inv domain.Invitation, invitedBy int, hash []byte) (domain.Invitation, error)
-	// RevokeInvite deletes an open invitation. ErrNotFound if there is none.
-	RevokeInvite(ctx context.Context, workspaceID, inviteID int) error
+	// RevokeInvite deletes an open invitation. If onlyRole is set, only an
+	// invitation with that role is deleted. ErrNotFound if there is none.
+	RevokeInvite(ctx context.Context, workspaceID, inviteID int, onlyRole string) error
 	// InviteByToken returns an open, unexpired invitation and its
 	// workspace's name. ErrNotFound otherwise.
 	InviteByToken(ctx context.Context, hash []byte, now time.Time) (domain.Invitation, string, error)
@@ -150,11 +151,12 @@ func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation
 	return inv, nil
 }
 
-func (r *teamRepository) RevokeInvite(ctx context.Context, workspaceID, inviteID int) error {
+func (r *teamRepository) RevokeInvite(ctx context.Context, workspaceID, inviteID int, onlyRole string) error {
 	tag, err := r.repos.DB.Exec(ctx, `
 		DELETE FROM invitations
 		WHERE id = $1 AND workspace_id = $2 AND accepted_at IS NULL
-	`, inviteID, workspaceID)
+		  AND ($3 = '' OR role = $3)
+	`, inviteID, workspaceID, onlyRole)
 	if err != nil {
 		return fmt.Errorf("revoke invite: %w", err)
 	}
