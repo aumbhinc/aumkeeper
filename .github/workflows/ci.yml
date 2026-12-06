@@ -44,7 +44,7 @@ jobs:
             psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
 
-      - name: Test
+      - name: Test (includes automatic-migration test)
         run: go test -race -count=1 ./...
 
       - name: Build

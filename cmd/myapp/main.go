@@ -12,6 +12,7 @@ import (
 
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
+	"aumkeeper/db"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -78,6 +79,11 @@ func main() {
 		defer pool.Close()
 
 		log.Println("✅ Postgres connected")
+
+		if err := db.Migrate(ctx, pool); err != nil {
+			log.Fatalf("❌ database migration failed: %v", err)
+		}
+		log.Println("✅ Database schema up to date")
 
 	} else {
 		log.Println("⚠️ DATABASE_URL missing (running in local mode)")
