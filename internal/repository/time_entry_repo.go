@@ -32,6 +32,10 @@ type TimeEntryRepository interface {
 	OpenShifts(ctx context.Context, workspaceID int) (map[int]domain.TimeEntry, error)
 	// Recent returns the latest shifts (newest clock-in first) with staff names.
 	Recent(ctx context.Context, workspaceID, limit int) ([]domain.TimeEntry, error)
+	// Overlapping returns the workspace's shifts that overlap [from, to) —
+	// including open shifts that started before `to` — with staff names,
+	// oldest first.
+	Overlapping(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.TimeEntry, error)
 }
 
 type timeEntryRepository struct {
@@ -110,6 +114,24 @@ func (r *timeEntryRepository) OpenShifts(ctx context.Context, workspaceID int) (
 	return out, rows.Err()
 }
 
+func (r *timeEntryRepository) Overlapping(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.TimeEntry, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT t.id, t.staff_id,
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
+		       t.clock_in, t.clock_out
+		FROM time_entries t
+		JOIN staff s ON s.id = t.staff_id
+		WHERE s.workspace_id = $3
+		  AND t.clock_in < $2
+		  AND (t.clock_out IS NULL OR t.clock_out > $1)
+		ORDER BY t.clock_in, t.id
+	`, from, to, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("shifts between: %w", err)
+	}
+	return scanNamedEntries(rows)
+}
+
 func (r *timeEntryRepository) Recent(ctx context.Context, workspaceID, limit int) ([]domain.TimeEntry, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT t.id, t.staff_id,
@@ -124,6 +146,11 @@ func (r *timeEntryRepository) Recent(ctx context.Context, workspaceID, limit int
 	if err != nil {
 		return nil, fmt.Errorf("recent shifts: %w", err)
 	}
+	return scanNamedEntries(rows)
+}
+
+// scanNamedEntries reads rows of (id, staff_id, staff name, clock_in, clock_out).
+func scanNamedEntries(rows pgx.Rows) ([]domain.TimeEntry, error) {
 	defer rows.Close()
 
 	var out []domain.TimeEntry

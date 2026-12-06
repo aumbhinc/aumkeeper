@@ -55,6 +55,8 @@ type RenderData struct {
 
 	// Team is the view model for the team page and invitation page.
 	Team TeamView
+	// Timesheet is the view model for the weekly timesheet page.
+	Timesheet TimesheetView
 }
 
 // TeamView is everything the team and invitation pages render.
@@ -128,6 +130,32 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+}
+
+// TimesheetView is everything the weekly timesheet page renders.
+type TimesheetView struct {
+	Unavailable bool
+	Range       string    // e.g. "Dec 7 – Dec 13, 2026"
+	Timezone    string    // e.g. "America/Chicago"
+	Days        [7]string // e.g. "Mon 7"
+	PrevWeek    string    // YYYY-MM-DD of the previous Monday
+	NextWeek    string
+	ThisWeek    string
+	CSVURL      string
+	Rows        []TimesheetRowView
+	DayTotals   [7]string
+	Total       string
+	Overtime    string
+	AnyOpen     bool
+}
+
+// TimesheetRowView is one staff member's week, hours as "7.50".
+type TimesheetRowView struct {
+	Name     string
+	Daily    [7]string
+	Total    string
+	Overtime string
+	Open     bool
 }
 
 // TimeClockView is everything the time clock page renders.

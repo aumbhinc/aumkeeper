@@ -31,6 +31,7 @@ func TestPagesRenderWithoutDB(t *testing.T) {
 		"/dashboard": handlers.NewDashboardHandler(r),
 		"/staffs":    handlers.NewStaffsHandler(r, nil),
 		"/timeclock": handlers.NewTimeClockHandler(r, nil),
+		"/timesheet": handlers.NewTimesheetHandler(r, nil, nil),
 	}
 	for path, h := range pages {
 		rec := httptest.NewRecorder()

@@ -55,6 +55,16 @@ func (f *fakeEntries) Recent(_ context.Context, _ int, limit int) ([]domain.Time
 	return out, nil
 }
 
+func (f *fakeEntries) Overlapping(_ context.Context, _ int, from, to time.Time) ([]domain.TimeEntry, error) {
+	var out []domain.TimeEntry
+	for _, e := range f.all {
+		if e.ClockIn.Before(to) && (e.ClockOut == nil || e.ClockOut.After(from)) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func TestClockInOut(t *testing.T) {
 	entries := newFakeEntries()
 	svc := NewTimeClockService(&fakeRepo{}, entries)

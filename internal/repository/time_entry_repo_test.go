@@ -116,4 +116,24 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 	if open, _ := repo.OpenShifts(ctx, ws); len(open) != 0 {
 		t.Fatalf("no shifts should be open: %+v", open)
 	}
+
+	// Overlapping: the 09:00–17:00 shift overlaps a window ending at 10:00
+	// and one starting at 16:00, but not one starting exactly at 17:00.
+	got, err := repo.Overlapping(ctx, ws, in.Add(-time.Hour), in.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != e.ID || got[0].StaffName != "Jane Q Doe" {
+		t.Fatalf("overlapping morning: %+v", got)
+	}
+	if got, _ := repo.Overlapping(ctx, ws, out, out.Add(30*time.Minute)); len(got) != 0 {
+		t.Fatalf("window starting at clock-out must not match: %+v", got)
+	}
+	if _, err := repo.ClockIn(ctx, ws, staff.ID, out.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = repo.Overlapping(ctx, ws, out.Add(72*time.Hour), out.Add(73*time.Hour))
+	if len(got) != 1 || got[0].ClockOut != nil {
+		t.Fatalf("open shift should overlap later windows: %+v", got)
+	}
 }
