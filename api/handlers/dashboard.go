@@ -42,6 +42,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if acct, ok := AccountFrom(r.Context()); ok {
 		data.Account = accountBar(acct)
 		data.Welcome = r.URL.Query().Get("welcome") == "1"
+		data.Joined = r.URL.Query().Get("joined") == "1"
 	}
 	h.Renderer.OK(w, "dashboard", data)
 }

@@ -166,14 +166,20 @@ func (s *OnboardingService) CompleteSignIn(ctx context.Context, token string) (s
 		return "", domain.Account{}, err
 	}
 
+	return s.startSession(ctx, user.ID, now)
+}
+
+// startSession creates a session for the user and returns its cookie
+// value and the account (loaded through the session, so the workspace and
+// role come with it).
+func (s *OnboardingService) startSession(ctx context.Context, userID int, now time.Time) (string, domain.Account, error) {
 	session, sessionHash, err := s.newToken()
 	if err != nil {
 		return "", domain.Account{}, err
 	}
-	if err := s.repo.CreateSession(ctx, user.ID, sessionHash, now.Add(SessionTTL)); err != nil {
+	if err := s.repo.CreateSession(ctx, userID, sessionHash, now.Add(SessionTTL)); err != nil {
 		return "", domain.Account{}, err
 	}
-	// Load through the session so the workspace (if any) comes with it.
 	acct, err := s.repo.AccountBySession(ctx, sessionHash, now)
 	if err != nil {
 		return "", domain.Account{}, err

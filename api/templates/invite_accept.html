@@ -1,0 +1,40 @@
+{{ define "invite_accept" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    <div class="card">
+        {{ if .Team.Token }}
+        <div class="card-icon"><span class="material-icons" aria-hidden="true">group_add</span></div>
+
+        <h1>Join {{ .Team.WorkspaceName }}</h1>
+        {{ $role := "a member" }}{{ if eq .Team.InvitedRole "admin" }}{{ $role = "an admin" }}{{ end }}
+        <p class="lead">
+            {{ if .Team.InvitedBy }}{{ .Team.InvitedBy }} invited <strong>{{ .Team.InvitedEmail }}</strong>
+            {{ else }}<strong>{{ .Team.InvitedEmail }}</strong> was invited{{ end }}
+            to join as {{ $role }}.
+        </p>
+
+        <form method="POST" action="/invite">
+            <input type="hidden" name="token" value="{{ .Team.Token }}">
+            <button class="btn btn-primary btn-block" type="submit">Join workspace →</button>
+        </form>
+        <p class="micro">Joining signs you in as {{ .Team.InvitedEmail }} on this device.</p>
+        {{ else }}
+        <div class="card-icon"><span class="material-icons" aria-hidden="true">link_off</span></div>
+
+        <h1>Invitation not available</h1>
+        {{ with .Team.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+        <p class="lead">Invitations work once and expire after 7 days. Ask for a new one if you still need access.</p>
+        <a class="btn btn-primary btn-block" href="/">Go to AumKeeper</a>
+        {{ end }}
+    </div>
+</main>
+</body>
+</html>
+{{ end }}

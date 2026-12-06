@@ -50,6 +50,47 @@ type RenderData struct {
 	Account AccountBar
 	// Welcome is set on the first dashboard visit after onboarding.
 	Welcome bool
+	// Joined is set on the first dashboard visit after accepting an invite.
+	Joined bool
+
+	// Team is the view model for the team page and invitation page.
+	Team TeamView
+}
+
+// TeamView is everything the team and invitation pages render.
+type TeamView struct {
+	Notice string
+	Error  string
+
+	Members   []TeamMember
+	Invites   []TeamInvite
+	CanManage bool
+	Roles     []string
+	// Values to keep in the invite form after an error.
+	InviteEmail string
+	InviteRole  string
+
+	// Accept page.
+	Token         string
+	WorkspaceName string
+	InvitedEmail  string
+	InvitedRole   string
+	InvitedBy     string
+}
+
+type TeamMember struct {
+	Name  string
+	Email string
+	Role  string
+	You   bool
+}
+
+type TeamInvite struct {
+	ID        int
+	Email     string
+	Role      string
+	InvitedBy string
+	ExpiresOn string // e.g. "Dec 13"
 }
 
 // AccountBar identifies the signed-in user on app pages.

@@ -99,6 +99,7 @@ func main() {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
+	var teamService *services.TeamService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -108,9 +109,15 @@ func main() {
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
 		)
+		mailer := mail.FromEnv()
 		onboardingService = services.NewOnboardingService(
 			repository.NewAccountRepository(repos),
-			mail.FromEnv(),
+			mailer,
+		)
+		teamService = services.NewTeamService(
+			repository.NewTeamRepository(repos),
+			onboardingService,
+			mailer,
 		)
 
 		log.Println("✅ Services initialized (DB mode)")
@@ -129,6 +136,12 @@ func main() {
 	onboardingHandler := handlers.NewOnboardingHandler(
 		renderer,
 		onboardingService,
+		os.Getenv("BASE_URL"),
+		os.Getenv("APP_ENV") == "development",
+	)
+	teamHandler := handlers.NewTeamHandler(
+		renderer,
+		teamService,
 		os.Getenv("BASE_URL"),
 		os.Getenv("APP_ENV") == "development",
 	)
@@ -169,6 +182,9 @@ func main() {
 	mux.Handle("/dashboard", protect(dashboardHandler))
 	mux.Handle("/staffs", protect(staffsHandler))
 	mux.Handle("/timeclock", protect(timeClockHandler))
+	mux.Handle("/team", protect(teamHandler))
+	mux.Handle("/team/", protect(teamHandler))
+	mux.Handle("/invite", teamHandler)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 

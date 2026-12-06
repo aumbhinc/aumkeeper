@@ -354,6 +354,7 @@ a.btn.primary{
     <a class="nav-item" href="#"><span class="material-icons">group</span>Customers</a>
     <a class="nav-item" href="/staffs"><span class="material-icons">badge</span>Staff</a>
     <a class="nav-item" href="/timeclock"><span class="material-icons">schedule</span>Timeclock</a>
+    <a class="nav-item" href="/team"><span class="material-icons">groups</span>Team</a>
     <a class="nav-item" href="#"><span class="material-icons">rule</span>Compliance</a>
     <a class="nav-item" href="#"><span class="material-icons">settings</span>Settings</a>
 
@@ -379,12 +380,24 @@ a.btn.primary{
         {{ end }}
     </div>
 
+    {{ if .Joined }}
+    <div class="welcome" role="status">
+        <span class="material-icons" aria-hidden="true">waving_hand</span>
+        <div>
+            <strong>Welcome to {{ .Account.WorkspaceName }}.</strong>
+            You have joined the team.
+        </div>
+        <a class="btn" href="/team">See your team</a>
+    </div>
+    {{ end }}
+
     {{ if .Welcome }}
     <div class="welcome" role="status">
         <span class="material-icons" aria-hidden="true">celebration</span>
         <div>
             <strong>{{ .Account.WorkspaceName }} is ready.</strong>
-            Start by adding your team, then clock them in from the Timeclock.
+            Add your staff, then clock them in from the Timeclock.
+            <a href="/team">Invite a manager or partner</a> to help run it.
         </div>
         <a class="btn primary" href="/addstaff">Add your first staff member</a>
     </div>

@@ -186,15 +186,7 @@ func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    session,
-		Path:     "/",
-		MaxAge:   int(services.SessionTTL.Seconds()),
-		HttpOnly: true,
-		Secure:   h.secureCookies(),
-		SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, session, h.secureCookies())
 	log.Printf("🔑 user id=%d signed in", acct.User.ID)
 	http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
 }
@@ -301,19 +293,40 @@ func (h *OnboardingHandler) account(w http.ResponseWriter, r *http.Request) (dom
 
 // verifyURL is the absolute URL of the sign-in link page.
 func (h *OnboardingHandler) verifyURL(r *http.Request) (string, bool) {
-	if h.BaseURL != "" {
-		return h.BaseURL + "/auth/verify", true
+	return publicURL(h.BaseURL, h.Dev, r, "/auth/verify")
+}
+
+func (h *OnboardingHandler) secureCookies() bool {
+	return secureCookies(h.BaseURL, h.Dev)
+}
+
+// publicURL is the absolute URL of path for links in emails.
+func publicURL(baseURL string, dev bool, r *http.Request, path string) (string, bool) {
+	if baseURL != "" {
+		return baseURL + path, true
 	}
-	// Trusting the Host header would let anyone get sign-in emails that
+	// Trusting the Host header would let anyone get emails with links that
 	// point at their own domain, so this is for local development only.
-	if h.Dev && r.Host != "" {
-		return "http://" + r.Host + "/auth/verify", true
+	if dev && r.Host != "" {
+		return "http://" + r.Host + path, true
 	}
 	return "", false
 }
 
-func (h *OnboardingHandler) secureCookies() bool {
-	return strings.HasPrefix(h.BaseURL, "https://") || !h.Dev
+func secureCookies(baseURL string, dev bool) bool {
+	return strings.HasPrefix(baseURL, "https://") || !dev
+}
+
+func setSessionCookie(w http.ResponseWriter, value string, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookie,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(services.SessionTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // nextStep is where a freshly signed-in user goes.

@@ -23,9 +23,42 @@ type Workspace struct {
 	CreatedAt time.Time
 }
 
+// Workspace member roles.
+const (
+	RoleOwner  = "owner"
+	RoleAdmin  = "admin"
+	RoleMember = "member"
+)
+
 // Account is a signed-in user and their workspace (nil until onboarding
-// is finished).
+// is finished). Role is their role in that workspace.
 type Account struct {
 	User      User
 	Workspace *Workspace
+	Role      string
+}
+
+// CanManageTeam reports whether the account may invite and remove people.
+func (a Account) CanManageTeam() bool {
+	return a.Workspace != nil && (a.Role == RoleOwner || a.Role == RoleAdmin)
+}
+
+// Member is a person in a workspace.
+type Member struct {
+	UserID   int
+	Email    string
+	FullName string
+	Role     string
+	JoinedAt time.Time
+}
+
+// Invitation is a pending invite to join a workspace.
+type Invitation struct {
+	ID          int
+	WorkspaceID int
+	Email       string
+	Role        string
+	InvitedBy   string // inviter's name or email, for display
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
 }

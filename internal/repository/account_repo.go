@@ -129,11 +129,12 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	)
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
-		       w.id, w.name, w.industry, w.team_size, w.state, w.created_by, w.created_at
+		       w.id, w.name, w.industry, w.team_size, w.state, w.created_by, w.created_at,
+		       COALESCE(w.role, '')
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
-			SELECT w.* FROM workspace_members m
+			SELECT w.*, m.role FROM workspace_members m
 			JOIN workspaces w ON w.id = m.workspace_id
 			WHERE m.user_id = u.id
 			ORDER BY m.created_at, w.id
@@ -143,6 +144,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	`, hash, now).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsBy, &wsAt,
+		&a.Role,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, ErrNotFound
