@@ -45,6 +45,18 @@ type RenderData struct {
 	// Auth is the view model for the home page form, sign-in pages and
 	// workspace setup (onboarding).
 	Auth AuthView
+
+	// Account is the signed-in user and workspace (empty in local mode).
+	Account AccountBar
+	// Welcome is set on the first dashboard visit after onboarding.
+	Welcome bool
+}
+
+// AccountBar identifies the signed-in user on app pages.
+type AccountBar struct {
+	Email         string
+	FirstName     string
+	WorkspaceName string
 }
 
 // AuthView is everything the sign-in and onboarding pages render.

@@ -33,19 +33,20 @@ func TestTimeclockFlow(t *testing.T) {
 	}
 
 	repos := repository.New(pool)
+	acct := newAccount(t, ctx, pool, "owner@example.com")
 	staffRepo := repository.NewStaffRepository(repos)
 	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
-		FirstName: "Jane", LastName: "Doe", Role: "Cashier",
+		WorkspaceID: acct.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
 		Email: "flow@example.com", PhoneNumber: "555",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h := handlers.NewTimeClockHandler(
+	h := asAccount(acct, handlers.NewTimeClockHandler(
 		render.NewRenderer(loadTemplates(t), false),
 		services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos)),
-	)
+	))
 
 	post := func(action string) string {
 		t.Helper()
@@ -135,4 +136,26 @@ func isolatedPool(t *testing.T, ctx context.Context, dbURL, schema string) *pgxp
 		}
 	})
 	return pool
+}
+
+// newAccount creates a user who owns a workspace.
+func newAccount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, email string) domain.Account {
+	t.Helper()
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	u, err := accounts.UpsertUser(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := accounts.CreateWorkspace(ctx, u.ID, "Owner", domain.Workspace{Name: email})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Account{User: u, Workspace: &ws}
+}
+
+// asAccount serves h as if acct were signed in.
+func asAccount(acct domain.Account, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(handlers.WithAccount(r.Context(), acct)))
+	})
 }

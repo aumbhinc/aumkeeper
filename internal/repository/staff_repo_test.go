@@ -24,12 +24,16 @@ func TestStaffRepositoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, "TRUNCATE staff RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := pool.Exec(ctx, "TRUNCATE staff, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatal(err)
 	}
 
+	ws := newWorkspace(t, ctx, pool, "a@example.com")
+	other := newWorkspace(t, ctx, pool, "b@example.com")
+
 	repo := NewStaffRepository(New(pool))
 	s := domain.Staff{
+		WorkspaceID:  ws.ID,
 		EmployeeCode: "EMP-1", FirstName: "Jane", LastName: "Doe", Role: "Cashier",
 		Email: "jane@example.com", PhoneNumber: "555", SSN: "123-45-6789",
 		TaxFileStatus: "not_filed", DependentClaims: 2, Wage: 18.5,
@@ -48,12 +52,22 @@ func TestStaffRepositoryIntegration(t *testing.T) {
 		t.Fatalf("duplicate email: want ErrDuplicate, got %v", err)
 	}
 
-	list, err := repo.List(ctx)
+	// The same email and code may exist in another workspace.
+	s.EmployeeCode = "EMP-1"
+	s.WorkspaceID = other.ID
+	if _, err := repo.Create(ctx, s); err != nil {
+		t.Fatalf("same email in another workspace: %v", err)
+	}
+
+	list, err := repo.List(ctx, ws.ID)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(list) != 1 || list[0].Email != "jane@example.com" || list[0].Role != "Cashier" {
+	if len(list) != 1 || list[0].Email != "jane@example.com" || list[0].Role != "Cashier" || list[0].WorkspaceID != ws.ID {
 		t.Fatalf("unexpected list: %+v", list)
+	}
+	if none, _ := NewStaffRepository(New(pool)).List(ctx, 999999); len(none) != 0 {
+		t.Fatalf("unknown workspace should list nothing: %+v", none)
 	}
 	if list[0].SSN != "" {
 		t.Fatal("List must not return SSN")

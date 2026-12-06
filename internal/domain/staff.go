@@ -10,6 +10,7 @@ import "time"
 // - execution tracking
 type Staff struct {
 	ID           int
+	WorkspaceID  int
 	EmployeeCode string
 
 	// Identity

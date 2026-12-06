@@ -19,7 +19,7 @@ type fakeEntries struct {
 
 func newFakeEntries() *fakeEntries { return &fakeEntries{open: map[int]domain.TimeEntry{}} }
 
-func (f *fakeEntries) ClockIn(_ context.Context, staffID int, at time.Time) (domain.TimeEntry, error) {
+func (f *fakeEntries) ClockIn(_ context.Context, _ int, staffID int, at time.Time) (domain.TimeEntry, error) {
 	if f.err != nil {
 		return domain.TimeEntry{}, f.err
 	}
@@ -32,7 +32,7 @@ func (f *fakeEntries) ClockIn(_ context.Context, staffID int, at time.Time) (dom
 	return e, nil
 }
 
-func (f *fakeEntries) ClockOut(_ context.Context, staffID int, at time.Time) (domain.TimeEntry, error) {
+func (f *fakeEntries) ClockOut(_ context.Context, _ int, staffID int, at time.Time) (domain.TimeEntry, error) {
 	e, ok := f.open[staffID]
 	if !ok {
 		return domain.TimeEntry{}, repository.ErrNotClockedIn
@@ -43,11 +43,11 @@ func (f *fakeEntries) ClockOut(_ context.Context, staffID int, at time.Time) (do
 	return e, nil
 }
 
-func (f *fakeEntries) OpenShifts(context.Context) (map[int]domain.TimeEntry, error) {
+func (f *fakeEntries) OpenShifts(context.Context, int) (map[int]domain.TimeEntry, error) {
 	return f.open, nil
 }
 
-func (f *fakeEntries) Recent(_ context.Context, limit int) ([]domain.TimeEntry, error) {
+func (f *fakeEntries) Recent(_ context.Context, _ int, limit int) ([]domain.TimeEntry, error) {
 	var out []domain.TimeEntry
 	for i := len(f.all) - 1; i >= 0 && len(out) < limit; i-- {
 		out = append(out, f.all[i])
@@ -62,18 +62,18 @@ func TestClockInOut(t *testing.T) {
 	svc.now = func() time.Time { return start }
 	ctx := context.Background()
 
-	if _, err := svc.ClockOut(ctx, 1); !errors.Is(err, ErrNotClockedIn) {
+	if _, err := svc.ClockOut(ctx, 1, 1); !errors.Is(err, ErrNotClockedIn) {
 		t.Fatalf("clock out before in: want ErrNotClockedIn, got %v", err)
 	}
-	if _, err := svc.ClockIn(ctx, 1); err != nil {
+	if _, err := svc.ClockIn(ctx, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ClockIn(ctx, 1); !errors.Is(err, ErrAlreadyClockedIn) {
+	if _, err := svc.ClockIn(ctx, 1, 1); !errors.Is(err, ErrAlreadyClockedIn) {
 		t.Fatalf("double clock in: want ErrAlreadyClockedIn, got %v", err)
 	}
 
 	svc.now = func() time.Time { return start.Add(8*time.Hour + 30*time.Minute) }
-	e, err := svc.ClockOut(ctx, 1)
+	e, err := svc.ClockOut(ctx, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestClockInOut(t *testing.T) {
 
 func TestClockRejectsBadStaffID(t *testing.T) {
 	svc := NewTimeClockService(&fakeRepo{}, newFakeEntries())
-	if _, err := svc.ClockIn(context.Background(), 0); !errors.Is(err, ErrUnknownStaff) {
+	if _, err := svc.ClockIn(context.Background(), 1, 0); !errors.Is(err, ErrUnknownStaff) {
 		t.Fatalf("want ErrUnknownStaff, got %v", err)
 	}
 	svc = NewTimeClockService(&fakeRepo{}, &fakeEntries{err: repository.ErrNotFound})
-	if _, err := svc.ClockIn(context.Background(), 99); !errors.Is(err, ErrUnknownStaff) {
+	if _, err := svc.ClockIn(context.Background(), 1, 99); !errors.Is(err, ErrUnknownStaff) {
 		t.Fatalf("missing staff: want ErrUnknownStaff, got %v", err)
 	}
 }
@@ -102,14 +102,14 @@ func TestBoard(t *testing.T) {
 	entries := newFakeEntries()
 	svc := NewTimeClockService(staff, entries)
 	ctx := context.Background()
-	if _, err := svc.ClockIn(ctx, 1); err != nil {
+	if _, err := svc.ClockIn(ctx, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ClockIn(ctx, 3); err != nil {
+	if _, err := svc.ClockIn(ctx, 1, 3); err != nil {
 		t.Fatal(err)
 	}
 
-	b, err := svc.Board(ctx)
+	b, err := svc.Board(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

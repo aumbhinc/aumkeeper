@@ -162,14 +162,18 @@ func main() {
 
 	// Routes
 	mux.Handle("/", homeHandler)
-	mux.Handle("/dashboard", dashboardHandler)
-	mux.Handle("/staffs", staffsHandler)
-	mux.Handle("/timeclock", timeClockHandler)
+	// App pages need a signed-in user with a workspace (in DB mode).
+	protect := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspace(onboardingService, h)
+	}
+	mux.Handle("/dashboard", protect(dashboardHandler))
+	mux.Handle("/staffs", protect(staffsHandler))
+	mux.Handle("/timeclock", protect(timeClockHandler))
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
 	if addStaffHandler != nil {
-		mux.Handle("/addstaff", addStaffHandler)
+		mux.Handle("/addstaff", protect(addStaffHandler))
 	} else {
 		mux.HandleFunc("/addstaff", func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "DB not configured", http.StatusServiceUnavailable)
