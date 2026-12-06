@@ -452,7 +452,7 @@ body{
       </div>
 
       <div class="assignment-sub" id="assignment-sub">
-        Active work assigned to John Doe
+        {{ with .Staff }}Active work assigned to {{ (index . 0).Name }}{{ else }}Select a staff member{{ end }}
       </div>
 
     </div>
