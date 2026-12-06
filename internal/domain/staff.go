@@ -25,9 +25,9 @@ type Staff struct {
 	PhoneNumber string
 
 	// Address
-	Street string
-	City   string
-	State  string
+	Street  string
+	City    string
+	State   string
 	ZipCode string
 
 	// Compliance / Payroll

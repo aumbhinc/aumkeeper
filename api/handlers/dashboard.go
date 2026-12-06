@@ -24,10 +24,10 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layout := viewdata.Layout{
-		Title:       "Dashboard",
-		Description: "AumKeeper Executive Control Panel",
-		Year:        time.Now().Year(),
-		Page:        "dashboard",
+		Title:              "Dashboard",
+		Description:        "AumKeeper Executive Control Panel",
+		Year:               time.Now().Year(),
+		Page:               "dashboard",
 		IncludeDashboardJS: true,
 	}
 

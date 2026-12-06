@@ -87,13 +87,7 @@ func (h *AddStaffHandler) ServeHTTP(
 			Comments:         r.FormValue("comments"),
 		}
 
-		log.Printf(
-			"📩 Staff Submission: %s %s | Phone=%s | Role=%s",
-			staff.FirstName,
-			staff.LastName,
-			staff.PhoneNumber,
-			staff.Role,
-		)
+		log.Printf("📩 Staff submission received (role=%s)", staff.Role)
 
 		created, err := h.StaffService.CreateStaff(
 			r.Context(),
@@ -114,10 +108,8 @@ func (h *AddStaffHandler) ServeHTTP(
 			return
 		}
 
-		log.Printf(
-			"✅ Staff Created: %+v",
-			created,
-		)
+		// Never log the full record: it contains SSN and other PII.
+		log.Printf("✅ Staff created: id=%d code=%s", created.ID, created.EmployeeCode)
 
 		http.Redirect(
 			w,

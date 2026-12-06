@@ -1,39 +1,48 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
-	"time"
+	"strings"
 
-	"aumkeeper/api/viewdata"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
 )
 
 type StaffsHandler struct {
-	Renderer *render.Renderer
+	Renderer     *render.Renderer
+	StaffService *services.StaffService // nil when no database is configured
 }
 
-func NewStaffsHandler(r *render.Renderer) *StaffsHandler {
-	return &StaffsHandler{Renderer: r}
+func NewStaffsHandler(r *render.Renderer, svc *services.StaffService) *StaffsHandler {
+	return &StaffsHandler{Renderer: r, StaffService: svc}
 }
 
 func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
 
-	layout := viewdata.Layout{
+	data := &render.RenderData{
 		Title:       "Staff Manager",
 		Description: "Manage staff, roles, payroll",
-		Year:        time.Now().Year(),
 		Page:        "staffs",
-		IncludeStaffJS: true,
 	}
 
-	h.Renderer.OK(w, "staffs", &render.RenderData{
-		Title:       layout.Title,
-		Description: layout.Description,
-		Page:        "staffs",
-	})
+	if h.StaffService == nil {
+		data.StaffUnavailable = true
+	} else if staff, err := h.StaffService.ListStaff(r.Context()); err != nil {
+		log.Println("❌ ListStaff error:", err)
+		data.StaffUnavailable = true
+	} else {
+		for _, s := range staff {
+			name := strings.Join(strings.Fields(s.FirstName+" "+s.MiddleName+" "+s.LastName), " ")
+			data.Staff = append(data.Staff, render.StaffRow{
+				ID: s.ID, Name: name, Role: s.Role, Status: s.Status,
+			})
+		}
+	}
+
+	h.Renderer.OK(w, "staffs", data)
 }

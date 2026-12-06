@@ -12,6 +12,7 @@ import (
 
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
+	"aumkeeper/db"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -79,6 +80,11 @@ func main() {
 
 		log.Println("✅ Postgres connected")
 
+		if err := db.Migrate(ctx, pool); err != nil {
+			log.Fatalf("❌ database migration failed: %v", err)
+		}
+		log.Println("✅ Database schema up to date")
+
 	} else {
 		log.Println("⚠️ DATABASE_URL missing (running in local mode)")
 	}
@@ -105,7 +111,7 @@ func main() {
 
 	homeHandler := handlers.NewHomeHandler(renderer)
 	dashboardHandler := handlers.NewDashboardHandler(renderer)
-	staffsHandler := handlers.NewStaffsHandler(renderer)
+	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {

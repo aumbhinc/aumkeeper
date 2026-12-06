@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,6 +26,14 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 
 	if staff.FirstName == "" || staff.LastName == "" {
 		return domain.Staff{}, fmt.Errorf("first name and last name required")
+	}
+
+	if staff.Email == "" {
+		return domain.Staff{}, fmt.Errorf("email required")
+	}
+
+	if staff.Role == "" {
+		return domain.Staff{}, fmt.Errorf("job role required")
 	}
 
 	if staff.PhoneNumber == "" {
@@ -67,7 +76,16 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 	// 5. PERSIST
 	// ==============================
 
-	return s.repo.Create(ctx, staff)
+	created, err := s.repo.Create(ctx, staff)
+	if errors.Is(err, repository.ErrDuplicate) {
+		return domain.Staff{}, fmt.Errorf("a staff member with this email already exists")
+	}
+	return created, err
+}
+
+// ListStaff returns staff for directory views (no SSN or payroll fields).
+func (s *StaffService) ListStaff(ctx context.Context) ([]domain.Staff, error) {
+	return s.repo.List(ctx)
 }
 
 // Simple but safe generator (replace later with SKU service)

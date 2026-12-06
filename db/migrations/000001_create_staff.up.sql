@@ -1,4 +1,4 @@
-CREATE TABLE staff (
+CREATE TABLE IF NOT EXISTS staff (
     id BIGSERIAL PRIMARY KEY,
 
     -- Personal Information
@@ -33,7 +33,7 @@ CREATE TABLE staff (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_staff_email ON staff(email);
-CREATE INDEX idx_staff_last_name ON staff(last_name);
-CREATE INDEX idx_staff_job_role ON staff(job_role);
-CREATE INDEX idx_staff_status ON staff(status);
+CREATE INDEX IF NOT EXISTS idx_staff_email ON staff(email);
+CREATE INDEX IF NOT EXISTS idx_staff_last_name ON staff(last_name);
+CREATE INDEX IF NOT EXISTS idx_staff_job_role ON staff(job_role);
+CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
