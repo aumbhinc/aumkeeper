@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embed timezone data so APP_TIMEZONE works in any image
@@ -62,142 +64,51 @@ func main() {
 	renderer := render.NewRenderer(templates, false)
 
 	// --------------------------------------------------
-	// Database
+	// Routes + Database
 	// --------------------------------------------------
 
-	var pool *pgxpool.Pool
+	// The server starts at once with the no-database routes, so /healthz
+	// answers and pages show "unavailable" messages even while Postgres is
+	// down. When the database is reachable and migrated, the full routes
+	// are swapped in. The app never exits because the database is down.
+	app := &swapHandler{}
+	app.set(buildRoutes(renderer, nil))
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 
-		dbPool, err := pgxpool.New(ctx, dbURL)
+		// pgxpool.New does not connect yet; it only fails on a bad URL.
+		pool, err := pgxpool.New(ctx, dbURL)
 		if err != nil {
-			log.Fatalf("❌ database connection failed: %v", err)
+			log.Fatalf("❌ invalid DATABASE_URL: %v", err)
 		}
-
-		// The database may still be starting (e.g. a stopped Fly Postgres
-		// machine waking up), so retry for a while before giving up.
-		if err := pingWithRetry(ctx, dbPool, 2*time.Minute); err != nil {
-			log.Fatalf("❌ database ping failed: %v", err)
-		}
-
-		pool = dbPool
 		defer pool.Close()
 
-		log.Println("✅ Postgres connected")
-
-		if err := db.Migrate(ctx, pool); err != nil {
-			log.Fatalf("❌ database migration failed: %v", err)
-		}
-		log.Println("✅ Database schema up to date")
+		go func() {
+			err := retryUntil(ctx, "database", time.Second, 30*time.Second, func(ctx context.Context) error {
+				pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				if err := pool.Ping(pingCtx); err != nil {
+					return fmt.Errorf("ping: %w", err)
+				}
+				if err := db.Migrate(ctx, pool); err != nil {
+					return fmt.Errorf("migrate: %w", err)
+				}
+				return nil
+			})
+			if err != nil {
+				return // shutting down
+			}
+			log.Println("✅ Postgres connected, schema up to date")
+			app.set(buildRoutes(renderer, pool))
+			log.Println("✅ Services initialized (DB mode)")
+		}()
 
 	} else {
 		log.Println("⚠️ DATABASE_URL missing (running in local mode)")
 	}
 
-	// --------------------------------------------------
-	// Repository + Service layer
-	// --------------------------------------------------
-
-	var staffService *services.StaffService
-	var timeClockService *services.TimeClockService
-	var onboardingService *services.OnboardingService
-	var teamService *services.TeamService
-
-	if pool != nil {
-		repos := repository.New(pool)
-		staffRepo := repository.NewStaffRepository(repos)
-		staffService = services.NewStaffService(staffRepo)
-		timeClockService = services.NewTimeClockService(
-			staffRepo,
-			repository.NewTimeEntryRepository(repos),
-		)
-		mailer := mail.FromEnv()
-		onboardingService = services.NewOnboardingService(
-			repository.NewAccountRepository(repos),
-			mailer,
-		)
-		teamService = services.NewTeamService(
-			repository.NewTeamRepository(repos),
-			onboardingService,
-			mailer,
-		)
-
-		log.Println("✅ Services initialized (DB mode)")
-	} else {
-		log.Println("⚠️ Services initialized in MOCK mode (no DB)")
-	}
-
-	// --------------------------------------------------
-	// Handler layer
-	// --------------------------------------------------
-
-	homeHandler := handlers.NewHomeHandler(renderer)
-	dashboardHandler := handlers.NewDashboardHandler(renderer)
-	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
-	timeClockHandler := handlers.NewTimeClockHandler(renderer, timeClockService)
-	timesheetHandler := handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())
-	onboardingHandler := handlers.NewOnboardingHandler(
-		renderer,
-		onboardingService,
-		os.Getenv("BASE_URL"),
-		os.Getenv("APP_ENV") == "development",
-	)
-	teamHandler := handlers.NewTeamHandler(
-		renderer,
-		teamService,
-		os.Getenv("BASE_URL"),
-		os.Getenv("APP_ENV") == "development",
-	)
 	if os.Getenv("BASE_URL") == "" && os.Getenv("APP_ENV") != "development" {
 		log.Println("⚠️ BASE_URL not set: sign-up emails are disabled")
-	}
-
-	var addStaffHandler *handlers.AddStaffHandler
-	if staffService != nil {
-		addStaffHandler = handlers.NewAddStaffHandler(renderer, staffService)
-	}
-
-	// --------------------------------------------------
-	// Router
-	// --------------------------------------------------
-
-	mux := http.NewServeMux()
-
-	// Static files
-	static := http.StripPrefix(
-		"/static/",
-		http.FileServer(http.Dir("api/static")),
-	)
-
-	mux.Handle("/static/", cacheControlMiddleware(static))
-
-	// Health check
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("ok"))
-	})
-
-	// Routes
-	mux.Handle("/", homeHandler)
-	// App pages need a signed-in user with a workspace (in DB mode).
-	protect := func(h http.Handler) http.Handler {
-		return handlers.RequireWorkspace(onboardingService, h)
-	}
-	mux.Handle("/dashboard", protect(dashboardHandler))
-	mux.Handle("/staffs", protect(staffsHandler))
-	mux.Handle("/timeclock", protect(timeClockHandler))
-	mux.Handle("/timesheet", protect(timesheetHandler))
-	mux.Handle("/team", protect(teamHandler))
-	mux.Handle("/team/", protect(teamHandler))
-	mux.Handle("/invite", teamHandler)
-	mux.Handle("/auth/", onboardingHandler)
-	mux.Handle("/onboarding", onboardingHandler)
-
-	if addStaffHandler != nil {
-		mux.Handle("/addstaff", protect(addStaffHandler))
-	} else {
-		mux.HandleFunc("/addstaff", func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "DB not configured", http.StatusServiceUnavailable)
-		})
 	}
 
 	// --------------------------------------------------
@@ -208,7 +119,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           mux,
+		Handler:           app,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -267,29 +178,116 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// pingWithRetry pings the database with exponential backoff (1s up to 10s)
-// until it answers or maxWait has passed.
-func pingWithRetry(ctx context.Context, pool *pgxpool.Pool, maxWait time.Duration) error {
-	deadline := time.Now().Add(maxWait)
-	delay := time.Second
+// buildRoutes wires services, handlers and routes. pool may be nil: every
+// page then renders its "unavailable" state and writes return 503.
+func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
+	var staffService *services.StaffService
+	var timeClockService *services.TimeClockService
+	var onboardingService *services.OnboardingService
+	var teamService *services.TeamService
+
+	if pool != nil {
+		repos := repository.New(pool)
+		staffRepo := repository.NewStaffRepository(repos)
+		staffService = services.NewStaffService(staffRepo)
+		timeClockService = services.NewTimeClockService(
+			staffRepo,
+			repository.NewTimeEntryRepository(repos),
+		)
+		mailer := mail.FromEnv()
+		onboardingService = services.NewOnboardingService(
+			repository.NewAccountRepository(repos),
+			mailer,
+		)
+		teamService = services.NewTeamService(
+			repository.NewTeamRepository(repos),
+			onboardingService,
+			mailer,
+		)
+	}
+
+	baseURL := os.Getenv("BASE_URL")
+	devMode := os.Getenv("APP_ENV") == "development"
+	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
+	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
+
+	mux := http.NewServeMux()
+
+	// Static files
+	static := http.StripPrefix(
+		"/static/",
+		http.FileServer(http.Dir("api/static")),
+	)
+	mux.Handle("/static/", cacheControlMiddleware(static))
+
+	// Health check: the process is up. It does not depend on the database,
+	// so a database outage does not make Fly restart the app.
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok"))
+	})
+
+	// Routes
+	mux.Handle("/", handlers.NewHomeHandler(renderer))
+	// App pages need a signed-in user with a workspace (in DB mode).
+	protect := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspace(onboardingService, h)
+	}
+	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer)))
+	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
+	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
+	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	mux.Handle("/team", protect(teamHandler))
+	mux.Handle("/team/", protect(teamHandler))
+	mux.Handle("/invite", teamHandler)
+	mux.Handle("/auth/", onboardingHandler)
+	mux.Handle("/onboarding", onboardingHandler)
+
+	if staffService != nil {
+		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
+	} else {
+		mux.HandleFunc("/addstaff", dbUnavailable)
+	}
+
+	return mux
+}
+
+func dbUnavailable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "30")
+	http.Error(w, "Database is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
+}
+
+// swapHandler serves whichever router was set last; safe for concurrent use.
+type swapHandler struct {
+	current atomic.Pointer[http.ServeMux]
+}
+
+func (s *swapHandler) set(m *http.ServeMux) { s.current.Store(m) }
+
+func (s *swapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.current.Load().ServeHTTP(w, r)
+}
+
+// retryUntil calls fn until it succeeds, waiting first, 2*first, ... up to
+// max between attempts. It returns nil on success, or ctx.Err() once ctx is
+// cancelled.
+func retryUntil(ctx context.Context, what string, first, max time.Duration, fn func(context.Context) error) error {
+	delay := first
 	for attempt := 1; ; attempt++ {
-		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := pool.Ping(pingCtx)
-		cancel()
+		err := fn(ctx)
 		if err == nil {
 			return nil
 		}
-		if time.Now().Add(delay).After(deadline) || ctx.Err() != nil {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		log.Printf("⏳ database not ready (attempt %d): %v; retrying in %s", attempt, err, delay)
+		log.Printf("⏳ %s not ready (attempt %d): %v; retrying in %s", what, attempt, err, delay)
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		if delay < 10*time.Second {
-			delay *= 2
+		if delay *= 2; delay > max {
+			delay = max
 		}
 	}
 }
