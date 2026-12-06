@@ -4,7 +4,7 @@ primary_region = "dfw"
 [build]
 
 [env]
-  BASE_URL = "https://aumkeeper-icy-smoke-5765.fly.dev"
+  BASE_URL = "https://aumkeeper.com"
 
 [http_service]
   internal_port = 8080
