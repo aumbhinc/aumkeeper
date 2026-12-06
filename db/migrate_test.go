@@ -32,10 +32,13 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n < 2 {
-		t.Fatalf("want at least 2 recorded migrations, got %d", n)
+	if n < 4 {
+		t.Fatalf("want at least 4 recorded migrations, got %d", n)
 	}
 	if _, err := pool.Exec(ctx, "SELECT employee_code, tax_file_status FROM staff LIMIT 0"); err != nil {
 		t.Fatalf("staff columns missing: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "SELECT sku, price, stock_quantity, reorder_level FROM products LIMIT 0"); err != nil {
+		t.Fatalf("products table missing: %v", err)
 	}
 }

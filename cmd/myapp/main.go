@@ -99,6 +99,7 @@ func main() {
 
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
+	var productService *services.ProductService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -108,6 +109,7 @@ func main() {
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
 		)
+		productService = services.NewProductService(repository.NewProductRepository(repos))
 
 		log.Println("✅ Services initialized (DB mode)")
 	} else {
@@ -127,6 +129,13 @@ func main() {
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {
 		addStaffHandler = handlers.NewAddStaffHandler(renderer, staffService)
+	}
+
+	productsHandler := handlers.NewProductsHandler(renderer, productService)
+
+	var addProductHandler *handlers.AddProductHandler
+	if productService != nil {
+		addProductHandler = handlers.NewAddProductHandler(renderer, productService)
 	}
 
 	// --------------------------------------------------
@@ -159,6 +168,16 @@ func main() {
 		mux.Handle("/addstaff", addStaffHandler)
 	} else {
 		mux.HandleFunc("/addstaff", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "DB not configured", http.StatusServiceUnavailable)
+		})
+	}
+
+	mux.Handle("/products", productsHandler)
+
+	if addProductHandler != nil {
+		mux.Handle("/addproduct", addProductHandler)
+	} else {
+		mux.HandleFunc("/addproduct", func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "DB not configured", http.StatusServiceUnavailable)
 		})
 	}

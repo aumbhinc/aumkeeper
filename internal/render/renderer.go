@@ -44,6 +44,13 @@ type RenderData struct {
 
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
+
+	// ProductForm holds submitted values for the add product page.
+	ProductForm ProductFormData
+	// Products is the catalog list for the products page.
+	Products []ProductRow
+	// ProductsUnavailable is set when the catalog could not be loaded.
+	ProductsUnavailable bool
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -103,6 +110,34 @@ type TimeClockLog struct {
 	Duration string // e.g. "7h 32m"; empty while open
 }
 
+// ProductFormData holds the raw (string) values of the add product form so
+// they can be shown again after a validation error.
+type ProductFormData struct {
+	SKU           string
+	Name          string
+	Description   string
+	Category      string
+	Unit          string
+	Price         string
+	Cost          string
+	StockQuantity string
+	ReorderLevel  string
+	Status        string
+}
+
+// ProductRow is the view model for one catalog entry.
+type ProductRow struct {
+	ID            int
+	SKU           string
+	Name          string
+	Category      string
+	Unit          string
+	Price         float64
+	StockQuantity int
+	Status        string
+	LowStock      bool
+}
+
 // StaffRow is the view model for one staff directory entry.
 type StaffRow struct {
 	ID     int
@@ -124,6 +159,12 @@ func NewRenderer(t *template.Template, debug bool) *Renderer {
 }
 
 func (r *Renderer) Render(w http.ResponseWriter, page string, data *RenderData) {
+	r.RenderStatus(w, http.StatusOK, page, data)
+}
+
+// RenderStatus renders page with the given HTTP status code, e.g. 422 for a
+// form that failed validation.
+func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, data *RenderData) {
 	if r == nil || r.Tmpl == nil {
 		http.Error(w, "renderer not initialized", http.StatusInternalServerError)
 		return
@@ -155,7 +196,7 @@ func (r *Renderer) Render(w http.ResponseWriter, page string, data *RenderData) 
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	buf.WriteTo(w)
 }
 
