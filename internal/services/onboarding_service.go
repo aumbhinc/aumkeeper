@@ -1,0 +1,278 @@
+package services
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aumkeeper/internal/domain"
+	mailer "aumkeeper/internal/mail"
+	"aumkeeper/internal/repository"
+)
+
+// Onboarding errors shown to users.
+var (
+	ErrInvalidEmail     = errors.New("enter a valid email address")
+	ErrLinkInvalid      = errors.New("this sign-in link is invalid, expired or already used")
+	ErrMailUnavailable  = errors.New("we could not send the sign-in email")
+	ErrNotSignedIn      = errors.New("not signed in")
+	ErrAlreadyOnboarded = errors.New("you already have a workspace")
+)
+
+const (
+	LoginLinkTTL = 20 * time.Minute
+	SessionTTL   = 30 * 24 * time.Hour
+	// LoginLinkCooldown is the minimum gap between two sign-in emails to
+	// the same address, so the form cannot be used to flood an inbox.
+	LoginLinkCooldown = 60 * time.Second
+	mailTimeout       = 8 * time.Second
+)
+
+// Choices offered on the workspace setup form.
+var (
+	Industries = []string{
+		"Retail", "Restaurant & food service", "Professional services",
+		"Construction & trades", "Healthcare", "Manufacturing", "Other",
+	}
+	TeamSizes = []string{"Just me", "2–10", "11–50", "51–200", "200+"}
+	USStates  = []string{
+		"Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
+		"Connecticut", "Delaware", "District of Columbia", "Florida", "Georgia",
+		"Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky",
+		"Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan",
+		"Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+		"New Hampshire", "New Jersey", "New Mexico", "New York",
+		"North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
+		"Pennsylvania", "Rhode Island", "South Carolina", "South Dakota",
+		"Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+		"West Virginia", "Wisconsin", "Wyoming",
+	}
+)
+
+// WorkspaceInput is the workspace setup form.
+type WorkspaceInput struct {
+	FullName     string
+	BusinessName string
+	Industry     string
+	TeamSize     string
+	State        string
+}
+
+// ValidationErrors maps a form field name to a message.
+type ValidationErrors map[string]string
+
+func (v ValidationErrors) Error() string { return "invalid workspace details" }
+
+// OnboardingService runs passwordless sign-up / sign-in and workspace setup.
+type OnboardingService struct {
+	repo   repository.AccountRepository
+	mail   mailer.Mailer
+	now    func() time.Time
+	random func([]byte) (int, error)
+}
+
+func NewOnboardingService(repo repository.AccountRepository, m mailer.Mailer) *OnboardingService {
+	return &OnboardingService{repo: repo, mail: m, now: time.Now, random: rand.Read}
+}
+
+// NormalizeEmail trims and lower-cases an address and checks it is a bare
+// address (no display name).
+func NormalizeEmail(raw string) (string, error) {
+	email := strings.ToLower(strings.TrimSpace(raw))
+	if email == "" || len(email) > 254 {
+		return "", ErrInvalidEmail
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
+		return "", ErrInvalidEmail
+	}
+	return email, nil
+}
+
+// StartSignIn emails a one-time sign-in link to the address, creating the
+// user on first use. linkBase is the absolute URL of the verify page, e.g.
+// "https://app.example.com/auth/verify". The result does not reveal whether
+// the address was already registered.
+func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase string) error {
+	email, err := NormalizeEmail(rawEmail)
+	if err != nil {
+		return err
+	}
+	user, err := s.repo.UpsertUser(ctx, email)
+	if err != nil {
+		return err
+	}
+
+	now := s.now()
+	last, err := s.repo.LastLoginTokenAt(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	if !last.IsZero() && now.Sub(last) < LoginLinkCooldown {
+		// A link was just sent; the user is told to check their inbox
+		// either way.
+		return nil
+	}
+
+	token, hash, err := s.newToken()
+	if err != nil {
+		return err
+	}
+	if err := s.repo.CreateLoginToken(ctx, user.ID, hash, now.Add(LoginLinkTTL)); err != nil {
+		return err
+	}
+
+	link := linkBase + "?token=" + token
+	mctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
+	err = s.mail.Send(mctx, mailer.Message{
+		To:      email,
+		Subject: "Your AumKeeper sign-in link",
+		Body: "Hi,\n\n" +
+			"Use this link to sign in to AumKeeper and set up your workspace:\n\n" +
+			link + "\n\n" +
+			fmt.Sprintf("The link works once and expires in %d minutes.\n", int(LoginLinkTTL.Minutes())) +
+			"If you did not ask for it, you can ignore this email.\n\n" +
+			"— AumKeeper\n",
+	})
+	if err != nil {
+		log.Printf("❌ sign-in email to user id=%d failed: %v", user.ID, err)
+		return ErrMailUnavailable
+	}
+	return nil
+}
+
+// CompleteSignIn uses a sign-in link token and returns a new session token
+// (for the cookie) and the signed-in account.
+func (s *OnboardingService) CompleteSignIn(ctx context.Context, token string) (string, domain.Account, error) {
+	hash, ok := hashToken(token)
+	if !ok {
+		return "", domain.Account{}, ErrLinkInvalid
+	}
+	now := s.now()
+	user, err := s.repo.ConsumeLoginToken(ctx, hash, now)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", domain.Account{}, ErrLinkInvalid
+	}
+	if err != nil {
+		return "", domain.Account{}, err
+	}
+
+	session, sessionHash, err := s.newToken()
+	if err != nil {
+		return "", domain.Account{}, err
+	}
+	if err := s.repo.CreateSession(ctx, user.ID, sessionHash, now.Add(SessionTTL)); err != nil {
+		return "", domain.Account{}, err
+	}
+	// Load through the session so the workspace (if any) comes with it.
+	acct, err := s.repo.AccountBySession(ctx, sessionHash, now)
+	if err != nil {
+		return "", domain.Account{}, err
+	}
+	return session, acct, nil
+}
+
+// Account returns the account for a session cookie value.
+func (s *OnboardingService) Account(ctx context.Context, session string) (domain.Account, error) {
+	hash, ok := hashToken(session)
+	if !ok {
+		return domain.Account{}, ErrNotSignedIn
+	}
+	acct, err := s.repo.AccountBySession(ctx, hash, s.now())
+	if errors.Is(err, repository.ErrNotFound) {
+		return domain.Account{}, ErrNotSignedIn
+	}
+	return acct, err
+}
+
+// SignOut ends the session.
+func (s *OnboardingService) SignOut(ctx context.Context, session string) error {
+	hash, ok := hashToken(session)
+	if !ok {
+		return nil
+	}
+	return s.repo.DeleteSession(ctx, hash)
+}
+
+// CreateWorkspace validates the setup form and creates the user's first
+// workspace. Validation problems come back as ValidationErrors.
+func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in WorkspaceInput) (domain.Workspace, error) {
+	in.FullName = strings.Join(strings.Fields(in.FullName), " ")
+	in.BusinessName = strings.Join(strings.Fields(in.BusinessName), " ")
+
+	errs := ValidationErrors{}
+	switch n := utf8.RuneCountInString(in.FullName); {
+	case n == 0:
+		errs["fullName"] = "Enter your name."
+	case n > 120:
+		errs["fullName"] = "Keep your name under 120 characters."
+	}
+	switch n := utf8.RuneCountInString(in.BusinessName); {
+	case n == 0:
+		errs["businessName"] = "Enter your business name."
+	case n > 120:
+		errs["businessName"] = "Keep the business name under 120 characters."
+	}
+	if !contains(Industries, in.Industry) {
+		errs["industry"] = "Choose an industry."
+	}
+	if !contains(TeamSizes, in.TeamSize) {
+		errs["teamSize"] = "Choose a team size."
+	}
+	if !contains(USStates, in.State) {
+		errs["state"] = "Choose a state."
+	}
+	if len(errs) > 0 {
+		return domain.Workspace{}, errs
+	}
+
+	ws, err := s.repo.CreateWorkspace(ctx, userID, in.FullName, domain.Workspace{
+		Name: in.BusinessName, Industry: in.Industry, TeamSize: in.TeamSize, State: in.State,
+	})
+	if errors.Is(err, repository.ErrWorkspaceExists) {
+		return domain.Workspace{}, ErrAlreadyOnboarded
+	}
+	return ws, err
+}
+
+// newToken returns a random URL-safe token and its SHA-256 hash.
+func (s *OnboardingService) newToken() (string, []byte, error) {
+	b := make([]byte, 32)
+	if _, err := s.random(b); err != nil {
+		return "", nil, fmt.Errorf("random token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:], nil
+}
+
+// hashToken hashes a token received from a client; ok is false for values
+// that cannot be one of ours.
+func hashToken(token string) ([]byte, bool) {
+	if len(token) != 43 {
+		return nil, false
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(token); err != nil {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(token))
+	return sum[:], true
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

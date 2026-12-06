@@ -3,6 +3,9 @@ primary_region = "dfw"
 
 [build]
 
+[env]
+  BASE_URL = "https://aumkeeper-icy-smoke-5765.fly.dev"
+
 [http_service]
   internal_port = 8080
   force_https = true

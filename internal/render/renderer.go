@@ -41,6 +41,38 @@ type RenderData struct {
 
 	// TimeClock is the view model for the time clock page.
 	TimeClock TimeClockView
+
+	// Auth is the view model for the home page form, sign-in pages and
+	// workspace setup (onboarding).
+	Auth AuthView
+}
+
+// AuthView is everything the sign-in and onboarding pages render.
+type AuthView struct {
+	// Notice / Error are one-line messages for the page.
+	Notice string
+	Error  string
+	// Email is the address a sign-in link was sent to.
+	Email string
+	// Token is the sign-in link token on the confirm page.
+	Token string
+	// UserEmail is the signed-in user's address.
+	UserEmail string
+
+	Workspace WorkspaceForm
+	// Choices for the workspace setup selects.
+	Industries []string
+	TeamSizes  []string
+	States     []string
+}
+
+// WorkspaceForm holds the workspace setup form's values.
+type WorkspaceForm struct {
+	FullName     string
+	BusinessName string
+	Industry     string
+	TeamSize     string
+	State        string
 }
 
 // TimeClockView is everything the time clock page renders.
@@ -95,6 +127,11 @@ func NewRenderer(t *template.Template, debug bool) *Renderer {
 }
 
 func (r *Renderer) Render(w http.ResponseWriter, page string, data *RenderData) {
+	r.RenderStatus(w, http.StatusOK, page, data)
+}
+
+// RenderStatus renders a page with the given HTTP status code.
+func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, data *RenderData) {
 	if r == nil || r.Tmpl == nil {
 		http.Error(w, "renderer not initialized", http.StatusInternalServerError)
 		return
@@ -126,7 +163,7 @@ func (r *Renderer) Render(w http.ResponseWriter, page string, data *RenderData) 
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	buf.WriteTo(w)
 }
 

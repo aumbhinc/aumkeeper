@@ -1,0 +1,325 @@
+package handlers
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// SessionCookie is the name of the signed-in session cookie.
+const SessionCookie = "aumkeeper_session"
+
+// Home page messages, selected by ?err= / ?msg= codes so the page never
+// echoes arbitrary query text.
+var (
+	homeErrors = map[string]string{
+		"email":       "Enter a valid email address.",
+		"mail":        "We could not send the sign-in email. Please try again in a few minutes.",
+		"unavailable": "Sign-up is not available right now. Please try again later.",
+		"signin":      "Sign in with your email to continue.",
+	}
+	homeNotices = map[string]string{
+		"signedout": "You are signed out.",
+	}
+)
+
+// OnboardingHandler serves passwordless sign-up / sign-in and workspace
+// setup:
+//
+//	POST /auth/start        email → send a one-time sign-in link
+//	GET  /auth/check-email  "check your inbox"
+//	GET  /auth/verify       confirm page for the link (does not use it)
+//	POST /auth/verify       use the link, start a session
+//	POST /auth/logout       end the session
+//	GET  /onboarding        workspace setup form
+//	POST /onboarding        create the workspace
+type OnboardingHandler struct {
+	Renderer *render.Renderer
+	Service  *services.OnboardingService // nil when no database is configured
+	// BaseURL is the public origin, e.g. "https://app.example.com", used to
+	// build sign-in links. Required unless Dev is set.
+	BaseURL string
+	// Dev allows building links from the request's Host header and
+	// non-Secure cookies, for local development only.
+	Dev bool
+}
+
+func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, baseURL string, dev bool) *OnboardingHandler {
+	return &OnboardingHandler{
+		Renderer: r,
+		Service:  svc,
+		BaseURL:  strings.TrimRight(baseURL, "/"),
+		Dev:      dev,
+	}
+}
+
+func (h *OnboardingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	type route struct{ method, path string }
+	handlers := map[route]http.HandlerFunc{
+		{http.MethodPost, "/auth/start"}:       h.start,
+		{http.MethodGet, "/auth/check-email"}:  h.checkEmail,
+		{http.MethodGet, "/auth/verify"}:       h.confirm,
+		{http.MethodPost, "/auth/verify"}:      h.verify,
+		{http.MethodPost, "/auth/logout"}:      h.logout,
+		{http.MethodGet, "/onboarding"}:        h.showSetup,
+		{http.MethodPost, "/onboarding"}:       h.createWorkspace,
+		{http.MethodGet, "/auth/start"}:        redirectHome,
+		{http.MethodGet, "/auth/logout"}:       redirectHome,
+		{http.MethodHead, "/auth/check-email"}: h.checkEmail,
+	}
+	if fn, ok := handlers[route{r.Method, r.URL.Path}]; ok {
+		fn(w, r)
+		return
+	}
+	for k := range handlers {
+		if k.path == r.URL.Path {
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func redirectHome(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func homeWith(w http.ResponseWriter, r *http.Request, errCode string) {
+	http.Redirect(w, r, "/?err="+errCode, http.StatusSeeOther)
+}
+
+// start sends a sign-in link to the posted email.
+func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
+	if h.Service == nil {
+		homeWith(w, r, "unavailable")
+		return
+	}
+	linkBase, ok := h.verifyURL(r)
+	if !ok {
+		log.Println("❌ BASE_URL is not set; cannot build sign-in links")
+		homeWith(w, r, "unavailable")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := r.ParseForm(); err != nil {
+		homeWith(w, r, "email")
+		return
+	}
+	email, err := services.NormalizeEmail(r.PostFormValue("email"))
+	if err != nil {
+		homeWith(w, r, "email")
+		return
+	}
+
+	switch err := h.Service.StartSignIn(r.Context(), email, linkBase); {
+	case err == nil:
+		http.Redirect(w, r, "/auth/check-email?email="+url.QueryEscape(email), http.StatusSeeOther)
+	case errors.Is(err, services.ErrInvalidEmail):
+		homeWith(w, r, "email")
+	case errors.Is(err, services.ErrMailUnavailable):
+		homeWith(w, r, "mail")
+	default:
+		log.Println("❌ sign-in start error:", err)
+		homeWith(w, r, "unavailable")
+	}
+}
+
+func (h *OnboardingHandler) checkEmail(w http.ResponseWriter, r *http.Request) {
+	email, _ := services.NormalizeEmail(r.URL.Query().Get("email"))
+	h.Renderer.OK(w, "auth_check_email", &render.RenderData{
+		Title: "Check your email",
+		Page:  "auth",
+		Auth:  render.AuthView{Email: email},
+	})
+}
+
+// confirm shows a button that uses the link. Opening the link alone does
+// not sign in, because email security scanners open links before people
+// do and would use up the one-time token.
+func (h *OnboardingHandler) confirm(w http.ResponseWriter, r *http.Request) {
+	// Keep the token out of Referer headers sent to third parties (fonts).
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+
+	token := r.URL.Query().Get("token")
+	view := render.AuthView{Token: token}
+	status := http.StatusOK
+	if token == "" || len(token) > 64 {
+		view.Token = ""
+		view.Error = "This sign-in link is invalid, expired or already used."
+		status = http.StatusBadRequest
+	}
+	h.Renderer.RenderStatus(w, status, "auth_verify", &render.RenderData{
+		Title: "Sign in",
+		Page:  "auth",
+		Auth:  view,
+	})
+}
+
+func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	if h.Service == nil {
+		http.Error(w, "DB not configured", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	_ = r.ParseForm()
+
+	session, acct, err := h.Service.CompleteSignIn(r.Context(), r.PostFormValue("token"))
+	if err != nil {
+		if !errors.Is(err, services.ErrLinkInvalid) {
+			log.Println("❌ sign-in verify error:", err)
+		}
+		h.Renderer.RenderStatus(w, http.StatusBadRequest, "auth_verify", &render.RenderData{
+			Title: "Sign in",
+			Page:  "auth",
+			Auth:  render.AuthView{Error: "This sign-in link is invalid, expired or already used."},
+		})
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookie,
+		Value:    session,
+		Path:     "/",
+		MaxAge:   int(services.SessionTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   h.secureCookies(),
+		SameSite: http.SameSiteLaxMode,
+	})
+	log.Printf("🔑 user id=%d signed in", acct.User.ID)
+	http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
+}
+
+func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(SessionCookie); err == nil && h.Service != nil {
+		if err := h.Service.SignOut(r.Context(), c.Value); err != nil {
+			log.Println("❌ sign out error:", err)
+		}
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: h.secureCookies(), SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, "/?msg=signedout", http.StatusSeeOther)
+}
+
+func (h *OnboardingHandler) showSetup(w http.ResponseWriter, r *http.Request) {
+	acct, ok := h.account(w, r)
+	if !ok {
+		return
+	}
+	if acct.Workspace != nil {
+		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+		return
+	}
+	h.renderSetup(w, http.StatusOK, acct, render.WorkspaceForm{FullName: acct.User.FullName}, nil, "")
+}
+
+func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Request) {
+	acct, ok := h.account(w, r)
+	if !ok {
+		return
+	}
+	if acct.Workspace != nil {
+		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	_ = r.ParseForm()
+	form := render.WorkspaceForm{
+		FullName:     r.PostFormValue("fullName"),
+		BusinessName: r.PostFormValue("businessName"),
+		Industry:     r.PostFormValue("industry"),
+		TeamSize:     r.PostFormValue("teamSize"),
+		State:        r.PostFormValue("state"),
+	}
+
+	ws, err := h.Service.CreateWorkspace(r.Context(), acct.User.ID, services.WorkspaceInput(form))
+	var verrs services.ValidationErrors
+	switch {
+	case err == nil:
+		log.Printf("🏢 workspace id=%d created by user id=%d", ws.ID, acct.User.ID)
+		http.Redirect(w, r, "/dashboard?welcome=1", http.StatusSeeOther)
+	case errors.Is(err, services.ErrAlreadyOnboarded):
+		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+	case errors.As(err, &verrs):
+		h.renderSetup(w, http.StatusUnprocessableEntity, acct, form, verrs, "Please fix the highlighted fields.")
+	default:
+		log.Println("❌ create workspace error:", err)
+		h.renderSetup(w, http.StatusInternalServerError, acct, form, nil, "Could not create your workspace. Please try again.")
+	}
+}
+
+func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct domain.Account, form render.WorkspaceForm, errs map[string]string, msg string) {
+	w.Header().Set("Cache-Control", "no-store")
+	h.Renderer.RenderStatus(w, status, "onboarding", &render.RenderData{
+		Title:  "Set up your workspace",
+		Page:   "onboarding",
+		Errors: errs,
+		Auth: render.AuthView{
+			Error:      msg,
+			UserEmail:  acct.User.Email,
+			Workspace:  form,
+			Industries: services.Industries,
+			TeamSizes:  services.TeamSizes,
+			States:     services.USStates,
+		},
+	})
+}
+
+// account loads the signed-in account, or redirects home and returns false.
+func (h *OnboardingHandler) account(w http.ResponseWriter, r *http.Request) (domain.Account, bool) {
+	if h.Service == nil {
+		http.Error(w, "DB not configured", http.StatusServiceUnavailable)
+		return domain.Account{}, false
+	}
+	c, err := r.Cookie(SessionCookie)
+	if err != nil {
+		homeWith(w, r, "signin")
+		return domain.Account{}, false
+	}
+	acct, err := h.Service.Account(r.Context(), c.Value)
+	if err != nil {
+		if !errors.Is(err, services.ErrNotSignedIn) {
+			log.Println("❌ session lookup error:", err)
+		}
+		homeWith(w, r, "signin")
+		return domain.Account{}, false
+	}
+	return acct, true
+}
+
+// verifyURL is the absolute URL of the sign-in link page.
+func (h *OnboardingHandler) verifyURL(r *http.Request) (string, bool) {
+	if h.BaseURL != "" {
+		return h.BaseURL + "/auth/verify", true
+	}
+	// Trusting the Host header would let anyone get sign-in emails that
+	// point at their own domain, so this is for local development only.
+	if h.Dev && r.Host != "" {
+		return "http://" + r.Host + "/auth/verify", true
+	}
+	return "", false
+}
+
+func (h *OnboardingHandler) secureCookies() bool {
+	return strings.HasPrefix(h.BaseURL, "https://") || !h.Dev
+}
+
+// nextStep is where a freshly signed-in user goes.
+func nextStep(acct domain.Account) string {
+	if acct.Workspace == nil {
+		return "/onboarding"
+	}
+	return "/dashboard"
+}

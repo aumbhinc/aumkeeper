@@ -1,0 +1,35 @@
+{{ define "auth_check_email" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    <div class="card">
+        <ol class="steps" aria-label="Sign-up steps">
+            <li class="current">Check email</li>
+            <li>Confirm</li>
+            <li>Set up workspace</li>
+        </ol>
+
+        <div class="card-icon"><span class="material-icons" aria-hidden="true">mark_email_read</span></div>
+
+        <h1>Check your email</h1>
+        <p class="lead">
+            We sent a sign-in link to
+            {{ if .Auth.Email }}<strong>{{ .Auth.Email }}</strong>{{ else }}your email address{{ end }}.
+            Open it on this device to continue. The link works once and expires in 20 minutes.
+        </p>
+
+        <p class="micro">
+            Didn't get it? Check your spam folder, or
+            <a href="/">enter your email again</a> after a minute.
+        </p>
+    </div>
+</main>
+</body>
+</html>
+{{ end }}

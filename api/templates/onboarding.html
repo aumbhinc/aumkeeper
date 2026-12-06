@@ -1,0 +1,83 @@
+{{ define "onboarding" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    <div class="card">
+        <ol class="steps" aria-label="Sign-up steps">
+            <li>Check email</li>
+            <li>Confirm</li>
+            <li class="current">Set up workspace</li>
+        </ol>
+
+        <h1>Set up your workspace</h1>
+        <p class="lead">Tell us about your business. You can change this later.</p>
+
+        {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+        {{ $errs := .Errors }}
+        {{ $f := .Auth.Workspace }}
+        <form method="POST" action="/onboarding" novalidate>
+            <div class="form-grid">
+
+                <div class="field full{{ if index $errs "fullName" }} has-error{{ end }}">
+                    <label for="fullName">Your name</label>
+                    <input id="fullName" name="fullName" type="text" autocomplete="name"
+                           maxlength="120" value="{{ $f.FullName }}" required>
+                    {{ with index $errs "fullName" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field full{{ if index $errs "businessName" }} has-error{{ end }}">
+                    <label for="businessName">Business name</label>
+                    <input id="businessName" name="businessName" type="text" autocomplete="organization"
+                           maxlength="120" value="{{ $f.BusinessName }}" required>
+                    {{ with index $errs "businessName" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field{{ if index $errs "industry" }} has-error{{ end }}">
+                    <label for="industry">Industry</label>
+                    <select id="industry" name="industry" required>
+                        <option value="">Select industry</option>
+                        {{ range .Auth.Industries }}
+                        <option value="{{ . }}"{{ if eq . $f.Industry }} selected{{ end }}>{{ . }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "industry" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field{{ if index $errs "teamSize" }} has-error{{ end }}">
+                    <label for="teamSize">Team size</label>
+                    <select id="teamSize" name="teamSize" required>
+                        <option value="">Select size</option>
+                        {{ range .Auth.TeamSizes }}
+                        <option value="{{ . }}"{{ if eq . $f.TeamSize }} selected{{ end }}>{{ . }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "teamSize" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field full{{ if index $errs "state" }} has-error{{ end }}">
+                    <label for="state">State</label>
+                    <select id="state" name="state" required>
+                        <option value="">Select state</option>
+                        {{ range .Auth.States }}
+                        <option value="{{ . }}"{{ if eq . $f.State }} selected{{ end }}>{{ . }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
+                </div>
+
+            </div>
+
+            <button class="btn btn-primary btn-block" type="submit">Create workspace →</button>
+        </form>
+    </div>
+</main>
+</body>
+</html>
+{{ end }}

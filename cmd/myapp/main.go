@@ -13,6 +13,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -97,6 +98,7 @@ func main() {
 
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
+	var onboardingService *services.OnboardingService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -105,6 +107,10 @@ func main() {
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
+		)
+		onboardingService = services.NewOnboardingService(
+			repository.NewAccountRepository(repos),
+			mail.FromEnv(),
 		)
 
 		log.Println("✅ Services initialized (DB mode)")
@@ -120,6 +126,15 @@ func main() {
 	dashboardHandler := handlers.NewDashboardHandler(renderer)
 	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
 	timeClockHandler := handlers.NewTimeClockHandler(renderer, timeClockService)
+	onboardingHandler := handlers.NewOnboardingHandler(
+		renderer,
+		onboardingService,
+		os.Getenv("BASE_URL"),
+		os.Getenv("APP_ENV") == "development",
+	)
+	if os.Getenv("BASE_URL") == "" && os.Getenv("APP_ENV") != "development" {
+		log.Println("⚠️ BASE_URL not set: sign-up emails are disabled")
+	}
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {
@@ -150,6 +165,8 @@ func main() {
 	mux.Handle("/dashboard", dashboardHandler)
 	mux.Handle("/staffs", staffsHandler)
 	mux.Handle("/timeclock", timeClockHandler)
+	mux.Handle("/auth/", onboardingHandler)
+	mux.Handle("/onboarding", onboardingHandler)
 
 	if addStaffHandler != nil {
 		mux.Handle("/addstaff", addStaffHandler)
