@@ -161,6 +161,26 @@ button{
     background:var(--primary-dark);
 }
 
+.alert{
+    margin-bottom:12px;
+    padding:10px 12px;
+    border-radius:10px;
+    font-size:14px;
+    text-align:left;
+}
+
+.alert-error{
+    background:#fef2f2;
+    color:#b91c1c;
+    border:1px solid #fecaca;
+}
+
+.alert-notice{
+    background:#f0fdf4;
+    color:#15803d;
+    border:1px solid #bbf7d0;
+}
+
 .micro{
     margin-top:10px;
     font-size:12px;
@@ -223,6 +243,12 @@ button{
         font-size:32px;
     }
 }
+
+@media(max-width:520px){
+    .input-row{
+        flex-direction:column;
+    }
+}
 </style>
 
 </head>
@@ -251,6 +277,9 @@ button{
 
         <div class="auth-title">Start your workspace</div>
 
+        {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+        {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+
         <form method="POST" action="/auth/start">
 
             <div class="input-row">
@@ -259,6 +288,9 @@ button{
                     type="email"
                     name="email"
                     placeholder="Enter business email"
+                    autocomplete="email"
+                    aria-label="Business email"
+                    maxlength="254"
                     required
                 />
 
@@ -271,7 +303,8 @@ button{
         </form>
 
         <div class="micro">
-            Passwordless magic link. No password required.
+            We'll email you a one-time sign-in link. No password needed.<br>
+            Already have a workspace? Enter the same email to sign in.
         </div>
 
     </div>

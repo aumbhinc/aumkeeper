@@ -261,6 +261,58 @@ th,td{
     border:none;
 }
 
+a.btn{
+    text-decoration:none;
+    color:inherit;
+    display:inline-flex;
+    align-items:center;
+}
+
+a.btn.primary{
+    color:#fff;
+}
+
+/* =========================
+   ACCOUNT + WELCOME
+========================= */
+
+.account{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    font-size:13px;
+    color:var(--muted);
+}
+
+.link-button{
+    background:none;
+    border:none;
+    color:var(--primary-dark);
+    font-weight:600;
+    font-size:13px;
+    cursor:pointer;
+}
+
+.welcome{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    margin-bottom:18px;
+    padding:16px 18px;
+    background:#f0f9ff;
+    border:1px solid #bae6fd;
+    border-radius:var(--radius);
+    font-size:14px;
+}
+
+.welcome .material-icons{
+    color:var(--primary-dark);
+}
+
+.welcome div{
+    flex:1;
+}
+
 /* =========================
    RESPONSIVE
 ========================= */
@@ -301,6 +353,8 @@ th,td{
     <a class="nav-item" href="#"><span class="material-icons">shopping_cart</span>Orders</a>
     <a class="nav-item" href="#"><span class="material-icons">group</span>Customers</a>
     <a class="nav-item" href="/staffs"><span class="material-icons">badge</span>Staff</a>
+    <a class="nav-item" href="/timeclock"><span class="material-icons">schedule</span>Timeclock</a>
+    <a class="nav-item" href="/team"><span class="material-icons">groups</span>Team</a>
     <a class="nav-item" href="#"><span class="material-icons">rule</span>Compliance</a>
     <a class="nav-item" href="#"><span class="material-icons">settings</span>Settings</a>
 
@@ -313,14 +367,45 @@ th,td{
 
     <div class="header">
         <div>
-            <h1>Good afternoon</h1>
-            <div class="sub">Here’s your business overview</div>
+            <h1>{{ if .Account.FirstName }}Hello, {{ .Account.FirstName }}{{ else }}Good afternoon{{ end }}</h1>
+            <div class="sub">{{ with .Account.WorkspaceName }}{{ . }} · {{ end }}Here’s your business overview</div>
         </div>
+        {{ with .Account.Email }}
+        <div class="account">
+            <span>{{ . }}</span>
+            <form method="POST" action="/auth/logout">
+                <button class="link-button" type="submit">Sign out</button>
+            </form>
+        </div>
+        {{ end }}
     </div>
+
+    {{ if .Joined }}
+    <div class="welcome" role="status">
+        <span class="material-icons" aria-hidden="true">waving_hand</span>
+        <div>
+            <strong>Welcome to {{ .Account.WorkspaceName }}.</strong>
+            You have joined the team.
+        </div>
+        <a class="btn" href="/team">See your team</a>
+    </div>
+    {{ end }}
+
+    {{ if .Welcome }}
+    <div class="welcome" role="status">
+        <span class="material-icons" aria-hidden="true">celebration</span>
+        <div>
+            <strong>{{ .Account.WorkspaceName }} is ready.</strong>
+            Add your staff, then clock them in from the Timeclock.
+            <a href="/team">Invite a manager or partner</a> to help run it.
+        </div>
+        <a class="btn primary" href="/addstaff">Add your first staff member</a>
+    </div>
+    {{ end }}
 
     <!-- QUICK ACTIONS -->
     <div class="quick-actions">
-        <button class="btn primary">+ Add Staff</button>
+        <a class="btn primary" href="/addstaff">+ Add Staff</a>
         <button class="btn">+ Invoice</button>
         <button class="btn">+ Product</button>
         <button class="btn">+ Order</button>

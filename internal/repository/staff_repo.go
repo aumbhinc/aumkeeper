@@ -16,9 +16,9 @@ type StaffRepository interface {
 		staff domain.Staff,
 	) (domain.Staff, error)
 
-	// List returns staff for directory views. It deliberately does not
-	// select SSN or other payroll fields.
-	List(ctx context.Context) ([]domain.Staff, error)
+	// List returns a workspace's staff for directory views. It
+	// deliberately does not select SSN or other payroll fields.
+	List(ctx context.Context, workspaceID int) ([]domain.Staff, error)
 }
 
 type staffRepository struct {
@@ -38,6 +38,7 @@ func (r *staffRepository) Create(
 
 	query := `
 		INSERT INTO staff (
+			workspace_id,
 			employee_code,
 			first_name,
 			middle_name,
@@ -60,7 +61,7 @@ func (r *staffRepository) Create(
 		VALUES (
 			$1,$2,$3,$4,$5,$6,$7,$8,$9,
 			$10,$11,$12,$13,$14,$15,$16,
-			$17,$18
+			$17,$18,$19
 		)
 		RETURNING id, created_at, updated_at;
 	`
@@ -69,6 +70,7 @@ func (r *staffRepository) Create(
 		ctx,
 		query,
 
+		staff.WorkspaceID,
 		staff.EmployeeCode,
 
 		staff.FirstName,
@@ -115,14 +117,15 @@ func (r *staffRepository) Create(
 // ErrDuplicate is returned when a unique field (such as email) already exists.
 var ErrDuplicate = errors.New("duplicate record")
 
-func (r *staffRepository) List(ctx context.Context) ([]domain.Staff, error) {
+func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.Staff, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT id, COALESCE(employee_code, ''), first_name,
+		SELECT id, workspace_id, COALESCE(employee_code, ''), first_name,
 		       COALESCE(middle_name, ''), last_name, job_role, email,
 		       COALESCE(phone_number, ''), status, created_at, updated_at
 		FROM staff
+		WHERE workspace_id = $1
 		ORDER BY last_name, first_name
-	`)
+	`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list staff: %w", err)
 	}
@@ -132,7 +135,7 @@ func (r *staffRepository) List(ctx context.Context) ([]domain.Staff, error) {
 	for rows.Next() {
 		var s domain.Staff
 		if err := rows.Scan(
-			&s.ID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
+			&s.ID, &s.WorkspaceID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
 			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber,
 			&s.Status, &s.CreatedAt, &s.UpdatedAt,
 		); err != nil {

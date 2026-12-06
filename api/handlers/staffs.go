@@ -32,7 +32,7 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if h.StaffService == nil {
 		data.StaffUnavailable = true
-	} else if staff, err := h.StaffService.ListStaff(r.Context()); err != nil {
+	} else if staff, err := h.StaffService.ListStaff(r.Context(), workspaceID(r)); err != nil {
 		log.Println("❌ ListStaff error:", err)
 		data.StaffUnavailable = true
 	} else {

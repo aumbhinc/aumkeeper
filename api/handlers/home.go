@@ -30,9 +30,14 @@ func (h *HomeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Page:        "home",
 	}
 
+	q := r.URL.Query()
 	h.Renderer.OK(w, "home", &render.RenderData{
 		Title:       layout.Title,
 		Description: layout.Description,
 		Page:        "home",
+		Auth: render.AuthView{
+			Error:  homeErrors[q.Get("err")],
+			Notice: homeNotices[q.Get("msg")],
+		},
 	})
 }

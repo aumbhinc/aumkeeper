@@ -47,33 +47,37 @@ type Board struct {
 	Recent []domain.TimeEntry
 }
 
-func (s *TimeClockService) ClockIn(ctx context.Context, staffID int) (domain.TimeEntry, error) {
-	if staffID <= 0 {
+func (s *TimeClockService) ClockIn(ctx context.Context, workspaceID, staffID int) (domain.TimeEntry, error) {
+	if staffID <= 0 || workspaceID <= 0 {
 		return domain.TimeEntry{}, ErrUnknownStaff
 	}
-	e, err := s.entries.ClockIn(ctx, staffID, s.now())
+	e, err := s.entries.ClockIn(ctx, workspaceID, staffID, s.now())
 	return e, translateClockErr(err)
 }
 
-func (s *TimeClockService) ClockOut(ctx context.Context, staffID int) (domain.TimeEntry, error) {
-	if staffID <= 0 {
+func (s *TimeClockService) ClockOut(ctx context.Context, workspaceID, staffID int) (domain.TimeEntry, error) {
+	if staffID <= 0 || workspaceID <= 0 {
 		return domain.TimeEntry{}, ErrUnknownStaff
 	}
-	e, err := s.entries.ClockOut(ctx, staffID, s.now())
+	e, err := s.entries.ClockOut(ctx, workspaceID, staffID, s.now())
 	return e, translateClockErr(err)
 }
 
-// Board lists active staff with their clock status plus recent shifts.
-func (s *TimeClockService) Board(ctx context.Context) (Board, error) {
-	staff, err := s.staff.List(ctx)
+// Board lists a workspace's active staff with their clock status plus
+// recent shifts.
+func (s *TimeClockService) Board(ctx context.Context, workspaceID int) (Board, error) {
+	if workspaceID <= 0 {
+		return Board{}, ErrNoWorkspace
+	}
+	staff, err := s.staff.List(ctx, workspaceID)
 	if err != nil {
 		return Board{}, err
 	}
-	open, err := s.entries.OpenShifts(ctx)
+	open, err := s.entries.OpenShifts(ctx, workspaceID)
 	if err != nil {
 		return Board{}, err
 	}
-	recent, err := s.entries.Recent(ctx, RecentShiftLimit)
+	recent, err := s.entries.Recent(ctx, workspaceID, RecentShiftLimit)
 	if err != nil {
 		return Board{}, err
 	}

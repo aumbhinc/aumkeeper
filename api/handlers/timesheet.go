@@ -54,7 +54,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	unavailable := h.Service == nil
 	if !unavailable {
 		var err error
-		if ts, err = h.Service.WeeklyTimesheet(r.Context(), start, loc); err != nil {
+		if ts, err = h.Service.WeeklyTimesheet(r.Context(), workspaceID(r), start, loc); err != nil {
 			log.Println("❌ Timesheet error:", err)
 			unavailable = true
 		}

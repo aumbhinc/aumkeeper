@@ -62,7 +62,7 @@ func (h *TimeClockHandler) show(w http.ResponseWriter, r *http.Request) {
 
 	if h.Service == nil {
 		view.Unavailable = true
-	} else if board, err := h.Service.Board(r.Context()); err != nil {
+	} else if board, err := h.Service.Board(r.Context(), workspaceID(r)); err != nil {
 		log.Println("❌ TimeClock board error:", err)
 		view.Unavailable = true
 	} else {
@@ -110,9 +110,9 @@ func (h *TimeClockHandler) act(w http.ResponseWriter, r *http.Request) {
 	action := r.PostFormValue("action")
 	switch action {
 	case "in":
-		_, err = h.Service.ClockIn(r.Context(), staffID)
+		_, err = h.Service.ClockIn(r.Context(), workspaceID(r), staffID)
 	case "out":
-		_, err = h.Service.ClockOut(r.Context(), staffID)
+		_, err = h.Service.ClockOut(r.Context(), workspaceID(r), staffID)
 	default:
 		h.redirect(w, r, staffID, "", "bad")
 		return

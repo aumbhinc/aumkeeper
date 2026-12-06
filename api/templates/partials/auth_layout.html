@@ -1,0 +1,25 @@
+{{ define "auth_head" }}
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>{{ .Title }} • AumKeeper</title>
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/auth.css">
+{{ end }}
+
+{{ define "auth_nav" }}
+<header class="nav">
+    <a class="brand" href="/">
+        <span class="brand-icon">A</span>
+        AumKeeper
+    </a>
+    {{ with .Auth.UserEmail }}
+    <div class="nav-user">
+        <span>{{ . }}</span>
+        <form method="POST" action="/auth/logout">
+            <button class="link-button" type="submit">Sign out</button>
+        </form>
+    </div>
+    {{ end }}
+</header>
+{{ end }}

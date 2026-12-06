@@ -44,11 +44,15 @@ func WeekStart(t time.Time, loc *time.Location) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day()-offset, 0, 0, 0, 0, loc)
 }
 
-// WeeklyTimesheet builds the timesheet for the week containing `day`.
-func (s *TimeClockService) WeeklyTimesheet(ctx context.Context, day time.Time, loc *time.Location) (Timesheet, error) {
+// WeeklyTimesheet builds a workspace's timesheet for the week containing
+// `day`.
+func (s *TimeClockService) WeeklyTimesheet(ctx context.Context, workspaceID int, day time.Time, loc *time.Location) (Timesheet, error) {
+	if workspaceID <= 0 {
+		return Timesheet{}, ErrNoWorkspace
+	}
 	start := WeekStart(day, loc)
 	end := time.Date(start.Year(), start.Month(), start.Day()+7, 0, 0, 0, 0, loc)
-	entries, err := s.entries.Overlapping(ctx, start, end)
+	entries, err := s.entries.Overlapping(ctx, workspaceID, start, end)
 	if err != nil {
 		return Timesheet{}, err
 	}

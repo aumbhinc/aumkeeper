@@ -15,6 +15,7 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -99,6 +100,8 @@ func main() {
 
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
+	var onboardingService *services.OnboardingService
+	var teamService *services.TeamService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -107,6 +110,16 @@ func main() {
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
+		)
+		mailer := mail.FromEnv()
+		onboardingService = services.NewOnboardingService(
+			repository.NewAccountRepository(repos),
+			mailer,
+		)
+		teamService = services.NewTeamService(
+			repository.NewTeamRepository(repos),
+			onboardingService,
+			mailer,
 		)
 
 		log.Println("✅ Services initialized (DB mode)")
@@ -123,6 +136,21 @@ func main() {
 	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
 	timeClockHandler := handlers.NewTimeClockHandler(renderer, timeClockService)
 	timesheetHandler := handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())
+	onboardingHandler := handlers.NewOnboardingHandler(
+		renderer,
+		onboardingService,
+		os.Getenv("BASE_URL"),
+		os.Getenv("APP_ENV") == "development",
+	)
+	teamHandler := handlers.NewTeamHandler(
+		renderer,
+		teamService,
+		os.Getenv("BASE_URL"),
+		os.Getenv("APP_ENV") == "development",
+	)
+	if os.Getenv("BASE_URL") == "" && os.Getenv("APP_ENV") != "development" {
+		log.Println("⚠️ BASE_URL not set: sign-up emails are disabled")
+	}
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {
@@ -150,13 +178,22 @@ func main() {
 
 	// Routes
 	mux.Handle("/", homeHandler)
-	mux.Handle("/dashboard", dashboardHandler)
-	mux.Handle("/staffs", staffsHandler)
-	mux.Handle("/timeclock", timeClockHandler)
-	mux.Handle("/timesheet", timesheetHandler)
+	// App pages need a signed-in user with a workspace (in DB mode).
+	protect := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspace(onboardingService, h)
+	}
+	mux.Handle("/dashboard", protect(dashboardHandler))
+	mux.Handle("/staffs", protect(staffsHandler))
+	mux.Handle("/timeclock", protect(timeClockHandler))
+	mux.Handle("/timesheet", protect(timesheetHandler))
+	mux.Handle("/team", protect(teamHandler))
+	mux.Handle("/team/", protect(teamHandler))
+	mux.Handle("/invite", teamHandler)
+	mux.Handle("/auth/", onboardingHandler)
+	mux.Handle("/onboarding", onboardingHandler)
 
 	if addStaffHandler != nil {
-		mux.Handle("/addstaff", addStaffHandler)
+		mux.Handle("/addstaff", protect(addStaffHandler))
 	} else {
 		mux.HandleFunc("/addstaff", func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "DB not configured", http.StatusServiceUnavailable)

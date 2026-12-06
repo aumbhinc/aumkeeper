@@ -23,10 +23,10 @@ func (f *fakeRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, erro
 	return s, nil
 }
 
-func (f *fakeRepo) List(context.Context) ([]domain.Staff, error) { return f.created, nil }
+func (f *fakeRepo) List(context.Context, int) ([]domain.Staff, error) { return f.created, nil }
 
 func valid() domain.Staff {
-	return domain.Staff{FirstName: "Jane", LastName: "Doe", Role: "Cashier", Email: "jane@example.com", PhoneNumber: "555"}
+	return domain.Staff{WorkspaceID: 1, FirstName: "Jane", LastName: "Doe", Role: "Cashier", Email: "jane@example.com", PhoneNumber: "555"}
 }
 
 func TestCreateStaffValidation(t *testing.T) {
@@ -36,6 +36,7 @@ func TestCreateStaffValidation(t *testing.T) {
 		"email":      func(s *domain.Staff) { s.Email = "" },
 		"job role":   func(s *domain.Staff) { s.Role = "" },
 		"phone":      func(s *domain.Staff) { s.PhoneNumber = "" },
+		"workspace":  func(s *domain.Staff) { s.WorkspaceID = 0 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

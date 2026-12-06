@@ -1,0 +1,40 @@
+{{ define "auth_verify" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    <div class="card">
+        {{ if .Auth.Token }}
+        <ol class="steps" aria-label="Sign-up steps">
+            <li>Check email</li>
+            <li class="current">Confirm</li>
+            <li>Set up workspace</li>
+        </ol>
+
+        <div class="card-icon"><span class="material-icons" aria-hidden="true">lock_open</span></div>
+
+        <h1>Continue to AumKeeper</h1>
+        <p class="lead">Confirm to sign in on this device.</p>
+
+        <form method="POST" action="/auth/verify">
+            <input type="hidden" name="token" value="{{ .Auth.Token }}">
+            <button class="btn btn-primary btn-block" type="submit">Continue →</button>
+        </form>
+        {{ else }}
+        <div class="card-icon"><span class="material-icons" aria-hidden="true">link_off</span></div>
+
+        <h1>Link not valid</h1>
+        {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+        <p class="lead">Sign-in links work once and expire after 20 minutes. Request a new one to continue.</p>
+        <a class="btn btn-primary btn-block" href="/">Get a new link</a>
+        {{ end }}
+    </div>
+</main>
+</body>
+</html>
+{{ end }}

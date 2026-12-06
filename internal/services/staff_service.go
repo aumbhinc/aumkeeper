@@ -18,7 +18,15 @@ func NewStaffService(repo repository.StaffRepository) *StaffService {
 	return &StaffService{repo: repo}
 }
 
+// ErrNoWorkspace is returned when a staff operation has no workspace.
+var ErrNoWorkspace = errors.New("no workspace")
+
+// CreateStaff saves a new staff member in staff.WorkspaceID.
 func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (domain.Staff, error) {
+
+	if staff.WorkspaceID <= 0 {
+		return domain.Staff{}, ErrNoWorkspace
+	}
 
 	// ==============================
 	// 1. REQUIRED SYSTEM FIELDS
@@ -83,9 +91,13 @@ func (s *StaffService) CreateStaff(ctx context.Context, staff domain.Staff) (dom
 	return created, err
 }
 
-// ListStaff returns staff for directory views (no SSN or payroll fields).
-func (s *StaffService) ListStaff(ctx context.Context) ([]domain.Staff, error) {
-	return s.repo.List(ctx)
+// ListStaff returns a workspace's staff for directory views (no SSN or
+// payroll fields).
+func (s *StaffService) ListStaff(ctx context.Context, workspaceID int) ([]domain.Staff, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.List(ctx, workspaceID)
 }
 
 // Simple but safe generator (replace later with SKU service)

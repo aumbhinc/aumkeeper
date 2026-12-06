@@ -60,10 +60,11 @@ func (h *AddStaffHandler) ServeHTTP(
 		}
 
 		staff := domain.Staff{
-			FirstName:  r.FormValue("firstName"),
-			MiddleName: r.FormValue("middleName"),
-			LastName:   r.FormValue("lastName"),
-			Role:       r.FormValue("role"),
+			WorkspaceID: workspaceID(r),
+			FirstName:   r.FormValue("firstName"),
+			MiddleName:  r.FormValue("middleName"),
+			LastName:    r.FormValue("lastName"),
+			Role:        r.FormValue("role"),
 
 			Email:       r.FormValue("email"),
 			PhoneNumber: r.FormValue("phoneNumber"),

@@ -34,19 +34,19 @@ func TestTimeclockFlow(t *testing.T) {
 	}
 
 	repos := repository.New(pool)
+	acct := newAccount(t, ctx, pool, "owner@example.com")
 	staffRepo := repository.NewStaffRepository(repos)
 	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
-		FirstName: "Jane", LastName: "Doe", Role: "Cashier",
+		WorkspaceID: acct.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
 		Email: "flow@example.com", PhoneNumber: "555",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h := handlers.NewTimeClockHandler(
-		render.NewRenderer(loadTemplates(t), false),
-		services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos)),
-	)
+	renderer := render.NewRenderer(loadTemplates(t), false)
+	clock := services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos))
+	h := asAccount(acct, handlers.NewTimeClockHandler(renderer, clock))
 
 	post := func(action string) string {
 		t.Helper()
@@ -113,10 +113,19 @@ func TestTimeclockFlow(t *testing.T) {
 		tue, tue.Add(7*time.Hour+30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	sheet := handlers.NewTimesheetHandler(h.Renderer, h.Service, chicago)
-	sheet.Now = func() time.Time { return tue }
+	sheetH := handlers.NewTimesheetHandler(renderer, clock, chicago)
+	sheetH.Now = func() time.Time { return tue }
+	sheet := asAccount(acct, sheetH)
 
+	// Another workspace's timesheet does not include Jane.
 	rec := httptest.NewRecorder()
+	asAccount(newAccount(t, ctx, pool, "other@example.com"), sheetH).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timesheet?week=2026-12-10", nil))
+	if strings.Contains(rec.Body.String(), "Jane Doe") {
+		t.Error("another workspace's timesheet shows Jane")
+	}
+
+	rec = httptest.NewRecorder()
 	sheet.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timesheet?week=2026-12-10", nil))
 	page := rec.Body.String()
 	for _, want := range []string{"Dec 7 – Dec 13, 2026", "Jane Doe", "7.50", "America/Chicago", "week=2026-11-30", "week=2026-12-14"} {
@@ -172,4 +181,26 @@ func isolatedPool(t *testing.T, ctx context.Context, dbURL, schema string) *pgxp
 		}
 	})
 	return pool
+}
+
+// newAccount creates a user who owns a workspace.
+func newAccount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, email string) domain.Account {
+	t.Helper()
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	u, err := accounts.UpsertUser(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := accounts.CreateWorkspace(ctx, u.ID, "Owner", domain.Workspace{Name: email})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Account{User: u, Workspace: &ws}
+}
+
+// asAccount serves h as if acct were signed in.
+func asAccount(acct domain.Account, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(handlers.WithAccount(r.Context(), acct)))
+	})
 }

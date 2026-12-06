@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 	"time"
+
+	"aumkeeper/internal/domain"
 
 	"aumkeeper/api/viewdata"
 	"aumkeeper/internal/render"
@@ -31,9 +34,26 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		IncludeDashboardJS: true,
 	}
 
-	h.Renderer.OK(w, "dashboard", &render.RenderData{
+	data := &render.RenderData{
 		Title:       layout.Title,
 		Description: layout.Description,
 		Page:        "dashboard",
-	})
+	}
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+		data.Welcome = r.URL.Query().Get("welcome") == "1"
+		data.Joined = r.URL.Query().Get("joined") == "1"
+	}
+	h.Renderer.OK(w, "dashboard", data)
+}
+
+func accountBar(acct domain.Account) render.AccountBar {
+	bar := render.AccountBar{Email: acct.User.Email}
+	if f := strings.Fields(acct.User.FullName); len(f) > 0 {
+		bar.FirstName = f[0]
+	}
+	if acct.Workspace != nil {
+		bar.WorkspaceName = acct.Workspace.Name
+	}
+	return bar
 }

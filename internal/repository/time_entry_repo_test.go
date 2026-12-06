@@ -25,12 +25,15 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, "TRUNCATE staff, time_entries RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := pool.Exec(ctx, "TRUNCATE staff, time_entries, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatal(err)
 	}
 
+	ws := newWorkspace(t, ctx, pool, "tc@example.com").ID
+	otherWS := newWorkspace(t, ctx, pool, "other@example.com").ID
+
 	staff, err := NewStaffRepository(New(pool)).Create(ctx, domain.Staff{
-		EmployeeCode: "EMP-TC", FirstName: "Jane", MiddleName: "Q", LastName: "Doe",
+		WorkspaceID: ws, EmployeeCode: "EMP-TC", FirstName: "Jane", MiddleName: "Q", LastName: "Doe",
 		Role: "Cashier", Email: "tc@example.com", PhoneNumber: "555",
 		TaxFileStatus: "not_filed", PaymentFrequency: "monthly", Status: "active",
 	})
@@ -41,25 +44,30 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 	repo := NewTimeEntryRepository(New(pool))
 	in := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 
-	if _, err := repo.ClockOut(ctx, staff.ID, in); !errors.Is(err, ErrNotClockedIn) {
+	if _, err := repo.ClockOut(ctx, ws, staff.ID, in); !errors.Is(err, ErrNotClockedIn) {
 		t.Fatalf("clock out with no shift: want ErrNotClockedIn, got %v", err)
 	}
-	if _, err := repo.ClockIn(ctx, 999999, in); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.ClockIn(ctx, ws, 999999, in); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown staff: want ErrNotFound, got %v", err)
 	}
 
-	e, err := repo.ClockIn(ctx, staff.ID, in)
+	// Another workspace cannot clock this staff member in or out.
+	if _, err := repo.ClockIn(ctx, otherWS, staff.ID, in); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other workspace clock in: want ErrNotFound, got %v", err)
+	}
+
+	e, err := repo.ClockIn(ctx, ws, staff.ID, in)
 	if err != nil {
 		t.Fatalf("clock in: %v", err)
 	}
 	if e.ID == 0 || !e.ClockIn.Equal(in) {
 		t.Fatalf("unexpected entry: %+v", e)
 	}
-	if _, err := repo.ClockIn(ctx, staff.ID, in.Add(time.Minute)); !errors.Is(err, ErrAlreadyClockedIn) {
+	if _, err := repo.ClockIn(ctx, ws, staff.ID, in.Add(time.Minute)); !errors.Is(err, ErrAlreadyClockedIn) {
 		t.Fatalf("second clock in: want ErrAlreadyClockedIn, got %v", err)
 	}
 
-	open, err := repo.OpenShifts(ctx)
+	open, err := repo.OpenShifts(ctx, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +75,18 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 		t.Fatalf("open shifts: %+v", open)
 	}
 
+	if _, err := repo.ClockOut(ctx, otherWS, staff.ID, in); !errors.Is(err, ErrNotClockedIn) {
+		t.Fatalf("other workspace clock out: want ErrNotClockedIn, got %v", err)
+	}
+	if other, _ := repo.OpenShifts(ctx, otherWS); len(other) != 0 {
+		t.Fatalf("other workspace sees open shifts: %+v", other)
+	}
+	if other, _ := repo.Recent(ctx, otherWS, 10); len(other) != 0 {
+		t.Fatalf("other workspace sees shifts: %+v", other)
+	}
+
 	out := in.Add(8 * time.Hour)
-	closed, err := repo.ClockOut(ctx, staff.ID, out)
+	closed, err := repo.ClockOut(ctx, ws, staff.ID, out)
 	if err != nil {
 		t.Fatalf("clock out: %v", err)
 	}
@@ -77,10 +95,10 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 	}
 
 	// A clock-out earlier than clock-in (clock skew) is clamped, not rejected.
-	if _, err := repo.ClockIn(ctx, staff.ID, out.Add(time.Hour)); err != nil {
+	if _, err := repo.ClockIn(ctx, ws, staff.ID, out.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	skew, err := repo.ClockOut(ctx, staff.ID, out)
+	skew, err := repo.ClockOut(ctx, ws, staff.ID, out)
 	if err != nil {
 		t.Fatalf("skewed clock out: %v", err)
 	}
@@ -88,33 +106,33 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 		t.Fatalf("clock out before clock in: %+v", skew)
 	}
 
-	recent, err := repo.Recent(ctx, 10)
+	recent, err := repo.Recent(ctx, ws, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(recent) != 2 || recent[0].StaffName != "Jane Q Doe" || recent[1].ID != e.ID {
 		t.Fatalf("recent: %+v", recent)
 	}
-	if open, _ := repo.OpenShifts(ctx); len(open) != 0 {
+	if open, _ := repo.OpenShifts(ctx, ws); len(open) != 0 {
 		t.Fatalf("no shifts should be open: %+v", open)
 	}
 
 	// Overlapping: the 09:00–17:00 shift overlaps a window ending at 10:00
 	// and one starting at 16:00, but not one starting exactly at 17:00.
-	got, err := repo.Overlapping(ctx, in.Add(-time.Hour), in.Add(time.Hour))
+	got, err := repo.Overlapping(ctx, ws, in.Add(-time.Hour), in.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].ID != e.ID || got[0].StaffName != "Jane Q Doe" {
 		t.Fatalf("overlapping morning: %+v", got)
 	}
-	if got, _ := repo.Overlapping(ctx, out, out.Add(30*time.Minute)); len(got) != 0 {
+	if got, _ := repo.Overlapping(ctx, ws, out, out.Add(30*time.Minute)); len(got) != 0 {
 		t.Fatalf("window starting at clock-out must not match: %+v", got)
 	}
-	if _, err := repo.ClockIn(ctx, staff.ID, out.Add(48*time.Hour)); err != nil {
+	if _, err := repo.ClockIn(ctx, ws, staff.ID, out.Add(48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = repo.Overlapping(ctx, out.Add(72*time.Hour), out.Add(73*time.Hour))
+	got, _ = repo.Overlapping(ctx, ws, out.Add(72*time.Hour), out.Add(73*time.Hour))
 	if len(got) != 1 || got[0].ClockOut != nil {
 		t.Fatalf("open shift should overlap later windows: %+v", got)
 	}

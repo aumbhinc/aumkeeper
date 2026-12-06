@@ -113,22 +113,22 @@ func TestWeeklyTimesheetUsesRepository(t *testing.T) {
 	svc := NewTimeClockService(&fakeRepo{}, entries)
 	clockIn := time.Date(2026, 12, 8, 9, 0, 0, 0, loc)
 	svc.now = func() time.Time { return clockIn }
-	if _, err := svc.ClockIn(context.Background(), 1); err != nil {
+	if _, err := svc.ClockIn(context.Background(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	svc.now = func() time.Time { return clockIn.Add(3 * time.Hour) }
-	if _, err := svc.ClockOut(context.Background(), 1); err != nil {
+	if _, err := svc.ClockOut(context.Background(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	ts, err := svc.WeeklyTimesheet(context.Background(), clockIn, loc)
+	ts, err := svc.WeeklyTimesheet(context.Background(), 1, clockIn, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ts.Rows) != 1 || ts.Rows[0].Daily[1] != 3*time.Hour {
 		t.Fatalf("unexpected timesheet: %+v", ts.Rows)
 	}
-	other, _ := svc.WeeklyTimesheet(context.Background(), clockIn.AddDate(0, 0, 7), loc)
+	other, _ := svc.WeeklyTimesheet(context.Background(), 1, clockIn.AddDate(0, 0, 7), loc)
 	if len(other.Rows) != 0 {
 		t.Fatalf("next week should be empty: %+v", other.Rows)
 	}
