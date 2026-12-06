@@ -71,7 +71,9 @@ func main() {
 			log.Fatalf("❌ database connection failed: %v", err)
 		}
 
-		if err := dbPool.Ping(ctx); err != nil {
+		// The database may still be starting (e.g. a stopped Fly Postgres
+		// machine waking up), so retry for a while before giving up.
+		if err := pingWithRetry(ctx, dbPool, 2*time.Minute); err != nil {
 			log.Fatalf("❌ database ping failed: %v", err)
 		}
 
@@ -215,4 +217,31 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// pingWithRetry pings the database with exponential backoff (1s up to 10s)
+// until it answers or maxWait has passed.
+func pingWithRetry(ctx context.Context, pool *pgxpool.Pool, maxWait time.Duration) error {
+	deadline := time.Now().Add(maxWait)
+	delay := time.Second
+	for attempt := 1; ; attempt++ {
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := pool.Ping(pingCtx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if time.Now().Add(delay).After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		log.Printf("⏳ database not ready (attempt %d): %v; retrying in %s", attempt, err, delay)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if delay < 10*time.Second {
+			delay *= 2
+		}
+	}
 }
