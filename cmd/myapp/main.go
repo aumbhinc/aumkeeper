@@ -9,10 +9,12 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // embed timezone data so APP_TIMEZONE works in any image
 
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -120,6 +122,7 @@ func main() {
 	dashboardHandler := handlers.NewDashboardHandler(renderer)
 	staffsHandler := handlers.NewStaffsHandler(renderer, staffService)
 	timeClockHandler := handlers.NewTimeClockHandler(renderer, timeClockService)
+	timesheetHandler := handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())
 
 	var addStaffHandler *handlers.AddStaffHandler
 	if staffService != nil {
@@ -150,6 +153,7 @@ func main() {
 	mux.Handle("/dashboard", dashboardHandler)
 	mux.Handle("/staffs", staffsHandler)
 	mux.Handle("/timeclock", timeClockHandler)
+	mux.Handle("/timesheet", timesheetHandler)
 
 	if addStaffHandler != nil {
 		mux.Handle("/addstaff", addStaffHandler)
