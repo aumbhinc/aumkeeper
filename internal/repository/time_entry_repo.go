@@ -1,0 +1,128 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+var (
+	// ErrAlreadyClockedIn is returned when the staff member has an open shift.
+	ErrAlreadyClockedIn = errors.New("already clocked in")
+	// ErrNotClockedIn is returned on clock-out when there is no open shift.
+	ErrNotClockedIn = errors.New("not clocked in")
+	// ErrNotFound is returned when a referenced record does not exist.
+	ErrNotFound = errors.New("not found")
+)
+
+type TimeEntryRepository interface {
+	// ClockIn opens a shift for staffID starting at `at`.
+	ClockIn(ctx context.Context, staffID int, at time.Time) (domain.TimeEntry, error)
+	// ClockOut closes staffID's open shift at `at`.
+	ClockOut(ctx context.Context, staffID int, at time.Time) (domain.TimeEntry, error)
+	// OpenShifts returns every open shift, keyed by staff ID.
+	OpenShifts(ctx context.Context) (map[int]domain.TimeEntry, error)
+	// Recent returns the latest shifts (newest clock-in first) with staff names.
+	Recent(ctx context.Context, limit int) ([]domain.TimeEntry, error)
+}
+
+type timeEntryRepository struct {
+	repos *Repositories
+}
+
+func NewTimeEntryRepository(r *Repositories) TimeEntryRepository {
+	return &timeEntryRepository{repos: r}
+}
+
+func (r *timeEntryRepository) ClockIn(ctx context.Context, staffID int, at time.Time) (domain.TimeEntry, error) {
+	e := domain.TimeEntry{StaffID: staffID}
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO time_entries (staff_id, clock_in)
+		VALUES ($1, $2)
+		RETURNING id, clock_in
+	`, staffID, at).Scan(&e.ID, &e.ClockIn)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			switch pgErr.Code {
+			case "23505": // unique_violation: idx_time_entries_one_open
+				return domain.TimeEntry{}, ErrAlreadyClockedIn
+			case "23503": // foreign_key_violation: unknown staff
+				return domain.TimeEntry{}, ErrNotFound
+			}
+		}
+		return domain.TimeEntry{}, fmt.Errorf("clock in: %w", err)
+	}
+	return e, nil
+}
+
+func (r *timeEntryRepository) ClockOut(ctx context.Context, staffID int, at time.Time) (domain.TimeEntry, error) {
+	e := domain.TimeEntry{StaffID: staffID}
+	var out time.Time
+	err := r.repos.DB.QueryRow(ctx, `
+		UPDATE time_entries
+		SET clock_out = GREATEST($2, clock_in), updated_at = NOW()
+		WHERE staff_id = $1 AND clock_out IS NULL
+		RETURNING id, clock_in, clock_out
+	`, staffID, at).Scan(&e.ID, &e.ClockIn, &out)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.TimeEntry{}, ErrNotClockedIn
+	}
+	if err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("clock out: %w", err)
+	}
+	e.ClockOut = &out
+	return e, nil
+}
+
+func (r *timeEntryRepository) OpenShifts(ctx context.Context) (map[int]domain.TimeEntry, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT id, staff_id, clock_in FROM time_entries WHERE clock_out IS NULL
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("open shifts: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[int]domain.TimeEntry{}
+	for rows.Next() {
+		var e domain.TimeEntry
+		if err := rows.Scan(&e.ID, &e.StaffID, &e.ClockIn); err != nil {
+			return nil, fmt.Errorf("scan open shift: %w", err)
+		}
+		out[e.StaffID] = e
+	}
+	return out, rows.Err()
+}
+
+func (r *timeEntryRepository) Recent(ctx context.Context, limit int) ([]domain.TimeEntry, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT t.id, t.staff_id,
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
+		       t.clock_in, t.clock_out
+		FROM time_entries t
+		JOIN staff s ON s.id = t.staff_id
+		ORDER BY t.clock_in DESC, t.id DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("recent shifts: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.TimeEntry
+	for rows.Next() {
+		var e domain.TimeEntry
+		if err := rows.Scan(&e.ID, &e.StaffID, &e.StaffName, &e.ClockIn, &e.ClockOut); err != nil {
+			return nil, fmt.Errorf("scan shift: %w", err)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

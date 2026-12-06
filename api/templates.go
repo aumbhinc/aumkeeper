@@ -33,6 +33,10 @@ func FuncMap() template.FuncMap {
 			return fmt.Sprintf("$%.2f", v)
 		},
 
+		// add1 helper: increment a counter inside a template loop
+		// Usage: {{ $n = add1 $n }}
+		"add1": func(n int) int { return n + 1 },
+
 		// optional: safe default helper for template data
 		// Usage: {{ default "fallback" .SomeValue }}
 		"default": func(def any, val any) any {

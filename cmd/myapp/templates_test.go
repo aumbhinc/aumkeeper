@@ -30,6 +30,7 @@ func TestPagesRenderWithoutDB(t *testing.T) {
 		"/":          handlers.NewHomeHandler(r),
 		"/dashboard": handlers.NewDashboardHandler(r),
 		"/staffs":    handlers.NewStaffsHandler(r, nil),
+		"/timeclock": handlers.NewTimeClockHandler(r, nil),
 	}
 	for path, h := range pages {
 		rec := httptest.NewRecorder()
@@ -46,5 +47,26 @@ func TestPagesRenderWithoutDB(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "John Doe") {
 		t.Error("staffs page still contains hardcoded sample staff")
+	}
+}
+
+func TestTimeclockPageWithoutDB(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+	h := handlers.NewTimeClockHandler(r, nil)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timeclock", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "Timeclock is unavailable") {
+		t.Error("timeclock page should explain it is unavailable without a DB")
+	}
+	if strings.Contains(body, "John Doe") || strings.Contains(body, "Rachel Ying") {
+		t.Error("timeclock page still contains hardcoded sample staff")
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/timeclock", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("POST without DB: want 503, got %d", rec.Code)
 	}
 }

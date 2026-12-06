@@ -24,7 +24,7 @@ func TestStaffRepositoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, "TRUNCATE staff RESTART IDENTITY"); err != nil {
+	if _, err := pool.Exec(ctx, "TRUNCATE staff RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatal(err)
 	}
 
