@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -102,6 +103,42 @@ func TestTimeclockFlow(t *testing.T) {
 	}
 	if loc := post("out"); !strings.Contains(loc, "err=not_in") {
 		t.Fatalf("clock out when not in: %q", loc)
+	}
+
+	// Timesheet: a 7.5h shift last Tuesday, seeded directly.
+	chicago, _ := time.LoadLocation("America/Chicago")
+	tue := time.Date(2026, 12, 8, 9, 0, 0, 0, chicago)
+	if _, err := pool.Exec(ctx,
+		"INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES (1, $1, $2)",
+		tue, tue.Add(7*time.Hour+30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	sheet := handlers.NewTimesheetHandler(h.Renderer, h.Service, chicago)
+	sheet.Now = func() time.Time { return tue }
+
+	rec := httptest.NewRecorder()
+	sheet.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timesheet?week=2026-12-10", nil))
+	page := rec.Body.String()
+	for _, want := range []string{"Dec 7 – Dec 13, 2026", "Jane Doe", "7.50", "America/Chicago", "week=2026-11-30", "week=2026-12-14"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("timesheet page missing %q", want)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	sheet.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timesheet?week=2026-12-07&format=csv", nil))
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Fatalf("csv content type: %q", ct)
+	}
+	csvBody := rec.Body.String()
+	if !strings.Contains(csvBody, "Total hours") || !strings.Contains(csvBody, "1,Jane Doe,0.00,7.50,0.00,0.00,0.00,0.00,0.00,7.50,0.00,no") {
+		t.Fatalf("csv:\n%s", csvBody)
+	}
+
+	rec = httptest.NewRecorder()
+	sheet.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timesheet?week=nope", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("bad week: want 400, got %d", rec.Code)
 	}
 }
 
