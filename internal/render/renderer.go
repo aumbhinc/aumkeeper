@@ -77,6 +77,28 @@ type RenderData struct {
 	Ledger LedgerView
 	// Payroll is the view model for the payroll page.
 	Payroll PayrollView
+	// Compliance is the view model for the compliance checklist.
+	Compliance ComplianceView
+}
+
+// ComplianceView is everything the compliance page renders.
+type ComplianceView struct {
+	Unavailable bool
+	Checks      []ComplianceRow
+	Open        int // failing checks
+	Passed      int
+}
+
+// ComplianceRow is one checklist item.
+type ComplianceRow struct {
+	Area     string
+	Severity string
+	Title    string
+	Fix      string
+	Link     string
+	Count    int
+	Examples []string
+	More     int // affected beyond the examples
 }
 
 // PayrollView is everything the payroll page renders.
