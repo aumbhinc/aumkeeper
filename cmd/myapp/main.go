@@ -215,6 +215,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var teamService *services.TeamService
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
+	var dashboardService *services.DashboardService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -224,6 +225,11 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
+		)
+		dashboardService = services.NewDashboardService(
+			repository.NewDashboardRepository(repos),
+			timeClockService,
+			config.Location(),
 		)
 		mailer := mail.FromEnv()
 		onboardingService = services.NewOnboardingService(
@@ -265,7 +271,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
-	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer)))
+	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))

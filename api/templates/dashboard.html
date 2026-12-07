@@ -9,7 +9,6 @@
 <title>AumKeeper • Business Operating System</title>
 
 <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <style>
 
@@ -344,6 +343,190 @@ a.btn.primary{
     }
 }
 
+
+/* =========================
+   LIVE DASHBOARD
+========================= */
+
+.nav-label{
+    margin:16px 12px 6px;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:.06em;
+    color:var(--muted);
+}
+
+.nav-item.soon{
+    color:#94a3b8;
+    cursor:default;
+}
+
+.nav-item.soon:hover{
+    background:none;
+}
+
+a.kpi{
+    display:block;
+    color:inherit;
+    text-decoration:none;
+    transition:.2s ease;
+}
+
+a.kpi:hover{
+    border-color:#bae6fd;
+}
+
+.kpi small{
+    display:block;
+    margin-top:4px;
+    font-size:12px;
+    color:var(--muted);
+}
+
+.warn-text{
+    color:#b45309;
+    font-weight:600;
+}
+
+.card-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    margin-bottom:12px;
+}
+
+.card-head h3{
+    font-size:15px;
+}
+
+a.sub{
+    text-decoration:none;
+    color:var(--primary-dark);
+}
+
+.card.empty{
+    margin-bottom:18px;
+    font-size:14px;
+}
+
+.bars{
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    gap:10px;
+    height:200px;
+}
+
+.bar-col{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:6px;
+    min-width:0;
+}
+
+.bar-track{
+    flex:1;
+    width:100%;
+    max-width:42px;
+    display:flex;
+    align-items:flex-end;
+    background:#f1f5f9;
+    border-radius:10px;
+    overflow:hidden;
+}
+
+.bar{
+    width:100%;
+    background:linear-gradient(180deg,var(--primary),var(--primary-dark));
+    border-radius:10px 10px 0 0;
+}
+
+.bar-value{
+    font-size:11px;
+    color:var(--muted);
+    min-height:14px;
+    white-space:nowrap;
+}
+
+.bar-label{
+    font-size:12px;
+    color:var(--muted);
+}
+
+.bar-col.today .bar-label{
+    color:var(--primary-dark);
+    font-weight:700;
+}
+
+a.item{
+    color:inherit;
+    text-decoration:none;
+}
+
+a.item:hover{
+    background:#eef7ff;
+}
+
+.item.done{
+    color:var(--muted);
+    text-decoration:line-through;
+}
+
+.item.done .material-icons{
+    color:#16a34a;
+    text-decoration:none;
+}
+
+.item .material-icons{
+    font-size:18px;
+}
+
+.right-text{
+    text-align:right;
+}
+
+.pill{
+    display:inline-block;
+    padding:2px 8px;
+    border-radius:999px;
+    background:#dcfce7;
+    color:#166534;
+    font-size:12px;
+    font-weight:600;
+}
+
+@media(max-width:800px){
+    .layout{
+        grid-template-columns:1fr;
+    }
+    .sidebar{
+        display:none;
+    }
+    .kpis{
+        grid-template-columns:repeat(2,1fr);
+    }
+    .grid{
+        grid-template-columns:1fr;
+    }
+    body{
+        overflow:auto;
+        height:auto;
+    }
+    .header{
+        align-items:flex-start;
+        gap:12px;
+    }
+    .account span{
+        display:none;
+    }
+    .quick-actions{
+        flex-wrap:wrap;
+    }
+    .quick-actions .btn{
+        padding:8px 10px;
+    }
+}
+
 </style>
 
 </head>
@@ -362,19 +545,21 @@ a.btn.primary{
         AumKeeper
     </div>
 
-    <a class="nav-item active" href="#"><span class="material-icons">dashboard</span>Dashboard</a>
-    <a class="nav-item" href="#"><span class="material-icons">leaderboard</span>Executive</a>
-    <a class="nav-item" href="#"><span class="material-icons">account_balance</span>Ledger</a>
-    <a class="nav-item" href="#"><span class="material-icons">receipt_long</span>Invoices</a>
-    <a class="nav-item" href="#"><span class="material-icons">payments</span>Payroll</a>
-    <a class="nav-item" href="#"><span class="material-icons">inventory_2</span>Products</a>
-    <a class="nav-item" href="#"><span class="material-icons">shopping_cart</span>Orders</a>
-    <a class="nav-item" href="/customers"><span class="material-icons">group</span>Customers</a>
-    <a class="nav-item" href="/staffs"><span class="material-icons">badge</span>Staff</a>
-    <a class="nav-item" href="/timeclock"><span class="material-icons">schedule</span>Timeclock</a>
-    <a class="nav-item" href="/team"><span class="material-icons">groups</span>Team</a>
-    <a class="nav-item" href="#"><span class="material-icons">rule</span>Compliance</a>
-    <a class="nav-item" href="#"><span class="material-icons">settings</span>Settings</a>
+    <nav aria-label="Main">
+    <a class="nav-item active" href="/dashboard" aria-current="page"><span class="material-icons" aria-hidden="true">dashboard</span>Dashboard</a>
+    <a class="nav-item" href="/staffs"><span class="material-icons" aria-hidden="true">badge</span>Staff</a>
+    <a class="nav-item" href="/timeclock"><span class="material-icons" aria-hidden="true">schedule</span>Timeclock</a>
+    <a class="nav-item" href="/timesheet"><span class="material-icons" aria-hidden="true">event_note</span>Timesheet</a>
+    <a class="nav-item" href="/customers"><span class="material-icons" aria-hidden="true">group</span>Customers</a>
+    <a class="nav-item" href="/team"><span class="material-icons" aria-hidden="true">groups</span>Team</a>
+    <a class="nav-item" href="/billing"><span class="material-icons" aria-hidden="true">credit_card</span>Billing</a>
+
+    <div class="nav-label">Coming soon</div>
+    <span class="nav-item soon"><span class="material-icons" aria-hidden="true">payments</span>Payroll</span>
+    <span class="nav-item soon"><span class="material-icons" aria-hidden="true">receipt_long</span>Invoices</span>
+    <span class="nav-item soon"><span class="material-icons" aria-hidden="true">shopping_cart</span>Orders</span>
+    <span class="nav-item soon"><span class="material-icons" aria-hidden="true">inventory_2</span>Products</span>
+    </nav>
 
 </aside>
 
@@ -454,80 +639,108 @@ a.btn.primary{
 
     <!-- QUICK ACTIONS -->
     <div class="quick-actions">
-        <a class="btn primary" href="/addstaff">+ Add Staff</a>
-        <button class="btn">+ Invoice</button>
-        <button class="btn">+ Product</button>
-        <button class="btn">+ Order</button>
+        <a class="btn primary" href="/addstaff">+ Add staff</a>
+        <a class="btn" href="/timeclock">Clock in / out</a>
+        <a class="btn" href="/addcustomer">+ Add customer</a>
+        <a class="btn" href="/timesheet">This week's timesheet</a>
     </div>
+
+    {{ with .Dashboard }}
+    {{ if .Unavailable }}
+    <div class="card empty" role="status">
+        <strong>Your numbers can't be loaded right now.</strong>
+        Please refresh in a few seconds.
+    </div>
+    {{ else }}
 
     <!-- KPI -->
     <div class="kpis">
-
-        <div class="kpi">
-            <h3>Net Worth</h3>
-            <p>$2.1M</p>
-        </div>
-
-        <div class="kpi">
-            <h3>Assets</h3>
-            <p>$3.4M</p>
-        </div>
-
-        <div class="kpi">
-            <h3>Liabilities</h3>
-            <p>$1.3M</p>
-        </div>
-
-        <div class="kpi">
-            <h3>Profit</h3>
-            <p>$420K</p>
-        </div>
-
+        <a class="kpi" href="/staffs">
+            <h3>Active staff</h3>
+            <p>{{ .ActiveStaff }}</p>
+            <small>{{ if ne .ActiveStaff .TotalStaff }}{{ .TotalStaff }} on file{{ else }}on your team{{ end }}</small>
+        </a>
+        <a class="kpi" href="/timeclock">
+            <h3>On the clock now</h3>
+            <p>{{ .OnClockCount }}</p>
+            <small>{{ if .OnClockCount }}working right now{{ else }}nobody clocked in{{ end }}</small>
+        </a>
+        <a class="kpi" href="/timesheet">
+            <h3>Hours this week</h3>
+            <p>{{ .WeekHours }}</p>
+            <small>{{ with .WeekOvertime }}<span class="warn-text">{{ . }} overtime</span>{{ else }}no overtime{{ end }}</small>
+        </a>
+        <a class="kpi" href="/customers">
+            <h3>Customers</h3>
+            <p>{{ .Customers }}</p>
+            <small>{{ if .NewCustomers }}+{{ .NewCustomers }} this month{{ else }}none new this month{{ end }}</small>
+        </a>
     </div>
 
-    <!-- CHARTS -->
+    <!-- CHART + ON THE CLOCK -->
     <div class="grid">
-
         <div class="card">
-            <canvas id="chart1"></canvas>
+            <div class="card-head">
+                <h3>Hours worked</h3>
+                <span class="sub">{{ .WeekRange }}</span>
+            </div>
+            <div class="bars" role="img" aria-label="Hours worked each day this week">
+                {{ range .Days }}
+                <div class="bar-col{{ if .Today }} today{{ end }}">
+                    <span class="bar-value">{{ .Hours }}</span>
+                    <div class="bar-track"><div class="bar" style="height: {{ .Percent }}%"></div></div>
+                    <span class="bar-label">{{ .Label }}</span>
+                </div>
+                {{ end }}
+            </div>
         </div>
 
         <div class="card">
-            <canvas id="chart2"></canvas>
+            <div class="card-head">
+                <h3>On the clock</h3>
+                <a class="sub" href="/timeclock">Timeclock →</a>
+            </div>
+            {{ range .OnClock }}
+            <div class="item">
+                <div><strong>{{ .Name }}</strong>{{ with .Role }}<div class="sub">{{ . }}</div>{{ end }}</div>
+                <div class="right-text"><div>{{ .For }}</div><div class="sub">since {{ .Since }}</div></div>
+            </div>
+            {{ else }}
+            <p class="sub">Nobody is clocked in.</p>
+            {{ end }}
         </div>
-
     </div>
 
-    <!-- TABLE -->
+    <!-- RECENT SHIFTS -->
     <div class="card">
-
-        <h3 style="margin-bottom:10px;">Recent Transactions</h3>
-
+        <div class="card-head">
+            <h3>Recent shifts</h3>
+            <a class="sub" href="/timesheet">Full timesheet →</a>
+        </div>
+        {{ if .Recent }}
         <table>
+            <thead>
+            <tr><th>Staff</th><th>Date</th><th>In</th><th>Out</th><th>Length</th></tr>
+            </thead>
+            <tbody>
+            {{ range .Recent }}
             <tr>
-                <th>Date</th>
-                <th>Account</th>
-                <th>Debit</th>
-                <th>Credit</th>
+                <td>{{ .Name }}</td>
+                <td>{{ .Date }}</td>
+                <td>{{ .In }}</td>
+                <td>{{ if .Open }}<span class="pill">On the clock</span>{{ else }}{{ .Out }}{{ end }}</td>
+                <td>{{ .Length }}</td>
             </tr>
-
-            <tr>
-                <td>2026-02-12</td>
-                <td>Cash</td>
-                <td>500</td>
-                <td>-</td>
-            </tr>
-
-            <tr>
-                <td>2026-02-12</td>
-                <td>Revenue</td>
-                <td>-</td>
-                <td>500</td>
-            </tr>
-
+            {{ end }}
+            </tbody>
         </table>
-
+        {{ else }}
+        <p class="sub">No shifts yet. Clock someone in from the <a href="/timeclock">Timeclock</a>.</p>
+        {{ end }}
     </div>
+
+    {{ end }}
+    {{ end }}
 
 </main>
 
@@ -536,71 +749,42 @@ a.btn.primary{
 ========================= -->
 <aside class="right">
 
+    {{ with .Dashboard }}{{ if not .Unavailable }}
+    {{ if lt .SetupDone (len .Setup) }}
     <div class="section">
-        <h4>Accounting</h4>
-
-        <div class="item">Assets <span>+39%</span></div>
-        <div class="item">Liabilities <span>-9%</span></div>
-        <div class="item">Revenue <span>+21%</span></div>
-        <div class="item">Expenses <span>+7%</span></div>
-
+        <h4>Getting started · {{ .SetupDone }} of {{ len .Setup }}</h4>
+        {{ range .Setup }}
+        {{ if .Done }}
+        <div class="item done"><span>{{ .Label }}</span><span class="material-icons" aria-label="Done">check_circle</span></div>
+        {{ else }}
+        <a class="item" href="{{ .Href }}"><span>{{ .Label }}</span><span class="material-icons" aria-hidden="true">chevron_right</span></a>
+        {{ end }}
+        {{ end }}
     </div>
+    {{ end }}
 
     <div class="section">
-        <h4>Operations</h4>
-
-        <div class="item">Sales</div>
-        <div class="item">Purchases</div>
-        <div class="item">Inventory</div>
-
+        <h4>Team</h4>
+        <a class="item" href="/team"><span>People with access</span><span>{{ .Members }}</span></a>
+        {{ if .PendingInvites }}
+        <a class="item" href="/team"><span>Invites waiting</span><span>{{ .PendingInvites }}</span></a>
+        {{ end }}
     </div>
+    {{ end }}{{ end }}
 
     <div class="section">
-        <h4>HR</h4>
-
-        <div class="item">Employees</div>
-        <div class="item">Payroll</div>
-
-    </div>
-
-    <div class="section">
-        <h4>System</h4>
-
-        <div class="item">API</div>
-        <div class="item">Logs</div>
-
+        <h4>Plan</h4>
+        {{ with .Account }}
+        <a class="item" href="/billing">
+            <span>{{ if .PlanEnded }}Ended{{ else if .PaymentDue }}Payment failed{{ else if .TrialDaysLeft }}Free trial{{ else }}Active{{ end }}</span>
+            <span>{{ if .TrialDaysLeft }}{{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left{{ else }}Manage{{ end }}</span>
+        </a>
+        {{ end }}
     </div>
 
 </aside>
 
 </div>
-
-<script>
-
-new Chart(document.getElementById('chart1'),{
-    type:'line',
-    data:{
-        labels:['Mon','Tue','Wed','Thu','Fri'],
-        datasets:[{
-            data:[12,19,14,22,30],
-            borderColor:'#0ea5e9',
-            fill:true
-        }]
-    }
-});
-
-new Chart(document.getElementById('chart2'),{
-    type:'doughnut',
-    data:{
-        labels:['Assets','Liabilities','Equity'],
-        datasets:[{
-            data:[45,25,30],
-            backgroundColor:['#0ea5e9','#ff9f0a','#34c759']
-        }]
-    }
-});
-
-</script>
 
 </body>
 </html>

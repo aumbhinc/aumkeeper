@@ -91,6 +91,68 @@ type RenderData struct {
 	Customers CustomersView
 	// Billing is the view model for the billing page.
 	Billing BillingView
+	// Dashboard is the view model for the dashboard.
+	Dashboard DashboardView
+}
+
+// DashboardView is everything the dashboard renders.
+type DashboardView struct {
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// CanManage is set for owners and admins (billing, invites).
+	CanManage bool
+
+	ActiveStaff    int
+	TotalStaff     int
+	OnClockCount   int
+	WeekHours      string // e.g. "32h 15m"
+	WeekOvertime   string // "" when there is no overtime
+	WeekRange      string // e.g. "Dec 7 – Dec 13, 2026"
+	Customers      int
+	NewCustomers   int // this month
+	Members        int
+	PendingInvites int
+
+	Days    []DashboardDay
+	OnClock []DashboardOnClock
+	Recent  []DashboardShift
+
+	// Setup is the getting-started checklist; hidden once every step is done.
+	Setup     []SetupStep
+	SetupDone int
+}
+
+// DashboardDay is one bar of the hours-this-week chart.
+type DashboardDay struct {
+	Label   string // "Mon"
+	Hours   string // "7h 30m", or "" for none
+	Percent int    // bar height relative to the busiest day
+	Today   bool
+}
+
+// DashboardOnClock is someone clocked in right now.
+type DashboardOnClock struct {
+	Name  string
+	Role  string
+	Since string // "9:02 AM"
+	For   string // "3h 12m"
+}
+
+// DashboardShift is one recent shift.
+type DashboardShift struct {
+	Name   string
+	Date   string // "Mon, Dec 7"
+	In     string
+	Out    string // "" while open
+	Length string
+	Open   bool
+}
+
+// SetupStep is one getting-started task.
+type SetupStep struct {
+	Label string
+	Href  string
+	Done  bool
 }
 
 // BillingView is everything the billing page renders.
