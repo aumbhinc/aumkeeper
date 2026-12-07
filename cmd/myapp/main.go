@@ -217,12 +217,16 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var billingService *services.BillingService
 	var dashboardService *services.DashboardService
 	var taskService *services.TaskService
+	var productService *services.ProductService
+	var orderService *services.OrderService
 
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
 		staffService = services.NewStaffService(staffRepo).WithSSNCipher(ssnCipher)
 		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
+		productService = services.NewProductService(repository.NewProductRepository(repos))
+		orderService = services.NewOrderService(repository.NewOrderRepository(repos), config.Location())
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
@@ -285,6 +289,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
+	mux.Handle("/products", protect(handlers.NewProductsHandler(renderer, productService)))
+	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
+	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
+	mux.Handle("/orders", ordersHandler)
+	mux.Handle("/orders/", ordersHandler)
+	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)

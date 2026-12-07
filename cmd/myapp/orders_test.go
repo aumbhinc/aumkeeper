@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+func TestOrdersWithoutDB(t *testing.T) {
+	h := handlers.NewOrdersHandler(render.NewRenderer(loadTemplates(t), false), nil, nil, nil, nil)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
+	if !strings.Contains(rec.Body.String(), "Orders are unavailable right now") {
+		t.Error("orders page should explain it is unavailable without a DB")
+	}
+	for _, path := range []string{"/addorder", "/orders/1/status"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("POST %s without DB: want 503, got %d", path, rec.Code)
+		}
+	}
+}
+
+func TestOrderTemplatesRenderData(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+
+	rec := httptest.NewRecorder()
+	r.OK(rec, "orders", &render.RenderData{Orders: render.OrdersView{
+		SelectedID: 2,
+		Notice:     "ORD-0002 was placed.",
+		Rows: []render.OrderRow{
+			{ID: 2, Code: "ORD-0002", Customer: "Acme", Date: "Dec 6, 2026", Status: "open", Total: 38.97, Open: true,
+				Items: []render.OrderItemRow{{SKU: "RICE", Name: "Rice", Quantity: 3, UnitPrice: 12.99, LineTotal: 38.97}}},
+			{ID: 1, Code: "ORD-0001", Customer: "Ann Lee", Date: "Dec 5, 2026", Status: "cancelled", Total: 5},
+		},
+	}})
+	body := rec.Body.String()
+	for _, want := range []string{"ORD-0002 was placed.", "$38.97", `action="/orders/2/status"`, "Mark fulfilled", "Ann Lee"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("orders page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `action="/orders/1/status"`) {
+		t.Error("a cancelled order must not offer status buttons")
+	}
+
+	rec = httptest.NewRecorder()
+	r.RenderStatus(rec, http.StatusUnprocessableEntity, "addorder", &render.RenderData{
+		Errors: map[string]string{"items": "Not enough stock: only 1 of Rice left."},
+		Orders: render.OrdersView{
+			Form:      render.OrderForm{CustomerID: 7, OrderDate: "2026-12-06", Lines: []render.OrderLine{{ProductID: 3, Quantity: "5"}}},
+			Customers: []render.OrderOption{{ID: 7, Label: "Acme"}},
+			Products:  []render.OrderOption{{ID: 3, Label: "Rice (RICE)", Price: 12.99, Stock: 1}},
+		},
+	})
+	body = rec.Body.String()
+	for _, want := range []string{"Not enough stock: only 1 of Rice left.", `value="7" selected`, `value="3" data-price="12.99" selected`, `value="5"`, `value="2026-12-06"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("add order form missing %q", want)
+		}
+	}
+}
+
+// End-to-end: real templates, handler, services and database.
+// Runs only against a disposable database (TEST_DATABASE_URL).
+func TestOrdersFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_orders")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := repository.New(pool)
+	customers := services.NewCustomerService(repository.NewCustomerRepository(repos))
+	products := services.NewProductService(repository.NewProductRepository(repos))
+	orders := services.NewOrderService(repository.NewOrderRepository(repos), nil)
+	h := handlers.NewOrdersHandler(render.NewRenderer(loadTemplates(t), false), orders, customers, products, nil)
+
+	owner := newAccount(t, ctx, pool, "owner@example.com")
+	other := newAccount(t, ctx, pool, "other@example.com")
+	ws := owner.Workspace.ID
+
+	cust, err := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, Company: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rice, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "RICE", Name: "Rice", Price: 12.99, StockQuantity: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	do := func(acct domain.Account, method, target string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if form != nil {
+			req = httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req = httptest.NewRequest(method, target, nil)
+		}
+		rec := httptest.NewRecorder()
+		asAccount(acct, h).ServeHTTP(rec, req)
+		return rec
+	}
+	// The form lists the workspace's customer and product.
+	if body := do(owner, http.MethodGet, "/addorder", nil).Body.String(); !strings.Contains(body, "Acme") || !strings.Contains(body, "Rice (RICE)") {
+		t.Fatal("add order form should list customers and products")
+	}
+
+	// Too many: refused with the form shown again.
+	rec := do(owner, http.MethodPost, "/addorder", url.Values{
+		"customer": {itoa(cust.ID)}, "orderDate": {"2026-12-06"},
+		"product": {itoa(rice.ID), ""}, "quantity": {"9", ""},
+	})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "only 5 of Rice left") {
+		t.Fatalf("short stock: %d", rec.Code)
+	}
+
+	// Place an order.
+	rec = do(owner, http.MethodPost, "/addorder", url.Values{
+		"customer": {itoa(cust.ID)}, "orderDate": {"2026-12-06"}, "notes": {"Back door"},
+		"product": {itoa(rice.ID), ""}, "quantity": {"2", ""},
+	})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("place order: want 303, got %d: %s", rec.Code, rec.Body.String())
+	}
+	loc := rec.Header().Get("Location")
+	body := do(owner, http.MethodGet, loc, nil).Body.String()
+	for _, want := range []string{"ORD-0001 was placed.", "Acme", "$25.98", "Back door", "Mark fulfilled"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("orders page missing %q", want)
+		}
+	}
+	if list, _ := products.ListProducts(ctx, ws); list[0].StockQuantity != 3 {
+		t.Fatalf("stock after order: %d", list[0].StockQuantity)
+	}
+
+	// Another workspace cannot see or change it.
+	if body := do(other, http.MethodGet, "/orders", nil).Body.String(); strings.Contains(body, "ORD-0001") {
+		t.Error("other workspace must not see owner's orders")
+	}
+	id := strings.TrimPrefix(strings.Split(loc, "&")[0], "/orders?id=")
+	if rec := do(other, http.MethodPost, "/orders/"+id+"/status", url.Values{"status": {"cancelled"}}); rec.Code != http.StatusNotFound {
+		t.Fatalf("other workspace cancel: want 404, got %d", rec.Code)
+	}
+
+	// Cancel: stock goes back; a second change is refused.
+	rec = do(owner, http.MethodPost, "/orders/"+id+"/status", url.Values{"status": {"cancelled"}})
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "done=cancelled") {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if list, _ := products.ListProducts(ctx, ws); list[0].StockQuantity != 5 {
+		t.Fatalf("stock after cancel: %d", list[0].StockQuantity)
+	}
+	rec = do(owner, http.MethodPost, "/orders/"+id+"/status", url.Values{"status": {"fulfilled"}})
+	if !strings.Contains(rec.Header().Get("Location"), "error=status") {
+		t.Fatalf("second change should be refused, got %s", rec.Header().Get("Location"))
+	}
+}
