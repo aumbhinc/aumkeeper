@@ -58,8 +58,8 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
 </head>
 <body>
 {{ $ts := .Timesheet }}
+{{ template "staff_tabs" "timesheet" }}
 <header>
-  <nav class="back"><a href="/staffs">&larr; Staff</a> &middot; <a href="/timeclock">Timeclock</a></nav>
   <h2>Timesheet — <span class="range">{{ $ts.Range }}</span></h2>
   <form class="weeknav" method="get" action="/timesheet">
     <a href="/timesheet?week={{ $ts.PrevWeek }}" aria-label="Previous week">&larr; Prev</a>

@@ -7,9 +7,9 @@
 </head>
 <body>
 {{ template "auth_nav" . }}
+{{ template "staff_tabs" "tasks" }}
 
 <main class="page wide">
-    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
 
     {{ with .Tasks }}
     {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}

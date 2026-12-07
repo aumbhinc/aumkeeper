@@ -379,6 +379,8 @@ a.action-btn{
 <!-- =========================================
      TOPBAR
 ========================================= -->
+{{ template "staff_tabs" "staff" }}
+
 <section class="staffs-topbar">
 
   <div class="topbar-left">
@@ -387,13 +389,12 @@ a.action-btn{
     </div>
 
     <div class="page-title">
-      Staffs
+      Directory
     </div>
   </div>
 
   <div class="topbar-actions">
 
-    <a class="action-btn" href="/dashboard">Dashboard</a>
 
     <!-- CAPACITY -->
     <a class="action-btn" id="addstaff" href="/addstaff">
@@ -409,16 +410,7 @@ a.action-btn{
       Assign Task
     </a>
 
-    <a class="action-btn" href="/tasks">All Tasks</a>
 
-    <!-- CONTROL -->
-    <a class="action-btn" id="timeclock-btn" href="/timeclock">
-      Timeclock
-    </a>
-
-    <a class="action-btn" id="reports-btn" href="/timesheet">
-      Reports
-    </a>
 
   </div>
 
