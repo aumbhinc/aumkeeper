@@ -99,7 +99,7 @@ func TestLedgerFlow(t *testing.T) {
 	}
 
 	body := do(owner, http.MethodGet, "/ledger", nil).Body.String()
-	if !strings.Contains(body, "−$1200.50") || !strings.Contains(body, "Entry") {
+	if !strings.Contains(body, "−$1200.50") || !strings.Contains(body, "Rent") || !strings.Contains(body, "&#39;=HYPERLINK(1)") && !strings.Contains(body, "=HYPERLINK(1)") {
 		t.Fatal("ledger should list the new expense")
 	}
 	if strings.Contains(do(other, http.MethodGet, "/ledger", nil).Body.String(), "1200.50") {
