@@ -22,9 +22,13 @@ func (e *ErrInsufficientStock) Error() string {
 	return fmt.Sprintf("only %d of %s in stock", e.Available, e.Product)
 }
 
-// ErrStatusChange is returned when an order's status cannot change, e.g.
-// because it is already fulfilled or cancelled.
-var ErrStatusChange = errors.New("order status cannot change")
+// ErrStatusChange is returned when an order's or invoice's status cannot
+// change, e.g. because it is already final.
+var ErrStatusChange = errors.New("status cannot change")
+
+// ErrOrderInvoiced is returned when cancelling an order that has an
+// invoice that is not void.
+var ErrOrderInvoiced = errors.New("order has an invoice")
 
 type OrderRepository interface {
 	// Create stores the order and its items and takes the quantities out
@@ -39,7 +43,8 @@ type OrderRepository interface {
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
 	// puts its quantities back into stock. ErrNotFound for an unknown
-	// order; ErrStatusChange if the order is not open.
+	// order; ErrStatusChange if the order is not open; ErrOrderInvoiced
+	// when cancelling an order whose invoice is not void.
 	SetStatus(ctx context.Context, workspaceID, orderID int, status string) error
 }
 
@@ -162,8 +167,11 @@ func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]d
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.notes, o.total::float8, o.created_at, o.updated_at
-		FROM orders o JOIN customers c ON c.id = o.customer_id
+		       o.order_date, o.status, o.notes, o.total::float8, o.created_at, o.updated_at,
+		       COALESCE(i.id, 0), COALESCE(i.number, 0)
+		FROM orders o
+		JOIN customers c ON c.id = o.customer_id
+		LEFT JOIN invoices i ON i.order_id = o.id
 		WHERE o.workspace_id = $1
 		ORDER BY o.number DESC
 		LIMIT $2`, workspaceID, limit)
@@ -176,7 +184,8 @@ func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]d
 	for rows.Next() {
 		var o domain.Order
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
-			&o.OrderDate, &o.Status, &o.Notes, &o.Total, &o.CreatedAt, &o.UpdatedAt); err != nil {
+			&o.OrderDate, &o.Status, &o.Notes, &o.Total, &o.CreatedAt, &o.UpdatedAt,
+			&o.InvoiceID, &o.InvoiceNumber); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
@@ -231,6 +240,15 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 
 	if status == domain.OrderStatusCancelled {
+		var invoiced bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
+			orderID).Scan(&invoiced); err != nil {
+			return fmt.Errorf("check invoice: %w", err)
+		}
+		if invoiced {
+			return ErrOrderInvoiced
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE products p SET stock_quantity = p.stock_quantity + i.qty, updated_at = NOW()
 			FROM (SELECT product_id, SUM(quantity) AS qty FROM order_items WHERE order_id = $1 GROUP BY product_id) i

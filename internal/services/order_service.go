@@ -100,6 +100,10 @@ func (s *OrderService) ListOrders(ctx context.Context, workspaceID int) ([]domai
 // not allowed.
 var ErrOrderStatus = errors.New("only open orders can be fulfilled or cancelled")
 
+// ErrOrderInvoiced is returned by SetOrderStatus when cancelling an order
+// that has an invoice that is not void.
+var ErrOrderInvoiced = errors.New("void the order's invoice before cancelling it")
+
 // SetOrderStatus marks an open order fulfilled or cancelled (cancelling
 // restocks it). repository.ErrNotFound for an unknown order.
 func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID int, status string) error {
@@ -110,8 +114,11 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 		return ErrOrderStatus
 	}
 	err := s.repo.SetStatus(ctx, workspaceID, orderID, status)
-	if errors.Is(err, repository.ErrStatusChange) {
+	switch {
+	case errors.Is(err, repository.ErrStatusChange):
 		return ErrOrderStatus
+	case errors.Is(err, repository.ErrOrderInvoiced):
+		return ErrOrderInvoiced
 	}
 	return err
 }
