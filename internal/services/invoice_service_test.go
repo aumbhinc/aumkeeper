@@ -59,6 +59,29 @@ func TestCreateInvoiceDates(t *testing.T) {
 	}
 }
 
+func TestCreateInvoiceUsesWorkspaceTerms(t *testing.T) {
+	repo := &fakeInvoiceRepo{}
+	s := fixedInvoiceService(repo)
+	s.UseTerms(func(_ context.Context, ws int) (int, error) {
+		if ws != 1 {
+			t.Errorf("terms looked up for workspace %d", ws)
+		}
+		return 0, nil // due on receipt
+	})
+	if _, err := s.CreateInvoice(context.Background(), 1, 9); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.due.Equal(repo.issue) {
+		t.Fatalf("due %v, want same day as issue %v", repo.due, repo.issue)
+	}
+
+	boom := errors.New("boom")
+	s.UseTerms(func(context.Context, int) (int, error) { return 0, boom })
+	if _, err := s.CreateInvoice(context.Background(), 1, 9); !errors.Is(err, boom) {
+		t.Fatalf("got %v, want terms lookup error", err)
+	}
+}
+
 func TestCreateInvoiceErrors(t *testing.T) {
 	for repoErr, want := range map[error]error{
 		repository.ErrOrderCancelled: ErrInvoiceCancelledOrder,

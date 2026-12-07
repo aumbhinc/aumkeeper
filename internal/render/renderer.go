@@ -79,6 +79,8 @@ type RenderData struct {
 	Payroll PayrollView
 	// Compliance is the view model for the compliance checklist.
 	Compliance ComplianceView
+	// Settings is the view model for the workspace settings page.
+	Settings SettingsView
 }
 
 // ComplianceView is everything the compliance page renders.
@@ -278,8 +280,10 @@ type InvoicesView struct {
 	// Notice / Error are one-line messages from the last action.
 	Notice string
 	Error  string
-	// Business is the workspace name printed on invoices.
-	Business string
+	// Business is the workspace name printed on invoices, and
+	// BusinessLines its address and contact details.
+	Business      string
+	BusinessLines []string
 	// Outstanding is the total of unpaid invoices; Overdue of those past due.
 	Outstanding float64
 	Overdue     float64
@@ -634,4 +638,25 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 
 func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
 	r.Render(w, page, data)
+}
+
+// SettingsView is everything the workspace settings page renders.
+type SettingsView struct {
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// CanEdit is set for owners and admins; others see the values only.
+	CanEdit bool
+	Notice  string
+	Form    SettingsForm
+
+	Industries []string
+	TeamSizes  []string
+	States     []string
+}
+
+// SettingsForm holds the settings form's values.
+type SettingsForm struct {
+	Name, Industry, TeamSize             string
+	Street, City, State, ZipCode         string
+	PhoneNumber, Email, InvoiceTermsDays string
 }
