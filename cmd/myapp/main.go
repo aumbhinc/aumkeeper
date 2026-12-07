@@ -16,6 +16,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
@@ -186,6 +187,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	var onboardingService *services.OnboardingService
 	var teamService *services.TeamService
 	var customerService *services.CustomerService
+	var billingService *services.BillingService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -201,6 +203,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
+		billingService = newBillingService(repos)
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -245,6 +248,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
+	// Billing is reachable even when saving is paused, so an ended trial
+	// can subscribe. The Stripe webhook is public and checks Stripe's
+	// signature instead of a session.
+	billingHandler := handlers.NewBillingHandler(renderer, billingService)
+	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
@@ -255,6 +265,32 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	}
 
 	return mux
+}
+
+// newBillingService sets up Stripe billing from STRIPE_SECRET_KEY,
+// STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET. With no secret key the
+// billing page still shows the plan, but checkout is disabled.
+func newBillingService(repos *repository.Repositories) *services.BillingService {
+	cfg := services.BillingConfig{
+		PriceID:       os.Getenv("STRIPE_PRICE_ID"),
+		WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:       os.Getenv("BASE_URL"),
+	}
+	var api services.StripeAPI
+	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+		api = billing.NewClient(key)
+	}
+	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
+	switch {
+	case api == nil:
+		log.Println("⚠️ STRIPE_SECRET_KEY not set: checkout is disabled")
+	case !svc.Enabled():
+		log.Println("⚠️ STRIPE_PRICE_ID or BASE_URL not set: checkout is disabled")
+	}
+	if api != nil && cfg.WebhookSecret == "" {
+		log.Println("⚠️ STRIPE_WEBHOOK_SECRET not set: payments will not activate workspaces")
+	}
+	return svc
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

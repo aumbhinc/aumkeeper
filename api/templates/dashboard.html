@@ -406,6 +406,7 @@ a.btn.primary{
             <strong>Your free trial has ended.</strong>
             {{ if .SaveBlocked }}Your change was not saved. {{ end }}You can still view everything, but saving is paused until you subscribe.
         </div>
+        <a class="btn primary" href="/billing">Subscribe</a>
     </div>
     {{ else if .PaymentDue }}
     <div class="welcome warn" role="status">
@@ -414,6 +415,7 @@ a.btn.primary{
             <strong>Your last payment didn't go through.</strong>
             Everything still works while we retry. Please update your payment method.
         </div>
+        <a class="btn" href="/billing">Update payment</a>
     </div>
     {{ else if .TrialDaysLeft }}
     <div class="welcome{{ if le .TrialDaysLeft 3 }} warn{{ end }}" role="status">
@@ -422,6 +424,7 @@ a.btn.primary{
             <strong>Free trial: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong>
             Everything is unlocked while you try AumKeeper.
         </div>
+        <a class="btn" href="/billing">Billing</a>
     </div>
     {{ end }}
     {{ end }}

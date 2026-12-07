@@ -35,7 +35,7 @@ func TestRoutesWithoutDB(t *testing.T) {
 			t.Errorf("%s: status %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/addstaff", "/team", "/onboarding"} {
+	for _, p := range []string{"/addstaff", "/team", "/onboarding", "/billing"} {
 		if rec := get(mux, p); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s without DB: want 503, got %d", p, rec.Code)
 		}

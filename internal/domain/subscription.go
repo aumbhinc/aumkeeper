@@ -22,6 +22,10 @@ type Subscription struct {
 	Status      string
 	Plan        string
 	TrialEndsAt time.Time // zero unless the workspace has had a trial
+
+	// Stripe IDs; empty until the workspace starts checkout.
+	StripeCustomerID     string
+	StripeSubscriptionID string
 }
 
 // Access is what a workspace may do right now.

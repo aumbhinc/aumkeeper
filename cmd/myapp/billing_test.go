@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/billing"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// fakeStripe records calls and serves subscriptions from a map.
+type fakeStripe struct {
+	customers int
+	checkout  []billing.CheckoutParams
+	subs      map[string]billing.Subscription
+	failGet   bool
+}
+
+func (f *fakeStripe) CreateCustomer(_ context.Context, ws int, email, name string) (string, error) {
+	f.customers++
+	return "cus_test", nil
+}
+func (f *fakeStripe) CreateCheckoutSession(_ context.Context, p billing.CheckoutParams) (string, error) {
+	f.checkout = append(f.checkout, p)
+	return "https://checkout.stripe.test/session", nil
+}
+func (f *fakeStripe) CreatePortalSession(_ context.Context, customer, returnURL string) (string, error) {
+	return "https://billing.stripe.test/portal?c=" + customer, nil
+}
+func (f *fakeStripe) GetSubscription(_ context.Context, id string) (billing.Subscription, error) {
+	if f.failGet {
+		return billing.Subscription{}, errors.New("stripe down")
+	}
+	s, ok := f.subs[id]
+	if !ok {
+		return billing.Subscription{}, &billing.Error{Status: 404, Message: "no such subscription"}
+	}
+	return s, nil
+}
+
+const testWebhookSecret = "whsec_test"
+
+// Trial -> checkout -> paid -> payment fails -> canceled, driven by signed
+// webhooks, with duplicates, retries and forged requests.
+func TestStripeBillingFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_billing")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := repository.New(pool)
+	stripe := &fakeStripe{subs: map[string]billing.Subscription{}}
+	billingSvc := services.NewBillingService(repository.NewSubscriptionRepository(repos), stripe, services.BillingConfig{
+		PriceID: "price_test", WebhookSecret: testWebhookSecret, BaseURL: "https://app.test/",
+	})
+	r := render.NewRenderer(loadTemplates(t), false)
+
+	owner := newAccount(t, ctx, pool, "owner@example.com")
+	owner.Role = domain.RoleOwner
+	member := owner
+	member.Role = domain.RoleMember
+
+	// Load the workspace's subscription the way the session lookup does.
+	withSub := func(a domain.Account) domain.Account {
+		sub, err := billingSvc.Subscription(ctx, a.Workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws := *a.Workspace
+		ws.Subscription = sub
+		a.Workspace = &ws
+		return a
+	}
+
+	mux := http.NewServeMux()
+	bh := handlers.NewBillingHandler(r, billingSvc)
+	mux.Handle("/billing", bh)
+	mux.Handle("/billing/", bh)
+	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingSvc))
+
+	do := func(acct domain.Account, method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		asAccount(withSub(acct), mux).ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
+	}
+	webhook := func(id, typ string, object map[string]string, sig string) int {
+		t.Helper()
+		obj, _ := json.Marshal(object)
+		payload, _ := json.Marshal(map[string]any{"id": id, "type": typ, "data": map[string]json.RawMessage{"object": obj}})
+		if sig == "" {
+			sig = billing.Sign(payload, testWebhookSecret, time.Now())
+		}
+		req := httptest.NewRequest(http.MethodPost, "/stripe/webhook", strings.NewReader(string(payload)))
+		req.Header.Set("Stripe-Signature", sig)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	status := func() (st, plan, sub string) {
+		pool.QueryRow(ctx, "SELECT status, plan, COALESCE(stripe_subscription_id, '') FROM subscriptions").Scan(&st, &plan, &sub)
+		return
+	}
+
+	// Trial: the page offers Subscribe to the owner only.
+	page := do(owner, http.MethodGet, "/billing").Body.String()
+	if !strings.Contains(page, "Free trial") || !strings.Contains(page, `action="/billing/checkout"`) {
+		t.Fatal("trial page should offer checkout")
+	}
+	if strings.Contains(do(member, http.MethodGet, "/billing").Body.String(), `action="/billing/checkout"`) {
+		t.Error("members must not see Subscribe")
+	}
+	if loc := do(member, http.MethodPost, "/billing/checkout").Header().Get("Location"); loc != "/billing?err=forbidden" {
+		t.Errorf("member checkout: %q", loc)
+	}
+
+	// Checkout creates the Stripe customer once and goes to Stripe.
+	for i := 0; i < 2; i++ {
+		if loc := do(owner, http.MethodPost, "/billing/checkout").Header().Get("Location"); loc != "https://checkout.stripe.test/session" {
+			t.Fatalf("checkout: %q", loc)
+		}
+	}
+	if stripe.customers != 1 {
+		t.Errorf("customer created %d times", stripe.customers)
+	}
+	p := stripe.checkout[0]
+	if p.CustomerID != "cus_test" || p.PriceID != "price_test" || p.WorkspaceID != owner.Workspace.ID ||
+		p.SuccessURL != "https://app.test/billing?msg=thanks" || p.CancelURL != "https://app.test/billing" {
+		t.Errorf("checkout params: %+v", p)
+	}
+
+	// Forged or unsigned webhooks are rejected and change nothing.
+	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "active"}
+	if code := webhook("evt_forged", "checkout.session.completed", map[string]string{"subscription": "sub_1"}, "t=1,v1=00"); code != http.StatusBadRequest {
+		t.Errorf("forged webhook: %d", code)
+	}
+	if st, _, _ := status(); st != "trialing" {
+		t.Fatalf("forged webhook changed status to %s", st)
+	}
+
+	// If Stripe can't be reached, the webhook fails (Stripe retries) and
+	// the retry is applied.
+	stripe.failGet = true
+	if code := webhook("evt_1", "checkout.session.completed", map[string]string{"subscription": "sub_1"}, ""); code != http.StatusInternalServerError {
+		t.Errorf("webhook while stripe down: %d", code)
+	}
+	stripe.failGet = false
+	if code := webhook("evt_1", "checkout.session.completed", map[string]string{"subscription": "sub_1"}, ""); code != http.StatusOK {
+		t.Fatalf("webhook retry: %d", code)
+	}
+	if st, plan, sub := status(); st != "active" || plan != "standard" || sub != "sub_1" {
+		t.Fatalf("after checkout: %s %s %s", st, plan, sub)
+	}
+	page = do(owner, http.MethodGet, "/billing").Body.String()
+	if !strings.Contains(page, "Active") || !strings.Contains(page, `action="/billing/portal"`) {
+		t.Error("paid page should offer the portal")
+	}
+	// Checkout when already paying goes to the portal instead.
+	if loc := do(owner, http.MethodPost, "/billing/checkout").Header().Get("Location"); !strings.HasPrefix(loc, "https://billing.stripe.test/portal") {
+		t.Errorf("checkout while paid: %q", loc)
+	}
+
+	// A payment fails: past due, still writable.
+	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "past_due"}
+	webhook("evt_2", "customer.subscription.updated", map[string]string{"id": "sub_1"}, "")
+	if st, _, _ := status(); st != "past_due" {
+		t.Fatalf("after failed payment: %s", st)
+	}
+
+	// A duplicate of an old event is ignored, even though Stripe's state
+	// would now say otherwise.
+	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "active"}
+	webhook("evt_2", "customer.subscription.updated", map[string]string{"id": "sub_1"}, "")
+	if st, _, _ := status(); st != "past_due" {
+		t.Fatalf("duplicate event was applied again: %s", st)
+	}
+
+	// An old, different subscription ending does not cancel this one.
+	stripe.subs["sub_old"] = billing.Subscription{ID: "sub_old", Customer: "cus_test", Status: "canceled"}
+	if code := webhook("evt_3", "customer.subscription.deleted", map[string]string{"id": "sub_old"}, ""); code != http.StatusOK {
+		t.Errorf("old sub deleted: %d", code)
+	}
+	if st, _, sub := status(); st != "past_due" || sub != "sub_1" {
+		t.Fatalf("old subscription canceled the current one: %s %s", st, sub)
+	}
+
+	// Canceled: read-only, and Subscribe is offered again.
+	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "canceled"}
+	webhook("evt_4", "customer.subscription.deleted", map[string]string{"id": "sub_1"}, "")
+	if st, _, _ := status(); st != "canceled" {
+		t.Fatalf("after cancel: %s", st)
+	}
+	if !strings.Contains(do(owner, http.MethodGet, "/billing").Body.String(), `action="/billing/checkout"`) {
+		t.Error("ended plan should offer Subscribe again")
+	}
+
+	// Events we don't use are accepted and ignored.
+	if code := webhook("evt_5", "invoice.paid", map[string]string{"id": "in_1"}, ""); code != http.StatusOK {
+		t.Errorf("unused event: %d", code)
+	}
+}
+
+// With an ended trial, saving is blocked but subscribing is not.
+func TestEndedTrialCanStillSubscribe(t *testing.T) {
+	ended := domain.Account{
+		Role: domain.RoleOwner,
+		Workspace: &domain.Workspace{ID: 1, Subscription: domain.Subscription{
+			Status: domain.SubTrialing, TrialEndsAt: time.Now().Add(-time.Hour),
+		}},
+	}
+	svc := services.NewBillingService(nil, nil, services.BillingConfig{}) // checkout disabled
+	r := render.NewRenderer(loadTemplates(t), false)
+
+	blocked := asAccount(ended, handlers.RequireWritable(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("save should be blocked")
+	})))
+	rec := httptest.NewRecorder()
+	blocked.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/addstaff", nil))
+	if rec.Header().Get("Location") != "/dashboard?plan=ended" {
+		t.Fatalf("save: %q", rec.Header().Get("Location"))
+	}
+
+	// The billing handler is not behind RequireWritable, so the request
+	// reaches it (here checkout is disabled, so it explains that).
+	rec = httptest.NewRecorder()
+	asAccount(ended, handlers.NewBillingHandler(r, svc)).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/billing/checkout", nil))
+	if loc := rec.Header().Get("Location"); loc != "/billing?err=disabled" {
+		t.Fatalf("checkout with ended trial: %q", loc)
+	}
+}

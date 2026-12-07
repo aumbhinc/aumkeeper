@@ -59,6 +59,27 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
+	// Billing is the view model for the billing page.
+	Billing BillingView
+}
+
+// BillingView is everything the billing page renders.
+type BillingView struct {
+	Notice string
+	Error  string
+
+	// Enabled is false until Stripe is configured on the server.
+	Enabled bool
+	// CanManage is set for owners and admins.
+	CanManage bool
+
+	StatusLabel   string // "Free trial", "Active", "Payment failed", "Ended"
+	TrialDaysLeft int
+	TrialEndsOn   string // e.g. "Dec 21, 2026"
+	Paid          bool   // active or past due: manage in the portal
+	PlanEnded     bool
+	PaymentDue    bool
+	HasPortal     bool // a Stripe customer exists
 }
 
 // CustomersView is everything the customer list and add customer pages render.
