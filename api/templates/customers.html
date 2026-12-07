@@ -1,0 +1,572 @@
+{{ define "customers" }}
+
+<style>
+:root{
+  --bg:#f5f7fb;
+  --surface:#ffffff;
+  --surface-2:#f8fafc;
+  --text:#0f172a;
+  --muted:#64748b;
+  --line:#e5e7eb;
+
+  --blue:#2563eb;
+  --blue-soft:#eef4ff;
+
+  --green:#16a34a;
+  --orange:#ea580c;
+  --red:#dc2626;
+
+  --radius:18px;
+}
+
+*{
+  box-sizing:border-box;
+}
+
+body{
+  margin:0;
+  background:var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:var(--text);
+}
+
+/* =========================================
+   TOP ACTION LAYER
+========================================= */
+.staffs-topbar{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:1rem;
+  padding:18px 20px 14px;
+}
+
+.topbar-left{
+  display:flex;
+  flex-direction:column;
+}
+
+.eyebrow{
+  font-size:11px;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--muted);
+}
+
+.page-title{
+  font-size:1.4rem;
+  font-weight:650;
+  margin-top:2px;
+}
+
+.topbar-actions{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+
+.action-btn{
+  border:none;
+  background:var(--surface);
+  border:1px solid var(--line);
+  color:var(--text);
+  padding:8px 14px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+  transition:.18s ease;
+}
+
+.action-btn:hover{
+  transform:translateY(-1px);
+  border-color:#cbd5e1;
+  box-shadow:0 6px 16px rgba(15,23,42,.06);
+}
+
+.action-btn.primary{
+  background:var(--blue);
+  color:white;
+  border-color:var(--blue);
+}
+
+/* =========================================
+   MAIN GRID
+========================================= */
+.staffs-grid{
+  display:grid;
+  grid-template-columns:1.9fr 1fr;
+  gap:16px;
+  padding:0 20px 20px;
+  min-height:calc(100vh - 90px);
+}
+
+/* =========================================
+   LEFT SIDE = STAFF CAPACITY
+========================================= */
+.staffs-left{
+  background:var(--surface);
+  border-radius:var(--radius);
+  border:1px solid var(--line);
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+}
+
+.left-header{
+  padding:18px;
+  border-bottom:1px solid var(--line);
+  background:linear-gradient(
+    to bottom,
+    #ffffff,
+    #fbfcfe
+  );
+}
+
+.left-title{
+  font-size:1rem;
+  font-weight:600;
+}
+
+.left-sub{
+  margin-top:4px;
+  font-size:12px;
+  color:var(--muted);
+}
+
+.staff-search{
+  margin-top:14px;
+}
+
+.staff-search input{
+  width:100%;
+  border:1px solid var(--line);
+  background:var(--surface-2);
+  border-radius:12px;
+  padding:11px 12px;
+  font-size:13px;
+  outline:none;
+}
+
+.staff-search input:focus{
+  border-color:#bfdbfe;
+  background:white;
+}
+
+/* STAFF LIST */
+.staff-list{
+  padding:12px;
+  overflow:auto;
+}
+
+.staff-row{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  padding:14px;
+  border-radius:14px;
+  cursor:pointer;
+  transition:.18s ease;
+  margin-bottom:8px;
+}
+
+.staff-row:hover{
+  background:#f8fafc;
+}
+
+.staff-row.active{
+  background:var(--blue-soft);
+}
+
+.staff-main{
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+
+.staff-name{
+  font-size:14px;
+  font-weight:600;
+}
+
+.staff-role{
+  font-size:12px;
+  color:var(--muted);
+}
+
+.staff-load{
+  text-align:right;
+  font-size:11px;
+  color:var(--muted);
+  line-height:1.5;
+}
+
+.staff-load strong{
+  display:block;
+  color:var(--text);
+  font-size:12px;
+}
+
+/* =========================================
+   RIGHT SIDE = ASSIGNMENT STREAM
+========================================= */
+.staffs-right{
+  background:var(--surface);
+  border-radius:var(--radius);
+  border:1px solid var(--line);
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+}
+
+.right-header{
+  padding:18px;
+  border-bottom:1px solid var(--line);
+}
+
+.assignment-title{
+  font-size:1rem;
+  font-weight:600;
+}
+
+.assignment-sub{
+  margin-top:4px;
+  font-size:12px;
+  color:var(--muted);
+}
+
+/* ASSIGNMENT FEED */
+.assignment-feed{
+  padding:10px 16px 16px;
+  overflow:auto;
+}
+
+.assignment{
+  padding:16px 4px;
+  border-bottom:1px solid var(--line);
+}
+
+.assignment:last-child{
+  border-bottom:none;
+}
+
+.assignment-top{
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  align-items:flex-start;
+}
+
+.assignment-name{
+  font-size:14px;
+  font-weight:600;
+  line-height:1.4;
+}
+
+.assignment-meta{
+  margin-top:6px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  font-size:11px;
+  color:var(--muted);
+}
+
+/* STATUS BADGES */
+.badge{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 8px;
+  border-radius:999px;
+  font-size:10px;
+  font-weight:600;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+}
+
+.badge.todo{
+  background:#eff6ff;
+  color:#2563eb;
+}
+
+.badge.progress{
+  background:#fff7ed;
+  color:#ea580c;
+}
+
+.badge.done{
+  background:#ecfdf5;
+  color:#16a34a;
+}
+
+.priority{
+  font-size:11px;
+  color:var(--muted);
+}
+
+/* MOBILE */
+@media(max-width:980px){
+
+  .staffs-grid{
+    grid-template-columns:1fr;
+  }
+
+}
+
+@media(max-width:640px){
+
+  .staffs-topbar{
+    flex-direction:column;
+    align-items:flex-start;
+  }
+
+  .topbar-actions{
+    width:100%;
+  }
+
+  .action-btn{
+    flex:1;
+  }
+
+}
+
+a.action-btn{
+  text-decoration:none;
+  display:inline-block;
+}
+
+.customer-empty{
+  padding:24px 18px;
+  color:#64748b;
+  font-size:14px;
+}
+
+.customer-detail{
+  display:none;
+}
+
+.customer-detail.active{
+  display:block;
+}
+
+.detail-section{
+  padding:18px 22px;
+  border-bottom:1px solid #eef2f7;
+}
+
+.detail-label{
+  font-size:12px;
+  font-weight:600;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+  color:#64748b;
+  margin-bottom:6px;
+}
+
+.detail-value{
+  font-size:14px;
+  color:#0f172a;
+  line-height:1.5;
+  white-space:pre-line;
+}
+
+.detail-value a{
+  color:#0284c7;
+  text-decoration:none;
+}
+
+.detail-muted{
+  color:#94a3b8;
+}
+
+.notice{
+  margin:0 0 16px;
+  padding:10px 14px;
+  border-radius:10px;
+  background:#ecfdf5;
+  color:#047857;
+  font-size:14px;
+}
+</style>
+
+<!-- =========================================
+     TOPBAR
+========================================= -->
+<section class="staffs-topbar">
+
+  <div class="topbar-left">
+    <div class="eyebrow">
+      Customer Directory
+    </div>
+
+    <div class="page-title">
+      Customers
+    </div>
+  </div>
+
+  <div class="topbar-actions">
+    <a class="action-btn" href="/dashboard">
+      Dashboard
+    </a>
+
+    <a class="action-btn primary" href="/addcustomer">
+      Add Customer
+    </a>
+  </div>
+
+</section>
+
+{{ with .Customers.Notice }}
+<div class="notice" role="status">{{ . }}</div>
+{{ end }}
+
+<!-- =========================================
+     MAIN GRID
+========================================= -->
+<section class="staffs-grid">
+
+  <!-- =====================================
+       LEFT = CUSTOMER LIST
+  ====================================== -->
+  <aside class="staffs-left">
+
+    <div class="left-header">
+
+      <div class="left-title">
+        {{ len .Customers.Rows }} {{ if eq (len .Customers.Rows) 1 }}customer{{ else }}customers{{ end }}
+      </div>
+
+      <div class="left-sub">
+        Select a customer to see their details.
+      </div>
+
+      <div class="staff-search">
+        <input
+          type="search"
+          id="customer-search-input"
+          placeholder="Search customers..."
+          aria-label="Search customers"
+        >
+      </div>
+
+    </div>
+
+    <div class="staff-list" id="customer-list">
+
+      {{ $selected := .Customers.SelectedID }}
+      {{ range $i, $c := .Customers.Rows }}
+      <div
+        class="staff-row{{ if eq $c.ID $selected }} active{{ end }}"
+        data-id="{{ $c.ID }}"
+        data-search="{{ $c.Name }} {{ $c.Company }} {{ $c.Email }} {{ $c.Phone }}"
+        tabindex="0"
+      >
+        <div class="staff-main">
+          <div class="staff-name">{{ $c.Name }}</div>
+          <div class="staff-role">
+            {{ if and $c.Company (ne $c.Company $c.Name) }}{{ $c.Company }}{{ else if $c.Email }}{{ $c.Email }}{{ else }}{{ $c.Phone }}{{ end }}
+          </div>
+        </div>
+
+        <div class="staff-load">
+          <strong>{{ $c.Status }}</strong>
+          since {{ $c.Since }}
+        </div>
+      </div>
+      {{ else }}
+      <div class="customer-empty">
+        {{ if .Customers.Unavailable }}
+          Customer list is unavailable right now.
+        {{ else }}
+          No customers yet. Use Add Customer to create the first one.
+        {{ end }}
+      </div>
+      {{ end }}
+
+    </div>
+
+  </aside>
+
+  <!-- =====================================
+       RIGHT = CUSTOMER DETAILS
+  ====================================== -->
+  <main class="staffs-right">
+
+    {{ range .Customers.Rows }}
+    <div class="customer-detail{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
+
+      <div class="right-header">
+        <div class="assignment-title">{{ .Name }}</div>
+        <div class="assignment-sub">
+          {{ if and .Company (ne .Company .Name) }}{{ .Company }} · {{ end }}Customer since {{ .Since }}
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Contact</div>
+        <div class="detail-value">
+          {{ if .Email }}<a href="mailto:{{ .Email }}">{{ .Email }}</a><br>{{ end }}
+          {{ if .Phone }}<a href="tel:{{ .Phone }}">{{ .Phone }}</a>{{ end }}
+          {{ if not (or .Email .Phone) }}<span class="detail-muted">No email or phone</span>{{ end }}
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Address</div>
+        <div class="detail-value">{{ with .Address }}{{ . }}{{ else }}<span class="detail-muted">No address</span>{{ end }}</div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Notes</div>
+        <div class="detail-value">{{ with .Notes }}{{ . }}{{ else }}<span class="detail-muted">No notes</span>{{ end }}</div>
+      </div>
+
+    </div>
+    {{ else }}
+    <div class="right-header">
+      <div class="assignment-title">Customer details</div>
+      <div class="assignment-sub">Add a customer to see their details here.</div>
+    </div>
+    {{ end }}
+
+  </main>
+
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+
+  const rows = document.querySelectorAll("#customer-list .staff-row");
+  const details = document.querySelectorAll(".customer-detail");
+
+  const select = (row) => {
+    rows.forEach(r => r.classList.toggle("active", r === row));
+    details.forEach(d => d.classList.toggle("active", d.dataset.id === row.dataset.id));
+  };
+
+  rows.forEach(row => {
+    row.addEventListener("click", () => select(row));
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        select(row);
+      }
+    });
+  });
+
+  document
+    .getElementById("customer-search-input")
+    ?.addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase();
+      rows.forEach(row => {
+        row.style.display =
+          row.dataset.search.toLowerCase().includes(q) ? "flex" : "none";
+      });
+    });
+
+});
+</script>
+
+{{ end }}

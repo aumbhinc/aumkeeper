@@ -1,0 +1,739 @@
+{{ define "addcustomer" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+<title>Add Customer • AumKeeper ERP</title>
+
+<link
+    href="https://fonts.googleapis.com/icon?family=Material+Icons"
+    rel="stylesheet"
+/>
+
+<style>
+
+:root{
+    --primary:#0ea5e9;
+    --primary-dark:#0284c7;
+
+    --danger:#ef4444;
+    --success:#10b981;
+
+    --bg:#f4f7fb;
+    --card:#ffffff;
+    --border:#dbe4ee;
+
+    --text:#0f172a;
+    --muted:#64748b;
+
+    --shadow:
+        0 1px 2px rgba(15,23,42,.04),
+        0 10px 30px rgba(15,23,42,.06);
+
+    --radius:20px;
+}
+
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+body{
+    font-family:
+        Inter,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        sans-serif;
+
+    background:var(--bg);
+    color:var(--text);
+
+    line-height:1.5;
+
+    padding:32px 18px 90px;
+}
+
+/* =======================================================
+LAYOUT
+======================================================= */
+
+.staff-editor{
+    width:100%;
+    max-width:1400px;
+    margin:auto;
+}
+
+.content{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 340px;
+    gap:24px;
+
+    align-items:start;
+}
+
+.main-form{
+    display:flex;
+    flex-direction:column;
+    gap:24px;
+
+    min-width:0;
+}
+
+.sidebar{
+    position:sticky;
+    top:110px;
+
+    display:flex;
+    flex-direction:column;
+    gap:20px;
+}
+
+/* =======================================================
+TOP ACTION BAR
+======================================================= */
+
+.sticky-banner{
+    position:sticky;
+    top:14px;
+    z-index:999;
+
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:20px;
+
+    margin-bottom:24px;
+
+    padding:16px 18px;
+
+    background:rgba(255,255,255,.82);
+
+    backdrop-filter:blur(18px);
+
+    border:1px solid rgba(255,255,255,.7);
+
+    border-radius:22px;
+
+    box-shadow:var(--shadow);
+}
+
+.banner-left{
+    display:flex;
+    align-items:center;
+    gap:14px;
+}
+
+.logo-badge{
+    width:54px;
+    height:54px;
+
+    border-radius:18px;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    background:
+        linear-gradient(
+            135deg,
+            #0ea5e9,
+            #2563eb
+        );
+
+    color:white;
+}
+
+.logo-badge .material-icons{
+    font-size:28px;
+}
+
+.banner-title h1{
+    font-size:22px;
+    font-weight:700;
+    letter-spacing:-0.02em;
+}
+
+.banner-title p{
+    margin-top:2px;
+
+    font-size:13px;
+    color:var(--muted);
+}
+
+.banner-actions{
+    display:flex;
+    align-items:center;
+    gap:12px;
+
+    flex-wrap:wrap;
+}
+
+/* =======================================================
+BUTTONS
+======================================================= */
+
+.btn{
+    border:none;
+
+    border-radius:14px;
+
+    padding:12px 18px;
+
+    cursor:pointer;
+
+    font-size:14px;
+    font-weight:600;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:8px;
+
+    transition:all .18s ease;
+}
+
+.btn:hover{
+    transform:translateY(-1px);
+}
+
+.btn-primary{
+    background:var(--primary);
+    color:white;
+}
+
+.btn-primary:hover{
+    background:var(--primary-dark);
+}
+
+.btn-secondary{
+    background:white;
+    border:1px solid var(--border);
+    color:var(--text);
+}
+
+.btn-danger{
+    background:#fff5f5;
+    color:var(--danger);
+    border:1px solid #fecaca;
+}
+
+/* =======================================================
+CARDS
+======================================================= */
+
+.card{
+    background:var(--card);
+
+    border-radius:var(--radius);
+
+    padding:30px;
+
+    box-shadow:var(--shadow);
+}
+
+.card-header{
+    margin-bottom:24px;
+}
+
+.card-title{
+    display:flex;
+    align-items:center;
+    gap:10px;
+
+    font-size:18px;
+    font-weight:700;
+
+    letter-spacing:-0.01em;
+}
+
+.card-title .material-icons{
+    color:var(--primary);
+}
+
+.card-subtitle{
+    margin-top:4px;
+
+    color:var(--muted);
+    font-size:14px;
+}
+
+/* =======================================================
+FORMS
+======================================================= */
+
+.form-grid{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:20px;
+}
+
+.form-row-full{
+    grid-column:1 / -1;
+}
+
+.form-group{
+    display:flex;
+    flex-direction:column;
+
+    min-width:0;
+}
+
+label{
+    margin-bottom:8px;
+
+    font-size:14px;
+    font-weight:600;
+
+    color:#334155;
+}
+
+input,
+select,
+textarea{
+    width:100%;
+
+    border:1px solid var(--border);
+
+    border-radius:14px;
+
+    background:white;
+
+    padding:14px 16px;
+
+    font-size:15px;
+
+    color:var(--text);
+
+    transition:all .18s ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus{
+    outline:none;
+
+    border-color:var(--primary);
+
+    box-shadow:
+        0 0 0 4px rgba(14,165,233,.10);
+}
+
+textarea{
+    min-height:140px;
+    resize:vertical;
+}
+
+.error-msg{
+    margin-top:6px;
+
+    font-size:13px;
+    color:var(--danger);
+}
+
+/* =======================================================
+SIDEBAR
+======================================================= */
+
+.info-box{
+    background:white;
+
+    border-radius:var(--radius);
+
+    padding:24px;
+
+    box-shadow:var(--shadow);
+}
+
+.info-box h3{
+    margin-bottom:16px;
+
+    font-size:16px;
+    font-weight:700;
+}
+
+.info-list{
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+}
+
+.info-item{
+    display:flex;
+    align-items:flex-start;
+    gap:12px;
+}
+
+.info-item .material-icons{
+    color:var(--primary);
+    font-size:20px;
+}
+
+.info-item p{
+    color:var(--muted);
+    font-size:14px;
+}
+
+/* =======================================================
+RESPONSIVE
+======================================================= */
+
+@media(max-width:1100px){
+
+    .content{
+        grid-template-columns:1fr;
+    }
+
+    .sidebar{
+        position:relative;
+        top:0;
+    }
+
+}
+
+@media(max-width:760px){
+
+    body{
+        padding:14px 10px 80px;
+    }
+
+    .sticky-banner{
+        flex-direction:column;
+        align-items:flex-start;
+    }
+
+    .banner-actions{
+        width:100%;
+    }
+
+    .banner-actions .btn{
+        flex:1;
+    }
+
+    .form-grid{
+        grid-template-columns:1fr;
+    }
+
+    .card{
+        padding:22px 18px;
+    }
+
+}
+
+a.btn{
+    text-decoration:none;
+}
+</style>
+</head>
+
+<body>
+
+<div class="staff-editor">
+
+    <!-- =======================================================
+    HEADER
+    ======================================================== -->
+
+    <div class="sticky-banner">
+
+        <div class="banner-left">
+
+            <div class="logo-badge">
+                <span class="material-icons">storefront</span>
+            </div>
+
+            <div class="banner-title">
+                <h1>Add New Customer</h1>
+                <p>
+                    Add a person or company you sell to
+                </p>
+            </div>
+
+        </div>
+
+        <div class="banner-actions">
+
+            <a class="btn btn-secondary" href="/customers">
+                <span class="material-icons">arrow_back</span>
+                Back
+            </a>
+
+            <button
+                type="button"
+                class="btn btn-danger"
+                id="discardBtn">
+
+                <span class="material-icons">delete</span>
+                Discard
+
+            </button>
+
+            <button
+                type="submit"
+                form="newCustomerForm"
+                class="btn btn-primary">
+
+                <span class="material-icons">save</span>
+                Save Customer
+
+            </button>
+
+        </div>
+
+    </div>
+
+    <!-- =======================================================
+    MAIN CONTENT
+    ======================================================== -->
+
+    <div class="content">
+
+        <form
+            id="newCustomerForm"
+            class="main-form"
+            action="/addcustomer"
+            method="POST"
+            novalidate>
+
+            {{ with index .Errors "form" }}
+            <div class="error-msg form-error" role="alert">{{ . }}</div>
+            {{ end }}
+
+            <!-- CUSTOMER -->
+
+            <div class="card">
+
+                <div class="card-header">
+
+                    <div class="card-title">
+                        <span class="material-icons">person</span>
+                        Customer
+                    </div>
+
+                    <div class="card-subtitle">
+                        Enter a person's name, a company, or both
+                    </div>
+
+                </div>
+
+                <div class="form-grid">
+
+                    <div class="form-group">
+                        <label for="firstName">First Name</label>
+                        <input type="text" id="firstName" name="firstName" value="{{ .Customers.Form.FirstName }}" autocomplete="off" />
+                        {{ with index .Errors "firstName" }}<div class="error-msg">{{ . }}</div>{{ end }}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="lastName">Last Name</label>
+                        <input type="text" id="lastName" name="lastName" value="{{ .Customers.Form.LastName }}" autocomplete="off" />
+                        {{ with index .Errors "lastName" }}<div class="error-msg">{{ . }}</div>{{ end }}
+                    </div>
+
+                    <div class="form-group form-row-full">
+                        <label for="company">Company</label>
+                        <input type="text" id="company" name="company" value="{{ .Customers.Form.Company }}" placeholder="Optional for individuals" autocomplete="off" />
+                    </div>
+
+                    <div class="form-group">
+                        <label for="email">Email Address</label>
+                        <input type="email" id="email" name="email" value="{{ .Customers.Form.Email }}" autocomplete="off" />
+                        {{ with index .Errors "email" }}<div class="error-msg">{{ . }}</div>{{ end }}
+                    </div>
+
+                    <div class="form-group">
+                        <label for="phoneNumber">Phone Number</label>
+                        <input type="tel" id="phoneNumber" name="phoneNumber" value="{{ .Customers.Form.PhoneNumber }}" autocomplete="off" />
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- ADDRESS -->
+
+            <div class="card">
+
+                <div class="card-header">
+
+                    <div class="card-title">
+                        <span class="material-icons">location_on</span>
+                        Address
+                    </div>
+
+                    <div class="card-subtitle">
+                        Billing or delivery address (optional)
+                    </div>
+
+                </div>
+
+                <div class="form-grid">
+
+                    <div class="form-group form-row-full">
+                        <label for="street">Street Address</label>
+                        <input type="text" id="street" name="street" value="{{ .Customers.Form.Street }}" autocomplete="off" />
+                    </div>
+
+                    <div class="form-group">
+                        <label for="city">City</label>
+                        <input type="text" id="city" name="city" value="{{ .Customers.Form.City }}" autocomplete="off" />
+                    </div>
+
+                    <div class="form-group">
+                        <label for="state">State</label>
+                        <select id="state" name="state">
+                            <option value="">Select State</option>
+                            {{ $state := .Customers.Form.State }}
+                            <option value="Alabama" {{ if eq $state "Alabama" }}selected{{ end }}>Alabama</option>
+                            <option value="Alaska" {{ if eq $state "Alaska" }}selected{{ end }}>Alaska</option>
+                            <option value="Arizona" {{ if eq $state "Arizona" }}selected{{ end }}>Arizona</option>
+                            <option value="Arkansas" {{ if eq $state "Arkansas" }}selected{{ end }}>Arkansas</option>
+                            <option value="California" {{ if eq $state "California" }}selected{{ end }}>California</option>
+                            <option value="Colorado" {{ if eq $state "Colorado" }}selected{{ end }}>Colorado</option>
+                            <option value="Connecticut" {{ if eq $state "Connecticut" }}selected{{ end }}>Connecticut</option>
+                            <option value="Delaware" {{ if eq $state "Delaware" }}selected{{ end }}>Delaware</option>
+                            <option value="Florida" {{ if eq $state "Florida" }}selected{{ end }}>Florida</option>
+                            <option value="Georgia" {{ if eq $state "Georgia" }}selected{{ end }}>Georgia</option>
+                            <option value="Hawaii" {{ if eq $state "Hawaii" }}selected{{ end }}>Hawaii</option>
+                            <option value="Idaho" {{ if eq $state "Idaho" }}selected{{ end }}>Idaho</option>
+                            <option value="Illinois" {{ if eq $state "Illinois" }}selected{{ end }}>Illinois</option>
+                            <option value="Indiana" {{ if eq $state "Indiana" }}selected{{ end }}>Indiana</option>
+                            <option value="Iowa" {{ if eq $state "Iowa" }}selected{{ end }}>Iowa</option>
+                            <option value="Kansas" {{ if eq $state "Kansas" }}selected{{ end }}>Kansas</option>
+                            <option value="Kentucky" {{ if eq $state "Kentucky" }}selected{{ end }}>Kentucky</option>
+                            <option value="Louisiana" {{ if eq $state "Louisiana" }}selected{{ end }}>Louisiana</option>
+                            <option value="Maine" {{ if eq $state "Maine" }}selected{{ end }}>Maine</option>
+                            <option value="Maryland" {{ if eq $state "Maryland" }}selected{{ end }}>Maryland</option>
+                            <option value="Massachusetts" {{ if eq $state "Massachusetts" }}selected{{ end }}>Massachusetts</option>
+                            <option value="Michigan" {{ if eq $state "Michigan" }}selected{{ end }}>Michigan</option>
+                            <option value="Minnesota" {{ if eq $state "Minnesota" }}selected{{ end }}>Minnesota</option>
+                            <option value="Mississippi" {{ if eq $state "Mississippi" }}selected{{ end }}>Mississippi</option>
+                            <option value="Missouri" {{ if eq $state "Missouri" }}selected{{ end }}>Missouri</option>
+                            <option value="Montana" {{ if eq $state "Montana" }}selected{{ end }}>Montana</option>
+                            <option value="Nebraska" {{ if eq $state "Nebraska" }}selected{{ end }}>Nebraska</option>
+                            <option value="Nevada" {{ if eq $state "Nevada" }}selected{{ end }}>Nevada</option>
+                            <option value="New Hampshire" {{ if eq $state "New Hampshire" }}selected{{ end }}>New Hampshire</option>
+                            <option value="New Jersey" {{ if eq $state "New Jersey" }}selected{{ end }}>New Jersey</option>
+                            <option value="New Mexico" {{ if eq $state "New Mexico" }}selected{{ end }}>New Mexico</option>
+                            <option value="New York" {{ if eq $state "New York" }}selected{{ end }}>New York</option>
+                            <option value="North Carolina" {{ if eq $state "North Carolina" }}selected{{ end }}>North Carolina</option>
+                            <option value="North Dakota" {{ if eq $state "North Dakota" }}selected{{ end }}>North Dakota</option>
+                            <option value="Ohio" {{ if eq $state "Ohio" }}selected{{ end }}>Ohio</option>
+                            <option value="Oklahoma" {{ if eq $state "Oklahoma" }}selected{{ end }}>Oklahoma</option>
+                            <option value="Oregon" {{ if eq $state "Oregon" }}selected{{ end }}>Oregon</option>
+                            <option value="Pennsylvania" {{ if eq $state "Pennsylvania" }}selected{{ end }}>Pennsylvania</option>
+                            <option value="Rhode Island" {{ if eq $state "Rhode Island" }}selected{{ end }}>Rhode Island</option>
+                            <option value="South Carolina" {{ if eq $state "South Carolina" }}selected{{ end }}>South Carolina</option>
+                            <option value="South Dakota" {{ if eq $state "South Dakota" }}selected{{ end }}>South Dakota</option>
+                            <option value="Tennessee" {{ if eq $state "Tennessee" }}selected{{ end }}>Tennessee</option>
+                            <option value="Texas" {{ if eq $state "Texas" }}selected{{ end }}>Texas</option>
+                            <option value="Utah" {{ if eq $state "Utah" }}selected{{ end }}>Utah</option>
+                            <option value="Vermont" {{ if eq $state "Vermont" }}selected{{ end }}>Vermont</option>
+                            <option value="Virginia" {{ if eq $state "Virginia" }}selected{{ end }}>Virginia</option>
+                            <option value="Washington" {{ if eq $state "Washington" }}selected{{ end }}>Washington</option>
+                            <option value="West Virginia" {{ if eq $state "West Virginia" }}selected{{ end }}>West Virginia</option>
+                            <option value="Wisconsin" {{ if eq $state "Wisconsin" }}selected{{ end }}>Wisconsin</option>
+                            <option value="Wyoming" {{ if eq $state "Wyoming" }}selected{{ end }}>Wyoming</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="zipCode">ZIP Code</label>
+                        <input type="text" id="zipCode" name="zipCode" value="{{ .Customers.Form.ZipCode }}" inputmode="numeric" autocomplete="off" />
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- NOTES -->
+
+            <div class="card">
+
+                <div class="card-header">
+
+                    <div class="card-title">
+                        <span class="material-icons">sticky_note_2</span>
+                        Notes
+                    </div>
+
+                    <div class="card-subtitle">
+                        Anything your team should know about this customer
+                    </div>
+
+                </div>
+
+                <div class="form-grid">
+
+                    <div class="form-group form-row-full">
+                        <label for="notes">Internal Notes</label>
+                        <textarea id="notes" name="notes" placeholder="Payment terms, preferences, delivery instructions...">{{ .Customers.Form.Notes }}</textarea>
+                    </div>
+
+                </div>
+
+            </div>
+
+        </form>
+
+        <!-- =======================================================
+        SIDEBAR
+        ======================================================== -->
+
+        <aside class="sidebar">
+
+            <div class="info-box">
+
+                <h3>
+                    What to enter
+                </h3>
+
+                <div class="info-list">
+
+                    <div class="info-item">
+                        <span class="material-icons">check_circle</span>
+                        <p>A first and last name, a company name, or both</p>
+                    </div>
+
+                    <div class="info-item">
+                        <span class="material-icons">check_circle</span>
+                        <p>Email and phone are optional, but each email can belong to only one customer</p>
+                    </div>
+
+                    <div class="info-item">
+                        <span class="material-icons">check_circle</span>
+                        <p>Notes are visible to everyone in your workspace</p>
+                    </div>
+
+                </div>
+
+            </div>
+
+        </aside>
+
+    </div>
+
+</div>
+
+<script>
+
+document
+.getElementById("discardBtn")
+.addEventListener("click", () => {
+
+    if (confirm("Discard all unsaved changes?")) {
+        const form = document.getElementById("newCustomerForm");
+        form.querySelectorAll("input, textarea").forEach(el => el.value = "");
+        form.querySelectorAll("select").forEach(el => el.selectedIndex = 0);
+    }
+
+});
+
+</script>
+
+</body>
+</html>
+{{ end }}
