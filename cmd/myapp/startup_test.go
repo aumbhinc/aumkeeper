@@ -87,6 +87,9 @@ func (m *memStaffRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, 
 	return s, nil
 }
 func (m *memStaffRepo) List(context.Context, int) ([]domain.Staff, error) { return m.saved, nil }
+func (m *memStaffRepo) PayRates(context.Context, int) (map[int]domain.PayRate, error) {
+	return map[int]domain.PayRate{}, nil
+}
 
 func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httptest.ResponseRecorder {
 	t.Helper()

@@ -46,3 +46,13 @@ type Staff struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// PayRate is a staff member's pay, without any other payroll fields.
+// Frequency is one of "hourly", "weekly", "biweekly", "monthly" or
+// "salary" (an annual amount).
+type PayRate struct {
+	StaffID   int
+	Wage      float64
+	Frequency string
+	Status    string
+}

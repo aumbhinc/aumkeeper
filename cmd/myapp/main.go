@@ -186,16 +186,17 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	var onboardingService *services.OnboardingService
 	var teamService *services.TeamService
 	var customerService *services.CustomerService
+	var executiveService *services.ExecutiveService
 
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
 		staffService = services.NewStaffService(staffRepo)
-		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
-		timeClockService = services.NewTimeClockService(
-			staffRepo,
-			repository.NewTimeEntryRepository(repos),
-		)
+		customerRepo := repository.NewCustomerRepository(repos)
+		customerService = services.NewCustomerService(customerRepo)
+		timeEntryRepo := repository.NewTimeEntryRepository(repos)
+		timeClockService = services.NewTimeClockService(staffRepo, timeEntryRepo)
+		executiveService = services.NewExecutiveService(staffRepo, timeEntryRepo, customerRepo)
 		mailer := mail.FromEnv()
 		onboardingService = services.NewOnboardingService(
 			repository.NewAccountRepository(repos),
@@ -235,6 +236,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 		return handlers.RequireWorkspace(onboardingService, h)
 	}
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer)))
+	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, executiveService, config.Location())))
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))

@@ -25,6 +25,14 @@ func (f *fakeRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, erro
 
 func (f *fakeRepo) List(context.Context, int) ([]domain.Staff, error) { return f.created, nil }
 
+func (f *fakeRepo) PayRates(context.Context, int) (map[int]domain.PayRate, error) {
+	out := map[int]domain.PayRate{}
+	for _, s := range f.created {
+		out[s.ID] = domain.PayRate{StaffID: s.ID, Wage: s.Wage, Frequency: s.PaymentFrequency, Status: s.Status}
+	}
+	return out, nil
+}
+
 func valid() domain.Staff {
 	return domain.Staff{WorkspaceID: 1, FirstName: "Jane", LastName: "Doe", Role: "Cashier", Email: "jane@example.com", PhoneNumber: "555"}
 }

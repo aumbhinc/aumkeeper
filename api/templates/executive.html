@@ -1,0 +1,175 @@
+{{ define "executive" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Executive • AumKeeper</title>
+<style>
+:root{
+  --bg:#f5f7fb;
+  --card:#fff;
+  --text:#0f172a;
+  --muted:#64748b;
+  --primary:#0ea5e9;
+  --primary-dark:#0284c7;
+  --last:#cbd5e1;
+  --warn:#b45309;
+  --warn-bg:#fef3c7;
+  --border:#e6ebf2;
+  --shadow:0 2px 8px rgba(0,0,0,.04),0 12px 30px rgba(15,23,42,.06);
+  --radius:18px;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+a{color:var(--primary-dark);text-decoration:none}
+a:hover{text-decoration:underline}
+
+.wrap{max-width:1100px;margin:0 auto;padding:24px 20px 40px}
+nav.back{font-size:14px;margin-bottom:14px;color:var(--muted)}
+.header{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+h1{font-size:26px;font-weight:700}
+.sub{color:var(--muted);font-size:14px;margin-top:4px}
+.asof{color:var(--muted);font-size:13px}
+
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.card h2{font-size:15px;font-weight:600;margin-bottom:12px}
+
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
+.kpi{display:flex;flex-direction:column;gap:4px}
+.kpi h3{font-size:13px;font-weight:500;color:var(--muted)}
+.kpi .value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:8px}
+.delta{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:var(--muted)}
+.delta.up{background:#e0f2fe;color:var(--primary-dark)}
+.delta.down{background:#f1f5f9;color:#475569}
+.kpi .note{font-size:12px;color:var(--muted)}
+.kpi .more{font-size:12px;margin-top:auto}
+
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:14px;margin-bottom:14px}
+
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:10px}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.days{display:flex;flex-direction:column;gap:10px}
+.day{display:grid;grid-template-columns:56px 1fr 52px;gap:10px;align-items:center;font-size:13px}
+.day .label{color:var(--muted)}
+.day.today .label{color:var(--text);font-weight:600}
+.bars{display:flex;flex-direction:column;gap:3px}
+.bar{height:10px;border-radius:5px;background:var(--primary);min-width:0}
+.bar.last{background:var(--last);height:6px}
+.day .hrs{text-align:right;font-variant-numeric:tabular-nums}
+.day .hrs small{display:block;color:var(--muted);font-size:11px}
+
+ul.people{list-style:none}
+ul.people li{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:14px}
+ul.people li:last-child{border-bottom:none}
+ul.people .hrs{font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:2px 6px;border-radius:999px;background:#e0f2fe;color:var(--primary-dark)}
+.badge.ot{background:var(--warn-bg);color:var(--warn)}
+
+.empty{color:var(--muted);font-size:14px}
+.alert{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 14px;font-size:13px;margin-bottom:14px}
+.footnote{font-size:12px;color:var(--muted);margin-top:16px;line-height:1.5}
+
+@media(max-width:800px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:480px){.kpis{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+{{ $ex := .Executive }}
+<div class="wrap">
+  <nav class="back"><a href="/dashboard">&larr; Dashboard</a> &middot; <a href="/timesheet">Timesheet</a> &middot; <a href="/timeclock">Timeclock</a></nav>
+
+  <div class="header">
+    <div>
+      <h1>Executive</h1>
+      <div class="sub">{{ with .Account.WorkspaceName }}{{ . }} · {{ end }}{{ if $ex.Range }}Week of {{ $ex.Range }}{{ else }}This week at a glance{{ end }}</div>
+    </div>
+    {{ with $ex.AsOf }}<div class="asof">As of {{ . }} ({{ $ex.Timezone }})</div>{{ end }}
+  </div>
+
+{{ if $ex.Unavailable }}
+  <div class="card"><p class="empty">The executive summary is unavailable right now. Please try again shortly.</p></div>
+{{ else }}
+
+  {{ if and $ex.ShowCost $ex.Unpriced }}
+  <div class="alert" role="status">
+    {{ $ex.Unpriced }} hourly staff {{ if eq $ex.Unpriced 1 }}member has{{ else }}members have{{ end }} hours this week but no wage set, so labor cost is understated.
+    <a href="/staffs">Review staff</a>
+  </div>
+  {{ end }}
+
+  <section class="kpis" aria-label="Key figures">
+    {{ range $ex.KPIs }}
+    <div class="card kpi">
+      <h3>{{ .Label }}</h3>
+      <div class="value">{{ .Value }}{{ if .Delta }}<span class="delta {{ .Trend }}">{{ .Delta }}</span>{{ end }}</div>
+      {{ with .Note }}<div class="note">{{ . }}</div>{{ end }}
+      {{ with .Link }}<a class="more" href="{{ . }}">Details &rarr;</a>{{ end }}
+    </div>
+    {{ end }}
+  </section>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="daily-h">
+      <h2 id="daily-h">Hours by day</h2>
+      <div class="legend">
+        <span><span class="swatch" style="background:var(--primary)"></span>This week</span>
+        <span><span class="swatch" style="background:var(--last)"></span>Last week</span>
+      </div>
+      <div class="days">
+        {{ range $ex.Days }}
+        <div class="day{{ if .Today }} today{{ end }}">
+          <span class="label">{{ .Label }}</span>
+          <div class="bars" aria-hidden="true">
+            <div class="bar" style="width:{{ .ThisPct }}%"></div>
+            <div class="bar last" style="width:{{ .LastPct }}%"></div>
+          </div>
+          <span class="hrs">{{ if .This }}{{ .This }}{{ else }}&mdash;{{ end }}<small>{{ .Last }}</small></span>
+        </div>
+        {{ end }}
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="ot-h">
+      <h2 id="ot-h">Overtime watch</h2>
+      {{ if $ex.OvertimeWatch }}
+      <ul class="people">
+        {{ range $ex.OvertimeWatch }}
+        <li>
+          <span>{{ .Name }}{{ if .Open }}<span class="badge">On shift</span>{{ end }}</span>
+          <span class="hrs">{{ .Hours }} h{{ with .Overtime }}<span class="badge ot">+{{ . }} OT</span>{{ end }}</span>
+        </li>
+        {{ end }}
+      </ul>
+      {{ else }}
+      <p class="empty">No one is near 40 hours this week.</p>
+      {{ end }}
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="top-h">
+    <h2 id="top-h">Most hours this week</h2>
+    {{ if $ex.TopStaff }}
+    <ul class="people">
+      {{ range $ex.TopStaff }}
+      <li>
+        <span>{{ .Name }}{{ if .Open }}<span class="badge">On shift</span>{{ end }}</span>
+        <span class="hrs">{{ .Hours }} h</span>
+      </li>
+      {{ end }}
+    </ul>
+    {{ else }}
+    <p class="empty">No hours recorded yet this week. Staff clock in and out on the <a href="/timeclock">Timeclock</a>.</p>
+    {{ end }}
+  </section>
+
+  <p class="footnote">
+    Figures compare with last week up to the same day and time; the daily chart shows all of last week. Hours are decimal (7.5 = 7h 30m); open shifts count up to now.
+    The overtime watch lists staff at 32 hours or more; overtime is time over 40 hours in the week.
+    {{ if $ex.ShowCost }}Labor cost is an estimate at current pay rates: hourly staff by hours worked (overtime at 1.5&times;), salaried staff by the share of the week so far. It excludes taxes and benefits.{{ end }}
+  </p>
+{{ end }}
+</div>
+</body>
+</html>
+{{ end }}

@@ -66,6 +66,13 @@ func TestStaffRepositoryIntegration(t *testing.T) {
 	if len(list) != 1 || list[0].Email != "jane@example.com" || list[0].Role != "Cashier" || list[0].WorkspaceID != ws.ID {
 		t.Fatalf("unexpected list: %+v", list)
 	}
+	rates, err := repo.PayRates(ctx, ws.ID)
+	if err != nil {
+		t.Fatalf("pay rates: %v", err)
+	}
+	if r := rates[created.ID]; len(rates) != 1 || r.Wage != 18.5 || r.Frequency != "monthly" || r.Status != "active" {
+		t.Fatalf("unexpected pay rates: %+v", rates)
+	}
 	if none, _ := NewStaffRepository(New(pool)).List(ctx, 999999); len(none) != 0 {
 		t.Fatalf("unknown workspace should list nothing: %+v", none)
 	}

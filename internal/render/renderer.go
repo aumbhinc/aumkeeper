@@ -59,6 +59,56 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
+	// Executive is the view model for the executive summary page.
+	Executive ExecutiveView
+}
+
+// ExecutiveView is everything the executive summary page renders.
+type ExecutiveView struct {
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	Range       string // e.g. "Dec 7 – Dec 13, 2026"
+	AsOf        string // e.g. "Mon 3:41 PM"
+	Timezone    string
+	// ShowCost is set for owners and admins, who may see labor cost.
+	ShowCost      bool
+	KPIs          []ExecutiveKPI
+	Days          []ExecutiveDay
+	OvertimeWatch []ExecutiveStaff
+	TopStaff      []ExecutiveStaff
+	// Unpriced is how many hourly staff with hours have no wage set.
+	Unpriced int
+}
+
+// ExecutiveKPI is one headline figure, e.g. "Hours this week 312.5".
+type ExecutiveKPI struct {
+	Label string
+	Value string
+	// Delta compares with the same point last week, e.g. "+12%"; empty
+	// when there is nothing to compare.
+	Delta string
+	// Trend is "up", "down" or "" (flat or no comparison).
+	Trend string
+	Note  string // e.g. "vs 280.0 last week"
+	Link  string // where to see the detail
+}
+
+// ExecutiveDay is one day's hours this week (so far) and all of last week.
+type ExecutiveDay struct {
+	Label   string // e.g. "Mon 7"
+	This    string // hours, e.g. "41.5"; empty for days still to come
+	Last    string
+	ThisPct int // bar width, 0–100
+	LastPct int
+	Today   bool
+}
+
+// ExecutiveStaff is one staff member on an executive list.
+type ExecutiveStaff struct {
+	Name     string
+	Hours    string // e.g. "38.5"
+	Overtime string // e.g. "2.5"; empty when none
+	Open     bool   // on shift now
 }
 
 // CustomersView is everything the customer list and add customer pages render.

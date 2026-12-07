@@ -19,6 +19,11 @@ type StaffRepository interface {
 	// List returns a workspace's staff for directory views. It
 	// deliberately does not select SSN or other payroll fields.
 	List(ctx context.Context, workspaceID int) ([]domain.Staff, error)
+
+	// PayRates returns each staff member's wage and pay frequency, keyed
+	// by staff ID, for labor cost figures. It selects no other payroll
+	// or identity fields.
+	PayRates(ctx context.Context, workspaceID int) (map[int]domain.PayRate, error)
 }
 
 type staffRepository struct {
@@ -142,6 +147,28 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 			return nil, fmt.Errorf("scan staff: %w", err)
 		}
 		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (r *staffRepository) PayRates(ctx context.Context, workspaceID int) (map[int]domain.PayRate, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT id, COALESCE(wage, 0)::float8, COALESCE(payment_frequency, ''), status
+		FROM staff
+		WHERE workspace_id = $1
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list pay rates: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[int]domain.PayRate{}
+	for rows.Next() {
+		var p domain.PayRate
+		if err := rows.Scan(&p.StaffID, &p.Wage, &p.Frequency, &p.Status); err != nil {
+			return nil, fmt.Errorf("scan pay rate: %w", err)
+		}
+		out[p.StaffID] = p
 	}
 	return out, rows.Err()
 }
