@@ -71,6 +71,70 @@ type RenderData struct {
 	Orders OrdersView
 	// Invoices is the view model for the invoices page.
 	Invoices InvoicesView
+	// Executive is the view model for the executive report.
+	Executive ExecutiveView
+}
+
+// ExecutiveView is everything the executive report renders.
+type ExecutiveView struct {
+	Unavailable bool
+	Error       string
+
+	// Range: From / To as YYYY-MM-DD for the form, Label for display.
+	From, To string
+	Label    string
+	Presets  []ReportPreset
+
+	Orders       int
+	Sales        float64
+	AverageOrder float64
+	Invoiced     float64
+	Collected    float64
+	Outstanding  float64
+	Overdue      float64
+	OverdueCount int
+
+	Days []DayBar
+	// AxisStart / AxisEnd label the chart's first and last day.
+	AxisStart, AxisEnd string
+
+	TopProducts  []RankRow
+	TopCustomers []RankRow
+	LowStock     []LowStockRow
+
+	StaffHours  string // e.g. "312.5"
+	ActiveStaff int
+}
+
+// ReportPreset is a quick date-range link, e.g. "Last month".
+type ReportPreset struct {
+	Label  string
+	URL    string
+	Active bool
+}
+
+// DayBar is one day in the sales chart; Pct is its height (0-100).
+type DayBar struct {
+	Label  string // e.g. "Dec 6"
+	Amount float64
+	Pct    int
+}
+
+// RankRow is one entry in a top-5 list; Pct is the bar width (0-100).
+type RankRow struct {
+	Name     string
+	Quantity int
+	Amount   float64
+	Pct      int
+}
+
+// LowStockRow is a product at or below its reorder level.
+type LowStockRow struct {
+	Name    string
+	SKU     string
+	Unit    string
+	Stock   int
+	Reorder int
 }
 
 // InvoicesView is everything the invoices page renders.
