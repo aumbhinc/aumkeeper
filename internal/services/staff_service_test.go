@@ -70,3 +70,17 @@ func TestCreateStaffDuplicateEmail(t *testing.T) {
 		t.Fatalf("want friendly duplicate error, got %v", err)
 	}
 }
+
+func TestCreateStaffRejectsNegativeNumbers(t *testing.T) {
+	for name, mutate := range map[string]func(*domain.Staff){
+		"wage":       func(s *domain.Staff) { s.Wage = -1 },
+		"dependents": func(s *domain.Staff) { s.DependentClaims = -1 },
+	} {
+		s := valid()
+		mutate(&s)
+		repo := &fakeRepo{}
+		if _, err := NewStaffService(repo).CreateStaff(context.Background(), s); err == nil || len(repo.created) != 0 {
+			t.Errorf("%s: negative value must be rejected and not saved (err=%v)", name, err)
+		}
+	}
+}
