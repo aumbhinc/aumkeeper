@@ -24,6 +24,32 @@ type FormData struct {
 	Wage             string
 	PaymentFrequency string
 	Comments         string
+	Status           string
+}
+
+// StaffFormView is the add / edit staff page's extra state.
+type StaffFormView struct {
+	// Editing is set on /staffs/{id}/edit; otherwise the page adds staff.
+	Editing      bool
+	ID           int
+	EmployeeCode string
+	// Action is where the form posts.
+	Action string
+	// SSNLast4 is the saved SSN's last four digits ("" if none saved).
+	SSNLast4 string
+	// SSNCleared is set after an error: the typed SSN is never sent back
+	// to the browser, so it must be entered again.
+	SSNCleared bool
+	// CanDelete is set for owners and admins on the edit page.
+	CanDelete bool
+	// Choices for the selects.
+	States      []string
+	Frequencies []Option
+}
+
+// Option is one choice in a select.
+type Option struct {
+	Value, Label string
 }
 
 type RenderData struct {
@@ -33,6 +59,10 @@ type RenderData struct {
 
 	FormData FormData
 	Errors   map[string]string
+	// StaffForm is the add / edit staff page's extra state.
+	StaffForm StaffFormView
+	// StaffNotice is a one-line message on the staff list (after a save).
+	StaffNotice string
 
 	// Staff is the directory list for the staffs page.
 	Staff []StaffRow

@@ -38,7 +38,7 @@ func TestTimeclockFlow(t *testing.T) {
 	staffRepo := repository.NewStaffRepository(repos)
 	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
 		WorkspaceID: acct.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
-		Email: "flow@example.com", PhoneNumber: "555",
+		Email: "flow@example.com", PhoneNumber: "555-123-4567",
 	})
 	if err != nil {
 		t.Fatal(err)

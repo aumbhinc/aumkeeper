@@ -5,7 +5,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-<title>Add Staff • AumKeeper ERP</title>
+<title>{{ .Title }} • AumKeeper ERP</title>
 
 <link
     href="https://fonts.googleapis.com/icon?family=Material+Icons"
@@ -334,6 +334,32 @@ textarea{
     color:var(--danger);
 }
 
+.form-error{
+    margin:0 0 20px;
+    padding:12px 16px;
+    border-radius:14px;
+    background:#fef2f2;
+    font-size:14px;
+    font-weight:600;
+}
+
+.field-hint{
+    margin-top:6px;
+
+    font-size:13px;
+    color:var(--muted);
+}
+
+input[aria-invalid=true],
+select[aria-invalid=true],
+textarea[aria-invalid=true]{
+    border-color:var(--danger);
+}
+
+a.btn{
+    text-decoration:none;
+}
+
 /* =======================================================
 SIDEBAR
 ======================================================= */
@@ -443,49 +469,62 @@ RESPONSIVE
             </div>
 
             <div class="banner-title">
+                {{ if .StaffForm.Editing }}
+                <h1>Edit Staff</h1>
+                <p>
+                    {{ .FormData.FirstName }} {{ .FormData.LastName }}{{ with .StaffForm.EmployeeCode }} · {{ . }}{{ end }}
+                </p>
+                {{ else }}
                 <h1>Add New Staff</h1>
                 <p>
                     Create employee onboarding record for AumKeeper ERP
                 </p>
+                {{ end }}
             </div>
 
         </div>
 
         <div class="banner-actions">
 
-            <button
-                type="button"
-                class="btn btn-secondary"
-                id="goBackBtn">
-
+            <a href="/staffs" class="btn btn-secondary">
                 <span class="material-icons">arrow_back</span>
                 Back
+            </a>
 
+            {{ if .StaffForm.CanDelete }}
+            <button
+                type="submit"
+                form="deleteStaffForm"
+                class="btn btn-danger"
+                id="deleteBtn">
+                <span class="material-icons">delete</span>
+                Delete
             </button>
-
+            {{ else if not .StaffForm.Editing }}
             <button
                 type="button"
                 class="btn btn-danger"
                 id="discardBtn">
-
                 <span class="material-icons">delete</span>
                 Discard
-
             </button>
+            {{ end }}
 
             <button
                 type="submit"
                 form="newStaffForm"
                 class="btn btn-primary">
-
                 <span class="material-icons">save</span>
-                Save Staff
-
+                {{ if .StaffForm.Editing }}Save Changes{{ else }}Save Staff{{ end }}
             </button>
 
         </div>
 
     </div>
+
+    {{ if .StaffForm.CanDelete }}
+    <form id="deleteStaffForm" method="POST" action="/staffs/{{ .StaffForm.ID }}/delete" hidden></form>
+    {{ end }}
 
     <!-- =======================================================
     MAIN CONTENT
@@ -500,105 +539,122 @@ RESPONSIVE
         <form
             id="newStaffForm"
             class="main-form"
-            action="/addstaff"
+            action="{{ with .StaffForm.Action }}{{ . }}{{ else }}/addstaff{{ end }}"
             method="POST">
-                {{ with index .Errors "form" }}
-                <div class="error-msg form-error" role="alert">{{ . }}</div>
-                {{ end }}
+
+            {{ with index .Errors "form" }}
+            <div class="error-msg form-error" role="alert">{{ . }}</div>
+            {{ end }}
 
             <!-- PERSONAL -->
 
             <div class="card">
 
                 <div class="card-header">
-
                     <div class="card-title">
                         <span class="material-icons">person</span>
                         Personal Information
                     </div>
-
                     <div class="card-subtitle">
                         Basic employee identity and contact information
                     </div>
-
                 </div>
 
                 <div class="form-grid">
 
                     <div class="form-group">
                         <label for="firstName">First Name</label>
-
                         <input
                             type="text"
                             id="firstName"
                             name="firstName"
-                            value="{{ .FormData.FirstName }}"
-                            required
+                            value="{{ .FormData.FirstName }}" required
+                            autocomplete="off" maxlength="100"
+                            {{ with index .Errors "firstName" }}aria-invalid="true" aria-describedby="firstName-error"{{ end }}
                         />
-
                         {{ with index .Errors "firstName" }}
-                        <div class="error-msg">{{ . }}</div>
+                        <div class="error-msg" id="firstName-error">{{ . }}</div>
                         {{ end }}
                     </div>
 
+
                     <div class="form-group">
                         <label for="middleName">Middle Name</label>
-
                         <input
                             type="text"
                             id="middleName"
                             name="middleName"
                             value="{{ .FormData.MiddleName }}"
+                            autocomplete="off" maxlength="100"
+                            {{ with index .Errors "middleName" }}aria-invalid="true" aria-describedby="middleName-error"{{ end }}
                         />
+                        {{ with index .Errors "middleName" }}
+                        <div class="error-msg" id="middleName-error">{{ . }}</div>
+                        {{ end }}
                     </div>
+
 
                     <div class="form-group">
                         <label for="lastName">Last Name</label>
-
                         <input
                             type="text"
                             id="lastName"
                             name="lastName"
-                            value="{{ .FormData.LastName }}"
-                            required
+                            value="{{ .FormData.LastName }}" required
+                            autocomplete="off" maxlength="100"
+                            {{ with index .Errors "lastName" }}aria-invalid="true" aria-describedby="lastName-error"{{ end }}
                         />
+                        {{ with index .Errors "lastName" }}
+                        <div class="error-msg" id="lastName-error">{{ . }}</div>
+                        {{ end }}
                     </div>
+
 
                     <div class="form-group">
                         <label for="role">Job Role</label>
-
                         <input
                             type="text"
                             id="role"
                             name="role"
-                            value="{{ .FormData.Role }}"
-                            placeholder="Store Manager"
-                            required
+                            value="{{ .FormData.Role }}" required
+                            placeholder="Store Manager" maxlength="100"
+                            {{ with index .Errors "role" }}aria-invalid="true" aria-describedby="role-error"{{ end }}
                         />
+                        {{ with index .Errors "role" }}
+                        <div class="error-msg" id="role-error">{{ . }}</div>
+                        {{ end }}
                     </div>
+
 
                     <div class="form-group">
                         <label for="email">Email Address</label>
-
                         <input
                             type="email"
                             id="email"
                             name="email"
-                            value="{{ .FormData.Email }}"
-                            required
+                            value="{{ .FormData.Email }}" required
+                            autocomplete="off" maxlength="200"
+                            {{ with index .Errors "email" }}aria-invalid="true" aria-describedby="email-error"{{ end }}
                         />
+                        {{ with index .Errors "email" }}
+                        <div class="error-msg" id="email-error">{{ . }}</div>
+                        {{ end }}
                     </div>
+
 
                     <div class="form-group">
                         <label for="phoneNumber">Phone Number</label>
-
                         <input
-                            type="text"
+                            type="tel"
                             id="phoneNumber"
                             name="phoneNumber"
-                            value="{{ .FormData.PhoneNumber }}"
-                            required
+                            value="{{ .FormData.PhoneNumber }}" required
+                            placeholder="555-123-4567" inputmode="tel" autocomplete="off"
+                            {{ with index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }}
                         />
+                        {{ with index .Errors "phoneNumber" }}
+                        <div class="error-msg" id="phoneNumber-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
                 </div>
@@ -610,126 +666,77 @@ RESPONSIVE
             <div class="card">
 
                 <div class="card-header">
-
                     <div class="card-title">
                         <span class="material-icons">location_on</span>
                         Address Information
                     </div>
-
                     <div class="card-subtitle">
                         Residential and mailing address details
                     </div>
-
                 </div>
 
                 <div class="form-grid">
 
                     <div class="form-group form-row-full">
-
-                        <label for="street">
-                            Street Address
-                        </label>
-
+                        <label for="street">Street Address</label>
                         <input
                             type="text"
                             id="street"
                             name="street"
                             value="{{ .FormData.Street }}"
-                            required
+                            autocomplete="off" maxlength="200"
+                            {{ with index .Errors "street" }}aria-invalid="true" aria-describedby="street-error"{{ end }}
                         />
-
+                        {{ with index .Errors "street" }}
+                        <div class="error-msg" id="street-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
+
                     <div class="form-group">
-
                         <label for="city">City</label>
-
                         <input
                             type="text"
                             id="city"
                             name="city"
                             value="{{ .FormData.City }}"
-                            required
+                            autocomplete="off" maxlength="200"
+                            {{ with index .Errors "city" }}aria-invalid="true" aria-describedby="city-error"{{ end }}
                         />
-
+                        {{ with index .Errors "city" }}
+                        <div class="error-msg" id="city-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
-                    <div class="form-group">
 
+                    <div class="form-group">
                         <label for="state">State</label>
-
-                        <select id="state" name="state" required>
+                        <select id="state" name="state"{{ with index .Errors "state" }} aria-invalid="true" aria-describedby="state-error"{{ end }}>
                             <option value="">Select State</option>
-                        
                             {{ $state := .FormData.State }}
-                        
-                            <option value="Alabama" {{ if eq $state "Alabama" }}selected{{ end }}>Alabama</option>
-                            <option value="Alaska" {{ if eq $state "Alaska" }}selected{{ end }}>Alaska</option>
-                            <option value="Arizona" {{ if eq $state "Arizona" }}selected{{ end }}>Arizona</option>
-                            <option value="Arkansas" {{ if eq $state "Arkansas" }}selected{{ end }}>Arkansas</option>
-                            <option value="California" {{ if eq $state "California" }}selected{{ end }}>California</option>
-                            <option value="Colorado" {{ if eq $state "Colorado" }}selected{{ end }}>Colorado</option>
-                            <option value="Connecticut" {{ if eq $state "Connecticut" }}selected{{ end }}>Connecticut</option>
-                            <option value="Delaware" {{ if eq $state "Delaware" }}selected{{ end }}>Delaware</option>
-                            <option value="Florida" {{ if eq $state "Florida" }}selected{{ end }}>Florida</option>
-                            <option value="Georgia" {{ if eq $state "Georgia" }}selected{{ end }}>Georgia</option>
-                            <option value="Hawaii" {{ if eq $state "Hawaii" }}selected{{ end }}>Hawaii</option>
-                            <option value="Idaho" {{ if eq $state "Idaho" }}selected{{ end }}>Idaho</option>
-                            <option value="Illinois" {{ if eq $state "Illinois" }}selected{{ end }}>Illinois</option>
-                            <option value="Indiana" {{ if eq $state "Indiana" }}selected{{ end }}>Indiana</option>
-                            <option value="Iowa" {{ if eq $state "Iowa" }}selected{{ end }}>Iowa</option>
-                            <option value="Kansas" {{ if eq $state "Kansas" }}selected{{ end }}>Kansas</option>
-                            <option value="Kentucky" {{ if eq $state "Kentucky" }}selected{{ end }}>Kentucky</option>
-                            <option value="Louisiana" {{ if eq $state "Louisiana" }}selected{{ end }}>Louisiana</option>
-                            <option value="Maine" {{ if eq $state "Maine" }}selected{{ end }}>Maine</option>
-                            <option value="Maryland" {{ if eq $state "Maryland" }}selected{{ end }}>Maryland</option>
-                            <option value="Massachusetts" {{ if eq $state "Massachusetts" }}selected{{ end }}>Massachusetts</option>
-                            <option value="Michigan" {{ if eq $state "Michigan" }}selected{{ end }}>Michigan</option>
-                            <option value="Minnesota" {{ if eq $state "Minnesota" }}selected{{ end }}>Minnesota</option>
-                            <option value="Mississippi" {{ if eq $state "Mississippi" }}selected{{ end }}>Mississippi</option>
-                            <option value="Missouri" {{ if eq $state "Missouri" }}selected{{ end }}>Missouri</option>
-                            <option value="Montana" {{ if eq $state "Montana" }}selected{{ end }}>Montana</option>
-                            <option value="Nebraska" {{ if eq $state "Nebraska" }}selected{{ end }}>Nebraska</option>
-                            <option value="Nevada" {{ if eq $state "Nevada" }}selected{{ end }}>Nevada</option>
-                            <option value="New Hampshire" {{ if eq $state "New Hampshire" }}selected{{ end }}>New Hampshire</option>
-                            <option value="New Jersey" {{ if eq $state "New Jersey" }}selected{{ end }}>New Jersey</option>
-                            <option value="New Mexico" {{ if eq $state "New Mexico" }}selected{{ end }}>New Mexico</option>
-                            <option value="New York" {{ if eq $state "New York" }}selected{{ end }}>New York</option>
-                            <option value="North Carolina" {{ if eq $state "North Carolina" }}selected{{ end }}>North Carolina</option>
-                            <option value="North Dakota" {{ if eq $state "North Dakota" }}selected{{ end }}>North Dakota</option>
-                            <option value="Ohio" {{ if eq $state "Ohio" }}selected{{ end }}>Ohio</option>
-                            <option value="Oklahoma" {{ if eq $state "Oklahoma" }}selected{{ end }}>Oklahoma</option>
-                            <option value="Oregon" {{ if eq $state "Oregon" }}selected{{ end }}>Oregon</option>
-                            <option value="Pennsylvania" {{ if eq $state "Pennsylvania" }}selected{{ end }}>Pennsylvania</option>
-                            <option value="Rhode Island" {{ if eq $state "Rhode Island" }}selected{{ end }}>Rhode Island</option>
-                            <option value="South Carolina" {{ if eq $state "South Carolina" }}selected{{ end }}>South Carolina</option>
-                            <option value="South Dakota" {{ if eq $state "South Dakota" }}selected{{ end }}>South Dakota</option>
-                            <option value="Tennessee" {{ if eq $state "Tennessee" }}selected{{ end }}>Tennessee</option>
-                            <option value="Texas" {{ if eq $state "Texas" }}selected{{ end }}>Texas</option>
-                            <option value="Utah" {{ if eq $state "Utah" }}selected{{ end }}>Utah</option>
-                            <option value="Vermont" {{ if eq $state "Vermont" }}selected{{ end }}>Vermont</option>
-                            <option value="Virginia" {{ if eq $state "Virginia" }}selected{{ end }}>Virginia</option>
-                            <option value="Washington" {{ if eq $state "Washington" }}selected{{ end }}>Washington</option>
-                            <option value="West Virginia" {{ if eq $state "West Virginia" }}selected{{ end }}>West Virginia</option>
-                            <option value="Wisconsin" {{ if eq $state "Wisconsin" }}selected{{ end }}>Wisconsin</option>
-                            <option value="Wyoming" {{ if eq $state "Wyoming" }}selected{{ end }}>Wyoming</option>
+                            {{ range .StaffForm.States }}
+                            <option value="{{ . }}"{{ if eq . $state }} selected{{ end }}>{{ . }}</option>
+                            {{ end }}
                         </select>
+                        {{ with index .Errors "state" }}
+                        <div class="error-msg" id="state-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
+
                     <div class="form-group">
-
-                        <label for="zipCode">
-                            ZIP Code
-                        </label>
-
+                        <label for="zipCode">ZIP Code</label>
                         <input
                             type="text"
                             id="zipCode"
                             name="zipCode"
                             value="{{ .FormData.ZipCode }}"
-                            required
+                            placeholder="78701" inputmode="numeric" maxlength="10" autocomplete="off"
+                            {{ with index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }}
                         />
-
+                        {{ with index .Errors "zipCode" }}
+                        <div class="error-msg" id="zipCode-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
                 </div>
@@ -741,130 +748,114 @@ RESPONSIVE
             <div class="card">
 
                 <div class="card-header">
-
                     <div class="card-title">
-                        <span class="material-icons">
-                            receipt_long
-                        </span>
-
-                        Tax & Payroll Information
+                        <span class="material-icons">receipt_long</span>
+                        Tax &amp; Payroll Information
                     </div>
-
                     <div class="card-subtitle">
                         IRS and payroll processing details
                     </div>
-
                 </div>
 
                 <div class="form-grid">
 
                     <div class="form-group">
-
-                        <label for="ssn">
-                            SSN
-                        </label>
-
+                        <label for="ssn">SSN</label>
                         <input
-                            type="text"
+                            type="password"
                             id="ssn"
                             name="ssn"
-                            value="{{ .FormData.SSN }}"
-                            placeholder="XXX-XX-XXXX"
-                            
+                            value=""
+                            placeholder="{{ if .StaffForm.SSNLast4 }}•••-••-{{ .StaffForm.SSNLast4 }}{{ else }}XXX-XX-XXXX{{ end }}"
+                            inputmode="numeric"
+                            maxlength="11"
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-describedby="ssn-hint{{ with index .Errors "ssn" }} ssn-error{{ end }}"
+                            {{ with index .Errors "ssn" }}aria-invalid="true"{{ end }}
                         />
-
+                        <div class="field-hint" id="ssn-hint">
+                            {{ if .StaffForm.SSNCleared }}For security, the SSN was not kept. Please enter it again.
+                            {{ else if .StaffForm.SSNLast4 }}Saved SSN ends in {{ .StaffForm.SSNLast4 }}. Leave blank to keep it.
+                            {{ else }}Optional. Stored encrypted; only the last 4 digits are ever shown.{{ end }}
+                        </div>
+                        {{ with index .Errors "ssn" }}
+                        <div class="error-msg" id="ssn-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
+
                     <div class="form-group">
-
-                        <label for="dependentClaims">
-                            Dependents Claimed
-                        </label>
-
+                        <label for="dependentClaims">Dependents Claimed</label>
                         <input
                             type="number"
                             id="dependentClaims"
                             name="dependentClaims"
                             value="{{ .FormData.DependentClaims }}"
+                            min="0" max="50" step="1"
+                            {{ with index .Errors "dependentClaims" }}aria-invalid="true" aria-describedby="dependentClaims-error"{{ end }}
                         />
-
                         {{ with index .Errors "dependentClaims" }}
-                        <div class="error-msg">{{ . }}</div>
+                        <div class="error-msg" id="dependentClaims-error">{{ . }}</div>
                         {{ end }}
-
                     </div>
 
+
                     <div class="form-group">
-
-                        <label for="wage">
-                            Wage / Salary
-                        </label>
-
+                        <label for="wage">Wage / Salary</label>
                         <input
                             type="number"
-                            step="0.01"
                             id="wage"
                             name="wage"
                             value="{{ .FormData.Wage }}"
+                            min="0" step="0.01"
+                            {{ with index .Errors "wage" }}aria-invalid="true" aria-describedby="wage-error"{{ end }}
                         />
-
                         {{ with index .Errors "wage" }}
-                        <div class="error-msg">{{ . }}</div>
+                        <div class="error-msg" id="wage-error">{{ . }}</div>
                         {{ end }}
-
                     </div>
+
 
                     <div class="form-group">
-
-                        <label for="paymentFrequency">
-                            Payment Frequency
-                        </label>
-
-                        <select
-                            id="paymentFrequency"
-                            name="paymentFrequency"
-                           >
-
-                            <option value="">
-                                Select Frequency
-                            </option>
-
-                            <option value="hourly">
-                                Hourly
-                            </option>
-
-                            <option value="weekly">
-                                Weekly
-                            </option>
-
-                            <option value="biweekly">
-                                Bi-Weekly
-                            </option>
-
-                            <option value="monthly">
-                                Monthly
-                            </option>
-
-                            <option value="salary">
-                                Salary
-                            </option>
-
+                        <label for="paymentFrequency">Payment Frequency</label>
+                        <select id="paymentFrequency" name="paymentFrequency"{{ with index .Errors "paymentFrequency" }} aria-invalid="true" aria-describedby="paymentFrequency-error"{{ end }}>
+                            <option value="">Select Frequency</option>
+                            {{ $freq := .FormData.PaymentFrequency }}
+                            {{ range .StaffForm.Frequencies }}
+                            <option value="{{ .Value }}"{{ if eq .Value $freq }} selected{{ end }}>{{ .Label }}</option>
+                            {{ end }}
                         </select>
-
+                        {{ with index .Errors "paymentFrequency" }}
+                        <div class="error-msg" id="paymentFrequency-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
+                    {{ if .StaffForm.Editing }}
+                    <div class="form-group">
+                        <label for="status">Status</label>
+                        <select id="status" name="status"{{ with index .Errors "status" }} aria-invalid="true" aria-describedby="status-error"{{ end }}>
+                            <option value="active"{{ if ne .FormData.Status "inactive" }} selected{{ end }}>Active</option>
+                            <option value="inactive"{{ if eq .FormData.Status "inactive" }} selected{{ end }}>Inactive</option>
+                        </select>
+                        {{ with index .Errors "status" }}
+                        <div class="error-msg" id="status-error">{{ . }}</div>
+                        {{ end }}
+                    </div>
+                    {{ end }}
+
                     <div class="form-group form-row-full">
-
-                        <label for="comments">
-                            Internal Notes
-                        </label>
-
+                        <label for="comments">Internal Notes</label>
                         <textarea
                             id="comments"
                             name="comments"
+                            maxlength="2000"
                             placeholder="Employee notes, onboarding remarks, restrictions, or HR comments..."
+                            {{ with index .Errors "comments" }}aria-invalid="true" aria-describedby="comments-error"{{ end }}
                         >{{ .FormData.Comments }}</textarea>
-
+                        {{ with index .Errors "comments" }}
+                        <div class="error-msg" id="comments-error">{{ . }}</div>
+                        {{ end }}
                     </div>
 
                 </div>
@@ -976,26 +967,23 @@ RESPONSIVE
 <script>
 
 document
-.getElementById("goBackBtn")
-.addEventListener("click", () => {
-    window.history.back();
+.getElementById("discardBtn")
+?.addEventListener("click", () => {
+    if (confirm("Discard all unsaved changes?")) {
+        document.getElementById("newStaffForm").reset();
+    }
 });
 
 document
-.getElementById("discardBtn")
-.addEventListener("click", () => {
-
-    const confirmed = confirm(
-        "Discard all unsaved changes?"
-    );
-
-    if(confirmed){
-        document
-        .getElementById("newStaffForm")
-        .reset();
+.getElementById("deleteStaffForm")
+?.addEventListener("submit", (e) => {
+    if (!confirm("Delete this staff member? This can't be undone.")) {
+        e.preventDefault();
     }
-
 });
+
+// Move focus to the first field with a problem.
+document.querySelector("[aria-invalid=true]")?.focus();
 
 </script>
 

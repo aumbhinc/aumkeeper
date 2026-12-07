@@ -44,5 +44,11 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	data.StaffNotice = map[string]string{
+		"added":   "Staff member added.",
+		"updated": "Changes saved.",
+		"deleted": "Staff member deleted.",
+	}[r.URL.Query().Get("msg")]
+
 	h.Renderer.OK(w, "staffs", data)
 }

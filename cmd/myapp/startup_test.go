@@ -13,6 +13,7 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -25,7 +26,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 // With no database the site must still serve: /healthz answers (so Fly
 // does not restart the app), pages render, and writes return 503.
 func TestRoutesWithoutDB(t *testing.T) {
-	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
+	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil)
 
 	if rec := get(mux, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok" {
 		t.Errorf("/healthz: %d %q", rec.Code, rec.Body.String())
@@ -35,7 +36,7 @@ func TestRoutesWithoutDB(t *testing.T) {
 			t.Errorf("%s: status %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/addstaff", "/team", "/onboarding", "/billing"} {
+	for _, p := range []string{"/addstaff", "/staffs/1/edit", "/team", "/onboarding", "/billing"} {
 		if rec := get(mux, p); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s without DB: want 503, got %d", p, rec.Code)
 		}
@@ -87,6 +88,11 @@ func (m *memStaffRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, 
 	return s, nil
 }
 func (m *memStaffRepo) List(context.Context, int) ([]domain.Staff, error) { return m.saved, nil }
+func (m *memStaffRepo) Get(context.Context, int, int) (domain.Staff, error) {
+	return domain.Staff{}, repository.ErrNotFound
+}
+func (m *memStaffRepo) Update(_ context.Context, s domain.Staff) (domain.Staff, error) { return s, nil }
+func (m *memStaffRepo) Delete(context.Context, int, int) error                         { return nil }
 
 func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -96,7 +102,7 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 	)
 	form := url.Values{
 		"firstName": {"Jane"}, "lastName": {"Doe"}, "role": {"Cashier"},
-		"email": {"jane@example.com"}, "phoneNumber": {"555"},
+		"email": {"jane@example.com"}, "phoneNumber": {"555-123-4567"},
 		"wage": {wage}, "dependentClaims": {dependents},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))

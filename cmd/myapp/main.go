@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/secure"
 	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -64,6 +65,9 @@ func main() {
 
 	renderer := render.NewRenderer(templates, false)
 
+	// Encrypts staff SSNs; nil means SSNs are refused (see config.SSNCipher).
+	ssnCipher := config.SSNCipher()
+
 	// --------------------------------------------------
 	// Routes + Database
 	// --------------------------------------------------
@@ -73,7 +77,7 @@ func main() {
 	// down. When the database is reachable and migrated, the full routes
 	// are swapped in. The app never exits because the database is down.
 	app := &swapHandler{}
-	app.set(buildRoutes(renderer, nil))
+	app.set(buildRoutes(renderer, nil, ssnCipher))
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 
@@ -94,13 +98,13 @@ func main() {
 				if err := db.Migrate(ctx, pool); err != nil {
 					return fmt.Errorf("migrate: %w", err)
 				}
-				return nil
+				return encryptPlainSSNs(ctx, pool, ssnCipher)
 			})
 			if err != nil {
 				return // shutting down
 			}
 			log.Println("✅ Postgres connected, schema up to date")
-			app.set(buildRoutes(renderer, pool))
+			app.set(buildRoutes(renderer, pool, ssnCipher))
 			log.Println("✅ Services initialized (DB mode)")
 		}()
 
@@ -179,9 +183,32 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// encryptPlainSSNs encrypts SSNs saved before encryption was added. With
+// no cipher it only warns if any are waiting.
+func encryptPlainSSNs(ctx context.Context, pool *pgxpool.Pool, c *secure.Cipher) error {
+	if c == nil {
+		var waiting bool
+		err := pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM staff WHERE ssn <> '' AND ssn NOT LIKE 'v1:%')`,
+		).Scan(&waiting)
+		if err == nil && waiting {
+			log.Println("⚠️ Some staff SSNs are stored unencrypted: set SSN_ENCRYPTION_KEY to encrypt them")
+		}
+		return nil
+	}
+	n, err := repository.EncryptPlainSSNs(ctx, repository.New(pool), secure.IsSealed, c.Seal, services.SSNLast4)
+	if err != nil {
+		return fmt.Errorf("encrypt SSNs: %w", err)
+	}
+	if n > 0 {
+		log.Printf("🔒 Encrypted %d staff SSNs saved before encryption", n)
+	}
+	return nil
+}
+
 // buildRoutes wires services, handlers and routes. pool may be nil: every
 // page then renders its "unavailable" state and writes return 503.
-func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
+func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secure.Cipher) *http.ServeMux {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
@@ -192,7 +219,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
-		staffService = services.NewStaffService(staffRepo)
+		staffService = services.NewStaffService(staffRepo).WithSSNCipher(ssnCipher)
 		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
@@ -260,8 +287,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 
 	if staffService != nil {
 		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
+		editStaff := protect(handlers.NewEditStaffHandler(renderer, staffService))
+		mux.Handle("/staffs/{id}/edit", editStaff)
+		mux.Handle("POST /staffs/{id}/delete", editStaff)
 	} else {
 		mux.HandleFunc("/addstaff", dbUnavailable)
+		mux.HandleFunc("/staffs/{id}/edit", dbUnavailable)
+		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}
 
 	return mux
