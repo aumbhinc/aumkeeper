@@ -73,6 +73,51 @@ type RenderData struct {
 	Invoices InvoicesView
 	// Executive is the view model for the executive report.
 	Executive ExecutiveView
+	// Ledger is the view model for the ledger page.
+	Ledger LedgerView
+}
+
+// LedgerView is everything the ledger page renders.
+type LedgerView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	From, To string // YYYY-MM-DD
+	Label    string
+	Presets  []ReportPreset
+	CSVURL   string
+
+	Income, Expenses, Net float64
+	IncomeByCategory      []RankRow
+	ExpenseByCategory     []RankRow
+	Entries               []LedgerRow
+
+	// Add entry form.
+	Form              LedgerForm
+	IncomeCategories  []string
+	ExpenseCategories []string
+}
+
+// LedgerRow is one ledger line.
+type LedgerRow struct {
+	ID          int // manual entries only; 0 for paid invoices
+	Date        string
+	Kind        string
+	Category    string
+	Description string
+	Amount      float64
+	InvoiceID   int
+	InvoiceCode string
+}
+
+// LedgerForm holds the add entry form's values.
+type LedgerForm struct {
+	Kind        string
+	Date        string
+	Category    string
+	Description string
+	Amount      string
 }
 
 // ExecutiveView is everything the executive report renders.
