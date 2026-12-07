@@ -101,6 +101,7 @@ func TestPayrollRepositoryIntegration(t *testing.T) {
 
 	// Drafts can be deleted.
 	run.PeriodStart, run.PeriodEnd = d(14), d(20)
+	run.Lines[0].StaffID = 0 // Ann was deleted above
 	draft, err := repo.Create(ctx, run, 0)
 	if err != nil {
 		t.Fatal(err)
