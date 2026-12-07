@@ -353,6 +353,7 @@ type DashboardView struct {
 type DashboardDay struct {
 	Label   string // "Mon"
 	Hours   string // "7h 30m", or "" for none
+	Short   string // "7.5h", for narrow screens
 	Percent int    // bar height relative to the busiest day
 	Today   bool
 }

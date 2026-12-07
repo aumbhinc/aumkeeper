@@ -4,7 +4,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AumKeeper">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 
 <title>AumKeeper • Business Operating System</title>
 
@@ -335,11 +340,40 @@ a.btn.primary{
 ========================= */
 
 @media(max-width:1100px){
+    body{
+        height:auto;
+        overflow:auto;
+    }
     .layout{
         grid-template-columns:220px 1fr;
+        height:auto;
+        min-height:100vh;
+    }
+    .sidebar{
+        position:sticky;
+        top:0;
+        height:100vh;
+    }
+    .main{
+        overflow:visible;
     }
     .right{
-        display:none;
+        grid-column:2;
+        background:transparent;
+        border-left:none;
+        padding:0 22px 22px;
+        overflow:visible;
+        display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(240px,1fr));
+        gap:14px;
+        align-items:start;
+    }
+    .right .section{
+        background:#fff;
+        border:1px solid var(--border);
+        border-radius:var(--radius);
+        padding:14px;
+        margin:0;
     }
 }
 
@@ -518,35 +552,255 @@ a.item:hover{
     font-weight:600;
 }
 
+/* =========================
+   PHONE (iPhone)
+========================= */
+
+.m-top,
+.m-tabs,
+.backdrop,
+.bar-short{
+    display:none;
+}
+
+html{
+    -webkit-text-size-adjust:100%;
+    text-size-adjust:100%;
+}
+
+a,button{
+    -webkit-tap-highlight-color:transparent;
+}
+
 @media(max-width:800px){
-    .layout{
-        grid-template-columns:1fr;
-    }
-    .sidebar{
-        display:none;
-    }
-    .kpis{
-        grid-template-columns:repeat(2,1fr);
-    }
-    .grid{
-        grid-template-columns:1fr;
-    }
     body{
         overflow:auto;
         height:auto;
+        /* room for the tab bar and the home indicator */
+        padding-bottom:calc(64px + env(safe-area-inset-bottom));
+    }
+    body.nav-open{
+        overflow:hidden;
+    }
+
+    /* top bar */
+    .m-top{
+        display:flex;
+        align-items:center;
+        gap:10px;
+        position:sticky;
+        top:0;
+        z-index:30;
+        padding:calc(8px + env(safe-area-inset-top)) 12px 8px;
+        padding-left:calc(12px + env(safe-area-inset-left));
+        padding-right:calc(12px + env(safe-area-inset-right));
+        background:rgba(255,255,255,.92);
+        -webkit-backdrop-filter:saturate(180%) blur(16px);
+        backdrop-filter:saturate(180%) blur(16px);
+        border-bottom:1px solid var(--border);
+    }
+    .m-top .logo{
+        width:30px;
+        height:30px;
+        border-radius:9px;
+        font-weight:700;
+    }
+    .m-title{
+        flex:1;
+        min-width:0;
+        font-weight:700;
+        font-size:16px;
+        white-space:nowrap;
+        overflow:hidden;
+        text-overflow:ellipsis;
+    }
+    .icon-btn{
+        width:44px;
+        height:44px;
+        display:inline-flex;
+        align-items:center;
+        justify-content:center;
+        border:none;
+        background:none;
+        border-radius:12px;
+        color:var(--text);
+        cursor:pointer;
+    }
+    .icon-btn:active{
+        background:#eef2f7;
+    }
+
+    /* menu drawer */
+    .layout{
+        display:block;
+        height:auto;
+    }
+    .sidebar{
+        position:fixed;
+        top:0;
+        bottom:0;
+        left:0;
+        z-index:50;
+        width:min(300px,85vw);
+        height:100%;
+        padding-top:calc(18px + env(safe-area-inset-top));
+        padding-bottom:calc(18px + env(safe-area-inset-bottom));
+        padding-left:calc(18px + env(safe-area-inset-left));
+        transform:translateX(-105%);
+        transition:transform .25s ease;
+        box-shadow:0 0 40px rgba(15,23,42,.18);
+        -webkit-overflow-scrolling:touch;
+    }
+    body.nav-open .sidebar{
+        transform:none;
+    }
+    .sidebar .nav-item{
+        min-height:44px;
+    }
+    .backdrop{
+        display:block;
+        position:fixed;
+        inset:0;
+        z-index:40;
+        background:rgba(15,23,42,.35);
+        opacity:0;
+        pointer-events:none;
+        transition:opacity .25s ease;
+    }
+    body.nav-open .backdrop{
+        opacity:1;
+        pointer-events:auto;
+    }
+
+    /* content */
+    .main{
+        padding:16px;
+        padding-left:calc(16px + env(safe-area-inset-left));
+        padding-right:calc(16px + env(safe-area-inset-right));
+        overflow:visible;
     }
     .header{
         align-items:flex-start;
         gap:12px;
+        margin-bottom:14px;
+    }
+    .header h1{
+        font-size:22px;
     }
     .account span{
         display:none;
     }
-    .quick-actions{
+    .welcome{
         flex-wrap:wrap;
+        padding:14px;
+    }
+    .welcome .btn{
+        width:100%;
+        justify-content:center;
+        min-height:44px;
+    }
+    .quick-actions{
+        flex-wrap:nowrap;
+        overflow-x:auto;
+        margin:0 -16px 14px;
+        padding:0 16px 2px;
+        scrollbar-width:none;
+        -webkit-overflow-scrolling:touch;
+    }
+    .quick-actions::-webkit-scrollbar{
+        display:none;
     }
     .quick-actions .btn{
-        padding:8px 10px;
+        flex:0 0 auto;
+        min-height:44px;
+        white-space:nowrap;
+    }
+    .kpis{
+        grid-template-columns:repeat(2,1fr);
+        gap:10px;
+    }
+    .kpi p{
+        font-size:20px;
+    }
+    .grid{
+        grid-template-columns:1fr;
+    }
+    .bars{
+        height:170px;
+        gap:6px;
+    }
+    .bar-full{
+        display:none;
+    }
+    .bar-short{
+        display:inline;
+    }
+    /* the In column is dropped; Out and Length still show */
+    .shifts th:nth-child(3),
+    .shifts td:nth-child(3){
+        display:none;
+    }
+    .shifts th,
+    .shifts td{
+        padding:10px 6px;
+    }
+    .right{
+        display:block;
+        padding:0 16px 16px;
+        padding-left:calc(16px + env(safe-area-inset-left));
+        padding-right:calc(16px + env(safe-area-inset-right));
+    }
+    .right .section{
+        margin-bottom:12px;
+    }
+    .item{
+        min-height:44px;
+    }
+
+    /* bottom tab bar */
+    .m-tabs{
+        display:flex;
+        position:fixed;
+        left:0;
+        right:0;
+        bottom:0;
+        z-index:30;
+        padding:6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+        background:rgba(255,255,255,.94);
+        -webkit-backdrop-filter:saturate(180%) blur(16px);
+        backdrop-filter:saturate(180%) blur(16px);
+        border-top:1px solid var(--border);
+    }
+    .m-tabs a,
+    .m-tabs button{
+        flex:1;
+        display:flex;
+        flex-direction:column;
+        align-items:center;
+        gap:2px;
+        min-height:48px;
+        justify-content:center;
+        font:inherit;
+        font-size:11px;
+        color:var(--muted);
+        text-decoration:none;
+        background:none;
+        border:none;
+        cursor:pointer;
+    }
+    .m-tabs .material-icons{
+        font-size:24px;
+    }
+    .m-tabs [aria-current="page"]{
+        color:var(--primary-dark);
+        font-weight:600;
+    }
+}
+
+@media (prefers-reduced-motion: reduce){
+    .sidebar,
+    .backdrop{
+        transition:none;
     }
 }
 
@@ -556,12 +810,21 @@ a.item:hover{
 
 <body>
 
+<header class="m-top">
+    <button class="icon-btn" type="button" id="menu-open" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">
+        <span class="material-icons" aria-hidden="true">menu</span>
+    </button>
+    <div class="logo" aria-hidden="true">A</div>
+    <div class="m-title">{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
+</header>
+<div class="backdrop" id="backdrop" hidden></div>
+
 <div class="layout">
 
 <!-- =========================
      SIDEBAR
 ========================= -->
-<aside class="sidebar">
+<aside class="sidebar" id="sidebar" aria-label="Menu">
 
     <div class="brand">
         <div class="logo">A</div>
@@ -716,7 +979,7 @@ a.item:hover{
             <div class="bars" role="img" aria-label="Hours worked each day this week">
                 {{ range .Days }}
                 <div class="bar-col{{ if .Today }} today{{ end }}">
-                    <span class="bar-value">{{ .Hours }}</span>
+                    <span class="bar-value"><span class="bar-full">{{ .Hours }}</span><span class="bar-short">{{ .Short }}</span></span>
                     <div class="bar-track"><div class="bar" style="height: {{ .Percent }}%"></div></div>
                     <span class="bar-label">{{ .Label }}</span>
                 </div>
@@ -747,7 +1010,7 @@ a.item:hover{
             <a class="sub" href="/timesheet">Full timesheet →</a>
         </div>
         {{ if .Recent }}
-        <table>
+        <table class="shifts">
             <thead>
             <tr><th>Staff</th><th>Date</th><th>In</th><th>Out</th><th>Length</th></tr>
             </thead>
@@ -822,6 +1085,34 @@ a.item:hover{
 </aside>
 
 </div>
+
+<nav class="m-tabs" aria-label="Quick">
+    <a href="/dashboard" aria-current="page"><span class="material-icons" aria-hidden="true">dashboard</span>Home</a>
+    <a href="/staffs"><span class="material-icons" aria-hidden="true">badge</span>Staff</a>
+    <a href="/timeclock"><span class="material-icons" aria-hidden="true">schedule</span>Clock</a>
+    <a href="/orders"><span class="material-icons" aria-hidden="true">shopping_cart</span>Orders</a>
+    <button type="button" id="menu-more" aria-controls="sidebar" aria-expanded="false"><span class="material-icons" aria-hidden="true">menu</span>More</button>
+</nav>
+
+<script>
+(() => {
+    const body = document.body;
+    const backdrop = document.getElementById("backdrop");
+    const sidebar = document.getElementById("sidebar");
+    const toggles = [document.getElementById("menu-open"), document.getElementById("menu-more")];
+    const setOpen = (open) => {
+        body.classList.toggle("nav-open", open);
+        backdrop.hidden = !open;
+        toggles.forEach(t => t && t.setAttribute("aria-expanded", String(open)));
+        if (open) sidebar.querySelector("a")?.focus({ preventScroll: true });
+    };
+    toggles.forEach(t => t?.addEventListener("click", () => setOpen(!body.classList.contains("nav-open"))));
+    backdrop.addEventListener("click", () => setOpen(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+    // Closing on wider screens keeps the page from staying locked.
+    matchMedia("(min-width: 801px)").addEventListener("change", (e) => { if (e.matches) setOpen(false); });
+})();
+</script>
 
 </body>
 </html>

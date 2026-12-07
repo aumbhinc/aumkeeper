@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"log"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,6 +86,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		bar := render.DashboardDay{Label: day.Format("Mon"), Today: day.Format("2006-01-02") == today}
 		if d > 0 {
 			bar.Hours = formatDuration(d)
+			bar.Short = shortHours(d)
 			// At least a sliver, so a short day is still visible.
 			bar.Percent = max(4, int(100*d/busiest))
 		}
@@ -124,6 +127,15 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			v.SetupDone++
 		}
 	}
+}
+
+// shortHours renders a day's hours compactly: "7.5h", "12h", "0.3h".
+func shortHours(d time.Duration) string {
+	s := strconv.FormatFloat(math.Round(d.Hours()*10)/10, 'f', -1, 64)
+	if s == "0" {
+		s = "0.1"
+	}
+	return s + "h"
 }
 
 func accountBar(acct domain.Account) render.AccountBar {
