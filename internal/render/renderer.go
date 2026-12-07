@@ -75,6 +75,68 @@ type RenderData struct {
 	Executive ExecutiveView
 	// Ledger is the view model for the ledger page.
 	Ledger LedgerView
+	// Payroll is the view model for the payroll page.
+	Payroll PayrollView
+}
+
+// PayrollView is everything the payroll page renders.
+type PayrollView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	Runs []PayRunRow
+	// Detail is the selected saved run, or a preview of a new one.
+	Detail *PayRunDetail
+
+	// New pay run form.
+	Starts []PayStartOption
+	Weeks  int
+}
+
+// PayStartOption is a Monday to start a pay run on.
+type PayStartOption struct {
+	Value    string // YYYY-MM-DD
+	Label    string // e.g. "Nov 23 – Nov 29"
+	Selected bool
+}
+
+// PayRunRow is one saved pay run in the list.
+type PayRunRow struct {
+	ID     int
+	Period string
+	Status string
+	Total  float64
+	Active bool
+}
+
+// PayRunDetail is a saved pay run or a preview.
+type PayRunDetail struct {
+	ID      int // 0 for a preview
+	Period  string
+	Status  string
+	PaidOn  string
+	Total   float64
+	Lines   []PayLineRow
+	Draft   bool
+	Preview bool
+	// Preview only: the form values to save it, and what blocks saving.
+	Start      string
+	Weeks      int
+	CanSave    bool
+	Blocker    string
+	OpenShifts []string
+}
+
+// PayLineRow is one staff member's pay.
+type PayLineRow struct {
+	Name     string
+	PayType  string
+	Rate     float64
+	Regular  string // hours, e.g. "38.50"
+	Overtime string
+	Gross    float64
+	Note     string
 }
 
 // LedgerView is everything the ledger page renders.
@@ -109,6 +171,8 @@ type LedgerRow struct {
 	Amount      float64
 	InvoiceID   int
 	InvoiceCode string
+	// PayrollRunID is set for paid pay runs.
+	PayrollRunID int
 }
 
 // LedgerForm holds the add entry form's values.

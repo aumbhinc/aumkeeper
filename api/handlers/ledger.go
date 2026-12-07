@@ -118,7 +118,7 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 			v.ExpenseByCategory = categoryRows(sum.ExpenseByCategory)
 			for _, e := range sum.Entries {
 				row := render.LedgerRow{ID: e.ID, Date: e.Date.Format("Jan 2, 2006"), Kind: e.Kind, Category: e.Category,
-					Description: e.Description, Amount: e.Amount, InvoiceID: e.InvoiceID}
+					Description: e.Description, Amount: e.Amount, InvoiceID: e.InvoiceID, PayrollRunID: e.PayrollRunID}
 				if e.FromInvoice() {
 					row.InvoiceCode = domain.Invoice{Number: e.InvoiceNumber}.Code()
 				}
@@ -239,6 +239,8 @@ func (h *LedgerHandler) csv(w http.ResponseWriter, r *http.Request, from, to tim
 		inv := ""
 		if e.FromInvoice() {
 			inv = domain.Invoice{Number: e.InvoiceNumber}.Code()
+		} else if e.FromPayroll() {
+			inv = "Payroll"
 		}
 		cw.Write([]string{e.Date.Format(time.DateOnly), e.Kind, csvSafe(e.Category), csvSafe(e.Description), amount, inv})
 	}
