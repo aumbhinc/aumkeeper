@@ -562,6 +562,10 @@ RESPONSIVE
                             value="{{ .FormData.LastName }}"
                             required
                         />
+                        {{ with index .Errors "lastName" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
                     </div>
 
                     <div class="form-group">
@@ -575,6 +579,10 @@ RESPONSIVE
                             placeholder="Store Manager"
                             required
                         />
+                        {{ with index .Errors "role" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
                     </div>
 
                     <div class="form-group">
@@ -587,6 +595,10 @@ RESPONSIVE
                             value="{{ .FormData.Email }}"
                             required
                         />
+                        {{ with index .Errors "email" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
                     </div>
 
                     <div class="form-group">
@@ -599,6 +611,10 @@ RESPONSIVE
                             value="{{ .FormData.PhoneNumber }}"
                             required
                         />
+                        {{ with index .Errors "phoneNumber" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
                     </div>
 
                 </div>
@@ -637,6 +653,10 @@ RESPONSIVE
                             value="{{ .FormData.Street }}"
                             required
                         />
+                        {{ with index .Errors "street" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
 
                     </div>
 
@@ -651,6 +671,10 @@ RESPONSIVE
                             value="{{ .FormData.City }}"
                             required
                         />
+                        {{ with index .Errors "city" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
 
                     </div>
 
@@ -714,6 +738,10 @@ RESPONSIVE
                             <option value="Wisconsin" {{ if eq $state "Wisconsin" }}selected{{ end }}>Wisconsin</option>
                             <option value="Wyoming" {{ if eq $state "Wyoming" }}selected{{ end }}>Wyoming</option>
                         </select>
+                        {{ with index .Errors "state" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
                     </div>
 
                     <div class="form-group">
@@ -729,6 +757,10 @@ RESPONSIVE
                             value="{{ .FormData.ZipCode }}"
                             required
                         />
+                        {{ with index .Errors "zipCode" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
 
                     </div>
 
@@ -772,6 +804,10 @@ RESPONSIVE
                             placeholder="XXX-XX-XXXX"
                             
                         />
+                        {{ with index .Errors "ssn" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
 
                     </div>
 
@@ -825,31 +861,52 @@ RESPONSIVE
                             name="paymentFrequency"
                            >
 
-                            <option value="">
-                                Select Frequency
-                            </option>
-
-                            <option value="hourly">
-                                Hourly
-                            </option>
-
-                            <option value="weekly">
-                                Weekly
-                            </option>
-
-                            <option value="biweekly">
-                                Bi-Weekly
-                            </option>
-
-                            <option value="monthly">
-                                Monthly
-                            </option>
-
-                            <option value="salary">
-                                Salary
-                            </option>
-
+                            {{ $freq := .FormData.PaymentFrequency }}
+                            <option value="">Select Frequency</option>
+                            <option value="hourly" {{ if eq $freq "hourly" }}selected{{ end }}>Hourly</option>
+                            <option value="weekly" {{ if eq $freq "weekly" }}selected{{ end }}>Weekly</option>
+                            <option value="biweekly" {{ if eq $freq "biweekly" }}selected{{ end }}>Bi-Weekly</option>
+                            <option value="monthly" {{ if eq $freq "monthly" }}selected{{ end }}>Monthly</option>
+                            <option value="salary" {{ if eq $freq "salary" }}selected{{ end }}>Salary</option>
                         </select>
+                        {{ with index .Errors "paymentFrequency" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
+
+                    </div>
+
+                    <div class="form-group">
+
+                        <label for="taxFileStatus">
+                            W-4 Tax Form
+                        </label>
+
+                        <select id="taxFileStatus" name="taxFileStatus">
+                            {{ $tax := .FormData.TaxFileStatus }}
+                            <option value="not_filed" {{ if or (eq $tax "") (eq $tax "not_filed") }}selected{{ end }}>Not on file</option>
+                            <option value="filed" {{ if eq $tax "filed" }}selected{{ end }}>On file</option>
+                        </select>
+                        {{ with index .Errors "taxFileStatus" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
+
+                    </div>
+
+                    <div class="form-group">
+
+                        <label for="status">
+                            Employment Status
+                        </label>
+
+                        <select id="status" name="status">
+                            {{ $st := .FormData.Status }}
+                            <option value="active" {{ if or (eq $st "") (eq $st "active") }}selected{{ end }}>Active</option>
+                            <option value="inactive" {{ if eq $st "inactive" }}selected{{ end }}>Inactive</option>
+                        </select>
+                        {{ with index .Errors "status" }}
+                        <div class="error-msg">{{ . }}</div>
+                        {{ end }}
 
                     </div>
 

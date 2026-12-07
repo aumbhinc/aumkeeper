@@ -4,6 +4,8 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -80,7 +82,10 @@ func (h *AddStaffHandler) ServeHTTP(
 
 			PaymentFrequency: r.FormValue("paymentFrequency"),
 			Comments:         r.FormValue("comments"),
+			TaxFileStatus:    r.FormValue("taxFileStatus"),
+			Status:           r.FormValue("status"),
 		}
+		trimStaff(&staff)
 
 		// Numbers are parsed strictly: a typo must be reported, never
 		// saved as 0 (a $0 wage would flow into payroll).
@@ -97,6 +102,10 @@ func (h *AddStaffHandler) ServeHTTP(
 			staff.Wage = v
 		} else {
 			fieldErrs["wage"] = "Enter an amount such as 18.50"
+		}
+
+		for k, v := range validateStaff(staff) {
+			fieldErrs[k] = v
 		}
 
 		if len(fieldErrs) > 0 {
@@ -190,7 +199,90 @@ func formDataFrom(staff domain.Staff) render.FormData {
 		Wage:             strconv.FormatFloat(staff.Wage, 'f', 2, 64),
 		PaymentFrequency: staff.PaymentFrequency,
 		Comments:         staff.Comments,
+		TaxFileStatus:    staff.TaxFileStatus,
+		Status:           staff.Status,
 	}
+}
+
+var (
+	zipRe = regexp.MustCompile(`^\d{5}(-\d{4})?$`)
+	ssnRe = regexp.MustCompile(`^\d{3}-?\d{2}-?\d{4}$`)
+)
+
+func trimStaff(s *domain.Staff) {
+	for _, f := range []*string{
+		&s.FirstName, &s.MiddleName, &s.LastName, &s.Role, &s.Email,
+		&s.PhoneNumber, &s.Street, &s.City, &s.State, &s.ZipCode, &s.SSN,
+	} {
+		*f = strings.TrimSpace(*f)
+	}
+}
+
+// validateStaff returns a message per invalid field, keyed by form field name.
+func validateStaff(s domain.Staff) map[string]string {
+	errs := map[string]string{}
+	req := func(key, val, msg string) {
+		if val == "" {
+			errs[key] = msg
+		}
+	}
+	req("firstName", s.FirstName, "First name is required")
+	req("lastName", s.LastName, "Last name is required")
+	req("role", s.Role, "Job role is required")
+	req("street", s.Street, "Street address is required")
+	req("city", s.City, "City is required")
+	req("state", s.State, "Select a state")
+
+	if s.Email == "" {
+		errs["email"] = "Email is required"
+	} else if a, err := mail.ParseAddress(s.Email); err != nil || a.Address != s.Email || !strings.Contains(s.Email[strings.LastIndex(s.Email, "@"):], ".") {
+		errs["email"] = "Enter a valid email address"
+	}
+
+	if s.PhoneNumber == "" {
+		errs["phoneNumber"] = "Phone number is required"
+	} else {
+		digits := 0
+		for _, c := range s.PhoneNumber {
+			switch {
+			case c >= '0' && c <= '9':
+				digits++
+			case strings.ContainsRune("+-.() ", c):
+			default:
+				digits = -100
+			}
+		}
+		if digits < 10 || digits > 15 {
+			errs["phoneNumber"] = "Enter a valid phone number"
+		}
+	}
+
+	if s.ZipCode == "" {
+		errs["zipCode"] = "ZIP code is required"
+	} else if !zipRe.MatchString(s.ZipCode) {
+		errs["zipCode"] = "Enter a ZIP code like 12345 or 12345-6789"
+	}
+
+	if s.SSN != "" && !ssnRe.MatchString(s.SSN) {
+		errs["ssn"] = "Enter an SSN like 123-45-6789"
+	}
+
+	switch s.PaymentFrequency {
+	case "", "hourly", "weekly", "biweekly", "monthly", "salary":
+	default:
+		errs["paymentFrequency"] = "Select a valid payment frequency"
+	}
+	switch s.TaxFileStatus {
+	case "", "not_filed", "filed":
+	default:
+		errs["taxFileStatus"] = "Select a valid tax form status"
+	}
+	switch s.Status {
+	case "", "active", "inactive":
+	default:
+		errs["status"] = "Select a valid status"
+	}
+	return errs
 }
 
 // parseCount parses a non-negative whole number; "" means 0.

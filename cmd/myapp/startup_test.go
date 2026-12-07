@@ -96,7 +96,8 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 	)
 	form := url.Values{
 		"firstName": {"Jane"}, "lastName": {"Doe"}, "role": {"Cashier"},
-		"email": {"jane@example.com"}, "phoneNumber": {"555"},
+		"email": {"jane@example.com"}, "phoneNumber": {"(555) 123-4567"},
+		"street": {"1 Main St"}, "city": {"Austin"}, "state": {"Texas"}, "zipCode": {"78701"},
 		"wage": {wage}, "dependentClaims": {dependents},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
@@ -134,5 +135,32 @@ func TestAddStaffAcceptsGoodNumbers(t *testing.T) {
 	}
 	if s := repo.saved[0]; s.Wage != 18.5 || s.DependentClaims != 2 {
 		t.Fatalf("saved wrong numbers: wage=%v deps=%d", s.Wage, s.DependentClaims)
+	}
+}
+
+// Every required or formatted field is checked on the server, not just in the browser.
+func TestAddStaffRejectsInvalidFields(t *testing.T) {
+	repo := &memStaffRepo{}
+	h := http.Handler(handlers.NewAddStaffHandler(render.NewRenderer(loadTemplates(t), false), services.NewStaffService(repo)))
+	form := url.Values{
+		"firstName": {" "}, "lastName": {"Doe"}, "role": {"Cashier"},
+		"email": {"not-an-email"}, "phoneNumber": {"555"},
+		"street": {"1 Main St"}, "city": {"Austin"}, "state": {""}, "zipCode": {"7870"},
+		"ssn": {"123"}, "paymentFrequency": {"daily"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if len(repo.saved) != 0 {
+		t.Fatal("invalid staff must not be saved")
+	}
+	for _, want := range []string{
+		"First name is required", "Enter a valid email address", "Enter a valid phone number",
+		"Select a state", "Enter a ZIP code like", "Enter an SSN like", "Select a valid payment frequency",
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("missing error %q", want)
+		}
 	}
 }

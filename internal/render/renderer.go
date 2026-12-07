@@ -24,6 +24,8 @@ type FormData struct {
 	Wage             string
 	PaymentFrequency string
 	Comments         string
+	TaxFileStatus    string
+	Status           string
 }
 
 type RenderData struct {
