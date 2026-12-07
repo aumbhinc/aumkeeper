@@ -20,6 +20,13 @@ RUN go build -v -o /run-app ./cmd/myapp
 # Stage 2: Minimal final image
 FROM debian:bookworm
 
+# Root certificates, so the app can make HTTPS/TLS connections (email via
+# SMTP STARTTLS, Stripe). Without them every TLS connection fails with
+# "x509: certificate signed by unknown authority".
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Copy the compiled Go binary

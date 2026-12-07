@@ -26,6 +26,9 @@ type AccountRepository interface {
 	// was created, or the zero time if there is none.
 	LastLoginTokenAt(ctx context.Context, userID int) (time.Time, error)
 	CreateLoginToken(ctx context.Context, userID int, hash []byte, expires time.Time) error
+	// DeleteLoginToken removes a link that was never delivered, so it
+	// does not count toward the resend cooldown.
+	DeleteLoginToken(ctx context.Context, hash []byte) error
 	// ConsumeLoginToken marks an unused, unexpired link as used, marks the
 	// user's email verified and returns the user. ErrNotFound otherwise.
 	ConsumeLoginToken(ctx context.Context, hash []byte, now time.Time) (domain.User, error)
@@ -83,6 +86,13 @@ func (r *accountRepository) CreateLoginToken(ctx context.Context, userID int, ha
 		userID, hash, expires)
 	if err != nil {
 		return fmt.Errorf("create login token: %w", err)
+	}
+	return nil
+}
+
+func (r *accountRepository) DeleteLoginToken(ctx context.Context, hash []byte) error {
+	if _, err := r.repos.DB.Exec(ctx, `DELETE FROM login_tokens WHERE token_hash = $1`, hash); err != nil {
+		return fmt.Errorf("delete login token: %w", err)
 	}
 	return nil
 }
