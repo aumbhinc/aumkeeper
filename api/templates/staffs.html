@@ -208,6 +208,30 @@ body{
   font-size:12px;
 }
 
+.staff-edit{
+  display:inline-block;
+  margin-top:4px;
+  font-size:12px;
+  font-weight:600;
+  color:var(--blue);
+  text-decoration:none;
+}
+
+.staff-edit:hover,
+.staff-edit:focus-visible{
+  text-decoration:underline;
+}
+
+.staffs-notice{
+  margin:0 20px 16px;
+  padding:12px 16px;
+  border-radius:12px;
+  background:#ecfdf5;
+  color:#166534;
+  font-size:14px;
+  font-weight:500;
+}
+
 /* =========================================
    RIGHT SIDE = ASSIGNMENT STREAM
 ========================================= */
@@ -377,6 +401,10 @@ body{
 
 </section>
 
+{{ with .StaffNotice }}
+<div class="staffs-notice" role="status">{{ . }}</div>
+{{ end }}
+
 <!-- =========================================
      MAIN GRID
 ========================================= -->
@@ -424,6 +452,7 @@ body{
 
         <div class="staff-load">
           <strong>{{ $s.Status }}</strong>
+          <a class="staff-edit" href="/staffs/{{ $s.ID }}/edit" aria-label="Edit {{ $s.Name }}">Edit</a>
         </div>
       </div>
       {{ else }}
