@@ -59,6 +59,41 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
+
+	// ProductForm holds submitted values for the add product page.
+	ProductForm ProductFormData
+	// Products is the catalog list for the products page.
+	Products []ProductRow
+	// ProductsUnavailable is set when the catalog could not be loaded.
+	ProductsUnavailable bool
+}
+
+// ProductFormData holds the raw (string) values of the add product form so
+// they can be shown again after a validation error.
+type ProductFormData struct {
+	SKU           string
+	Name          string
+	Description   string
+	Category      string
+	Unit          string
+	Price         string
+	Cost          string
+	StockQuantity string
+	ReorderLevel  string
+	Status        string
+}
+
+// ProductRow is the view model for one catalog entry.
+type ProductRow struct {
+	ID            int
+	SKU           string
+	Name          string
+	Category      string
+	Unit          string
+	Price         float64
+	StockQuantity int
+	Status        string
+	LowStock      bool
 }
 
 // CustomersView is everything the customer list and add customer pages render.
