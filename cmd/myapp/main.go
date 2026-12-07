@@ -230,9 +230,10 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 
 	// Routes
 	mux.Handle("/", handlers.NewHomeHandler(renderer))
-	// App pages need a signed-in user with a workspace (in DB mode).
+	// App pages need a signed-in user with a workspace (in DB mode), and
+	// saving needs a trial or paid plan that has not ended.
 	protect := func(h http.Handler) http.Handler {
-		return handlers.RequireWorkspace(onboardingService, h)
+		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer)))
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))

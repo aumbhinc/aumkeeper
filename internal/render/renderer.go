@@ -144,6 +144,14 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+
+	// Plan state, for the dashboard banner.
+	TrialDaysLeft int  // > 0 while on a free trial
+	PlanEnded     bool // read-only: trial over or canceled
+	PaymentDue    bool // a payment failed; still working for now
+	// SaveBlocked is set when the user was sent here after trying to save
+	// while PlanEnded.
+	SaveBlocked bool
 }
 
 // AuthView is everything the sign-in and onboarding pages render.

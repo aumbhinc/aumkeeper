@@ -43,6 +43,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Account = accountBar(acct)
 		data.Welcome = r.URL.Query().Get("welcome") == "1"
 		data.Joined = r.URL.Query().Get("joined") == "1"
+		data.Account.SaveBlocked = data.Account.PlanEnded && r.URL.Query().Get("plan") == "ended"
 	}
 	h.Renderer.OK(w, "dashboard", data)
 }
@@ -54,6 +55,15 @@ func accountBar(acct domain.Account) render.AccountBar {
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
+		sub := acct.Workspace.Subscription
+		switch sub.Access(now()) {
+		case domain.AccessReadOnly:
+			bar.PlanEnded = true
+		case domain.AccessGrace:
+			bar.PaymentDue = true
+		default:
+			bar.TrialDaysLeft = sub.TrialDaysLeft(now())
+		}
 	}
 	return bar
 }

@@ -126,11 +126,17 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		wsID, wsBy                  *int
 		wsName, wsInd, wsSize, wsSt *string
 		wsAt                        *time.Time
+		subStatus, subPlan          *string
+		subTrialEnds                *time.Time
 	)
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
 		       w.id, w.name, w.industry, w.team_size, w.state, w.created_by, w.created_at,
-		       COALESCE(w.role, '')
+		       COALESCE(w.role, ''),
+		       sub.status, sub.plan,
+		       -- A workspace with no subscription row (should not happen)
+		       -- is treated as on a trial from when it was created.
+		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval)
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
@@ -140,11 +146,13 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 			ORDER BY m.created_at, w.id
 			LIMIT 1
 		) w ON TRUE
+		LEFT JOIN subscriptions sub ON sub.workspace_id = w.id
 		WHERE s.token_hash = $1 AND s.expires_at > $2
-	`, hash, now).Scan(
+	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsBy, &wsAt,
 		&a.Role,
+		&subStatus, &subPlan, &subTrialEnds,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, ErrNotFound
@@ -159,6 +167,13 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		}
 		if wsBy != nil {
 			ws.CreatedBy = *wsBy
+		}
+		ws.Subscription = domain.Subscription{Status: domain.SubTrialing, Plan: "trial"}
+		if subStatus != nil {
+			ws.Subscription.Status, ws.Subscription.Plan = *subStatus, *subPlan
+		}
+		if subTrialEnds != nil {
+			ws.Subscription.TrialEndsAt = *subTrialEnds
 		}
 		a.Workspace = &ws
 	}
@@ -210,6 +225,16 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 		`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
 		ws.ID, userID); err != nil {
 		return domain.Workspace{}, fmt.Errorf("insert owner: %w", err)
+	}
+	// Every new workspace starts on a free trial.
+	ws.Subscription = domain.Subscription{
+		Status: domain.SubTrialing, Plan: "trial",
+		TrialEndsAt: ws.CreatedAt.Add(domain.TrialLength),
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO subscriptions (workspace_id, status, plan, trial_ends_at) VALUES ($1, $2, $3, $4)`,
+		ws.ID, ws.Subscription.Status, ws.Subscription.Plan, ws.Subscription.TrialEndsAt); err != nil {
+		return domain.Workspace{}, fmt.Errorf("insert subscription: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE users SET full_name = $2, updated_at = NOW() WHERE id = $1`,

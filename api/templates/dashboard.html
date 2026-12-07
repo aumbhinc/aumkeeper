@@ -313,6 +313,24 @@ a.btn.primary{
     flex:1;
 }
 
+.welcome.warn{
+    background:#fffbeb;
+    border-color:#fde68a;
+}
+
+.welcome.warn .material-icons{
+    color:#b45309;
+}
+
+.welcome.ended{
+    background:#fef2f2;
+    border-color:#fecaca;
+}
+
+.welcome.ended .material-icons{
+    color:#dc2626;
+}
+
 /* =========================
    RESPONSIVE
 ========================= */
@@ -379,6 +397,34 @@ a.btn.primary{
         </div>
         {{ end }}
     </div>
+
+    {{ with .Account }}
+    {{ if .PlanEnded }}
+    <div class="welcome ended" role="alert">
+        <span class="material-icons" aria-hidden="true">lock</span>
+        <div>
+            <strong>Your free trial has ended.</strong>
+            {{ if .SaveBlocked }}Your change was not saved. {{ end }}You can still view everything, but saving is paused until you subscribe.
+        </div>
+    </div>
+    {{ else if .PaymentDue }}
+    <div class="welcome warn" role="status">
+        <span class="material-icons" aria-hidden="true">credit_card</span>
+        <div>
+            <strong>Your last payment didn't go through.</strong>
+            Everything still works while we retry. Please update your payment method.
+        </div>
+    </div>
+    {{ else if .TrialDaysLeft }}
+    <div class="welcome{{ if le .TrialDaysLeft 3 }} warn{{ end }}" role="status">
+        <span class="material-icons" aria-hidden="true">schedule</span>
+        <div>
+            <strong>Free trial: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong>
+            Everything is unlocked while you try AumKeeper.
+        </div>
+    </div>
+    {{ end }}
+    {{ end }}
 
     {{ if .Joined }}
     <div class="welcome" role="status">
