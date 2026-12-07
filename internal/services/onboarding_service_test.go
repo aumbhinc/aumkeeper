@@ -54,6 +54,14 @@ func (f *fakeAccounts) CreateLoginToken(_ context.Context, id int, h []byte, exp
 	return nil
 }
 
+func (f *fakeAccounts) DeleteLoginToken(_ context.Context, h []byte) error {
+	if t, ok := f.tokens[string(h)]; ok {
+		delete(f.tokens, string(h))
+		delete(f.lastToken, t.userID)
+	}
+	return nil
+}
+
 func (f *fakeAccounts) ConsumeLoginToken(_ context.Context, h []byte, now time.Time) (domain.User, error) {
 	t, ok := f.tokens[string(h)]
 	if !ok || t.used || !now.Before(t.expires) {
@@ -207,6 +215,28 @@ func TestStartSignInMailFailure(t *testing.T) {
 	err := svc.StartSignIn(context.Background(), "a@example.com", "https://app.test/auth/verify")
 	if !errors.Is(err, ErrMailUnavailable) {
 		t.Fatalf("want ErrMailUnavailable, got %v", err)
+	}
+}
+
+// A link that failed to send must not count toward the resend cooldown:
+// trying again right away sends a new email.
+func TestStartSignInRetryAfterMailFailure(t *testing.T) {
+	accounts := newFakeAccounts()
+	mail := &captureMail{err: mailer.ErrNotConfigured}
+	svc := NewOnboardingService(accounts, mail)
+	ctx := context.Background()
+	if err := svc.StartSignIn(ctx, "a@example.com", "https://app.test/auth/verify"); !errors.Is(err, ErrMailUnavailable) {
+		t.Fatal(err)
+	}
+	if len(accounts.tokens) != 0 {
+		t.Fatal("undelivered link was kept")
+	}
+	mail.err = nil
+	if err := svc.StartSignIn(ctx, "a@example.com", "https://app.test/auth/verify"); err != nil {
+		t.Fatal(err)
+	}
+	if len(mail.sent) == 0 {
+		t.Fatal("retry right after a failed send did not send an email")
 	}
 }
 

@@ -145,6 +145,13 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 	})
 	if err != nil {
 		log.Printf("❌ sign-in email to user id=%d failed: %v", user.ID, err)
+		// The link never arrived: remove it so the user can try again
+		// right away instead of being told to check an empty inbox.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if derr := s.repo.DeleteLoginToken(dctx, hash); derr != nil {
+			log.Printf("❌ remove undelivered sign-in link: %v", derr)
+		}
 		return ErrMailUnavailable
 	}
 	return nil
