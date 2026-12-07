@@ -132,7 +132,7 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 		// price and total are exactly what NUMERIC holds.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, line_total)
-			SELECT $1, id, sku, name, $3, price, price * $3 FROM products WHERE id = $2
+			SELECT $1, id, sku, name, $3::int, price, price * $3::int FROM products WHERE id = $2
 			RETURNING unit_price::float8, line_total::float8`,
 			o.ID, it.ProductID, it.Quantity,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].LineTotal); err != nil {
