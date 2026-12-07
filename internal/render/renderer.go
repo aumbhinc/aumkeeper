@@ -66,6 +66,73 @@ type RenderData struct {
 	Products []ProductRow
 	// ProductsUnavailable is set when the catalog could not be loaded.
 	ProductsUnavailable bool
+
+	// Orders is the view model for the orders list and add order form.
+	Orders OrdersView
+}
+
+// OrdersView is everything the orders list and add order pages render.
+type OrdersView struct {
+	Rows []OrderRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the order shown in the detail panel.
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+
+	// Add order form.
+	Form      OrderForm
+	Customers []OrderOption
+	Products  []OrderOption
+}
+
+// OrderRow is one order in the list and detail panel.
+type OrderRow struct {
+	ID        int
+	Code      string // e.g. "ORD-0042"
+	Customer  string
+	Date      string // e.g. "Dec 6, 2026"
+	Status    string
+	Total     float64
+	ItemCount int
+	Items     []OrderItemRow
+	Notes     string
+	// Open orders can be marked fulfilled or cancelled.
+	Open bool
+}
+
+// OrderItemRow is one product line of an order.
+type OrderItemRow struct {
+	SKU       string
+	Name      string
+	Quantity  int
+	UnitPrice float64
+	LineTotal float64
+}
+
+// OrderForm holds the add order form's values.
+type OrderForm struct {
+	CustomerID int
+	OrderDate  string // YYYY-MM-DD
+	Notes      string
+	Lines      []OrderLine
+}
+
+// OrderLine is one product row in the add order form.
+type OrderLine struct {
+	ProductID int
+	Quantity  string
+}
+
+// OrderOption is a customer or product choice in the add order form.
+type OrderOption struct {
+	ID    int
+	Label string
+	// Products only: price and stock, for the form's running total.
+	Price float64
+	Stock int
 }
 
 // ProductFormData holds the raw (string) values of the add product form so
