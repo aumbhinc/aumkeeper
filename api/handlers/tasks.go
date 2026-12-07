@@ -1,0 +1,341 @@
+package handlers
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// TasksHandler serves the task pages:
+//
+//	GET  /tasks?status=open|done|all&staff=ID  task list
+//	GET  /addtask?staff=ID                      add task form
+//	POST /addtask                               create a task
+//	POST /tasks/{id}/action  (action=start|done|reopen)
+//	POST /tasks/{id}/delete  (owners and admins)
+//
+// The POST routes take an optional "next" field: the local page to go back
+// to afterwards (for example the staff page).
+type TasksHandler struct {
+	Renderer *render.Renderer
+	Tasks    *services.TaskService  // nil when no database is configured
+	Staff    *services.StaffService // for the assignee choices
+	Location *time.Location
+	Now      func() time.Time
+}
+
+func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *services.StaffService, loc *time.Location) *TasksHandler {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return &TasksHandler{Renderer: r, Tasks: tasks, Staff: staff, Location: loc, Now: time.Now}
+}
+
+// TaskNotices are the messages after a task change, keyed by the msg
+// parameter (shared with the staff page).
+var TaskNotices = map[string]string{
+	"task_added":   "Task added.",
+	"task_start":   "Task started.",
+	"task_done":    "Task marked done.",
+	"task_reopen":  "Task reopened.",
+	"task_deleted": "Task deleted.",
+}
+
+// TaskErrors are the messages after a failed task change, keyed by the
+// err parameter.
+var TaskErrors = map[string]string{
+	"task_missing":   "That task no longer exists.",
+	"task_forbidden": "Only owners and admins can delete tasks.",
+	"task_failed":    "Something went wrong. Please try again.",
+}
+
+func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/addtask" && r.Method == http.MethodGet:
+		h.showForm(w, r, render.TaskForm{StaffID: r.URL.Query().Get("staff"), Priority: "medium"}, nil, r.URL.Query().Get("next"))
+	case r.URL.Path == "/addtask" && r.Method == http.MethodPost:
+		h.create(w, r)
+	case r.URL.Path == "/tasks" && r.Method == http.MethodGet:
+		h.list(w, r)
+	case r.Method == http.MethodPost && r.PathValue("id") != "":
+		h.act(w, r)
+	default:
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	view := render.TasksView{
+		Filter: q.Get("status"),
+		Notice: TaskNotices[q.Get("msg")],
+		Error:  TaskErrors[q.Get("err")],
+		Staff:  h.staffOptions(r),
+		Next:   r.URL.RequestURI(),
+	}
+	if view.Filter != "done" && view.Filter != "all" {
+		view.Filter = "open"
+	}
+	view.StaffFilter, _ = strconv.Atoi(q.Get("staff"))
+	if acct, ok := AccountFrom(r.Context()); ok {
+		view.CanDelete = acct.CanManageTeam()
+	}
+
+	if h.Tasks == nil {
+		view.Unavailable = true
+	} else {
+		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter}
+		if f.Status == "all" {
+			f.Status = ""
+		}
+		tasks, err := h.Tasks.ListTasks(r.Context(), workspaceID(r), f)
+		if err != nil {
+			log.Println("❌ ListTasks error:", err)
+			view.Unavailable = true
+		}
+		view.Rows = TaskRows(tasks, h.Now(), h.Location)
+	}
+
+	h.Renderer.OK(w, "tasks", &render.RenderData{
+		Title: "Tasks", Description: "Work assigned to your staff", Page: "tasks",
+		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
+	})
+}
+
+func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form render.TaskForm, errs map[string]string, next string) {
+	status := http.StatusOK
+	if len(errs) > 0 {
+		status = http.StatusUnprocessableEntity
+	}
+	view := render.TasksView{
+		Form: form, Errors: errs, Staff: h.staffOptions(r), Next: safeNext(next, "/tasks"),
+		Unavailable: h.Tasks == nil,
+	}
+	for _, p := range domain.TaskPriorities {
+		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: priorityLabel(p)})
+	}
+	h.Renderer.RenderStatus(w, status, "addtask", &render.RenderData{
+		Title: "Add Task", Description: "Assign work to your staff", Page: "addtask",
+		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
+	})
+}
+
+func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
+	if h.Tasks == nil {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "Database is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad form", http.StatusBadRequest)
+		return
+	}
+	form := render.TaskForm{
+		Title:    r.PostFormValue("title"),
+		Notes:    r.PostFormValue("notes"),
+		StaffID:  r.PostFormValue("staff"),
+		Priority: r.PostFormValue("priority"),
+		DueDate:  strings.TrimSpace(r.PostFormValue("dueDate")),
+	}
+	next := r.PostFormValue("next")
+
+	t := domain.Task{WorkspaceID: workspaceID(r), Title: form.Title, Notes: form.Notes, Priority: form.Priority}
+	if acct, ok := AccountFrom(r.Context()); ok {
+		t.CreatedBy = acct.User.ID
+	}
+	errs := map[string]string{}
+	if form.StaffID != "" {
+		id, err := strconv.Atoi(form.StaffID)
+		if err != nil || id <= 0 {
+			errs["staff"] = "Choose a staff member."
+		}
+		t.StaffID = id
+	}
+	if form.DueDate != "" {
+		d, err := time.Parse("2006-01-02", form.DueDate)
+		if err != nil || d.Year() < 2000 || d.Year() > 2100 {
+			errs["dueDate"] = "Enter a date like 2026-12-31."
+		} else {
+			t.DueDate = &d
+		}
+	}
+
+	created, err := h.Tasks.CreateTask(r.Context(), t)
+	var te services.TaskErrors
+	if errors.As(err, &te) {
+		for k, v := range te {
+			if _, seen := errs[k]; !seen {
+				errs[k] = v
+			}
+		}
+	} else if err != nil {
+		log.Println("❌ CreateTask error:", err)
+		errs["form"] = "The task could not be saved. Please try again."
+	}
+	if len(errs) > 0 {
+		h.showForm(w, r, form, errs, next)
+		return
+	}
+	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), "msg", "task_added", created.StaffID), http.StatusSeeOther)
+}
+
+func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
+	if h.Tasks == nil {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "Database is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	next := safeNext(r.PostFormValue("next"), "/tasks")
+	staffID, _ := strconv.Atoi(r.PostFormValue("staff"))
+
+	var msg string
+	if strings.HasSuffix(r.URL.Path, "/delete") {
+		if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+			http.Redirect(w, r, withParam(next, "err", "task_forbidden", staffID), http.StatusSeeOther)
+			return
+		}
+		err, msg = h.Tasks.DeleteTask(r.Context(), workspaceID(r), id), "deleted"
+	} else {
+		msg = r.PostFormValue("action")
+		err = h.Tasks.ApplyAction(r.Context(), workspaceID(r), id, msg)
+	}
+
+	switch {
+	case errors.Is(err, services.ErrInvalidInput):
+		http.Error(w, "Unknown action", http.StatusBadRequest)
+	case errors.Is(err, services.ErrTaskNotFound):
+		http.Redirect(w, r, withParam(next, "err", "task_missing", staffID), http.StatusSeeOther)
+	case err != nil:
+		log.Println("❌ Task action error:", err)
+		http.Redirect(w, r, withParam(next, "err", "task_failed", staffID), http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, withParam(next, "msg", "task_"+msg, staffID), http.StatusSeeOther)
+	}
+}
+
+func (h *TasksHandler) staffOptions(r *http.Request) []render.Option {
+	if h.Staff == nil {
+		return nil
+	}
+	staff, err := h.Staff.ListStaff(r.Context(), workspaceID(r))
+	if err != nil {
+		log.Println("❌ ListStaff error:", err)
+		return nil
+	}
+	var out []render.Option
+	for _, s := range staff {
+		if s.Status != "" && s.Status != "active" {
+			continue
+		}
+		out = append(out, render.Option{
+			Value: strconv.Itoa(s.ID),
+			Label: strings.Join(strings.Fields(s.FirstName+" "+s.MiddleName+" "+s.LastName), " "),
+		})
+	}
+	return out
+}
+
+// TaskRows turns tasks into display rows. now is shown in loc.
+func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.TaskRow {
+	local := now.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	var rows []render.TaskRow
+	for _, t := range tasks {
+		row := render.TaskRow{
+			ID: t.ID, Title: t.Title, Notes: t.Notes,
+			StaffID: t.StaffID, StaffName: t.StaffName,
+			Priority: t.Priority, PriorityLabel: priorityLabel(t.Priority),
+			Status: t.Status, StatusLabel: statusLabel(t.Status),
+			Overdue: t.Overdue(today),
+		}
+		if t.Status == domain.TaskDone {
+			if t.CompletedAt != nil {
+				row.Due = "Done " + t.CompletedAt.In(loc).Format("Jan 2")
+			}
+		} else if t.DueDate != nil {
+			switch days := int(t.DueDate.Sub(today).Hours() / 24); {
+			case days < 0:
+				row.Due = "Overdue · " + t.DueDate.Format("Jan 2")
+			case days == 0:
+				row.Due = "Due today"
+			case days == 1:
+				row.Due = "Due tomorrow"
+			default:
+				row.Due = "Due " + t.DueDate.Format("Jan 2")
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func priorityLabel(p string) string {
+	if p == "" {
+		return ""
+	}
+	return strings.ToUpper(p[:1]) + p[1:] + " priority"
+}
+
+func statusLabel(s string) string {
+	switch s {
+	case domain.TaskInProgress:
+		return "In progress"
+	case domain.TaskDone:
+		return "Done"
+	default:
+		return "Assigned"
+	}
+}
+
+// safeNext returns next if it is a path on this site, otherwise fallback.
+// It refuses "//host" and "/\host", which browsers treat as other sites.
+func safeNext(next, fallback string) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return fallback
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Host != "" || u.Scheme != "" {
+		return fallback
+	}
+	return next
+}
+
+// withParam sets key=value on a local URL (dropping any old msg / err), and
+// on the staff page keeps the chosen staff member selected.
+func withParam(target, key, value string, staffID int) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	q := u.Query()
+	q.Del("msg")
+	q.Del("err")
+	q.Set(key, value)
+	if u.Path == "/staffs" && staffID > 0 {
+		q.Set("staff", strconv.Itoa(staffID))
+	}
+	u.RawQuery = q.Encode()
+	return u.RequestURI()
+}
+
+// accountFor is the signed-in user's account bar (empty when signed out).
+func accountFor(r *http.Request) render.AccountBar {
+	if acct, ok := AccountFrom(r.Context()); ok {
+		return accountBar(acct)
+	}
+	return render.AccountBar{}
+}

@@ -31,7 +31,7 @@ func TestRoutesWithoutDB(t *testing.T) {
 	if rec := get(mux, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok" {
 		t.Errorf("/healthz: %d %q", rec.Code, rec.Body.String())
 	}
-	for _, p := range []string{"/", "/dashboard", "/staffs", "/timeclock", "/timesheet", "/customers", "/addcustomer"} {
+	for _, p := range []string{"/", "/dashboard", "/staffs", "/timeclock", "/timesheet", "/customers", "/addcustomer", "/tasks", "/addtask"} {
 		if rec := get(mux, p); rec.Code != http.StatusOK {
 			t.Errorf("%s: status %d", p, rec.Code)
 		}

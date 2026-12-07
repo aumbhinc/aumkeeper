@@ -216,6 +216,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
 	var dashboardService *services.DashboardService
+	var taskService *services.TaskService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -226,6 +227,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
 		)
+		taskService = services.NewTaskService(repository.NewTaskRepository(repos))
 		dashboardService = services.NewDashboardService(
 			repository.NewDashboardRepository(repos),
 			timeClockService,
@@ -272,9 +274,14 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
-	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
+	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location())))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
+	mux.Handle("/tasks", tasksHandler)
+	mux.Handle("/addtask", tasksHandler)
+	mux.Handle("POST /tasks/{id}/action", tasksHandler)
+	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))

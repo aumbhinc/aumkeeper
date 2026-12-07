@@ -93,6 +93,8 @@ type RenderData struct {
 	Billing BillingView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
+	// Tasks is the view model for the task pages.
+	Tasks TasksView
 }
 
 // DashboardView is everything the dashboard renders.
@@ -112,6 +114,8 @@ type DashboardView struct {
 	NewCustomers   int // this month
 	Members        int
 	PendingInvites int
+	OpenTasks      int
+	OverdueTasks   int
 
 	Days    []DashboardDay
 	OnClock []DashboardOnClock
@@ -358,6 +362,57 @@ type StaffRow struct {
 	Name   string
 	Role   string
 	Status string
+	// Tasks are this person's unfinished and recently finished tasks.
+	Tasks     []TaskRow
+	OpenTasks int
+	// Selected is the staff member whose tasks the page shows first.
+	Selected bool
+}
+
+// TasksView is everything the task list and add task pages render.
+type TasksView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
+	Filter      string
+	StaffFilter int
+	Rows        []TaskRow
+	// CanDelete is set for owners and admins.
+	CanDelete bool
+
+	// Add task form.
+	Form       TaskForm
+	Errors     map[string]string
+	Staff      []Option
+	Priorities []Option
+	// Next is where the form returns after saving (a local path).
+	Next string
+}
+
+// TaskRow is one task in a list.
+type TaskRow struct {
+	ID            int
+	Title         string
+	Notes         string
+	StaffID       int
+	StaffName     string // "" when unassigned
+	Priority      string // "low" … "critical"
+	PriorityLabel string
+	Status        string // "todo", "in_progress", "done"
+	StatusLabel   string // "Assigned", "In progress", "Done"
+	Due           string // "Due today", "Overdue · Dec 3", or ""
+	Overdue       bool
+}
+
+// TaskForm holds the add task form's values.
+type TaskForm struct {
+	Title    string
+	Notes    string
+	StaffID  string
+	Priority string
+	DueDate  string // YYYY-MM-DD
 }
 
 type Renderer struct {

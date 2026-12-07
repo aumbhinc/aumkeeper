@@ -1,0 +1,143 @@
+{{ define "tasks" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "task_styles" }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page wide">
+    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+
+    {{ with .Tasks }}
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <div class="task-head">
+            <h1>Tasks</h1>
+            <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
+                <span class="material-icons" aria-hidden="true">add</span>Add task
+            </a>
+        </div>
+
+        <form class="task-filters" method="GET" action="/tasks">
+            <div class="tabs" role="group" aria-label="Status">
+                {{ $f := .Filter }}{{ $s := .StaffFilter }}
+                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
+                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
+            </div>
+            <input type="hidden" name="status" value="{{ .Filter }}">
+            <label class="sr-only" for="staffFilter">Staff</label>
+            <select id="staffFilter" name="staff" onchange="this.form.submit()">
+                <option value="">Everyone</option>
+                {{ range .Staff }}
+                <option value="{{ .Value }}"{{ if eq .Value (printf "%d" $s) }} selected{{ end }}>{{ .Label }}</option>
+                {{ end }}
+            </select>
+            <noscript><button class="btn" type="submit">Filter</button></noscript>
+        </form>
+
+        {{ if .Unavailable }}
+        <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
+        {{ else }}
+        {{ $next := .Next }}{{ $canDelete := .CanDelete }}
+        <ul class="task-list">
+            {{ range .Rows }}
+            {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true) }}
+            {{ else }}
+            <li class="empty">
+                {{ if eq .Filter "done" }}No finished tasks yet.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
+            </li>
+            {{ end }}
+        </ul>
+        {{ end }}
+    </section>
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{/* task_item is one task with its action buttons. Expects a dict with
+     Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
+{{ define "task_item" }}
+{{ $t := .Row }}
+<li class="task{{ if eq $t.Status "done" }} is-done{{ end }}" data-task="{{ $t.ID }}">
+    <div class="task-body">
+        <div class="task-title">{{ $t.Title }}</div>
+        <div class="task-meta">
+            {{ if .ShowStaff }}<span>{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
+            {{ with $t.Due }}<span{{ if $t.Overdue }} class="overdue"{{ end }}>{{ . }}</span>{{ end }}
+            <span class="prio {{ $t.Priority }}">{{ $t.PriorityLabel }}</span>
+        </div>
+        {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
+    </div>
+    <div class="task-side">
+        <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
+        <div class="task-actions">
+            {{ if eq $t.Status "todo" }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/action">
+                <input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <button class="mini" type="submit">Start</button>
+            </form>
+            {{ end }}
+            {{ if ne $t.Status "done" }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/action">
+                <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <button class="mini primary" type="submit">Done</button>
+            </form>
+            {{ else }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/action">
+                <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <button class="mini" type="submit">Reopen</button>
+            </form>
+            {{ end }}
+            {{ if .CanDelete }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task?')">
+                <input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <button class="mini danger" type="submit" aria-label="Delete task">Delete</button>
+            </form>
+            {{ end }}
+        </div>
+    </div>
+</li>
+{{ end }}
+
+{{ define "task_styles" }}
+<style>
+.task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.task-head h1{margin:0}
+.task-head .btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.task-filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.task-filters select{width:auto;min-width:180px}
+.tabs{display:flex;background:#f1f5f9;border-radius:10px;padding:3px}
+.tabs a{padding:6px 14px;border-radius:8px;color:#475569;text-decoration:none;font-size:14px}
+.tabs a.current{background:#fff;color:#0f172a;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.task-list{list-style:none;margin:0;padding:0}
+.task{display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid #e6ebf2}
+.task:last-child{border-bottom:none}
+.task-title{font-weight:600}
+.task.is-done .task-title{color:#64748b;text-decoration:line-through}
+.task-meta{display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:#64748b;margin-top:4px}
+.task-meta .overdue{color:#b91c1c;font-weight:600}
+.prio.high{color:#b45309}.prio.critical{color:#b91c1c;font-weight:600}
+.task-notes{margin:6px 0 0;font-size:14px;color:#334155;white-space:pre-line}
+.task-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
+.status{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:#e0f2fe;color:#0369a1}
+.status.in_progress{background:#fef3c7;color:#92400e}
+.status.done{background:#dcfce7;color:#166534}
+.task-actions{display:flex;gap:6px}
+.task-actions form{margin:0}
+.mini{font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid #d6dee8;background:#fff;cursor:pointer}
+.mini:hover{background:#f8fafc}
+.mini.primary{background:#0ea5e9;border-color:#0ea5e9;color:#fff}
+.mini.danger{color:#b91c1c}
+textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;border-radius:10px;resize:vertical}
+@media(max-width:600px){.task{flex-direction:column}.task-side{align-items:flex-start}}
+</style>
+{{ end }}

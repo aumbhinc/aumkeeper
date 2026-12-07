@@ -1,0 +1,208 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// Tasks: add, assign, start, finish, reopen and delete, kept inside the
+// workspace, and shown on the staff page and dashboard.
+func TestTasksFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_tasks")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := repository.New(pool)
+	staffRepo := repository.NewStaffRepository(repos)
+	staffSvc := services.NewStaffService(staffRepo)
+	taskSvc := services.NewTaskService(repository.NewTaskRepository(repos))
+	clock := services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos))
+	dash := services.NewDashboardService(repository.NewDashboardRepository(repos), clock, time.UTC)
+	r := render.NewRenderer(loadTemplates(t), false)
+
+	alice := newAccount(t, ctx, pool, "alice@example.com")
+	alice.Role = domain.RoleOwner
+	bob := newAccount(t, ctx, pool, "bob@example.com")
+	bob.Role = domain.RoleOwner
+
+	newStaff := func(acct domain.Account, first, email string) int {
+		t.Helper()
+		s, err := staffSvc.CreateStaff(ctx, domain.Staff{
+			WorkspaceID: acct.Workspace.ID, FirstName: first, LastName: "Doe", Role: "Cashier",
+			Email: email, PhoneNumber: "555-123-4567",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	jane := newStaff(alice, "Jane", "jane@example.com")
+	bobby := newStaff(bob, "Bobby", "bobby@example.com")
+
+	muxFor := func(acct domain.Account) *http.ServeMux {
+		mux := http.NewServeMux()
+		h := asAccount(acct, handlers.NewTasksHandler(r, taskSvc, staffSvc, time.UTC))
+		mux.Handle("/tasks", h)
+		mux.Handle("/addtask", h)
+		mux.Handle("POST /tasks/{id}/action", h)
+		mux.Handle("POST /tasks/{id}/delete", h)
+		mux.Handle("/staffs", asAccount(acct, handlers.NewStaffsHandler(r, staffSvc).WithTasks(taskSvc, time.UTC)))
+		mux.Handle("/dashboard", asAccount(acct, handlers.NewDashboardHandler(r).WithService(dash)))
+		return mux
+	}
+	do := func(acct domain.Account, method, target string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if form != nil {
+			req = httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req = httptest.NewRequest(method, target, nil)
+		}
+		rec := httptest.NewRecorder()
+		muxFor(acct).ServeHTTP(rec, req)
+		return rec
+	}
+	taskID := func(title string) int {
+		t.Helper()
+		var id int
+		if err := pool.QueryRow(ctx, "SELECT id FROM tasks WHERE title = $1", title).Scan(&id); err != nil {
+			t.Fatalf("task %q: %v", title, err)
+		}
+		return id
+	}
+	status := func(id int) string {
+		var s string
+		pool.QueryRow(ctx, "SELECT status FROM tasks WHERE id = $1", id).Scan(&s)
+		return s
+	}
+
+	// The form lists only this workspace's staff, with the chosen one selected.
+	form := do(alice, http.MethodGet, "/addtask?staff="+strconv.Itoa(jane)+"&next=%2Fstaffs", nil).Body.String()
+	if !strings.Contains(form, "Jane Doe") || strings.Contains(form, "Bobby") {
+		t.Error("add task form should list only the workspace's staff")
+	}
+	if !strings.Contains(form, `value="`+strconv.Itoa(jane)+`" selected`) {
+		t.Error("the staff member from the link should be preselected")
+	}
+
+	// Validation.
+	rec := do(alice, http.MethodPost, "/addtask", url.Values{"title": {"  "}})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Enter what needs to be done.") {
+		t.Errorf("empty title: %d", rec.Code)
+	}
+	rec = do(alice, http.MethodPost, "/addtask", url.Values{"title": {"X"}, "dueDate": {"next week"}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("bad due date: %d", rec.Code)
+	}
+	// Cannot assign to another workspace's staff.
+	rec = do(alice, http.MethodPost, "/addtask", url.Values{"title": {"Sneaky"}, "staff": {strconv.Itoa(bobby)}})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "staff member was not found") {
+		t.Errorf("cross-workspace assign: %d", rec.Code)
+	}
+
+	// Add from the staff page: back to it with Jane selected.
+	rec = do(alice, http.MethodPost, "/addtask", url.Values{
+		"title": {"Restock counter"}, "staff": {strconv.Itoa(jane)}, "priority": {"high"},
+		"dueDate": {"2000-01-03"}, "next": {"/staffs"},
+	})
+	if loc := rec.Header().Get("Location"); loc != "/staffs?msg=task_added&staff="+strconv.Itoa(jane) {
+		t.Fatalf("add task redirect: %d %q", rec.Code, loc)
+	}
+	// An outside "next" is ignored.
+	rec = do(alice, http.MethodPost, "/addtask", url.Values{"title": {"Mop floor"}, "next": {"//evil.example/x"}})
+	if loc := rec.Header().Get("Location"); loc != "/tasks?msg=task_added" {
+		t.Fatalf("open redirect not blocked: %q", loc)
+	}
+
+	restock := taskID("Restock counter")
+	staffPage := do(alice, http.MethodGet, "/staffs?staff="+strconv.Itoa(jane)+"&msg=task_added", nil).Body.String()
+	for _, want := range []string{"Restock counter", "1 open", "Task added.", "Overdue · Jan 3", "High priority"} {
+		if !strings.Contains(staffPage, want) {
+			t.Errorf("staff page missing %q", want)
+		}
+	}
+	if strings.Contains(staffPage, "Design AumKeeper inventory workflow") {
+		t.Error("staff page still shows sample tasks")
+	}
+	dashPage := do(alice, http.MethodGet, "/dashboard", nil).Body.String()
+	if !strings.Contains(dashPage, `<span>Overdue</span><span>1</span>`) {
+		t.Error("dashboard should count the overdue task")
+	}
+
+	// Bob can't see or change Alice's tasks.
+	if strings.Contains(do(bob, http.MethodGet, "/tasks?status=all", nil).Body.String(), "Restock counter") {
+		t.Error("Bob sees Alice's tasks")
+	}
+	act := func(acct domain.Account, id int, action string) string {
+		t.Helper()
+		return do(acct, http.MethodPost, "/tasks/"+strconv.Itoa(id)+"/action",
+			url.Values{"action": {action}}).Header().Get("Location")
+	}
+	if loc := act(bob, restock, "done"); loc != "/tasks?err=task_missing" || status(restock) != "todo" {
+		t.Errorf("cross-workspace action: %q %s", loc, status(restock))
+	}
+	if loc := do(bob, http.MethodPost, "/tasks/"+strconv.Itoa(restock)+"/delete", url.Values{}).Header().Get("Location"); loc != "/tasks?err=task_missing" {
+		t.Errorf("cross-workspace delete: %q", loc)
+	}
+
+	// Start → done → reopen.
+	for _, step := range []struct{ action, want string }{
+		{"start", "in_progress"}, {"done", "done"}, {"reopen", "todo"},
+	} {
+		if loc := act(alice, restock, step.action); loc != "/tasks?msg=task_"+step.action || status(restock) != step.want {
+			t.Errorf("%s: %q status %s", step.action, loc, status(restock))
+		}
+	}
+	if rec := do(alice, http.MethodPost, "/tasks/"+strconv.Itoa(restock)+"/action", url.Values{"action": {"explode"}}); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown action: %d", rec.Code)
+	}
+
+	// Members can finish tasks but not delete them.
+	member := alice
+	member.Role = domain.RoleMember
+	if loc := do(member, http.MethodPost, "/tasks/"+strconv.Itoa(restock)+"/delete", url.Values{}).Header().Get("Location"); loc != "/tasks?err=task_forbidden" {
+		t.Errorf("member delete: %q", loc)
+	}
+	if strings.Contains(do(member, http.MethodGet, "/tasks", nil).Body.String(), "/delete") {
+		t.Error("members should not see delete buttons")
+	}
+	if loc := do(alice, http.MethodPost, "/tasks/"+strconv.Itoa(restock)+"/delete", url.Values{"next": {"/staffs"}, "staff": {strconv.Itoa(jane)}}).Header().Get("Location"); loc != "/staffs?msg=task_deleted&staff="+strconv.Itoa(jane) {
+		t.Errorf("owner delete: %q", loc)
+	}
+	var left int
+	pool.QueryRow(ctx, "SELECT count(*) FROM tasks WHERE id = $1", restock).Scan(&left)
+	if left != 0 {
+		t.Error("task was not deleted")
+	}
+
+	// Done tasks move to the Done tab.
+	mop := taskID("Mop floor")
+	act(alice, mop, "done")
+	if strings.Contains(do(alice, http.MethodGet, "/tasks", nil).Body.String(), "Mop floor") {
+		t.Error("done task should leave the Open tab")
+	}
+	if !strings.Contains(do(alice, http.MethodGet, "/tasks?status=done", nil).Body.String(), "Mop floor") {
+		t.Error("done task should be on the Done tab")
+	}
+}

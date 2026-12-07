@@ -485,6 +485,12 @@ a.item:hover{
     text-align:right;
 }
 
+.item.overdue{
+    background:#fef2f2;
+    color:#b91c1c;
+    font-weight:600;
+}
+
 .pill{
     display:inline-block;
     padding:2px 8px;
@@ -548,6 +554,7 @@ a.item:hover{
     <nav aria-label="Main">
     <a class="nav-item active" href="/dashboard" aria-current="page"><span class="material-icons" aria-hidden="true">dashboard</span>Dashboard</a>
     <a class="nav-item" href="/staffs"><span class="material-icons" aria-hidden="true">badge</span>Staff</a>
+    <a class="nav-item" href="/tasks"><span class="material-icons" aria-hidden="true">task_alt</span>Tasks</a>
     <a class="nav-item" href="/timeclock"><span class="material-icons" aria-hidden="true">schedule</span>Timeclock</a>
     <a class="nav-item" href="/timesheet"><span class="material-icons" aria-hidden="true">event_note</span>Timesheet</a>
     <a class="nav-item" href="/customers"><span class="material-icons" aria-hidden="true">group</span>Customers</a>
@@ -640,6 +647,7 @@ a.item:hover{
     <!-- QUICK ACTIONS -->
     <div class="quick-actions">
         <a class="btn primary" href="/addstaff">+ Add staff</a>
+        <a class="btn" href="/addtask?next=%2Fdashboard">+ Add task</a>
         <a class="btn" href="/timeclock">Clock in / out</a>
         <a class="btn" href="/addcustomer">+ Add customer</a>
         <a class="btn" href="/timesheet">This week's timesheet</a>
@@ -762,6 +770,14 @@ a.item:hover{
         {{ end }}
     </div>
     {{ end }}
+
+    <div class="section">
+        <h4>Tasks</h4>
+        <a class="item" href="/tasks"><span>Open tasks</span><span>{{ .OpenTasks }}</span></a>
+        {{ if .OverdueTasks }}
+        <a class="item overdue" href="/tasks"><span>Overdue</span><span>{{ .OverdueTasks }}</span></a>
+        {{ end }}
+    </div>
 
     <div class="section">
         <h4>Team</h4>

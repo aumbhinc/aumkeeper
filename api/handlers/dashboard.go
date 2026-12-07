@@ -65,6 +65,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	v.ActiveStaff, v.TotalStaff = c.ActiveStaff, c.Staff
 	v.Customers, v.NewCustomers = c.Customers, c.NewCustomers
 	v.Members, v.PendingInvites = c.Members, c.PendingInvites
+	v.OpenTasks, v.OverdueTasks = c.OpenTasks, c.OverdueTasks
 	v.OnClockCount = len(o.OnClock)
 
 	v.WeekHours = formatDuration(o.Week.Total)

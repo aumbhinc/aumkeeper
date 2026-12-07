@@ -1,4 +1,5 @@
 {{ define "staffs" }}
+{{ template "task_styles" }}
 
 <style>
 :root{
@@ -76,6 +77,24 @@ body{
   font-weight:500;
   cursor:pointer;
   transition:.18s ease;
+}
+
+a.action-btn{
+  text-decoration:none;
+  display:inline-flex;
+  align-items:center;
+}
+
+.staff-status{
+  display:block;
+  font-size:11px;
+  color:var(--muted, #64748b);
+}
+
+.assignment-empty{
+  padding:16px;
+  font-size:13px;
+  color:#64748b;
 }
 
 .action-btn:hover{
@@ -374,28 +393,32 @@ body{
 
   <div class="topbar-actions">
 
+    <a class="action-btn" href="/dashboard">Dashboard</a>
+
     <!-- CAPACITY -->
-    <button class="action-btn" id="addstaff">
+    <a class="action-btn" id="addstaff" href="/addstaff">
       Add Staff
-    </button>
+    </a>
 
     <!-- EXECUTION -->
-    <button class="action-btn primary" id="addtask">
+    <a class="action-btn primary" id="addtask" href="/addtask?next=%2Fstaffs">
       Add Task
-    </button>
+    </a>
 
-    <button class="action-btn" id="assign-task">
+    <a class="action-btn" id="assign-task" href="/addtask?next=%2Fstaffs{{ range .Staff }}{{ if .Selected }}&amp;staff={{ .ID }}{{ end }}{{ end }}"{{ if not .Staff }} hidden{{ end }}>
       Assign Task
-    </button>
+    </a>
+
+    <a class="action-btn" href="/tasks">All Tasks</a>
 
     <!-- CONTROL -->
-    <button class="action-btn" id="timeclock-btn">
+    <a class="action-btn" id="timeclock-btn" href="/timeclock">
       Timeclock
-    </button>
+    </a>
 
-    <button class="action-btn" id="reports-btn">
+    <a class="action-btn" id="reports-btn" href="/timesheet">
       Reports
-    </button>
+    </a>
 
   </div>
 
@@ -422,7 +445,7 @@ body{
       </div>
 
       <div class="left-sub">
-        Select staff to inspect active assignments
+        Select staff to see their tasks
       </div>
 
       <div class="staff-search">
@@ -439,7 +462,7 @@ body{
 
       {{ range $i, $s := .Staff }}
       <div
-        class="staff-row{{ if eq $i 0 }} active{{ end }}"
+        class="staff-row{{ if $s.Selected }} active{{ end }}"
         data-id="{{ $s.ID }}"
         data-name="{{ $s.Name }}"
       >
@@ -451,7 +474,8 @@ body{
         </div>
 
         <div class="staff-load">
-          <strong>{{ $s.Status }}</strong>
+          <strong>{{ $s.OpenTasks }} open</strong>
+          <span class="staff-status">{{ $s.Status }}</span>
           <a class="staff-edit" href="/staffs/{{ $s.ID }}/edit" aria-label="Edit {{ $s.Name }}">Edit</a>
         </div>
       </div>
@@ -481,86 +505,26 @@ body{
       </div>
 
       <div class="assignment-sub" id="assignment-sub">
-        {{ with .Staff }}Active work assigned to {{ (index . 0).Name }}{{ else }}Select a staff member{{ end }}
+        {{ range .Staff }}{{ if .Selected }}Tasks for {{ .Name }}{{ end }}{{ else }}Add staff to assign them tasks{{ end }}
       </div>
 
     </div>
 
-    <div class="assignment-feed" id="assignment-feed">
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Design AumKeeper inventory workflow
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due tomorrow</span>
-              <span>High priority</span>
-            </div>
-          </div>
-
-          <div class="badge progress">
-            In Progress
-          </div>
-
-        </div>
-
-      </div>
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Review onboarding sequence
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due in 3 days</span>
-              <span>Medium priority</span>
-            </div>
-          </div>
-
-          <div class="badge todo">
-            Assigned
-          </div>
-
-        </div>
-
-      </div>
-
-      <!-- ASSIGNMENT -->
-      <div class="assignment">
-
-        <div class="assignment-top">
-
-          <div>
-            <div class="assignment-name">
-              Fix renderer deployment issue
-            </div>
-
-            <div class="assignment-meta">
-              <span>Due today</span>
-              <span>Critical</span>
-            </div>
-          </div>
-
-          <div class="badge done">
-            Completed
-          </div>
-
-        </div>
-
-      </div>
-
+    {{ $next := "/staffs" }}{{ $canDelete := .Tasks.CanDelete }}
+    {{ if .Tasks.Unavailable }}
+    <div class="assignment-empty">Tasks can't be loaded right now.</div>
+    {{ end }}
+    {{ range .Staff }}
+    <div class="assignment-feed" data-staff="{{ .ID }}" data-name="{{ .Name }}"{{ if not .Selected }} hidden{{ end }}>
+      <ul class="task-list">
+        {{ range .Tasks }}
+        {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" false) }}
+        {{ else }}
+        <li class="assignment-empty">No tasks for {{ .Name }}. <a href="/addtask?next=%2Fstaffs&amp;staff={{ .ID }}">Assign one</a>.</li>
+        {{ end }}
+      </ul>
     </div>
+    {{ end }}
 
   </main>
 
@@ -568,101 +532,31 @@ body{
 
 <script>
 document.addEventListener("DOMContentLoaded", () => {
+  const rows = document.querySelectorAll(".staff-row");
+  const feeds = document.querySelectorAll(".assignment-feed[data-staff]");
+  const sub = document.getElementById("assignment-sub");
+  const assign = document.getElementById("assign-task");
 
-  const firstRow = document.querySelector(".staff-row");
-  let selectedStaff = firstRow
-    ? { id: firstRow.dataset.id, name: firstRow.dataset.name }
-    : null;
-
-  /* =====================================
-     ROUTING
-  ====================================== */
-  const go = (id, url) => {
-    const el = document.getElementById(id);
-
-    if(!el) return;
-
-    el.addEventListener("click", () => {
-      window.location.href = url;
-    });
+  const select = (row) => {
+    rows.forEach(r => r.classList.toggle("active", r === row));
+    feeds.forEach(f => { f.hidden = f.dataset.staff !== row.dataset.id; });
+    sub.textContent = "Tasks for " + row.dataset.name;
+    if (assign) assign.href = "/addtask?next=%2Fstaffs&staff=" + encodeURIComponent(row.dataset.id);
+    history.replaceState(null, "", "/staffs?staff=" + encodeURIComponent(row.dataset.id));
   };
 
-  go("addstaff", "/addstaff");
-  go("addtask", "/addtask");
-  go("timeclock-btn", "/timeclock");
-  go("reports-btn", "/timesheet");
+  rows.forEach(row => row.addEventListener("click", (e) => {
+    if (e.target.closest("a")) return; // let the Edit link work
+    select(row);
+  }));
 
-  /* =====================================
-     STAFF SELECTION
-  ====================================== */
-  const rows = document.querySelectorAll(".staff-row");
-
-  const title = document.getElementById("assignment-title");
-  const sub = document.getElementById("assignment-sub");
-
-  rows.forEach(row => {
-
-    row.addEventListener("click", () => {
-
-      rows.forEach(r => r.classList.remove("active"));
-      row.classList.add("active");
-
-      selectedStaff = {
-        id: row.dataset.id,
-        name: row.dataset.name
-      };
-
-      title.innerText = "Assignment Stream";
-      sub.innerText =
-        "Active work assigned to " + selectedStaff.name;
-
-      /*
-        Future:
-        fetch('/api/staff/' + selectedStaff.id + '/assignments')
-      */
-
-    });
-
-  });
-
-  /* =====================================
-     SEARCH
-  ====================================== */
-  const searchInput =
-    document.getElementById("staff-search-input");
-
+  const searchInput = document.getElementById("staff-search-input");
   searchInput?.addEventListener("input", (e) => {
-
     const q = e.target.value.toLowerCase();
-
     rows.forEach(row => {
-
-      const name =
-        row.dataset.name.toLowerCase();
-
-      row.style.display =
-        name.includes(q) ? "flex" : "none";
-
+      row.style.display = row.dataset.name.toLowerCase().includes(q) ? "flex" : "none";
     });
-
   });
-
-  /* =====================================
-     ASSIGN TASK
-  ====================================== */
-  const assignBtn =
-    document.getElementById("assign-task");
-
-  assignBtn?.addEventListener("click", () => {
-
-    if (!selectedStaff) return;
-
-    alert(
-      "Assigning work to " + selectedStaff.name
-    );
-
-  });
-
 });
 </script>
 

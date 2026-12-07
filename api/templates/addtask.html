@@ -1,0 +1,77 @@
+{{ define "addtask" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "task_styles" }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    {{ with .Tasks }}
+    <a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
+
+    <section class="card">
+        <h1>Add a task</h1>
+        <p class="lead">Say what needs doing and who should do it.</p>
+
+        {{ if .Unavailable }}
+        <div class="alert alert-error" role="alert">Tasks are unavailable right now. Please try again shortly.</div>
+        {{ end }}
+        {{ with index .Errors "form" }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+        <form method="POST" action="/addtask" novalidate>
+            <input type="hidden" name="next" value="{{ .Next }}">
+            <div class="form-grid">
+                {{ $e := .Errors }}{{ $f := .Form }}
+                <div class="field full{{ if index $e "title" }} has-error{{ end }}">
+                    <label for="title">Task</label>
+                    <input id="title" name="title" type="text" maxlength="200" value="{{ $f.Title }}"
+                           placeholder="e.g. Restock the front counter" required autofocus
+                           {{ with index $e "title" }}aria-invalid="true" aria-describedby="title-error"{{ end }}>
+                    {{ with index $e "title" }}<div class="field-error" id="title-error">{{ . }}</div>{{ end }}
+                </div>
+
+                <div class="field{{ if index $e "staff" }} has-error{{ end }}">
+                    <label for="staff">Assign to</label>
+                    <select id="staff" name="staff">
+                        <option value="">Unassigned</option>
+                        {{ range .Staff }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.StaffID }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $e "staff" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+
+                <div class="field{{ if index $e "priority" }} has-error{{ end }}">
+                    <label for="priority">Priority</label>
+                    <select id="priority" name="priority">
+                        {{ range .Priorities }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.Priority }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    {{ with index $e "priority" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+
+                <div class="field{{ if index $e "dueDate" }} has-error{{ end }}">
+                    <label for="dueDate">Due date <span class="muted">(optional)</span></label>
+                    <input id="dueDate" name="dueDate" type="date" value="{{ $f.DueDate }}"
+                           {{ with index $e "dueDate" }}aria-invalid="true"{{ end }}>
+                    {{ with index $e "dueDate" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+
+                <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
+                    <label for="notes">Notes <span class="muted">(optional)</span></label>
+                    <textarea id="notes" name="notes" rows="4" maxlength="2000">{{ $f.Notes }}</textarea>
+                    {{ with index $e "notes" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">Save task</button>
+        </form>
+    </section>
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
