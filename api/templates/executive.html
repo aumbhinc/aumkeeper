@@ -1,0 +1,159 @@
+{{ define "executive" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
+  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
+  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+a{color:inherit}
+
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
+.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
+.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel-title{font-size:1rem;font-weight:600}
+.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
+.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
+td{padding:14px 18px;border-top:1px solid var(--line)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.active{background:#dcfce7;color:var(--green)}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
+.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:720px){ .hide-sm{display:none} }
+.range{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 20px 16px}
+.range a{font-size:12px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);text-decoration:none}
+.range a.on{background:var(--text);color:#fff;border-color:var(--text)}
+.range form{display:flex;gap:6px;align-items:center;margin-left:auto;font-size:12px;color:var(--muted)}
+.range input{border:1px solid var(--line);border-radius:10px;padding:6px 8px;font:inherit;font-size:12px}
+.range button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer}
+.alert{margin:0 20px 16px;padding:10px 14px;border-radius:12px;background:#fef2f2;color:var(--red);font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 20px 16px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.kpi .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.kpi .value{font-size:1.35rem;font-weight:650;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
+.kpi .value.red{color:var(--red)}
+.chart{display:flex;align-items:flex-end;gap:2px;height:160px;padding:18px}
+.chart .bar{flex:1;background:#bfdbfe;border-radius:4px 4px 0 0;min-width:2px;position:relative}
+.chart .bar:hover{background:var(--blue)}
+.axis{display:flex;justify-content:space-between;padding:0 18px 14px;font-size:11px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0 20px 20px}
+.grid2 .panel{margin:0}
+.rank{padding:10px 18px}
+.rank .row{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+.rank .track{height:6px;background:var(--surface-2);border-radius:999px;margin-bottom:12px}
+.rank .fill{height:6px;background:var(--blue);border-radius:999px}
+.rank .muted{color:var(--muted);font-size:12px}
+@media (max-width:900px){ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} .grid2{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+{{ $v := .Executive }}
+
+<section class="topbar">
+  <div>
+    <div class="eyebrow">Executive</div>
+    <div class="page-title">Business summary{{ with $v.Label }} · {{ . }}{{ end }}</div>
+  </div>
+  <div class="actions">
+    <a class="action-btn" href="/dashboard">Dashboard</a>
+    <a class="action-btn" href="/orders">Orders</a>
+    <a class="action-btn" href="/invoices">Invoices</a>
+  </div>
+</section>
+
+{{ if $v.Unavailable }}
+<div class="panel"><div class="empty">The executive report is unavailable right now.</div></div>
+{{ else }}
+
+<div class="range">
+  {{ range $v.Presets }}<a href="{{ .URL }}"{{ if .Active }} class="on"{{ end }}>{{ .Label }}</a>{{ end }}
+  <form method="GET" action="/executive">
+    <label for="from">From</label><input type="date" id="from" name="from" value="{{ $v.From }}">
+    <label for="to">to</label><input type="date" id="to" name="to" value="{{ $v.To }}">
+    <button type="submit">Apply</button>
+  </form>
+</div>
+
+{{ with $v.Error }}<div class="alert" role="alert">{{ . }}</div>{{ else }}
+
+<div class="kpis">
+  <div class="kpi"><div class="label">Sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} order{{ if ne $v.Orders 1 }}s{{ end }} · avg {{ currency $v.AverageOrder }}</div></div>
+  <div class="kpi"><div class="label">Collected</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">{{ currency $v.Invoiced }} invoiced</div></div>
+  <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
+  <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
+</div>
+
+<section class="panel">
+  <div class="panel-header"><div><div class="panel-title">Daily sales</div><div class="panel-sub">Orders by order date, excluding cancelled</div></div></div>
+  <div class="chart" role="img" aria-label="Daily sales chart">
+    {{ range $v.Days }}<div class="bar" style="height:{{ .Pct }}%" title="{{ .Label }}: {{ currency .Amount }}"></div>{{ end }}
+  </div>
+  {{ if $v.Days }}<div class="axis"><span>{{ $v.AxisStart }}</span><span>{{ $v.AxisEnd }}</span></div>{{ end }}
+</section>
+
+<div class="grid2">
+  <section class="panel">
+    <div class="panel-header"><div class="panel-title">Top products</div></div>
+    <div class="rank">
+      {{ range $v.TopProducts }}
+      <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span>{{ currency .Amount }}</span></div>
+      <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
+      {{ else }}<div class="muted">No sales in this period.</div>{{ end }}
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-header"><div class="panel-title">Top customers</div></div>
+    <div class="rank">
+      {{ range $v.TopCustomers }}
+      <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span>{{ currency .Amount }}</span></div>
+      <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
+      {{ else }}<div class="muted">No sales in this period.</div>{{ end }}
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-header"><div><div class="panel-title">Low stock</div><div class="panel-sub">At or below reorder level, today</div></div><a class="action-btn" href="/products">Products</a></div>
+    {{ if $v.LowStock }}
+    <table>
+      <thead><tr><th>Product</th><th class="num">Stock</th><th class="num">Reorder at</th></tr></thead>
+      <tbody>{{ range $v.LowStock }}<tr><td><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></td><td class="num">{{ .Stock }} {{ .Unit }}</td><td class="num">{{ .Reorder }}</td></tr>{{ end }}</tbody>
+    </table>
+    {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
+  </section>
+  <section class="panel">
+    <div class="panel-header"><div class="panel-title">Team</div><a class="action-btn" href="/timesheet">Timesheet</a></div>
+    <div class="rank">
+      <div class="row"><span>Hours worked in this period</span><strong>{{ $v.StaffHours }}</strong></div>
+      <div class="row"><span>Active staff</span><strong>{{ $v.ActiveStaff }}</strong></div>
+    </div>
+  </section>
+</div>
+
+{{ end }}
+{{ end }}
+</body>
+</html>
+{{ end }}

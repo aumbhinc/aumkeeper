@@ -105,6 +105,219 @@ type RenderData struct {
 
 	// Orders is the view model for the orders list and add order form.
 	Orders OrdersView
+	// Invoices is the view model for the invoices page.
+	Invoices InvoicesView
+	// Executive is the view model for the executive report.
+	Executive ExecutiveView
+	// Ledger is the view model for the ledger page.
+	Ledger LedgerView
+	// Payroll is the view model for the payroll page.
+	Payroll PayrollView
+}
+
+// PayrollView is everything the payroll page renders.
+type PayrollView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	Runs []PayRunRow
+	// Detail is the selected saved run, or a preview of a new one.
+	Detail *PayRunDetail
+
+	// New pay run form.
+	Starts []PayStartOption
+	Weeks  int
+}
+
+// PayStartOption is a Monday to start a pay run on.
+type PayStartOption struct {
+	Value    string // YYYY-MM-DD
+	Label    string // e.g. "Nov 23 – Nov 29"
+	Selected bool
+}
+
+// PayRunRow is one saved pay run in the list.
+type PayRunRow struct {
+	ID     int
+	Period string
+	Status string
+	Total  float64
+	Active bool
+}
+
+// PayRunDetail is a saved pay run or a preview.
+type PayRunDetail struct {
+	ID      int // 0 for a preview
+	Period  string
+	Status  string
+	PaidOn  string
+	Total   float64
+	Lines   []PayLineRow
+	Draft   bool
+	Preview bool
+	// Preview only: the form values to save it, and what blocks saving.
+	Start      string
+	Weeks      int
+	CanSave    bool
+	Blocker    string
+	OpenShifts []string
+}
+
+// PayLineRow is one staff member's pay.
+type PayLineRow struct {
+	Name     string
+	PayType  string
+	Rate     float64
+	Regular  string // hours, e.g. "38.50"
+	Overtime string
+	Gross    float64
+	Note     string
+}
+
+// LedgerView is everything the ledger page renders.
+type LedgerView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	From, To string // YYYY-MM-DD
+	Label    string
+	Presets  []ReportPreset
+	CSVURL   string
+
+	Income, Expenses, Net float64
+	IncomeByCategory      []RankRow
+	ExpenseByCategory     []RankRow
+	Entries               []LedgerRow
+
+	// Add entry form.
+	Form              LedgerForm
+	IncomeCategories  []string
+	ExpenseCategories []string
+}
+
+// LedgerRow is one ledger line.
+type LedgerRow struct {
+	ID          int // manual entries only; 0 for paid invoices
+	Date        string
+	Kind        string
+	Category    string
+	Description string
+	Amount      float64
+	InvoiceID   int
+	InvoiceCode string
+	// PayrollRunID is set for paid pay runs.
+	PayrollRunID int
+}
+
+// LedgerForm holds the add entry form's values.
+type LedgerForm struct {
+	Kind        string
+	Date        string
+	Category    string
+	Description string
+	Amount      string
+}
+
+// ExecutiveView is everything the executive report renders.
+type ExecutiveView struct {
+	Unavailable bool
+	Error       string
+
+	// Range: From / To as YYYY-MM-DD for the form, Label for display.
+	From, To string
+	Label    string
+	Presets  []ReportPreset
+
+	Orders       int
+	Sales        float64
+	AverageOrder float64
+	Invoiced     float64
+	Collected    float64
+	Outstanding  float64
+	Overdue      float64
+	OverdueCount int
+
+	Days []DayBar
+	// AxisStart / AxisEnd label the chart's first and last day.
+	AxisStart, AxisEnd string
+
+	TopProducts  []RankRow
+	TopCustomers []RankRow
+	LowStock     []LowStockRow
+
+	StaffHours  string // e.g. "312.5"
+	ActiveStaff int
+}
+
+// ReportPreset is a quick date-range link, e.g. "Last month".
+type ReportPreset struct {
+	Label  string
+	URL    string
+	Active bool
+}
+
+// DayBar is one day in the sales chart; Pct is its height (0-100).
+type DayBar struct {
+	Label  string // e.g. "Dec 6"
+	Amount float64
+	Pct    int
+}
+
+// RankRow is one entry in a top-5 list; Pct is the bar width (0-100).
+type RankRow struct {
+	Name     string
+	Quantity int
+	Amount   float64
+	Pct      int
+}
+
+// LowStockRow is a product at or below its reorder level.
+type LowStockRow struct {
+	Name    string
+	SKU     string
+	Unit    string
+	Stock   int
+	Reorder int
+}
+
+// InvoicesView is everything the invoices page renders.
+type InvoicesView struct {
+	Rows []InvoiceRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the invoice shown in the detail panel.
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+	// Business is the workspace name printed on invoices.
+	Business string
+	// Outstanding is the total of unpaid invoices; Overdue of those past due.
+	Outstanding float64
+	Overdue     float64
+}
+
+// InvoiceRow is one invoice in the list and detail panel.
+type InvoiceRow struct {
+	ID        int
+	Code      string // e.g. "INV-0007"
+	OrderID   int
+	OrderCode string
+	Customer  string
+	// BillTo is the customer's company, address and contact lines.
+	BillTo    []string
+	IssueDate string
+	DueDate   string
+	PaidOn    string
+	Amount    float64
+	// Status is unpaid, overdue, paid or void.
+	Status string
+	// Open invoices can be marked paid or voided.
+	Open  bool
+	Items []OrderItemRow
+	Notes string
 }
 
 // DashboardView is everything the dashboard renders.
@@ -218,6 +431,9 @@ type OrderRow struct {
 	Notes     string
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
+	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	InvoiceID   int
+	InvoiceCode string
 }
 
 // OrderItemRow is one product line of an order.

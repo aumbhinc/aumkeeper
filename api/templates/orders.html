@@ -63,12 +63,14 @@ tbody tr.active td{background:#eff6ff}
 .detail .notes{white-space:pre-line;font-size:13px;margin-top:14px;color:var(--text)}
 .detail form{display:inline}
 .detail .buttons{display:flex;gap:8px;margin-top:16px}
-.btn-sm{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer}
+.btn-sm{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;text-decoration:none;color:var(--text)}
 .btn-sm.go{background:var(--green);border-color:var(--green);color:#fff}
 @media (max-width:900px){ .layout{grid-template-columns:1fr} }
 </style>
 </head>
 <body>
+
+{{ template "orders_tabs" "orders" }}
 
 <section class="topbar">
   <div>
@@ -76,7 +78,6 @@ tbody tr.active td{background:#eff6ff}
     <div class="page-title">Orders</div>
   </div>
   <div class="actions">
-    <a class="action-btn" href="/dashboard">Dashboard</a>
     <a class="action-btn" href="/customers">Customers</a>
     <a class="action-btn" href="/products">Products</a>
     <a class="action-btn primary" href="/addorder">New Order</a>
@@ -149,8 +150,16 @@ tbody tr.active td{background:#eff6ff}
       <tfoot><tr><td colspan="3">Total</td><td class="num">{{ currency .Total }}</td></tr></tfoot>
     </table>
     {{ with .Notes }}<div class="notes">{{ . }}</div>{{ end }}
-    {{ if .Open }}
     <div class="buttons">
+      {{ if .InvoiceID }}
+      <a class="btn-sm" href="/invoices?id={{ .InvoiceID }}">View {{ .InvoiceCode }}</a>
+      {{ else if ne .Status "cancelled" }}
+      <form method="POST" action="/invoices">
+        <input type="hidden" name="order" value="{{ .ID }}">
+        <button class="btn-sm" type="submit">Create invoice</button>
+      </form>
+      {{ end }}
+      {{ if .Open }}
       <form method="POST" action="/orders/{{ .ID }}/status">
         <input type="hidden" name="status" value="fulfilled">
         <button class="btn-sm go" type="submit">Mark fulfilled</button>
@@ -159,8 +168,8 @@ tbody tr.active td{background:#eff6ff}
         <input type="hidden" name="status" value="cancelled">
         <button class="btn-sm" type="submit">Cancel order</button>
       </form>
+      {{ end }}
     </div>
-    {{ end }}
   </div>
   {{ else }}
   <div class="empty">Order details appear here.</div>

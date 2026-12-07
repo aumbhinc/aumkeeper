@@ -29,6 +29,11 @@ type Order struct {
 
 	Items []OrderItem
 
+	// InvoiceID / InvoiceNumber are set by List when the order has an
+	// invoice (0 otherwise).
+	InvoiceID     int
+	InvoiceNumber int
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

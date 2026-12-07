@@ -86,8 +86,13 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if q.Get("error") == "status" {
+	switch q.Get("error") {
+	case "status":
 		view.Error = "Only open orders can be fulfilled or cancelled."
+	case "invoiced":
+		view.Error = "This order has an invoice. Void the invoice before cancelling the order."
+	case "cancelled":
+		view.Error = "A cancelled order cannot be invoiced."
 	}
 	if view.SelectedID == 0 && len(view.Rows) > 0 {
 		view.SelectedID = view.Rows[0].ID
@@ -181,6 +186,8 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case errors.Is(err, services.ErrOrderStatus):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=status", id), http.StatusSeeOther)
+	case errors.Is(err, services.ErrOrderInvoiced):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=invoiced", id), http.StatusSeeOther)
 	case err != nil:
 		log.Println("❌ SetOrderStatus error:", err)
 		http.Error(w, "The order could not be updated. Please try again.", http.StatusInternalServerError)
@@ -242,6 +249,10 @@ func orderRow(o domain.Order) render.OrderRow {
 		Total:    o.Total,
 		Notes:    o.Notes,
 		Open:     o.Status == domain.OrderStatusOpen,
+	}
+	if o.InvoiceID != 0 {
+		row.InvoiceID = o.InvoiceID
+		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
 	}
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity
