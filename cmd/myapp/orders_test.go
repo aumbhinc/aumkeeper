@@ -174,3 +174,125 @@ func TestOrdersFlow(t *testing.T) {
 		t.Fatalf("second change should be refused, got %s", rec.Header().Get("Location"))
 	}
 }
+
+func TestInvoicesWithoutDB(t *testing.T) {
+	h := handlers.NewInvoicesHandler(render.NewRenderer(loadTemplates(t), false), nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/invoices", nil))
+	if !strings.Contains(rec.Body.String(), "Invoices are unavailable right now") {
+		t.Error("invoices page should explain it is unavailable without a DB")
+	}
+	for _, path := range []string{"/invoices", "/invoices/1/status"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("POST %s without DB: want 503, got %d", path, rec.Code)
+		}
+	}
+}
+
+func TestInvoiceTemplateRendersData(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render.NewRenderer(loadTemplates(t), false).OK(rec, "invoices", &render.RenderData{Invoices: render.InvoicesView{
+		SelectedID: 2, Business: "Corner Store", Outstanding: 30, Overdue: 25.98,
+		Rows: []render.InvoiceRow{
+			{ID: 2, Code: "INV-0002", OrderID: 5, OrderCode: "ORD-0005", Customer: "Ann Lee", BillTo: []string{"Acme", "Austin, Texas 78701"},
+				IssueDate: "Nov 1, 2026", DueDate: "Dec 1, 2026", Amount: 25.98, Status: "overdue", Open: true,
+				Items: []render.OrderItemRow{{SKU: "RICE", Name: "Rice", Quantity: 2, UnitPrice: 12.99, LineTotal: 25.98}}},
+			{ID: 1, Code: "INV-0001", Customer: "Bob", Amount: 4.02, Status: "paid", PaidOn: "Nov 3, 2026"},
+		},
+	}})
+	body := rec.Body.String()
+	for _, want := range []string{"Corner Store", "Austin, Texas 78701", "badge overdue", `action="/invoices/2/status"`, "Mark paid", "$25.98", `href="/orders?id=5"`, "Paid Nov 3, 2026"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("invoices page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `action="/invoices/1/status"`) {
+		t.Error("a paid invoice must not offer status buttons")
+	}
+}
+
+// End-to-end: order → invoice → cancel refused → paid.
+func TestInvoicesFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_invoices")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	customers := services.NewCustomerService(repository.NewCustomerRepository(repos))
+	products := services.NewProductService(repository.NewProductRepository(repos))
+	orderSvc := services.NewOrderService(repository.NewOrderRepository(repos), nil)
+	r := render.NewRenderer(loadTemplates(t), false)
+	owner := newAccount(t, ctx, pool, "owner@example.com")
+	ws := owner.Workspace.ID
+
+	mux := http.NewServeMux()
+	oh := handlers.NewOrdersHandler(r, orderSvc, customers, products, nil)
+	ih := handlers.NewInvoicesHandler(r, services.NewInvoiceService(repository.NewInvoiceRepository(repos), nil))
+	mux.Handle("/orders", oh)
+	mux.Handle("/orders/", oh)
+	mux.Handle("/invoices", ih)
+	mux.Handle("/invoices/", ih)
+	h := asAccount(owner, mux)
+
+	cust, _ := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, Company: "Acme", City: "Austin"})
+	rice, _ := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "RICE", Name: "Rice", Price: 12.99, StockQuantity: 5})
+	order, err := orderSvc.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: cust.ID, Items: []domain.OrderItem{{ProductID: rice.ID, Quantity: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(target string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	get := func(target string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec.Body.String()
+	}
+
+	if !strings.Contains(get("/orders"), "Create invoice") {
+		t.Fatal("open order should offer Create invoice")
+	}
+	rec := post("/invoices", url.Values{"order": {itoa(order.ID)}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create invoice: %d", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	body := get(loc)
+	for _, want := range []string{"INV-0001 was issued for ORD-0001.", "Acme", "Austin", "$25.98", "Mark paid"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("invoices page missing %q", want)
+		}
+	}
+	if !strings.Contains(get("/orders"), "View INV-0001") {
+		t.Error("invoiced order should link to its invoice")
+	}
+
+	// Cancelling the invoiced order is refused with an explanation.
+	rec = post("/orders/"+itoa(order.ID)+"/status", url.Values{"status": {"cancelled"}})
+	if !strings.Contains(rec.Header().Get("Location"), "error=invoiced") || !strings.Contains(get(rec.Header().Get("Location")), "Void the invoice") {
+		t.Fatalf("cancel invoiced order: %s", rec.Header().Get("Location"))
+	}
+
+	id := strings.TrimPrefix(strings.Split(loc, "&")[0], "/invoices?id=")
+	rec = post("/invoices/"+id+"/status", url.Values{"status": {"paid"}})
+	if !strings.Contains(rec.Header().Get("Location"), "done=paid") {
+		t.Fatalf("mark paid: %s", rec.Header().Get("Location"))
+	}
+	if body := get(rec.Header().Get("Location")); !strings.Contains(body, "INV-0001 was marked paid.") || strings.Contains(body, `action="/invoices/`+id+`/status"`) {
+		t.Error("paid invoice should be confirmed and offer no more status buttons")
+	}
+}

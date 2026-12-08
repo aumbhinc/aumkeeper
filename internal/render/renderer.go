@@ -69,6 +69,46 @@ type RenderData struct {
 
 	// Orders is the view model for the orders list and add order form.
 	Orders OrdersView
+	// Invoices is the view model for the invoices page.
+	Invoices InvoicesView
+}
+
+// InvoicesView is everything the invoices page renders.
+type InvoicesView struct {
+	Rows []InvoiceRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the invoice shown in the detail panel.
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+	// Business is the workspace name printed on invoices.
+	Business string
+	// Outstanding is the total of unpaid invoices; Overdue of those past due.
+	Outstanding float64
+	Overdue     float64
+}
+
+// InvoiceRow is one invoice in the list and detail panel.
+type InvoiceRow struct {
+	ID        int
+	Code      string // e.g. "INV-0007"
+	OrderID   int
+	OrderCode string
+	Customer  string
+	// BillTo is the customer's company, address and contact lines.
+	BillTo    []string
+	IssueDate string
+	DueDate   string
+	PaidOn    string
+	Amount    float64
+	// Status is unpaid, overdue, paid or void.
+	Status string
+	// Open invoices can be marked paid or voided.
+	Open  bool
+	Items []OrderItemRow
+	Notes string
 }
 
 // OrdersView is everything the orders list and add order pages render.
@@ -101,6 +141,9 @@ type OrderRow struct {
 	Notes     string
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
+	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	InvoiceID   int
+	InvoiceCode string
 }
 
 // OrderItemRow is one product line of an order.
