@@ -41,11 +41,11 @@ func TestOrderRepositoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	products := NewProductRepository(New(pool))
-	rice, err := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "RICE", Name: "Rice", Unit: "bag", Price: 12.99, StockQuantity: 10, Status: "active"})
+	rice, err := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "RICE", Name: "Rice", Unit: "bag", Price: 12.99, StockQuantity: 10, Status: "active"}, domain.User{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oil, err := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "OIL", Name: "Oil", Unit: "each", Price: 0.10, StockQuantity: 5, Status: "active"})
+	oil, err := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "OIL", Name: "Oil", Unit: "each", Price: 0.10, StockQuantity: 5, Status: "active"}, domain.User{})
 	if err != nil {
 		t.Fatal(err)
 	}

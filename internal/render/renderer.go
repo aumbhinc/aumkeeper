@@ -125,6 +125,11 @@ type RenderData struct {
 	ProductsError  string
 	// ProductsSummary totals the catalog for the products page.
 	ProductsSummary ProductsSummary
+	// ProductsCanSeeCost is set for owners and admins: cost, margin and
+	// stock value are shown only to them.
+	ProductsCanSeeCost bool
+	// ProductDetail is the product page (/products/{id}).
+	ProductDetail ProductDetailView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -652,6 +657,8 @@ type OrderItemRow struct {
 	UnitPrice float64
 	Discount  float64
 	LineTotal float64
+	// Note says why the price applied: "Wholesale", "Price for 10+".
+	Note string
 }
 
 // OrderForm holds the add order form's values.
@@ -671,6 +678,7 @@ type OrderForm struct {
 // OrderLine is one product row in the add order form.
 type OrderLine struct {
 	ProductID int
+	PackID    int
 	Quantity  string
 	Discount  string // as typed: "10%" or "2.50"
 }
@@ -690,28 +698,43 @@ type OrderOption struct {
 	Search   string
 	Category string
 	Thumb    string
+	// Products: Sell is how it can be sold, as JSON for the sale page
+	// (packs, wholesale and quantity prices, barcodes); Packs names its
+	// pack sizes. Customers: Level is their price level.
+	Sell  string
+	Packs string
+	Level string
 }
 
 // ProductFormData holds the raw (string) values of the add product form so
 // they can be shown again after a validation error.
 type ProductFormData struct {
-	SKU           string
-	Name          string
-	Description   string
-	Category      string
-	Unit          string
-	Price         string
-	Cost          string
-	StockQuantity string
-	ReorderLevel  string
-	Status        string
+	SKU            string
+	Name           string
+	Brand          string
+	Barcodes       string // one per line
+	WholesalePrice string
+	Description    string
+	Category       string
+	Unit           string
+	Price          string
+	Cost           string
+	StockQuantity  string
+	ReorderLevel   string
+	Status         string
 }
 
 // ProductRow is the view model for one catalog entry.
 type ProductRow struct {
-	ID           int
-	SKU          string
-	Name         string
+	ID    int
+	SKU   string
+	Name  string
+	Brand string
+	// Codes are the barcodes and pack SKUs that scan to it, for search.
+	Codes string
+	// Packs describes its pack sizes, e.g. "6-pack · Case of 24".
+	Packs        string
+	StatusLabel  string
 	Description  string
 	Category     string
 	Unit         string
@@ -823,6 +846,10 @@ type CustomerForm struct {
 	ZipCode     string
 	Notes       string
 	Status      string
+	// PriceLevel is retail or wholesale; CanSetLevel is set for owners and
+	// admins, who choose it.
+	PriceLevel  string
+	CanSetLevel bool
 }
 
 // TeamView is everything the team and invitation pages render.
@@ -1190,4 +1217,111 @@ type FeedbackRow struct {
 	Status   string
 	IssueURL string
 	Note     string
+}
+
+// ProductDetailView is everything the product page shows.
+type ProductDetailView struct {
+	ID        int
+	Name      string
+	Initial   string
+	ImageURL  string
+	Status    string
+	StatusTag string // draft, active, …: for the badge
+	// Form holds the details as saved (or as typed, after an error).
+	Form ProductFormData
+	// Version is the product's last change time, so a save can tell when
+	// someone else saved in between.
+	Version string
+	// CanPrice is set for owners and admins: they change prices, cost,
+	// status and pack sizes, and see cost and margin.
+	CanPrice bool
+	Statuses []Choice
+	Unit     string
+
+	Price, Cost       float64
+	WholesalePrice    float64
+	HasWholesale      bool
+	Margin, WMargin   int
+	HasMargin, HasWMg bool
+	TiersText         string
+	Tiers             []TierRow
+
+	Packs []PackRow
+
+	Stock      int
+	Reorder    int
+	LowStock   bool
+	OutOfStock bool
+	Reasons    []Choice
+	Movements  []MovementRow
+	Events     []EventRow
+
+	Sales []SalesRow
+
+	Notice string
+	Error  string
+	// Section names the part of the page an error belongs to.
+	Section string
+}
+
+// Choice is a choice in a select, and whether it's the current one.
+type Choice struct {
+	Key, Label string
+	Selected   bool
+}
+
+// TierRow is one quantity price.
+type TierRow struct {
+	MinQty int
+	Price  float64
+}
+
+// PackRow is one pack size on the product page.
+type PackRow struct {
+	ID             int
+	Name           string
+	Units          int
+	Price          float64
+	WholesalePrice string // as typed; "" when same as retail
+	HasWholesale   bool
+	PerUnit        float64
+	SKU            string
+	Barcodes       string
+	Active         bool
+	TiersText      string
+	Tiers          []TierRow
+	InStock        int // whole packs the stock makes
+	Margin         int
+	HasMargin      bool
+}
+
+// MovementRow is one line of stock history.
+type MovementRow struct {
+	When      string
+	Change    string // "+24", "−6"
+	In        bool
+	Balance   int
+	Reason    string
+	Note      string
+	Who       string
+	OrderID   int
+	OrderCode string
+}
+
+// EventRow is one line of a product's change history.
+type EventRow struct {
+	When    string
+	Summary string
+	Who     string
+}
+
+// SalesRow is how a product sold over a period.
+type SalesRow struct {
+	Label     string // "Last 30 days"
+	Units     int
+	Orders    int
+	Revenue   float64
+	Profit    float64
+	Margin    int
+	HasProfit bool
 }

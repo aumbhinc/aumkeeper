@@ -1,0 +1,432 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// The product page, /products/{id}: one place to manage a product.
+//
+//	GET  /products/{id}                     the page
+//	POST /products/{id}                     save details and prices
+//	POST /products/{id}/packs               add or change a pack size
+//	POST /products/{id}/packs/{pid}/delete  remove a pack size
+//	POST /products/{id}/tiers               set quantity prices
+//	POST /products/{id}/stock               record a stock change
+//	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
+//
+// Owners and admins change prices, cost, status and pack sizes, and see
+// cost and margin. Everyone can fix details and record stock changes.
+
+func canPrice(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return !ok || acct.CanManageTeam() // local mode (no accounts): allowed
+}
+
+func actor(r *http.Request) domain.User {
+	acct, _ := AccountFrom(r.Context())
+	return acct.User
+}
+
+// productRoute handles /products/{id}[/…] and /products/lookup. It reports
+// false for paths it doesn't know.
+func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, id int, action string) bool {
+	switch {
+	case action == "" && r.Method == http.MethodGet:
+		h.detail(w, r, id, http.StatusOK, nil, "", "")
+	case action == "" && r.Method == http.MethodPost:
+		h.saveDetails(w, r, id)
+	case action == "packs" && r.Method == http.MethodPost:
+		h.savePack(w, r, id)
+	case strings.HasPrefix(action, "packs/") && strings.HasSuffix(action, "/delete") && r.Method == http.MethodPost:
+		pid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(action, "packs/"), "/delete"))
+		if err != nil {
+			http.NotFound(w, r)
+			return true
+		}
+		h.deletePack(w, r, id, pid)
+	case action == "tiers" && r.Method == http.MethodPost:
+		h.saveTiers(w, r, id)
+	case action == "stock" && r.Method == http.MethodPost:
+		h.adjustStock(w, r, id)
+	default:
+		return false
+	}
+	return true
+}
+
+// lookup answers GET /products/lookup?code=: {"found":false} or
+// {"found":true,"id":3,"name":"Cola","pack":"Case of 24","url":"/products/3"}.
+func (h *ProductsHandler) lookup(w http.ResponseWriter, r *http.Request) {
+	o, found, err := h.ProductService.LookupCode(r.Context(), workspaceID(r), r.URL.Query().Get("code"))
+	if err != nil {
+		log.Println("❌ LookupCode error:", err)
+		http.Error(w, "Please try again.", http.StatusInternalServerError)
+		return
+	}
+	out := map[string]any{"found": found}
+	if found {
+		out["id"], out["name"], out["url"] = o.ProductID, o.ProductName, fmt.Sprintf("/products/%d", o.ProductID)
+		if o.PackID != 0 {
+			if p, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), o.ProductID); err == nil {
+				for _, pk := range p.Packs {
+					if pk.ID == o.PackID {
+						out["pack"] = pk.Name
+					}
+				}
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func moneyText(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+
+func optMoneyText(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return moneyText(*v)
+}
+
+func margin(price, cost float64) (int, bool) {
+	if price <= 0 || cost <= 0 {
+		return 0, false
+	}
+	return int(math.Round((price - cost) / price * 100)), true
+}
+
+func tierRows(ts []domain.PriceTier) []render.TierRow {
+	var out []render.TierRow
+	for _, t := range ts {
+		out = append(out, render.TierRow{MinQty: t.MinQty, Price: t.Price})
+	}
+	return out
+}
+
+func productForm(p domain.Product) render.ProductFormData {
+	return render.ProductFormData{
+		SKU: p.SKU, Name: p.Name, Brand: p.Brand, Barcodes: strings.Join(p.Barcodes, "\n"),
+		Description: p.Description, Category: p.Category, Unit: p.Unit,
+		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(p.Cost),
+		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status,
+	}
+}
+
+// detail renders the product page. form, when not nil, replaces the saved
+// details (to show what was typed after an error); section and msg place
+// an error.
+func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, status int, form *render.ProductFormData, section, msg string) {
+	if h.ProductService == nil {
+		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	ws := workspaceID(r)
+	p, err := h.ProductService.GetProduct(r.Context(), ws, id)
+	if errors.Is(err, services.ErrProductNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ GetProduct error:", err)
+		http.Error(w, "The product could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	act, err := h.ProductService.Activity(r.Context(), ws, p, nil)
+	if err != nil {
+		log.Println("❌ product Activity error:", err)
+	}
+
+	data := &render.RenderData{Title: p.Name, Description: "Product", Page: "product"}
+	if status != http.StatusOK && section != "" {
+		data.Errors = map[string]string{}
+	}
+	v := &data.ProductDetail
+	v.ID, v.Name, v.Initial, v.ImageURL, v.Unit = p.ID, p.Name, initial(p.Name), productImageURL(p), p.Unit
+	v.Status, v.StatusTag = productStatusLabel(p.Status), p.Status
+	v.Form = productForm(p)
+	if form != nil {
+		v.Form = *form
+	}
+	v.Version = p.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	v.CanPrice = canPrice(r)
+	data.ProductsCanSeeCost = v.CanPrice
+	for _, s := range domain.ProductStatuses {
+		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
+	}
+	v.Price, v.Cost = p.Price, p.Cost
+	v.Margin, v.HasMargin = margin(p.Price, p.Cost)
+	if p.WholesalePrice != nil {
+		v.WholesalePrice, v.HasWholesale = *p.WholesalePrice, true
+		v.WMargin, v.HasWMg = margin(*p.WholesalePrice, p.Cost)
+	}
+	v.Tiers, v.TiersText = tierRows(p.Tiers), services.FormatTiers(p.Tiers)
+	for _, pk := range p.Packs {
+		row := render.PackRow{
+			ID: pk.ID, Name: pk.Name, Units: pk.Units, Price: pk.Price, WholesalePrice: optMoneyText(pk.WholesalePrice),
+			HasWholesale: pk.WholesalePrice != nil, PerUnit: math.Round(pk.Price/float64(pk.Units)*100) / 100,
+			SKU: pk.SKU, Barcodes: strings.Join(pk.Barcodes, "\n"), Active: pk.Active,
+			TiersText: services.FormatTiers(pk.Tiers), Tiers: tierRows(pk.Tiers), InStock: p.StockQuantity / pk.Units,
+		}
+		row.Margin, row.HasMargin = margin(pk.Price, p.Cost*float64(pk.Units))
+		v.Packs = append(v.Packs, row)
+	}
+	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
+	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	for _, rs := range domain.StockReasons {
+		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label})
+	}
+	const when = "Jan 2, 3:04 PM"
+	for _, m := range act.Movements {
+		row := render.MovementRow{
+			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
+			Note: m.Note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
+		}
+		if m.Change > 0 {
+			row.Change = "+" + strconv.Itoa(m.Change)
+		} else {
+			row.Change = "−" + strconv.Itoa(-m.Change)
+		}
+		v.Movements = append(v.Movements, row)
+	}
+	for _, e := range act.Events {
+		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
+	}
+	for _, s := range []domain.ProductSales{act.Last30, act.Last90} {
+		if s.Days == 0 {
+			continue
+		}
+		row := render.SalesRow{Label: fmt.Sprintf("Last %d days", s.Days), Units: s.Units, Orders: s.Orders, Revenue: s.Revenue}
+		if p.Cost > 0 && s.Revenue > 0 {
+			row.Profit = math.Round((s.Revenue-s.CostTotal)*100) / 100
+			row.Margin = int(math.Round(row.Profit / s.Revenue * 100))
+			row.HasProfit = true
+		}
+		v.Sales = append(v.Sales, row)
+	}
+
+	switch r.URL.Query().Get("msg") {
+	case "saved":
+		v.Notice = "Saved."
+	case "pack":
+		v.Notice = "Pack size saved."
+	case "pack-removed":
+		v.Notice = "Pack size removed."
+	case "tiers":
+		v.Notice = "Quantity prices saved."
+	case "stock":
+		v.Notice = "Stock updated."
+	}
+	v.Error, v.Section = msg, section
+	h.Renderer.RenderStatus(w, status, "product", data)
+}
+
+func productStatusLabel(key string) string {
+	for _, s := range domain.ProductStatuses {
+		if s.Key == key {
+			return s.Label
+		}
+	}
+	return key
+}
+
+// optAmount reads an optional money field: nil when blank.
+func optAmount(s string) (*float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, true
+	}
+	v := services.ParseAmount(s)
+	if v == 0 && strings.Trim(s, "$0., ") != "" {
+		return nil, false
+	}
+	return &v, true
+}
+
+func amount(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, true
+	}
+	v := services.ParseAmount(s)
+	if v == 0 && strings.Trim(s, "$0., ") != "" {
+		return 0, false
+	}
+	return v, true
+}
+
+// productError shows a save error on the product page in its section.
+func (h *ProductsHandler) productError(w http.ResponseWriter, r *http.Request, id int, form *render.ProductFormData, section string, err error) {
+	var pe services.ProductErrors
+	var taken *services.CodeTakenError
+	switch {
+	case errors.As(err, &pe):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, form, section, pe.Error())
+	case errors.As(err, &taken):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, form, section, taken.Error())
+	case errors.Is(err, services.ErrPricesLocked):
+		h.detail(w, r, id, http.StatusForbidden, form, section, "Only an owner or admin can change prices, cost, pack sizes or status.")
+	case errors.Is(err, services.ErrEditConflict):
+		h.detail(w, r, id, http.StatusConflict, nil, section, "Someone else saved this product while you were editing it. Here is the latest version: make your change again.")
+	case errors.Is(err, services.ErrProductNotFound):
+		http.NotFound(w, r)
+	default:
+		log.Println("❌ product save error:", err)
+		h.detail(w, r, id, http.StatusInternalServerError, form, section, "That couldn't be saved. Please try again.")
+	}
+}
+
+func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	f := render.ProductFormData{
+		SKU: r.PostFormValue("sku"), Name: r.PostFormValue("name"), Brand: r.PostFormValue("brand"),
+		Barcodes: r.PostFormValue("barcodes"), Description: r.PostFormValue("description"),
+		Category: r.PostFormValue("category"), Unit: r.PostFormValue("unit"), Status: r.PostFormValue("status"),
+		Price: r.PostFormValue("price"), WholesalePrice: r.PostFormValue("wholesalePrice"), Cost: r.PostFormValue("cost"),
+		ReorderLevel: r.PostFormValue("reorderLevel"),
+	}
+	version, err := time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
+	if err != nil {
+		h.detail(w, r, id, http.StatusBadRequest, &f, "details", "The page was out of date. Please try again.")
+		return
+	}
+	e := services.ProductEdit{
+		SKU: f.SKU, Name: f.Name, Brand: f.Brand, Description: f.Description, Category: f.Category,
+		Unit: f.Unit, Status: f.Status, Barcodes: []string{f.Barcodes},
+	}
+	var ok1, ok2, ok3 bool
+	e.Price, ok1 = amount(f.Price)
+	e.Cost, ok2 = amount(f.Cost)
+	e.WholesalePrice, ok3 = optAmount(f.WholesalePrice)
+	n, err := strconv.Atoi(strings.TrimSpace(f.ReorderLevel))
+	if strings.TrimSpace(f.ReorderLevel) == "" {
+		n, err = 0, nil
+	}
+	e.ReorderLevel = n
+	if !ok1 || !ok2 || !ok3 || err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
+		return
+	}
+	if !canPrice(r) {
+		// Fields a member can't change come from the saved product (the
+		// page doesn't offer them to members).
+		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
+		if err != nil {
+			h.productError(w, r, id, &f, "details", err)
+			return
+		}
+		e.Price, e.Cost, e.WholesalePrice, e.Status = cur.Price, cur.Cost, cur.WholesalePrice, cur.Status
+	}
+	if _, err := h.ProductService.UpdateProduct(r.Context(), workspaceID(r), id, e, version, actor(r), canPrice(r)); err != nil {
+		h.productError(w, r, id, &f, "details", err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=saved#details", id), http.StatusSeeOther)
+}
+
+func (h *ProductsHandler) savePack(w http.ResponseWriter, r *http.Request, id int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	in := services.PackInput{
+		Name: r.PostFormValue("packName"), SKU: r.PostFormValue("packSku"),
+		Barcodes: []string{r.PostFormValue("packBarcodes")}, Active: r.PostFormValue("packActive") != "",
+	}
+	in.ID, _ = strconv.Atoi(r.PostFormValue("packId"))
+	if in.ID == 0 {
+		in.Active = true
+	}
+	units, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("units")))
+	price, ok1 := amount(r.PostFormValue("packPrice"))
+	wp, ok2 := optAmount(r.PostFormValue("packWholesale"))
+	if err != nil || !ok1 || !ok2 || strings.TrimSpace(r.PostFormValue("packPrice")) == "" {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, packSection(in.ID), "Enter how many units the pack holds and its price, such as 24 and 28.00.")
+		return
+	}
+	in.Units, in.Price, in.WholesalePrice = units, price, wp
+	if _, err := h.ProductService.SavePack(r.Context(), workspaceID(r), id, in, actor(r), canPrice(r)); err != nil {
+		h.productError(w, r, id, nil, packSection(in.ID), err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=pack#packs", id), http.StatusSeeOther)
+}
+
+func packSection(id int) string {
+	if id == 0 {
+		return "pack-new"
+	}
+	return fmt.Sprintf("pack-%d", id)
+}
+
+func (h *ProductsHandler) deletePack(w http.ResponseWriter, r *http.Request, id, packID int) {
+	if err := h.ProductService.DeletePack(r.Context(), workspaceID(r), id, packID, actor(r), canPrice(r)); err != nil {
+		h.productError(w, r, id, nil, packSection(packID), err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=pack-removed#packs", id), http.StatusSeeOther)
+}
+
+func (h *ProductsHandler) saveTiers(w http.ResponseWriter, r *http.Request, id int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	packID, _ := strconv.Atoi(r.PostFormValue("pack"))
+	section := "tiers"
+	if packID != 0 {
+		section = packSection(packID)
+	}
+	tiers, err := services.ParseTiers(r.PostFormValue("tiers"))
+	if err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, section, "Write each quantity price as quantity and price, such as 10+ 11.50.")
+		return
+	}
+	if err := h.ProductService.SetTiers(r.Context(), workspaceID(r), id, packID, tiers, actor(r), canPrice(r)); err != nil {
+		h.productError(w, r, id, nil, section, err)
+		return
+	}
+	anchor := "pricing"
+	if packID != 0 {
+		anchor = "packs"
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=tiers#%s", id, anchor), http.StatusSeeOther)
+}
+
+func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	q, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quantity")))
+	if err != nil {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter how many, as a whole number.")
+		return
+	}
+	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note")}
+	if _, err := h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r)); err != nil {
+		h.productError(w, r, id, nil, "stock", err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=stock#stock", id), http.StatusSeeOther)
+}
+
+// productURL is the product page, for links from elsewhere.
+func productURL(id int) string { return "/products/" + url.PathEscape(strconv.Itoa(id)) }

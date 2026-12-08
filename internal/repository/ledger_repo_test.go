@@ -50,7 +50,7 @@ func TestLedgerRepositoryIntegration(t *testing.T) {
 
 	// A paid invoice appears as income on the day it was paid.
 	cust, _ := NewCustomerRepository(New(pool)).Create(ctx, domain.Customer{WorkspaceID: ws.ID, Company: "Acme", Status: "active"})
-	rice, _ := NewProductRepository(New(pool)).Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "R", Name: "Rice", Unit: "bag", Price: 12.5, StockQuantity: 9, Status: "active"})
+	rice, _ := NewProductRepository(New(pool)).Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "R", Name: "Rice", Unit: "bag", Price: 12.5, StockQuantity: 9, Status: "active"}, domain.User{})
 	o, err := NewOrderRepository(New(pool)).Create(ctx, domain.Order{WorkspaceID: ws.ID, CustomerID: cust.ID, OrderDate: d(2), Status: "open",
 		Items: []domain.OrderItem{{ProductID: rice.ID, Quantity: 2}}})
 	if err != nil {

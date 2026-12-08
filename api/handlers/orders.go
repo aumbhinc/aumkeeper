@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -155,11 +156,12 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 
 	errs := map[string]string{}
 	order := domain.Order{
+		CreatedBy:   acct.User,
 		WorkspaceID: workspaceID(r), CustomerID: form.CustomerID, WalkIn: form.WalkIn,
 		Notes: form.Notes, TaxExempt: form.TaxExempt, ClientToken: form.Token,
 	}
 
-	productIDs, quantities, discounts := r.PostForm["product"], r.PostForm["quantity"], r.PostForm["discount"]
+	productIDs, quantities, discounts, packs := r.PostForm["product"], r.PostForm["quantity"], r.PostForm["discount"], r.PostForm["pack"]
 	discounted := form.TaxExempt
 	for i, p := range productIDs {
 		qty, disc := "", ""
@@ -173,7 +175,11 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		if id <= 0 && qty == "" {
 			continue // blank row
 		}
-		form.Lines = append(form.Lines, render.OrderLine{ProductID: id, Quantity: qty, Discount: disc})
+		packID := 0
+		if i < len(packs) {
+			packID, _ = strconv.Atoi(packs[i])
+		}
+		form.Lines = append(form.Lines, render.OrderLine{ProductID: id, PackID: packID, Quantity: qty, Discount: disc})
 		n, err := strconv.Atoi(qty)
 		if err != nil {
 			errs["items"] = "Enter each quantity as a whole number, such as 3."
@@ -185,7 +191,7 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		discounted = discounted || !d.IsZero()
-		order.Items = append(order.Items, domain.OrderItem{ProductID: id, Quantity: n, LineDiscount: d})
+		order.Items = append(order.Items, domain.OrderItem{ProductID: id, PackID: packID, Quantity: n, LineDiscount: d})
 	}
 	if d, err := domain.ParseDiscount(form.OrderDiscount); err != nil {
 		errs["discount"] = "Enter the order discount as a percentage or an amount, such as 10% or 5.00."
@@ -487,7 +493,8 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 				}
 			}
 			view.Customers = append(view.Customers, render.OrderOption{
-				ID: c.ID, Label: name, Name: name, Sub: strings.Join(sub, " · "),
+				Level: c.PriceLevel,
+				ID:    c.ID, Label: name, Name: name, Sub: strings.Join(sub, " · "),
 				Search: strings.ToLower(strings.Join([]string{name, c.Company, c.Email, c.PhoneNumber}, " ")),
 			})
 		}
@@ -500,10 +507,12 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 			if p.Status != domain.ProductStatusActive {
 				continue
 			}
+			sell, codes, packNames := sellJSON(p)
 			view.Products = append(view.Products, render.OrderOption{
 				ID: p.ID, Label: p.Name + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
 				Name: p.Name, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
-				Search: strings.ToLower(p.Name + " " + p.SKU + " " + p.Category),
+				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, codes}, " ")),
+				Sell:   sell, Packs: packNames,
 			})
 		}
 		sort.SliceStable(view.Customers, func(i, j int) bool {
@@ -557,8 +566,69 @@ func orderRow(o domain.Order) render.OrderRow {
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal,
+			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
 		})
 	}
 	return row
+}
+
+// sellJSON describes how a product can be sold, for the sale page's
+// script: cents for prices so the page prices exactly as the server does.
+//
+//	{"p":1299,"w":1050,"t":[[10,1150]],"c":["0490…"],
+//	 "k":[{"id":4,"n":"Case of 24","u":24,"p":2800,"w":null,"t":[],"c":["…"],"s":"COLA-24"}]}
+//
+// It also returns the codes (for search) and the active packs' names.
+func sellJSON(p domain.Product) (string, string, string) {
+	type tier [2]int64
+	tiers := func(ts []domain.PriceTier) []tier {
+		out := []tier{}
+		for _, t := range ts {
+			out = append(out, tier{int64(t.MinQty), domain.Cents(t.Price)})
+		}
+		return out
+	}
+	cents := func(v *float64) *int64 {
+		if v == nil {
+			return nil
+		}
+		c := domain.Cents(*v)
+		return &c
+	}
+	type pack struct {
+		ID    int      `json:"id"`
+		Name  string   `json:"n"`
+		Units int      `json:"u"`
+		Price int64    `json:"p"`
+		W     *int64   `json:"w"`
+		Tiers []tier   `json:"t"`
+		Codes []string `json:"c"`
+		SKU   string   `json:"s"`
+	}
+	out := struct {
+		Price int64    `json:"p"`
+		W     *int64   `json:"w"`
+		Tiers []tier   `json:"t"`
+		Codes []string `json:"c"`
+		Packs []pack   `json:"k"`
+	}{Price: domain.Cents(p.Price), W: cents(p.WholesalePrice), Tiers: tiers(p.Tiers), Codes: append([]string{}, p.Barcodes...), Packs: []pack{}}
+	codes := append([]string{}, p.Barcodes...)
+	var names []string
+	for _, pk := range p.Packs {
+		if !pk.Active {
+			continue
+		}
+		out.Packs = append(out.Packs, pack{ID: pk.ID, Name: pk.Name, Units: pk.Units, Price: domain.Cents(pk.Price),
+			W: cents(pk.WholesalePrice), Tiers: tiers(pk.Tiers), Codes: append([]string{}, pk.Barcodes...), SKU: pk.SKU})
+		codes = append(codes, pk.Barcodes...)
+		if pk.SKU != "" {
+			codes = append(codes, pk.SKU)
+		}
+		names = append(names, pk.Name)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "{}", "", ""
+	}
+	return string(b), strings.Join(codes, " "), strings.Join(names, " · ")
 }

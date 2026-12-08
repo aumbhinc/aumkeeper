@@ -80,7 +80,7 @@ func TestCustomerRepositoryIntegration(t *testing.T) {
 	}
 	if list[1] != (domain.Customer{ID: created.ID, WorkspaceID: ws.ID, FirstName: "Ann", LastName: "Lee", Company: "Acme",
 		Email: "ann@acme.com", PhoneNumber: "555", Street: "1 Main St", City: "Austin", State: "Texas", ZipCode: "78701",
-		Notes: "net 30", Status: "active", CreatedAt: list[1].CreatedAt, UpdatedAt: list[1].UpdatedAt}) {
+		Notes: "net 30", Status: "active", PriceLevel: domain.PriceLevelRetail, CreatedAt: list[1].CreatedAt, UpdatedAt: list[1].UpdatedAt}) {
 		t.Fatalf("round trip mismatch: %+v", list[1])
 	}
 

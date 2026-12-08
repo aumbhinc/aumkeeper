@@ -1,0 +1,526 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// ErrCodeTaken is returned when a SKU or barcode already belongs to another
+// product (or pack) in the workspace.
+type ErrCodeTaken struct {
+	Code        string
+	ProductID   int
+	ProductName string
+}
+
+// Unwrap makes errors.Is(err, ErrDuplicate) true.
+func (e *ErrCodeTaken) Unwrap() error { return ErrDuplicate }
+
+func (e *ErrCodeTaken) Error() string {
+	return fmt.Sprintf("%s already belongs to %s", e.Code, e.ProductName)
+}
+
+// ErrEditConflict is returned when a product changed since it was loaded
+// for editing.
+var ErrEditConflict = errors.New("the product was changed by someone else")
+
+// ErrStockBelowZero is returned when a stock change would leave less than
+// none. Available is what's on hand.
+type ErrStockBelowZero struct{ Available int }
+
+func (e *ErrStockBelowZero) Error() string { return fmt.Sprintf("only %d on hand", e.Available) }
+
+// CodeOwner is what a scanned code means: a product, and a pack of it when
+// PackID is not 0.
+type CodeOwner struct {
+	ProductID   int
+	ProductName string
+	PackID      int
+	Kind        string // "sku" (a product's own SKU or a pack's) or "barcode"
+}
+
+// db is what both a pool and a transaction can do.
+type db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// lookupCode finds what code means in the workspace: a product SKU, or a
+// barcode or pack SKU. ok is false when it means nothing.
+func lookupCode(ctx context.Context, q db, workspaceID int, code string) (CodeOwner, bool, error) {
+	var o CodeOwner
+	err := q.QueryRow(ctx, `
+		SELECT p.id, p.name, 0, 'sku' FROM products p
+		WHERE p.workspace_id = $1 AND upper(p.sku) = upper($2)
+		UNION ALL
+		SELECT p.id, p.name, COALESCE(c.pack_id, 0), c.kind FROM product_codes c JOIN products p ON p.id = c.product_id
+		WHERE c.workspace_id = $1 AND upper(c.code) = upper($2)
+		LIMIT 1`, workspaceID, code).Scan(&o.ProductID, &o.ProductName, &o.PackID, &o.Kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CodeOwner{}, false, nil
+	}
+	if err != nil {
+		return CodeOwner{}, false, fmt.Errorf("lookup code: %w", err)
+	}
+	return o, true, nil
+}
+
+// checkCodesFree returns *ErrCodeTaken for the first code that already
+// means something other than product productID (0 for a new product).
+// packID is the pack the codes are for (0 for the product itself).
+func checkCodesFree(ctx context.Context, q db, workspaceID, productID, packID int, codes []string) error {
+	for _, c := range codes {
+		if c == "" {
+			continue
+		}
+		o, ok, err := lookupCode(ctx, q, workspaceID, c)
+		if err != nil {
+			return err
+		}
+		if ok && (o.ProductID != productID || o.PackID != packID) {
+			return &ErrCodeTaken{Code: c, ProductID: o.ProductID, ProductName: o.ProductName}
+		}
+	}
+	return nil
+}
+
+// replaceCodes sets the barcodes (and pack SKU) of a product or pack.
+func replaceCodes(ctx context.Context, tx pgx.Tx, workspaceID, productID, packID int, sku string, barcodes []string) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM product_codes WHERE product_id = $1 AND COALESCE(pack_id, 0) = $2`, productID, packID); err != nil {
+		return fmt.Errorf("clear codes: %w", err)
+	}
+	add := func(kind, code string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO product_codes (workspace_id, product_id, pack_id, kind, code)
+			VALUES ($1, $2, NULLIF($3, 0), $4, $5)`, workspaceID, productID, packID, kind, code)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return &ErrCodeTaken{Code: code}
+		}
+		return err
+	}
+	if sku != "" {
+		if err := add("sku", sku); err != nil {
+			return err
+		}
+	}
+	for _, b := range barcodes {
+		if err := add("barcode", b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func logEvents(ctx context.Context, tx pgx.Tx, workspaceID, productID int, by domain.User, summaries ...string) error {
+	for _, s := range summaries {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO product_events (workspace_id, product_id, summary, user_id, user_email)
+			VALUES ($1, $2, $3, $4, $5)`, workspaceID, productID, s, nullIfZero(by.ID), by.Email); err != nil {
+			return fmt.Errorf("log event: %w", err)
+		}
+	}
+	return nil
+}
+
+// moveStock changes a locked product's stock by change, records why, and
+// returns the new balance. *ErrStockBelowZero when it would go negative.
+func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User) (int, error) {
+	if change == 0 {
+		var bal int
+		err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&bal)
+		return bal, err
+	}
+	var bal int
+	err := tx.QueryRow(ctx, `
+		UPDATE products SET stock_quantity = stock_quantity + $2, updated_at = NOW()
+		WHERE id = $1 AND stock_quantity + $2 >= 0
+		RETURNING stock_quantity`, productID, change).Scan(&bal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var have int
+		if err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&have); err != nil {
+			return 0, fmt.Errorf("read stock: %w", err)
+		}
+		return 0, &ErrStockBelowZero{Available: have}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("move stock: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, order_id, user_id, user_email)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), $8, $9)`,
+		workspaceID, productID, change, bal, reason, note, orderID, nullIfZero(by.ID), by.Email); err != nil {
+		return 0, fmt.Errorf("record stock movement: %w", err)
+	}
+	return bal, nil
+}
+
+// loadCatalogExtras fills in barcodes, packs (with their codes and tiers)
+// and tiers for the given products, which must be in the workspace.
+func loadCatalogExtras(ctx context.Context, q db, workspaceID int, products []domain.Product) error {
+	if len(products) == 0 {
+		return nil
+	}
+	index := map[int]int{}
+	ids := make([]int, len(products))
+	for i, p := range products {
+		index[p.ID] = i
+		ids[i] = p.ID
+	}
+
+	packs := map[int]*domain.Pack{} // by pack id
+	rows, err := q.Query(ctx, `
+		SELECT id, product_id, name, units, price::float8, wholesale_price::float8, active
+		FROM product_packs WHERE workspace_id = $1 AND product_id = ANY($2) ORDER BY product_id, units`, workspaceID, ids)
+	if err != nil {
+		return fmt.Errorf("list packs: %w", err)
+	}
+	for rows.Next() {
+		var pk domain.Pack
+		if err := rows.Scan(&pk.ID, &pk.ProductID, &pk.Name, &pk.Units, &pk.Price, &pk.WholesalePrice, &pk.Active); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan pack: %w", err)
+		}
+		p := &products[index[pk.ProductID]]
+		p.Packs = append(p.Packs, pk)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range products {
+		for j := range products[i].Packs {
+			packs[products[i].Packs[j].ID] = &products[i].Packs[j]
+		}
+	}
+
+	rows, err = q.Query(ctx, `
+		SELECT product_id, COALESCE(pack_id, 0), kind, code FROM product_codes
+		WHERE workspace_id = $1 AND product_id = ANY($2) ORDER BY id`, workspaceID, ids)
+	if err != nil {
+		return fmt.Errorf("list codes: %w", err)
+	}
+	for rows.Next() {
+		var pid, packID int
+		var kind, code string
+		if err := rows.Scan(&pid, &packID, &kind, &code); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan code: %w", err)
+		}
+		if packID == 0 {
+			if kind == "barcode" {
+				products[index[pid]].Barcodes = append(products[index[pid]].Barcodes, code)
+			}
+			continue
+		}
+		if pk := packs[packID]; pk != nil {
+			if kind == "sku" {
+				pk.SKU = code
+			} else {
+				pk.Barcodes = append(pk.Barcodes, code)
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	rows, err = q.Query(ctx, `
+		SELECT product_id, COALESCE(pack_id, 0), min_qty, price::float8 FROM price_tiers
+		WHERE workspace_id = $1 AND product_id = ANY($2) ORDER BY product_id, pack_id NULLS FIRST, min_qty`, workspaceID, ids)
+	if err != nil {
+		return fmt.Errorf("list tiers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid, packID int
+		var t domain.PriceTier
+		if err := rows.Scan(&pid, &packID, &t.MinQty, &t.Price); err != nil {
+			return fmt.Errorf("scan tier: %w", err)
+		}
+		if packID == 0 {
+			products[index[pid]].Tiers = append(products[index[pid]].Tiers, t)
+		} else if pk := packs[packID]; pk != nil {
+			pk.Tiers = append(pk.Tiers, t)
+		}
+	}
+	return rows.Err()
+}
+
+func (r *productRepository) Get(ctx context.Context, workspaceID, id int) (domain.Product, error) {
+	var p domain.Product
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT `+productColumns+`
+		FROM products p
+		LEFT JOIN product_images i ON i.product_id = p.id
+		WHERE p.workspace_id = $1 AND p.id = $2`, workspaceID, id).Scan(productDest(&p)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Product{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("get product: %w", err)
+	}
+	list := []domain.Product{p}
+	if err := loadCatalogExtras(ctx, r.repos.DB, workspaceID, list); err != nil {
+		return domain.Product{}, err
+	}
+	return list[0], nil
+}
+
+func (r *productRepository) Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error) {
+	return lookupCode(ctx, r.repos.DB, workspaceID, strings.TrimSpace(code))
+}
+
+func (r *productRepository) Update(ctx context.Context, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
+		return domain.Product{}, err
+	}
+	err = tx.QueryRow(ctx, `
+		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, updated_at = NOW()
+		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
+		RETURNING updated_at`,
+		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version,
+	).Scan(&p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE workspace_id = $1 AND id = $2)`, p.WorkspaceID, p.ID).Scan(&exists)
+		if !exists {
+			return domain.Product{}, ErrNotFound
+		}
+		return domain.Product{}, ErrEditConflict
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return domain.Product{}, &ErrCodeTaken{Code: p.SKU}
+	}
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("update product: %w", err)
+	}
+	if err := replaceCodes(ctx, tx, p.WorkspaceID, p.ID, 0, "", p.Barcodes); err != nil {
+		return domain.Product{}, err
+	}
+	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, changes...); err != nil {
+		return domain.Product{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Product{}, fmt.Errorf("commit: %w", err)
+	}
+	return p, nil
+}
+
+func (r *productRepository) SavePack(ctx context.Context, workspaceID, productID int, pk domain.Pack, by domain.User, summary string) (domain.Pack, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.Pack{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE workspace_id = $1 AND id = $2)`,
+		workspaceID, productID).Scan(&exists); err != nil {
+		return domain.Pack{}, fmt.Errorf("check product: %w", err)
+	}
+	if !exists {
+		return domain.Pack{}, ErrNotFound
+	}
+	if err := checkCodesFree(ctx, tx, workspaceID, productID, pk.ID, append([]string{pk.SKU}, pk.Barcodes...)); err != nil {
+		return domain.Pack{}, err
+	}
+	if pk.ID == 0 {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO product_packs (workspace_id, product_id, name, units, price, wholesale_price, active)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			workspaceID, productID, pk.Name, pk.Units, pk.Price, pk.WholesalePrice, pk.Active).Scan(&pk.ID)
+	} else {
+		err = tx.QueryRow(ctx, `
+			UPDATE product_packs SET name = $4, units = $5, price = $6, wholesale_price = $7, active = $8, updated_at = NOW()
+			WHERE workspace_id = $1 AND product_id = $2 AND id = $3 RETURNING id`,
+			workspaceID, productID, pk.ID, pk.Name, pk.Units, pk.Price, pk.WholesalePrice, pk.Active).Scan(&pk.ID)
+	}
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return domain.Pack{}, ErrNotFound
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		return domain.Pack{}, ErrDuplicate // same number of units twice
+	case err != nil:
+		return domain.Pack{}, fmt.Errorf("save pack: %w", err)
+	}
+	pk.ProductID = productID
+	if err := replaceCodes(ctx, tx, workspaceID, productID, pk.ID, pk.SKU, pk.Barcodes); err != nil {
+		return domain.Pack{}, err
+	}
+	if err := logEvents(ctx, tx, workspaceID, productID, by, summary); err != nil {
+		return domain.Pack{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE products SET updated_at = NOW() WHERE id = $1`, productID); err != nil {
+		return domain.Pack{}, err
+	}
+	return pk, tx.Commit(ctx)
+}
+
+func (r *productRepository) DeletePack(ctx context.Context, workspaceID, productID, packID int, by domain.User, summary string) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM product_packs WHERE workspace_id = $1 AND product_id = $2 AND id = $3`,
+		workspaceID, productID, packID)
+	if err != nil {
+		return fmt.Errorf("delete pack: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := logEvents(ctx, tx, workspaceID, productID, by, summary); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE products SET updated_at = NOW() WHERE id = $1`, productID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *productRepository) SetTiers(ctx context.Context, workspaceID, productID, packID int, tiers []domain.PriceTier, by domain.User, summary string) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var ok bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM products WHERE workspace_id = $1 AND id = $2)
+		   AND ($3 = 0 OR EXISTS (SELECT 1 FROM product_packs WHERE product_id = $2 AND id = $3))`,
+		workspaceID, productID, packID).Scan(&ok); err != nil {
+		return fmt.Errorf("check product: %w", err)
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM price_tiers WHERE product_id = $1 AND COALESCE(pack_id, 0) = $2`, productID, packID); err != nil {
+		return fmt.Errorf("clear tiers: %w", err)
+	}
+	for _, t := range tiers {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO price_tiers (workspace_id, product_id, pack_id, min_qty, price) VALUES ($1, $2, NULLIF($3, 0), $4, $5)`,
+			workspaceID, productID, packID, t.MinQty, t.Price); err != nil {
+			return fmt.Errorf("add tier: %w", err)
+		}
+	}
+	if err := logEvents(ctx, tx, workspaceID, productID, by, summary); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE products SET updated_at = NOW() WHERE id = $1`, productID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User) (domain.StockMovement, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.StockMovement{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var have int
+	err = tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		workspaceID, productID).Scan(&have)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StockMovement{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.StockMovement{}, fmt.Errorf("lock product: %w", err)
+	}
+	if setTo != nil {
+		change = *setTo - have
+	}
+	if change == 0 {
+		return domain.StockMovement{ProductID: productID, Balance: have, Reason: reason}, nil
+	}
+	bal, err := moveStock(ctx, tx, workspaceID, productID, change, reason, note, 0, by)
+	if err != nil {
+		return domain.StockMovement{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.StockMovement{}, fmt.Errorf("commit: %w", err)
+	}
+	return domain.StockMovement{ProductID: productID, Change: change, Balance: bal, Reason: reason, Note: note, UserEmail: by.Email}, nil
+}
+
+func (r *productRepository) Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT m.id, m.product_id, m.change, m.balance, m.reason, m.note, COALESCE(m.order_id, 0), COALESCE(o.number, 0),
+		       m.user_email, m.created_at
+		FROM stock_movements m LEFT JOIN orders o ON o.id = m.order_id
+		WHERE m.workspace_id = $1 AND m.product_id = $2
+		ORDER BY m.id DESC LIMIT $3`, workspaceID, productID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list stock movements: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.StockMovement
+	for rows.Next() {
+		var m domain.StockMovement
+		var number int
+		if err := rows.Scan(&m.ID, &m.ProductID, &m.Change, &m.Balance, &m.Reason, &m.Note, &m.OrderID, &number, &m.UserEmail, &m.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan stock movement: %w", err)
+		}
+		if number > 0 {
+			m.OrderCode = domain.Order{Number: number}.Code()
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *productRepository) Events(ctx context.Context, workspaceID, productID, limit int) ([]domain.ProductEvent, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT summary, user_email, created_at FROM product_events
+		WHERE workspace_id = $1 AND product_id = $2 ORDER BY id DESC LIMIT $3`, workspaceID, productID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list product events: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.ProductEvent
+	for rows.Next() {
+		var e domain.ProductEvent
+		if err := rows.Scan(&e.Summary, &e.UserEmail, &e.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan product event: %w", err)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (r *productRepository) Sales(ctx context.Context, workspaceID, productID int, since time.Time) (domain.ProductSales, error) {
+	var s domain.ProductSales
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT COALESCE(SUM(i.quantity * i.pack_units), 0)::int, COALESCE(SUM(i.line_total), 0)::float8,
+		       COUNT(DISTINCT o.id)::int
+		FROM order_items i JOIN orders o ON o.id = i.order_id
+		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status <> 'cancelled' AND o.order_date >= $3`,
+		workspaceID, productID, since).Scan(&s.Units, &s.Revenue, &s.Orders)
+	if err != nil {
+		return s, fmt.Errorf("product sales: %w", err)
+	}
+	return s, nil
+}

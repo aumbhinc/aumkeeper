@@ -1,0 +1,16 @@
+DROP TABLE IF EXISTS product_events;
+DROP TABLE IF EXISTS stock_movements;
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_pack_units_check;
+ALTER TABLE order_items DROP COLUMN IF EXISTS price_note;
+ALTER TABLE order_items DROP COLUMN IF EXISTS pack_units;
+ALTER TABLE order_items DROP COLUMN IF EXISTS pack_id;
+ALTER TABLE customers DROP CONSTRAINT IF EXISTS customers_price_level_check;
+ALTER TABLE customers DROP COLUMN IF EXISTS price_level;
+DROP TABLE IF EXISTS price_tiers;
+DROP TABLE IF EXISTS product_codes;
+DROP TABLE IF EXISTS product_packs;
+DROP INDEX IF EXISTS idx_products_workspace_brand;
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_status_check;
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_wholesale_price_check;
+ALTER TABLE products DROP COLUMN IF EXISTS wholesale_price;
+ALTER TABLE products DROP COLUMN IF EXISTS brand;

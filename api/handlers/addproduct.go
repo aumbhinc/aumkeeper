@@ -51,16 +51,19 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		form := render.ProductFormData{
-			SKU:           r.FormValue("sku"),
-			Name:          r.FormValue("name"),
-			Description:   r.FormValue("description"),
-			Category:      r.FormValue("category"),
-			Unit:          r.FormValue("unit"),
-			Price:         strings.TrimSpace(r.FormValue("price")),
-			Cost:          strings.TrimSpace(r.FormValue("cost")),
-			StockQuantity: strings.TrimSpace(r.FormValue("stockQuantity")),
-			ReorderLevel:  strings.TrimSpace(r.FormValue("reorderLevel")),
-			Status:        r.FormValue("status"),
+			SKU:            r.FormValue("sku"),
+			Name:           r.FormValue("name"),
+			Brand:          r.FormValue("brand"),
+			Barcodes:       r.FormValue("barcodes"),
+			WholesalePrice: strings.TrimSpace(r.FormValue("wholesalePrice")),
+			Description:    r.FormValue("description"),
+			Category:       r.FormValue("category"),
+			Unit:           r.FormValue("unit"),
+			Price:          strings.TrimSpace(r.FormValue("price")),
+			Cost:           strings.TrimSpace(r.FormValue("cost")),
+			StockQuantity:  strings.TrimSpace(r.FormValue("stockQuantity")),
+			ReorderLevel:   strings.TrimSpace(r.FormValue("reorderLevel")),
+			Status:         r.FormValue("status"),
 		}
 
 		product, fieldErrs := productFromForm(form)
@@ -80,7 +83,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		product.WorkspaceID = workspaceID(r)
-		created, err := h.ProductService.CreateProduct(r.Context(), product)
+		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
 			status := http.StatusInternalServerError
 			msg := "Could not save the product. Please try again."
@@ -114,8 +117,8 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func productFromForm(f render.ProductFormData) (domain.Product, map[string]string) {
 	errs := map[string]string{}
 	p := domain.Product{
-		SKU: f.SKU, Name: f.Name, Description: f.Description,
-		Category: f.Category, Unit: f.Unit, Status: f.Status,
+		SKU: f.SKU, Name: f.Name, Brand: f.Brand, Description: f.Description,
+		Category: f.Category, Unit: f.Unit, Status: f.Status, Barcodes: []string{f.Barcodes},
 	}
 
 	money := func(field, v string) float64 {
@@ -141,6 +144,10 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 
 	p.Price = money("price", f.Price)
 	p.Cost = money("cost", f.Cost)
+	if f.WholesalePrice != "" {
+		w := money("wholesalePrice", f.WholesalePrice)
+		p.WholesalePrice = &w
+	}
 	p.StockQuantity = count("stockQuantity", f.StockQuantity)
 	p.ReorderLevel = count("reorderLevel", f.ReorderLevel)
 	return p, errs

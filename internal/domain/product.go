@@ -1,11 +1,43 @@
 package domain
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
-// Product statuses.
+// Product statuses: a product's lifecycle. Only active products can be
+// sold; out of stock is not a status but a stock level.
 const (
-	ProductStatusActive   = "active"
-	ProductStatusInactive = "inactive"
+	ProductStatusDraft        = "draft"        // being set up, not for sale yet
+	ProductStatusActive       = "active"       // for sale
+	ProductStatusInactive     = "inactive"     // paused
+	ProductStatusDiscontinued = "discontinued" // no longer stocked; sell what's left elsewhere
+	ProductStatusArchived     = "archived"     // kept for history only
+)
+
+// ProductStatuses are the statuses in lifecycle order, with labels.
+var ProductStatuses = []struct{ Key, Label string }{
+	{ProductStatusDraft, "Draft"},
+	{ProductStatusActive, "Active"},
+	{ProductStatusInactive, "Inactive"},
+	{ProductStatusDiscontinued, "Discontinued"},
+	{ProductStatusArchived, "Archived"},
+}
+
+// ValidProductStatus reports whether s is a known status.
+func ValidProductStatus(s string) bool {
+	for _, st := range ProductStatuses {
+		if st.Key == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Customer price levels.
+const (
+	PriceLevelRetail    = "retail"
+	PriceLevelWholesale = "wholesale"
 )
 
 // Product is a sellable or stockable item in the AumKeeper catalog.
@@ -20,13 +52,24 @@ type Product struct {
 
 	// Catalog
 	Name        string
+	Brand       string
 	Description string
 	Category    string
 	Unit        string // unit of measure, e.g. "each", "kg", "box"
 
-	// Pricing
-	Price float64 // selling price
-	Cost  float64 // purchase cost
+	// Barcodes that scan to this product (its single unit).
+	Barcodes []string
+
+	// Pricing, per single unit. WholesalePrice nil means wholesale
+	// customers pay Price. Tiers lower the price for larger quantities.
+	Price          float64 // selling price
+	WholesalePrice *float64
+	Cost           float64 // purchase cost
+	Tiers          []PriceTier
+
+	// Packs are other ways to sell it: a 6-pack, a case of 24. They share
+	// StockQuantity, which is always counted in single units.
+	Packs []Pack
 
 	// Inventory
 	StockQuantity int
@@ -60,4 +103,118 @@ type ProductImage struct {
 	UpdatedAt   time.Time
 	// Thumb is a small JPEG of the picture (nil until made).
 	Thumb []byte
+}
+
+// PriceTier lowers the price from MinQty on a line.
+type PriceTier struct {
+	MinQty int
+	Price  float64
+}
+
+// Pack is a selling unit made of several of a product's units, such as a
+// 6-pack or a case of 24. Selling one takes Units out of stock.
+type Pack struct {
+	ID             int
+	ProductID      int
+	Name           string // "6-pack", "Case of 24"
+	Units          int    // 2 or more
+	Price          float64
+	WholesalePrice *float64
+	SKU            string
+	Barcodes       []string
+	Active         bool
+	Tiers          []PriceTier
+}
+
+// StockMovement is one change to a product's stock.
+type StockMovement struct {
+	ID        int
+	ProductID int
+	Change    int // + in, − out
+	Balance   int // stock after the change
+	Reason    string
+	Note      string
+	OrderID   int
+	OrderCode string
+	UserEmail string
+	CreatedAt time.Time
+}
+
+// Stock change reasons. Sales and cancellations are recorded by orders;
+// the rest are entered by people.
+const (
+	StockOpening    = "opening"
+	StockSale       = "sale"
+	StockCancelled  = "cancelled"
+	StockReceived   = "received"
+	StockCounted    = "counted"
+	StockDamaged    = "damaged"
+	StockReturned   = "returned"
+	StockCorrection = "correction"
+)
+
+// StockReasons are the reasons a person can give for changing stock, and
+// whether each adds (+1), removes (−1) or sets a counted total (0).
+var StockReasons = []struct {
+	Key, Label string
+	Sign       int
+}{
+	{StockReceived, "Received a delivery", 1},
+	{StockCounted, "Counted the shelf", 0},
+	{StockDamaged, "Damaged, expired or lost", -1},
+	{StockReturned, "Customer return", 1},
+	{StockCorrection, "Correction", 0},
+}
+
+// StockReasonLabel names a reason for the stock history.
+func StockReasonLabel(key string) string {
+	switch key {
+	case StockOpening:
+		return "Starting stock"
+	case StockSale:
+		return "Sold"
+	case StockCancelled:
+		return "Order cancelled"
+	}
+	for _, r := range StockReasons {
+		if r.Key == key {
+			return r.Label
+		}
+	}
+	return key
+}
+
+// ProductEvent is a line in a product's change history.
+type ProductEvent struct {
+	Summary   string
+	UserEmail string
+	CreatedAt time.Time
+}
+
+// ProductSales is how a product sold over a period (orders not cancelled).
+type ProductSales struct {
+	Days      int
+	Units     int     // in single units, packs counted by their size
+	Revenue   float64 // after line discounts, before tax
+	Orders    int
+	CostTotal float64 // Units × today's cost (0 when cost isn't set)
+}
+
+// SellPrice is what one selling unit (the product, or one of its packs)
+// costs on a line: the retail price, or the wholesale price for wholesale
+// customers when there is one, or a quantity tier price when it is lower.
+// note says why, for the receipt ("Wholesale", "Price for 10+").
+func SellPrice(retail float64, wholesale *float64, tiers []PriceTier, level string, qty int) (cents int64, note string) {
+	cents = Cents(retail)
+	if level == PriceLevelWholesale && wholesale != nil {
+		cents, note = Cents(*wholesale), "Wholesale"
+	}
+	// The lowest tier price the quantity reaches wins, if it beats the
+	// price so far.
+	for _, t := range tiers {
+		if qty >= t.MinQty && Cents(t.Price) < cents {
+			cents, note = Cents(t.Price), fmt.Sprintf("Price for %d+", t.MinQty)
+		}
+	}
+	return cents, note
 }

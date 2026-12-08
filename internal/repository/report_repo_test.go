@@ -36,9 +36,9 @@ func TestExecutiveReportIntegration(t *testing.T) {
 	bob, _ := customers.Create(ctx, domain.Customer{WorkspaceID: ws.ID, FirstName: "Bob", LastName: "Ray", Status: "active"})
 	otherCust, _ := customers.Create(ctx, domain.Customer{WorkspaceID: other.ID, Company: "Other", Status: "active"})
 	products := NewProductRepository(New(pool))
-	rice, _ := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "RICE", Name: "Rice", Unit: "bag", Price: 10, StockQuantity: 20, ReorderLevel: 15, Status: "active"})
-	oil, _ := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "OIL", Name: "Oil", Unit: "each", Price: 2.5, StockQuantity: 100, ReorderLevel: 5, Status: "active"})
-	otherProd, _ := products.Create(ctx, domain.Product{WorkspaceID: other.ID, SKU: "X", Name: "X", Unit: "each", Price: 999, StockQuantity: 9, Status: "active"})
+	rice, _ := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "RICE", Name: "Rice", Unit: "bag", Price: 10, StockQuantity: 20, ReorderLevel: 15, Status: "active"}, domain.User{})
+	oil, _ := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: "OIL", Name: "Oil", Unit: "each", Price: 2.5, StockQuantity: 100, ReorderLevel: 5, Status: "active"}, domain.User{})
+	otherProd, _ := products.Create(ctx, domain.Product{WorkspaceID: other.ID, SKU: "X", Name: "X", Unit: "each", Price: 999, StockQuantity: 9, Status: "active"}, domain.User{})
 
 	orders := NewOrderRepository(New(pool))
 	d := func(day int) time.Time { return time.Date(2026, 12, day, 0, 0, 0, 0, time.UTC) }
