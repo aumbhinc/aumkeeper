@@ -63,9 +63,6 @@ body.nav-open{overflow:hidden}
 .nav a:hover{background:var(--fill-2)}
 .nav a[aria-current=page]{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint);font-weight:600}
 .nav a[aria-current=page] .ic{color:var(--tint)}
-.nav .sub{margin-left:22px;padding-left:12px;border-left:1.5px solid var(--sep)}
-.nav .sub a{font-size:15px;min-height:40px}
-.nav .sub .ic{width:20px;height:20px}
 .side-foot{margin-top:auto;padding:16px 12px 0;border-top:.5px solid var(--sep)}
 .side-foot .who{font-size:14px;color:var(--label-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
 .link-btn{display:inline-flex;align-items:center;gap:8px;border:0;background:none;color:var(--tint);font-size:16px;padding:8px 0;cursor:pointer;min-height:44px}
@@ -230,15 +227,8 @@ a.row:active{background:var(--fill-2)}
     <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
     <a href="/products">{{ icon "box" }}Products</a>
     <a href="/customers">{{ icon "customers" }}Customers</a>
-    <a href="/staffs">{{ icon "staff" }}Staff</a>
-    <div class="sub">
-      <a href="/tasks">{{ icon "tasks" }}Tasks</a>
-      <a href="/timeclock">{{ icon "clock" }}Timeclock</a>
-      <a href="/timesheet">{{ icon "calendar" }}Timesheet</a>
-      <a href="/payroll">{{ icon "payroll" }}Payroll</a>
-    </div>
+    <a href="/staffs">{{ icon "staff" }}Staffs</a>
     <a href="/orders">{{ icon "cart" }}Orders</a>
-    <div class="sub"><a href="/invoices">{{ icon "receipt" }}Invoices</a></div>
     <a href="/ledger">{{ icon "bank" }}Ledger</a>
     <a href="/executive">{{ icon "chart" }}Executive</a>
     <a href="/team">{{ icon "team" }}Team</a>
@@ -455,7 +445,7 @@ a.row:active{background:var(--fill-2)}
   <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
   <a href="/products">{{ icon "box" }}Products</a>
   <a href="/customers">{{ icon "customers" }}Customers</a>
-  <a href="/staffs">{{ icon "staff" }}Staff</a>
+  <a href="/staffs">{{ icon "staff" }}Staffs</a>
   <a href="/orders">{{ icon "cart" }}Orders</a>
 </nav>
 
