@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -21,6 +22,7 @@ var (
 	homeErrors = map[string]string{
 		"email":       "Enter a valid email address.",
 		"mail":        "We could not send the sign-in email. Please try again in a few minutes.",
+		"busy":        "Too many sign-in requests. Please wait 15 minutes and try again.",
 		"unavailable": "Sign-up is not available right now. Please try again later.",
 		"signin":      "Sign in with your email to continue.",
 	}
@@ -48,6 +50,9 @@ type OnboardingHandler struct {
 	// Dev allows building links from the request's Host header and
 	// non-Secure cookies, for local development only.
 	Dev bool
+	// SignInLimit caps sign-in emails per visitor IP, so the form cannot be
+	// used to send mail to many different addresses.
+	SignInLimit *RateLimiter
 }
 
 func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, baseURL string, dev bool) *OnboardingHandler {
@@ -56,6 +61,8 @@ func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, b
 		Service:  svc,
 		BaseURL:  strings.TrimRight(baseURL, "/"),
 		Dev:      dev,
+
+		SignInLimit: NewRateLimiter(5, 15*time.Minute),
 	}
 }
 
@@ -115,6 +122,12 @@ func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
 	email, err := services.NormalizeEmail(r.PostFormValue("email"))
 	if err != nil {
 		homeWith(w, r, "email")
+		return
+	}
+
+	if !h.SignInLimit.Allow(clientIP(r)) {
+		log.Println("⚠️ sign-in rate limit hit")
+		homeWith(w, r, "busy")
 		return
 	}
 
