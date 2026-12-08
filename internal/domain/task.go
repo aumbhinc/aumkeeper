@@ -7,6 +7,15 @@ const (
 	TaskTodo       = "todo"
 	TaskInProgress = "in_progress"
 	TaskDone       = "done"
+	// TaskCancelled is work that was legitimately called off. Cancelled
+	// tasks never count for or against anyone's performance.
+	TaskCancelled = "cancelled"
+)
+
+// Task kinds.
+const (
+	TaskKindWork     = "work"
+	TaskKindTraining = "training" // assigned under an improvement plan
 )
 
 // TaskPriorities lists the priorities, lowest first.
@@ -27,13 +36,26 @@ type Task struct {
 	// DueDate is a calendar day (midnight UTC), or nil for no due date.
 	DueDate *time.Time
 
+	// Kind is TaskKindWork or TaskKindTraining ("" means work).
+	Kind string
+	// PlanID links a training task to its improvement plan (0 for none).
+	PlanID int
+	// CancelReason says why a cancelled task was called off.
+	CancelReason string
+
 	CreatedBy   int
 	CreatedAt   time.Time
 	CompletedAt *time.Time
 }
 
+// Open reports whether the task still needs doing.
+func (t Task) Open() bool {
+	return t.Status == TaskTodo || t.Status == TaskInProgress
+}
+
 // Overdue reports whether an unfinished task's due date is before today.
-// today is the current calendar day as midnight UTC.
+// today is the current calendar day as midnight UTC. Done and cancelled
+// tasks are never overdue.
 func (t Task) Overdue(today time.Time) bool {
-	return t.Status != TaskDone && t.DueDate != nil && t.DueDate.Before(today)
+	return t.Open() && t.DueDate != nil && t.DueDate.Before(today)
 }

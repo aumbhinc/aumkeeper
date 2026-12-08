@@ -100,6 +100,8 @@ type RenderData struct {
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
 	Tasks TasksView
+	// Performance is the view model for the staff performance pages.
+	Performance PerformanceView
 
 	// ProductForm holds submitted values for the add product page.
 	ProductForm ProductFormData
@@ -829,7 +831,8 @@ type TasksView struct {
 	Filter      string
 	StaffFilter int
 	Rows        []TaskRow
-	// CanDelete is set for owners and admins.
+	// CanDelete is set for owners and admins. They can also cancel tasks
+	// and rate finished ones.
 	CanDelete bool
 
 	// Add task form.
@@ -850,10 +853,14 @@ type TaskRow struct {
 	StaffName     string // "" when unassigned
 	Priority      string // "low" … "critical"
 	PriorityLabel string
-	Status        string // "todo", "in_progress", "done"
-	StatusLabel   string // "Assigned", "In progress", "Done"
+	Status        string // "todo", "in_progress", "done", "cancelled"
+	StatusLabel   string // "Assigned", "In progress", "Done", "Cancelled"
 	Due           string // "Due today", "Overdue · Dec 3", or ""
 	Overdue       bool
+	// Training is set for training assigned under an improvement plan.
+	Training bool
+	// CancelReason says why a cancelled task was called off.
+	CancelReason string
 }
 
 // TaskForm holds the add task form's values.

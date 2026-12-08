@@ -28,6 +28,7 @@
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
                 <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
                 <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
                 <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
@@ -50,7 +51,7 @@
             {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true) }}
             {{ else }}
             <li class="empty">
-                {{ if eq .Filter "done" }}No finished tasks yet.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
+                {{ if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
             </li>
             {{ end }}
         </ul>
@@ -66,15 +67,17 @@
      Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
 {{ define "task_item" }}
 {{ $t := .Row }}
-<li class="task{{ if eq $t.Status "done" }} is-done{{ end }}" data-task="{{ $t.ID }}">
+<li class="task{{ if eq $t.Status "done" }} is-done{{ end }}{{ if eq $t.Status "cancelled" }} is-cancelled{{ end }}" data-task="{{ $t.ID }}">
     <div class="task-body">
         <div class="task-title">{{ $t.Title }}</div>
         <div class="task-meta">
             {{ if .ShowStaff }}<span>{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
             {{ with $t.Due }}<span{{ if $t.Overdue }} class="overdue"{{ end }}>{{ . }}</span>{{ end }}
             <span class="prio {{ $t.Priority }}">{{ $t.PriorityLabel }}</span>
+            {{ if $t.Training }}<span class="kind-training">Training</span>{{ end }}
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
+        {{ if eq $t.Status "cancelled" }}<p class="task-notes cancel-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
     </div>
     <div class="task-side">
         <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
@@ -85,12 +88,22 @@
                 <button class="mini" type="submit">Start</button>
             </form>
             {{ end }}
-            {{ if ne $t.Status "done" }}
+            {{ if or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini primary" type="submit">Done</button>
             </form>
+            {{ if .CanDelete }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
+                <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <input type="hidden" name="reason" value="">
+                <button class="mini" type="submit" onclick="var r=prompt('Why is this task cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel</button>
+            </form>
+            {{ end }}
             {{ else }}
+            {{ if and .CanDelete (eq $t.Status "done") $t.StaffID }}
+            <a class="mini" href="/performance/tasks/{{ $t.ID }}/review?next={{ .Next }}">Rate</a>
+            {{ end }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Reopen</button>
@@ -122,7 +135,11 @@
 .task{display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid #e6ebf2}
 .task:last-child{border-bottom:none}
 .task-title{font-weight:600}
-.task.is-done .task-title{color:#64748b;text-decoration:line-through}
+.task.is-done .task-title,.task.is-cancelled .task-title{color:#64748b;text-decoration:line-through}
+.kind-training{background:#ede9fe;color:#5b21b6;border-radius:999px;padding:0 8px;font-weight:600}
+.cancel-note{color:#64748b;font-style:italic}
+.status.cancelled{background:#f1f5f9;color:#475569}
+a.mini{text-decoration:none;color:inherit;display:inline-block}
 .task-meta{display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:#64748b;margin-top:4px}
 .task-meta .overdue{color:#b91c1c;font-weight:600}
 .prio.high{color:#b45309}.prio.critical{color:#b91c1c;font-weight:600}

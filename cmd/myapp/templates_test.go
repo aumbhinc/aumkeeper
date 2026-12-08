@@ -42,6 +42,7 @@ func TestPagesRenderWithoutDB(t *testing.T) {
 		"/executive":   handlers.NewExecutiveHandler(r, nil),
 		"/ledger":      handlers.NewLedgerHandler(r, nil),
 		"/payroll":     handlers.NewPayrollHandler(r, nil),
+		"/performance": handlers.NewPerformanceHandler(r, nil),
 	}
 	for path, h := range pages {
 		rec := httptest.NewRecorder()

@@ -1,0 +1,296 @@
+{{ define "performance" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "perf_styles" }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "performance" }}
+
+<main class="page wide perf">
+{{ with .Performance }}
+
+{{ if .Forbidden }}
+<section class="card">
+    <h1>Staff performance</h1>
+    <p class="lead">Only owners and admins can see staff performance, ratings and feedback.</p>
+    <a class="btn" href="/tasks">Back to tasks</a>
+</section>
+{{ else if .Unavailable }}
+<section class="card">
+    <h1>Staff performance</h1>
+    <p class="empty">Performance data can't be loaded right now. Please refresh in a few seconds.</p>
+</section>
+{{ else }}
+
+{{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+{{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+<div class="perf-head">
+    <div>
+        <div class="eyebrow">Staff performance</div>
+        <h1>Scorecard &amp; leaderboard</h1>
+        <div class="muted">{{ .PeriodLabel }}{{ with .Role }} · {{ . }}{{ end }}</div>
+    </div>
+    {{ if .AwaitingReview }}
+    <a class="btn" href="/tasks?status=done">{{ .AwaitingReview }} task{{ if ne .AwaitingReview 1 }}s{{ end }} to rate</a>
+    {{ end }}
+</div>
+
+{{ template "perf_filters" (dict "V" . "Action" "/performance" "Roles" true) }}
+
+<div class="kpis">
+    {{ range .KPIs }}
+    <div class="kpi {{ .Tone }}"><div class="label">{{ .Label }}</div><div class="value">{{ .Value }}</div><div class="sub">{{ .Sub }}</div></div>
+    {{ end }}
+</div>
+
+<div class="grid2">
+    <section class="card">
+        <h2>Top performers</h2>
+        <p class="muted small">Average rating of 4.0 or more, from submitted reviews.</p>
+        <ul class="people-list">
+            {{ range .Top }}
+            <li>{{ template "perf_avatar" . }}
+                <div class="grow"><a href="{{ .Href }}" class="name">{{ .Name }}</a><div class="muted small">{{ .Role }} · {{ .Reviews }} review{{ if ne .Reviews 1 }}s{{ end }} · {{ .Completion }} complete</div></div>
+                <div class="score good"><span class="stars" aria-hidden="true">★</span>{{ .Rating }}</div>
+            </li>
+            {{ else }}
+            <li class="empty">Nobody is rated 4.0 or higher in this period yet.</li>
+            {{ end }}
+        </ul>
+    </section>
+    <section class="card">
+        <h2>Need support</h2>
+        <p class="muted small">Low ratings, a falling rating, or an open improvement plan.</p>
+        <ul class="people-list">
+            {{ range .Needs }}
+            <li>{{ template "perf_avatar" . }}
+                <div class="grow"><a href="{{ .Href }}" class="name">{{ .Name }}</a>
+                    <div class="muted small">{{ range $i, $r := .Reasons }}{{ if $i }} · {{ end }}{{ $r }}{{ end }}</div></div>
+                {{ if .Rated }}<div class="score{{ if lt .RatingPct 60 }} bad{{ end }}">{{ .Rating }}</div>{{ end }}
+            </li>
+            {{ else }}
+            <li class="empty">Nobody needs extra support right now.</li>
+            {{ end }}
+        </ul>
+    </section>
+</div>
+
+<section class="card">
+    <div class="card-head"><h2>Leaderboard</h2><span class="muted small">Ranked by average rating, then completion rate. Unrated staff are listed last.</span></div>
+    {{ if .Leaderboard }}
+    <div class="table-wrap">
+    <table class="board">
+        <thead><tr><th class="num">#</th><th>Staff</th><th>Rating</th><th class="num">Reviews</th><th>Completion</th><th class="num hide-sm">Done / assigned</th><th class="num hide-sm">Overdue</th><th class="hide-sm">Change</th></tr></thead>
+        <tbody>
+        {{ range .Leaderboard }}
+        <tr>
+            <td class="num rank">{{ if .Rank }}{{ .Rank }}{{ else }}–{{ end }}</td>
+            <td><div class="who">{{ template "perf_avatar" . }}<div><a href="{{ .Href }}" class="name">{{ .Name }}</a><div class="muted small">{{ .Role }}{{ if .OpenPlans }} · <span class="tag plan">Plan</span>{{ end }}</div></div></div></td>
+            <td>{{ if .Rated }}<div class="meter-row"><span class="rating-val">{{ .Rating }}</span><span class="meter"><span class="fill{{ if lt .RatingPct 60 }} bad{{ else if ge .RatingPct 80 }} good{{ end }}" style="width:{{ .RatingPct }}%"></span></span></div>{{ else }}<span class="muted">Not rated</span>{{ end }}</td>
+            <td class="num">{{ .Reviews }}</td>
+            <td><div class="meter-row"><span class="rating-val">{{ .Completion }}</span>{{ if ne .Completion "—" }}<span class="meter"><span class="fill" style="width:{{ .CompletionPct }}%"></span></span>{{ end }}</div>{{ with .OnTime }}<div class="muted small">{{ . }}</div>{{ end }}</td>
+            <td class="num hide-sm">{{ .Completed }} / {{ .Assigned }}</td>
+            <td class="num hide-sm{{ if .Overdue }} red{{ end }}">{{ .Overdue }}</td>
+            <td class="hide-sm"><span class="{{ if .Up }}up{{ else if .Down }}down{{ else }}muted{{ end }}">{{ with .Change }}{{ . }}{{ else }}—{{ end }}</span></td>
+        </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    </div>
+    {{ else }}
+    <p class="empty">No active staff{{ with .Role }} in {{ . }}{{ end }}. <a href="/addstaff">Add staff</a> to start tracking performance.</p>
+    {{ end }}
+</section>
+
+<div class="grid2">
+    <section class="card">
+        <h2>Weekly average rating</h2>
+        <p class="muted small">Last 12 weeks, by the week each task was completed.</p>
+        {{ template "perf_bars" .WeeklyRating }}
+    </section>
+    <section class="card">
+        <h2>Monthly average rating</h2>
+        <p class="muted small">Last 6 months.</p>
+        {{ template "perf_bars" .MonthlyRating }}
+    </section>
+    <section class="card">
+        <h2>Weekly task completion</h2>
+        <p class="muted small">Tasks due each week (light) and how many are done (dark). Cancelled tasks are left out.</p>
+        {{ template "perf_task_bars" .WeeklyTasks }}
+    </section>
+    <section class="card">
+        <h2>Monthly task completion</h2>
+        <p class="muted small">Last 6 months.</p>
+        {{ template "perf_task_bars" .MonthlyTasks }}
+    </section>
+</div>
+
+<div class="grid2">
+    <section class="card">
+        <h2>Staff comparison</h2>
+        <p class="muted small">Average rating in this period.</p>
+        <div class="hbars">
+            {{ range .Comparison }}
+            <div class="hbar"><a href="{{ .Href }}">{{ .Name }}</a><span class="meter wide"><span class="fill{{ if lt .RatingPct 60 }} bad{{ else if ge .RatingPct 80 }} good{{ end }}" style="width:{{ .RatingPct }}%"></span></span><strong>{{ .Rating }}</strong></div>
+            {{ else }}
+            <p class="empty">Rate finished tasks to compare staff.</p>
+            {{ end }}
+        </div>
+    </section>
+    <section class="card">
+        <h2>Improving &amp; declining</h2>
+        <p class="muted small">Change in average rating against the period before{{ if eq .Period "all" }} (pick a shorter period to compare){{ end }}.</p>
+        <ul class="people-list">
+            {{ range .Improvers }}<li>{{ template "perf_avatar" . }}<div class="grow"><a href="{{ .Href }}" class="name">{{ .Name }}</a><div class="muted small">Now {{ .Rating }}</div></div><span class="up">{{ .Change }}</span></li>{{ end }}
+            {{ range .Decliners }}<li>{{ template "perf_avatar" . }}<div class="grow"><a href="{{ .Href }}" class="name">{{ .Name }}</a><div class="muted small">Now {{ .Rating }}</div></div><span class="down">{{ .Change }}</span></li>{{ end }}
+            {{ if not (or .Improvers .Decliners) }}<li class="empty">No big changes.</li>{{ end }}
+        </ul>
+    </section>
+</div>
+
+{{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{/* perf_filters: period links, custom range and (optionally) position.
+     Expects a dict with V (render.PerformanceView), Action and Roles. */}}
+{{ define "perf_filters" }}
+{{ $v := .V }}
+<div class="filters">
+    <div class="tabs" role="group" aria-label="Period">
+        {{ range $v.Periods }}<a href="{{ .URL }}"{{ if .Active }} class="current" aria-current="true"{{ end }}>{{ .Label }}</a>{{ end }}
+    </div>
+    <form method="GET" action="{{ .Action }}" class="range-form">
+        <input type="hidden" name="period" value="custom">
+        {{ with $v.Role }}<input type="hidden" name="role" value="{{ . }}">{{ end }}
+        <label for="from">From</label>
+        <input type="date" id="from" name="from" value="{{ $v.From }}"{{ with index $v.FilterErrors "from" }} aria-invalid="true"{{ end }}>
+        <label for="to">to</label>
+        <input type="date" id="to" name="to" value="{{ $v.To }}"{{ with index $v.FilterErrors "to" }} aria-invalid="true"{{ end }}>
+        <button class="mini" type="submit">Apply</button>
+    </form>
+    {{ if and .Roles $v.Roles }}
+    <form method="GET" action="{{ .Action }}" class="range-form">
+        <input type="hidden" name="period" value="{{ $v.Period }}">
+        {{ if eq $v.Period "custom" }}<input type="hidden" name="from" value="{{ $v.From }}"><input type="hidden" name="to" value="{{ $v.To }}">{{ end }}
+        <label for="role">Position</label>
+        <select id="role" name="role" onchange="this.form.submit()">
+            <option value="">All positions</option>
+            {{ range $v.Roles }}<option value="{{ . }}"{{ if eq . $v.Role }} selected{{ end }}>{{ . }}</option>{{ end }}
+        </select>
+        <noscript><button class="mini" type="submit">Filter</button></noscript>
+    </form>
+    {{ end }}
+</div>
+{{ with $v.FilterErrors }}<div class="alert alert-error" role="alert">{{ with index . "from" }}{{ . }} {{ end }}{{ with index . "to" }}{{ . }}{{ end }} Showing the default period instead.</div>{{ end }}
+{{ end }}
+
+{{/* perf_avatar: a person's photo, or their initials. Expects PerfPerson. */}}
+{{ define "perf_avatar" }}
+{{ if .PhotoURL }}<img class="avatar" src="{{ .PhotoURL }}" alt="" width="36" height="36" loading="lazy">{{ else }}<span class="avatar" aria-hidden="true">{{ .Initials }}</span>{{ end }}
+{{ end }}
+
+{{/* perf_bars: rating bars out of 5. Expects []PerfBar. */}}
+{{ define "perf_bars" }}
+<div class="bars" role="img" aria-label="Average rating by period">
+    {{ range . }}
+    <div class="bar-col" title="{{ .Title }}">
+        <span class="bar-val">{{ .Value }}</span>
+        <div class="bar-track"><div class="bar{{ if .Low }} bad{{ end }}{{ if .Empty }} empty{{ end }}" style="height:{{ .Pct }}%"></div></div>
+        <span class="bar-label">{{ .Label }}</span>
+    </div>
+    {{ end }}
+</div>
+{{ end }}
+
+{{/* perf_task_bars: tasks due (Pct) and done (Pct2). Expects []PerfBar. */}}
+{{ define "perf_task_bars" }}
+<div class="bars" role="img" aria-label="Tasks due and completed by period">
+    {{ range . }}
+    <div class="bar-col" title="{{ .Title }}">
+        <span class="bar-val">{{ if .Empty }}—{{ else }}{{ .Value }}{{ end }}</span>
+        <div class="bar-track"><div class="bar ghost" style="height:{{ .Pct }}%"><div class="bar inner" style="height:{{ if .Pct }}{{ .Pct2 }}{{ else }}0{{ end }}%"></div></div></div>
+        <span class="bar-label">{{ .Label }}</span>
+    </div>
+    {{ end }}
+</div>
+{{ end }}
+
+{{ define "perf_styles" }}
+{{ template "task_styles" }}
+<style>
+.page.wide.perf{max-width:1200px}
+.perf h1{margin:2px 0}
+.perf h2{font-size:17px;margin:0 0 4px}
+.perf .card{margin-bottom:16px}
+.eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64748b}
+.muted{color:#64748b}.small{font-size:13px}.red{color:#b91c1c;font-weight:600}
+.perf-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.perf-head .btn{text-decoration:none}
+.filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.range-form{display:flex;gap:6px;align-items:center;font-size:13px;color:#64748b;margin:0}
+.range-form input,.range-form select{width:auto;font:inherit;font-size:13px;padding:6px 8px;border:1px solid #d6dee8;border-radius:8px;background:#fff}
+.range-form input[aria-invalid]{border-color:#b91c1c}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid #e5eaf1;border-radius:14px;padding:12px 14px}
+.kpi .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b}
+.kpi .value{font-size:1.45rem;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .sub{font-size:12px;color:#64748b;margin-top:2px}
+.kpi.good .value{color:#15803d}.kpi.warn .value{color:#b45309}.kpi.bad .value{color:#b91c1c}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;align-items:start}
+.perf .grid2 > .card{margin:0}
+.who .name{white-space:nowrap}
+.card-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.people-list{list-style:none;margin:8px 0 0;padding:0}
+.people-list li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #eef2f7}
+.people-list li:last-child{border-bottom:none}
+.people-list .grow{flex:1;min-width:0}
+.name{font-weight:600;color:#0f172a;text-decoration:none}.name:hover{text-decoration:underline}
+.avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#e0f2fe;color:#0369a1;font-weight:700;font-size:13px}
+.avatar.lg{width:88px;height:88px;font-size:28px}
+.score{font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+.score.good{color:#15803d}.score.bad{color:#b91c1c}
+.score .stars{color:#f59e0b;margin-right:4px}
+.stars{color:#f59e0b;letter-spacing:1px}
+.table-wrap{overflow-x:auto}
+.board{width:100%;border-collapse:collapse;font-size:14px}
+.board th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;font-weight:600;padding:8px 10px;border-bottom:1px solid #e5eaf1}
+.board td{padding:10px;border-bottom:1px solid #eef2f7;vertical-align:middle}
+.board .num{text-align:right;font-variant-numeric:tabular-nums}
+.board .rank{font-weight:700;color:#0f172a}
+.who{display:flex;gap:10px;align-items:center}
+.meter-row{display:flex;align-items:center;gap:8px}
+.rating-val{min-width:34px;font-weight:600;font-variant-numeric:tabular-nums}
+.meter{display:inline-block;width:90px;height:6px;background:#eef2f7;border-radius:999px;overflow:hidden}
+.meter.wide{flex:1;width:auto}
+.meter .fill{display:block;height:100%;background:#0ea5e9;border-radius:999px}
+.meter .fill.good{background:#16a34a}.meter .fill.bad{background:#dc2626}
+.up{color:#15803d;font-weight:600}.down{color:#b91c1c;font-weight:600}
+.tag{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:#f1f5f9;color:#475569}
+.tag.plan{background:#fef3c7;color:#92400e}.tag.low{background:#fee2e2;color:#b91c1c}.tag.training{background:#ede9fe;color:#5b21b6}
+.bars{display:flex;align-items:stretch;gap:6px;height:170px;margin-top:10px}
+.bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.bar-val{font-size:11px;color:#475569;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar-track{flex:1;width:100%;display:flex;align-items:flex-end;background:#f8fafc;border-radius:6px}
+.bar{width:100%;background:#38bdf8;border-radius:6px 6px 0 0;min-height:0}
+.bar.bad{background:#f87171}.bar.empty{background:transparent}
+.bar.ghost{background:#bae6fd;display:flex;align-items:flex-end}
+.bar.inner{background:#0284c7}
+.bar-label{font-size:11px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.hbars{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.hbar{display:grid;grid-template-columns:140px 1fr 36px;align-items:center;gap:10px;font-size:14px}
+.hbar a{color:#0f172a;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbar strong{text-align:right;font-variant-numeric:tabular-nums}
+.empty{color:#64748b}
+.btn{display:inline-flex;align-items:center;gap:6px}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.hide-sm{display:none}.hbar{grid-template-columns:100px 1fr 32px}.bars{gap:3px}.bar-val{display:none}}
+</style>
+{{ end }}

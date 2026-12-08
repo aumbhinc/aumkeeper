@@ -88,8 +88,8 @@ func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today
 			  WHERE workspace_id = $1 AND accepted_at IS NULL AND expires_at > NOW()),
 			EXISTS (SELECT 1 FROM time_entries t JOIN staff s ON s.id = t.staff_id
 			  WHERE s.workspace_id = $1),
-			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status <> 'done'),
-			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status <> 'done'
+			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress')),
+			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress')
 			  AND due_date < $2::date)
 	`, workspaceID, today.Format("2006-01-02")).Scan(
 		&c.Staff, &c.ActiveStaff, &c.Customers, &c.Products, &c.Orders,
