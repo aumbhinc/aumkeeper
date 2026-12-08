@@ -147,7 +147,7 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		       count(*),
 		       count(*) FILTER (WHERE o.status = 'open'),
 		       COALESCE(sum(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
-		       COALESCE(sum(i.amount) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
+		       COALESCE(sum(i.amount - i.amount_paid) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
 		       count(i.id) FILTER (WHERE i.status = 'unpaid'),
 		       max(o.order_date)
 		FROM orders o

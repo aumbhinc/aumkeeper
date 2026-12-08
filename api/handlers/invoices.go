@@ -38,6 +38,8 @@ func (h *InvoicesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.pdf(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
 		h.setStatus(w, r)
+	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.Contains(r.URL.Path, "/payments") && r.Method == http.MethodPost:
+		h.payments(w, r)
 	case r.URL.Path == "/invoices" || strings.HasSuffix(r.URL.Path, "/status"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -64,12 +66,12 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 			view.Rows = append(view.Rows, row)
 			switch row.Status {
 			case "overdue":
-				view.Overdue += inv.Amount
-				view.Outstanding += inv.Amount
+				view.Overdue += inv.Balance()
+				view.Outstanding += inv.Balance()
 				view.OverdueCount++
 				view.Unpaid++
-			case domain.InvoiceStatusUnpaid:
-				view.Outstanding += inv.Amount
+			case domain.InvoiceStatusUnpaid, "partial":
+				view.Outstanding += inv.Balance()
 				view.Unpaid++
 			case domain.InvoiceStatusPaid:
 				view.Paid++
@@ -92,12 +94,26 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					view.Notice = row.Code + " was marked paid."
 				case domain.InvoiceStatusVoid:
 					view.Notice = row.Code + " was voided."
+				case "payment":
+					if row.Status == domain.InvoiceStatusPaid {
+						view.Notice = "Payment recorded. " + row.Code + " is paid in full."
+					} else {
+						view.Notice = fmt.Sprintf("Payment recorded. %s still due on %s.", render.USD(row.Balance), row.Code)
+					}
+				case "payment_removed":
+					view.Notice = "Payment removed from " + row.Code + "."
 				}
 			}
 		}
 	}
-	if q.Get("error") == "status" {
-		view.Error = "Only unpaid invoices can be marked paid or voided."
+	if msg, ok := invoiceErrors[q.Get("error")]; ok {
+		view.Error = msg
+	}
+	for _, m := range domain.PaymentMethods {
+		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
+	}
+	if h.Invoices != nil {
+		view.Today = h.Invoices.Today().Format("2006-01-02")
 	}
 	// No invoice opens unless asked for (see the orders list).
 
@@ -193,6 +209,8 @@ func (h *InvoicesHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case errors.Is(err, services.ErrInvoiceStatus):
 		http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&error=status", id), http.StatusSeeOther)
+	case errors.Is(err, services.ErrInvoiceHasPayments):
+		http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&error=has_payments", id), http.StatusSeeOther)
 	case err != nil:
 		log.Println("❌ SetInvoiceStatus error:", err)
 		http.Error(w, "The invoice could not be updated. Please try again.", http.StatusInternalServerError)
@@ -221,6 +239,17 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		row.Status = "overdue"
 	}
 	row.StatusLabel = invoiceStatusLabel(row.Status)
+	row.AmountPaid, row.Balance, row.PartlyPaid = inv.AmountPaid, inv.Balance(), inv.PartlyPaid()
+	row.Voidable = row.Open && inv.AmountPaid == 0
+	if row.PartlyPaid && row.Status == domain.InvoiceStatusUnpaid {
+		row.Status, row.StatusLabel = "partial", "Partly paid"
+	}
+	for _, p := range inv.Payments {
+		row.Payments = append(row.Payments, render.InvoicePaymentRow{
+			ID: p.ID, Date: p.PaidOn.Format(day), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),
+			Reference: p.Reference, Note: p.Note, By: p.RecordedBy,
+		})
+	}
 	if !inv.PaidOn.IsZero() {
 		row.PaidOn = inv.PaidOn.Format(day)
 	}
@@ -243,6 +272,102 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		})
 	}
 	return row
+}
+
+// invoiceErrors are messages for ?error= on the invoices page.
+var invoiceErrors = map[string]string{
+	"status":       "Only unpaid invoices can be marked paid or voided.",
+	"has_payments": "This invoice has payments. Remove them before voiding it.",
+	"closed":       "This invoice is already paid or void.",
+	"amount":       "Enter the amount received, up to the balance due.",
+	"overpaid":     "That's more than the balance due. Enter the balance or less.",
+	"paid_on":      "Enter the day the money was received (not in the future).",
+	"method":       "Choose how they paid.",
+	"reference":    "Keep the reference under 100 characters.",
+	"note":         "Keep the note under 500 characters.",
+	"no_payment":   "That payment was already removed.",
+}
+
+// payments handles POST /invoices/{id}/payments (record a payment) and
+// POST /invoices/{id}/payments/{paymentID}/delete (remove one).
+func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
+	if h.Invoices == nil {
+		http.Error(w, "Invoices are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/invoices/"), "/"), "/")
+	id, err := strconv.Atoi(parts[0])
+	if err != nil || id <= 0 || len(parts) < 2 || parts[1] != "payments" {
+		http.NotFound(w, r)
+		return
+	}
+	back := func(q string) { http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&%s", id, q), http.StatusSeeOther) }
+
+	if len(parts) == 4 && parts[3] == "delete" {
+		pid, err := strconv.Atoi(parts[2])
+		if err != nil || pid <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		err = h.Invoices.RemovePayment(r.Context(), workspaceID(r), id, pid)
+		switch {
+		case errors.Is(err, services.ErrPaymentNotFound):
+			back("error=no_payment")
+		case errors.Is(err, services.ErrInvoiceClosed):
+			back("error=closed")
+		case err != nil:
+			log.Println("❌ RemovePayment error:", err)
+			http.Error(w, "The payment could not be removed. Please try again.", http.StatusInternalServerError)
+		default:
+			back("done=payment_removed")
+		}
+		return
+	}
+	if len(parts) != 2 {
+		http.NotFound(w, r)
+		return
+	}
+
+	in := services.PaymentInput{
+		Amount: services.ParseAmount(r.PostFormValue("amount")), Method: r.PostFormValue("method"),
+		Reference: r.PostFormValue("reference"), Note: r.PostFormValue("note"),
+	}
+	if d := strings.TrimSpace(r.PostFormValue("paid_on")); d != "" {
+		t, err := time.Parse("2006-01-02", d)
+		if err != nil {
+			back("error=paid_on")
+			return
+		}
+		in.PaidOn = t
+	}
+	var user domain.User
+	if acct, ok := AccountFrom(r.Context()); ok {
+		user = acct.User
+	}
+	_, err = h.Invoices.RecordPayment(r.Context(), workspaceID(r), id, user, in)
+	var pe services.PaymentErrors
+	switch {
+	case errors.As(err, &pe):
+		for _, k := range []string{"amount", "paid_on", "method", "reference", "note"} {
+			if msg, ok := pe[k]; ok {
+				if k == "amount" && strings.Contains(msg, "more than") {
+					k = "overpaid"
+				}
+				back("error=" + k)
+				return
+			}
+		}
+		back("error=amount")
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, services.ErrInvoiceClosed):
+		back("error=closed")
+	case err != nil:
+		log.Println("❌ RecordPayment error:", err)
+		http.Error(w, "The payment could not be recorded. Please try again.", http.StatusInternalServerError)
+	default:
+		back("done=payment")
+	}
 }
 
 // invoiceStatusLabel writes an invoice status for people: "Overdue".

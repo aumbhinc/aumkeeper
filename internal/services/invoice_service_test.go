@@ -16,6 +16,24 @@ type fakeInvoiceRepo struct {
 	status     string
 	paidOn     time.Time
 	createdFor int
+	payment    domain.InvoicePayment
+	deleted    int
+}
+
+func (f *fakeInvoiceRepo) AddPayment(_ context.Context, _, id int, p domain.InvoicePayment, _ int) (domain.Invoice, error) {
+	if f.err != nil {
+		return domain.Invoice{}, f.err
+	}
+	f.payment = p
+	return domain.Invoice{ID: id, Status: "unpaid", AmountPaid: p.Amount}, nil
+}
+
+func (f *fakeInvoiceRepo) DeletePayment(_ context.Context, _, _, paymentID int) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.deleted = paymentID
+	return nil
 }
 
 func (f *fakeInvoiceRepo) Create(_ context.Context, _, orderID int, issue, due time.Time) (domain.Invoice, error) {
@@ -103,5 +121,72 @@ func TestInvoiceOverdue(t *testing.T) {
 	inv.Status = "paid"
 	if inv.Overdue(due.AddDate(1, 0, 0)) {
 		t.Fatal("paid invoices are never overdue")
+	}
+}
+
+func TestRecordPaymentValidation(t *testing.T) {
+	repo := &fakeInvoiceRepo{}
+	svc := fixedInvoiceService(repo)
+	ctx := context.Background()
+	by := domain.User{ID: 3, Email: "ann@shop.test"}
+	today := svc.Today()
+
+	_, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 25.555, Method: domain.PayCheck, Reference: "  #1042  "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := repo.payment; p.Amount != 25.56 || !p.PaidOn.Equal(today) || p.Reference != "#1042" || p.RecordedBy != "ann@shop.test" {
+		t.Errorf("recorded %+v", p)
+	}
+
+	for name, in := range map[string]PaymentInput{
+		"amount":  {Amount: 0, Method: domain.PayCash},
+		"paid_on": {Amount: 5, Method: domain.PayCash, PaidOn: today.AddDate(0, 0, 1)},
+		"method":  {Amount: 5, Method: "barter"},
+	} {
+		var pe PaymentErrors
+		if _, err := svc.RecordPayment(ctx, 1, 7, by, in); !errors.As(err, &pe) || pe[name] == "" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	repo.err = repository.ErrOverpayment
+	var pe PaymentErrors
+	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 999, Method: domain.PayCash}); !errors.As(err, &pe) || pe["amount"] == "" {
+		t.Errorf("overpayment: %v", err)
+	}
+	repo.err = repository.ErrStatusChange
+	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 5, Method: domain.PayCash}); !errors.Is(err, ErrInvoiceClosed) {
+		t.Errorf("closed invoice: %v", err)
+	}
+	if err := svc.RemovePayment(ctx, 1, 7, 9); !errors.Is(err, ErrInvoiceClosed) {
+		t.Errorf("remove on void: %v", err)
+	}
+	repo.err = repository.ErrNotFound
+	if err := svc.RemovePayment(ctx, 1, 7, 9); !errors.Is(err, ErrPaymentNotFound) {
+		t.Errorf("remove missing: %v", err)
+	}
+	repo.err = repository.ErrHasPayments
+	if err := svc.SetInvoiceStatus(ctx, 1, 7, domain.InvoiceStatusVoid); !errors.Is(err, ErrInvoiceHasPayments) {
+		t.Errorf("void with payments: %v", err)
+	}
+}
+
+func TestParseAmount(t *testing.T) {
+	for in, want := range map[string]float64{"40": 40, "$1,250.50": 1250.5, " 12.5 ": 12.5, "12abc": 0, "": 0, "NaN": 0} {
+		if got := ParseAmount(in); got != want {
+			t.Errorf("%q: got %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestInvoiceBalance(t *testing.T) {
+	inv := domain.Invoice{Amount: 100, AmountPaid: 33.33, Status: domain.InvoiceStatusUnpaid}
+	if inv.Balance() != 66.67 || !inv.PartlyPaid() {
+		t.Errorf("partly paid: %v %v", inv.Balance(), inv.PartlyPaid())
+	}
+	inv.Status = domain.InvoiceStatusPaid
+	if inv.Balance() != 0 || inv.PartlyPaid() {
+		t.Error("paid invoices owe nothing")
 	}
 }

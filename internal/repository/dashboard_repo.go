@@ -119,8 +119,8 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 			WHERE workspace_id = $1 AND status <> 'cancelled'
 			  AND order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
 		), i AS (
-			SELECT COALESCE(SUM(amount), 0)::float8 AS owed,
-			       COALESCE(SUM(amount) FILTER (WHERE due_date < $2::date), 0)::float8 AS overdue,
+			SELECT COALESCE(SUM(amount - amount_paid), 0)::float8 AS owed,
+			       COALESCE(SUM(amount - amount_paid) FILTER (WHERE due_date < $2::date), 0)::float8 AS overdue,
 			       COUNT(*) FILTER (WHERE due_date < $2::date) AS overdue_n
 			FROM invoices WHERE workspace_id = $1 AND status = 'unpaid'
 		)

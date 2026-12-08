@@ -94,6 +94,9 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	case inv.Status == domain.InvoiceStatusVoid:
 		status = "VOID"
 		pdf.SetTextColor(185, 28, 28)
+	case inv.PartlyPaid():
+		status = "PARTLY PAID - " + money(inv.AmountPaid) + " received"
+		pdf.SetTextColor(10, 82, 214)
 	}
 	pdf.SetX(margin)
 	pdf.CellFormat(contentW, 6, status, "", 1, "R", false, 0, "")
@@ -151,12 +154,14 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.SetFillColor(234, 242, 255)
 	pdf.SetFont("Helvetica", "B", 11)
 	pdf.SetTextColor(10, 82, 214)
-	amountLabel := "Amount due"
+	amountLabel, shown := "Amount due", inv.Balance()
 	if inv.Status != domain.InvoiceStatusUnpaid {
-		amountLabel = "Total"
+		amountLabel, shown = "Total", inv.Amount
+	} else if inv.PartlyPaid() {
+		amountLabel = "Balance due"
 	}
 	pdf.CellFormat(30, 9, " "+amountLabel, "", 0, "L", true, 0, "")
-	pdf.CellFormat(40, 9, money(inv.Amount)+" ", "", 1, "R", true, 0, "")
+	pdf.CellFormat(40, 9, money(shown)+" ", "", 1, "R", true, 0, "")
 	y += 11
 
 	// Items.
@@ -211,6 +216,29 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.SetTextColor(15, 23, 42)
 	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
 	pdf.CellFormat(40, 9, money(inv.Amount), "", 1, "R", false, 0, "")
+
+	// Payments received and the balance.
+	if len(inv.Payments) > 0 && inv.Status != domain.InvoiceStatusVoid {
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.SetTextColor(51, 65, 85)
+		for _, p := range inv.Payments {
+			if pdf.GetY() > pageH-40 {
+				pdf.AddPage()
+			}
+			label := "Paid " + p.PaidOn.Format(day) + " - " + domain.PaymentMethodLabel(p.Method)
+			if p.Reference != "" {
+				label += " " + oneLine(p.Reference, 30)
+			}
+			pdf.SetX(pageW - margin - 110)
+			pdf.CellFormat(70, 7, tr(fit(pdf, label, 70)), "", 0, "L", false, 0, "")
+			pdf.CellFormat(40, 7, "-"+money(p.Amount), "", 1, "R", false, 0, "")
+		}
+		pdf.SetX(pageW - margin - 70)
+		pdf.SetFont("Helvetica", "B", 12)
+		pdf.SetTextColor(15, 23, 42)
+		pdf.CellFormat(30, 9, "Balance due", "T", 0, "L", false, 0, "")
+		pdf.CellFormat(40, 9, money(inv.Balance()), "T", 1, "R", false, 0, "")
+	}
 
 	// Notes.
 	if notes := strings.TrimSpace(inv.Order.Notes); notes != "" {

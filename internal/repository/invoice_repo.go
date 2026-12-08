@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -14,6 +15,13 @@ import (
 
 // ErrOrderCancelled is returned when invoicing a cancelled order.
 var ErrOrderCancelled = errors.New("order is cancelled")
+
+var (
+	// ErrOverpayment means a payment is more than the invoice's balance.
+	ErrOverpayment = errors.New("payment is more than the balance")
+	// ErrHasPayments means an invoice with payments cannot be voided.
+	ErrHasPayments = errors.New("invoice has payments")
+)
 
 type InvoiceRepository interface {
 	// Create issues an invoice for an order in the workspace, copying the
@@ -26,9 +34,20 @@ type InvoiceRepository interface {
 	// their order, items and customer.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error)
 
-	// SetStatus moves an unpaid invoice to paid (paidOn required) or void.
-	// ErrNotFound for an unknown invoice; ErrStatusChange if not unpaid.
+	// SetStatus moves an unpaid invoice to paid, recording a payment of
+	// its remaining balance on paidOn (method "other"), or to void, which
+	// needs it to have no payments (ErrHasPayments). ErrNotFound for an
+	// unknown invoice; ErrStatusChange if not unpaid.
 	SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error
+
+	// AddPayment records a payment on an unpaid invoice. When payments
+	// reach the amount the invoice becomes paid on p.PaidOn. ErrNotFound,
+	// ErrStatusChange if not unpaid, ErrOverpayment above the balance.
+	AddPayment(ctx context.Context, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int) (domain.Invoice, error)
+	// DeletePayment removes a payment recorded by mistake; a paid invoice
+	// becomes unpaid again. ErrNotFound for an unknown invoice or payment;
+	// ErrStatusChange on a void invoice.
+	DeletePayment(ctx context.Context, workspaceID, invoiceID, paymentID int) error
 }
 
 type invoiceRepository struct {
@@ -89,7 +108,7 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Invoice, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
-		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at,
+		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
 		       o.number, o.order_date, o.notes, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
 		       c.street_address, c.city, c.state, c.zip_code
@@ -110,7 +129,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 		var paidOn *time.Time
 		c := &inv.Customer
 		if err := rows.Scan(&inv.ID, &inv.WorkspaceID, &inv.Number, &inv.OrderID, &inv.IssueDate, &inv.DueDate,
-			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt,
+			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
 			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
 			&c.Street, &c.City, &c.State, &c.ZipCode); err != nil {
@@ -139,42 +158,191 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
 	}
-	defer items.Close()
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
 		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.LineTotal); err != nil {
+			items.Close()
 			return nil, fmt.Errorf("scan item: %w", err)
 		}
 		inv := &out[byOrder[orderID]]
 		inv.Order.Items = append(inv.Order.Items, it)
 	}
-	return out, items.Err()
+	items.Close()
+	if err := items.Err(); err != nil {
+		return nil, fmt.Errorf("list items: %w", err)
+	}
+
+	byID := map[int]int{}
+	ids := make([]int, len(out))
+	for i, inv := range out {
+		byID[inv.ID] = i
+		ids[i] = inv.ID
+	}
+	pays, err := r.repos.DB.Query(ctx, `
+		SELECT id, invoice_id, paid_on, amount::float8, method, reference, note, recorded_by_email, created_at
+		FROM invoice_payments WHERE workspace_id = $1 AND invoice_id = ANY($2)
+		ORDER BY paid_on, id`, workspaceID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list payments: %w", err)
+	}
+	defer pays.Close()
+	for pays.Next() {
+		var p domain.InvoicePayment
+		if err := pays.Scan(&p.ID, &p.InvoiceID, &p.PaidOn, &p.Amount, &p.Method, &p.Reference, &p.Note, &p.RecordedBy, &p.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan payment: %w", err)
+		}
+		inv := &out[byID[p.InvoiceID]]
+		inv.Payments = append(inv.Payments, p)
+	}
+	return out, pays.Err()
+}
+
+// lockInvoice locks an invoice row in tx and returns its status, amount
+// and amount paid. ErrNotFound if it is not in the workspace.
+func lockInvoice(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int) (status string, amount, paid float64, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT status, amount::float8, amount_paid::float8 FROM invoices
+		WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, invoiceID, workspaceID).Scan(&status, &amount, &paid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, 0, ErrNotFound
+	}
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("lock invoice: %w", err)
+	}
+	return status, amount, paid, nil
+}
+
+// cents rounds money to whole cents.
+func cents(v float64) int64 { return int64(math.Round(v * 100)) }
+
+// insertPayment adds a payment and updates the invoice's total paid and
+// status, inside tx. balance is what was owed before it.
+func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method, reference, note, recorded_by, recorded_by_email)
+		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9)`,
+		workspaceID, invoiceID, p.PaidOn, p.Amount, p.Method, p.Reference, p.Note, nullIfZero(recordedBy), email); err != nil {
+		return fmt.Errorf("insert payment: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE invoices
+		SET amount_paid = amount_paid + round($3::numeric, 2),
+		    status = CASE WHEN amount_paid + round($3::numeric, 2) >= amount THEN 'paid' ELSE status END,
+		    paid_on = CASE WHEN amount_paid + round($3::numeric, 2) >= amount THEN $4::date ELSE paid_on END,
+		    updated_at = NOW()
+		WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID, p.Amount, p.PaidOn); err != nil {
+		return fmt.Errorf("update invoice paid: %w", err)
+	}
+	return nil
 }
 
 func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error {
-	var paid any
-	if status == domain.InvoiceStatusPaid {
-		paid = paidOn
-	}
-	tag, err := r.repos.DB.Exec(ctx, `
-		UPDATE invoices SET status = $3, paid_on = $4, updated_at = NOW()
-		WHERE id = $1 AND workspace_id = $2 AND status = 'unpaid'`,
-		invoiceID, workspaceID, status, paid)
+	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("set invoice status: %w", err)
+		return fmt.Errorf("begin: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
+	defer tx.Rollback(ctx)
+	cur, amount, paid, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
+	if err != nil {
+		return err
 	}
-	var exists bool
-	if err := r.repos.DB.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM invoices WHERE id = $1 AND workspace_id = $2)`,
-		invoiceID, workspaceID).Scan(&exists); err != nil {
-		return fmt.Errorf("find invoice: %w", err)
+	if cur != domain.InvoiceStatusUnpaid {
+		return ErrStatusChange
 	}
-	if !exists {
+	switch status {
+	case domain.InvoiceStatusPaid:
+		if bal := cents(amount) - cents(paid); bal > 0 {
+			if err := insertPayment(ctx, tx, workspaceID, invoiceID, domain.InvoicePayment{
+				PaidOn: paidOn, Amount: float64(bal) / 100, Method: domain.PayOther,
+			}, 0, ""); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `
+			UPDATE invoices SET status = 'paid', paid_on = $3, updated_at = NOW()
+			WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID, paidOn); err != nil {
+			return fmt.Errorf("set invoice paid: %w", err)
+		}
+	case domain.InvoiceStatusVoid:
+		if cents(paid) > 0 {
+			return ErrHasPayments
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE invoices SET status = 'void', paid_on = NULL, updated_at = NOW()
+			WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID); err != nil {
+			return fmt.Errorf("void invoice: %w", err)
+		}
+	default:
+		return ErrStatusChange
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int) (domain.Invoice, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.Invoice{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	status, amount, paid, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if status != domain.InvoiceStatusUnpaid {
+		return domain.Invoice{}, ErrStatusChange
+	}
+	if cents(p.Amount) <= 0 || cents(p.Amount) > cents(amount)-cents(paid) {
+		return domain.Invoice{}, ErrOverpayment
+	}
+	if err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, p.RecordedBy); err != nil {
+		return domain.Invoice{}, err
+	}
+	inv := domain.Invoice{ID: invoiceID, WorkspaceID: workspaceID, Amount: amount}
+	var paidOn *time.Time
+	if err := tx.QueryRow(ctx, `SELECT status, amount_paid::float8, paid_on FROM invoices WHERE id = $1`, invoiceID).
+		Scan(&inv.Status, &inv.AmountPaid, &paidOn); err != nil {
+		return domain.Invoice{}, fmt.Errorf("read invoice: %w", err)
+	}
+	if paidOn != nil {
+		inv.PaidOn = *paidOn
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
+
+func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invoiceID, paymentID int) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	status, _, _, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
+	if err != nil {
+		return err
+	}
+	if status == domain.InvoiceStatusVoid {
+		return ErrStatusChange
+	}
+	var amount float64
+	err = tx.QueryRow(ctx, `
+		DELETE FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3
+		RETURNING amount::float8`, paymentID, invoiceID, workspaceID).Scan(&amount)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
-	return ErrStatusChange
+	if err != nil {
+		return fmt.Errorf("delete payment: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE invoices
+		SET amount_paid = GREATEST(amount_paid - round($3::numeric, 2), 0),
+		    status = CASE WHEN amount_paid - round($3::numeric, 2) < amount THEN 'unpaid' ELSE status END,
+		    paid_on = CASE WHEN amount_paid - round($3::numeric, 2) < amount THEN NULL ELSE paid_on END,
+		    updated_at = NOW()
+		WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID, amount); err != nil {
+		return fmt.Errorf("update invoice paid: %w", err)
+	}
+	return tx.Commit(ctx)
 }

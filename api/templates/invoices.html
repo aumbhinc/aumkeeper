@@ -220,6 +220,27 @@ a.fact span{color:var(--tint)}
 .badge.fulfilled,.badge.paid{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .badge.unpaid{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .badge.overdue{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
+.badge.partial{background:color-mix(in srgb,var(--tint) 14%,transparent);color:var(--tint)}
+.st.partial{color:var(--tint)}
+/* Payments and the record-payment form */
+.line.pay .lname{font-weight:500}
+.line.pay .lamt{color:var(--green)}
+.line.pay form{margin:0}
+.rm{border:0;background:none;color:var(--label-3);font:inherit;font-size:13px;cursor:pointer;min-height:32px;padding:0 6px;border-radius:8px}
+.rm:hover{color:var(--red);background:var(--fill-2)}
+.payform{margin-top:22px;border-radius:12px;background:var(--fill-2);padding:14px}
+@media (prefers-color-scheme: light){ .payform{background:var(--bg)} }
+.payform h3{margin:0 0 10px;font-size:17px}
+.payform .muted{color:var(--label-3)}
+.payform .small{font-size:13px}
+.pf-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pf-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--label-2)}
+.pf-grid .full{grid-column:1/-1}
+.pf-grid input,.pf-grid select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:.5px solid var(--sep);border-radius:10px;background:var(--card);color:var(--label);width:100%;box-sizing:border-box}
+.pf-quick{display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 10px}
+.pf-quick button{border:0;border-radius:999px;background:var(--card);color:var(--tint);font:inherit;font-size:14px;font-weight:600;min-height:36px;padding:0 12px;cursor:pointer}
+.payform .btn{width:100%;margin-top:12px}
+@media (max-width:420px){ .pf-grid{grid-template-columns:1fr} }
 .person .top .badge{display:inline-grid;margin-top:8px;padding:0 10px}
 .big-amt{font-size:34px;font-weight:700;letter-spacing:-.02em;margin-top:6px}
 .business{font-size:15px;font-weight:600;color:var(--label-2)}
@@ -306,11 +327,11 @@ a.fact span{color:var(--tint)}
   <div class="split">
     <section class="list" id="list" aria-label="Invoices">
       {{ range $v.Rows }}
-      <button type="button" class="item {{ .Status }}" data-id="{{ .ID }}" data-tags="{{ .Status }}{{ if eq .Status "overdue" }} unpaid{{ end }}" data-search="{{ .Code }} {{ .OrderCode }} {{ .Customer }}" aria-current="false">
+      <button type="button" class="item {{ .Status }}" data-id="{{ .ID }}" data-tags="{{ .Status }}{{ if eq .Status "overdue" "partial" }} unpaid{{ end }}" data-search="{{ .Code }} {{ .OrderCode }} {{ .Customer }}" aria-current="false">
         <span class="av rec {{ .Status }}" aria-hidden="true">{{ icon "receipt" }}</span>
         <span class="body">
           <span class="name">{{ .Customer }}</span>
-          <span class="sub">{{ .Code }} · {{ with .PaidOn }}Paid {{ . }}{{ else }}Due {{ .DueDate }}{{ end }}</span>
+          <span class="sub">{{ .Code }} · {{ with .PaidOn }}Paid {{ . }}{{ else }}{{ if .PartlyPaid }}{{ currency .Balance }} left · {{ end }}Due {{ .DueDate }}{{ end }}</span>
         </span>
         <span class="end">
           <span class="amt-col"><b class="num">{{ currency .Amount }}</b><span class="st {{ .Status }}">{{ .StatusLabel }}</span></span>
@@ -332,8 +353,8 @@ a.fact span{color:var(--tint)}
           <div class="top">
             {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
             <h2>Invoice {{ .Code }}</h2>
-            <div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</div>
-            <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else }}Due {{ .DueDate }}{{ end }}</div>
+            <div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div>
+            <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else if .PartlyPaid }}{{ currency .AmountPaid }} of {{ currency .Amount }} paid · Due {{ .DueDate }}{{ else }}Due {{ .DueDate }}{{ end }}</div>
             <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>
           </div>
 
@@ -360,18 +381,54 @@ a.fact span{color:var(--tint)}
               <div class="lamt num">{{ currency .LineTotal }}</div>
             </li>
             {{ end }}
-            <li class="line total"><div class="lbody"><div class="lname">Amount due</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</div></li>
+            {{ if .Payments }}
+            <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>
+            {{ $inv := . }}
+            {{ range .Payments }}
+            <li class="line pay">
+              <div class="lbody"><div class="lname">Paid {{ .Date }} · {{ .Method }}</div><div class="lmeta">{{ with .Reference }}{{ . }}{{ end }}{{ if and .Reference .Note }} · {{ end }}{{ with .Note }}{{ . }}{{ end }}</div></div>
+              <div class="lamt num">−{{ currency .Amount }}</div>
+              {{ if ne $inv.Status "void" }}
+              <form method="POST" action="/invoices/{{ $inv.ID }}/payments/{{ .ID }}/delete" data-confirm="Remove this {{ currency .Amount }} payment? Use this only for a payment recorded by mistake."><button class="rm" type="submit" aria-label="Remove payment of {{ currency .Amount }} on {{ .Date }}">Remove</button></form>
+              {{ end }}
+            </li>
+            {{ end }}
+            {{ end }}
+            <li class="line total"><div class="lbody"><div class="lname">{{ if .Payments }}Balance due{{ else }}Amount due{{ end }}</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Balance }}{{ end }}</div></li>
           </ul>
+
+          {{ if .Open }}
+          <form class="payform" method="POST" action="/invoices/{{ .ID }}/payments" data-payform>
+            <h3>Record a payment</h3>
+            <div class="pf-quick" role="group" aria-label="Amount shortcuts">
+              <button type="button" data-amt="{{ printf "%.2f" .Balance }}">Full balance {{ currency .Balance }}</button>
+              <button type="button" data-half>Half</button>
+            </div>
+            <div class="pf-grid">
+              <label>Amount received<input name="amount" inputmode="decimal" autocomplete="off" required value="{{ printf "%.2f" .Balance }}" aria-describedby="bal-{{ .ID }}"></label>
+              <label>Date received<input name="paid_on" type="date" value="{{ $v.Today }}" max="{{ $v.Today }}"></label>
+              <label class="full">Paid by
+                <select name="method" data-method>
+                  {{ range $v.Methods }}<option value="{{ .Key }}" data-ref="{{ .RefLabel }}">{{ .Label }}</option>{{ end }}
+                </select>
+              </label>
+              <label class="full" data-ref-wrap hidden><span data-ref-label>Reference</span><input name="reference" maxlength="100" autocomplete="off"></label>
+              <label class="full"><span>Note <span class="muted">(optional)</span></span><input name="note" maxlength="500" autocomplete="off"></label>
+            </div>
+            <div class="muted small" id="bal-{{ .ID }}" style="margin-top:8px">Balance due {{ currency .Balance }}. Customers can pay in as many parts as they like.</div>
+            <button class="btn go" type="submit">{{ icon "check" }}Record payment</button>
+          </form>
+          {{ end }}
 
           {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
 
           <div class="acts">
             {{ if .Open }}
-            <form method="POST" action="/invoices/{{ .ID }}/status"><input type="hidden" name="status" value="paid"><button class="btn go" type="submit">{{ icon "check" }}Mark paid</button></form>
+            <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment."><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
             {{ end }}
             <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
             <button class="btn" type="button" data-print>Print</button>
-            {{ if .Open }}
+            {{ if .Voidable }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Void {{ .Code }}? This cannot be undone."><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
             {{ end }}
           </div>
@@ -544,6 +601,26 @@ a.fact span{color:var(--tint)}
     var first = items.filter(function (el) { return !el.hidden; })[0];
     if (first) show(first.dataset.id);
   }
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+  document.querySelectorAll("[data-payform]").forEach(function (f) {
+    var amt = f.querySelector('input[name="amount"]');
+    var sel = f.querySelector("[data-method]");
+    var wrap = f.querySelector("[data-ref-wrap]"), lab = f.querySelector("[data-ref-label]");
+    var full = f.querySelector("[data-amt]"), half = f.querySelector("[data-half]");
+    var balance = full ? parseFloat(full.getAttribute("data-amt")) : 0;
+    if (full) full.addEventListener("click", function () { amt.value = balance.toFixed(2); amt.focus(); });
+    if (half) half.addEventListener("click", function () { amt.value = (Math.round(balance * 50) / 100).toFixed(2); amt.focus(); });
+    function syncRef() {
+      var opt = sel.options[sel.selectedIndex], ref = opt ? opt.getAttribute("data-ref") : "";
+      wrap.hidden = !ref; if (ref) lab.textContent = ref;
+    }
+    sel.addEventListener("change", syncRef); syncRef();
+    amt.addEventListener("focus", function () { amt.select(); });
+  });
 })();
 </script>
 </body>
