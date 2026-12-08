@@ -1,0 +1,103 @@
+{{ define "feature" }}{{ $f := .Feature }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>{{ $f.MetaTitle }}</title>
+<meta name="description" content="{{ $f.MetaDescription }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AumKeeper">
+<meta property="og:title" content="{{ $f.MetaTitle }}">
+<meta property="og:description" content="{{ $f.MetaDescription }}">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66ff'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
+{{ template "site_css" . }}
+</head>
+<body class="no-js">
+
+{{ template "site_nav" . }}
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <span class="mod-badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ $f.Icon }}</svg></span>
+    <span class="eyebrow">{{ $f.Name }}</span>
+    <h1>{{ $f.Headline }}</h1>
+    <p class="lead">{{ $f.Lead }}</p>
+    {{ template "site_signup" . }}
+    <div class="side-card mock reveal" aria-label="Example from AumKeeper">
+      <h4>{{ $f.Mock.Title }}</h4>
+      {{ with $f.Mock.Big }}<div class="kpi-big">{{ . }}</div>{{ end }}
+      {{ range $f.Mock.Rows }}<div class="task">{{ if .Strong }}<strong class="t">{{ .Label }}</strong>{{ else }}<span class="t">{{ .Label }}</span>{{ end }}{{ with .Value }}<strong>{{ . }}</strong>{{ end }}{{ if .Tag }}<span class="tag {{ .TagKind }}">{{ .Tag }}</span>{{ end }}</div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="problem">
+  <div class="wrap">
+    <div class="head reveal"><h2>Sound familiar?</h2><p>{{ $f.ProblemIntro }}</p></div>
+    <div class="cards3">
+      {{ range $f.Problems }}<div class="card pain reveal"><span class="badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></span><h3>{{ .Title }}</h3><p>{{ .Body }}</p></div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block" id="benefits">
+  <div class="wrap">
+    <div class="head reveal"><h2>{{ $f.BenefitsTitle }}</h2></div>
+    <div class="cards2">
+      {{ range $f.Benefits }}<div class="card gain reveal"><span class="badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><h3>{{ .Title }}</h3><p>{{ .Body }}</p></div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="details">
+  <div class="wrap">
+    <div class="head reveal"><h2>The details.</h2><p>Everything in {{ $f.Name }}, today.</p></div>
+    <div class="details">
+      {{ range $f.Details }}<div class="detail reveal"><h3>{{ .Title }}</h3><p>{{ .Body }}</p></div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block" id="together">
+  <div class="wrap">
+    <div class="head reveal"><h2>Works with the rest of AumKeeper.</h2><p>One app, one login, one set of numbers. No exporting from one tool to another.</p></div>
+    <div class="others">
+      {{ range $f.Others }}<a class="other reveal" href="/features/{{ .Slug }}"><span class="badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ .Icon }}</svg></span><span><h3>{{ .Name }}</h3><p>{{ .Line }}</p></span></a>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="faq">
+  <div class="wrap">
+    <div class="head reveal"><h2>Questions, answered.</h2></div>
+    <div class="faq">
+      {{ range $f.FAQ }}<details><summary>{{ .Title }}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>{{ .Body }}</p></details>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="closing">
+  <div class="wrap reveal">
+    <h2>{{ $f.Closing }}</h2>
+    <p>Free for 14 days, every feature included. Then $69 a month.</p>
+    <a class="btn primary" href="#start" style="min-width:220px">Start free trial</a>
+    <a class="alt-link" href="/#pricing">See pricing and plans</a>
+  </div>
+</section>
+</main>
+
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}

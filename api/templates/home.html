@@ -13,201 +13,20 @@
 <meta name="twitter:card" content="summary">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66ff'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
-<style>
-:root{
-  --bg:#ffffff; --bg-2:#f6f7f9; --card:#fff; --line:#e6e8ec;
-  --text:#0b0c0e; --muted:#5f6672; --faint:#9aa1ab;
-  --tint:#0a66ff; --tint-dark:#0050d6; --tint-soft:#eaf2ff;
-  --green:#11845b; --orange:#c25400; --red:#d70015;
-  --radius:20px; --ease:cubic-bezier(.32,.72,0,1);
-}
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
-body{background:var(--bg);color:var(--text);font:17px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-a{color:inherit}
-:focus-visible{outline:3px solid rgba(10,102,255,.45);outline-offset:3px;border-radius:10px}
-.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-.ic{width:22px;height:22px;flex:none}
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-
-/* Nav */
-.nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.8);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid transparent;transition:border-color .2s}
-.nav.scrolled{border-bottom-color:var(--line)}
-.nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
-.brand{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700;font-size:19px;text-decoration:none;margin-right:auto}
-.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2f7bff,#0a52d6);color:#fff;display:grid;place-items:center;font-size:16px}
-.nav-links{display:flex;gap:4px}
-.nav-links a{text-decoration:none;color:var(--muted);font-size:15px;padding:10px 12px;border-radius:10px;min-height:44px;display:inline-flex;align-items:center}
-.nav-links a:hover{color:var(--text);background:var(--bg-2)}
-@media(max-width:760px){.nav-links{display:none}}
-
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:14px;border:0;font:inherit;font-weight:600;font-size:16px;cursor:pointer;text-decoration:none;touch-action:manipulation;transition:background .15s,transform .12s var(--ease)}
-.btn:active{transform:scale(.97)}
-.btn.primary{background:var(--tint);color:#fff}
-.btn.primary:hover{background:var(--tint-dark)}
-.btn.ghost{background:var(--bg-2);color:var(--tint)}
-.btn.ghost:hover{background:#eceef2}
-.btn.small{min-height:46px;padding:0 16px;font-size:15px}
-
-/* Hero */
-.hero{padding:72px 0 40px;text-align:center}
-.eyebrow{display:inline-block;font-size:14px;font-weight:600;color:var(--tint);background:var(--tint-soft);padding:6px 12px;border-radius:999px;margin-bottom:20px}
-.hero h1{font-size:clamp(38px,7vw,68px);line-height:1.04;letter-spacing:-.035em;font-weight:800;max-width:860px;margin:0 auto}
-.hero .lead{font-size:clamp(18px,2.4vw,21px);color:var(--muted);max-width:660px;margin:20px auto 32px}
-
-.signup{max-width:520px;margin:0 auto}
-.signup .row{display:flex;gap:10px}
-.signup input{flex:1;min-width:0;min-height:52px;padding:0 16px;font:inherit;font-size:17px;border:1px solid var(--line);border-radius:14px;background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
-.signup input:focus{border-color:var(--tint);box-shadow:0 0 0 4px rgba(10,102,255,.12)}
-.signup .btn{min-height:52px;white-space:nowrap}
-.signup .fine{font-size:14px;color:var(--muted);margin-top:12px}
-.alert{margin:0 auto 14px;max-width:520px;padding:12px 14px;border-radius:12px;font-size:15px;text-align:left}
-.alert-error{background:#fef2f2;color:#b91c1c}
-.alert-notice{background:#f0fdf4;color:#15803d}
-@media(max-width:520px){.signup .row{flex-direction:column}}
-
-/* Product picture: a phone showing a staff scorecard, beside a task list. */
-.showcase{position:relative;max-width:980px;margin:56px auto 0;padding:0 20px;display:grid;grid-template-columns:1fr 320px 1fr;gap:24px;align-items:center}
-.phone{grid-column:2;background:#0b0c0e;border-radius:44px;padding:12px;box-shadow:0 30px 80px rgba(15,23,42,.18),0 8px 20px rgba(15,23,42,.08)}
-.screen{background:var(--bg-2);border-radius:34px;overflow:hidden;padding:18px 14px 20px;text-align:left}
-.screen .top{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-.avatar{width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,#7aa7ff,#3d6fe0);color:#fff;display:grid;place-items:center;font-weight:700}
-.screen .name{font-weight:700;font-size:17px;line-height:1.2}
-.screen .role{font-size:13px;color:var(--muted)}
-.mini{background:#fff;border-radius:16px;padding:12px 14px;margin-bottom:10px}
-.mini .k{font-size:12px;color:var(--muted);font-weight:600}
-.mini .v{font-size:28px;font-weight:800;letter-spacing:-.02em}
-.stars{color:#f59e0b;letter-spacing:1px;font-size:15px}
-.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.kpis .mini{margin:0}
-.kpis .v{font-size:22px}
-.bar{display:flex;justify-content:space-between;font-size:13px;margin:8px 0 4px}
-.meter{height:6px;border-radius:3px;background:#eef0f3;overflow:hidden}
-.meter span{display:block;height:100%;border-radius:3px;background:var(--green)}
-.side-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 10px 30px rgba(15,23,42,.06);font-size:14px;text-align:left}
-.side-card h4{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:8px}
-.task{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #f0f1f3}
-.task:first-of-type{border-top:0}
-.check{width:20px;height:20px;border-radius:50%;border:2px solid var(--faint);flex:none}
-.check.done{background:var(--green);border-color:var(--green)}
-.task .t{flex:1}
-.task.done .t{color:var(--faint);text-decoration:line-through}
-.tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
-.tag.late{background:#fde8ea;color:var(--red)}
-.tag.train{background:#ede9fe;color:#5b21b6}
-.tag.ok{background:#e3f6ee;color:var(--green)}
-.tag.part{background:var(--tint-soft);color:var(--tint)}
-.kpi-big{font-size:28px;font-weight:800;letter-spacing:-.02em;margin:-2px 0 6px}
-.side-card .paid{color:var(--green);font-weight:600}
-@media(max-width:900px){.showcase{grid-template-columns:1fr;max-width:360px}.phone{grid-column:1}.side-card{display:none}.side-card:first-child{display:block}}
-
-/* Sections */
-section.block{padding:96px 0}
-section.alt{background:var(--bg-2)}
-.head{text-align:center;max-width:680px;margin:0 auto 48px}
-.head h2{font-size:clamp(30px,4.6vw,44px);line-height:1.1;letter-spacing:-.03em;font-weight:800}
-.head p{color:var(--muted);font-size:18px;margin-top:14px}
-
-.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:s}
-.step{background:#fff;border-radius:var(--radius);padding:28px}
-.step .n{width:36px;height:36px;border-radius:50%;background:var(--tint);color:#fff;display:grid;place-items:center;font-weight:700;margin-bottom:16px}
-.step h3{font-size:20px;letter-spacing:-.01em;margin-bottom:6px}
-.step p{color:var(--muted);font-size:16px}
-
-.modules{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
-.module{border:1px solid var(--line);border-radius:var(--radius);padding:26px;background:#fff}
-.module-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
-.module-head .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);flex:none}
-.module h3{font-size:20px;letter-spacing:-.01em}
-.module-head p{color:var(--muted);font-size:15px;margin-top:2px}
-.module ul{list-style:none;margin:0;padding:0}
-.module li{display:flex;gap:10px;padding:6px 0;font-size:15.5px;line-height:1.45}
-.module li .ic{width:18px;height:18px;color:var(--green);margin-top:3px}
-.also{text-align:center;color:var(--muted);max-width:720px;margin:28px auto 0;font-size:16px}
-@media(max-width:900px){.modules{grid-template-columns:1fr}}
-.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.feature{border:1px solid var(--line);border-radius:var(--radius);padding:24px;background:#fff}
-.feature .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);margin-bottom:14px}
-.feature h3{font-size:18px;margin-bottom:6px;letter-spacing:-.01em}
-.feature p{color:var(--muted);font-size:15px}
-.feature.wide{grid-column:span 3;display:grid;grid-template-columns:auto 1fr;gap:6px 18px;align-items:start;background:linear-gradient(135deg,#f4f8ff,#fff)}
-.feature.wide .badge{grid-row:span 2;margin:0}
-@media(max-width:900px){.steps,.features{grid-template-columns:1fr}.feature.wide{grid-column:auto}}
-
-/* Pricing */
-.plans{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:900px;margin:0 auto}
-.plan{background:#fff;border:1px solid var(--line);border-radius:24px;padding:32px;display:flex;flex-direction:column}
-.plan.featured{border:2px solid var(--tint);position:relative}
-.plan .label{position:absolute;top:-13px;left:32px;background:var(--tint);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
-.plan h3{font-size:22px}
-.plan .for{color:var(--muted);font-size:15px;margin-top:4px}
-.price{font-size:48px;font-weight:800;letter-spacing:-.03em;margin:18px 0 2px}
-.price small{font-size:16px;font-weight:500;color:var(--muted);letter-spacing:0}
-.plan ul{list-style:none;margin:20px 0 28px;flex:1}
-.plan li{display:flex;gap:10px;padding:7px 0;font-size:16px}
-.plan li .ic{color:var(--green);width:20px;height:20px;margin-top:2px}
-.plan .btn{width:100%}
-.pay-note{text-align:center;color:var(--muted);font-size:15px;margin-top:24px}
-@media(max-width:760px){.plans{grid-template-columns:1fr}}
-
-/* FAQ */
-.faq{max-width:760px;margin:0 auto}
-.faq details{border-bottom:1px solid var(--line)}
-.faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 4px;font-weight:600;font-size:18px;min-height:44px;touch-action:manipulation}
-.faq summary::-webkit-details-marker{display:none}
-.faq summary .ic{transition:transform .25s var(--ease);color:var(--faint)}
-.faq details[open] summary .ic{transform:rotate(45deg)}
-.faq details p{color:var(--muted);padding:0 4px 20px;font-size:16px}
-
-/* Closing */
-.closing{text-align:center;padding:96px 0}
-.closing h2{font-size:clamp(32px,5vw,48px);letter-spacing:-.03em;line-height:1.08;font-weight:800;margin-bottom:12px}
-.closing p{color:var(--muted);font-size:18px;margin-bottom:28px}
-
-footer{border-top:1px solid var(--line);padding:28px 0 calc(28px + env(safe-area-inset-bottom));color:var(--muted);font-size:14px}
-footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-footer a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
-footer a:hover{color:var(--text)}
-
-/* Gentle entrance as sections scroll in. */
-.reveal{opacity:0;transform:translateY(16px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
-.reveal.in{opacity:1;transform:none}
-.no-js .reveal{opacity:1;transform:none}
-</style>
+{{ template "site_css" . }}
 </head>
 <body class="no-js">
 
-<header class="nav" id="nav">
-  <div class="wrap">
-    <a class="brand" href="/"><span class="logo" aria-hidden="true">A</span>AumKeeper</a>
-    <nav class="nav-links" aria-label="Sections">
-      <a href="#how">How it works</a>
-      <a href="#features">Features</a>
-      <a href="#pricing">Pricing</a>
-      <a href="#faq">FAQ</a>
-    </nav>
-    <a class="btn ghost small" href="#start">Sign in</a>
-  </div>
-</header>
+{{ template "site_nav" . }}
 
 <main>
 <section class="hero">
   <div class="wrap">
-    <span class="eyebrow">Orders · Products · Customers · Team</span>
+    <span class="eyebrow">Orders · Products · Customers · Staff</span>
     <h1>Run your shop and your team from one simple app.</h1>
     <p class="lead">Take orders and get paid, keep stock right, know every customer, and see who on your team is doing great work. All in one place, made for your phone.</p>
 
-    {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
-    {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
-    <form class="signup" id="start" method="POST" action="/auth/start">
-      <div class="row">
-        <label class="sr-only" for="email">Work email</label>
-        <input id="email" type="email" name="email" placeholder="you@yourbusiness.com" autocomplete="email" inputmode="email" maxlength="254" required>
-        <button class="btn primary" type="submit">Start free trial</button>
-      </div>
-      <p class="fine">14 days free, every feature, no card needed. We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
-    </form>
+{{ template "site_signup" . }}
   </div>
 
   <div class="showcase reveal" aria-label="Example of a staff scorecard in AumKeeper">
@@ -258,10 +77,10 @@ footer a:hover{color:var(--text)}
   <div class="wrap">
     <div class="head reveal"><h2>Everything a small business runs on.</h2><p>Four parts that work together, so an order, its stock, its customer and the person who handled it are always connected.</p></div>
     <div class="modules">
-      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></svg></span><div><h3>Orders &amp; invoices</h3><p>Sell, bill and get paid.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Take orders in a few taps, from phone or desktop</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Invoice any order and download a professional PDF</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payments in full or in parts: cash, card, check, bank transfer, Zelle, Venmo, Cash App, PayPal</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>See what you&rsquo;re owed and what&rsquo;s overdue at a glance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Sales, collections and a simple ledger in your reports</li></ul></div>
-      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></span><div><h3>Products &amp; stock</h3><p>Know what you have and what it earns.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Products with prices, costs, margins and photos</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Stock updates with every order, and comes back if an order is cancelled</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Low-stock alerts on your dashboard</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>A shareable PDF catalog to download or email to customers</li></ul></div>
-      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><div><h3>Customers</h3><p>Every customer, with their whole story.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>People and companies with contact details and addresses</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Each customer&rsquo;s orders, invoices and unpaid balance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Find anyone in seconds, then call or email in one tap</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Send them your product catalog</li></ul></div>
-      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.8 5.8 21.1l1.4-7L2 9.3l7-.8z"/></svg></span><div><h3>Team</h3><p>Know your team is doing the work.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Assign tasks with priorities and due dates</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Time clock and weekly timesheets with overtime</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Rate finished work; scorecards, leaderboard and trends</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Training plans with videos and photos when someone needs help</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payroll prep: hours and gross pay ready for your accountant</li></ul></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></svg></span><div><h3><a href="/features/orders">Orders &amp; invoices</a></h3><p>Sell, bill and get paid.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Take orders in a few taps, from phone or desktop</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Invoice any order and download a professional PDF</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payments in full or in parts: cash, card, check, bank transfer, Zelle, Venmo, Cash App, PayPal</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>See what you&rsquo;re owed and what&rsquo;s overdue at a glance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Sales, collections and a simple ledger in your reports</li></ul><a class="more" href="/features/orders">More about orders &amp; invoices <svg class="ic" style="width:18px;height:18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></span><div><h3><a href="/features/products">Products &amp; stock</a></h3><p>Know what you have and what it earns.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Products with prices, costs, margins and photos</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Stock updates with every order, and comes back if an order is cancelled</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Low-stock alerts on your dashboard</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>A shareable PDF catalog to download or email to customers</li></ul><a class="more" href="/features/products">More about products &amp; stock <svg class="ic" style="width:18px;height:18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><div><h3><a href="/features/customers">Customers</a></h3><p>Every customer, with their whole story.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>People and companies with contact details and addresses</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Each customer&rsquo;s orders, invoices and unpaid balance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Find anyone in seconds, then call or email in one tap</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Send them your product catalog</li></ul><a class="more" href="/features/customers">More about customers <svg class="ic" style="width:18px;height:18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.8 5.8 21.1l1.4-7L2 9.3l7-.8z"/></svg></span><div><h3><a href="/features/staff">Staff</a></h3><p>Know your team is doing the work.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Assign tasks with priorities and due dates</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Time clock and weekly timesheets with overtime</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Rate finished work; scorecards, leaderboard and trends</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Training plans with videos and photos when someone needs help</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payroll prep: hours and gross pay ready for your accountant</li></ul><a class="more" href="/features/staff">More about staff <svg class="ic" style="width:18px;height:18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
     </div>
     <p class="also reveal">Plus a dashboard that shows today&rsquo;s sales, who&rsquo;s clocked in and what needs attention, team roles for owners, admins and members, and in-app feedback straight to us.</p>
   </div>
@@ -326,33 +145,9 @@ footer a:hover{color:var(--text)}
 </section>
 </main>
 
-<footer>
-  <div class="wrap">
-    <span>© AumKeeper, Inc.</span>
-    <span><a href="#pricing">Pricing</a> · <a href="#faq">FAQ</a> · <a href="#start">Sign in</a></span>
-  </div>
-</footer>
+{{ template "site_footer" . }}
 
-<script>
-(() => {
-  document.body.classList.remove("no-js");
-  const nav = document.getElementById("nav");
-  const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
-  addEventListener("scroll", onScroll, { passive: true }); onScroll();
-
-  // Buttons that lead to sign-up put the cursor in the email field.
-  document.querySelectorAll('a[href="#start"]').forEach(a => a.addEventListener("click", () => {
-    setTimeout(() => document.getElementById("email").focus({ preventScroll: true }), 400);
-  }));
-
-  const items = document.querySelectorAll(".reveal");
-  if (!("IntersectionObserver" in window)) { items.forEach(el => el.classList.add("in")); return; }
-  const io = new IntersectionObserver((entries) => entries.forEach(e => {
-    if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-  }), { rootMargin: "0px 0px -8% 0px" });
-  items.forEach(el => io.observe(el));
-})();
-</script>
+{{ template "site_js" . }}
 </body>
 </html>
 {{ end }}

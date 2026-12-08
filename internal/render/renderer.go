@@ -81,6 +81,9 @@ type RenderData struct {
 	// workspace setup (onboarding).
 	Auth AuthView
 
+	// Feature is the content of a public feature page (/features/{module}).
+	Feature FeaturePage
+
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar
 	// Welcome is set on the first dashboard visit after onboarding.
