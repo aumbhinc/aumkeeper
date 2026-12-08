@@ -569,6 +569,8 @@ type OrdersView struct {
 	Form      OrderForm
 	Customers []OrderOption
 	Products  []OrderOption
+	// Categories are the products' categories, for the add order filters.
+	Categories []string
 }
 
 // OrderRow is one order in the list and detail panel.
@@ -622,6 +624,14 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// Name and Sub show the choice: a product's name and SKU, or a
+	// customer's name and company / email / phone. Search is the text the
+	// search box matches; Category and Thumb are for products.
+	Name     string
+	Sub      string
+	Search   string
+	Category string
+	Thumb    string
 }
 
 // ProductFormData holds the raw (string) values of the add product form so
