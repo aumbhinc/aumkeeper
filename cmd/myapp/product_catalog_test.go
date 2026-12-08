@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -157,7 +158,7 @@ func TestProductCatalogFlow(t *testing.T) {
 	if rec := send(owner, http.MethodPost, "/orders/"+itoa(o.ID)+"/status", url.Values{"status": {"cancelled"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("cancel: %d", rec.Code)
 	}
-	page := send(owner, http.MethodGet, "/products/"+id, nil).Body.String()
+	page := html.UnescapeString(send(owner, http.MethodGet, "/products/"+id, nil).Body.String())
 	for _, want := range []string{"Starting stock", "Received a delivery", "PO 77", "Sold", "Order cancelled", "+60", "−60",
 		"Price $1.50 → $1.60", "Added Case (24 can) at $30.00", "Quantity prices for single can: 10+ $1.25", "Case"} {
 		if !strings.Contains(page, want) {

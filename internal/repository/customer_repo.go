@@ -47,7 +47,7 @@ func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (dom
 			workspace_id, first_name, last_name, company, email, phone_number,
 			street_address, city, state, zip_code, notes, status, price_level
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE(NULLIF($13, ''), 'retail'))
 		RETURNING id, created_at, updated_at
 	`,
 		c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber,
@@ -94,7 +94,7 @@ func (r *customerRepository) Update(ctx context.Context, c domain.Customer) (dom
 		UPDATE customers SET
 			first_name = $3, last_name = $4, company = $5, email = $6,
 			phone_number = $7, street_address = $8, city = $9, state = $10,
-			zip_code = $11, notes = $12, status = $13, price_level = $14, updated_at = NOW()
+			zip_code = $11, notes = $12, status = $13, price_level = COALESCE(NULLIF($14, ''), price_level), updated_at = NOW()
 		WHERE id = $1 AND workspace_id = $2
 		RETURNING `+customerColumns,
 		c.ID, c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email,
