@@ -10,7 +10,7 @@ import (
 
 type LedgerRepository interface {
 	Create(ctx context.Context, e domain.LedgerEntry, createdBy int) (domain.LedgerEntry, error)
-	// List returns manual entries, paid invoices (as income, category
+	// List returns manual entries, invoice payments (as income, category
 	// "Sales") and paid pay runs (as expenses, category "Payroll"), dated
 	// when paid, between from and to inclusive, newest first.
 	List(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.LedgerEntry, error)
@@ -50,14 +50,21 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 		FROM ledger_entries
 		WHERE workspace_id = $1 AND entry_date BETWEEN $2 AND $3
 		UNION ALL
-		SELECT 0, i.paid_on, 'income', 'Sales',
+		SELECT 0, p.paid_on, 'income', 'Sales',
 		       'Payment for ' || 'INV-' || LPAD(i.number::text, 4, '0') || ' · ' ||
-		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       i.amount::float8, i.id, i.number, 0
-		FROM invoices i
+		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company) ||
+		       CASE p.method
+		         WHEN 'other' THEN ''
+		         WHEN 'cash' THEN ' (cash)' WHEN 'card' THEN ' (card)' WHEN 'check' THEN ' (check)'
+		         WHEN 'bank_transfer' THEN ' (bank transfer)' WHEN 'zelle' THEN ' (Zelle)'
+		         WHEN 'venmo' THEN ' (Venmo)' WHEN 'cashapp' THEN ' (Cash App)' WHEN 'paypal' THEN ' (PayPal)'
+		         ELSE '' END,
+		       p.amount::float8, i.id, i.number, 0
+		FROM invoice_payments p
+		JOIN invoices i ON i.id = p.invoice_id
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
-		WHERE i.workspace_id = $1 AND i.status = 'paid' AND i.paid_on BETWEEN $2 AND $3
+		WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $2 AND $3
 		UNION ALL
 		SELECT 0, paid_on, 'expense', 'Payroll',
 		       'Pay run ' || to_char(period_start, 'Mon FMDD') || ' – ' || to_char(period_end, 'Mon FMDD, YYYY'),

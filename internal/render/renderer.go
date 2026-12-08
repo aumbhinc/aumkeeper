@@ -318,6 +318,28 @@ type InvoicesView struct {
 	Overdue     float64
 	// Counts by status, for the list's filters. Unpaid includes overdue.
 	Unpaid, OverdueCount, Paid, Void int
+
+	// Methods and Today fill the record-payment form.
+	Methods []PaymentMethodOption
+	Today   string // YYYY-MM-DD
+}
+
+// PaymentMethodOption is a choice in the payment method list.
+type PaymentMethodOption struct {
+	Key      string
+	Label    string
+	RefLabel string // what the reference field means for this method
+}
+
+// InvoicePaymentRow is one payment received against an invoice.
+type InvoicePaymentRow struct {
+	ID        int
+	Date      string
+	Amount    float64
+	Method    string
+	Reference string
+	Note      string
+	By        string
 }
 
 // InvoiceRow is one invoice in the list and detail panel.
@@ -342,6 +364,14 @@ type InvoiceRow struct {
 	Open  bool
 	Items []OrderItemRow
 	Notes string
+
+	// Payments received, what they add up to, and what's still owed.
+	Payments   []InvoicePaymentRow
+	AmountPaid float64
+	Balance    float64
+	PartlyPaid bool
+	// Voidable is set for open invoices with no payments.
+	Voidable bool
 }
 
 // DashboardView is everything the dashboard renders.

@@ -35,6 +35,15 @@ func TestRenderInvoicePDF(t *testing.T) {
 			t.Errorf("%s: 40 items should span two pages", status)
 		}
 	}
+	// Partly paid, with payments listed.
+	inv.Status, inv.AmountPaid = domain.InvoiceStatusUnpaid, 500
+	inv.Payments = []domain.InvoicePayment{
+		{PaidOn: day("2026-12-02"), Amount: 300, Method: domain.PayCash},
+		{PaidOn: day("2026-12-04"), Amount: 200, Method: domain.PayCheck, Reference: "#1042"},
+	}
+	if data, err := renderInvoice("Rivera Coffee", inv, day("2026-12-07")); err != nil || !bytes.HasPrefix(data, []byte("%PDF-")) {
+		t.Fatalf("partly paid: %v", err)
+	}
 	if got := fileSlug(CustomerName(inv.Customer)); got == "" {
 		t.Error("file name should include the customer")
 	}

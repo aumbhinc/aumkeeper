@@ -19,6 +19,10 @@ var (
 	ErrAlreadyInvoiced = errors.New("this order already has an invoice")
 	// ErrInvoiceStatus: only unpaid invoices can be marked paid or voided.
 	ErrInvoiceStatus = errors.New("only unpaid invoices can be marked paid or voided")
+
+	// ErrInvoiceHasPayments is returned when voiding an invoice that has
+	// payments: remove them first.
+	ErrInvoiceHasPayments = errors.New("this invoice has payments; remove them before voiding it")
 )
 
 type InvoiceService struct {
@@ -76,8 +80,11 @@ func (s *InvoiceService) SetInvoiceStatus(ctx context.Context, workspaceID, invo
 		return ErrInvoiceStatus
 	}
 	err := s.repo.SetStatus(ctx, workspaceID, invoiceID, status, s.Today())
-	if errors.Is(err, repository.ErrStatusChange) {
+	switch {
+	case errors.Is(err, repository.ErrStatusChange):
 		return ErrInvoiceStatus
+	case errors.Is(err, repository.ErrHasPayments):
+		return ErrInvoiceHasPayments
 	}
 	return err
 }

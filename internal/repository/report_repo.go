@@ -60,9 +60,11 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	if err := db.QueryRow(ctx, `
 		SELECT
 		  COALESCE(SUM(amount) FILTER (WHERE status <> 'void' AND issue_date BETWEEN $2 AND $3), 0)::float8,
-		  COALESCE(SUM(amount) FILTER (WHERE status = 'paid' AND paid_on BETWEEN $2 AND $3), 0)::float8,
-		  COALESCE(SUM(amount) FILTER (WHERE status = 'unpaid'), 0)::float8,
-		  COALESCE(SUM(amount) FILTER (WHERE status = 'unpaid' AND due_date < $4), 0)::float8,
+		  (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p
+		     JOIN invoices pi ON pi.id = p.invoice_id
+		     WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on BETWEEN $2 AND $3),
+		  COALESCE(SUM(amount - amount_paid) FILTER (WHERE status = 'unpaid'), 0)::float8,
+		  COALESCE(SUM(amount - amount_paid) FILTER (WHERE status = 'unpaid' AND due_date < $4), 0)::float8,
 		  COUNT(*) FILTER (WHERE status = 'unpaid' AND due_date < $4)
 		FROM invoices WHERE workspace_id = $1`,
 		ws, from, to, today).Scan(&s.Invoiced, &s.Collected, &s.Outstanding, &s.Overdue, &s.OverdueCount); err != nil {
