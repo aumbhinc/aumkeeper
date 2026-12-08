@@ -1,0 +1,98 @@
+{{/*
+feedback_widget: a "Send feedback" button and form, on every app page.
+
+  {{ template "feedback_widget" }}
+
+Phones and tablets get a small round button above the tab bar; wide screens
+open it from the side menu ([data-feedback-open]). The message is sent to
+POST /feedback with the page it came from.
+*/}}
+{{ define "feedback_widget" }}
+<style>
+.fb-fab{position:fixed;z-index:31;right:14px;bottom:calc(68px + env(safe-area-inset-bottom,0px));width:48px;height:48px;border-radius:24px;border:0;
+  background:#0a66ff;color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(10,102,255,.35);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s}
+.fb-fab:active{transform:scale(.92)}
+.fb-fab svg{width:24px;height:24px}
+@media (min-width:1024px){.fb-fab{display:none}}
+@media print{.fb-fab{display:none}}
+.fb-dialog{border:0;border-radius:20px;padding:0;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 24px);box-shadow:0 20px 60px rgba(0,0,0,.25);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;color:#0b0c0e;background:#fff}
+.fb-dialog::backdrop{background:rgba(0,0,0,.35)}
+@media (prefers-color-scheme:dark){.fb-dialog{background:#1c1c1e;color:#f5f5f7}.fb-dialog textarea{background:#2c2c2e;color:#f5f5f7;border-color:#3a3a3c}.fb-kind label{background:#2c2c2e}}
+.fb-dialog form{padding:20px;margin:0}
+.fb-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.fb-head h2{font-size:20px;margin:0}
+.fb-x{width:44px;height:44px;border:0;background:none;font-size:26px;line-height:1;color:#8e8e93;cursor:pointer;border-radius:22px;margin-right:-10px}
+.fb-sub{color:#6b7280;font-size:14px;margin:0 0 14px}
+.fb-kind{display:flex;gap:8px;margin:0 0 12px;padding:0;border:0}
+.fb-kind label{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;background:#f3f4f6;font-size:15px;font-weight:600;cursor:pointer}
+.fb-kind input{position:absolute;opacity:0;pointer-events:none}
+.fb-kind label:has(input:checked){background:#0a66ff;color:#fff}
+.fb-kind label:has(input:focus-visible){outline:3px solid rgba(10,102,255,.45)}
+.fb-dialog textarea{width:100%;box-sizing:border-box;min-height:120px;resize:vertical;font:inherit;font-size:16px;padding:12px;border:1px solid #d6dee8;border-radius:12px}
+.fb-send{margin-top:12px;width:100%;min-height:48px;border:0;border-radius:14px;background:#0a66ff;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer}
+.fb-send[disabled]{opacity:.6}
+.fb-msg{font-size:14px;margin:10px 0 0;min-height:1em}
+.fb-msg.err{color:#d70015}
+.fb-done{text-align:center;padding:28px 20px}
+.fb-done .big{font-size:40px}
+</style>
+<button class="fb-fab" type="button" data-feedback-open aria-label="Send feedback">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+</button>
+<dialog class="fb-dialog" id="fb-dialog" aria-labelledby="fb-title">
+  <form method="POST" action="/feedback" id="fb-form">
+    <div class="fb-head"><h2 id="fb-title">Send feedback</h2><button class="fb-x" type="button" data-feedback-close aria-label="Close">×</button></div>
+    <p class="fb-sub">Tell us what's not working, what you wish it did, or what you love. We read every message.</p>
+    <fieldset class="fb-kind">
+      <legend class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Type</legend>
+      <label><input type="radio" name="kind" value="problem" checked>Problem</label>
+      <label><input type="radio" name="kind" value="idea">Idea</label>
+      <label><input type="radio" name="kind" value="praise">Praise</label>
+    </fieldset>
+    <label for="fb-message" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message</label>
+    <textarea id="fb-message" name="message" maxlength="4000" required placeholder="What happened, or what would help?"></textarea>
+    <input type="hidden" name="page" id="fb-page">
+    <button class="fb-send" type="submit">Send</button>
+    <p class="fb-msg" id="fb-msg" role="status"></p>
+  </form>
+  <div class="fb-done" id="fb-done" hidden>
+    <div class="big" aria-hidden="true">🙏</div>
+    <h2>Thank you!</h2>
+    <p class="fb-sub">We read every message and use it to make AumKeeper better.</p>
+    <button class="fb-send" type="button" data-feedback-close>Done</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const dlg = document.getElementById("fb-dialog");
+  if (!dlg || dlg.dataset.ready) return;
+  dlg.dataset.ready = "1";
+  const form = document.getElementById("fb-form"), done = document.getElementById("fb-done"), msg = document.getElementById("fb-msg");
+  const open = () => {
+    form.hidden = false; done.hidden = true; msg.textContent = ""; msg.className = "fb-msg";
+    document.getElementById("fb-page").value = location.pathname + location.search;
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+    setTimeout(() => document.getElementById("fb-message").focus(), 50);
+  };
+  const close = () => { if (dlg.close) dlg.close(); else dlg.removeAttribute("open"); };
+  document.querySelectorAll("[data-feedback-open]").forEach(b => b.addEventListener("click", (e) => { e.preventDefault(); open(); }));
+  dlg.querySelectorAll("[data-feedback-close]").forEach(b => b.addEventListener("click", close));
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const send = form.querySelector(".fb-send");
+    if (!form.message.value.trim()) { msg.textContent = "Write a short message first."; msg.className = "fb-msg err"; return; }
+    send.disabled = true; msg.textContent = "Sending…"; msg.className = "fb-msg";
+    try {
+      const res = await fetch("/feedback", { method: "POST", body: new URLSearchParams(new FormData(form)), headers: { "Accept": "application/json" }, credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Feedback can't be sent right now.");
+      form.reset(); form.hidden = true; done.hidden = false;
+    } catch (err) {
+      msg.textContent = err.message; msg.className = "fb-msg err";
+    } finally { send.disabled = false; }
+  });
+})();
+</script>
+{{ end }}

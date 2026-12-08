@@ -69,6 +69,9 @@ never clash with a page's own styles.
   body:has(.appnav-tabs)::after{content:"";display:block;height:calc(56px + env(safe-area-inset-bottom,0px))}
   body:has(.appnav-tabs) .toolbar{bottom:calc(55px + env(safe-area-inset-bottom,0px)) !important;padding-bottom:10px !important}
 }
+/* Feedback button: lower without a tab bar, higher over a page toolbar. */
+body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+@media (max-width:767px){ body:has(.appnav-tabs):has(.toolbar) .fb-fab{bottom:calc(138px + env(safe-area-inset-bottom,0px))} }
 @media print{.appnav-side,.appnav-tabs{display:none !important}body:has(.appnav-side){margin-left:0 !important}}
 </style>
 
@@ -90,11 +93,13 @@ never clash with a page's own styles.
     <a href="/billing"{{ if eq $a "billing" }} aria-current="page"{{ end }}>{{ icon "card" }}Billing</a>
   </nav>
   <div class="appnav-foot">
+    <button class="appnav-out" type="button" data-feedback-open>{{ icon "message" }}Send feedback</button>
     {{ with .Account.Email }}<div class="appnav-who">{{ . }}</div>{{ end }}
     <form method="POST" action="/auth/logout"><button class="appnav-out" type="submit">{{ icon "logout" }}Sign out</button></form>
   </div>
 </aside>
 
+{{ template "feedback_widget" }}
 {{ if $tabs }}
 <nav class="appnav-tabs" aria-label="Tabs">
   <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>

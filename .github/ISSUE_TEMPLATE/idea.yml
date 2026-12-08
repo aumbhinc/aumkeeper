@@ -1,0 +1,20 @@
+name: Idea
+description: A new feature or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem it solves
+      description: Who has this problem and how often? Link feedback issues.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed change
+  - type: dropdown
+    id: fit
+    attributes:
+      label: Fit with "know your team is doing the work"
+      options: ["Core", "Nice to have", "Off-promise"]
