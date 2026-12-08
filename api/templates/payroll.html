@@ -72,6 +72,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $v := .Payroll }}
 {{ template "staff_tabs" "payroll" }}
 

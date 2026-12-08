@@ -5,6 +5,7 @@
 {{ template "auth_head" . }}
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "billing" "Account" $.Account) }}
 {{ template "auth_nav" . }}
 
 <main class="page wide">

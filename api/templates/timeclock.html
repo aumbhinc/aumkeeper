@@ -166,6 +166,7 @@ nav.back a{color:var(--primary);text-decoration:none}
 </head>
 
 <body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 
 {{ template "staff_tabs" "timeclock" }}
 
