@@ -2,73 +2,117 @@ package services
 
 import (
 	"context"
+	"log"
+	"sync"
 	"time"
 
-	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
 
-// DashboardRecentShifts is how many recent shifts the dashboard lists.
-const DashboardRecentShifts = 8
+const (
+	// DashboardRecentOrders is how many recent orders the dashboard lists.
+	DashboardRecentOrders = 5
+	// LongShift is how long a shift can stay open before the dashboard
+	// asks whether someone forgot to clock out.
+	LongShift = 12 * time.Hour
+)
 
-// DashboardService gathers a workspace's overview from the staff, time
-// clock, customer and team data.
+// DashboardService gathers a workspace's overview from the sales, staff,
+// time clock, customer and team data.
 type DashboardService struct {
-	counts repository.DashboardRepository
-	clock  *TimeClockService
-	loc    *time.Location
-	now    func() time.Time
+	repo  repository.DashboardRepository
+	clock *TimeClockService
+	loc   *time.Location
+	now   func() time.Time
 }
 
-func NewDashboardService(counts repository.DashboardRepository, clock *TimeClockService, loc *time.Location) *DashboardService {
+func NewDashboardService(repo repository.DashboardRepository, clock *TimeClockService, loc *time.Location) *DashboardService {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &DashboardService{counts: counts, clock: clock, loc: loc, now: time.Now}
+	return &DashboardService{repo: repo, clock: clock, loc: loc, now: time.Now}
 }
 
-// Overview is everything the dashboard shows.
+// Overview is everything the dashboard shows. Sections that fail to load
+// are marked, so the rest of the page still works.
 type Overview struct {
 	Now      time.Time // in Location
 	Location *time.Location
 	Counts   repository.DashboardCounts
-	// OnClock are the staff with an open shift, as on the time clock board.
-	OnClock []StaffClockStatus
-	// Week is this week's timesheet (Monday to Sunday).
-	Week Timesheet
-	// Recent are the latest shifts, newest first.
-	Recent []domain.TimeEntry
+
+	// Money is set when sales and invoices were asked for (owners and
+	// admins); MoneyFailed when they could not be loaded.
+	Money        bool
+	MoneyFailed  bool
+	Business     repository.DashboardBusiness
+	RecentOrders []repository.DashboardOrder
+
+	// OnClock are the staff with an open shift, as on the time clock.
+	OnClock     []StaffClockStatus
+	LongShifts  int // open longer than LongShift
+	ClockFailed bool
 }
 
-func (s *DashboardService) Overview(ctx context.Context, workspaceID int) (Overview, error) {
+// Overview loads the dashboard. withMoney adds sales, invoices and recent
+// orders. Only the counts are required: if they fail, so does the call.
+func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMoney bool) (Overview, error) {
 	if workspaceID <= 0 {
 		return Overview{}, ErrNoWorkspace
 	}
 	now := s.now().In(s.loc)
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, s.loc)
-
-	counts, err := s.counts.Counts(ctx, workspaceID, monthStart, now)
-	if err != nil {
-		return Overview{}, err
-	}
-	board, err := s.clock.Board(ctx, workspaceID)
-	if err != nil {
-		return Overview{}, err
-	}
-	week, err := s.clock.WeeklyTimesheet(ctx, workspaceID, now, s.loc)
-	if err != nil {
-		return Overview{}, err
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, s.loc)
+	monthStart := today.AddDate(0, 0, 1-today.Day())
+	prevStart := monthStart.AddDate(0, -1, 0)
+	prevEnd := prevStart.AddDate(0, 0, today.Day()-1)
+	if last := monthStart.AddDate(0, 0, -1); prevEnd.After(last) {
+		prevEnd = last // e.g. March 31 compares with February 28
 	}
 
-	o := Overview{Now: now, Location: s.loc, Counts: counts, Week: week}
-	for _, st := range board.Staff {
-		if st.OpenShift != nil {
-			o.OnClock = append(o.OnClock, st)
+	o := Overview{Now: now, Location: s.loc, Money: withMoney}
+	var (
+		wg        sync.WaitGroup
+		countsErr error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		o.Counts, countsErr = s.repo.Counts(ctx, workspaceID, today)
+	}()
+	go func() {
+		defer wg.Done()
+		board, err := s.clock.Board(ctx, workspaceID)
+		if err != nil {
+			log.Printf("❌ dashboard time clock (workspace %d): %v", workspaceID, err)
+			o.ClockFailed = true
+			return
 		}
+		for _, st := range board.Staff {
+			if st.OpenShift != nil {
+				o.OnClock = append(o.OnClock, st)
+				if st.OpenShift.Duration(now) >= LongShift {
+					o.LongShifts++
+				}
+			}
+		}
+	}()
+	if withMoney {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, err := s.repo.Business(ctx, workspaceID, today, monthStart, prevStart, prevEnd)
+			if err == nil {
+				o.Business = b
+				o.RecentOrders, err = s.repo.RecentOrders(ctx, workspaceID, DashboardRecentOrders)
+			}
+			if err != nil {
+				log.Printf("❌ dashboard sales (workspace %d): %v", workspaceID, err)
+				o.MoneyFailed = true
+			}
+		}()
 	}
-	o.Recent = board.Recent
-	if len(o.Recent) > DashboardRecentShifts {
-		o.Recent = o.Recent[:DashboardRecentShifts]
+	wg.Wait()
+	if countsErr != nil {
+		return Overview{}, countsErr
 	}
 	return o, nil
 }

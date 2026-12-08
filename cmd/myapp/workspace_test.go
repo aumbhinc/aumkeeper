@@ -115,7 +115,7 @@ func TestWorkspaceAccess(t *testing.T) {
 
 	rec := do(alice, http.MethodGet, "/dashboard?welcome=1", nil)
 	body := rec.Body.String()
-	for _, want := range []string{"Hello, Pat", "Alice&#39;s Bakery is ready.", "alice@example.com", `action="/auth/logout"`} {
+	for _, want := range []string{", Pat</h1>", "Alice&#39;s Bakery is ready.", "alice@example.com", `action="/auth/logout"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard missing %q", want)
 		}

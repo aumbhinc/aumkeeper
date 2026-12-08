@@ -606,6 +606,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       if (!confirm("Remove this photo?")) e.preventDefault();
     });
 
+    // Links such as the dashboard's "products to restock" open a segment.
+    var show = params.get("show");
+    if (show && seg.querySelector('[data-seg="' + show.replace(/[^a-z]/g, "") + '"]')) setSeg(show);
+
     // Come back to the product after a photo change.
     var pid = params.get("product");
     if (pid) {

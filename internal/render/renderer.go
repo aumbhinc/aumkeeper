@@ -332,56 +332,87 @@ type InvoiceRow struct {
 type DashboardView struct {
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
-	// CanManage is set for owners and admins (billing, invites).
+	// CanManage is set for owners and admins: they see sales and money.
 	CanManage bool
 
-	ActiveStaff    int
-	TotalStaff     int
-	OnClockCount   int
-	WeekHours      string // e.g. "32h 15m"
-	WeekOvertime   string // "" when there is no overtime
-	WeekRange      string // e.g. "Dec 7 – Dec 13, 2026"
-	Customers      int
-	NewCustomers   int // this month
-	Members        int
-	PendingInvites int
+	Greeting string // "Good morning"
+	Date     string // "Tuesday, December 8"
+
+	// Money (owners and admins). MoneyFailed hides it with a short note.
+	MoneyFailed  bool
+	SalesToday   string
+	OrdersToday  int
+	TodayTrend   Trend
+	Week         []DashboardBar // the last 7 days, ending today
+	WeekTotal    string
+	SalesMonth   string
+	OrdersMonth  int
+	MonthTrend   Trend
+	Owed         string
+	Overdue      string // "" when nothing is past due
+	RecentOrders []DashboardOrder
+
+	// Attention lists what needs someone today; empty means all caught up.
+	Attention []AttentionItem
+
+	OnClock      []DashboardOnClock
+	OnClockCount int
+	ClockFailed  bool
+
 	OpenTasks      int
 	OverdueTasks   int
-
-	Days    []DashboardDay
-	OnClock []DashboardOnClock
-	Recent  []DashboardShift
+	ActiveStaff    int
+	Members        int
+	PendingInvites int
 
 	// Setup is the getting-started checklist; hidden once every step is done.
-	Setup     []SetupStep
-	SetupDone int
+	Setup        []SetupStep
+	SetupDone    int
+	SetupPercent int
 }
 
-// DashboardDay is one bar of the hours-this-week chart.
-type DashboardDay struct {
+// Trend compares a number with an earlier one: "▲ 12% vs last Tuesday".
+type Trend struct {
+	Text string
+	Up   bool
+	Down bool
+}
+
+// DashboardBar is one day of the sales chart.
+type DashboardBar struct {
 	Label   string // "Mon"
-	Hours   string // "7h 30m", or "" for none
-	Short   string // "7.5h", for narrow screens
-	Percent int    // bar height relative to the busiest day
+	Amount  string // "$120.00"
+	Percent int    // height relative to the best day; 0 for none
 	Today   bool
+}
+
+// AttentionItem is one thing that needs doing, linking to where it's done.
+type AttentionItem struct {
+	Icon   string // icon name, see the "icon" template helper
+	Tone   string // "red", "orange" or "blue"
+	Title  string // "3 invoices overdue"
+	Detail string // "$1,240.00 past due"
+	Href   string
 }
 
 // DashboardOnClock is someone clocked in right now.
 type DashboardOnClock struct {
-	Name  string
-	Role  string
-	Since string // "9:02 AM"
-	For   string // "3h 12m"
+	Name     string
+	Initials string
+	Role     string
+	Since    string // "9:02 AM"
+	For      string // "3h 12m"
+	Long     bool   // open for 12 hours or more
 }
 
-// DashboardShift is one recent shift.
-type DashboardShift struct {
-	Name   string
-	Date   string // "Mon, Dec 7"
-	In     string
-	Out    string // "" while open
-	Length string
-	Open   bool
+// DashboardOrder is one recent order.
+type DashboardOrder struct {
+	Number      string // "ORD-0012"
+	Customer    string
+	Date        string // "Today", "Yesterday" or "Dec 3"
+	Total       string
+	Status      string // open, fulfilled, cancelled
+	StatusLabel string
 }
 
 // SetupStep is one getting-started task.
