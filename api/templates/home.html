@@ -1,356 +1,346 @@
 {{ define "home" }}
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-<title>AumKeeper • Business Operating System</title>
-
-<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>AumKeeper · Know your team is doing the work</title>
+<meta name="description" content="Tasks, time clock, performance ratings and training for small businesses, with products, customers, orders and invoices in the same simple app. 14-day free trial, no card needed.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AumKeeper">
+<meta property="og:title" content="AumKeeper · Know your team is doing the work">
+<meta property="og:description" content="Assign tasks, track time, rate the work and train your team, with your products, customers and orders in one simple app.">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66ff'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
 <style>
 :root{
-    --primary:#0ea5e9;
-    --primary-dark:#0284c7;
-
-    --bg:#f5f7fb;
-    --card:#ffffff;
-    --border:#e5eaf1;
-
-    --text:#0f172a;
-    --muted:#64748b;
-
-    --shadow:
-        0 2px 6px rgba(0,0,0,0.04),
-        0 10px 30px rgba(15,23,42,0.06);
-
-    --radius:18px;
+  --bg:#ffffff; --bg-2:#f6f7f9; --card:#fff; --line:#e6e8ec;
+  --text:#0b0c0e; --muted:#5f6672; --faint:#9aa1ab;
+  --tint:#0a66ff; --tint-dark:#0050d6; --tint-soft:#eaf2ff;
+  --green:#11845b; --orange:#c25400; --red:#d70015;
+  --radius:20px; --ease:cubic-bezier(.32,.72,0,1);
 }
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
+body{background:var(--bg);color:var(--text);font:17px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+:focus-visible{outline:3px solid rgba(10,102,255,.45);outline-offset:3px;border-radius:10px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.ic{width:22px;height:22px;flex:none}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
-*{
-    margin:0;
-    padding:0;
-    box-sizing:border-box;
-    font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;
-}
+/* Nav */
+.nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.8);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid transparent;transition:border-color .2s}
+.nav.scrolled{border-bottom-color:var(--line)}
+.nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700;font-size:19px;text-decoration:none;margin-right:auto}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2f7bff,#0a52d6);color:#fff;display:grid;place-items:center;font-size:16px}
+.nav-links{display:flex;gap:4px}
+.nav-links a{text-decoration:none;color:var(--muted);font-size:15px;padding:10px 12px;border-radius:10px;min-height:44px;display:inline-flex;align-items:center}
+.nav-links a:hover{color:var(--text);background:var(--bg-2)}
+@media(max-width:760px){.nav-links{display:none}}
 
-body{
-    background:var(--bg);
-    color:var(--text);
-}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:14px;border:0;font:inherit;font-weight:600;font-size:16px;cursor:pointer;text-decoration:none;touch-action:manipulation;transition:background .15s,transform .12s var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--tint);color:#fff}
+.btn.primary:hover{background:var(--tint-dark)}
+.btn.ghost{background:var(--bg-2);color:var(--tint)}
+.btn.ghost:hover{background:#eceef2}
+.btn.small{min-height:46px;padding:0 16px;font-size:15px}
 
-/* =========================
-   TOP NAV
-========================= */
+/* Hero */
+.hero{padding:72px 0 40px;text-align:center}
+.eyebrow{display:inline-block;font-size:14px;font-weight:600;color:var(--tint);background:var(--tint-soft);padding:6px 12px;border-radius:999px;margin-bottom:20px}
+.hero h1{font-size:clamp(38px,7vw,68px);line-height:1.04;letter-spacing:-.035em;font-weight:800;max-width:860px;margin:0 auto}
+.hero .lead{font-size:clamp(18px,2.4vw,21px);color:var(--muted);max-width:660px;margin:20px auto 32px}
 
-.nav{
-    position:sticky;
-    top:0;
-    z-index:50;
+.signup{max-width:520px;margin:0 auto}
+.signup .row{display:flex;gap:10px}
+.signup input{flex:1;min-width:0;min-height:52px;padding:0 16px;font:inherit;font-size:17px;border:1px solid var(--line);border-radius:14px;background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
+.signup input:focus{border-color:var(--tint);box-shadow:0 0 0 4px rgba(10,102,255,.12)}
+.signup .btn{min-height:52px;white-space:nowrap}
+.signup .fine{font-size:14px;color:var(--muted);margin-top:12px}
+.alert{margin:0 auto 14px;max-width:520px;padding:12px 14px;border-radius:12px;font-size:15px;text-align:left}
+.alert-error{background:#fef2f2;color:#b91c1c}
+.alert-notice{background:#f0fdf4;color:#15803d}
+@media(max-width:520px){.signup .row{flex-direction:column}}
 
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
+/* Product picture: a phone showing a staff scorecard, beside a task list. */
+.showcase{position:relative;max-width:980px;margin:56px auto 0;padding:0 20px;display:grid;grid-template-columns:1fr 320px 1fr;gap:24px;align-items:center}
+.phone{grid-column:2;background:#0b0c0e;border-radius:44px;padding:12px;box-shadow:0 30px 80px rgba(15,23,42,.18),0 8px 20px rgba(15,23,42,.08)}
+.screen{background:var(--bg-2);border-radius:34px;overflow:hidden;padding:18px 14px 20px;text-align:left}
+.screen .top{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.avatar{width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,#7aa7ff,#3d6fe0);color:#fff;display:grid;place-items:center;font-weight:700}
+.screen .name{font-weight:700;font-size:17px;line-height:1.2}
+.screen .role{font-size:13px;color:var(--muted)}
+.mini{background:#fff;border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.mini .k{font-size:12px;color:var(--muted);font-weight:600}
+.mini .v{font-size:28px;font-weight:800;letter-spacing:-.02em}
+.stars{color:#f59e0b;letter-spacing:1px;font-size:15px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpis .mini{margin:0}
+.kpis .v{font-size:22px}
+.bar{display:flex;justify-content:space-between;font-size:13px;margin:8px 0 4px}
+.meter{height:6px;border-radius:3px;background:#eef0f3;overflow:hidden}
+.meter span{display:block;height:100%;border-radius:3px;background:var(--green)}
+.side-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 10px 30px rgba(15,23,42,.06);font-size:14px;text-align:left}
+.side-card h4{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:8px}
+.task{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #f0f1f3}
+.task:first-of-type{border-top:0}
+.check{width:20px;height:20px;border-radius:50%;border:2px solid var(--faint);flex:none}
+.check.done{background:var(--green);border-color:var(--green)}
+.task .t{flex:1}
+.task.done .t{color:var(--faint);text-decoration:line-through}
+.tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
+.tag.late{background:#fde8ea;color:var(--red)}
+.tag.train{background:#ede9fe;color:#5b21b6}
+.tag.ok{background:#e3f6ee;color:var(--green)}
+@media(max-width:900px){.showcase{grid-template-columns:1fr;max-width:360px}.phone{grid-column:1}.side-card{display:none}}
 
-    padding:16px 24px;
+/* Sections */
+section.block{padding:96px 0}
+section.alt{background:var(--bg-2)}
+.head{text-align:center;max-width:680px;margin:0 auto 48px}
+.head h2{font-size:clamp(30px,4.6vw,44px);line-height:1.1;letter-spacing:-.03em;font-weight:800}
+.head p{color:var(--muted);font-size:18px;margin-top:14px}
 
-    background:rgba(255,255,255,0.7);
-    backdrop-filter:blur(14px);
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:s}
+.step{background:#fff;border-radius:var(--radius);padding:28px}
+.step .n{width:36px;height:36px;border-radius:50%;background:var(--tint);color:#fff;display:grid;place-items:center;font-weight:700;margin-bottom:16px}
+.step h3{font-size:20px;letter-spacing:-.01em;margin-bottom:6px}
+.step p{color:var(--muted);font-size:16px}
 
-    border-bottom:1px solid var(--border);
-}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.feature{border:1px solid var(--line);border-radius:var(--radius);padding:24px;background:#fff}
+.feature .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);margin-bottom:14px}
+.feature h3{font-size:18px;margin-bottom:6px;letter-spacing:-.01em}
+.feature p{color:var(--muted);font-size:15px}
+.feature.wide{grid-column:span 3;display:grid;grid-template-columns:auto 1fr;gap:6px 18px;align-items:start;background:linear-gradient(135deg,#f4f8ff,#fff)}
+.feature.wide .badge{grid-row:span 2;margin:0}
+@media(max-width:900px){.steps,.features{grid-template-columns:1fr}.feature.wide{grid-column:auto}}
 
-.brand{
-    display:flex;
-    align-items:center;
-    gap:10px;
-    font-weight:700;
-    font-size:18px;
-}
+/* Pricing */
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:900px;margin:0 auto}
+.plan{background:#fff;border:1px solid var(--line);border-radius:24px;padding:32px;display:flex;flex-direction:column}
+.plan.featured{border:2px solid var(--tint);position:relative}
+.plan .label{position:absolute;top:-13px;left:32px;background:var(--tint);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+.plan h3{font-size:22px}
+.plan .for{color:var(--muted);font-size:15px;margin-top:4px}
+.price{font-size:48px;font-weight:800;letter-spacing:-.03em;margin:18px 0 2px}
+.price small{font-size:16px;font-weight:500;color:var(--muted);letter-spacing:0}
+.plan ul{list-style:none;margin:20px 0 28px;flex:1}
+.plan li{display:flex;gap:10px;padding:7px 0;font-size:16px}
+.plan li .ic{color:var(--green);width:20px;height:20px;margin-top:2px}
+.plan .btn{width:100%}
+.pay-note{text-align:center;color:var(--muted);font-size:15px;margin-top:24px}
+@media(max-width:760px){.plans{grid-template-columns:1fr}}
 
-.brand-icon{
-    width:34px;
-    height:34px;
-    border-radius:10px;
-    background:linear-gradient(135deg,var(--primary),var(--primary-dark));
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    color:white;
-}
+/* FAQ */
+.faq{max-width:760px;margin:0 auto}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 4px;font-weight:600;font-size:18px;min-height:44px;touch-action:manipulation}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary .ic{transition:transform .25s var(--ease);color:var(--faint)}
+.faq details[open] summary .ic{transform:rotate(45deg)}
+.faq details p{color:var(--muted);padding:0 4px 20px;font-size:16px}
 
-/* =========================
-   HERO
-========================= */
+/* Closing */
+.closing{text-align:center;padding:96px 0}
+.closing h2{font-size:clamp(32px,5vw,48px);letter-spacing:-.03em;line-height:1.08;font-weight:800;margin-bottom:12px}
+.closing p{color:var(--muted);font-size:18px;margin-bottom:28px}
 
-.hero{
-    max-width:1000px;
-    margin:0 auto;
-    padding:80px 20px 40px;
-    text-align:center;
-}
+footer{border-top:1px solid var(--line);padding:28px 0 calc(28px + env(safe-area-inset-bottom));color:var(--muted);font-size:14px}
+footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+footer a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
+footer a:hover{color:var(--text)}
 
-.hero h1{
-    font-size:44px;
-    font-weight:800;
-    letter-spacing:-0.02em;
-    margin-bottom:14px;
-}
-
-.hero p{
-    font-size:18px;
-    color:var(--muted);
-    margin-bottom:30px;
-}
-
-/* =========================
-   AUTH CARD
-========================= */
-
-.auth-card{
-    max-width:520px;
-    margin:0 auto;
-    background:var(--card);
-    border:1px solid var(--border);
-    border-radius:var(--radius);
-    padding:24px;
-    box-shadow:var(--shadow);
-}
-
-.auth-title{
-    font-size:16px;
-    font-weight:600;
-    margin-bottom:12px;
-}
-
-.input-row{
-    display:flex;
-    gap:10px;
-}
-
-input[type="email"]{
-    flex:1;
-    padding:14px;
-    border:1px solid var(--border);
-    border-radius:12px;
-    font-size:15px;
-    outline:none;
-}
-
-input[type="email"]:focus{
-    border-color:var(--primary);
-}
-
-button{
-    padding:14px 18px;
-    border:none;
-    border-radius:12px;
-    cursor:pointer;
-    font-weight:600;
-    transition:0.2s ease;
-}
-
-.btn-primary{
-    background:var(--primary);
-    color:white;
-}
-
-.btn-primary:hover{
-    background:var(--primary-dark);
-}
-
-.alert{
-    margin-bottom:12px;
-    padding:10px 12px;
-    border-radius:10px;
-    font-size:14px;
-    text-align:left;
-}
-
-.alert-error{
-    background:#fef2f2;
-    color:#b91c1c;
-    border:1px solid #fecaca;
-}
-
-.alert-notice{
-    background:#f0fdf4;
-    color:#15803d;
-    border:1px solid #bbf7d0;
-}
-
-.micro{
-    margin-top:10px;
-    font-size:12px;
-    color:var(--muted);
-}
-
-/* =========================
-   FEATURES GRID
-========================= */
-
-.features{
-    max-width:1100px;
-    margin:60px auto;
-    padding:0 20px;
-
-    display:grid;
-    grid-template-columns:repeat(3,1fr);
-    gap:18px;
-}
-
-.card{
-    background:var(--card);
-    border:1px solid var(--border);
-    border-radius:var(--radius);
-    padding:20px;
-    box-shadow:var(--shadow);
-}
-
-.card h3{
-    font-size:15px;
-    margin-bottom:6px;
-}
-
-.card p{
-    font-size:13px;
-    color:var(--muted);
-}
-
-/* =========================
-   TRUST BAR
-========================= */
-
-.trust{
-    text-align:center;
-    margin:40px auto 80px;
-    color:var(--muted);
-    font-size:13px;
-}
-
-/* =========================
-   RESPONSIVE
-========================= */
-
-@media(max-width:900px){
-    .features{
-        grid-template-columns:1fr;
-    }
-
-    .hero h1{
-        font-size:32px;
-    }
-}
-
-@media(max-width:520px){
-    .input-row{
-        flex-direction:column;
-    }
-}
+/* Gentle entrance as sections scroll in. */
+.reveal{opacity:0;transform:translateY(16px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+.reveal.in{opacity:1;transform:none}
+.no-js .reveal{opacity:1;transform:none}
 </style>
-
 </head>
+<body class="no-js">
 
-<body>
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">A</span>AumKeeper</a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn ghost small" href="#start">Sign in</a>
+  </div>
+</header>
 
-<!-- NAV -->
-<div class="nav">
-    <div class="brand">
-        <div class="brand-icon">A</div>
-        AumKeeper
-    </div>
-</div>
-
-<!-- HERO -->
+<main>
 <section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">For small businesses with a team</span>
+    <h1>Know your team is doing the work.</h1>
+    <p class="lead">Assign tasks, track time, rate the work and train people up, with your products, customers, orders and invoices in the same simple app.</p>
 
-    <h1>Run your business from one operating system</h1>
+    {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    <form class="signup" id="start" method="POST" action="/auth/start">
+      <div class="row">
+        <label class="sr-only" for="email">Work email</label>
+        <input id="email" type="email" name="email" placeholder="you@yourbusiness.com" autocomplete="email" inputmode="email" maxlength="254" required>
+        <button class="btn primary" type="submit">Start free trial</button>
+      </div>
+      <p class="fine">14 days free, every feature, no card needed. We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
+    </form>
+  </div>
 
-    <p>
-        Accounting, staff, inventory, CRM, and operations—unified in AumKeeper ERP.
-    </p>
-
-    <!-- AUTH -->
-    <div class="auth-card">
-
-        <div class="auth-title">Start your workspace</div>
-
-        {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
-        {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
-
-        <form method="POST" action="/auth/start">
-
-            <div class="input-row">
-
-                <input
-                    type="email"
-                    name="email"
-                    placeholder="Enter business email"
-                    autocomplete="email"
-                    aria-label="Business email"
-                    maxlength="254"
-                    required
-                />
-
-                <button class="btn-primary" type="submit">
-                    Start Free →
-                </button>
-
-            </div>
-
-        </form>
-
-        <div class="micro">
-            We'll email you a one-time sign-in link. No password needed.<br>
-            Already have a workspace? Enter the same email to sign in.
+  <div class="showcase reveal" aria-label="Example of a staff scorecard in AumKeeper">
+    <div class="side-card" aria-hidden="true">
+      <h4>Today's tasks</h4>
+      <div class="task done"><span class="check done"></span><span class="t">Open the store</span><span class="tag ok">Rated 5</span></div>
+      <div class="task"><span class="check"></span><span class="t">Restock the counter</span><span class="tag late">Late</span></div>
+      <div class="task"><span class="check"></span><span class="t">Watch till training</span><span class="tag train">Training</span></div>
+    </div>
+    <div class="phone" aria-hidden="true">
+      <div class="screen">
+        <div class="top"><span class="avatar">JD</span><div><div class="name">Jane Doe</div><div class="role">Cashier · Rank #1</div></div></div>
+        <div class="mini"><div class="k">Average rating</div><div class="v">4.6 <span class="stars">★★★★★</span></div></div>
+        <div class="kpis">
+          <div class="mini"><div class="k">Completed</div><div class="v">38</div></div>
+          <div class="mini"><div class="k">On time</div><div class="v">92%</div></div>
         </div>
-
+        <div class="mini" style="margin-top:10px">
+          <div class="bar"><span>Work quality</span><strong>4.8</strong></div><div class="meter"><span style="width:96%"></span></div>
+          <div class="bar"><span>Time management</span><strong>4.3</strong></div><div class="meter"><span style="width:86%"></span></div>
+          <div class="bar"><span>Consistency</span><strong>4.5</strong></div><div class="meter"><span style="width:90%"></span></div>
+        </div>
+      </div>
     </div>
-
+    <div class="side-card" aria-hidden="true">
+      <h4>Leaderboard · this week</h4>
+      <div class="task"><strong>1</strong><span class="t">Jane Doe</span><span class="stars">4.6</span></div>
+      <div class="task"><strong>2</strong><span class="t">Sam Patel</span><span class="stars">4.2</span></div>
+      <div class="task"><strong>3</strong><span class="t">Luis Romero</span><span class="stars">3.9</span></div>
+    </div>
+  </div>
 </section>
 
-<!-- FEATURES -->
-<section class="features">
-
-    <div class="card">
-        <h3>Staff Management</h3>
-        <p>Hire, onboard, and manage your workforce in one system.</p>
+<section class="block alt" id="how">
+  <div class="wrap">
+    <div class="head reveal"><h2>Three steps to a team you can count on.</h2><p>No setup project, no consultants. Most businesses are running on day one.</p></div>
+    <div class="steps">
+      <div class="step reveal"><div class="n">1</div><h3>Assign the work</h3><p>Give each person their tasks with a due date and priority. Everyone sees what's theirs.</p></div>
+      <div class="step reveal"><div class="n">2</div><h3>Rate what's done</h3><p>When a task is finished, rate it on completion, quality, timing and consistency in a few taps.</p></div>
+      <div class="step reveal"><div class="n">3</div><h3>Coach and improve</h3><p>Spot who needs help, assign training with videos and photos, and watch the ratings climb.</p></div>
     </div>
-
-    <div class="card">
-        <h3>Accounting Core</h3>
-        <p>Double-entry ledger, financial reporting, and compliance.</p>
-    </div>
-
-    <div class="card">
-        <h3>Inventory Control</h3>
-        <p>Track stock, suppliers, and purchase orders in real time.</p>
-    </div>
-
-    <div class="card">
-        <h3>CRM System</h3>
-        <p>Manage customers, leads, and business relationships.</p>
-    </div>
-
-    <div class="card">
-        <h3>Analytics</h3>
-        <p>Real-time dashboards for business intelligence.</p>
-    </div>
-
-    <div class="card">
-        <h3>Automation</h3>
-        <p>Workflows that reduce manual operations and errors.</p>
-    </div>
-
+  </div>
 </section>
 
-<div class="trust">
-    Built for U.S. businesses. Secure. Scalable. Production-grade ERP infrastructure.
-</div>
+<section class="block" id="features">
+  <div class="wrap">
+    <div class="head reveal"><h2>Everything a small team runs on.</h2><p>One app for your people and your sales, made to work on your phone.</p></div>
+    <div class="features">
+      <div class="feature wide reveal">
+        <span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.8 5.8 21.1l1.4-7L2 9.3l7-.8z"/></svg></span>
+        <h3>Staff performance scorecards</h3>
+        <p>Every person gets a scorecard: tasks done, on-time rate, ratings by category, trends and manager feedback. A leaderboard shows who's excelling and who needs support, by day, week, month or job position. Cancelled tasks never count against anyone.</p>
+      </div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><h3>Tasks</h3><p>Assign, start, finish and rate work. Overdue tasks surface on your dashboard.</p></div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h3>Time clock &amp; timesheets</h3><p>Clock in and out, weekly hours with overtime, and a CSV for payroll.</p></div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></span><h3>Training plans</h3><p>After a low rating, open a plan, assign training tasks and track the improvement.</p></div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></span><h3>Products &amp; stock</h3><p>Prices, costs, margins and photos. Stock updates with every order, with low-stock alerts.</p></div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h3>Customers &amp; orders</h3><p>Customer history, orders and a shareable PDF product catalog.</p></div>
+      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span><h3>Invoices &amp; money</h3><p>Invoice orders, track what's owed and overdue, and see sales at a glance.</p></div>
+    </div>
+  </div>
+</section>
 
+<section class="block alt" id="pricing">
+  <div class="wrap">
+    <div class="head reveal"><h2>Simple pricing.</h2><p>Start free for 14 days with everything unlocked. Choose a plan when you're ready.</p></div>
+    <div class="plans">
+      <div class="plan reveal">
+        <h3>Standard</h3>
+        <p class="for">Run AumKeeper yourself.</p>
+        <div class="price">$69<small> / month</small></div>
+        <ul>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Every feature, now and in the future</li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Unlimited staff, products, customers and orders</li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Help by email</li>
+        </ul>
+        <a class="btn ghost" href="#start">Start free trial</a>
+      </div>
+      <div class="plan featured reveal">
+        <span class="label">Hands-on help</span>
+        <h3>Specialist</h3>
+        <p class="for">A product specialist on site, with you.</p>
+        <div class="price">$2,000<small> / month per location</small></div>
+        <ul>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Everything in Standard</li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>A dedicated on-site product specialist</li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Staff training at your location</li>
+          <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Hands-on help with daily store operations</li>
+        </ul>
+        <a class="btn primary" href="#start">Start free trial</a>
+      </div>
+    </div>
+    <p class="pay-note reveal">Pay by card online, or place an order and pay in person. Choose your plan under Billing after you sign up.</p>
+  </div>
+</section>
+
+<section class="block" id="faq">
+  <div class="wrap">
+    <div class="head reveal"><h2>Questions, answered.</h2></div>
+    <div class="faq">
+      <details><summary>Do I need a card to try it?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>No. Sign up with your email and you get 14 days with every feature unlocked. No card, no password.</p></details>
+      <details><summary>What happens when the trial ends?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Nothing is deleted. You can still see everything; saving changes pauses until you choose a plan.</p></details>
+      <details><summary>Can I pay in person?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes, for either plan. Place an order under Billing and we'll contact you to take payment, then switch your plan on. You can also pay by card online.</p></details>
+      <details><summary>How is the Specialist plan priced?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>$2,000 a month for each location. It includes everything in Standard, plus a dedicated product specialist who trains your staff on site and helps with daily store operations.</p></details>
+      <details><summary>Does it work on my phone?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. AumKeeper runs in your phone's browser, with nothing to install. Add it to your home screen for one-tap access.</p></details>
+      <details><summary>Is my staff's information safe?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Social Security numbers are encrypted when stored, sign-in uses one-time email links instead of passwords, and each business's data is kept separate. Ratings and feedback are visible only to owners and admins.</p></details>
+      <details><summary>Can I cancel?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Card plans can be cancelled any time from Billing. In-person plans simply run until the end of the period you paid for.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="closing alt">
+  <div class="wrap reveal">
+    <h2>Run a team you can count on.</h2>
+    <p>Free for 14 days. Set up in minutes.</p>
+    <a class="btn primary" href="#start" style="min-width:220px">Start free trial</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© AumKeeper, Inc.</span>
+    <span><a href="#pricing">Pricing</a> · <a href="#faq">FAQ</a> · <a href="#start">Sign in</a></span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  document.body.classList.remove("no-js");
+  const nav = document.getElementById("nav");
+  const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
+  addEventListener("scroll", onScroll, { passive: true }); onScroll();
+
+  // Buttons that lead to sign-up put the cursor in the email field.
+  document.querySelectorAll('a[href="#start"]').forEach(a => a.addEventListener("click", () => {
+    setTimeout(() => document.getElementById("email").focus({ preventScroll: true }), 400);
+  }));
+
+  const items = document.querySelectorAll(".reveal");
+  if (!("IntersectionObserver" in window)) { items.forEach(el => el.classList.add("in")); return; }
+  const io = new IntersectionObserver((entries) => entries.forEach(e => {
+    if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }), { rootMargin: "0px 0px -8% 0px" });
+  items.forEach(el => io.observe(el));
+})();
+</script>
 </body>
 </html>
-
 {{ end }}

@@ -226,6 +226,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var reportService *services.ReportService
 	var ledgerService *services.LedgerService
 	var payrollService *services.PayrollService
+	var performanceService *services.PerformanceService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -243,6 +244,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			repository.NewTimeEntryRepository(repos),
 		)
 		taskService = services.NewTaskService(repository.NewTaskRepository(repos))
+		performanceService = services.NewPerformanceService(
+			repository.NewPerformanceRepository(repos), staffRepo, taskService, config.Location(),
+		)
 		dashboardService = services.NewDashboardService(
 			repository.NewDashboardRepository(repos),
 			timeClockService,
@@ -253,7 +257,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
-		billingService = newBillingService(repos)
+		billingService = newBillingService(repos).WithMailer(mailer)
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
 		if feedbackInbox == "" {
 			feedbackInbox = os.Getenv("SALES_EMAIL")
@@ -289,7 +293,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	})
 
 	// Routes
-	mux.Handle("/", handlers.NewHomeHandler(renderer))
+	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	// App pages need a signed-in user with a workspace (in DB mode), and
 	// saving needs a trial or paid plan that has not ended.
 	protect := func(h http.Handler) http.Handler {
@@ -304,6 +308,8 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/addtask", tasksHandler)
 	mux.Handle("POST /tasks/{id}/action", tasksHandler)
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
+	// Staff performance: owners and admins only (checked by the handler).
+	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
@@ -346,6 +352,10 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/admin/feedback/", feedbackHandler)
 	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
 	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
+	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
+	adminBilling := handlers.RequireWorkspace(onboardingService, handlers.NewAdminBillingHandler(renderer, billingService))
+	mux.Handle("/admin/billing", adminBilling)
+	mux.Handle("/admin/billing/", adminBilling)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
@@ -368,9 +378,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 // billing page still shows the plan, but checkout is disabled.
 func newBillingService(repos *repository.Repositories) *services.BillingService {
 	cfg := services.BillingConfig{
-		PriceID:       os.Getenv("STRIPE_PRICE_ID"),
-		WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
-		BaseURL:       os.Getenv("BASE_URL"),
+		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
+		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
+		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:           os.Getenv("BASE_URL"),
+		SalesEmail:        os.Getenv("SALES_EMAIL"),
+		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
 	}
 	var api services.StripeAPI
 	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {

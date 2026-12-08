@@ -23,6 +23,15 @@ type Subscription struct {
 	Plan        string
 	TrialEndsAt time.Time // zero unless the workspace has had a trial
 
+	// Locations is how many locations the plan covers (Specialist is
+	// priced per location); 1 for Standard.
+	Locations int
+	// PaymentMethod is PayByCard (Stripe) or PayInPerson.
+	PaymentMethod string
+	// PaidThrough is the last day an in-person plan is paid for (midnight
+	// UTC), or nil for card plans.
+	PaidThrough *time.Time
+
 	// Stripe IDs; empty until the workspace starts checkout.
 	StripeCustomerID     string
 	StripeSubscriptionID string
@@ -68,4 +77,102 @@ func (s Subscription) TrialDaysLeft(now time.Time) int {
 		return 0
 	}
 	return int(math.Ceil(s.TrialEndsAt.Sub(now).Hours() / 24))
+}
+
+// Payment methods.
+const (
+	PayByCard   = "card"
+	PayInPerson = "in_person"
+)
+
+// InPersonGrace is how long an in-person plan keeps working, past due,
+// after the last paid day before it ends.
+const InPersonGrace = 14 * 24 * time.Hour
+
+// Plan keys.
+const (
+	PlanStandard   = "standard"
+	PlanSpecialist = "specialist"
+)
+
+// MaxLocations is the most locations one plan can cover.
+const MaxLocations = 500
+
+// PlanOption is a plan a workspace can choose.
+type PlanOption struct {
+	Key  string
+	Name string
+	// MonthlyCents is the price per month, per location when PerLocation.
+	MonthlyCents int
+	PerLocation  bool
+	Summary      string
+	Includes     []string
+}
+
+// Plans lists the plans, cheapest first.
+var Plans = []PlanOption{
+	{
+		Key: PlanStandard, Name: "Standard", MonthlyCents: 6900,
+		Summary: "Run AumKeeper yourself.",
+		Includes: []string{
+			"Every feature, now and in the future",
+			"Unlimited staff, products, customers and orders",
+			"Help by email",
+		},
+	},
+	{
+		Key: PlanSpecialist, Name: "Specialist", MonthlyCents: 200000, PerLocation: true,
+		Summary: "A dedicated product specialist on site at each location.",
+		Includes: []string{
+			"Everything in Standard",
+			"A dedicated on-site product specialist",
+			"Staff training at your location",
+			"Hands-on help with daily store operations",
+		},
+	},
+}
+
+// PlanByKey returns a plan by its key.
+func PlanByKey(key string) (PlanOption, bool) {
+	for _, p := range Plans {
+		if p.Key == key {
+			return p, true
+		}
+	}
+	return PlanOption{}, false
+}
+
+// MonthlyTotalCents is what the plan costs per month for locations.
+func (p PlanOption) MonthlyTotalCents(locations int) int {
+	if !p.PerLocation || locations < 1 {
+		return p.MonthlyCents
+	}
+	return p.MonthlyCents * locations
+}
+
+// Plan order statuses.
+const (
+	OrderPending   = "pending"
+	OrderActivated = "activated"
+	OrderCancelled = "cancelled"
+)
+
+// PlanOrder is a request for a plan that is paid in person. Someone at
+// AumKeeper confirms the payment and activates it.
+type PlanOrder struct {
+	ID             int
+	WorkspaceID    int
+	WorkspaceName  string // filled by list queries
+	Plan           string
+	Locations      int
+	ContactName    string
+	ContactPhone   string
+	Notes          string
+	Status         string
+	CreatedBy      int
+	CreatedByEmail string
+	CreatedAt      time.Time
+	MonthsPaid     int
+	ActivatedAt    *time.Time
+	ActivatedBy    string
 }

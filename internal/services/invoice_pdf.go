@@ -1,0 +1,244 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+
+	"github.com/go-pdf/fpdf"
+)
+
+// InvoicePDF is a printable invoice.
+type InvoicePDF struct {
+	FileName string // e.g. "inv-0007-rivera-coffee.pdf"
+	PDF      []byte
+}
+
+// InvoicePDF renders one invoice as a US Letter PDF, with business as the
+// sender's name. It returns repository.ErrNotFound for an invoice that is
+// not in the workspace.
+func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID int, business string) (InvoicePDF, error) {
+	invoices, err := s.ListInvoices(ctx, workspaceID)
+	if err != nil {
+		return InvoicePDF{}, err
+	}
+	for _, inv := range invoices {
+		if inv.ID != invoiceID {
+			continue
+		}
+		data, err := renderInvoice(business, inv, s.Today())
+		if err != nil {
+			return InvoicePDF{}, fmt.Errorf("render invoice: %w", err)
+		}
+		name := strings.ToLower(inv.Code())
+		if slug := fileSlug(CustomerName(inv.Customer)); slug != "" {
+			name += "-" + slug
+		}
+		return InvoicePDF{FileName: name + ".pdf", PDF: data}, nil
+	}
+	return InvoicePDF{}, repository.ErrNotFound
+}
+
+func renderInvoice(business string, inv domain.Invoice, today interface{ Format(string) string }) ([]byte, error) {
+	pdf := fpdf.New("P", "mm", "Letter", "")
+	tr := pdf.UnicodeTranslatorFromDescriptor("")
+	const (
+		margin = 18.0
+		day    = "Jan 2, 2006"
+	)
+	pageW, pageH := pdf.GetPageSize()
+	contentW := pageW - 2*margin
+	from := oneLine(business, 80)
+	if from == "" {
+		from = "Invoice"
+	}
+
+	pdf.SetTitle(inv.Code()+" from "+from, true)
+	pdf.SetCreator("AumKeeper", true)
+	pdf.SetMargins(margin, margin, margin)
+	pdf.SetAutoPageBreak(true, 22)
+	pdf.SetFooterFunc(func() {
+		pdf.SetY(-16)
+		pdf.SetFont("Helvetica", "", 8)
+		pdf.SetTextColor(148, 163, 184)
+		pdf.CellFormat(contentW/2, 6, tr(inv.Code()+" - order "+inv.Order.Code()), "", 0, "L", false, 0, "")
+		pdf.CellFormat(contentW/2, 6, fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), "", 0, "R", false, 0, "")
+	})
+	pdf.AliasNbPages("{nb}")
+	pdf.AddPage()
+
+	// Top band and heading.
+	pdf.SetFillColor(10, 102, 255)
+	pdf.Rect(0, 0, pageW, 4, "F")
+	pdf.SetXY(margin, margin)
+	pdf.SetFont("Helvetica", "B", 18)
+	pdf.SetTextColor(15, 23, 42)
+	pdf.CellFormat(contentW*0.6, 9, tr(fit(pdf, from, contentW*0.6)), "", 0, "L", false, 0, "")
+	pdf.SetFont("Helvetica", "B", 24)
+	pdf.SetTextColor(10, 102, 255)
+	pdf.CellFormat(contentW*0.4, 9, "INVOICE", "", 1, "R", false, 0, "")
+
+	// Status stamp for paid and void invoices.
+	pdf.SetFont("Helvetica", "", 10)
+	pdf.SetTextColor(100, 116, 139)
+	status := ""
+	switch {
+	case inv.Status == domain.InvoiceStatusPaid:
+		status = "PAID " + inv.PaidOn.Format(day)
+		pdf.SetTextColor(17, 132, 91)
+	case inv.Status == domain.InvoiceStatusVoid:
+		status = "VOID"
+		pdf.SetTextColor(185, 28, 28)
+	}
+	pdf.SetX(margin)
+	pdf.CellFormat(contentW, 6, status, "", 1, "R", false, 0, "")
+
+	// Bill to (left) and invoice facts (right).
+	top := pdf.GetY() + 4
+	pdf.SetXY(margin, top)
+	pdf.SetFont("Helvetica", "B", 8)
+	pdf.SetTextColor(100, 116, 139)
+	pdf.CellFormat(90, 5, "BILL TO", "", 1, "L", false, 0, "")
+	pdf.SetTextColor(15, 23, 42)
+	c := inv.Customer
+	lines := []string{CustomerName(c)}
+	if c.Company != "" && c.Company != lines[0] {
+		lines = append(lines, c.Company)
+	}
+	if c.Street != "" {
+		lines = append(lines, c.Street)
+	}
+	cityLine := strings.TrimSpace(strings.Trim(strings.Join([]string{c.City, c.State}, ", "), ", ") + " " + c.ZipCode)
+	for _, l := range []string{cityLine, c.Email, c.PhoneNumber} {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	for i, l := range lines {
+		style := ""
+		if i == 0 {
+			style = "B"
+		}
+		pdf.SetFont("Helvetica", style, 10)
+		pdf.SetX(margin)
+		pdf.CellFormat(90, 5.5, tr(fit(pdf, oneLine(l, 120), 90)), "", 1, "L", false, 0, "")
+	}
+	leftBottom := pdf.GetY()
+
+	facts := [][2]string{
+		{"Invoice", inv.Code()},
+		{"Issued", inv.IssueDate.Format(day)},
+		{"Due", inv.DueDate.Format(day)},
+		{"Order", inv.Order.Code()},
+	}
+	y := top
+	for _, f := range facts {
+		pdf.SetXY(pageW-margin-70, y)
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.SetTextColor(100, 116, 139)
+		pdf.CellFormat(30, 5.5, f[0], "", 0, "L", false, 0, "")
+		pdf.SetFont("Helvetica", "B", 10)
+		pdf.SetTextColor(15, 23, 42)
+		pdf.CellFormat(40, 5.5, tr(f[1]), "", 0, "R", false, 0, "")
+		y += 5.5
+	}
+	pdf.SetXY(pageW-margin-70, y+2)
+	pdf.SetFillColor(234, 242, 255)
+	pdf.SetFont("Helvetica", "B", 11)
+	pdf.SetTextColor(10, 82, 214)
+	amountLabel := "Amount due"
+	if inv.Status != domain.InvoiceStatusUnpaid {
+		amountLabel = "Total"
+	}
+	pdf.CellFormat(30, 9, " "+amountLabel, "", 0, "L", true, 0, "")
+	pdf.CellFormat(40, 9, money(inv.Amount)+" ", "", 1, "R", true, 0, "")
+	y += 11
+
+	// Items.
+	pdf.SetY(max(leftBottom, y) + 10)
+	cols := []struct {
+		title string
+		w     float64
+		align string
+	}{
+		{"Item", contentW - 28 - 18 - 30 - 32, "L"},
+		{"SKU", 28, "L"},
+		{"Qty", 18, "R"},
+		{"Unit price", 30, "R"},
+		{"Amount", 32, "R"},
+	}
+	header := func() {
+		pdf.SetFont("Helvetica", "B", 8)
+		pdf.SetTextColor(100, 116, 139)
+		pdf.SetDrawColor(226, 232, 240)
+		pdf.SetX(margin)
+		for _, col := range cols {
+			pdf.CellFormat(col.w, 8, strings.ToUpper(col.title), "B", 0, col.align, false, 0, "")
+		}
+		pdf.Ln(-1)
+	}
+	header()
+	for _, it := range inv.Order.Items {
+		if pdf.GetY() > pageH-40 {
+			pdf.AddPage()
+			header()
+		}
+		pdf.SetX(margin)
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.SetTextColor(15, 23, 42)
+		vals := []string{
+			fit(pdf, oneLine(it.Name, 120), cols[0].w-2),
+			fit(pdf, oneLine(it.SKU, 40), cols[1].w-2),
+			fmt.Sprintf("%d", it.Quantity),
+			money(it.UnitPrice),
+			money(it.LineTotal),
+		}
+		for i, col := range cols {
+			pdf.CellFormat(col.w, 8, tr(vals[i]), "B", 0, col.align, false, 0, "")
+		}
+		pdf.Ln(-1)
+	}
+
+	// Total.
+	pdf.Ln(2)
+	pdf.SetX(pageW - margin - 70)
+	pdf.SetFont("Helvetica", "B", 12)
+	pdf.SetTextColor(15, 23, 42)
+	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
+	pdf.CellFormat(40, 9, money(inv.Amount), "", 1, "R", false, 0, "")
+
+	// Notes.
+	if notes := strings.TrimSpace(inv.Order.Notes); notes != "" {
+		pdf.Ln(6)
+		pdf.SetX(margin)
+		pdf.SetFont("Helvetica", "B", 8)
+		pdf.SetTextColor(100, 116, 139)
+		pdf.CellFormat(contentW, 5, "NOTES", "", 1, "L", false, 0, "")
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.SetTextColor(51, 65, 85)
+		pdf.MultiCell(contentW, 5.5, tr(notes), "", "L", false)
+	}
+
+	pdf.Ln(8)
+	pdf.SetX(margin)
+	pdf.SetFont("Helvetica", "", 9)
+	pdf.SetTextColor(100, 116, 139)
+	pdf.CellFormat(contentW, 5, tr("Thank you for your business. Generated "+today.Format(day)+"."), "", 1, "L", false, 0, "")
+
+	if err := pdf.Error(); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := pdf.Output(&out); err != nil {
+		return nil, err
+	}
+	if out.Len() == 0 {
+		return nil, errors.New("empty pdf")
+	}
+	return out.Bytes(), nil
+}

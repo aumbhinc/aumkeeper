@@ -39,6 +39,14 @@ func FuncMap() template.FuncMap {
 		// Usage: {{ currency (neg .Net) }}
 		"neg": func(v float64) float64 { return -v },
 
+		// stars helper: a rating out of five as stars
+		// Usage: {{ stars 3.6 }} → ★★★★☆
+		"stars": render.Stars,
+
+		// starChoices helper: the values offered for a rating, best first
+		// Usage: {{ range starChoices }}…{{ end }}
+		"starChoices": render.StarChoices,
+
 		// add1 helper: increment a counter inside a template loop
 		// Usage: {{ $n = add1 $n }}
 		"add1": func(n int) int { return n + 1 },

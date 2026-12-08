@@ -369,7 +369,8 @@ a.fact span{color:var(--tint)}
             {{ if .Open }}
             <form method="POST" action="/invoices/{{ .ID }}/status"><input type="hidden" name="status" value="paid"><button class="btn go" type="submit">{{ icon "check" }}Mark paid</button></form>
             {{ end }}
-            <button class="btn" type="button" data-print>{{ icon "receipt" }}Print or Save PDF</button>
+            <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
+            <button class="btn" type="button" data-print>Print</button>
             {{ if .Open }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Void {{ .Code }}? This cannot be undone."><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
             {{ end }}

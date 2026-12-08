@@ -23,7 +23,9 @@
 
         {{ with .Billing }}
         {{ if .PlanEnded }}
-        <p>Your free trial has ended. Everything you entered is safe and you can still view it. Subscribe to start saving changes again.</p>
+        <p>Your plan has ended. Everything you entered is safe and you can still view it. Choose a plan below to start saving changes again.</p>
+        {{ else if and .PaymentDue .PayInPerson }}
+        <p>Your paid period has ended. Everything still works for up to 14 more days: place an order below to renew.</p>
         {{ else if .PaymentDue }}
         <p>Your last payment didn't go through. Everything still works while we retry the card. Please update your payment method.</p>
         {{ else if .Paid }}
@@ -32,31 +34,123 @@
         <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}). Subscribe any time; you won't lose anything you've entered.</p>
         {{ end }}
 
+        {{ if .Paid }}
+        <p class="plan-now">
+            <strong>{{ with .CurrentPlan }}{{ . }} plan{{ else }}Paid plan{{ end }}</strong>
+            {{ if gt .Locations 1 }} · {{ .Locations }} locations{{ end }}
+            {{ with .MonthlyTotal }} · {{ . }}/month{{ end }}
+            {{ if .PayInPerson }} · paid in person{{ with .PaidThrough }} through {{ . }}{{ end }}{{ end }}
+        </p>
+        {{ end }}
+
         <div class="billing-actions">
         {{ if .CanManage }}
-            {{ if .Paid }}
+            {{ if and .Paid (not .PayInPerson) }}
             <form method="POST" action="/billing/portal">
                 <button class="btn btn-primary" type="submit">{{ if .PaymentDue }}Update payment method{{ else }}Manage billing{{ end }}</button>
             </form>
-            {{ else if .Enabled }}
-            <form method="POST" action="/billing/checkout">
-                <button class="btn btn-primary" type="submit">Subscribe</button>
-            </form>
-            {{ if .HasPortal }}
+            {{ else if .HasPortal }}
             <form method="POST" action="/billing/portal">
                 <button class="link-button" type="submit">View past invoices</button>
             </form>
             {{ end }}
-            {{ else }}
-            <p class="empty">Online payment isn't set up yet. Please contact support to subscribe.</p>
-            {{ end }}
         {{ else }}
         <p class="empty">Only the workspace owner or an admin can change billing.</p>
         {{ end }}
+        {{ if .IsAdmin }}<a class="link-button" href="/admin/billing">Plan orders (AumKeeper staff)</a>{{ end }}
+        </div>
+    </section>
+
+    {{ with .Pending }}
+    <section class="card">
+        <h2>Your order is waiting for payment</h2>
+        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Monthly }}/month · placed {{ .Placed }}.
+           We'll contact {{ .Contact }}{{ with .Phone }} at {{ . }}{{ end }} to take payment in person, then switch your plan on.</p>
+        {{ if $.Billing.CanManage }}
+        <form method="POST" action="/billing/order/cancel">
+            <input type="hidden" name="id" value="{{ .ID }}">
+            <button class="link-button" type="submit">Cancel order</button>
+        </form>
+        {{ end }}
+    </section>
+    {{ end }}
+
+    <section class="plans">
+        {{ $b := . }}
+        {{ range .Plans }}
+        <div class="card plan-card{{ if .Current }} current{{ end }}">
+            <h2>{{ .Name }}</h2>
+            <div class="price">{{ .Price }}<span>/month{{ if .PerLocation }} per location{{ end }}</span></div>
+            <p class="lead">{{ .Summary }}</p>
+            <ul>{{ range .Includes }}<li>{{ . }}</li>{{ end }}</ul>
+            {{ if .Current }}
+            <p class="badge">Your plan</p>
+            {{ else if and $b.CanManage .CardEnabled (not $b.Paid) }}
+            <form method="POST" action="/billing/checkout" class="plan-form">
+                <input type="hidden" name="plan" value="{{ .Key }}">
+                {{ if .PerLocation }}<label>Locations <input type="number" name="locations" min="1" max="500" value="1" required></label>{{ end }}
+                <button class="btn btn-primary btn-block" type="submit">Pay by card</button>
+            </form>
+            {{ end }}
         </div>
         {{ end }}
     </section>
+
+    {{ if and .CanManage (not .Pending) }}
+    <section class="card" id="order">
+        <h2>Prefer to pay in person?</h2>
+        <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}</p>
+        {{ $e := .OrderErrors }}{{ $f := .OrderForm }}
+        <form method="POST" action="/billing/order" novalidate>
+            <div class="form-grid">
+                <div class="field{{ if index $e "plan" }} has-error{{ end }}">
+                    <label for="o-plan">Plan</label>
+                    <select id="o-plan" name="plan">
+                        {{ range .Plans }}<option value="{{ .Key }}"{{ if eq .Key $f.Plan }} selected{{ end }}>{{ .Name }} · {{ .Price }}/month{{ if .PerLocation }} per location{{ end }}</option>{{ end }}
+                    </select>
+                    {{ with index $e "plan" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+                <div class="field{{ if index $e "locations" }} has-error{{ end }}">
+                    <label for="o-loc">Locations <span class="muted">(Specialist plan)</span></label>
+                    <input id="o-loc" name="locations" type="number" min="1" max="500" value="{{ $f.Locations }}">
+                    {{ with index $e "locations" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+                <div class="field{{ if index $e "contact_name" }} has-error{{ end }}">
+                    <label for="o-name">Contact name</label>
+                    <input id="o-name" name="contact_name" maxlength="120" value="{{ $f.ContactName }}">
+                    {{ with index $e "contact_name" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+                <div class="field{{ if index $e "contact_phone" }} has-error{{ end }}">
+                    <label for="o-phone">Phone</label>
+                    <input id="o-phone" name="contact_phone" type="tel" maxlength="40" value="{{ $f.ContactPhone }}">
+                    {{ with index $e "contact_phone" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+                <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
+                    <label for="o-notes">Notes <span class="muted">(optional)</span></label>
+                    <textarea id="o-notes" name="notes" rows="2" maxlength="1000">{{ $f.Notes }}</textarea>
+                    {{ with index $e "notes" }}<div class="field-error">{{ . }}</div>{{ end }}
+                </div>
+            </div>
+            <button class="btn btn-primary" type="submit">Place order</button>
+        </form>
+    </section>
+    {{ end }}
+    {{ end }}
 </main>
+<style>
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+.plans .card{margin:0}
+.plan-card.current{border:2px solid #0ea5e9}
+.plan-card ul{padding-left:18px;margin:10px 0 16px}
+.price{font-size:2rem;font-weight:700}
+.price span{font-size:14px;font-weight:500;color:#64748b}
+.plan-form label{display:block;margin-bottom:10px;font-size:14px}
+.plan-form input{width:90px;margin-left:8px}
+.plan-now{margin:10px 0}
+.muted{color:#64748b}
+@media(max-width:700px){.plans{grid-template-columns:1fr}}
+</style>
+
 </body>
 </html>
 {{ end }}

@@ -92,7 +92,7 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				data.StaffSummary.OnClock++
 			}
 			for _, t := range row.Tasks {
-				if t.Status != domain.TaskDone {
+				if t.Status == domain.TaskTodo || t.Status == domain.TaskInProgress {
 					row.OpenTasks++
 				}
 			}

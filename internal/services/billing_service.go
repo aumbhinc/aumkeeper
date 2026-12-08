@@ -8,9 +8,12 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/domain"
+	mailer "aumkeeper/internal/mail"
+	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
 
@@ -25,13 +28,21 @@ type StripeAPI interface {
 
 // BillingConfig is the Stripe setup, from the environment.
 type BillingConfig struct {
-	PriceID       string // the plan's Stripe price (price_...)
-	WebhookSecret string // whsec_...
-	BaseURL       string // this app's public origin, for return links
+	PriceID           string // the Standard plan's Stripe price (price_...)
+	SpecialistPriceID string // the Specialist plan's per-location price
+	WebhookSecret     string // whsec_...
+	BaseURL           string // this app's public origin, for return links
+
+	// SalesEmail gets an email for each in-person order ("" for none).
+	SalesEmail string
+	// AdminEmails may see and activate in-person orders from every
+	// workspace: AumKeeper's own staff, not customers.
+	AdminEmails []string
 }
 
-// PaidPlan is the plan name stored for a paying workspace.
-const PaidPlan = "standard"
+// PaidPlan is the plan name stored for a paying workspace with an
+// unknown price.
+const PaidPlan = domain.PlanStandard
 
 var (
 	// ErrBillingDisabled is returned when Stripe is not configured.
@@ -41,24 +52,98 @@ var (
 	ErrAlreadySubscribed = errors.New("already subscribed")
 	// ErrNoBillingAccount is returned for the portal before checkout.
 	ErrNoBillingAccount = errors.New("no billing account yet")
+	// ErrPlanUnavailable is returned for card checkout of a plan whose
+	// Stripe price is not configured.
+	ErrPlanUnavailable = errors.New("this plan can't be paid online yet")
+	// ErrOrderPending is returned when a workspace already has an open
+	// in-person order.
+	ErrOrderPending = errors.New("you already have an order waiting")
+	// ErrOrderNotFound is returned for an order that is not open.
+	ErrOrderNotFound = errors.New("order not found")
 )
+
+// OrderErrors maps order form fields to messages.
+type OrderErrors map[string]string
+
+func (e OrderErrors) Error() string { return "the order is not valid" }
 
 // BillingService connects workspaces to Stripe subscriptions.
 type BillingService struct {
 	repo   repository.SubscriptionRepository
 	stripe StripeAPI // nil: billing disabled
+	mail   mailer.Mailer
 	cfg    BillingConfig
 	now    func() time.Time
 }
 
 func NewBillingService(repo repository.SubscriptionRepository, stripe StripeAPI, cfg BillingConfig) *BillingService {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+	var admins []string
+	for _, e := range cfg.AdminEmails {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			admins = append(admins, e)
+		}
+	}
+	cfg.AdminEmails = admins
 	return &BillingService{repo: repo, stripe: stripe, cfg: cfg, now: time.Now}
 }
 
-// Enabled reports whether checkout can be used.
+// WithMailer sends in-person orders to cfg.SalesEmail through m.
+func (s *BillingService) WithMailer(m mailer.Mailer) *BillingService {
+	s.mail = m
+	return s
+}
+
+// Enabled reports whether card checkout can be used (for Standard).
 func (s *BillingService) Enabled() bool {
 	return s != nil && s.stripe != nil && s.cfg.PriceID != "" && s.cfg.BaseURL != ""
+}
+
+// CardEnabled reports whether a plan can be paid by card online.
+func (s *BillingService) CardEnabled(plan string) bool {
+	return s != nil && s.stripe != nil && s.cfg.BaseURL != "" && s.priceFor(plan) != ""
+}
+
+func (s *BillingService) priceFor(plan string) string {
+	switch plan {
+	case domain.PlanStandard:
+		return s.cfg.PriceID
+	case domain.PlanSpecialist:
+		return s.cfg.SpecialistPriceID
+	}
+	return ""
+}
+
+// planForPrice is the plan a Stripe price belongs to.
+func (s *BillingService) planForPrice(priceID string) string {
+	if priceID != "" && priceID == s.cfg.SpecialistPriceID {
+		return domain.PlanSpecialist
+	}
+	return domain.PlanStandard
+}
+
+// IsAdmin reports whether email belongs to AumKeeper staff who may
+// activate in-person orders.
+func (s *BillingService) IsAdmin(email string) bool {
+	if s == nil {
+		return false
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	for _, a := range s.cfg.AdminEmails {
+		if email != "" && a == email {
+			return true
+		}
+	}
+	return false
+}
+
+// checkLocations validates a location count for a plan; Standard is
+// always 1.
+func checkLocations(plan domain.PlanOption, locations int) (int, bool) {
+	if !plan.PerLocation {
+		return 1, true
+	}
+	return locations, locations >= 1 && locations <= domain.MaxLocations
 }
 
 // Subscription returns a workspace's subscription.
@@ -66,11 +151,23 @@ func (s *BillingService) Subscription(ctx context.Context, workspaceID int) (dom
 	return s.repo.Get(ctx, workspaceID)
 }
 
-// CheckoutURL returns a Stripe checkout page for the account's workspace,
-// creating its Stripe customer first if needed.
-func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account) (string, error) {
-	if !s.Enabled() {
+// CheckoutURL returns a Stripe checkout page where the account's
+// workspace subscribes to plan for locations (Specialist only), creating
+// its Stripe customer first if needed.
+func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, planKey string, locations int) (string, error) {
+	if s == nil || s.stripe == nil || s.cfg.BaseURL == "" {
 		return "", ErrBillingDisabled
+	}
+	plan, ok := domain.PlanByKey(planKey)
+	if !ok {
+		return "", ErrInvalidInput
+	}
+	if locations, ok = checkLocations(plan, locations); !ok {
+		return "", OrderErrors{"locations": fmt.Sprintf("Enter 1 to %d locations.", domain.MaxLocations)}
+	}
+	price := s.priceFor(plan.Key)
+	if price == "" {
+		return "", ErrPlanUnavailable
 	}
 	if acct.Workspace == nil {
 		return "", ErrNoWorkspace
@@ -97,7 +194,8 @@ func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account) (
 
 	return s.stripe.CreateCheckoutSession(ctx, billing.CheckoutParams{
 		CustomerID:  customer,
-		PriceID:     s.cfg.PriceID,
+		PriceID:     price,
+		Quantity:    locations,
 		WorkspaceID: ws.ID,
 		SuccessURL:  s.cfg.BaseURL + "/billing?msg=thanks",
 		CancelURL:   s.cfg.BaseURL + "/billing",
@@ -183,11 +281,18 @@ func (s *BillingService) applyEvent(ctx context.Context, ev billing.Event) error
 	if status == "" {
 		return nil // first payment still in progress; a later event follows
 	}
-	plan := PaidPlan
+	plan, locations := PaidPlan, 1
+	if len(sub.Items.Data) > 0 {
+		item := sub.Items.Data[0]
+		plan = s.planForPrice(item.Price.ID)
+		if plan == domain.PlanSpecialist && item.Quantity > 0 {
+			locations = item.Quantity
+		}
+	}
 	if status == domain.SubCanceled {
 		plan = "none"
 	}
-	ws, err := s.repo.ApplyStripe(ctx, sub.Customer, sub.ID, status, plan)
+	ws, err := s.repo.ApplyStripe(ctx, sub.Customer, sub.ID, status, plan, locations)
 	if errors.Is(err, repository.ErrNotFound) {
 		// Not one of our customers, or an old subscription replaced by a
 		// newer one. Nothing to change; retrying would not help.
@@ -214,4 +319,144 @@ func StatusFromStripe(stripeStatus string) string {
 	default: // canceled, unpaid, incomplete_expired, paused
 		return domain.SubCanceled
 	}
+}
+
+// OrderInput is the "place an order, pay in person" form.
+type OrderInput struct {
+	Plan         string
+	Locations    int
+	ContactName  string
+	ContactPhone string
+	Notes        string
+}
+
+// PlaceOrder records an order for a plan paid in person and tells the
+// sales team. Problems with the form are returned as OrderErrors.
+func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in OrderInput) (domain.PlanOrder, error) {
+	if acct.Workspace == nil {
+		return domain.PlanOrder{}, ErrNoWorkspace
+	}
+	errs := OrderErrors{}
+	plan, ok := domain.PlanByKey(in.Plan)
+	if !ok {
+		errs["plan"] = "Choose a plan."
+	}
+	locations, ok := checkLocations(plan, in.Locations)
+	if !ok {
+		errs["locations"] = fmt.Sprintf("Enter 1 to %d locations.", domain.MaxLocations)
+	}
+	name := strings.Join(strings.Fields(in.ContactName), " ")
+	phone := strings.TrimSpace(in.ContactPhone)
+	notes := strings.TrimSpace(in.Notes)
+	switch {
+	case name == "":
+		errs["contact_name"] = "Enter who we should contact."
+	case utf8.RuneCountInString(name) > 120:
+		errs["contact_name"] = "Keep the name under 120 characters."
+	}
+	if utf8.RuneCountInString(phone) > 40 {
+		errs["contact_phone"] = "Enter a shorter phone number."
+	}
+	if utf8.RuneCountInString(notes) > 1000 {
+		errs["notes"] = "Keep notes under 1000 characters."
+	}
+	if len(errs) > 0 {
+		return domain.PlanOrder{}, errs
+	}
+
+	o, err := s.repo.CreateOrder(ctx, domain.PlanOrder{
+		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations,
+		ContactName: name, ContactPhone: phone, Notes: notes,
+		CreatedBy: acct.User.ID, CreatedByEmail: acct.User.Email,
+	})
+	if errors.Is(err, repository.ErrOrderPending) {
+		return domain.PlanOrder{}, ErrOrderPending
+	}
+	if err != nil {
+		return domain.PlanOrder{}, err
+	}
+	o.WorkspaceName = acct.Workspace.Name
+	s.notifySales(ctx, o, plan)
+	return o, nil
+}
+
+// notifySales emails the sales team about an order. Failures are only
+// logged: the order is saved and listed for admins either way.
+func (s *BillingService) notifySales(ctx context.Context, o domain.PlanOrder, plan domain.PlanOption) {
+	log.Printf("🧾 plan order %d: workspace %d wants %s × %d (pay in person)", o.ID, o.WorkspaceID, plan.Name, o.Locations)
+	if s.mail == nil || s.cfg.SalesEmail == "" {
+		return
+	}
+	body := fmt.Sprintf(`New AumKeeper order, to be paid in person.
+
+Business:   %s (workspace %d)
+Plan:       %s
+Locations:  %d
+Monthly:    %s
+Contact:    %s
+Phone:      %s
+Signed in:  %s
+
+Notes:
+%s
+
+Activate it once paid: %s/admin/billing
+`, o.WorkspaceName, o.WorkspaceID, plan.Name, o.Locations,
+		render.USD(float64(plan.MonthlyTotalCents(o.Locations))/100),
+		o.ContactName, o.ContactPhone, o.CreatedByEmail, o.Notes, s.cfg.BaseURL)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := s.mail.Send(mctx, mailer.Message{
+		To: s.cfg.SalesEmail, Subject: fmt.Sprintf("New order: %s plan for %s", plan.Name, o.WorkspaceName),
+		Body: body, ReplyTo: o.CreatedByEmail,
+	}); err != nil {
+		log.Printf("❌ plan order %d: sales email failed: %v", o.ID, err)
+	}
+}
+
+// PendingOrder returns the workspace's open order, or nil.
+func (s *BillingService) PendingOrder(ctx context.Context, workspaceID int) (*domain.PlanOrder, error) {
+	o, err := s.repo.PendingOrder(ctx, workspaceID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+// CancelOrder cancels the workspace's open order.
+func (s *BillingService) CancelOrder(ctx context.Context, workspaceID, orderID int) error {
+	err := s.repo.CancelOrder(ctx, workspaceID, orderID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrOrderNotFound
+	}
+	return err
+}
+
+// AdminOrders lists in-person orders from every workspace for AumKeeper
+// staff: open ones first.
+func (s *BillingService) AdminOrders(ctx context.Context) ([]domain.PlanOrder, error) {
+	return s.repo.Orders(ctx, false, 200)
+}
+
+// ActivateOrder records that an order was paid in person for months and
+// puts the workspace on its plan until the paid-through day it returns.
+// Only admins may call it (the caller checks IsAdmin).
+func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, orderID, months int) (domain.PlanOrder, time.Time, error) {
+	if months < 1 || months > 24 {
+		return domain.PlanOrder{}, time.Time{}, OrderErrors{"months": "Enter 1 to 24 months."}
+	}
+	t := s.now().UTC()
+	today := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	o, through, err := s.repo.ActivateOrder(ctx, orderID, months, admin.Email, today)
+	if errors.Is(err, repository.ErrNotFound) {
+		return domain.PlanOrder{}, time.Time{}, ErrOrderNotFound
+	}
+	if err == nil {
+		log.Printf("💵 plan order %d activated by %s: workspace %d paid through %s",
+			o.ID, admin.Email, o.WorkspaceID, through.Format("2006-01-02"))
+	}
+	return o, through, err
 }

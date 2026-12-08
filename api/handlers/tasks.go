@@ -20,7 +20,8 @@ import (
 //	GET  /tasks?status=open|done|all&staff=ID  task list
 //	GET  /addtask?staff=ID                      add task form
 //	POST /addtask                               create a task
-//	POST /tasks/{id}/action  (action=start|done|reopen)
+//	POST /tasks/{id}/action  (action=start|done|reopen, or cancel with
+//	                          an optional reason: owners and admins)
 //	POST /tasks/{id}/delete  (owners and admins)
 //
 // The POST routes take an optional "next" field: the local page to go back
@@ -47,15 +48,19 @@ var TaskNotices = map[string]string{
 	"task_start":   "Task started.",
 	"task_done":    "Task marked done.",
 	"task_reopen":  "Task reopened.",
+	"task_cancel":  "Task cancelled. It won't count for or against anyone.",
 	"task_deleted": "Task deleted.",
+	"reviewed":     "Rating saved.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
 // err parameter.
 var TaskErrors = map[string]string{
-	"task_missing":   "That task no longer exists.",
-	"task_forbidden": "Only owners and admins can delete tasks.",
-	"task_failed":    "Something went wrong. Please try again.",
+	"task_missing":          "That task no longer exists.",
+	"task_forbidden":        "Only owners and admins can delete tasks.",
+	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
+	"task_closed":           "That task is already done or cancelled. Reopen it first.",
+	"task_failed":           "Something went wrong. Please try again.",
 }
 
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +87,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		Staff:  h.staffOptions(r),
 		Next:   r.URL.RequestURI(),
 	}
-	if view.Filter != "done" && view.Filter != "all" {
+	if view.Filter != "done" && view.Filter != "all" && view.Filter != "cancelled" {
 		view.Filter = "open"
 	}
 	view.StaffFilter, _ = strconv.Atoi(q.Get("staff"))
@@ -209,8 +214,13 @@ func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err, msg = h.Tasks.DeleteTask(r.Context(), workspaceID(r), id), "deleted"
+	} else if msg = r.PostFormValue("action"); msg == "cancel" {
+		if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+			http.Redirect(w, r, withParam(next, "err", "task_cancel_forbidden", staffID), http.StatusSeeOther)
+			return
+		}
+		err = h.Tasks.CancelTask(r.Context(), workspaceID(r), id, r.PostFormValue("reason"))
 	} else {
-		msg = r.PostFormValue("action")
 		err = h.Tasks.ApplyAction(r.Context(), workspaceID(r), id, msg)
 	}
 
@@ -219,6 +229,8 @@ func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 	case errors.Is(err, services.ErrTaskNotFound):
 		http.Redirect(w, r, withParam(next, "err", "task_missing", staffID), http.StatusSeeOther)
+	case errors.Is(err, services.ErrTaskClosed):
+		http.Redirect(w, r, withParam(next, "err", "task_closed", staffID), http.StatusSeeOther)
 	case err != nil:
 		log.Println("❌ Task action error:", err)
 		http.Redirect(w, r, withParam(next, "err", "task_failed", staffID), http.StatusSeeOther)
@@ -260,9 +272,12 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			StaffID: t.StaffID, StaffName: t.StaffName,
 			Priority: t.Priority, PriorityLabel: priorityLabel(t.Priority),
 			Status: t.Status, StatusLabel: statusLabel(t.Status),
-			Overdue: t.Overdue(today),
+			Overdue:  t.Overdue(today),
+			Training: t.Kind == domain.TaskKindTraining,
 		}
-		if t.Status == domain.TaskDone {
+		if t.Status == domain.TaskCancelled {
+			row.CancelReason = t.CancelReason
+		} else if t.Status == domain.TaskDone {
 			if t.CompletedAt != nil {
 				row.Due = "Done " + t.CompletedAt.In(loc).Format("Jan 2")
 			}
@@ -296,6 +311,8 @@ func statusLabel(s string) string {
 		return "In progress"
 	case domain.TaskDone:
 		return "Done"
+	case domain.TaskCancelled:
+		return "Cancelled"
 	default:
 		return "Assigned"
 	}

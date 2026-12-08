@@ -24,6 +24,13 @@ const (
 // ErrTaskNotFound is returned for a task that is not in the workspace.
 var ErrTaskNotFound = errors.New("task not found")
 
+// ErrTaskClosed is returned for a change that does not apply to a done or
+// cancelled task (for example finishing a cancelled task).
+var ErrTaskClosed = errors.New("task is closed")
+
+// TaskCancelReasonMax limits the reason given for cancelling a task.
+const TaskCancelReasonMax = 300
+
 // TaskErrors maps form field names to messages.
 type TaskErrors map[string]string
 
@@ -67,6 +74,13 @@ func (s *TaskService) CreateTask(ctx context.Context, t domain.Task) (domain.Tas
 	}
 	if t.StaffID < 0 {
 		errs["staff"] = "Choose a staff member."
+	}
+	switch t.Kind {
+	case "":
+		t.Kind = domain.TaskKindWork
+	case domain.TaskKindWork, domain.TaskKindTraining:
+	default:
+		errs["form"] = "Unknown kind of task."
 	}
 	if len(errs) > 0 {
 		return domain.Task{}, errs
@@ -116,6 +130,28 @@ func (s *TaskService) ApplyAction(ctx context.Context, workspaceID, id int, acti
 	return translateTaskErr(s.repo.SetStatus(ctx, workspaceID, id, status, s.now()))
 }
 
+// CancelTask calls off an unfinished task. Cancelled tasks are left out of
+// performance numbers, so nobody is penalised for them.
+func (s *TaskService) CancelTask(ctx context.Context, workspaceID, id int, reason string) error {
+	if workspaceID <= 0 || id <= 0 {
+		return ErrTaskNotFound
+	}
+	reason = strings.Join(strings.Fields(reason), " ")
+	if utf8.RuneCountInString(reason) > TaskCancelReasonMax {
+		reason = string([]rune(reason)[:TaskCancelReasonMax])
+	}
+	return translateTaskErr(s.repo.Cancel(ctx, workspaceID, id, reason, s.now()))
+}
+
+// GetTask returns one task in the workspace.
+func (s *TaskService) GetTask(ctx context.Context, workspaceID, id int) (domain.Task, error) {
+	if workspaceID <= 0 || id <= 0 {
+		return domain.Task{}, ErrTaskNotFound
+	}
+	t, err := s.repo.Get(ctx, workspaceID, id)
+	return t, translateTaskErr(err)
+}
+
 // DeleteTask removes a task.
 func (s *TaskService) DeleteTask(ctx context.Context, workspaceID, id int) error {
 	if workspaceID <= 0 || id <= 0 {
@@ -125,8 +161,11 @@ func (s *TaskService) DeleteTask(ctx context.Context, workspaceID, id int) error
 }
 
 func translateTaskErr(err error) error {
-	if errors.Is(err, repository.ErrNotFound) {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
 		return ErrTaskNotFound
+	case errors.Is(err, repository.ErrTaskClosed):
+		return ErrTaskClosed
 	}
 	return err
 }
