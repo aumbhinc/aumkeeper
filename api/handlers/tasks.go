@@ -126,7 +126,7 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 		Unavailable: h.Tasks == nil,
 	}
 	for _, p := range domain.TaskPriorities {
-		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: priorityLabel(p)})
+		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: strings.ToUpper(p[:1]) + p[1:]})
 	}
 	h.Renderer.RenderStatus(w, status, "addtask", &render.RenderData{
 		Title: "Add Task", Description: "Assign work to your staff", Page: "addtask",
