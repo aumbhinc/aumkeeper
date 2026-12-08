@@ -54,7 +54,15 @@ func (f *fakeProductRepo) Create(_ context.Context, p domain.Product) (domain.Pr
 	return p, nil
 }
 
-func (f *fakeProductRepo) List(context.Context, int) ([]domain.Product, error) { return f.created, nil }
+func (f *fakeProductRepo) List(_ context.Context, ws int) ([]domain.Product, error) {
+	var out []domain.Product
+	for _, p := range f.created {
+		if p.WorkspaceID == ws || p.WorkspaceID == 0 {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
 
 func validProduct() domain.Product {
 	return domain.Product{WorkspaceID: 1, Name: "Basmati Rice 5kg", Price: 12.99, Cost: 8.5, StockQuantity: 40, ReorderLevel: 10}

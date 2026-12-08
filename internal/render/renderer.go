@@ -106,6 +106,10 @@ type RenderData struct {
 	// products page, e.g. after uploading a picture.
 	ProductsNotice string
 	ProductsError  string
+	// ProductsSummary totals the catalog for the products page.
+	ProductsSummary ProductsSummary
+	// Catalog is the view model for the catalog page.
+	Catalog CatalogView
 
 	// Orders is the view model for the orders list and add order form.
 	Orders OrdersView
@@ -490,11 +494,23 @@ type ProductFormData struct {
 
 // ProductRow is the view model for one catalog entry.
 type ProductRow struct {
-	ID            int
-	SKU           string
-	Name          string
-	Category      string
-	Unit          string
+	ID           int
+	SKU          string
+	Name         string
+	Description  string
+	Category     string
+	Unit         string
+	Cost         float64
+	ReorderLevel int
+	// Margin is (price - cost) / price in percent; HasMargin is false when
+	// there is no price or cost to compare.
+	Margin    int
+	HasMargin bool
+	// OutOfStock is set at zero stock (LowStock is set too when tracked).
+	OutOfStock bool
+	// StockPercent fills the stock meter: 100 at three times the reorder
+	// level (or 100 when reordering is not tracked and stock remains).
+	StockPercent  int
 	Price         float64
 	StockQuantity int
 	Status        string
@@ -835,4 +851,41 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 
 func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
 	r.Render(w, page, data)
+}
+
+// ProductsSummary totals a workspace's catalog.
+type ProductsSummary struct {
+	Total, Active, Inactive int
+	LowStock, OutOfStock    int
+	CostValue, RetailValue  float64 // stock on hand at cost / at price
+	Categories              []string
+	// LowNames lists a few low-stock products for the alert.
+	LowNames []string
+}
+
+// CatalogView is the catalog page: choose products, download or email.
+type CatalogView struct {
+	Unavailable bool
+	Business    string
+	Categories  []string
+	// Counts of active products, in stock and in total, for the preview.
+	InStock, Total int
+	// Customers who can receive a catalog (active, with an email).
+	Customers []CatalogCustomer
+	// NoEmail counts active customers left out for having no email.
+	NoEmail int
+	Notice  string
+	Error   string
+	// Form keeps the chosen options and message.
+	Category          string
+	ShowStock         bool
+	IncludeOutOfStock bool
+	CustomerID        int
+	Message           string
+}
+
+// CatalogCustomer is one choice in the "send to" list.
+type CatalogCustomer struct {
+	ID    int
+	Label string // "Ann Lee (ann@example.com)"
 }
