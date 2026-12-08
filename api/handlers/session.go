@@ -58,6 +58,10 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			http.Redirect(w, r, "/onboarding", http.StatusSeeOther)
 			return
 		}
+		// Keep regularly used sessions alive (writes about once a month).
+		if err := svc.RenewSession(r.Context(), c.Value); err != nil {
+			log.Println("⚠️ session renew error:", err)
+		}
 		// Pages with staff data must not be cached by shared caches or
 		// kept after sign-out.
 		w.Header().Set("Cache-Control", "private, no-store")

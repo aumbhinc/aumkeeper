@@ -286,7 +286,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	})
 
 	// Routes
-	mux.Handle("/", handlers.NewHomeHandler(renderer))
+	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	// App pages need a signed-in user with a workspace (in DB mode), and
 	// saving needs a trial or paid plan that has not ended.
 	protect := func(h http.Handler) http.Handler {

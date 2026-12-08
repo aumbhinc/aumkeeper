@@ -20,19 +20,29 @@ import (
 
 // Onboarding errors shown to users.
 var (
-	ErrInvalidEmail     = errors.New("enter a valid email address")
-	ErrLinkInvalid      = errors.New("this sign-in link is invalid, expired or already used")
-	ErrMailUnavailable  = errors.New("we could not send the sign-in email")
-	ErrNotSignedIn      = errors.New("not signed in")
+	ErrInvalidEmail    = errors.New("enter a valid email address")
+	ErrLinkInvalid     = errors.New("this sign-in link is invalid, expired or already used")
+	ErrMailUnavailable = errors.New("we could not send the sign-in email")
+	ErrNotSignedIn     = errors.New("not signed in")
+	// ErrTooManyLinks means this address has had the most sign-in emails
+	// allowed for now; the newest one in the inbox still works.
+	ErrTooManyLinks     = errors.New("too many sign-in links")
 	ErrAlreadyOnboarded = errors.New("you already have a workspace")
 )
 
 const (
 	LoginLinkTTL = 20 * time.Minute
-	SessionTTL   = 30 * 24 * time.Hour
+	// SessionTTL is how long a session lasts without use. Each use in its
+	// last SessionRenewWithin pushes it back out to SessionTTL, so people
+	// who use AumKeeper regularly stay signed in.
+	SessionTTL         = 90 * 24 * time.Hour
+	SessionRenewWithin = 60 * 24 * time.Hour
+	// Most sign-in emails one address can get, per hour and per day.
+	MaxLinksPerHour = 5
+	MaxLinksPerDay  = 10
 	// LoginLinkCooldown is the minimum gap between two sign-in emails to
 	// the same address, so the form cannot be used to flood an inbox.
-	LoginLinkCooldown = 60 * time.Second
+	LoginLinkCooldown = 2 * time.Minute
 	mailTimeout       = 8 * time.Second
 )
 
@@ -121,6 +131,19 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 		// either way.
 		return nil
 	}
+	if !last.IsZero() && now.Sub(last) < 24*time.Hour {
+		hour, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-time.Hour))
+		if err != nil {
+			return err
+		}
+		day, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-24*time.Hour))
+		if err != nil {
+			return err
+		}
+		if hour >= MaxLinksPerHour || day >= MaxLinksPerDay {
+			return ErrTooManyLinks
+		}
+	}
 
 	token, hash, err := s.newToken()
 	if err != nil {
@@ -155,6 +178,19 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 		return ErrMailUnavailable
 	}
 	return nil
+}
+
+// RenewSession keeps a regularly used session alive: when it is used in
+// its last SessionRenewWithin, it is extended to SessionTTL from now. It
+// writes at most about once a month per session.
+func (s *OnboardingService) RenewSession(ctx context.Context, sessionToken string) error {
+	hash, ok := hashToken(sessionToken)
+	if !ok {
+		return ErrNotSignedIn
+	}
+	now := s.now()
+	_, err := s.repo.ExtendSession(ctx, hash, now, now.Add(SessionRenewWithin), now.Add(SessionTTL))
+	return err
 }
 
 // CompleteSignIn uses a sign-in link token and returns a new session token
