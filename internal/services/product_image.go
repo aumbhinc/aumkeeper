@@ -18,6 +18,7 @@ import (
 
 // Product image limits.
 const (
+	ProductThumbSide     = 480     // pixels: sharp at 2x in lists and cards
 	MaxProductImageBytes = 5 << 20 // 5 MB
 	MaxProductImageSide  = 8000    // pixels, width or height
 )
@@ -82,6 +83,9 @@ func (s *ProductService) SetProductImage(ctx context.Context, workspaceID, produ
 		return domain.ProductImage{}, err
 	}
 	img.WorkspaceID, img.ProductID = workspaceID, productID
+	if thumb, err := shrinkJPEG(img.Data, ProductThumbSide); err == nil {
+		img.Thumb = thumb
+	}
 	saved, err := s.repo.SetImage(ctx, img)
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain.ProductImage{}, ErrProductNotFound
@@ -111,4 +115,31 @@ func (s *ProductService) RemoveProductImage(ctx context.Context, workspaceID, pr
 		return ErrImageNotFound
 	}
 	return err
+}
+
+// ProductThumb returns a small JPEG of a product's picture, making and
+// storing it the first time for pictures saved before thumbnails existed.
+func (s *ProductService) ProductThumb(ctx context.Context, workspaceID, productID int) ([]byte, error) {
+	if workspaceID <= 0 || productID <= 0 {
+		return nil, ErrImageNotFound
+	}
+	thumb, savedAt, err := s.repo.Thumb(ctx, workspaceID, productID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrImageNotFound
+	}
+	if err != nil || thumb != nil {
+		return thumb, err
+	}
+	img, err := s.ProductImage(ctx, workspaceID, productID)
+	if err != nil {
+		return nil, err
+	}
+	thumb, err = shrinkJPEG(img.Data, ProductThumbSide)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetThumb(ctx, workspaceID, productID, savedAt, thumb); err != nil {
+		return nil, err
+	}
+	return thumb, nil
 }

@@ -96,3 +96,33 @@ func TestProductImageLifecycle(t *testing.T) {
 		t.Errorf("remove twice: %v", err)
 	}
 }
+
+func TestProductThumb(t *testing.T) {
+	repo := &fakeProductRepo{created: []domain.Product{{ID: 1, WorkspaceID: 7}, {ID: 2, WorkspaceID: 7}}}
+	svc := NewProductService(repo)
+	ctx := context.Background()
+
+	if _, err := svc.SetProductImage(ctx, 7, 1, encoded(t, "png", 1600, 800)); err != nil {
+		t.Fatal(err)
+	}
+	thumb, err := svc.ProductThumb(ctx, 7, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(thumb))
+	if err != nil || format != "jpeg" || cfg.Width != ProductThumbSide || cfg.Height != ProductThumbSide/2 {
+		t.Fatalf("thumb: %s %dx%d %v", format, cfg.Width, cfg.Height, err)
+	}
+
+	// A picture saved before thumbnails existed gets one on first use.
+	repo.images[2] = domain.ProductImage{ProductID: 2, WorkspaceID: 7, ContentType: "image/png", Data: encoded(t, "png", 100, 100)}
+	if thumb, err := svc.ProductThumb(ctx, 7, 2); err != nil || len(thumb) == 0 {
+		t.Fatalf("legacy thumb: %v", err)
+	}
+	if repo.images[2].Thumb == nil {
+		t.Error("legacy thumb should be stored")
+	}
+	if _, err := svc.ProductThumb(ctx, 8, 1); !errors.Is(err, ErrImageNotFound) {
+		t.Errorf("other workspace: %v", err)
+	}
+}

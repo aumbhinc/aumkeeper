@@ -108,7 +108,7 @@ func (s *CatalogService) Build(ctx context.Context, workspaceID int, business st
 		if err != nil {
 			continue // a missing picture should not stop the catalog
 		}
-		if small, err := catalogJPEG(img.Data); err == nil {
+		if small, err := shrinkJPEG(img.Data, catalogImageSide); err == nil {
 			pictures[p.ID] = small
 		}
 	}
@@ -219,9 +219,10 @@ func (s *CatalogService) allow(workspaceID int) bool {
 	return true
 }
 
-// catalogJPEG shrinks a stored picture to a small JPEG for the PDF, so
-// catalogs stay small enough to email. GIF and WebP become JPEG too.
-func catalogJPEG(data []byte) ([]byte, error) {
+// shrinkJPEG makes a JPEG of a stored picture no larger than side pixels
+// on its longest edge (for PDFs and thumbnails). GIF, PNG and WebP become
+// JPEG on a white background.
+func shrinkJPEG(data []byte, side int) ([]byte, error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -231,7 +232,7 @@ func catalogJPEG(data []byte) ([]byte, error) {
 	if w <= 0 || h <= 0 {
 		return nil, errors.New("empty image")
 	}
-	scale := float64(catalogImageSide) / float64(max(w, h))
+	scale := float64(side) / float64(max(w, h))
 	if scale > 1 {
 		scale = 1
 	}

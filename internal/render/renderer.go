@@ -515,8 +515,10 @@ type ProductRow struct {
 	StockQuantity int
 	Status        string
 	LowStock      bool
-	// ImageURL is the product's picture (empty when it has none).
+	// ImageURL is the product's picture (empty when it has none);
+	// ThumbURL is a small version of it for lists and cards.
 	ImageURL string
+	ThumbURL string
 	// Initial is shown in place of a missing picture, e.g. "R".
 	Initial string
 }

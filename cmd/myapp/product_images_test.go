@@ -137,16 +137,16 @@ func TestProductImagesFlow(t *testing.T) {
 
 	// Replace, with bad uploads refused first.
 	body, ct = multipartBody(t, nil, []byte("GIF89a not really"))
-	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?error=image-type" {
+	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?error=image-type&product="+id {
 		t.Errorf("bad replace: got %q", rec.Header().Get("Location"))
 	}
 	body, ct = multipartBody(t, nil, make([]byte, services.MaxProductImageBytes+100))
-	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?error=image-large" {
+	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?error=image-large&product="+id {
 		t.Errorf("too big: got %q", rec.Header().Get("Location"))
 	}
 	pic2 := pngBytes(t, 8, 8)
 	body, ct = multipartBody(t, nil, pic2)
-	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?msg=image" {
+	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image", body, ct); rec.Header().Get("Location") != "/products?msg=image&product="+id {
 		t.Fatalf("replace: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if rec := send(owner, list, http.MethodGet, "/products/"+id+"/image", nil, ""); !bytes.Equal(rec.Body.Bytes(), pic2) {
@@ -154,7 +154,7 @@ func TestProductImagesFlow(t *testing.T) {
 	}
 
 	// Remove.
-	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image/delete", nil, ""); rec.Header().Get("Location") != "/products?msg=image-removed" {
+	if rec := send(owner, list, http.MethodPost, "/products/"+id+"/image/delete", nil, ""); rec.Header().Get("Location") != "/products?msg=image-removed&product="+id {
 		t.Fatalf("remove: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if rec := send(owner, list, http.MethodGet, "/products/"+id+"/image", nil, ""); rec.Code != http.StatusNotFound {
