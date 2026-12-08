@@ -138,10 +138,14 @@ func TestOnboardingFlow(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid setup: %d", rec.Code)
 	}
-	for _, want := range []string{"Enter your business name.", "Choose an industry.", `value="Jane Doe"`} {
+	for _, want := range []string{"Enter your business name.", `value="Jane Doe"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("invalid setup page missing %q", want)
 		}
+	}
+	// Business type, team size and state are optional.
+	if strings.Contains(rec.Body.String(), "Choose a business type.") {
+		t.Error("business type should be optional")
 	}
 
 	valid := url.Values{

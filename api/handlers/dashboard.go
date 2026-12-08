@@ -146,6 +146,8 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	for _, s := range v.Setup {
 		if s.Done {
 			v.SetupDone++
+		} else if v.NextStep.Href == "" {
+			v.NextStep = s
 		}
 	}
 	v.SetupPercent = 100 * v.SetupDone / len(v.Setup)

@@ -284,6 +284,11 @@ func TestCreateWorkspace(t *testing.T) {
 	if _, err := svc.CreateWorkspace(ctx, 1, in); !errors.Is(err, ErrAlreadyOnboarded) {
 		t.Fatalf("second workspace: %v", err)
 	}
+	// Business type, team size and state can be skipped.
+	quick, err := svc.CreateWorkspace(ctx, 2, WorkspaceInput{FullName: "Sam", BusinessName: "Sam's Shop"})
+	if err != nil || quick.Industry != "" || quick.State != "" {
+		t.Fatalf("quick setup: %+v, %v", quick, err)
+	}
 }
 
 // One address can't flood its own inbox with sign-in links.

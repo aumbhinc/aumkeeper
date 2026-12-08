@@ -98,6 +98,9 @@ body.nav-open{overflow:hidden}
 .banner .txt span{color:var(--label-2)}
 .banner .go{color:var(--label-3)}
 .banner .go .ic{width:16px;height:16px}
+.banner.welcome{flex-wrap:wrap}
+.banner.welcome .btn{min-height:44px}
+@media (max-width:520px){.banner.welcome .btn{flex:1 0 100%;justify-content:center}}
 .banner.warn .badge-ic{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .banner.ended .badge-ic{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
 .banner .btn{flex:none}
@@ -306,9 +309,10 @@ a.row:active{background:var(--fill-2)}
   </div>
   {{ end }}
   {{ if .Welcome }}
-  <div class="banner" role="status">
+  <div class="banner welcome" role="status">
     <span class="badge-ic">{{ icon "check" }}</span>
-    <div class="txt"><strong>{{ .Account.WorkspaceName }} is ready.</strong> <span>Add a product and a customer, then take your first order.</span></div>
+    <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong> <span>Getting started takes about 10 minutes.{{ with .Dashboard.NextStep.Label }} First up: {{ . }}.{{ end }}</span></div>
+    {{ with .Dashboard.NextStep.Href }}<a class="btn" href="{{ . }}">{{ $.Dashboard.NextStep.Label }}</a>{{ end }}
   </div>
   {{ end }}
 
