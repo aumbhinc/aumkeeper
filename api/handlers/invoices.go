@@ -268,7 +268,7 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 
 	for _, it := range inv.Order.Items {
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal,
+			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
 		})
 	}
 	o := inv.Order

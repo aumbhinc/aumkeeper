@@ -1,0 +1,43 @@
+# AumKeeper design directive
+
+Every page, module, form and workflow follows two ideas: design for the
+**job the user is trying to get done** (Clayton Christensen, Jobs to Be
+Done) and pursue **simplicity, focus and detail** (Steve Jobs).
+
+**Deep functionality. Simple experience. Measurable business results.**
+
+## Before building or changing a page, answer
+
+- Who is the user, and what situation brings them here?
+- What job are they trying to get done, and what outcome means success?
+- What stops them from getting it done today?
+
+Don't build pages that only display database fields.
+
+## Rules
+
+1. **Design for the job, not the database.**
+2. **One clear purpose per page:** one obvious primary action, relevant
+   secondary actions, a clear hierarchy, and clear success, error and
+   loading feedback.
+3. **Simple without losing power:** remove unneeded fields and clicks, use
+   sensible defaults, reveal advanced options when they're needed, and never
+   remove necessary functionality just to look minimal.
+4. **Design the whole workflow:** start, find or enter information, decide,
+   validate, act, confirm the result, handle exceptions, recover from errors.
+5. **One AumKeeper experience:** shared design language, navigation, type and
+   spacing, component behaviour, search and filters, forms and validation,
+   permissions and feedback, and responsive behaviour.
+6. **Preserve business integrity:** inspect what exists first; keep working
+   logic, integrations, data relationships, permissions and validation; don't
+   duplicate features or invent capabilities.
+7. **Measure success:** task completion, time to complete, unneeded
+   interactions, errors and corrections, comprehension, reliability,
+   satisfaction. *(AumKeeper has no usage analytics yet, so for now this is
+   judged in review and testing.)*
+8. **Release standard:** a page isn't done because it looks done. It must be
+   functional, tested, accessible, responsive, reliable and connected to the
+   right business data.
+
+Every page must answer: *does this make the user's work meaningfully easier
+while helping the business reach its goal?* If not, redesign it.

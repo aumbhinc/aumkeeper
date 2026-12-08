@@ -81,6 +81,9 @@ func normalizeCustomer(c *domain.Customer) {
 	if c.Status == "" {
 		c.Status = domain.CustomerActive
 	}
+	if c.PriceLevel != domain.PriceLevelWholesale {
+		c.PriceLevel = domain.PriceLevelRetail
+	}
 }
 
 // validateCustomer checks every field of a normalized customer.

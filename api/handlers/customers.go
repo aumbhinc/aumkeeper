@@ -177,8 +177,17 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 		ZipCode:     r.PostFormValue("zipCode"),
 		Notes:       r.PostFormValue("notes"),
 		Status:      r.PostFormValue("status"),
+		PriceLevel:  r.PostFormValue("priceLevel"),
+	}
+	// Only owners and admins choose who pays wholesale prices.
+	if !canPrice(r) {
+		form.PriceLevel = domain.PriceLevelRetail
+		if saved != nil {
+			form.PriceLevel = saved.PriceLevel
+		}
 	}
 	c := domain.Customer{
+		PriceLevel:  form.PriceLevel,
 		WorkspaceID: workspaceID(r),
 		FirstName:   form.FirstName,
 		LastName:    form.LastName,
@@ -258,6 +267,7 @@ func canManage(r *http.Request) bool {
 
 // renderForm shows the add form (saved is nil) or the edit form for saved.
 func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, saved *domain.Customer, form render.CustomerForm, errs map[string]string) {
+	form.CanSetLevel = canPrice(r)
 	view := render.CustomersView{Form: form, Action: "/addcustomer", States: services.USStates}
 	// From "New customer" on the add order page: come back to the order.
 	if saved == nil && r.URL.Query().Get("next") == "order" {
@@ -301,7 +311,7 @@ func customerForm(c domain.Customer) render.CustomerForm {
 		FirstName: c.FirstName, LastName: c.LastName, Company: c.Company,
 		Email: c.Email, PhoneNumber: c.PhoneNumber,
 		Street: c.Street, City: c.City, State: c.State, ZipCode: c.ZipCode,
-		Notes: c.Notes, Status: c.Status,
+		Notes: c.Notes, Status: c.Status, PriceLevel: c.PriceLevel,
 	}
 }
 

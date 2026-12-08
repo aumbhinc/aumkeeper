@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -222,12 +223,13 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 		o.CustomerID = id
 	}
 
+	var level string
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(NULLIF(TRIM(first_name || ' ' || last_name), ''), company)
+		`SELECT COALESCE(NULLIF(TRIM(first_name || ' ' || last_name), ''), company), price_level
 		 FROM customers WHERE id = $1 AND workspace_id = $2 AND status = 'active'
 		 FOR SHARE`,
 		o.CustomerID, o.WorkspaceID,
-	).Scan(&o.CustomerName); errors.Is(err, pgx.ErrNoRows) {
+	).Scan(&o.CustomerName, &level); errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
 	} else if err != nil {
 		return domain.Order{}, fmt.Errorf("customer: %w", err)
@@ -239,7 +241,7 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 		ids[i] = it.ProductID
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, sku, name, price::float8, stock_quantity
+		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
 		FROM products
 		WHERE workspace_id = $1 AND id = ANY($2) AND status = 'active'
 		ORDER BY id
@@ -247,37 +249,63 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("lock products: %w", err)
 	}
-	type stock struct {
-		sku, name string
-		price     float64
-		qty       int
-	}
-	products := map[int]stock{}
+	var locked []domain.Product
 	for rows.Next() {
-		var id int
-		var s stock
-		if err := rows.Scan(&id, &s.sku, &s.name, &s.price, &s.qty); err != nil {
+		var p domain.Product
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity); err != nil {
 			rows.Close()
 			return domain.Order{}, fmt.Errorf("scan product: %w", err)
 		}
-		products[id] = s
+		locked = append(locked, p)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return domain.Order{}, fmt.Errorf("products: %w", err)
 	}
+	// Packs and quantity prices come from the catalog, never the form.
+	if err := loadCatalogExtras(ctx, tx, o.WorkspaceID, locked); err != nil {
+		return domain.Order{}, err
+	}
+	products := map[int]*domain.Product{}
+	for i := range locked {
+		products[locked[i].ID] = &locked[i]
+	}
 
 	lines := make([]domain.PriceLine, len(o.Items))
+	need := map[int]int{} // single units per product, across its lines
 	for i, it := range o.Items {
 		p, ok := products[it.ProductID]
 		if !ok {
 			return domain.Order{}, ErrNotFound
 		}
-		if p.qty < it.Quantity {
-			return domain.Order{}, &ErrInsufficientStock{Product: p.name, Available: p.qty}
+		retail, wholesale, tiers := p.Price, p.WholesalePrice, p.Tiers
+		o.Items[i].SKU, o.Items[i].Name, o.Items[i].PackUnits, o.Items[i].PackName = p.SKU, p.Name, 1, ""
+		if it.PackID != 0 {
+			var pk *domain.Pack
+			for j := range p.Packs {
+				if p.Packs[j].ID == it.PackID && p.Packs[j].Active {
+					pk = &p.Packs[j]
+				}
+			}
+			if pk == nil {
+				return domain.Order{}, ErrNotFound
+			}
+			retail, wholesale, tiers = pk.Price, pk.WholesalePrice, pk.Tiers
+			o.Items[i].PackUnits, o.Items[i].PackName = pk.Units, pk.Name
+			o.Items[i].Name = p.Name + " — " + pk.Name
+			if pk.SKU != "" {
+				o.Items[i].SKU = pk.SKU
+			}
 		}
-		o.Items[i].SKU, o.Items[i].Name, o.Items[i].UnitPrice = p.sku, p.name, p.price
-		lines[i] = domain.PriceLine{UnitCents: domain.Cents(p.price), Quantity: it.Quantity, Discount: it.LineDiscount}
+		unit, note := domain.SellPrice(retail, wholesale, tiers, level, it.Quantity)
+		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
+		need[it.ProductID] += o.Items[i].StockUnits()
+		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount}
+	}
+	for id, n := range need {
+		if p := products[id]; p.StockQuantity < n {
+			return domain.Order{}, &ErrInsufficientStock{Product: p.Name, Available: p.StockQuantity}
+		}
 	}
 	if o.TaxExempt {
 		taxRate = 0
@@ -297,24 +325,33 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 	}
 
 	for i, it := range o.Items {
-		// The price is read from the locked product row, so the stored
-		// price is exactly what NUMERIC holds; the line total must match
-		// what was priced above.
+		// The unit price was worked out above from the locked catalog rows;
+		// the line total must match what was priced.
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total)
-			SELECT $1, id, sku, name, $3::int, price, $4::numeric, price * $3::int - $4::numeric FROM products WHERE id = $2
+			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
+			                         pack_id, pack_units, price_note)
+			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
+			        NULLIF($8, 0), $9, $10)
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
-			o.ID, it.ProductID, it.Quantity, domain.DecimalString(priced[i].Discount),
+			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
+			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
+			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}
 		if domain.Cents(o.Items[i].LineTotal) != priced[i].Net {
 			return domain.Order{}, fmt.Errorf("line %d: stored total %.2f does not match priced %d cents", i, o.Items[i].LineTotal, priced[i].Net)
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE products SET stock_quantity = stock_quantity - $2, updated_at = NOW() WHERE id = $1`,
-			it.ProductID, it.Quantity); err != nil {
-			return domain.Order{}, fmt.Errorf("take stock: %w", err)
+	}
+	// Take stock once per product, in id order, recording each movement.
+	stockIDs := make([]int, 0, len(need))
+	for id := range need {
+		stockIDs = append(stockIDs, id)
+	}
+	sort.Ints(stockIDs)
+	for _, id := range stockIDs {
+		if _, err := moveStock(ctx, tx, o.WorkspaceID, id, -need[id], domain.StockSale, "", o.ID, o.CreatedBy); err != nil {
+			return domain.Order{}, err
 		}
 	}
 
@@ -355,14 +392,16 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
+		SELECT product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
+		       COALESCE(pack_id, 0), pack_units, price_note
 		FROM order_items WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
 	}
 	for items.Next() {
 		var it domain.OrderItem
-		if err := items.Scan(&it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
+		if err := items.Scan(&it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
+			&it.PackID, &it.PackUnits, &it.PriceNote); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
@@ -474,7 +513,8 @@ func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]d
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
+		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
+		       COALESCE(pack_id, 0), pack_units, price_note
 		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
@@ -483,7 +523,8 @@ func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]d
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
+		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
+			&it.PackID, &it.PackUnits, &it.PriceNote); err != nil {
 			return nil, fmt.Errorf("scan item: %w", err)
 		}
 		o := &out[index[orderID]]
@@ -521,11 +562,34 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 		if invoiced {
 			return ErrOrderInvoiced
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE products p SET stock_quantity = p.stock_quantity + i.qty, updated_at = NOW()
-			FROM (SELECT product_id, SUM(quantity) AS qty FROM order_items WHERE order_id = $1 GROUP BY product_id) i
-			WHERE p.id = i.product_id`, orderID); err != nil {
+		rows, err := tx.Query(ctx, `
+			SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
+			WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+		if err != nil {
 			return fmt.Errorf("restock: %w", err)
+		}
+		back := map[int]int{}
+		var pids []int
+		for rows.Next() {
+			var pid, n int
+			if err := rows.Scan(&pid, &n); err != nil {
+				rows.Close()
+				return fmt.Errorf("restock: %w", err)
+			}
+			back[pid] = n
+			pids = append(pids, pid)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("restock: %w", err)
+		}
+		for _, pid := range pids {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
+				return fmt.Errorf("lock product: %w", err)
+			}
+			if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := tx.Exec(ctx,

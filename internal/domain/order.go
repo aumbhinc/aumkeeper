@@ -42,6 +42,9 @@ type Order struct {
 	// with the same token does not place the order again.
 	ClientToken string
 
+	// CreatedBy is who placed it (for the stock history); not stored.
+	CreatedBy User
+
 	// Payments are the payments on the order's invoice (filled in by Get).
 	Payments []InvoicePayment
 
@@ -69,6 +72,22 @@ type OrderItem struct {
 
 	// LineDiscount is the discount as typed when placing the order.
 	LineDiscount Discount
+
+	// PackID is the pack sold (0 for the product's single unit); one line
+	// takes Quantity × PackUnits out of stock. PriceNote says why the price
+	// was what it was ("Wholesale", "Price for 10+").
+	PackID    int
+	PackUnits int
+	PackName  string
+	PriceNote string
+}
+
+// StockUnits is how many single units the line takes out of stock.
+func (it OrderItem) StockUnits() int {
+	if it.PackUnits > 1 {
+		return it.Quantity * it.PackUnits
+	}
+	return it.Quantity
 }
 
 // ItemDiscounts is the sum of the order's line discounts.

@@ -45,13 +45,13 @@ func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (dom
 	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO customers (
 			workspace_id, first_name, last_name, company, email, phone_number,
-			street_address, city, state, zip_code, notes, status
+			street_address, city, state, zip_code, notes, status, price_level
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING id, created_at, updated_at
 	`,
 		c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email, c.PhoneNumber,
-		c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status,
+		c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, c.PriceLevel,
 	).Scan(&c.ID, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -65,14 +65,14 @@ func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (dom
 
 const customerColumns = `id, workspace_id, first_name, last_name, company, email,
 	phone_number, street_address, city, state, zip_code, notes,
-	status, created_at, updated_at, is_walk_in`
+	status, created_at, updated_at, is_walk_in, price_level`
 
 func scanCustomer(row interface{ Scan(...any) error }) (domain.Customer, error) {
 	var c domain.Customer
 	err := row.Scan(
 		&c.ID, &c.WorkspaceID, &c.FirstName, &c.LastName, &c.Company, &c.Email,
 		&c.PhoneNumber, &c.Street, &c.City, &c.State, &c.ZipCode, &c.Notes,
-		&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn,
+		&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn, &c.PriceLevel,
 	)
 	return c, err
 }
@@ -94,11 +94,11 @@ func (r *customerRepository) Update(ctx context.Context, c domain.Customer) (dom
 		UPDATE customers SET
 			first_name = $3, last_name = $4, company = $5, email = $6,
 			phone_number = $7, street_address = $8, city = $9, state = $10,
-			zip_code = $11, notes = $12, status = $13, updated_at = NOW()
+			zip_code = $11, notes = $12, status = $13, price_level = $14, updated_at = NOW()
 		WHERE id = $1 AND workspace_id = $2
 		RETURNING `+customerColumns,
 		c.ID, c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email,
-		c.PhoneNumber, c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status,
+		c.PhoneNumber, c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status, c.PriceLevel,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Customer{}, ErrNotFound
@@ -210,7 +210,7 @@ func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domai
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT id, workspace_id, first_name, last_name, company, email,
 		       phone_number, street_address, city, state, zip_code, notes,
-		       status, created_at, updated_at, is_walk_in
+		       status, created_at, updated_at, is_walk_in, price_level
 		FROM customers
 		WHERE workspace_id = $1
 		ORDER BY lower(COALESCE(NULLIF(last_name, ''), company)), lower(first_name), id
@@ -226,7 +226,7 @@ func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domai
 		if err := rows.Scan(
 			&c.ID, &c.WorkspaceID, &c.FirstName, &c.LastName, &c.Company, &c.Email,
 			&c.PhoneNumber, &c.Street, &c.City, &c.State, &c.ZipCode, &c.Notes,
-			&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn,
+			&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn, &c.PriceLevel,
 		); err != nil {
 			return nil, fmt.Errorf("scan customer: %w", err)
 		}

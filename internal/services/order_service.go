@@ -61,16 +61,23 @@ func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
 		o.CustomerID = 0
 	}
 
+	// Lines for the same product sold the same way (single units, or the
+	// same pack) are combined.
+	type key struct{ product, pack int }
 	var items []domain.OrderItem
-	seen := map[int]int{}
+	seen := map[key]int{}
 	for _, it := range o.Items {
 		if it.ProductID <= 0 {
 			continue // empty row in the form
 		}
+		if it.PackID < 0 {
+			it.PackID = 0
+		}
+		k := key{it.ProductID, it.PackID}
 		if it.Quantity <= 0 || it.Quantity > MaxOrderQuantity {
 			return domain.Order{}, &FieldError{"items", fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
 		}
-		if i, ok := seen[it.ProductID]; ok {
+		if i, ok := seen[k]; ok {
 			items[i].Quantity += it.Quantity
 			if items[i].Quantity > MaxOrderQuantity {
 				return domain.Order{}, &FieldError{"items", fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
@@ -83,8 +90,8 @@ func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
 			}
 			continue
 		}
-		seen[it.ProductID] = len(items)
-		items = append(items, domain.OrderItem{ProductID: it.ProductID, Quantity: it.Quantity, LineDiscount: it.LineDiscount})
+		seen[k] = len(items)
+		items = append(items, domain.OrderItem{ProductID: it.ProductID, PackID: it.PackID, Quantity: it.Quantity, LineDiscount: it.LineDiscount})
 	}
 	if len(items) == 0 {
 		return domain.Order{}, &FieldError{"items", "Add at least one product."}

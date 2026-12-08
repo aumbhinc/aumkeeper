@@ -377,7 +377,7 @@ a.fact span{color:var(--tint)}
           <ul class="lines">
             {{ range .Items }}
             <li class="line">
-              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</div></div>
+              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</div></div>
               <div class="lamt num">{{ currency .LineTotal }}</div>
             </li>
             {{ end }}

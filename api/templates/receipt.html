@@ -97,7 +97,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     </header>
     {{ range $o.Items }}
     <div class="it">
-      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span></span>
+      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span></span>
       <span class="num">{{ currency .LineTotal }}</span>
     </div>
     {{ end }}
