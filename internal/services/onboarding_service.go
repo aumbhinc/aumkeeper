@@ -49,7 +49,8 @@ const (
 // Choices offered on the workspace setup form.
 var (
 	Industries = []string{
-		"Retail", "Restaurant & food service", "Professional services",
+		"Retail", "Restaurant & food service", "Wholesale & distribution",
+		"Beauty & wellness", "Auto & repair", "Professional services",
 		"Construction & trades", "Healthcare", "Manufacturing", "Other",
 	}
 	TeamSizes = []string{"Just me", "2–10", "11–50", "51–200", "200+"}
@@ -160,10 +161,12 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 		To:      email,
 		Subject: "Your AumKeeper sign-in link",
 		Body: "Hi,\n\n" +
-			"Use this link to sign in to AumKeeper and set up your workspace:\n\n" +
+			"Tap this link to sign in to AumKeeper:\n\n" +
 			link + "\n\n" +
-			fmt.Sprintf("The link works once and expires in %d minutes.\n", int(LoginLinkTTL.Minutes())) +
-			"If you did not ask for it, you can ignore this email.\n\n" +
+			"Open it on the phone or computer where you want to use AumKeeper. " +
+			fmt.Sprintf("It works once, within %d minutes, and keeps you signed in on that device.\n\n", int(LoginLinkTTL.Minutes())) +
+			"New to AumKeeper? After the link you'll name your business, and your 14-day free trial starts. No card needed.\n\n" +
+			"Didn't ask for this? You can ignore this email; nobody can sign in without the link.\n\n" +
 			"— AumKeeper\n",
 	})
 	if err != nil {
@@ -271,13 +274,15 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 	case n > 120:
 		errs["businessName"] = "Keep the business name under 120 characters."
 	}
-	if !contains(Industries, in.Industry) {
-		errs["industry"] = "Choose an industry."
+	// Business type, team size and state are optional (they help us, not
+	// the app), but must be one of the choices when given.
+	if in.Industry != "" && !contains(Industries, in.Industry) {
+		errs["industry"] = "Choose a business type."
 	}
-	if !contains(TeamSizes, in.TeamSize) {
+	if in.TeamSize != "" && !contains(TeamSizes, in.TeamSize) {
 		errs["teamSize"] = "Choose a team size."
 	}
-	if !contains(USStates, in.State) {
+	if in.State != "" && !contains(USStates, in.State) {
 		errs["state"] = "Choose a state."
 	}
 	if len(errs) > 0 {

@@ -3,81 +3,116 @@
 <html lang="en">
 <head>
 {{ template "auth_head" . }}
+<style>
+.setup .eyebrow{font-size:13px;font-weight:600;color:var(--primary-dark,#0369a1);margin-bottom:6px}
+.setup .who{font-size:13px;color:#64748b;margin:-4px 0 18px}
+.setup .form-grid{gap:18px}
+.setup fieldset{border:0;padding:0;margin:0;min-width:0}
+.setup legend{font-size:14px;font-weight:600;color:#334155;margin-bottom:8px;padding:0}
+.setup .opt{font-weight:500;color:#94a3b8}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.chips label{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #d6dee8;border-radius:999px;background:#fff;font-size:15px;font-weight:500;color:#334155;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.chips input:checked+label{border-color:#0284c7;background:#e0f2fe;color:#075985;font-weight:600}
+.chips input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
+.trial{display:flex;gap:10px;align-items:flex-start;background:#f0fdf4;color:#166534;border-radius:12px;padding:12px 14px;font-size:14px;margin:22px 0 14px}
+.trial .material-icons{font-size:20px;flex:none}
+.setup .btn-block{min-height:52px;font-size:16px}
+</style>
 </head>
 <body>
 {{ template "auth_nav" . }}
 
 <main class="page">
-    <div class="card">
-        <ol class="steps" aria-label="Sign-up steps">
-            <li>Check email</li>
-            <li>Confirm</li>
-            <li class="current">Set up workspace</li>
-        </ol>
-
-        <h1>Set up your workspace</h1>
-        <p class="lead">Tell us about your business. You can change this later.</p>
+    <div class="card setup">
+        <div class="eyebrow">Last step</div>
+        <h1>Set up your business</h1>
+        <p class="lead">Two quick answers and you're in. You can change everything later.</p>
+        {{ with .Auth.UserEmail }}<p class="who">Signed in as {{ . }}</p>{{ end }}
 
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
         {{ $errs := .Errors }}
         {{ $f := .Auth.Workspace }}
-        <form method="POST" action="/onboarding" novalidate>
+        <form method="POST" action="/onboarding" novalidate data-setup>
             <div class="form-grid">
 
                 <div class="field full{{ if index $errs "fullName" }} has-error{{ end }}">
                     <label for="fullName">Your name</label>
-                    <input id="fullName" name="fullName" type="text" autocomplete="name"
-                           maxlength="120" value="{{ $f.FullName }}" required>
-                    {{ with index $errs "fullName" }}<span class="field-error">{{ . }}</span>{{ end }}
+                    <input id="fullName" name="fullName" type="text" autocomplete="name" autocapitalize="words"
+                           maxlength="120" value="{{ $f.FullName }}" required enterkeyhint="next"
+                           {{ with index $errs "fullName" }}aria-invalid="true" aria-describedby="fullName-error"{{ end }}>
+                    {{ with index $errs "fullName" }}<span class="field-error" id="fullName-error">{{ . }}</span>{{ end }}
                 </div>
 
                 <div class="field full{{ if index $errs "businessName" }} has-error{{ end }}">
                     <label for="businessName">Business name</label>
-                    <input id="businessName" name="businessName" type="text" autocomplete="organization"
-                           maxlength="120" value="{{ $f.BusinessName }}" required>
-                    {{ with index $errs "businessName" }}<span class="field-error">{{ . }}</span>{{ end }}
+                    <input id="businessName" name="businessName" type="text" autocomplete="organization" autocapitalize="words"
+                           maxlength="120" value="{{ $f.BusinessName }}" required enterkeyhint="done"
+                           placeholder="e.g. Lotus Bakery"
+                           {{ with index $errs "businessName" }}aria-invalid="true" aria-describedby="businessName-error"{{ end }}>
+                    {{ with index $errs "businessName" }}<span class="field-error" id="businessName-error">{{ . }}</span>{{ end }}
                 </div>
 
-                <div class="field{{ if index $errs "industry" }} has-error{{ end }}">
-                    <label for="industry">Industry</label>
-                    <select id="industry" name="industry" required>
-                        <option value="">Select industry</option>
-                        {{ range .Auth.Industries }}
-                        <option value="{{ . }}"{{ if eq . $f.Industry }} selected{{ end }}>{{ . }}</option>
+                <fieldset class="field full{{ if index $errs "industry" }} has-error{{ end }}">
+                    <legend>What kind of business? <span class="opt">(optional)</span></legend>
+                    <div class="chips">
+                        {{ range $i, $v := .Auth.Industries }}
+                        <input type="radio" id="ind-{{ $i }}" name="industry" value="{{ $v }}"{{ if eq $v $f.Industry }} checked{{ end }}>
+                        <label for="ind-{{ $i }}">{{ $v }}</label>
                         {{ end }}
-                    </select>
+                    </div>
                     {{ with index $errs "industry" }}<span class="field-error">{{ . }}</span>{{ end }}
-                </div>
+                </fieldset>
 
-                <div class="field{{ if index $errs "teamSize" }} has-error{{ end }}">
-                    <label for="teamSize">Team size</label>
-                    <select id="teamSize" name="teamSize" required>
-                        <option value="">Select size</option>
-                        {{ range .Auth.TeamSizes }}
-                        <option value="{{ . }}"{{ if eq . $f.TeamSize }} selected{{ end }}>{{ . }}</option>
+                <fieldset class="field full{{ if index $errs "teamSize" }} has-error{{ end }}">
+                    <legend>How many people work there? <span class="opt">(optional)</span></legend>
+                    <div class="chips">
+                        {{ range $i, $v := .Auth.TeamSizes }}
+                        <input type="radio" id="size-{{ $i }}" name="teamSize" value="{{ $v }}"{{ if eq $v $f.TeamSize }} checked{{ end }}>
+                        <label for="size-{{ $i }}">{{ $v }}</label>
                         {{ end }}
-                    </select>
+                    </div>
                     {{ with index $errs "teamSize" }}<span class="field-error">{{ . }}</span>{{ end }}
-                </div>
+                </fieldset>
 
                 <div class="field full{{ if index $errs "state" }} has-error{{ end }}">
-                    <label for="state">State</label>
-                    <select id="state" name="state" required>
-                        <option value="">Select state</option>
+                    <label for="state">State <span class="opt">(optional)</span></label>
+                    <select id="state" name="state" autocomplete="address-level1">
+                        <option value="">Choose a state</option>
                         {{ range .Auth.States }}
                         <option value="{{ . }}"{{ if eq . $f.State }} selected{{ end }}>{{ . }}</option>
                         {{ end }}
                     </select>
                     {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
                 </div>
-
             </div>
 
-            <button class="btn btn-primary btn-block" type="submit">Create workspace →</button>
+            <div class="trial"><span class="material-icons" aria-hidden="true">verified</span><span>Your 14-day free trial starts now: every feature, no card needed.</span></div>
+            <button class="btn btn-primary btn-block" type="submit">Start using AumKeeper</button>
         </form>
     </div>
 </main>
+<script>
+(() => {
+  const form = document.querySelector("[data-setup]");
+  if (!form) return;
+  // Tapping a chosen chip again clears it (these questions are optional).
+  form.querySelectorAll(".chips input").forEach(i => {
+    let was = false;
+    i.nextElementSibling.addEventListener("pointerdown", () => { was = i.checked; });
+    i.addEventListener("click", () => { if (was) { i.checked = false; was = false; } });
+  });
+  // Start where the answer is needed: the first problem, else the first empty field.
+  const target = form.querySelector('[aria-invalid="true"]') || [...form.querySelectorAll("#fullName,#businessName")].find(i => !i.value);
+  if (target && matchMedia("(min-width: 700px)").matches) target.focus();
+  else if (form.querySelector('[aria-invalid="true"]')) target.focus();
+  form.addEventListener("submit", () => {
+    const b = form.querySelector('button[type="submit"]');
+    setTimeout(() => { b.disabled = true; b.textContent = "Setting up…"; }, 0);
+  });
+})();
+</script>
 </body>
 </html>
 {{ end }}

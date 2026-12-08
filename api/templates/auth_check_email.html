@@ -3,32 +3,53 @@
 <html lang="en">
 <head>
 {{ template "auth_head" . }}
+<style>
+.signin-card{text-align:center}
+.signin-card .lead{margin-left:auto;margin-right:auto}
+.mail-btn{margin-top:4px}
+.help{margin-top:24px;padding-top:18px;border-top:1px solid var(--border, #e5eaf1);text-align:left}
+.help h2{font-size:15px;margin:0 0 6px}
+.help p{font-size:14px;color:#475569;margin:0 0 10px}
+.help-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.help-actions form{margin:0}
+.help-actions .btn{min-height:44px}
+.help-actions a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:600;color:var(--primary-dark, #0369a1);text-decoration:none}
+</style>
 </head>
 <body>
 {{ template "auth_nav" . }}
 
 <main class="page">
-    <div class="card">
-        <ol class="steps" aria-label="Sign-up steps">
-            <li class="current">Check email</li>
-            <li>Confirm</li>
-            <li>Set up workspace</li>
-        </ol>
-
+    <div class="card signin-card">
         <div class="card-icon"><span class="material-icons" aria-hidden="true">mark_email_read</span></div>
 
         <h1>Check your email</h1>
+        {{ if .Auth.Resent }}<div class="alert alert-notice" role="status">New link sent. Use the newest email; older links stop working.</div>{{ end }}
         <p class="lead">
             We sent a sign-in link to
-            {{ if .Auth.Email }}<strong>{{ .Auth.Email }}</strong>{{ else }}your email address{{ end }}.
-            Open it on this device to continue. The link works once and expires in 20 minutes.
+            {{ if .Auth.Email }}<strong>{{ .Auth.Email }}</strong>{{ else }}your email{{ end }}.
+            Tap it on the phone or computer where you want to use AumKeeper.
         </p>
 
-        <p class="micro">
-            Didn't get it? Check your spam folder, or
-            <a href="/">enter your email again</a> after 2 minutes. Once you're in, you stay
-            signed in on this device for months, so you won't need a new link each time.
-        </p>
+        {{ with .Auth.MailApp }}{{ if .URL }}
+        <a class="btn btn-primary btn-block mail-btn" href="{{ .URL }}" target="_blank" rel="noopener">{{ .Label }}</a>
+        {{ end }}{{ end }}
+
+        <div class="help">
+            <h2>No email after a minute?</h2>
+            <p>Look in Spam or Promotions for "Your AumKeeper sign-in link". Links work once and expire after 20 minutes.</p>
+            <div class="help-actions">
+                {{ if .Auth.Email }}
+                <form method="POST" action="/auth/start">
+                    <input type="hidden" name="email" value="{{ .Auth.Email }}">
+                    <input type="hidden" name="again" value="1">
+                    <button class="btn" type="submit">Send a new link</button>
+                </form>
+                {{ end }}
+                <a href="/#start">Use a different email</a>
+            </div>
+            <p class="micro" style="margin-top:12px">Once you're in, you stay signed in on that device for months.</p>
+        </div>
     </div>
 </main>
 </body>

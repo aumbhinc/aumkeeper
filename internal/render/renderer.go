@@ -418,7 +418,12 @@ type DashboardView struct {
 	Setup        []SetupStep
 	SetupDone    int
 	SetupPercent int
+	// NextStep is the first unfinished setup step (zero when all done).
+	NextStep SetupStep
 }
+
+// MailApp is a webmail link: "Open Gmail".
+type MailApp struct{ Label, URL string }
 
 // Trend compares a number with an earlier one: "▲ 12% vs last Tuesday".
 type Trend struct {
@@ -819,6 +824,11 @@ type AuthView struct {
 	Email string
 	// Token is the sign-in link token on the confirm page.
 	Token string
+	// MailApp opens the user's webmail on the "check your email" page
+	// (empty for addresses we don't recognize).
+	MailApp MailApp
+	// Resent is set after "send a new link" on the check-email page.
+	Resent bool
 	// UserEmail is the signed-in user's address.
 	UserEmail string
 

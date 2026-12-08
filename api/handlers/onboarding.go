@@ -142,7 +142,11 @@ func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
 
 	switch err := h.Service.StartSignIn(r.Context(), email, linkBase); {
 	case err == nil:
-		http.Redirect(w, r, "/auth/check-email?email="+url.QueryEscape(email), http.StatusSeeOther)
+		next := "/auth/check-email?email=" + url.QueryEscape(email)
+		if r.PostFormValue("again") == "1" {
+			next += "&sent=again"
+		}
+		http.Redirect(w, r, next, http.StatusSeeOther)
 	case errors.Is(err, services.ErrInvalidEmail):
 		homeWith(w, r, "email")
 	case errors.Is(err, services.ErrMailUnavailable):
@@ -160,8 +164,36 @@ func (h *OnboardingHandler) checkEmail(w http.ResponseWriter, r *http.Request) {
 	h.Renderer.OK(w, "auth_check_email", &render.RenderData{
 		Title: "Check your email",
 		Page:  "auth",
-		Auth:  render.AuthView{Email: email},
+		Auth: render.AuthView{
+			Email:   email,
+			MailApp: mailAppFor(email),
+			Resent:  r.URL.Query().Get("sent") == "again",
+		},
 	})
+}
+
+// mailAppFor links to the webmail of common email providers, so people
+// can jump straight to the sign-in email.
+func mailAppFor(email string) render.MailApp {
+	at := strings.LastIndexByte(email, '@')
+	if at < 0 {
+		return render.MailApp{}
+	}
+	switch strings.ToLower(email[at+1:]) {
+	case "gmail.com", "googlemail.com":
+		return render.MailApp{Label: "Open Gmail", URL: "https://mail.google.com/mail/u/0/#search/from%3Aaumkeeper"}
+	case "outlook.com", "hotmail.com", "live.com", "msn.com":
+		return render.MailApp{Label: "Open Outlook", URL: "https://outlook.live.com/mail/0/"}
+	case "yahoo.com", "ymail.com", "rocketmail.com":
+		return render.MailApp{Label: "Open Yahoo Mail", URL: "https://mail.yahoo.com/"}
+	case "icloud.com", "me.com", "mac.com":
+		return render.MailApp{Label: "Open iCloud Mail", URL: "https://www.icloud.com/mail"}
+	case "aol.com":
+		return render.MailApp{Label: "Open AOL Mail", URL: "https://mail.aol.com/"}
+	case "proton.me", "protonmail.com", "pm.me":
+		return render.MailApp{Label: "Open Proton Mail", URL: "https://mail.proton.me/"}
+	}
+	return render.MailApp{}
 }
 
 // confirm shows a button that uses the link. Opening the link alone does
