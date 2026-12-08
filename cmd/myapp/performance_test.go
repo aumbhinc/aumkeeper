@@ -168,14 +168,43 @@ func TestStaffPerformanceFlow(t *testing.T) {
 		t.Error("cancelled tab should list the task and its reason")
 	}
 
-	// Members can't see or change performance data.
-	for _, path := range []string{"/performance", "/performance/staff/" + strconv.Itoa(jane), "/performance/tasks/" + strconv.Itoa(t1) + "/review"} {
-		if rec := do(member, http.MethodGet, path, nil); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Count till") {
-			t.Errorf("member GET %s: %d", path, rec.Code)
-		}
+	// Members rate teammates but only see their own scorecard; manager
+	// tools stay with owners and admins.
+	if rec := do(member, http.MethodGet, "/performance", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Rate your team") || !strings.Contains(rec.Body.String(), "Count till") {
+		t.Errorf("member GET /performance: %d", rec.Code)
 	}
-	if rec := rate(member, t1, "5", "5", "5", "5", "0"); rec.Code != http.StatusForbidden {
-		t.Errorf("member rating: %d", rec.Code)
+	if rec := do(member, http.MethodGet, "/performance/staff/"+strconv.Itoa(jane), nil); rec.Code != http.StatusForbidden {
+		t.Errorf("member opens someone else's scorecard: %d", rec.Code)
+	}
+	if rec := do(member, http.MethodGet, "/performance/tasks/"+strconv.Itoa(t1)+"/review", nil); rec.Code != http.StatusOK {
+		t.Errorf("member opens a rating form: %d", rec.Code)
+	}
+	if rec := do(member, http.MethodPost, "/performance/staff/"+strconv.Itoa(jane)+"/feedback", url.Values{"feedback": {"hi"}}); rec.Code != http.StatusForbidden {
+		t.Errorf("member adds manager feedback: %d", rec.Code)
+	}
+	if loc := rate(member, t1, "3", "3", "3", "3", "0").Header().Get("Location"); loc != "/performance?msg=rated" {
+		t.Errorf("member rating: %q", loc)
+	}
+	var byManager bool
+	pool.QueryRow(ctx, "SELECT by_manager FROM task_reviews WHERE task_id = $1", t1).Scan(&byManager)
+	if byManager {
+		t.Error("a member's rating should not count as a manager's")
+	}
+	// Jane (signed in with her staff email) sees her own scorecard and
+	// can't rate her own work; she can rate Sam's.
+	janeAcct := member
+	janeAcct.User.Email = "jane@example.com"
+	if rec := do(janeAcct, http.MethodGet, "/performance/staff/"+strconv.Itoa(jane), nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Your scorecard") || strings.Contains(rec.Body.String(), "Start an improvement plan") {
+		t.Errorf("Jane's own scorecard: %d", rec.Code)
+	}
+	if rec := rate(janeAcct, t1, "5", "5", "5", "5", "0"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "your own task") {
+		t.Errorf("Jane rates her own task: %d", rec.Code)
+	}
+	if rec := do(janeAcct, http.MethodGet, "/performance/staff/"+strconv.Itoa(sam)+"/rate", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Rate a teammate") {
+		t.Errorf("Jane opens Sam's teammate rating: %d", rec.Code)
+	}
+	if rec := do(janeAcct, http.MethodGet, "/performance/staff/"+strconv.Itoa(jane)+"/rate", nil); !strings.Contains(rec.Body.String(), "rate yourself") {
+		t.Errorf("Jane rates herself: %d", rec.Code)
 	}
 
 	// Validation and what can be rated.

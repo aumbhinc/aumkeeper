@@ -71,7 +71,21 @@ type TaskReview struct {
 	ReviewerName string
 	ReviewedAt   time.Time
 	UpdatedAt    time.Time
+
+	// Kind is ReviewKindTask (a finished task) or ReviewKindTeammate (a
+	// person's work in general; no task, one a day per rater).
+	Kind string
+	// ByManager is set when the rater was an owner or admin.
+	ByManager bool
+	// RatedOn is the business day of a teammate rating.
+	RatedOn *time.Time
 }
+
+// Review kinds.
+const (
+	ReviewKindTask     = "task"
+	ReviewKindTeammate = "teammate"
+)
 
 // Ratings returns the category ratings keyed by category.
 func (r TaskReview) Ratings() map[string]int {

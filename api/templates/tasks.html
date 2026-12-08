@@ -102,7 +102,7 @@
             </form>
             {{ end }}
             {{ else }}
-            {{ if and .CanDelete (eq $t.Status "done") $t.StaffID }}
+            {{ if and (eq $t.Status "done") $t.StaffID }}
             <a class="mini" href="/performance/tasks/{{ $t.ID }}/review?next={{ .Next }}">Rate</a>
             {{ end }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">

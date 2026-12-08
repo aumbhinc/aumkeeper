@@ -81,14 +81,21 @@ func (p Period) previous() (Period, bool) {
 // PerformanceService measures staff performance from tasks and reviews.
 //
 // The rules:
+//
 //   - Averages use only submitted reviews; a finished task nobody has
 //     reviewed is not a rated task.
+//
 //   - Only tasks assigned to a staff member count for them. Cancelled
 //     tasks never count for or against anyone.
+//
 //   - Reviews keep a copy of the person's name and position, so history is
 //     unchanged when a profile is edited.
 //
-// Access control (managers only) is the caller's job.
+//   - Anyone on the team can rate a teammate, never themselves (a staff
+//     record with their email): once per finished task, and once a day
+//     for their work in general. Every rating counts toward the average.
+//
+// Who may see what is the caller's job.
 type PerformanceService struct {
 	repo  repository.PerformanceRepository
 	staff repository.StaffRepository
@@ -491,16 +498,62 @@ func (s *PerformanceService) findStaff(ctx context.Context, workspaceID, staffID
 	return domain.Staff{}, ErrStaffNotFound
 }
 
-// ReviewTarget returns a task to rate and its current review (nil if it
-// has none). ErrTaskNotFound if it is not in the workspace;
-// ErrNotReviewable unless it is done and assigned.
-func (s *PerformanceService) ReviewTarget(ctx context.Context, workspaceID, taskID int) (domain.Task, *domain.TaskReview, error) {
+// ErrSelfReview is returned when someone tries to rate their own work.
+var ErrSelfReview = errors.New("you can't rate your own work")
+
+// Rater is who is rating: the signed-in user, and whether they are an
+// owner or admin.
+type Rater struct {
+	User    domain.User
+	Manager bool
+}
+
+// MyStaff returns the staff records that are the signed-in user: those
+// with the same email. Nobody may rate them, and the user sees their
+// scorecards.
+func (s *PerformanceService) MyStaff(ctx context.Context, workspaceID int, u domain.User) ([]domain.Staff, error) {
+	email := strings.ToLower(strings.TrimSpace(u.Email))
+	if email == "" {
+		return nil, nil
+	}
+	staff, err := s.staff.List(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	var mine []domain.Staff
+	for _, st := range staff {
+		if strings.ToLower(strings.TrimSpace(st.Email)) == email {
+			mine = append(mine, st)
+		}
+	}
+	return mine, nil
+}
+
+// IsMe reports whether staffID is one of the user's own staff records.
+func (s *PerformanceService) IsMe(ctx context.Context, workspaceID int, u domain.User, staffID int) (bool, error) {
+	mine, err := s.MyStaff(ctx, workspaceID, u)
+	if err != nil {
+		return false, err
+	}
+	for _, st := range mine {
+		if st.ID == staffID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ReviewTarget returns a task to rate and the rater's own rating of it
+// (nil if they haven't rated it). ErrTaskNotFound if it is not in the
+// workspace; ErrNotReviewable unless it is done and assigned;
+// ErrSelfReview if it is the rater's own task.
+func (s *PerformanceService) ReviewTarget(ctx context.Context, workspaceID, taskID int, rater domain.User) (domain.Task, *domain.TaskReview, error) {
 	t, err := s.tasks.GetTask(ctx, workspaceID, taskID)
 	if err != nil {
 		return domain.Task{}, nil, err
 	}
 	var existing *domain.TaskReview
-	rv, err := s.repo.ReviewForTask(ctx, workspaceID, taskID)
+	rv, err := s.repo.ReviewForTask(ctx, workspaceID, taskID, rater.ID)
 	switch {
 	case err == nil:
 		existing = &rv
@@ -509,6 +562,13 @@ func (s *PerformanceService) ReviewTarget(ctx context.Context, workspaceID, task
 	}
 	if t.StaffID == 0 || t.Status != domain.TaskDone {
 		return t, existing, ErrNotReviewable
+	}
+	me, err := s.IsMe(ctx, workspaceID, rater, t.StaffID)
+	if err != nil {
+		return t, existing, err
+	}
+	if me {
+		return t, existing, ErrSelfReview
 	}
 	return t, existing, nil
 }
@@ -521,12 +581,8 @@ type ReviewInput struct {
 	Comment string
 }
 
-// SubmitReview saves the manager's evaluation of a finished task,
-// replacing any earlier one. Form problems come back as FieldErrors.
-func (s *PerformanceService) SubmitReview(ctx context.Context, workspaceID int, reviewer domain.User, taskID int, in ReviewInput) (domain.TaskReview, error) {
-	if _, _, err := s.ReviewTarget(ctx, workspaceID, taskID); err != nil {
-		return domain.TaskReview{}, err
-	}
+// check validates a rating form into a review (without its target).
+func (in ReviewInput) check(rater Rater) (domain.TaskReview, error) {
 	errs := FieldErrors{}
 	for _, c := range domain.RatingCategories {
 		v := in.Ratings[c.Key]
@@ -545,23 +601,127 @@ func (s *PerformanceService) SubmitReview(ctx context.Context, workspaceID int, 
 		return domain.TaskReview{}, errs
 	}
 	rv := domain.TaskReview{
-		WorkspaceID: workspaceID, TaskID: taskID,
 		Completion:   in.Ratings[domain.CategoryCompletion],
 		Quality:      in.Ratings[domain.CategoryQuality],
 		Timeliness:   in.Ratings[domain.CategoryTimeliness],
 		Consistency:  in.Ratings[domain.CategoryConsistency],
 		Training:     in.Ratings[domain.CategoryTraining],
 		Comment:      comment,
-		ReviewerID:   reviewer.ID,
-		ReviewerName: personName(reviewer),
+		ReviewerID:   rater.User.ID,
+		ReviewerName: personName(rater.User),
+		ByManager:    rater.Manager,
 	}
 	rv.Overall = domain.OverallRating(rv.Completion, rv.Quality, rv.Timeliness, rv.Consistency, rv.Training)
+	return rv, nil
+}
+
+// SubmitReview saves the rater's rating of a finished task, replacing
+// their earlier rating of it. Each person rates a task once; everyone's
+// ratings count. Form problems come back as FieldErrors.
+func (s *PerformanceService) SubmitReview(ctx context.Context, workspaceID int, rater Rater, taskID int, in ReviewInput) (domain.TaskReview, error) {
+	if _, _, err := s.ReviewTarget(ctx, workspaceID, taskID, rater.User); err != nil {
+		return domain.TaskReview{}, err
+	}
+	rv, err := in.check(rater)
+	if err != nil {
+		return domain.TaskReview{}, err
+	}
+	rv.WorkspaceID, rv.TaskID, rv.Kind = workspaceID, taskID, domain.ReviewKindTask
 	saved, err := s.repo.SaveReview(ctx, rv, s.tz())
 	if errors.Is(err, repository.ErrNotFound) {
 		// The task changed between the check and the save.
 		return domain.TaskReview{}, ErrNotReviewable
 	}
 	return saved, err
+}
+
+// TeammateTarget returns a staff member to rate and the rater's rating of
+// them today (nil if none). ErrStaffNotFound if they aren't in the
+// workspace; ErrNotReviewable if they're inactive; ErrSelfReview if it's
+// the rater.
+func (s *PerformanceService) TeammateTarget(ctx context.Context, workspaceID int, rater domain.User, staffID int) (domain.Staff, *domain.TaskReview, error) {
+	st, err := s.findStaff(ctx, workspaceID, staffID)
+	if err != nil {
+		return domain.Staff{}, nil, err
+	}
+	var existing *domain.TaskReview
+	rv, err := s.repo.TeammateRating(ctx, workspaceID, staffID, rater.ID, s.Today())
+	switch {
+	case err == nil:
+		existing = &rv
+	case !errors.Is(err, repository.ErrNotFound):
+		return st, nil, err
+	}
+	me, err := s.IsMe(ctx, workspaceID, rater, staffID)
+	if err != nil {
+		return st, existing, err
+	}
+	switch {
+	case me:
+		return st, existing, ErrSelfReview
+	case st.Status != "" && st.Status != StaffActive:
+		return st, existing, ErrNotReviewable
+	}
+	return st, existing, nil
+}
+
+// RateTeammate saves the rater's rating of a teammate's work in general.
+// One a day per teammate: rating again the same day replaces it.
+func (s *PerformanceService) RateTeammate(ctx context.Context, workspaceID int, rater Rater, staffID int, in ReviewInput) (domain.TaskReview, error) {
+	if _, _, err := s.TeammateTarget(ctx, workspaceID, rater.User, staffID); err != nil {
+		return domain.TaskReview{}, err
+	}
+	rv, err := in.check(rater)
+	if err != nil {
+		return domain.TaskReview{}, err
+	}
+	rv.WorkspaceID, rv.StaffID, rv.Kind = workspaceID, staffID, domain.ReviewKindTeammate
+	saved, err := s.repo.SaveTeammateRating(ctx, rv, s.Today())
+	if errors.Is(err, repository.ErrNotFound) {
+		return domain.TaskReview{}, ErrStaffNotFound
+	}
+	return saved, err
+}
+
+// RateableDays is how far back the "rate your team" list looks for
+// finished tasks.
+const RateableDays = 14
+
+// TeamToRate is what a team member can rate right now.
+type TeamToRate struct {
+	// Mine are the user's own staff records (usually zero or one).
+	Mine []domain.Staff
+	// Teammates are the other active staff, by name.
+	Teammates []domain.Staff
+	// Tasks are teammates' tasks finished in the last RateableDays days
+	// that the user hasn't rated, newest first.
+	Tasks []domain.Task
+}
+
+// TeamToRate lists the teammates and finished tasks u can rate.
+func (s *PerformanceService) TeamToRate(ctx context.Context, workspaceID int, u domain.User) (TeamToRate, error) {
+	var out TeamToRate
+	staff, err := s.staff.List(ctx, workspaceID)
+	if err != nil {
+		return out, err
+	}
+	email := strings.ToLower(strings.TrimSpace(u.Email))
+	var skip []int
+	for _, st := range staff {
+		switch {
+		case email != "" && strings.ToLower(strings.TrimSpace(st.Email)) == email:
+			out.Mine = append(out.Mine, st)
+			skip = append(skip, st.ID)
+		case st.Status == "" || st.Status == StaffActive:
+			out.Teammates = append(out.Teammates, st)
+		}
+	}
+	sort.SliceStable(out.Teammates, func(i, j int) bool {
+		return strings.ToLower(fullName(out.Teammates[i])) < strings.ToLower(fullName(out.Teammates[j]))
+	})
+	since := s.Today().AddDate(0, 0, -RateableDays)
+	out.Tasks, err = s.repo.RateableTasks(ctx, workspaceID, u.ID, skip, since, 30)
+	return out, err
 }
 
 func personName(u domain.User) string {
