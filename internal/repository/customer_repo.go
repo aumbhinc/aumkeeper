@@ -42,6 +42,9 @@ func NewCustomerRepository(r *Repositories) CustomerRepository {
 }
 
 func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (domain.Customer, error) {
+	if c.PriceLevel == "" {
+		c.PriceLevel = domain.PriceLevelRetail
+	}
 	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO customers (
 			workspace_id, first_name, last_name, company, email, phone_number,
