@@ -182,7 +182,9 @@ func (h *StaffsHandler) tasksByStaff(r *http.Request, data *render.RenderData) m
 		return nil
 	}
 	out := map[int][]render.TaskRow{}
-	for _, row := range TaskRows(tasks, time.Now(), h.Location) {
+	rows := TaskRows(tasks, time.Now(), h.Location)
+	AttachTaskMedia(r, h.Tasks, rows)
+	for _, row := range rows {
 		if row.StaffID > 0 {
 			out[row.StaffID] = append(out[row.StaffID], row)
 		}

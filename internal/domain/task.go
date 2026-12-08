@@ -59,3 +59,24 @@ func (t Task) Open() bool {
 func (t Task) Overdue(today time.Time) bool {
 	return t.Open() && t.DueDate != nil && t.DueDate.Before(today)
 }
+
+// TaskMedia is a photo, video or link that shows how to do a task.
+type TaskMedia struct {
+	ID          int
+	WorkspaceID int
+	TaskID      int
+	Kind        string // MediaPhoto, MediaVideo or MediaLink
+	Title       string
+	URL         string // links only
+	ContentType string // photos and videos
+	Size        int    // bytes, photos and videos
+	CreatedBy   int
+	CreatedAt   time.Time
+}
+
+// Task media kinds.
+const (
+	MediaPhoto = "photo"
+	MediaVideo = "video"
+	MediaLink  = "link"
+)
