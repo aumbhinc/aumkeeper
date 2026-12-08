@@ -79,6 +79,7 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
   <a class="appnav-brand" href="/dashboard"><span class="appnav-logo" aria-hidden="true">A</span>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</a>
   <nav aria-label="Main">
     <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>
+    <a href="/myday"{{ if eq $a "myday" }} aria-current="page"{{ end }}>{{ icon "clock" }}My day</a>
     <div class="appnav-h">Business</div>
     <a href="/products"{{ if eq $a "products" }} aria-current="page"{{ end }}>{{ icon "box" }}Products</a>
     <a href="/customers"{{ if eq $a "customers" }} aria-current="page"{{ end }}>{{ icon "customers" }}Customers</a>

@@ -187,3 +187,19 @@ func translateTaskErr(err error) error {
 	}
 	return err
 }
+
+// CheckTask approves work waiting to be checked, or sends it back with a
+// note saying what to fix (a note is required to send back).
+func (s *TaskService) CheckTask(ctx context.Context, workspaceID, id int, approve bool, note string, by domain.User) error {
+	if workspaceID <= 0 || id <= 0 {
+		return ErrTaskNotFound
+	}
+	note = strings.TrimSpace(note)
+	if !approve && note == "" {
+		return ErrInvalidInput
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		note = string([]rune(note)[:500])
+	}
+	return translateTaskErr(s.repo.Check(ctx, workspaceID, id, approve, note, by.ID, s.now()))
+}

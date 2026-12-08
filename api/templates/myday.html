@@ -1,0 +1,95 @@
+{{ define "myday" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "task_styles" }}
+<style>
+/* My day: one place for a team member to see their shift and their work.
+   The clock button is the primary action; work sent back comes first. */
+.md-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.md-head h1{margin:0}
+.md-date{color:var(--muted,#5f6672);margin-top:4px}
+.clock{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px;border-radius:14px;background:var(--surface-2,#f3f4f6);margin:16px 0 4px}
+.clock .state{flex:1;min-width:180px}
+.clock .state b{display:block;font-size:20px}
+.clock .state span{color:var(--muted,#5f6672);font-size:15px}
+.clock .dot{width:12px;height:12px;border-radius:50%;background:#9aa1ab;display:inline-block;margin-right:8px}
+.clock.on .dot{background:#11845b}
+.clock button{min-height:52px;padding:0 24px;font-size:17px}
+.md-sum{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 0}
+.md-sum span{font-size:14px;padding:4px 10px;border-radius:999px;background:var(--surface-2,#f3f4f6)}
+.md-sum .warn{background:#fff1e6;color:#b54e00;font-weight:600}
+.md-sum .bad{background:#fde8ea;color:#c4001a;font-weight:600}
+.md-section{margin-top:24px}
+.md-section h2{font-size:18px;margin:0 0 8px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "myday" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+  {{ with .MyDay }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="card">
+    <div class="md-head">
+      <div>
+        <h1>{{ if .Name }}Hi, {{ .Name }}{{ else }}My day{{ end }}</h1>
+        <div class="md-date">{{ .Date }}{{ with .Role }} · {{ . }}{{ end }}</div>
+      </div>
+    </div>
+
+    {{ if .Unavailable }}
+    <p class="empty">Your day can't be loaded right now. Please refresh in a few seconds.</p>
+    {{ else if not .HasRecord }}
+    <p class="empty">Your login isn't linked to a staff record yet, so there's no shift or tasks to show. {{ if .CanManage }}Add yourself on the <a href="/staffs">Staff page</a> with the email you sign in with.{{ else }}Ask an owner to add you on the Staff page with the email you sign in with.{{ end }}</p>
+    {{ else }}
+    <form method="POST" action="/myday/clock" class="clock{{ if .OnClock }} on{{ end }}">
+      <div class="state">
+        <b><span class="dot" aria-hidden="true"></span>{{ if .OnClock }}On the clock{{ else }}Not clocked in{{ end }}</b>
+        <span>{{ if .OnClock }}Since <time datetime="{{ .SinceISO }}">{{ .Since }}</time>{{ else }}Clock in when you start work.{{ end }}</span>
+      </div>
+      {{ if .OnClock }}
+      <input type="hidden" name="action" value="out"><button class="btn" type="submit">Clock out</button>
+      {{ else }}
+      <input type="hidden" name="action" value="in"><button class="btn btn-primary" type="submit">Clock in</button>
+      {{ end }}
+    </form>
+    <div class="md-sum" aria-label="Today">
+      <span>{{ len .Tasks }} open task{{ if ne (len .Tasks) 1 }}s{{ end }}</span>
+      {{ with .SentBack }}<span class="bad">{{ . }} sent back to fix</span>{{ end }}
+      {{ with .Overdue }}<span class="warn">{{ . }} overdue</span>{{ end }}
+    </div>
+    {{ end }}
+  </section>
+
+  {{ if .ToCheck }}
+  <section class="card md-section" aria-labelledby="h-check">
+    <h2 id="h-check">Waiting for your check ({{ len .ToCheck }})</h2>
+    <ul class="task-list">
+      {{ $next := .Next }}
+      {{ range .ToCheck }}{{ template "task_item" (dict "Row" . "Next" $next "CanDelete" true "ShowStaff" true) }}{{ end }}
+    </ul>
+  </section>
+  {{ end }}
+
+  {{ if .HasRecord }}
+  <section class="card md-section" aria-labelledby="h-tasks">
+    <h2 id="h-tasks">My tasks</h2>
+    {{ if .Tasks }}
+    <ul class="task-list">
+      {{ $next := .Next }}{{ $can := .CanManage }}
+      {{ range .Tasks }}{{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $can "ShowStaff" false) }}{{ end }}
+    </ul>
+    {{ else }}
+    <p class="empty">Nothing assigned to you right now.</p>
+    {{ end }}
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

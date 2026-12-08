@@ -1,0 +1,12 @@
+DROP INDEX IF EXISTS idx_tasks_submitted;
+UPDATE tasks SET status = 'in_progress' WHERE status = 'submitted';
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_check_note_length;
+ALTER TABLE tasks DROP COLUMN IF EXISTS check_note;
+ALTER TABLE tasks DROP COLUMN IF EXISTS checked_at;
+ALTER TABLE tasks DROP COLUMN IF EXISTS checked_by;
+ALTER TABLE tasks DROP COLUMN IF EXISTS submitted_at;
+ALTER TABLE tasks DROP COLUMN IF EXISTS needs_check;
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_check CHECK (status IN ('todo', 'in_progress', 'done', 'cancelled'));
+DROP INDEX IF EXISTS idx_staff_workspace_user;
+ALTER TABLE staff DROP COLUMN IF EXISTS user_id;

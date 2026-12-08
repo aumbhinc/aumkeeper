@@ -78,6 +78,8 @@
             {{ if $t.Training }}<span class="kind-training">Training</span>{{ end }}
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
+        {{ with $t.CheckNote }}<p class="task-notes cancel-note">Sent back: {{ . }}</p>{{ end }}
+        {{ if $t.NeedsCheck }}{{ if ne $t.Status "done" }}<p class="task-notes">Needs checking when done</p>{{ end }}{{ end }}
         {{ if eq $t.Status "cancelled" }}<p class="task-notes cancel-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
         {{ if $t.Media }}
         <div class="task-media" aria-label="How to do it">
@@ -122,6 +124,18 @@
                 <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <input type="hidden" name="reason" value="">
                 <button class="mini" type="submit" onclick="var r=prompt('Why is this task cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel</button>
+            </form>
+            {{ end }}
+            {{ else if eq $t.Status "submitted" }}
+            {{ if .CanDelete }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/action">
+                <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <button class="mini primary" type="submit">Approve</button>
+            </form>
+            <form method="POST" action="/tasks/{{ $t.ID }}/action">
+                <input type="hidden" name="action" value="sendback"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <input type="hidden" name="note" value="">
+                <button class="mini" type="submit" onclick="var r=prompt('What needs fixing?');if(!r)return false;this.form.note.value=r;">Send back</button>
             </form>
             {{ end }}
             {{ else }}
