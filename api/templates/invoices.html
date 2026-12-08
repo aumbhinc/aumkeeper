@@ -2,238 +2,546 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>{{ .Title }} • AumKeeper ERP</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Invoices • AumKeeper</title>
 <style>
 :root{
-  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
-  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
-  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
-  --radius:18px;
+  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
+  --tint:#0a66ff; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --bar:rgba(246,247,249,.82); --scrim:rgba(0,0,0,.32); --radius:14px; --ease:cubic-bezier(.32,.72,0,1);
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
 }
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
-a{color:inherit}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
+    --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
+    --bar:rgba(18,18,20,.78); --scrim:rgba(0,0,0,.55);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+form{margin:0}
+[hidden]{display:none !important}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 45%,transparent);outline-offset:2px;border-radius:10px}
+.ic{width:22px;height:22px;flex:none;display:block}
+.num{font-variant-numeric:tabular-nums}
 
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
-.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
-.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
-.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
-.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+/* Section tabs stay on wide screens; phones get the nav bar. */
+@media (max-width:1023px){ body .stabs{display:none} }
 
-.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.panel-title{font-size:1rem;font-weight:600}
-.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
-.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
-.search input:focus{border-color:#bfdbfe;background:#fff}
+/* Nav bar */
+.nav{position:sticky;top:0;z-index:20;height:calc(48px + var(--safe-t));padding:var(--safe-t) 4px 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;background:transparent;border-bottom:.5px solid transparent;transition:background .2s,border-color .2s}
+.nav.scrolled{background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom-color:var(--sep)}
+.nav-back{display:inline-flex;align-items:center;color:var(--tint);font-size:17px;padding:0 8px 0 2px;min-height:44px}
+.nav-back .ic{width:24px;height:24px;stroke-width:2.4}
+.nav-title{font-weight:600;font-size:17px;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+.nav.scrolled .nav-title{opacity:1;transform:none}
+.icon-btn{justify-self:end;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;background:none;color:var(--tint);border-radius:22px;cursor:pointer}
+.icon-btn .ic{width:26px;height:26px;stroke-width:2.2}
+@media (min-width:1024px){ .nav{display:none} body{padding-bottom:40px} }
 
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
-td{padding:14px 18px;border-top:1px solid var(--line)}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
-.name{font-weight:600}
-.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
-.badge.active{background:#dcfce7;color:var(--green)}
-.badge.inactive{background:#f1f5f9;color:var(--muted)}
-.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
-.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
-@media (max-width:720px){ .hide-sm{display:none} }
-.badge.unpaid{background:#dbeafe;color:var(--blue)}
-.badge.overdue{background:#fee2e2;color:var(--red)}
-.badge.paid{background:#dcfce7;color:var(--green)}
-.badge.void{background:#f1f5f9;color:var(--muted)}
-.notice{margin:0 20px 14px;padding:10px 14px;border-radius:12px;background:#ecfdf5;color:#047857;font-size:13px}
-.notice.error{background:#fef2f2;color:var(--red)}
-.stats{display:flex;gap:12px;margin:0 20px 14px;flex-wrap:wrap}
-.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 16px;min-width:180px}
-.stat .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.stat .value{font-size:1.2rem;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
-.stat .value.red{color:var(--red)}
-.layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,2fr);gap:16px;margin:0 20px 20px}
-.layout .panel{margin:0}
-tbody tr{cursor:pointer}
-tbody tr:hover td{background:var(--surface-2)}
-tbody tr.active td{background:#eff6ff}
-.invoice{display:none;padding:22px}
-.invoice.active{display:block}
-.inv-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-.inv-head h3{margin:0;font-size:1.2rem}
-.inv-head .business{font-weight:650}
-.inv-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0;font-size:13px}
-.inv-meta .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
-.invoice table{font-size:12px}
-.invoice td,.invoice th{padding:8px 0}
-.invoice tfoot td{font-weight:650;border-top:2px solid var(--line);font-size:14px}
-.invoice .notes{white-space:pre-line;font-size:12px;margin-top:14px;color:var(--muted)}
-.invoice form{display:inline}
-.invoice .buttons{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
-.btn-sm{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;text-decoration:none;color:var(--text)}
-.btn-sm.go{background:var(--green);border-color:var(--green);color:#fff}
-@media (max-width:900px){ .layout{grid-template-columns:1fr} }
+.page{max-width:1180px;margin:0 auto;padding:0 16px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:4px 4px 14px}
+h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
+.head-actions{display:none;gap:10px}
+@media (min-width:1024px){ .head{padding:28px 4px 18px} .head-actions{display:flex} }
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;background:var(--fill);color:var(--tint);transition:transform .12s var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--tint);color:#fff}
+.btn .ic{width:20px;height:20px}
+
+/* Search + segments */
+.search{display:block;position:relative;margin-bottom:10px}
+.search input{width:100%;height:38px;border:0;border-radius:10px;background:var(--fill);color:var(--label);font-size:17px;padding:0 12px 0 34px;outline:none;-webkit-appearance:none;appearance:none}
+.search input::placeholder{color:var(--label-3)}
+.search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:17px;height:17px;color:var(--label-3);pointer-events:none;stroke-width:2.4}
+.segmented{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;position:relative;margin-bottom:12px}
+.segmented button{position:relative;z-index:1;border:0;background:none;height:32px;border-radius:7px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;padding:0 6px}
+.segmented button .n{color:var(--label-2);font-weight:400;margin-left:3px}
+.segmented button[aria-pressed="true"]{font-weight:600}
+.segmented .thumb{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--card);box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);transition:transform .28s var(--ease),width .28s var(--ease)}
+
+/* Split: list | card (wide screens) */
+.split{display:block}
+@media (min-width:1024px){ .split{display:grid;grid-template-columns:minmax(320px,400px) minmax(0,1fr);gap:20px;align-items:start} }
+
+/* The list */
+.list{background:var(--card);border-radius:var(--radius);overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 14px;border:0;background:none;cursor:pointer;position:relative;min-height:68px}
+.item + .item::before{content:"";position:absolute;top:0;left:70px;right:0;border-top:.5px solid var(--sep)}
+.item.first::before{display:none}
+.item:active,.item[aria-current="true"]{background:var(--fill-2)}
+@media (min-width:1024px){ .item[aria-current="true"]{background:color-mix(in srgb,var(--tint) 12%,transparent)} }
+.item:focus-visible{outline-offset:-3px;border-radius:var(--radius)}
+.av{position:relative;width:44px;height:44px;border-radius:22px;flex:none;display:grid;place-items:center;font-size:16px;font-weight:600;color:#fff;background:linear-gradient(135deg,#a3aab6,#79808c)}
+.av.active{background:linear-gradient(135deg,#7aa7ff,#3d6fe0)}
+.item.inactive .av{opacity:.45}
+.item .body{flex:1;min-width:0}
+.item .name{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub{display:block;font-size:14px;color:var(--label-2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .end{display:flex;align-items:center;gap:6px;flex:none;color:var(--label-3)}
+.badge{min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--fill);color:var(--label-2);font-size:13px;font-weight:600;display:grid;place-items:center}
+.badge.due{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+.item .end .ic{width:14px;height:14px}
+.no-match{text-align:center;padding:40px 20px;color:var(--label-2);font-size:15px}
+.empty{text-align:center;padding:56px 24px;color:var(--label-2)}
+.empty h2{color:var(--label);font-size:22px;margin:12px 0 6px}
+.empty p{margin:0 auto 18px;max-width:320px;font-size:15px}
+
+/* The card: a bottom sheet on phones, a side panel on wide screens. */
+.scrim{position:fixed;inset:0;z-index:40;background:var(--scrim);animation:fade .25s ease}
+@keyframes fade{from{opacity:0}}
+.pane{position:fixed;z-index:50;left:0;right:0;bottom:0;max-height:92vh;background:var(--card);border-radius:14px 14px 0 0;display:flex;flex-direction:column;transform:translateY(105%);transition:transform .38s var(--ease);visibility:hidden}
+.pane.open{transform:none;visibility:visible}
+.grab{display:flex;justify-content:center;padding:8px 0 2px;touch-action:none;cursor:grab}
+.grab span{width:36px;height:5px;border-radius:3px;background:var(--label-3);opacity:.5}
+.pane-close{position:absolute;top:12px;right:14px;z-index:2;width:30px;height:30px;border-radius:15px;border:0;background:var(--fill);color:var(--label-2);display:grid;place-items:center;cursor:pointer}
+.pane-close .ic{width:14px;height:14px;stroke-width:2.6}
+.pane-scroll{overflow-y:auto;overscroll-behavior:contain;padding:8px 20px calc(24px + var(--safe-b))}
+.pane-empty{display:none}
+@media (min-width:1024px){
+  .scrim{display:none}
+  .pane{position:sticky;top:20px;max-height:calc(100vh - 40px);border-radius:var(--radius);transform:none;visibility:visible;transition:none;z-index:auto}
+  .grab,.pane-close{display:none}
+  .pane-scroll{padding:24px 28px 28px}
+  .pane-empty{display:block;text-align:center;color:var(--label-2);padding:80px 20px;font-size:15px}
+  .pane.has-person .pane-empty{display:none}
+}
+
+.person .top{text-align:center;padding:8px 0 4px}
+.person .av{width:88px;height:88px;border-radius:44px;font-size:34px;margin:0 auto}
+.person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
+.person .role{color:var(--label-2);font-size:15px}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
+
+/* Contact buttons */
+.contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a:active{transform:scale(.96)}
+.contact span{color:var(--label-3)}
+.contact .ic{width:22px;height:22px}
+@media (prefers-color-scheme: light){ .contact a,.contact span{background:var(--bg)} }
+
+/* Money at a glance */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{border-radius:12px;padding:12px 14px;background:var(--fill-2)}
+@media (prefers-color-scheme: light){ .stat{background:var(--bg)} }
+.stat small{display:block;font-size:13px;color:var(--label-2)}
+.stat b{display:block;font-size:22px;font-weight:700;letter-spacing:-.01em;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat b.date{font-size:17px;padding:3px 0 2px}
+.stat span{display:block;font-size:13px;color:var(--label-2);margin-top:1px}
+.stat.owe b{color:var(--orange)}
+.new-order{width:100%;margin-top:12px}
+
+/* Recent orders */
+.sec{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}
+.sec h3{font-size:20px;font-weight:700;margin:0}
+.sec a{color:var(--tint);font-size:15px;display:inline-flex;align-items:center;gap:4px}
+.sec a .ic{width:16px;height:16px;stroke-width:2.4}
+.orders{list-style:none;margin:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill-2)}
+@media (prefers-color-scheme: light){ .orders{background:var(--bg)} }
+.order{position:relative}
+.order + .order::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
+.order a.row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
+.order a.row:active{background:var(--fill)}
+.order .obody{flex:1;min-width:0}
+.order .code{display:block;font-size:16px;font-weight:600}
+.order .meta{display:block;font-size:13px;color:var(--label-2);margin-top:1px}
+.order .amt{font-size:16px;font-weight:600;flex:none}
+.order .ic{width:14px;height:14px;color:var(--label-3)}
+.order.cancelled .code,.order.cancelled .amt{color:var(--label-3);text-decoration:line-through}
+.order .inv{display:block;font-size:13px;color:var(--tint);padding:0 14px 11px;margin-top:-6px}
+.st{font-weight:600}
+.st.open{color:var(--tint)}
+.st.fulfilled{color:var(--green)}
+.inv .unpaid{color:var(--orange);font-weight:600}
+.more-note{font-size:13px;color:var(--label-2);margin:8px 2px 0}
+.no-orders{font-size:15px;color:var(--label-2);padding:14px;border-radius:12px;background:var(--fill-2)}
+.no-orders a{color:var(--tint)}
+@media (prefers-color-scheme: light){ .no-orders{background:var(--bg)} }
+.fact .pre{white-space:pre-line}
+.fact .muted{color:var(--label-3)}
+.subtitle{font-size:15px;color:var(--label-2);margin-top:4px}
+
+/* Details list */
+.facts{border-radius:12px;overflow:hidden;background:var(--fill-2);margin-top:22px}
+@media (prefers-color-scheme: light){ .facts{background:var(--bg)} }
+.fact{display:block;padding:10px 14px;position:relative}
+.fact + .fact::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
+.fact small{display:block;font-size:13px;color:var(--label-2)}
+.fact span{font-size:16px;word-break:break-word}
+a.fact span{color:var(--tint)}
+.edit-link{margin-top:16px;width:100%}
+
+/* Bottom toolbar (phones) */
+.toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
+.toolbar .btn{flex:1;height:50px;border-radius:14px;font-size:17px;white-space:nowrap;padding:0 12px}
+@media (min-width:1024px){ .toolbar{display:none} }
+
+/* Toast */
+.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;background:rgba(28,28,30,.92);color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.2);transition:opacity .3s,transform .4s var(--ease);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.error{background:rgba(215,0,21,.94)}
+@media (min-width:1024px){ .toast{bottom:32px} }
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}
+
+/* Records: orders and invoices */
+.av.rec{background:var(--fill);color:var(--tint)}
+.av.rec .ic{width:22px;height:22px}
+.av.rec.fulfilled,.av.rec.paid{color:var(--green)}
+.av.rec.unpaid{color:var(--orange)}
+.av.rec.overdue{color:var(--red)}
+.av.rec.cancelled,.av.rec.void{color:var(--label-3)}
+.person .av.rec{width:72px;height:72px;border-radius:36px}
+.person .av.rec .ic{width:34px;height:34px}
+.amt-col{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.amt-col b{font-size:16px;font-weight:600;color:var(--label)}
+.st{font-size:13px;font-weight:600}
+.st.open{color:var(--tint)}
+.st.fulfilled,.st.paid{color:var(--green)}
+.st.unpaid{color:var(--orange)}
+.st.overdue{color:var(--red)}
+.st.cancelled,.st.void{color:var(--label-3)}
+.item.cancelled .name,.item.void .name{color:var(--label-2)}
+.badge.open{background:color-mix(in srgb,var(--tint) 14%,transparent);color:var(--tint)}
+.badge.fulfilled,.badge.paid{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.badge.unpaid{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+.badge.overdue{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
+.person .top .badge{display:inline-grid;margin-top:8px;padding:0 10px}
+.big-amt{font-size:34px;font-weight:700;letter-spacing:-.02em;margin-top:6px}
+.business{font-size:15px;font-weight:600;color:var(--label-2)}
+
+/* Line items */
+.lines{list-style:none;margin:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill-2)}
+@media (prefers-color-scheme: light){ .lines{background:var(--bg)} }
+.line{display:flex;gap:12px;align-items:baseline;padding:11px 14px;position:relative}
+.line + .line::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
+.line .lbody{flex:1;min-width:0}
+.line .lname{font-size:16px;font-weight:600}
+.line .lmeta{font-size:13px;color:var(--label-2);margin-top:1px}
+.line .lamt{font-size:16px;font-weight:600;flex:none}
+.line.total .lname,.line.total .lamt{font-size:17px;font-weight:700}
+
+/* Bill to / details */
+.doc-meta{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0 6px;font-size:15px}
+.doc-meta small{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label-3);margin-bottom:4px}
+.doc-meta strong{display:block}
+.doc-meta div div{color:var(--label-2);overflow-wrap:break-word}
+@media (max-width:520px){ .doc-meta{grid-template-columns:1fr} }
+.doc-meta a{color:var(--tint)}
+
+/* Actions */
+.acts{display:grid;gap:10px;margin-top:20px}
+.acts form{display:grid}
+.acts .btn{width:100%;min-height:50px;font-size:17px}
+.btn.go{background:var(--green);color:#fff}
+.btn.danger{background:none;color:var(--red)}
+
 @media print{
-  body{background:#fff}
-  .topbar,.notice,.stats,.layout>.panel:first-child,.invoice .buttons{display:none !important}
-  .layout{display:block;margin:0}
-  .panel{border:none}
+  body{background:#fff;padding:0}
+  .stabs,.nav,.head,.stats,.search,.segmented,.list,.toolbar,.toast,.scrim,.grab,.pane-close,.acts,.pane-empty{display:none !important}
+  .page{max-width:none;padding:0}
+  .split{display:block}
+  .pane{position:static !important;transform:none !important;visibility:visible !important;max-height:none;border-radius:0}
+  .pane-scroll{overflow:visible;padding:0}
+  .lines{background:none !important;border:1px solid #ddd}
 }
+.stats.money{margin-bottom:14px}
+.stats.money .stat{background:var(--card)}
+.stat.late b{color:var(--red)}
 </style>
 </head>
 <body>
 {{ template "orders_tabs" "invoices" }}
 
-<section class="topbar">
-  <div>
-    <div class="eyebrow">Orders</div>
-    <div class="page-title">Invoices</div>
-  </div>
-</section>
+<header class="nav" id="nav">
+  <a class="nav-back" href="/orders">{{ icon "back" }}Orders</a>
+  <div class="nav-title" aria-hidden="true">Invoices</div>
+  <span></span>
+</header>
 
-{{ with .Invoices.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
-{{ with .Invoices.Error }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
-
-{{ if .Invoices.Rows }}
-<div class="stats">
-  <div class="stat"><div class="label">Outstanding</div><div class="value">{{ currency .Invoices.Outstanding }}</div></div>
-  <div class="stat"><div class="label">Overdue</div><div class="value{{ if .Invoices.Overdue }} red{{ end }}">{{ currency .Invoices.Overdue }}</div></div>
-</div>
-{{ end }}
-
-{{ $selected := .Invoices.SelectedID }}
-{{ $business := .Invoices.Business }}
-<div class="layout">
-
-<section class="panel">
-  <div class="panel-header">
+{{ $v := .Invoices }}{{ $business := $v.Business }}
+<main class="page">
+  <div class="head">
     <div>
-      <div class="panel-title">Recent invoices</div>
-      <div class="panel-sub">{{ len .Invoices.Rows }} invoice{{ if ne (len .Invoices.Rows) 1 }}s{{ end }} · create one from an order</div>
+      <h1 id="title">Invoices</h1>
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}invoice{{ else }}invoices{{ end }} · create one from an order</div>{{ end }}
     </div>
-    <div class="search">
-      <input type="search" id="invoice-search" placeholder="Search invoice, order or customer…" aria-label="Search invoices">
+    <div class="head-actions">
+      <a class="btn" href="/orders">Orders</a>
+      <a class="btn primary" href="/addorder">New Order</a>
     </div>
   </div>
 
-  {{ if .Invoices.Rows }}
-  <table>
-    <thead>
-      <tr>
-        <th>Invoice</th>
-        <th>Customer</th>
-        <th class="hide-sm">Due</th>
-        <th class="num">Amount</th>
-        <th>Status</th>
-      </tr>
-    </thead>
-    <tbody id="invoice-rows">
-      {{ range .Invoices.Rows }}
-      <tr data-id="{{ .ID }}" data-search="{{ .Code }} {{ .OrderCode }} {{ .Customer }}" tabindex="0"{{ if eq .ID $selected }} class="active"{{ end }}>
-        <td class="sku">{{ .Code }}</td>
-        <td class="name">{{ .Customer }}</td>
-        <td class="hide-sm">{{ .DueDate }}</td>
-        <td class="num">{{ currency .Amount }}</td>
-        <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
-      </tr>
+  {{ if $v.Rows }}
+  <div class="stats money">
+    <div class="stat{{ if $v.Outstanding }} owe{{ end }}"><small>Outstanding</small><b class="num">{{ currency $v.Outstanding }}</b><span>{{ $v.Unpaid }} unpaid</span></div>
+    <div class="stat{{ if $v.Overdue }} late{{ end }}"><small>Overdue</small><b class="num">{{ currency $v.Overdue }}</b><span>{{ $v.OverdueCount }} past due</span></div>
+  </div>
+
+  <label class="search">{{ icon "search" }}<input type="search" id="q" placeholder="Search" aria-label="Search invoices" autocomplete="off" enterkeyhint="search"></label>
+
+  <div class="segmented" role="group" aria-label="Show">
+    <span class="thumb" aria-hidden="true"></span>
+    <button type="button" data-seg="unpaid" aria-pressed="{{ if $v.Unpaid }}true{{ else }}false{{ end }}">Unpaid<span class="n num">{{ $v.Unpaid }}</span></button>
+    {{ if $v.OverdueCount }}<button type="button" data-seg="overdue" aria-pressed="false">Overdue<span class="n num">{{ $v.OverdueCount }}</span></button>{{ end }}
+    <button type="button" data-seg="paid" aria-pressed="false">Paid<span class="n num">{{ $v.Paid }}</span></button>
+    <button type="button" data-seg="all" aria-pressed="{{ if $v.Unpaid }}false{{ else }}true{{ end }}">All<span class="n num">{{ len $v.Rows }}</span></button>
+  </div>
+
+  <div class="split">
+    <section class="list" id="list" aria-label="Invoices">
+      {{ range $v.Rows }}
+      <button type="button" class="item {{ .Status }}" data-id="{{ .ID }}" data-tags="{{ .Status }}{{ if eq .Status "overdue" }} unpaid{{ end }}" data-search="{{ .Code }} {{ .OrderCode }} {{ .Customer }}" aria-current="false">
+        <span class="av rec {{ .Status }}" aria-hidden="true">{{ icon "receipt" }}</span>
+        <span class="body">
+          <span class="name">{{ .Customer }}</span>
+          <span class="sub">{{ .Code }} · {{ with .PaidOn }}Paid {{ . }}{{ else }}Due {{ .DueDate }}{{ end }}</span>
+        </span>
+        <span class="end">
+          <span class="amt-col"><b class="num">{{ currency .Amount }}</b><span class="st {{ .Status }}">{{ .StatusLabel }}</span></span>
+          {{ icon "chevron" }}
+        </span>
+      </button>
       {{ end }}
-    </tbody>
-  </table>
+      <div class="no-match" id="no-match" hidden>No invoices here.</div>
+    </section>
+
+    <div class="scrim" id="scrim" hidden></div>
+    <aside class="pane" id="pane" aria-label="Invoice">
+      <div class="grab" id="grab" aria-hidden="true"><span></span></div>
+      <button type="button" class="pane-close" id="pane-close" aria-label="Close">{{ icon "close" }}</button>
+      <div class="pane-scroll" id="pane-scroll">
+        <div class="pane-empty">Select an invoice to see it.</div>
+        {{ range $v.Rows }}
+        <section class="person invoice" data-id="{{ .ID }}"{{ if .Selected }} data-selected="1"{{ end }} hidden aria-label="{{ .Code }}">
+          <div class="top">
+            {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
+            <h2>Invoice {{ .Code }}</h2>
+            <div class="big-amt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</div>
+            <div class="role">{{ if eq .Status "paid" }}Paid in full{{ else if eq .Status "void" }}Voided{{ else }}Due {{ .DueDate }}{{ end }}</div>
+            <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>
+          </div>
+
+          <div class="doc-meta">
+            <div>
+              <small>Bill to</small>
+              <strong>{{ .Customer }}</strong>
+              {{ range .BillTo }}<div>{{ . }}</div>{{ end }}
+            </div>
+            <div>
+              <small>Details</small>
+              <div>Issued {{ .IssueDate }}</div>
+              <div>Due {{ .DueDate }}</div>
+              {{ with .PaidOn }}<div>Paid {{ . }}</div>{{ end }}
+              {{ if .OrderID }}<div>Order <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a></div>{{ end }}
+            </div>
+          </div>
+
+          {{ if .Items }}<div class="sec"><h3>Items</h3></div>{{ else }}<div class="sec"></div>{{ end }}
+          <ul class="lines">
+            {{ range .Items }}
+            <li class="line">
+              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}</div></div>
+              <div class="lamt num">{{ currency .LineTotal }}</div>
+            </li>
+            {{ end }}
+            <li class="line total"><div class="lbody"><div class="lname">Amount due</div></div><div class="lamt num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</div></li>
+          </ul>
+
+          {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
+
+          <div class="acts">
+            {{ if .Open }}
+            <form method="POST" action="/invoices/{{ .ID }}/status"><input type="hidden" name="status" value="paid"><button class="btn go" type="submit">{{ icon "check" }}Mark paid</button></form>
+            {{ end }}
+            <button class="btn" type="button" data-print>{{ icon "receipt" }}Print or Save PDF</button>
+            {{ if .Open }}
+            <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Void {{ .Code }}? This cannot be undone."><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
+            {{ end }}
+          </div>
+        </section>
+        {{ end }}
+      </div>
+    </aside>
+  </div>
   {{ else }}
   <div class="empty">
-    {{ if .Invoices.Unavailable }}
-      Invoices are unavailable right now.
+    {{ if $v.Unavailable }}
+    <h2>Invoices are unavailable right now</h2>
+    <p>Please try again in a moment.</p>
     {{ else }}
-      No invoices yet. Open an order and choose Create invoice.
+    <h2>No invoices yet</h2>
+    <p>Open an order and choose Create invoice.</p>
+    <a class="btn primary" href="/orders">Go to Orders</a>
     {{ end }}
   </div>
   {{ end }}
-</section>
+</main>
 
-<section class="panel">
-  {{ range .Invoices.Rows }}
-  <article class="invoice{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
-    <div class="inv-head">
-      <div>
-        <div class="eyebrow">Invoice</div>
-        <h3>{{ .Code }}</h3>
-      </div>
-      <div style="text-align:right">
-        {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
-        <span class="badge {{ .Status }}">{{ .Status }}</span>
-      </div>
-    </div>
+<nav class="toolbar" aria-label="Actions">
+  <a class="btn" href="/orders">Orders</a>
+  <a class="btn primary" href="/addorder">New Order</a>
+</nav>
 
-    <div class="inv-meta">
-      <div>
-        <div class="label">Bill to</div>
-        <div class="name">{{ .Customer }}</div>
-        {{ range .BillTo }}<div>{{ . }}</div>{{ end }}
-      </div>
-      <div>
-        <div class="label">Details</div>
-        <div>Issued {{ .IssueDate }}</div>
-        <div>Due {{ .DueDate }}</div>
-        {{ with .PaidOn }}<div>Paid {{ . }}</div>{{ end }}
-        <div>Order <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a></div>
-      </div>
-    </div>
-
-    <table>
-      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
-      <tbody>
-        {{ range .Items }}
-        <tr><td>{{ .Name }}<div class="sku">{{ .SKU }}</div></td><td class="num">{{ .Quantity }}</td><td class="num">{{ currency .UnitPrice }}</td><td class="num">{{ currency .LineTotal }}</td></tr>
-        {{ end }}
-      </tbody>
-      <tfoot><tr><td colspan="3">Amount due</td><td class="num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</td></tr></tfoot>
-    </table>
-    {{ with .Notes }}<div class="notes">{{ . }}</div>{{ end }}
-
-    <div class="buttons">
-      <button class="btn-sm" type="button" onclick="window.print()">Print</button>
-      {{ if .Open }}
-      <form method="POST" action="/invoices/{{ .ID }}/status">
-        <input type="hidden" name="status" value="paid">
-        <button class="btn-sm go" type="submit">Mark paid</button>
-      </form>
-      <form method="POST" action="/invoices/{{ .ID }}/status" onsubmit="return confirm('Void {{ .Code }}? This cannot be undone.')">
-        <input type="hidden" name="status" value="void">
-        <button class="btn-sm" type="submit">Void</button>
-      </form>
-      {{ end }}
-    </div>
-  </article>
-  {{ else }}
-  <div class="empty">Invoice details appear here.</div>
-  {{ end }}
-</section>
-
-</div>
-
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<template id="toast-data">{{ with $v.Notice }}<span data-kind="ok">{{ . }}</span>{{ end }}{{ with $v.Error }}<span data-kind="error">{{ . }}</span>{{ end }}</template>
 <script>
 (function () {
-  var rows = document.querySelectorAll('#invoice-rows tr');
-  var cards = document.querySelectorAll('.invoice');
-  function select(tr) {
-    rows.forEach(function (r) { r.classList.toggle('active', r === tr); });
-    cards.forEach(function (d) { d.classList.toggle('active', d.dataset.id === tr.dataset.id); });
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* Toast */
+  var toastTimer;
+  function toast(text, kind) {
+    var t = $("toast");
+    t.textContent = text;
+    t.className = "toast show" + (kind === "error" ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = "toast" + (kind === "error" ? " error" : ""); }, kind === "error" ? 6000 : 3000);
   }
-  rows.forEach(function (tr) {
-    tr.addEventListener('click', function () { select(tr); });
-    tr.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(tr); }
-    });
+  var msg = $("toast-data").content.querySelector("span:last-child");
+  if (msg) setTimeout(function () { toast(msg.textContent, msg.dataset.kind); }, 250);
+
+  /* Title moves into the nav bar on scroll */
+  var nav = $("nav"), title = $("title");
+  if (nav && title && "IntersectionObserver" in window) {
+    new IntersectionObserver(function (e) { nav.classList.toggle("scrolled", !e[0].isIntersecting); },
+      { rootMargin: "-48px 0px 0px 0px" }).observe(title);
+  }
+
+  document.querySelectorAll("[data-print]").forEach(function (b) { b.addEventListener("click", function () { window.print(); }); });
+
+  /* Confirm before deleting a task */
+  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+    f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
   });
-  var input = document.getElementById('invoice-search');
-  if (input) input.addEventListener('input', function () {
-    var q = input.value.trim().toLowerCase();
-    rows.forEach(function (tr) {
-      tr.hidden = q !== '' && tr.dataset.search.toLowerCase().indexOf(q) === -1;
+
+  var list = $("list");
+  if (!list) return;
+  var items = Array.prototype.slice.call(list.querySelectorAll(".item"));
+  var params = new URLSearchParams(location.search);
+  var wide = matchMedia("(min-width: 1024px)");
+
+  /* Segments + search */
+  var segDefault = (document.querySelector('.segmented [aria-pressed="true"]') || {}).dataset;
+  var state = { seg: segDefault ? segDefault.seg : "all", q: "" };
+  function matches(el) {
+    return state.seg === "all" || (" " + el.dataset.tags + " ").indexOf(" " + state.seg + " ") >= 0;
+  }
+  function apply() {
+    var shown = 0;
+    items.forEach(function (el) {
+      var ok = matches(el) && (!state.q || el.dataset.search.toLowerCase().indexOf(state.q) >= 0);
+      el.hidden = !ok;
+      el.classList.toggle("first", ok && shown === 0);
+      if (ok) shown++;
     });
+    $("no-match").hidden = shown > 0;
+    $("no-match").textContent = state.q ? "No results for \u201C" + $("q").value.trim() + "\u201D" : state.seg === "overdue" ? "Nothing overdue." : state.seg === "unpaid" ? "Everything is paid." : "No invoices here.";
+  }
+  var seg = document.querySelector(".segmented"), thumb = seg.querySelector(".thumb");
+  var segBtns = Array.prototype.slice.call(seg.querySelectorAll("button"));
+  function moveThumb() {
+    var on = seg.querySelector('[aria-pressed="true"]');
+    thumb.style.width = on.offsetWidth + "px";
+    thumb.style.transform = "translateX(" + (on.offsetLeft - 2) + "px)";
+  }
+  function setSeg(v) {
+    state.seg = v;
+    segBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.seg === v ? "true" : "false"); });
+    moveThumb(); apply();
+  }
+  segBtns.forEach(function (b) { b.addEventListener("click", function () { setSeg(b.dataset.seg); }); });
+  addEventListener("resize", moveThumb);
+  requestAnimationFrame(moveThumb);
+  $("q").addEventListener("input", function (e) { state.q = e.target.value.trim().toLowerCase(); apply(); });
+  $("q").addEventListener("keydown", function (e) { if (e.key === "Enter") e.target.blur(); });
+  apply();
+
+  /* The card */
+  var pane = $("pane"), scrim = $("scrim"), opener = null;
+  var people = Array.prototype.slice.call(pane.querySelectorAll(".person"));
+  function show(id) {
+    people.forEach(function (p) { p.hidden = p.dataset.id !== id; });
+    items.forEach(function (el) { el.setAttribute("aria-current", el.dataset.id === id ? "true" : "false"); });
+    pane.classList.add("has-person");
+    $("pane-scroll").scrollTop = 0;
+    var u = new URL(location.href);
+    u.searchParams.set("id", id); ["done", "error"].forEach(function (k) { u.searchParams.delete(k); });
+    history.replaceState(null, "", u);
+  }
+  function open(el) {
+    opener = el;
+    show(el.dataset.id);
+    if (wide.matches) return;
+    pane.setAttribute("role", "dialog"); pane.setAttribute("aria-modal", "true");
+    scrim.hidden = false;
+    pane.style.transform = "";
+    pane.classList.add("open");
+    document.body.style.overflow = "hidden";
+    setTimeout(function () { $("pane-close").focus({ preventScroll: true }); }, 50);
+  }
+  function close() {
+    if (!pane.classList.contains("open")) return;
+    pane.classList.remove("open");
+    pane.removeAttribute("role"); pane.removeAttribute("aria-modal");
+    pane.style.transform = "";
+    scrim.hidden = true;
+    document.body.style.overflow = "";
+    items.forEach(function (el) { el.setAttribute("aria-current", "false"); });
+    var u = new URL(location.href); u.searchParams.delete("id");
+    history.replaceState(null, "", u);
+    if (opener) opener.focus({ preventScroll: true });
+  }
+  items.forEach(function (el) { el.addEventListener("click", function () { open(el); }); });
+  scrim.addEventListener("click", close);
+  $("pane-close").addEventListener("click", close);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+  wide.addEventListener("change", function (e) { if (e.matches) close(); });
+
+  // Drag the handle down to close.
+  var grab = $("grab"), startY = null, dy = 0;
+  grab.addEventListener("pointerdown", function (e) { startY = e.clientY; dy = 0; grab.setPointerCapture(e.pointerId); pane.style.transition = "none"; });
+  grab.addEventListener("pointermove", function (e) {
+    if (startY === null) return;
+    dy = Math.max(0, e.clientY - startY);
+    pane.style.transform = "translateY(" + dy + "px)";
   });
+  function endDrag() {
+    if (startY === null) return;
+    startY = null; pane.style.transition = "";
+    if (dy > 110) close(); else pane.style.transform = "";
+  }
+  grab.addEventListener("pointerup", endDrag);
+  grab.addEventListener("pointercancel", endDrag);
+
+  // After adding or editing, open the card that was asked for.
+  var chosen = pane.querySelector('.person[data-selected="1"]');
+  var start = chosen && list.querySelector('.item[data-id="' + chosen.dataset.id + '"]');
+  if (start) {
+    if (!matches(start)) setSeg("all");
+    // Open without the slide, so a reload doesn't animate.
+    pane.style.transition = "none";
+    open(start);
+    requestAnimationFrame(function () { pane.style.transition = ""; });
+  } else if (wide.matches) {
+    var first = items.filter(function (el) { return !el.hidden; })[0];
+    if (first) show(first.dataset.id);
+  }
 })();
 </script>
 </body>

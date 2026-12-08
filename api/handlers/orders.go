@@ -70,14 +70,23 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	} else {
 		for _, o := range orders {
 			view.Rows = append(view.Rows, orderRow(o))
+			switch o.Status {
+			case domain.OrderStatusOpen:
+				view.Open++
+			case domain.OrderStatusFulfilled:
+				view.Fulfilled++
+			case domain.OrderStatusCancelled:
+				view.Cancelled++
+			}
 		}
 	}
 
 	q := r.URL.Query()
 	if id, err := strconv.Atoi(q.Get("id")); err == nil {
-		for _, row := range view.Rows {
+		for i, row := range view.Rows {
 			if row.ID == id {
 				view.SelectedID = id
+				view.Rows[i].Selected = true
 				switch q.Get("done") {
 				case "added":
 					view.Notice = row.Code + " was placed."
@@ -97,9 +106,8 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	case "cancelled":
 		view.Error = "A cancelled order cannot be invoiced."
 	}
-	if view.SelectedID == 0 && len(view.Rows) > 0 {
-		view.SelectedID = view.Rows[0].ID
-	}
+	// No order opens unless asked for: on a phone the card is a sheet
+	// over the list. Wide screens show the first one from script.
 
 	h.Renderer.OK(w, "orders", data)
 }
@@ -248,14 +256,15 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 
 func orderRow(o domain.Order) render.OrderRow {
 	row := render.OrderRow{
-		ID:       o.ID,
-		Code:     o.Code(),
-		Customer: o.CustomerName,
-		Date:     o.OrderDate.Format("Jan 2, 2006"),
-		Status:   o.Status,
-		Total:    o.Total,
-		Notes:    o.Notes,
-		Open:     o.Status == domain.OrderStatusOpen,
+		ID:          o.ID,
+		Code:        o.Code(),
+		Customer:    o.CustomerName,
+		Date:        o.OrderDate.Format("Jan 2, 2006"),
+		Status:      o.Status,
+		StatusLabel: orderStatusLabel(o.Status),
+		Total:       o.Total,
+		Notes:       o.Notes,
+		Open:        o.Status == domain.OrderStatusOpen,
 	}
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID

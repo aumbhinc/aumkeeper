@@ -81,6 +81,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .list{background:var(--card);border-radius:var(--radius);overflow:hidden}
 .item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 14px;border:0;background:none;cursor:pointer;position:relative;min-height:68px}
 .item + .item::before{content:"";position:absolute;top:0;left:70px;right:0;border-top:.5px solid var(--sep)}
+.item.first::before{display:none}
 .item:active,.item[aria-current="true"]{background:var(--fill-2)}
 @media (min-width:1024px){ .item[aria-current="true"]{background:color-mix(in srgb,var(--tint) 12%,transparent)} }
 .item:focus-visible{outline-offset:-3px;border-radius:var(--radius)}
@@ -375,6 +376,7 @@ a.fact span{color:var(--tint)}
       if (state.seg === "owing" && (!d.owing || d.status !== "active")) ok = false;
       if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
       el.hidden = !ok;
+      el.classList.toggle("first", ok && shown === 0);
       if (ok) shown++;
     });
     $("no-match").hidden = shown > 0;
@@ -457,7 +459,7 @@ a.fact span{color:var(--tint)}
   grab.addEventListener("pointerup", endDrag);
   grab.addEventListener("pointercancel", endDrag);
 
-  // After adding or editing a customer, open their card.
+  // After adding or editing, open the card that was asked for.
   var chosen = pane.querySelector('.person[data-selected="1"]');
   var start = chosen && list.querySelector('.item[data-id="' + chosen.dataset.id + '"]');
   if (start) {
