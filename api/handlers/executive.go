@@ -50,7 +50,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	view.From, view.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
-	view.Presets = h.presets(from, to)
+	view.Presets = rangePresets("/executive", h.Reports.Today(), from, to)
 
 	if view.Error == "" {
 		summary, err := h.Reports.Executive(r.Context(), workspaceID(r), from, to)
@@ -72,8 +72,8 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Renderer.RenderStatus(w, status, "executive", data)
 }
 
-func (h *ExecutiveHandler) presets(from, to time.Time) []render.ReportPreset {
-	today := h.Reports.Today()
+// rangePresets are quick date-range links for a report page at path.
+func rangePresets(path string, today, from, to time.Time) []render.ReportPreset {
 	first := today.AddDate(0, 0, 1-today.Day())
 	ranges := []struct {
 		label    string
@@ -88,7 +88,7 @@ func (h *ExecutiveHandler) presets(from, to time.Time) []render.ReportPreset {
 	for _, p := range ranges {
 		out = append(out, render.ReportPreset{
 			Label:  p.label,
-			URL:    "/executive?" + url.Values{"from": {p.from.Format(time.DateOnly)}, "to": {p.to.Format(time.DateOnly)}}.Encode(),
+			URL:    path + "?" + url.Values{"from": {p.from.Format(time.DateOnly)}, "to": {p.to.Format(time.DateOnly)}}.Encode(),
 			Active: p.from.Equal(from) && p.to.Equal(to),
 		})
 	}

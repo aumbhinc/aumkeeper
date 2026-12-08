@@ -21,6 +21,8 @@ import (
 type InvoicesHandler struct {
 	Renderer *render.Renderer
 	Invoices *services.InvoiceService // nil when no database is configured
+	// Settings, when set, supplies the business details printed on invoices.
+	Settings *services.SettingsService
 }
 
 func NewInvoicesHandler(r *render.Renderer, svc *services.InvoiceService) *InvoicesHandler {
@@ -47,6 +49,13 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	view := &data.Invoices
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
 		view.Business = acct.Workspace.Name
+	}
+	if h.Settings != nil {
+		if ws, err := h.Settings.Settings(r.Context(), workspaceID(r)); err == nil {
+			view.Business, view.BusinessLines = ws.Name, ws.ContactLines()
+		} else {
+			log.Println("❌ Settings for invoices error:", err)
+		}
 	}
 
 	if h.Invoices == nil {

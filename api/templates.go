@@ -33,6 +33,10 @@ func FuncMap() template.FuncMap {
 			return fmt.Sprintf("$%.2f", v)
 		},
 
+		// neg helper: negate a number, e.g. to show a loss as "−$12.00"
+		// Usage: {{ currency (neg .Net) }}
+		"neg": func(v float64) float64 { return -v },
+
 		// add1 helper: increment a counter inside a template loop
 		// Usage: {{ $n = add1 $n }}
 		"add1": func(n int) int { return n + 1 },

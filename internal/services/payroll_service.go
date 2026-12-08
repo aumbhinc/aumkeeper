@@ -1,0 +1,242 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+)
+
+// OvertimeMultiplier is the pay rate for overtime hours.
+const OvertimeMultiplier = 1.5
+
+var (
+	// ErrPayPeriod: a pay run must start on a Monday and cover 1 or 2 weeks.
+	ErrPayPeriod = errors.New("a pay run starts on a Monday and covers 1 or 2 weeks")
+	// ErrPayPeriodOpen: the period has not ended yet.
+	ErrPayPeriodOpen = errors.New("this pay period has not ended yet")
+	// ErrOpenShifts: someone is still clocked in during the period.
+	ErrOpenShifts = errors.New("clock out every open shift in this period before saving the pay run")
+	// ErrPayRunExists: a run for this period already exists.
+	ErrPayRunExists = errors.New("a pay run for this period already exists")
+	// ErrPayRunPaid: paid runs cannot change.
+	ErrPayRunPaid = errors.New("this pay run is already paid")
+)
+
+type PayrollService struct {
+	repo    repository.PayrollRepository
+	entries repository.TimeEntryRepository
+	loc     *time.Location
+	now     func() time.Time
+}
+
+func NewPayrollService(repo repository.PayrollRepository, entries repository.TimeEntryRepository, loc *time.Location) *PayrollService {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return &PayrollService{repo: repo, entries: entries, loc: loc, now: time.Now}
+}
+
+// Today is the current date in the service's time zone (midnight UTC).
+func (s *PayrollService) Today() time.Time {
+	y, m, d := s.now().In(s.loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// LastFullWeek is the Monday starting the most recent week that has ended.
+func (s *PayrollService) LastFullWeek() time.Time {
+	today := s.Today()
+	offset := (int(today.Weekday()) + 6) % 7 // days since Monday
+	return today.AddDate(0, 0, -offset-7)
+}
+
+// PayPreview is a computed pay run with anything that needs attention.
+type PayPreview struct {
+	Run        domain.PayrollRun
+	OpenShifts []string // names of staff still clocked in during the period
+	Ended      bool     // the period is over
+}
+
+// Preview computes gross pay for `weeks` weeks starting Monday `start`
+// (a date-only value).
+func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start time.Time, weeks int) (PayPreview, error) {
+	if workspaceID <= 0 {
+		return PayPreview{}, ErrNoWorkspace
+	}
+	if start.Weekday() != time.Monday || weeks < 1 || weeks > 2 {
+		return PayPreview{}, ErrPayPeriod
+	}
+	end := start.AddDate(0, 0, 7*weeks-1)
+	p := PayPreview{
+		Run:   domain.PayrollRun{WorkspaceID: workspaceID, PeriodStart: start, PeriodEnd: end, Status: domain.PayrollDraft},
+		Ended: s.Today().After(end),
+	}
+
+	staff, err := s.repo.StaffPay(ctx, workspaceID)
+	if err != nil {
+		return PayPreview{}, err
+	}
+
+	// Hours per staff member, week by week (overtime is weekly).
+	hours := map[int]*payTally{}
+	names := map[int]string{}
+	open := map[string]bool{}
+	for w := 0; w < weeks; w++ {
+		day := start.AddDate(0, 0, 7*w)
+		wkStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, s.loc)
+		wkEnd := time.Date(day.Year(), day.Month(), day.Day()+7, 0, 0, 0, 0, s.loc)
+		entries, err := s.entries.Overlapping(ctx, workspaceID, wkStart, wkEnd)
+		if err != nil {
+			return PayPreview{}, err
+		}
+		for _, row := range buildTimesheet(entries, wkStart, s.loc, s.now()).Rows {
+			t := hours[row.StaffID]
+			if t == nil {
+				t = &payTally{}
+				hours[row.StaffID] = t
+			}
+			t.regular += row.Total - row.Overtime
+			t.overtime += row.Overtime
+			names[row.StaffID] = row.Name
+			if row.OpenShift {
+				open[row.Name] = true
+			}
+		}
+	}
+	for n := range open {
+		p.OpenShifts = append(p.OpenShifts, n)
+	}
+	sort.Strings(p.OpenShifts)
+
+	var totalCents int64
+	seen := map[int]bool{}
+	for _, st := range staff {
+		t := hours[st.ID]
+		if st.Status != "active" && t == nil {
+			continue // inactive and did not work: nothing to pay
+		}
+		seen[st.ID] = true
+		line := payLine(st, t != nil, durHours(t, false), durHours(t, true), weeks)
+		totalCents += int64(math.Round(line.Gross * 100))
+		p.Run.Lines = append(p.Run.Lines, line)
+	}
+	// Shifts for staff who no longer exist cannot happen (cascade), but
+	// keep any hours we could not match visible rather than dropping them.
+	for id, t := range hours {
+		if !seen[id] {
+			p.Run.Lines = append(p.Run.Lines, domain.PayrollLine{StaffID: id, Name: names[id], PayType: domain.PayHourly,
+				RegularHours: round2(t.regular.Hours()), OvertimeHours: round2(t.overtime.Hours()), Note: "No pay settings"})
+		}
+	}
+	p.Run.TotalGross = float64(totalCents) / 100
+	return p, nil
+}
+
+// payTally is a staff member's regular and overtime hours in a period.
+type payTally struct{ regular, overtime time.Duration }
+
+func durHours(t *payTally, overtime bool) float64 {
+	if t == nil {
+		return 0
+	}
+	if overtime {
+		return round2(t.overtime.Hours())
+	}
+	return round2(t.regular.Hours())
+}
+
+// payLine computes one staff member's gross pay. Hours are rounded to the
+// hundredth before multiplying, as shown on the pay run.
+func payLine(st domain.StaffPay, worked bool, regular, overtime float64, weeks int) domain.PayrollLine {
+	l := domain.PayrollLine{StaffID: st.ID, Name: st.Name, RegularHours: regular, OvertimeHours: overtime}
+	freq := strings.ToLower(strings.TrimSpace(st.Frequency))
+	if st.Wage <= 0 {
+		l.PayType = domain.PayHourly
+		if freq != "" && freq != "hourly" {
+			l.PayType = domain.PaySalaried
+		}
+		l.Note = "No wage set"
+		return l
+	}
+	switch freq {
+	case "hourly":
+		l.PayType, l.Rate = domain.PayHourly, st.Wage
+		l.Gross = round2(regular*st.Wage + overtime*st.Wage*OvertimeMultiplier)
+		if !worked {
+			l.Note = "No hours"
+		}
+	case "weekly", "biweekly", "monthly", "salary":
+		weekly := map[string]float64{
+			"weekly":   st.Wage,
+			"biweekly": st.Wage / 2,
+			"monthly":  st.Wage * 12 / 52,
+			"salary":   st.Wage / 52, // annual salary
+		}[freq]
+		l.PayType, l.Rate = domain.PaySalaried, round2(weekly)
+		l.Gross = round2(weekly * float64(weeks))
+	default:
+		l.PayType = domain.PayHourly
+		l.Note = fmt.Sprintf("Unknown pay frequency %q", st.Frequency)
+	}
+	return l
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+// Save recomputes and stores a draft pay run. The period must have ended
+// and have no open shifts.
+func (s *PayrollService) Save(ctx context.Context, workspaceID int, start time.Time, weeks, createdBy int) (domain.PayrollRun, error) {
+	p, err := s.Preview(ctx, workspaceID, start, weeks)
+	if err != nil {
+		return domain.PayrollRun{}, err
+	}
+	switch {
+	case !p.Ended:
+		return domain.PayrollRun{}, ErrPayPeriodOpen
+	case len(p.OpenShifts) > 0:
+		return domain.PayrollRun{}, ErrOpenShifts
+	}
+	run, err := s.repo.Create(ctx, p.Run, createdBy)
+	if errors.Is(err, repository.ErrDuplicate) {
+		return domain.PayrollRun{}, ErrPayRunExists
+	}
+	return run, err
+}
+
+// Runs returns recent pay runs, newest first.
+func (s *PayrollService) Runs(ctx context.Context, workspaceID int) ([]domain.PayrollRun, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.List(ctx, workspaceID, 52)
+}
+
+// MarkPaid marks a draft run paid today. repository.ErrNotFound if unknown.
+func (s *PayrollService) MarkPaid(ctx context.Context, workspaceID, runID int) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.MarkPaid(ctx, workspaceID, runID, s.Today())
+	if errors.Is(err, repository.ErrStatusChange) {
+		return ErrPayRunPaid
+	}
+	return err
+}
+
+// DeleteDraft deletes a draft run. repository.ErrNotFound if unknown.
+func (s *PayrollService) DeleteDraft(ctx context.Context, workspaceID, runID int) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	err := s.repo.DeleteDraft(ctx, workspaceID, runID)
+	if errors.Is(err, repository.ErrStatusChange) {
+		return ErrPayRunPaid
+	}
+	return err
+}
