@@ -38,8 +38,9 @@ func (e TaskErrors) Error() string { return "task is not valid" }
 
 // TaskService creates and moves tasks.
 type TaskService struct {
-	repo repository.TaskRepository
-	now  func() time.Time
+	repo  repository.TaskRepository
+	media repository.TaskMediaRepository // optional: photos, videos, links
+	now   func() time.Time
 }
 
 func NewTaskService(repo repository.TaskRepository) *TaskService {
@@ -48,17 +49,19 @@ func NewTaskService(repo repository.TaskRepository) *TaskService {
 
 // CreateTask validates and saves t. Problems with the form are returned as
 // TaskErrors.
-func (s *TaskService) CreateTask(ctx context.Context, t domain.Task) (domain.Task, error) {
-	if t.WorkspaceID <= 0 {
-		return domain.Task{}, ErrNoWorkspace
-	}
+// TaskFieldErrors checks a new task's title, notes, priority and assignee
+// the way CreateTask does, without saving it: forms use it to report
+// every problem at once.
+func TaskFieldErrors(t domain.Task) TaskErrors {
 	t.Title = strings.Join(strings.Fields(t.Title), " ")
 	t.Notes = strings.TrimSpace(t.Notes)
 	if t.Priority == "" {
 		t.Priority = "medium"
 	}
-	t.Status = domain.TaskTodo
+	return taskFieldErrors(t)
+}
 
+func taskFieldErrors(t domain.Task) TaskErrors {
 	errs := TaskErrors{}
 	switch {
 	case t.Title == "":
@@ -75,6 +78,21 @@ func (s *TaskService) CreateTask(ctx context.Context, t domain.Task) (domain.Tas
 	if t.StaffID < 0 {
 		errs["staff"] = "Choose a staff member."
 	}
+	return errs
+}
+
+func (s *TaskService) CreateTask(ctx context.Context, t domain.Task) (domain.Task, error) {
+	if t.WorkspaceID <= 0 {
+		return domain.Task{}, ErrNoWorkspace
+	}
+	t.Title = strings.Join(strings.Fields(t.Title), " ")
+	t.Notes = strings.TrimSpace(t.Notes)
+	if t.Priority == "" {
+		t.Priority = "medium"
+	}
+	t.Status = domain.TaskTodo
+
+	errs := taskFieldErrors(t)
 	switch t.Kind {
 	case "":
 		t.Kind = domain.TaskKindWork

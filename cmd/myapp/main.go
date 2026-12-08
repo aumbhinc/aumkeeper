@@ -244,7 +244,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
 		)
-		taskService = services.NewTaskService(repository.NewTaskRepository(repos))
+		taskService = services.NewTaskService(repository.NewTaskRepository(repos)).WithMedia(repository.NewTaskMediaRepository(repos))
 		performanceService = services.NewPerformanceService(
 			repository.NewPerformanceRepository(repos), staffRepo, taskService, config.Location(),
 		)
@@ -311,6 +311,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/addtask", tasksHandler)
 	mux.Handle("POST /tasks/{id}/action", tasksHandler)
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
+	mux.Handle("GET /tasks/{id}/media/{mid}", tasksHandler)
+	mux.Handle("POST /tasks/{id}/media", tasksHandler)
+	mux.Handle("POST /tasks/{id}/media/{mid}/delete", tasksHandler)
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)

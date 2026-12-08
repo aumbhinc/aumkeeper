@@ -68,7 +68,7 @@
      Row (render.TaskRow), Next (return path), CanDelete and ShowStaff. */}}
 {{ define "task_item" }}
 {{ $t := .Row }}
-<li class="task{{ if eq $t.Status "done" }} is-done{{ end }}{{ if eq $t.Status "cancelled" }} is-cancelled{{ end }}" data-task="{{ $t.ID }}">
+<li class="task{{ if eq $t.Status "done" }} is-done{{ end }}{{ if eq $t.Status "cancelled" }} is-cancelled{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
     <div class="task-body">
         <div class="task-title">{{ $t.Title }}</div>
         <div class="task-meta">
@@ -79,6 +79,29 @@
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
         {{ if eq $t.Status "cancelled" }}<p class="task-notes cancel-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
+        {{ if $t.Media }}
+        <div class="task-media" aria-label="How to do it">
+            {{ range $t.Media }}
+            <div class="tm tm-{{ .Kind }}">
+                {{ if eq .Kind "photo" }}<a href="{{ .URL }}" target="_blank" rel="noopener"><img src="{{ .URL }}" alt="{{ with .Title }}{{ . }}{{ else }}Photo showing how to do it{{ end }}" loading="lazy"></a>
+                {{ else if eq .Kind "video" }}<video src="{{ .URL }}" controls preload="metadata" playsinline aria-label="{{ with .Title }}{{ . }}{{ else }}Video showing how to do it{{ end }}"></video>
+                {{ else }}<a class="tm-link" href="{{ .URL }}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">🔗</span> {{ .Title }}</a>{{ end }}
+                {{ if .CanDelete }}<form method="POST" action="/tasks/{{ .TaskID }}/media/{{ .ID }}/delete" onsubmit="return confirm('Remove this from the task?')"><input type="hidden" name="next" value="{{ $.Next }}"><button class="tm-x" type="submit" aria-label="Remove">×</button></form>{{ end }}
+            </div>
+            {{ end }}
+        </div>
+        {{ end }}
+        {{ if and $t.CanAddMedia (lt (len $t.Media) 6) }}
+        <details class="tm-add">
+            <summary>{{ if $t.Media }}Add more{{ else }}Add photo, video or link{{ end }}</summary>
+            <form method="POST" action="/tasks/{{ $t.ID }}/media" enctype="multipart/form-data">
+                <input type="hidden" name="next" value="{{ .Next }}">
+                <label class="tm-file">Photo or video, from the camera or files<input type="file" name="media" accept="image/*,video/*" multiple></label>
+                <input type="url" name="link_url" inputmode="url" placeholder="…or paste a link" aria-label="Link">
+                <button class="mini primary" type="submit">Add</button>
+            </form>
+        </details>
+        {{ end }}
     </div>
     <div class="task-side">
         <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
@@ -123,6 +146,22 @@
 
 {{ define "task_styles" }}
 <style>
+.task-media{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.tm{position:relative}
+.tm-photo img{width:96px;height:96px;object-fit:cover;border-radius:10px;display:block;background:#f1f5f9}
+.tm-video video{width:180px;max-width:100%;height:112px;border-radius:10px;background:#0f172a;display:block}
+.tm-link{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:999px;background:#e0f2fe;color:#075985;font-size:14px;font-weight:600;text-decoration:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm form{position:absolute;top:-6px;right:-6px;margin:0}
+.tm-link + form{top:-8px}
+.tm-x{width:26px;height:26px;border-radius:13px;border:0;background:rgba(15,23,42,.75);color:#fff;font-size:16px;line-height:1;cursor:pointer}
+.tm-add{margin-top:8px;font-size:14px}
+.tm-add summary{cursor:pointer;color:#0369a1;font-weight:600;min-height:36px;display:inline-flex;align-items:center;list-style:none}
+.tm-add summary::-webkit-details-marker{display:none}
+.tm-add form{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-top:6px;max-width:460px}
+.tm-add input[type=url]{min-width:0;min-height:44px}
+.tm-file{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px;color:#475569}
+.tm-file input{font-size:14px;width:100%;border:1px dashed #cbd5e1;border-radius:10px;padding:10px;background:#f8fafc}
+
 .task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .task-head h1{margin:0}
 .task-head .btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}

@@ -44,13 +44,16 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // TaskNotices are the messages after a task change, keyed by the msg
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
-	"task_added":   "Task added.",
-	"task_start":   "Task started.",
-	"task_done":    "Task marked done.",
-	"task_reopen":  "Task reopened.",
-	"task_cancel":  "Task cancelled. It won't count for or against anyone.",
-	"task_deleted": "Task deleted.",
-	"reviewed":     "Rating saved.",
+	"task_added":         "Task added.",
+	"task_start":         "Task started.",
+	"task_done":          "Task marked done.",
+	"task_reopen":        "Task reopened.",
+	"task_cancel":        "Task cancelled. It won't count for or against anyone.",
+	"task_deleted":       "Task deleted.",
+	"reviewed":           "Rating saved.",
+	"media_added":        "Added to the task.",
+	"media_removed":      "Removed from the task.",
+	"task_added_nomedia": "Task added, but its photos and videos couldn't be saved. Add them again from the task.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
@@ -61,6 +64,11 @@ var TaskErrors = map[string]string{
 	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
 	"task_closed":           "That task is already done or cancelled. Reopen it first.",
 	"task_failed":           "Something went wrong. Please try again.",
+	"media_big":             "Those files are too big together. Add up to 100 MB at a time (about two short videos).",
+	"media_bad":             "That couldn't be added. Use a photo (JPEG, PNG, GIF, WebP), a video (MP4, MOV, WebM) up to 50 MB, or a full link.",
+	"media_none":            "Choose a photo or video, or paste a link.",
+	"media_full":            "A task can have up to 6 photos, videos and links. Remove one first.",
+	"media_forbidden":       "You can only remove what you added.",
 }
 
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +79,12 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.create(w, r)
 	case r.URL.Path == "/tasks" && r.Method == http.MethodGet:
 		h.list(w, r)
+	case r.Pattern == "GET /tasks/{id}/media/{mid}" && h.Tasks != nil:
+		h.serveMedia(w, r)
+	case r.Pattern == "POST /tasks/{id}/media" && h.Tasks != nil:
+		h.postMedia(w, r)
+	case r.Pattern == "POST /tasks/{id}/media/{mid}/delete" && h.Tasks != nil:
+		h.deleteMedia(w, r)
 	case r.Method == http.MethodPost && r.PathValue("id") != "":
 		h.act(w, r)
 	default:
@@ -108,6 +122,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 			view.Unavailable = true
 		}
 		view.Rows = TaskRows(tasks, h.Now(), h.Location)
+		AttachTaskMedia(r, h.Tasks, view.Rows)
 	}
 
 	h.Renderer.OK(w, "tasks", &render.RenderData{
@@ -140,7 +155,15 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Database is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	tooBig, err := parseTaskForm(w, r)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	if tooBig {
+		h.showForm(w, r, render.TaskForm{Priority: "medium"}, map[string]string{"media": TaskErrors["media_big"] + " Please fill in the task again."}, "")
+		return
+	}
+	if err != nil {
 		http.Error(w, "Bad form", http.StatusBadRequest)
 		return
 	}
@@ -174,6 +197,28 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	for k, v := range services.TaskFieldErrors(t) {
+		if _, seen := errs[k]; !seen {
+			errs[k] = v
+		}
+	}
+	media, files, problem := readTaskMedia(r)
+	if problem != "" {
+		errs["media"] = problem
+	}
+	if len(media) > 0 && !h.Tasks.HasMedia() {
+		errs["media"] = "Photos and videos can't be added right now."
+	}
+	// The task is checked before it's saved, so a bad file never leaves a
+	// task half made.
+	if len(errs) > 0 {
+		if files > 0 && errs["media"] == "" {
+			errs["media"] = "Choose your photos and videos again after fixing the form."
+		}
+		h.showForm(w, r, form, errs, next)
+		return
+	}
+
 	created, err := h.Tasks.CreateTask(r.Context(), t)
 	var te services.TaskErrors
 	if errors.As(err, &te) {
@@ -187,10 +232,20 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		errs["form"] = "The task could not be saved. Please try again."
 	}
 	if len(errs) > 0 {
+		if files > 0 && errs["media"] == "" {
+			errs["media"] = "Choose your photos and videos again after fixing the form."
+		}
 		h.showForm(w, r, form, errs, next)
 		return
 	}
-	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), "msg", "task_added", created.StaffID), http.StatusSeeOther)
+	msg := "task_added"
+	if len(media) > 0 {
+		if err := h.Tasks.AddMedia(r.Context(), workspaceID(r), created.ID, t.CreatedBy, media); err != nil {
+			log.Println("❌ add task media error:", err)
+			msg = "task_added_nomedia"
+		}
+	}
+	http.Redirect(w, r, withParam(safeNext(next, "/tasks"), "msg", msg, created.StaffID), http.StatusSeeOther)
 }
 
 func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {

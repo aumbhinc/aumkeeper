@@ -983,6 +983,20 @@ type TaskRow struct {
 	Training bool
 	// CancelReason says why a cancelled task was called off.
 	CancelReason string
+	// Media are photos, videos and links that show how to do the task;
+	// CanAddMedia shows the "add" control.
+	Media       []TaskMediaRow
+	CanAddMedia bool
+}
+
+// TaskMediaRow is one photo, video or link on a task. URL is the file's
+// address for photos and videos, the link otherwise.
+type TaskMediaRow struct {
+	ID, TaskID int
+	Kind       string
+	Title      string
+	URL        string
+	CanDelete  bool
 }
 
 // TaskForm holds the add task form's values.
