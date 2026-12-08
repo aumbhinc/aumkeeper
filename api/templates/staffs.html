@@ -1,555 +1,502 @@
 {{ define "staffs" }}
-{{ template "task_styles" }}
-
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Staff • AumKeeper</title>
 <style>
+/* ------------------------------------------------------------------
+   Staff: a contacts-style list. Tap a person for a card with call,
+   text, email, clock in/out and their tasks.
+------------------------------------------------------------------- */
 :root{
-  --bg:#f5f7fb;
-  --surface:#ffffff;
-  --surface-2:#f8fafc;
-  --text:#0f172a;
-  --muted:#64748b;
-  --line:#e5e7eb;
-
-  --blue:#2563eb;
-  --blue-soft:#eef4ff;
-
-  --green:#16a34a;
-  --orange:#ea580c;
-  --red:#dc2626;
-
-  --radius:18px;
+  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
+  --tint:#0a66ff; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --bar:rgba(246,247,249,.82); --scrim:rgba(0,0,0,.32); --radius:14px; --ease:cubic-bezier(.32,.72,0,1);
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
 }
-
-*{
-  box-sizing:border-box;
-}
-
-body{
-  margin:0;
-  background:var(--bg);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  color:var(--text);
-}
-
-/* =========================================
-   TOP ACTION LAYER
-========================================= */
-.staffs-topbar{
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:1rem;
-  padding:18px 20px 14px;
-}
-
-.topbar-left{
-  display:flex;
-  flex-direction:column;
-}
-
-.eyebrow{
-  font-size:11px;
-  letter-spacing:.16em;
-  text-transform:uppercase;
-  color:var(--muted);
-}
-
-.page-title{
-  font-size:1.4rem;
-  font-weight:650;
-  margin-top:2px;
-}
-
-.topbar-actions{
-  display:flex;
-  flex-wrap:wrap;
-  gap:8px;
-}
-
-.action-btn{
-  border:none;
-  background:var(--surface);
-  border:1px solid var(--line);
-  color:var(--text);
-  padding:8px 14px;
-  border-radius:999px;
-  font-size:12px;
-  font-weight:500;
-  cursor:pointer;
-  transition:.18s ease;
-}
-
-a.action-btn{
-  text-decoration:none;
-  display:inline-flex;
-  align-items:center;
-}
-
-.staff-status{
-  display:block;
-  font-size:11px;
-  color:var(--muted, #64748b);
-}
-
-.assignment-empty{
-  padding:16px;
-  font-size:13px;
-  color:#64748b;
-}
-
-.action-btn:hover{
-  transform:translateY(-1px);
-  border-color:#cbd5e1;
-  box-shadow:0 6px 16px rgba(15,23,42,.06);
-}
-
-.action-btn.primary{
-  background:var(--blue);
-  color:white;
-  border-color:var(--blue);
-}
-
-/* =========================================
-   MAIN GRID
-========================================= */
-.staffs-grid{
-  display:grid;
-  grid-template-columns:1.9fr 1fr;
-  gap:16px;
-  padding:0 20px 20px;
-  min-height:calc(100vh - 90px);
-}
-
-/* =========================================
-   LEFT SIDE = STAFF CAPACITY
-========================================= */
-.staffs-left{
-  background:var(--surface);
-  border-radius:var(--radius);
-  border:1px solid var(--line);
-  overflow:hidden;
-  display:flex;
-  flex-direction:column;
-}
-
-.left-header{
-  padding:18px;
-  border-bottom:1px solid var(--line);
-  background:linear-gradient(
-    to bottom,
-    #ffffff,
-    #fbfcfe
-  );
-}
-
-.left-title{
-  font-size:1rem;
-  font-weight:600;
-}
-
-.left-sub{
-  margin-top:4px;
-  font-size:12px;
-  color:var(--muted);
-}
-
-.staff-search{
-  margin-top:14px;
-}
-
-.staff-search input{
-  width:100%;
-  border:1px solid var(--line);
-  background:var(--surface-2);
-  border-radius:12px;
-  padding:11px 12px;
-  font-size:13px;
-  outline:none;
-}
-
-.staff-search input:focus{
-  border-color:#bfdbfe;
-  background:white;
-}
-
-/* STAFF LIST */
-.staff-list{
-  padding:12px;
-  overflow:auto;
-}
-
-.staff-row{
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:12px;
-  padding:14px;
-  border-radius:14px;
-  cursor:pointer;
-  transition:.18s ease;
-  margin-bottom:8px;
-}
-
-.staff-row:hover{
-  background:#f8fafc;
-}
-
-.staff-row.active{
-  background:var(--blue-soft);
-}
-
-.staff-main{
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-}
-
-.staff-name{
-  font-size:14px;
-  font-weight:600;
-}
-
-.staff-role{
-  font-size:12px;
-  color:var(--muted);
-}
-
-.staff-load{
-  text-align:right;
-  font-size:11px;
-  color:var(--muted);
-  line-height:1.5;
-}
-
-.staff-load strong{
-  display:block;
-  color:var(--text);
-  font-size:12px;
-}
-
-.staff-edit{
-  display:inline-block;
-  margin-top:4px;
-  font-size:12px;
-  font-weight:600;
-  color:var(--blue);
-  text-decoration:none;
-}
-
-.staff-edit:hover,
-.staff-edit:focus-visible{
-  text-decoration:underline;
-}
-
-.staffs-notice{
-  margin:0 20px 16px;
-  padding:12px 16px;
-  border-radius:12px;
-  background:#ecfdf5;
-  color:#166534;
-  font-size:14px;
-  font-weight:500;
-}
-
-/* =========================================
-   RIGHT SIDE = ASSIGNMENT STREAM
-========================================= */
-.staffs-right{
-  background:var(--surface);
-  border-radius:var(--radius);
-  border:1px solid var(--line);
-  overflow:hidden;
-  display:flex;
-  flex-direction:column;
-}
-
-.right-header{
-  padding:18px;
-  border-bottom:1px solid var(--line);
-}
-
-.assignment-title{
-  font-size:1rem;
-  font-weight:600;
-}
-
-.assignment-sub{
-  margin-top:4px;
-  font-size:12px;
-  color:var(--muted);
-}
-
-/* ASSIGNMENT FEED */
-.assignment-feed{
-  padding:10px 16px 16px;
-  overflow:auto;
-}
-
-.assignment{
-  padding:16px 4px;
-  border-bottom:1px solid var(--line);
-}
-
-.assignment:last-child{
-  border-bottom:none;
-}
-
-.assignment-top{
-  display:flex;
-  justify-content:space-between;
-  gap:10px;
-  align-items:flex-start;
-}
-
-.assignment-name{
-  font-size:14px;
-  font-weight:600;
-  line-height:1.4;
-}
-
-.assignment-meta{
-  margin-top:6px;
-  display:flex;
-  flex-wrap:wrap;
-  gap:8px;
-  font-size:11px;
-  color:var(--muted);
-}
-
-/* STATUS BADGES */
-.badge{
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-  padding:5px 8px;
-  border-radius:999px;
-  font-size:10px;
-  font-weight:600;
-  text-transform:uppercase;
-  letter-spacing:.04em;
-}
-
-.badge.todo{
-  background:#eff6ff;
-  color:#2563eb;
-}
-
-.badge.progress{
-  background:#fff7ed;
-  color:#ea580c;
-}
-
-.badge.done{
-  background:#ecfdf5;
-  color:#16a34a;
-}
-
-.priority{
-  font-size:11px;
-  color:var(--muted);
-}
-
-/* MOBILE */
-@media(max-width:980px){
-
-  .staffs-grid{
-    grid-template-columns:1fr;
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
+    --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
+    --bar:rgba(18,18,20,.78); --scrim:rgba(0,0,0,.55);
   }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+form{margin:0}
+[hidden]{display:none !important}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 45%,transparent);outline-offset:2px;border-radius:10px}
+.ic{width:22px;height:22px;flex:none;display:block}
+.num{font-variant-numeric:tabular-nums}
 
+/* Section tabs stay on wide screens; phones get the nav bar. */
+@media (max-width:1023px){ body .stabs{display:none} }
+
+/* Nav bar */
+.nav{position:sticky;top:0;z-index:20;height:calc(48px + var(--safe-t));padding:var(--safe-t) 4px 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;background:transparent;border-bottom:.5px solid transparent;transition:background .2s,border-color .2s}
+.nav.scrolled{background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom-color:var(--sep)}
+.nav-back{display:inline-flex;align-items:center;color:var(--tint);font-size:17px;padding:0 8px 0 2px;min-height:44px}
+.nav-back .ic{width:24px;height:24px;stroke-width:2.4}
+.nav-title{font-weight:600;font-size:17px;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+.nav.scrolled .nav-title{opacity:1;transform:none}
+.icon-btn{justify-self:end;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;background:none;color:var(--tint);border-radius:22px;cursor:pointer}
+.icon-btn .ic{width:26px;height:26px;stroke-width:2.2}
+@media (min-width:1024px){ .nav{display:none} body{padding-bottom:40px} }
+
+.page{max-width:1180px;margin:0 auto;padding:0 16px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:4px 4px 14px}
+h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
+.head-actions{display:none;gap:10px}
+@media (min-width:1024px){ .head{padding:28px 4px 18px} .head-actions{display:flex} }
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;background:var(--fill);color:var(--tint);transition:transform .12s var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--tint);color:#fff}
+.btn .ic{width:20px;height:20px}
+
+/* Search + segments */
+.search{display:block;position:relative;margin-bottom:10px}
+.search input{width:100%;height:38px;border:0;border-radius:10px;background:var(--fill);color:var(--label);font-size:17px;padding:0 12px 0 34px;outline:none;-webkit-appearance:none;appearance:none}
+.search input::placeholder{color:var(--label-3)}
+.search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:17px;height:17px;color:var(--label-3);pointer-events:none;stroke-width:2.4}
+.segmented{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;position:relative;margin-bottom:12px}
+.segmented button{position:relative;z-index:1;border:0;background:none;height:32px;border-radius:7px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;padding:0 6px}
+.segmented button .n{color:var(--label-2);font-weight:400;margin-left:3px}
+.segmented button[aria-pressed="true"]{font-weight:600}
+.segmented .thumb{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--card);box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);transition:transform .28s var(--ease),width .28s var(--ease)}
+
+/* Split: list | card (wide screens) */
+.split{display:block}
+@media (min-width:1024px){ .split{display:grid;grid-template-columns:minmax(320px,400px) minmax(0,1fr);gap:20px;align-items:start} }
+
+/* The list */
+.list{background:var(--card);border-radius:var(--radius);overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 14px;border:0;background:none;cursor:pointer;position:relative;min-height:68px}
+.item + .item::before{content:"";position:absolute;top:0;left:70px;right:0;border-top:.5px solid var(--sep)}
+.item:active,.item[aria-current="true"]{background:var(--fill-2)}
+@media (min-width:1024px){ .item[aria-current="true"]{background:color-mix(in srgb,var(--tint) 12%,transparent)} }
+.item:focus-visible{outline-offset:-3px;border-radius:var(--radius)}
+.av{position:relative;width:44px;height:44px;border-radius:22px;flex:none;display:grid;place-items:center;font-size:16px;font-weight:600;color:#fff;background:linear-gradient(135deg,#a3aab6,#79808c)}
+.av.on{background:linear-gradient(135deg,#7aa7ff,#3d6fe0)}
+.av .dot{position:absolute;right:-1px;bottom:-1px;width:14px;height:14px;border-radius:7px;background:var(--green);border:2.5px solid var(--card)}
+.av.long .dot{background:var(--orange)}
+.item.inactive .av{opacity:.45}
+.item .body{flex:1;min-width:0}
+.item .name{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub{display:block;font-size:14px;color:var(--label-2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub .on-text{color:var(--green);font-weight:600}
+.item .sub .long-text{color:var(--orange);font-weight:600}
+.item .end{display:flex;align-items:center;gap:6px;flex:none;color:var(--label-3)}
+.badge{min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:var(--fill);color:var(--label-2);font-size:13px;font-weight:600;display:grid;place-items:center}
+.badge.due{background:color-mix(in srgb,var(--tint) 14%,transparent);color:var(--tint)}
+.item .end .ic{width:14px;height:14px}
+.no-match{text-align:center;padding:40px 20px;color:var(--label-2);font-size:15px}
+.empty{text-align:center;padding:56px 24px;color:var(--label-2)}
+.empty h2{color:var(--label);font-size:22px;margin:12px 0 6px}
+.empty p{margin:0 auto 18px;max-width:320px;font-size:15px}
+
+/* The card: a bottom sheet on phones, a side panel on wide screens. */
+.scrim{position:fixed;inset:0;z-index:40;background:var(--scrim);animation:fade .25s ease}
+@keyframes fade{from{opacity:0}}
+.pane{position:fixed;z-index:50;left:0;right:0;bottom:0;max-height:92vh;background:var(--card);border-radius:14px 14px 0 0;display:flex;flex-direction:column;transform:translateY(105%);transition:transform .38s var(--ease);visibility:hidden}
+.pane.open{transform:none;visibility:visible}
+.grab{display:flex;justify-content:center;padding:8px 0 2px;touch-action:none;cursor:grab}
+.grab span{width:36px;height:5px;border-radius:3px;background:var(--label-3);opacity:.5}
+.pane-close{position:absolute;top:12px;right:14px;z-index:2;width:30px;height:30px;border-radius:15px;border:0;background:var(--fill);color:var(--label-2);display:grid;place-items:center;cursor:pointer}
+.pane-close .ic{width:14px;height:14px;stroke-width:2.6}
+.pane-scroll{overflow-y:auto;overscroll-behavior:contain;padding:8px 20px calc(24px + var(--safe-b))}
+.pane-empty{display:none}
+@media (min-width:1024px){
+  .scrim{display:none}
+  .pane{position:sticky;top:20px;max-height:calc(100vh - 40px);border-radius:var(--radius);transform:none;visibility:visible;transition:none;z-index:auto}
+  .grab,.pane-close{display:none}
+  .pane-scroll{padding:24px 28px 28px}
+  .pane-empty{display:block;text-align:center;color:var(--label-2);padding:80px 20px;font-size:15px}
+  .pane.has-person .pane-empty{display:none}
 }
 
-@media(max-width:640px){
+.person .top{text-align:center;padding:8px 0 4px}
+.person .av{width:88px;height:88px;border-radius:44px;font-size:34px;margin:0 auto}
+.person .av .dot{width:22px;height:22px;border-radius:11px;border-width:4px;right:2px;bottom:2px}
+.person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
+.person .role{color:var(--label-2);font-size:15px}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
 
-  .staffs-topbar{
-    flex-direction:column;
-    align-items:flex-start;
-  }
+/* Contact buttons */
+.contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a:active{transform:scale(.96)}
+.contact span{color:var(--label-3)}
+.contact .ic{width:22px;height:22px}
+@media (prefers-color-scheme: light){ .contact a,.contact span{background:var(--bg)} }
 
-  .topbar-actions{
-    width:100%;
-  }
+/* Clock card */
+.clock{display:flex;align-items:center;gap:12px;border-radius:12px;padding:12px 14px;background:var(--fill-2)}
+@media (prefers-color-scheme: light){ .clock{background:var(--bg)} }
+.clock .txt{flex:1;min-width:0;font-size:15px;color:var(--label-2)}
+.clock .txt strong{display:block;color:var(--label);font-size:16px}
+.clock.on .txt strong{color:var(--green)}
+.clock.long .txt strong{color:var(--orange)}
+.clock .btn{min-height:40px;padding:0 16px;font-size:15px;flex:none}
+.btn.go{background:var(--green);color:#fff}
+.btn.stop{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
 
-  .action-btn{
-    flex:1;
-  }
+/* Tasks */
+.sec{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}
+.sec h3{font-size:20px;font-weight:700;margin:0}
+.sec a{color:var(--tint);font-size:15px;display:inline-flex;align-items:center;gap:4px}
+.sec a .ic{width:16px;height:16px;stroke-width:2.4}
+.sec h3 .badge{display:inline-grid;vertical-align:middle;margin-left:4px}
+.tasks{list-style:none;margin:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill-2)}
+@media (prefers-color-scheme: light){ .tasks{background:var(--bg)} }
+.task{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;position:relative}
+.task + .task::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
+.task .tbody{flex:1;min-width:0}
+.task .title{font-size:16px;font-weight:600;line-height:1.3}
+.task.done .title{color:var(--label-3);text-decoration:line-through;font-weight:500}
+.task .meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--label-2);margin-top:3px}
+.task .meta .overdue{color:var(--red);font-weight:600}
+.task .meta .prio.high,.task .meta .prio.critical{color:var(--orange);font-weight:600}
+.task .notes{font-size:14px;color:var(--label-2);margin:4px 0 0}
+.task .acts{display:flex;gap:6px;align-items:center;flex:none}
+.mini{min-height:32px;padding:0 12px;border-radius:16px;border:0;font-size:13.5px;font-weight:600;cursor:pointer;background:var(--card);color:var(--tint)}
+.mini.primary{background:var(--tint);color:#fff}
+.mini.icon{width:32px;padding:0;display:grid;place-items:center;color:var(--label-3);background:none}
+.mini.icon .ic{width:18px;height:18px}
+.mini:active{transform:scale(.95)}
+.no-tasks{font-size:15px;color:var(--label-2);padding:14px;border-radius:12px;background:var(--fill-2)}
+.no-tasks a{color:var(--tint)}
+@media (prefers-color-scheme: light){ .no-tasks{background:var(--bg)} }
 
+/* Details list */
+.facts{border-radius:12px;overflow:hidden;background:var(--fill-2);margin-top:22px}
+@media (prefers-color-scheme: light){ .facts{background:var(--bg)} }
+.fact{display:block;padding:10px 14px;position:relative}
+.fact + .fact::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
+.fact small{display:block;font-size:13px;color:var(--label-2)}
+.fact span{font-size:16px;word-break:break-word}
+a.fact span{color:var(--tint)}
+.edit-link{margin-top:16px;width:100%}
+
+/* Bottom toolbar (phones) */
+.toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
+.toolbar .btn{flex:1;height:50px;border-radius:14px;font-size:17px}
+@media (min-width:1024px){ .toolbar{display:none} }
+
+/* Toast */
+.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;background:rgba(28,28,30,.92);color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.2);transition:opacity .3s,transform .4s var(--ease);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.error{background:rgba(215,0,21,.94)}
+@media (min-width:1024px){ .toast{bottom:32px} }
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
 </style>
-
-<!-- =========================================
-     TOPBAR
-========================================= -->
+</head>
+<body>
 {{ template "staff_tabs" "staff" }}
 
-<section class="staffs-topbar">
+<header class="nav" id="nav">
+  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  <div class="nav-title" aria-hidden="true">Staff</div>
+  <a class="icon-btn" href="/addstaff" aria-label="Add staff">{{ icon "plus" }}</a>
+</header>
 
-  <div class="topbar-left">
-    <div class="eyebrow">
-      Workforce Execution System
-    </div>
-
-    <div class="page-title">
-      Directory
+<main class="page">
+  <div class="head">
+    <h1 id="title">Staff</h1>
+    <div class="head-actions">
+      <a class="btn" href="/addstaff">Add Staff</a>
+      <a class="btn primary" href="/addtask?next=%2Fstaffs">Add Task</a>
     </div>
   </div>
 
-  <div class="topbar-actions">
+  {{ $s := .StaffSummary }}
+  {{ if .Staff }}
+  <label class="search">{{ icon "search" }}<input type="search" id="q" placeholder="Search" aria-label="Search staff" autocomplete="off" enterkeyhint="search"></label>
 
-
-    <!-- CAPACITY -->
-    <a class="action-btn" id="addstaff" href="/addstaff">
-      Add Staff
-    </a>
-
-    <!-- EXECUTION -->
-    <a class="action-btn primary" id="addtask" href="/addtask?next=%2Fstaffs">
-      Add Task
-    </a>
-
-    <a class="action-btn" id="assign-task" href="/addtask?next=%2Fstaffs{{ range .Staff }}{{ if .Selected }}&amp;staff={{ .ID }}{{ end }}{{ end }}"{{ if not .Staff }} hidden{{ end }}>
-      Assign Task
-    </a>
-
-
-
+  <div class="segmented" role="group" aria-label="Show">
+    <span class="thumb" aria-hidden="true"></span>
+    <button type="button" data-seg="active" aria-pressed="true">Active<span class="n num">{{ $s.Active }}</span></button>
+    <button type="button" data-seg="on" aria-pressed="false">On the clock<span class="n num">{{ $s.OnClock }}</span></button>
+    {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Inactive<span class="n num">{{ $s.Inactive }}</span></button>{{ end }}
   </div>
 
-</section>
-
-{{ with .StaffNotice }}
-<div class="staffs-notice" role="status">{{ . }}</div>
-{{ end }}
-
-<!-- =========================================
-     MAIN GRID
-========================================= -->
-<section class="staffs-grid">
-
-  <!-- =====================================
-       LEFT = STAFF CAPACITY
-  ====================================== -->
-  <aside class="staffs-left">
-
-    <div class="left-header">
-
-      <div class="left-title">
-        Workforce Capacity
-      </div>
-
-      <div class="left-sub">
-        Select staff to see their tasks
-      </div>
-
-      <div class="staff-search">
-        <input
-          type="search"
-          id="staff-search-input"
-          placeholder="Search staff..."
-        >
-      </div>
-
-    </div>
-
-    <div class="staff-list" id="staff-list">
-
-      {{ range $i, $s := .Staff }}
-      <div
-        class="staff-row{{ if $s.Selected }} active{{ end }}"
-        data-id="{{ $s.ID }}"
-        data-name="{{ $s.Name }}"
-      >
-        <div class="staff-main">
-          <div class="staff-name">{{ $s.Name }}</div>
-          <div class="staff-role">
-            {{ $s.Role }}
-          </div>
-        </div>
-
-        <div class="staff-load">
-          <strong>{{ $s.OpenTasks }} open</strong>
-          <span class="staff-status">{{ $s.Status }}</span>
-          <a class="staff-edit" href="/staffs/{{ $s.ID }}/edit" aria-label="Edit {{ $s.Name }}">Edit</a>
-        </div>
-      </div>
-      {{ else }}
-      <div class="staff-empty">
-        {{ if .StaffUnavailable }}
-          Staff list is unavailable right now.
-        {{ else }}
-          No staff yet. Use Add Staff to create the first record.
-        {{ end }}
-      </div>
+  <div class="split">
+    <section class="list" id="list" aria-label="Staff">
+      {{ range .Staff }}
+      <button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}" data-id="{{ .ID }}" data-status="{{ .Status }}"{{ if .OnClock }} data-on="1"{{ end }} data-search="{{ .Name }} {{ .Role }} {{ .Email }} {{ .Code }}" aria-current="false">
+        <span class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</span>
+        <span class="body">
+          <span class="name">{{ .Name }}</span>
+          <span class="sub">{{ if .OnClock }}<span class="{{ if .Long }}long-text{{ else }}on-text{{ end }}">On · {{ .OnFor }}</span>{{ with .Role }} · {{ . }}{{ end }}{{ else }}{{ with .Role }}{{ . }}{{ else }}No role set{{ end }}{{ end }}</span>
+        </span>
+        <span class="end">
+          {{ if .OpenTasks }}<span class="badge due num" title="{{ .OpenTasks }} open task{{ if ne .OpenTasks 1 }}s{{ end }}">{{ .OpenTasks }}</span>{{ end }}
+          {{ icon "chevron" }}
+        </span>
+      </button>
       {{ end }}
+      <div class="no-match" id="no-match" hidden>No one here.</div>
+    </section>
 
-    </div>
+    <div class="scrim" id="scrim" hidden></div>
+    <aside class="pane" id="pane" aria-label="Staff details">
+      <div class="grab" id="grab" aria-hidden="true"><span></span></div>
+      <button type="button" class="pane-close" id="pane-close" aria-label="Close">{{ icon "close" }}</button>
+      <div class="pane-scroll" id="pane-scroll">
+        <div class="pane-empty">Select someone to see their details.</div>
+        {{ $next := "/staffs" }}{{ $canDelete := .Tasks.CanDelete }}{{ $tasksDown := .Tasks.Unavailable }}
+        {{ range .Staff }}
+        <section class="person" data-id="{{ .ID }}"{{ if .Selected }} data-selected="1"{{ end }} hidden aria-label="{{ .Name }}">
+          <div class="top">
+            <div class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</div>
+            <h2>{{ .Name }}</h2>
+            <div class="role">{{ with .Role }}{{ . }}{{ else }}No role set{{ end }}{{ with .Code }} · {{ . }}{{ end }}</div>
+            {{ if ne .Status "active" }}<span class="pill">Inactive</span>{{ end }}
+          </div>
 
-  </aside>
+          <div class="contact">
+            {{ if .PhoneURI }}<a href="{{ .PhoneURI }}">{{ icon "phone" }}Call</a><a href="{{ .SMSURI }}">{{ icon "message" }}Text</a>{{ else }}<span aria-disabled="true">{{ icon "phone" }}Call</span><span aria-disabled="true">{{ icon "message" }}Text</span>{{ end }}
+            {{ if .Email }}<a href="mailto:{{ .Email }}">{{ icon "mail" }}Email</a>{{ else }}<span aria-disabled="true">{{ icon "mail" }}Email</span>{{ end }}
+          </div>
 
-  <!-- =====================================
-       RIGHT = ASSIGNMENT EXECUTION FEED
-  ====================================== -->
-  <main class="staffs-right">
+          {{ if .OnClock }}
+          <div class="clock on{{ if .Long }} long{{ end }}">
+            <div class="txt"><strong>On the clock · {{ .OnFor }}</strong>since {{ .OnSince }}{{ if .Long }}. Forgot to clock out?{{ end }}</div>
+            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock Out</button></form>
+          </div>
+          {{ else if eq .Status "active" }}
+          <div class="clock">
+            <div class="txt"><strong>Not clocked in</strong>Start a shift for {{ .Name }}.</div>
+            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock In</button></form>
+          </div>
+          {{ end }}
 
-    <div class="right-header">
+          <div class="sec"><h3>Tasks{{ if .OpenTasks }} <span class="badge due num">{{ .OpenTasks }} open</span>{{ end }}</h3><a href="/addtask?next=%2Fstaffs&amp;staff={{ .ID }}">{{ icon "plus" }}Assign</a></div>
+          {{ if $tasksDown }}
+          <div class="no-tasks">Tasks can't be loaded right now.</div>
+          {{ else }}
+          <ul class="tasks">
+            {{ $staffID := .ID }}
+            {{ range .Tasks }}
+            <li class="task{{ if eq .Status "done" }} done{{ end }}">
+              <div class="tbody">
+                <div class="title">{{ .Title }}</div>
+                <div class="meta">
+                  <span>{{ .StatusLabel }}</span>
+                  {{ if .Due }}<span{{ if .Overdue }} class="overdue"{{ end }}>{{ .Due }}</span>{{ end }}
+                  <span class="prio {{ .Priority }}">{{ .PriorityLabel }}</span>
+                </div>
+                {{ with .Notes }}<p class="notes">{{ . }}</p>{{ end }}
+              </div>
+              <div class="acts">
+                {{ if eq .Status "todo" }}
+                <form method="POST" action="/tasks/{{ .ID }}/action"><input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $staffID }}"><button class="mini" type="submit">Start</button></form>
+                {{ end }}
+                {{ if ne .Status "done" }}
+                <form method="POST" action="/tasks/{{ .ID }}/action"><input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $staffID }}"><button class="mini primary" type="submit">Done</button></form>
+                {{ else }}
+                <form method="POST" action="/tasks/{{ .ID }}/action"><input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $staffID }}"><button class="mini" type="submit">Reopen</button></form>
+                {{ end }}
+                {{ if $canDelete }}
+                <form method="POST" action="/tasks/{{ .ID }}/delete" data-confirm="Delete this task?"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $staffID }}"><button class="mini icon" type="submit" aria-label="Delete task">{{ icon "trash" }}</button></form>
+                {{ end }}
+              </div>
+            </li>
+            {{ else }}
+            <li class="no-tasks">No tasks yet. <a href="/addtask?next=%2Fstaffs&amp;staff={{ $staffID }}">Assign one</a>.</li>
+            {{ end }}
+          </ul>
+          {{ end }}
 
-      <div class="assignment-title" id="assignment-title">
-        Assignment Stream
-      </div>
-
-      <div class="assignment-sub" id="assignment-sub">
-        {{ range .Staff }}{{ if .Selected }}Tasks for {{ .Name }}{{ end }}{{ else }}Add staff to assign them tasks{{ end }}
-      </div>
-
-    </div>
-
-    {{ $next := "/staffs" }}{{ $canDelete := .Tasks.CanDelete }}
-    {{ if .Tasks.Unavailable }}
-    <div class="assignment-empty">Tasks can't be loaded right now.</div>
-    {{ end }}
-    {{ range .Staff }}
-    <div class="assignment-feed" data-staff="{{ .ID }}" data-name="{{ .Name }}"{{ if not .Selected }} hidden{{ end }}>
-      <ul class="task-list">
-        {{ range .Tasks }}
-        {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" false) }}
-        {{ else }}
-        <li class="assignment-empty">No tasks for {{ .Name }}. <a href="/addtask?next=%2Fstaffs&amp;staff={{ .ID }}">Assign one</a>.</li>
+          {{ if or .Email .Phone }}
+          <div class="facts">
+            {{ if .Phone }}{{ if .PhoneURI }}<a class="fact" href="{{ .PhoneURI }}"><small>Phone</small><span>{{ .Phone }}</span></a>{{ else }}<div class="fact"><small>Phone</small><span>{{ .Phone }}</span></div>{{ end }}{{ end }}
+            {{ with .Email }}<a class="fact" href="mailto:{{ . }}"><small>Email</small><span>{{ . }}</span></a>{{ end }}
+          </div>
+          {{ end }}
+          <a class="btn edit-link" href="/staffs/{{ .ID }}/edit">{{ icon "edit" }}Edit Details</a>
+        </section>
         {{ end }}
-      </ul>
-    </div>
+      </div>
+    </aside>
+  </div>
+  {{ else }}
+  <div class="empty">
+    {{ if .StaffUnavailable }}
+    <h2>Staff list is unavailable right now</h2>
+    <p>Please try again in a moment.</p>
+    {{ else }}
+    <h2>No Staff Yet</h2>
+    <p>Add the people who work with you to clock their shifts and give them tasks.</p>
+    <a class="btn primary" href="/addstaff">Add Staff</a>
     {{ end }}
+  </div>
+  {{ end }}
+</main>
 
-  </main>
+<nav class="toolbar" aria-label="Actions">
+  <a class="btn" href="/addstaff">Add Staff</a>
+  <a class="btn primary" href="/addtask?next=%2Fstaffs">{{ icon "plus" }}Add Task</a>
+</nav>
 
-</section>
-
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<template id="toast-data">{{ with .StaffNotice }}<span data-kind="ok">{{ . }}</span>{{ end }}{{ with .StaffError }}<span data-kind="error">{{ . }}</span>{{ end }}</template>
 <script>
-document.addEventListener("DOMContentLoaded", () => {
-  const rows = document.querySelectorAll(".staff-row");
-  const feeds = document.querySelectorAll(".assignment-feed[data-staff]");
-  const sub = document.getElementById("assignment-sub");
-  const assign = document.getElementById("assign-task");
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
 
-  const select = (row) => {
-    rows.forEach(r => r.classList.toggle("active", r === row));
-    feeds.forEach(f => { f.hidden = f.dataset.staff !== row.dataset.id; });
-    sub.textContent = "Tasks for " + row.dataset.name;
-    if (assign) assign.href = "/addtask?next=%2Fstaffs&staff=" + encodeURIComponent(row.dataset.id);
-    history.replaceState(null, "", "/staffs?staff=" + encodeURIComponent(row.dataset.id));
-  };
+  /* Toast */
+  var toastTimer;
+  function toast(text, kind) {
+    var t = $("toast");
+    t.textContent = text;
+    t.className = "toast show" + (kind === "error" ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = "toast" + (kind === "error" ? " error" : ""); }, kind === "error" ? 6000 : 3000);
+  }
+  var msg = $("toast-data").content.querySelector("span:last-child");
+  if (msg) setTimeout(function () { toast(msg.textContent, msg.dataset.kind); }, 250);
 
-  rows.forEach(row => row.addEventListener("click", (e) => {
-    if (e.target.closest("a")) return; // let the Edit link work
-    select(row);
-  }));
+  /* Title moves into the nav bar on scroll */
+  var nav = $("nav"), title = $("title");
+  if (nav && title && "IntersectionObserver" in window) {
+    new IntersectionObserver(function (e) { nav.classList.toggle("scrolled", !e[0].isIntersecting); },
+      { rootMargin: "-48px 0px 0px 0px" }).observe(title);
+  }
 
-  const searchInput = document.getElementById("staff-search-input");
-  searchInput?.addEventListener("input", (e) => {
-    const q = e.target.value.toLowerCase();
-    rows.forEach(row => {
-      row.style.display = row.dataset.name.toLowerCase().includes(q) ? "flex" : "none";
-    });
+  /* Confirm before deleting a task */
+  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+    f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
   });
-});
-</script>
 
+  var list = $("list");
+  if (!list) return;
+  var items = Array.prototype.slice.call(list.querySelectorAll(".item"));
+  var params = new URLSearchParams(location.search);
+  var wide = matchMedia("(min-width: 1024px)");
+
+  /* Segments + search */
+  var state = { seg: "active", q: "" };
+  function apply() {
+    var shown = 0;
+    items.forEach(function (el) {
+      var d = el.dataset, ok = true;
+      if (state.seg === "active" && d.status !== "active") ok = false;
+      if (state.seg === "inactive" && d.status === "active") ok = false;
+      if (state.seg === "on" && !d.on) ok = false;
+      if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
+      el.hidden = !ok;
+      if (ok) shown++;
+    });
+    $("no-match").hidden = shown > 0;
+    $("no-match").textContent = state.q ? "No results for \u201C" + $("q").value.trim() + "\u201D" :
+      state.seg === "on" ? "Nobody is clocked in." : "No one here.";
+  }
+  var seg = document.querySelector(".segmented"), thumb = seg.querySelector(".thumb");
+  var segBtns = Array.prototype.slice.call(seg.querySelectorAll("button"));
+  function moveThumb() {
+    var on = seg.querySelector('[aria-pressed="true"]');
+    thumb.style.width = on.offsetWidth + "px";
+    thumb.style.transform = "translateX(" + (on.offsetLeft - 2) + "px)";
+  }
+  function setSeg(v) {
+    state.seg = v;
+    segBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.seg === v ? "true" : "false"); });
+    moveThumb(); apply();
+  }
+  segBtns.forEach(function (b) { b.addEventListener("click", function () { setSeg(b.dataset.seg); }); });
+  addEventListener("resize", moveThumb);
+  requestAnimationFrame(moveThumb);
+  $("q").addEventListener("input", function (e) { state.q = e.target.value.trim().toLowerCase(); apply(); });
+  $("q").addEventListener("keydown", function (e) { if (e.key === "Enter") e.target.blur(); });
+  apply();
+
+  /* The card */
+  var pane = $("pane"), scrim = $("scrim"), opener = null;
+  var people = Array.prototype.slice.call(pane.querySelectorAll(".person"));
+  function show(id) {
+    people.forEach(function (p) { p.hidden = p.dataset.id !== id; });
+    items.forEach(function (el) { el.setAttribute("aria-current", el.dataset.id === id ? "true" : "false"); });
+    pane.classList.add("has-person");
+    $("pane-scroll").scrollTop = 0;
+    var u = new URL(location.href);
+    u.searchParams.set("staff", id); u.searchParams.delete("msg"); u.searchParams.delete("err");
+    history.replaceState(null, "", u);
+  }
+  function open(el) {
+    opener = el;
+    show(el.dataset.id);
+    if (wide.matches) return;
+    pane.setAttribute("role", "dialog"); pane.setAttribute("aria-modal", "true");
+    scrim.hidden = false;
+    pane.style.transform = "";
+    pane.classList.add("open");
+    document.body.style.overflow = "hidden";
+    setTimeout(function () { $("pane-close").focus({ preventScroll: true }); }, 50);
+  }
+  function close() {
+    if (!pane.classList.contains("open")) return;
+    pane.classList.remove("open");
+    pane.removeAttribute("role"); pane.removeAttribute("aria-modal");
+    pane.style.transform = "";
+    scrim.hidden = true;
+    document.body.style.overflow = "";
+    items.forEach(function (el) { el.setAttribute("aria-current", "false"); });
+    var u = new URL(location.href); u.searchParams.delete("staff");
+    history.replaceState(null, "", u);
+    if (opener) opener.focus({ preventScroll: true });
+  }
+  items.forEach(function (el) { el.addEventListener("click", function () { open(el); }); });
+  scrim.addEventListener("click", close);
+  $("pane-close").addEventListener("click", close);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+  wide.addEventListener("change", function (e) { if (e.matches) close(); });
+
+  // Drag the handle down to close.
+  var grab = $("grab"), startY = null, dy = 0;
+  grab.addEventListener("pointerdown", function (e) { startY = e.clientY; dy = 0; grab.setPointerCapture(e.pointerId); pane.style.transition = "none"; });
+  grab.addEventListener("pointermove", function (e) {
+    if (startY === null) return;
+    dy = Math.max(0, e.clientY - startY);
+    pane.style.transform = "translateY(" + dy + "px)";
+  });
+  function endDrag() {
+    if (startY === null) return;
+    startY = null; pane.style.transition = "";
+    if (dy > 110) close(); else pane.style.transform = "";
+  }
+  grab.addEventListener("pointerup", endDrag);
+  grab.addEventListener("pointercancel", endDrag);
+
+  // After an action (clock in, task done) come back to the same person.
+  var chosen = pane.querySelector('.person[data-selected="1"]');
+  var start = chosen && list.querySelector('.item[data-id="' + chosen.dataset.id + '"]');
+  if (start) {
+    if (start.dataset.status !== "active") setSeg("inactive");
+    // Open without the slide, so a reload doesn't animate.
+    pane.style.transition = "none";
+    open(start);
+    requestAnimationFrame(function () { pane.style.transition = ""; });
+  } else if (wide.matches) {
+    var first = items.filter(function (el) { return !el.hidden; })[0];
+    if (first) show(first.dataset.id);
+  }
+})();
+</script>
+</body>
+</html>
 {{ end }}

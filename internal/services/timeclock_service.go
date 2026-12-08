@@ -63,6 +63,14 @@ func (s *TimeClockService) ClockOut(ctx context.Context, workspaceID, staffID in
 	return e, translateClockErr(err)
 }
 
+// OpenShifts returns the workspace's open shifts, keyed by staff ID.
+func (s *TimeClockService) OpenShifts(ctx context.Context, workspaceID int) (map[int]domain.TimeEntry, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.entries.OpenShifts(ctx, workspaceID)
+}
+
 // Board lists a workspace's active staff with their clock status plus
 // recent shifts.
 func (s *TimeClockService) Board(ctx context.Context, workspaceID int) (Board, error) {
