@@ -519,6 +519,7 @@ table.recent a{color:#0284c7;text-decoration:none}
         <div class="detail-actions">
           {{ if eq .Status "active" }}<a class="primary" href="/addorder?customer={{ .ID }}">New order</a>{{ end }}
           <a href="/customers/{{ .ID }}/edit">Edit</a>
+          {{ if and .Email (eq .Status "active") }}<a href="/products/catalog?customer={{ .ID }}">Send catalog</a>{{ end }}
           {{ if .Email }}<a href="mailto:{{ .Email }}">Email</a>{{ end }}
           {{ if .Phone }}<a href="tel:{{ .Phone }}">Call</a>{{ end }}
         </div>

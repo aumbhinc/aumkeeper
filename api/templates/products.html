@@ -3,179 +3,386 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>{{ .Title }} • AumKeeper ERP</title>
 <style>
 :root{
   --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
-  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
-  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
-  --radius:18px;
+  --text:#0f172a; --muted:#64748b; --faint:#94a3b8; --line:#e6ebf2;
+  --blue:#2563eb; --blue-soft:#eef4ff; --green:#047857; --green-soft:#ecfdf5;
+  --orange:#c2410c; --orange-soft:#fff7ed; --red:#b91c1c; --red-soft:#fef2f2;
+  --radius:16px; --shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.04);
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
 a{color:inherit}
+.wrap{max-width:1320px;margin:0 auto;padding:20px 20px calc(32px + env(safe-area-inset-bottom))}
 
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+/* Header */
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
 .eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
-.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
-.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
-.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+h1{font-size:1.6rem;font-weight:700;margin:4px 0 0;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:9px 16px;border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer;transition:.15s ease}
+.btn:hover{border-color:#cbd5e1;box-shadow:0 4px 12px rgba(15,23,42,.06)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover{background:#1d4ed8}
 
-.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.panel-title{font-size:1rem;font-weight:600}
-.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
-.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
-.search input:focus{border-color:#bfdbfe;background:#fff}
+/* Messages */
+.notice{margin:0 0 14px;padding:11px 14px;border-radius:12px;background:var(--green-soft);color:var(--green);font-size:14px}
+.notice.error{background:var(--red-soft);color:var(--red)}
 
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
-td{padding:14px 18px;border-top:1px solid var(--line)}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
-.name{font-weight:600}
-.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
-.badge.active{background:#dcfce7;color:var(--green)}
-.badge.inactive{background:#f1f5f9;color:var(--muted)}
-.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
-.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
-@media (max-width:720px){ .hide-sm{display:none} }
-.notice{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#ecfdf5;color:#047857;font-size:14px}
-.notice.error{background:#fef2f2;color:#b91c1c}
-.prod{display:flex;align-items:center;gap:12px}
-.thumb{width:44px;height:44px;flex:none;border-radius:10px;background:#f1f5f9;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18px;font-weight:700}
-.thumb img{width:100%;height:100%;object-fit:cover}
-.pic-actions{display:flex;gap:10px;align-items:center;white-space:nowrap}
-.pic-actions form{margin:0;display:flex;gap:10px}
+/* KPI tiles */
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow)}
+.kpi-label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.kpi-value{font-size:1.5rem;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.kpi-value.warn{color:var(--orange)}
+.kpi-sub{font-size:12px;color:var(--faint);margin-top:2px}
+
+/* Low-stock alert */
+.alert{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;background:var(--orange-soft);border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:13px}
+.alert button{background:none;border:0;color:#9a3412;font-weight:700;font-size:13px;cursor:pointer;text-decoration:underline;padding:0}
+
+/* Toolbar */
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:10px;margin-bottom:14px;box-shadow:var(--shadow)}
+.search{flex:1 1 240px;position:relative}
+.search input{width:100%;border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px 9px 34px;font-size:14px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.08)}
+.search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--faint)}
+.chips{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:3px}
+.chips button{border:0;background:none;border-radius:7px;padding:6px 11px;font-size:13px;color:#475569;cursor:pointer;white-space:nowrap}
+.chips button[aria-pressed="true"]{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.chips .count{color:var(--faint);font-weight:500;margin-left:3px}
+select.ctl{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:8px 10px;font-size:13px;color:var(--text)}
+.view{display:flex;gap:2px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:3px}
+.view button{border:0;background:none;border-radius:7px;padding:6px 8px;cursor:pointer;color:var(--muted);display:flex}
+.view button[aria-pressed="true"]{background:#fff;color:var(--text);box-shadow:0 1px 2px rgba(15,23,42,.08)}
+
+/* Products: one markup, grid or list layout */
+.products{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--shadow);transition:.15s ease}
+.card:hover{border-color:#cbd5e1;box-shadow:0 10px 30px rgba(15,23,42,.08)}
+.card.inactive .pic img,.card.inactive .pic .ph{filter:grayscale(1);opacity:.6}
+.pic{position:relative;aspect-ratio:4/3;background:linear-gradient(135deg,#eef2ff,#f8fafc);overflow:hidden}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
+.ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.6rem;font-weight:700;color:#c7d2fe}
+.flags{position:absolute;top:10px;left:10px;display:flex;gap:6px;flex-wrap:wrap}
+.flag{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.92);backdrop-filter:blur(4px)}
+.flag.inactive{color:var(--muted)}
+.flag.low{color:var(--orange)}
+.flag.out{color:var(--red)}
+.body{padding:12px 14px 10px;display:flex;flex-direction:column;gap:8px;flex:1}
+.title{font-weight:650;font-size:15px;line-height:1.3}
+.meta{font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cat{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.price-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:auto}
+.price{font-size:1.2rem;font-weight:700;font-variant-numeric:tabular-nums}
+.margin{font-size:12px;color:var(--green);font-weight:600}
+.margin.neg{color:var(--red)}
+.stock{display:flex;flex-direction:column;gap:5px}
+.stock-text{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.stock-text strong{color:var(--text);font-variant-numeric:tabular-nums}
+.meter{height:6px;border-radius:999px;background:#eef2f7;overflow:hidden}
+.meter span{display:block;height:100%;border-radius:999px;background:#22c55e}
+.meter.low span{background:#f97316}
+.meter.out span{background:#ef4444}
+.foot{border-top:1px solid var(--line);padding:8px 14px;display:flex;gap:14px;align-items:center;min-height:40px}
+.foot form{margin:0;display:flex;gap:14px}
+.linkbtn{background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;font-weight:600;color:#0369a1;cursor:pointer;position:relative}
+.linkbtn.danger{color:var(--red)}
+.linkbtn input{position:absolute;width:1px;height:1px;opacity:0}
+label.linkbtn:focus-within{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
 .camera-only{display:none !important}
 @media (pointer:coarse){.camera-only{display:inline-block !important}}
-/* Phones: each product becomes a card so nothing scrolls sideways. */
-@media (max-width:640px){
-  table thead{display:none}
-  table,tbody,tr,td{display:block}
-  tbody tr{display:grid;grid-template-columns:1fr auto;gap:8px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
-  tbody td{padding:0;border:0}
-  tbody td:first-child{grid-column:1/-1}
-  tbody td.num{text-align:left}
-  tbody td:nth-child(4){text-align:right}
-  tbody td:last-child{justify-self:end}
-  .pic-actions{gap:14px}
-  .linkbtn{font-size:14px;padding:6px 0}
+
+/* List layout */
+.products.list{grid-template-columns:1fr;gap:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow)}
+.products.list .card{flex-direction:row;align-items:center;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
+.products.list .card:last-child{border-bottom:0}
+.products.list .pic{width:56px;height:56px;aspect-ratio:auto;flex:none;margin:10px 0 10px 14px;border-radius:10px}
+.products.list .ph{font-size:1.2rem}
+.products.list .flags{display:none}
+.products.list .body{flex-direction:row;align-items:center;gap:20px;padding:10px 14px}
+.products.list .body > .info{flex:1;min-width:0}
+.products.list .price-row{margin:0;flex-direction:column;align-items:flex-end;gap:0;width:110px}
+.products.list .stock{width:170px}
+.products.list .foot{border:0;padding-right:16px;justify-content:flex-end;min-width:170px}
+.list-badges{display:none}
+.products.list .list-badges{display:flex;gap:6px;margin-top:4px}
+.badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:var(--orange-soft);color:var(--orange)}
+.badge.out{background:var(--red-soft);color:var(--red)}
+
+/* Empty states */
+.empty{background:var(--surface);border:1px dashed #cbd5e1;border-radius:var(--radius);padding:48px 20px;text-align:center}
+.empty h2{font-size:1.1rem;margin:12px 0 6px}
+.empty p{color:var(--muted);font-size:14px;margin:0 0 16px}
+.no-match{display:none;padding:32px;text-align:center;color:var(--muted);font-size:14px}
+
+@media (max-width:900px){
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .products.list .stock{display:none}
 }
-.linkbtn{background:none;border:0;padding:0;font:inherit;font-size:12px;color:#0284c7;cursor:pointer}
-.linkbtn.danger{color:#b91c1c}
-.linkbtn input{position:absolute;width:1px;height:1px;opacity:0}
-label.linkbtn:focus-within{outline:2px solid #2563eb;outline-offset:2px}
+@media (max-width:640px){
+  .wrap{padding:14px 12px calc(28px + env(safe-area-inset-bottom))}
+  h1{font-size:1.35rem}
+  .kpi{padding:12px}
+  .kpi-value{font-size:1.25rem}
+  .products{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .body{padding:10px 10px 8px}
+  .title{font-size:14px}
+  .price{font-size:1.05rem}
+  .foot{padding:6px 10px;gap:10px;flex-wrap:wrap}
+  .foot form{gap:10px}
+  .toolbar .chips{order:3;width:100%;overflow-x:auto}
+  .view{display:none}
+  .products.list .price-row{width:auto}
+  .products.list .foot{display:none}
+}
 </style>
 </head>
 <body>
+{{ template "products_tabs" "products" }}
 
-<section class="topbar">
-  <div>
-    <div class="eyebrow">Inventory &amp; Catalog</div>
-    <div class="page-title">Products</div>
-  </div>
-  <div class="actions">
-    <a class="action-btn" href="/dashboard">Dashboard</a>
-    <a class="action-btn primary" href="/addproduct">Add Product</a>
-  </div>
-</section>
-
-{{ with .ProductsNotice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
-{{ with .ProductsError }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
-
-<section class="panel">
-  <div class="panel-header">
+<div class="wrap">
+  <header class="head">
     <div>
-      <div class="panel-title">Catalog</div>
-      <div class="panel-sub">{{ len .Products }} product{{ if ne (len .Products) 1 }}s{{ end }}</div>
+      <div class="eyebrow">Inventory &amp; Catalog</div>
+      <h1>Products</h1>
+      <div class="sub">Everything you sell, with prices and stock on hand.</div>
     </div>
-    <div class="search">
-      <input type="search" id="product-search" placeholder="Search name, SKU or category…" aria-label="Search products">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/products/catalog">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>
+      Share catalog
+    </a>
+    <a class="btn primary" href="/addproduct">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      Add Product
+    </a>
+    </div>
+  </header>
+
+  {{ with .ProductsNotice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .ProductsError }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ $s := .ProductsSummary }}
+  {{ if .Products }}
+  <section class="kpis" aria-label="Catalog summary">
+    <div class="kpi">
+      <div class="kpi-label">Products</div>
+      <div class="kpi-value">{{ $s.Active }}</div>
+      <div class="kpi-sub">active{{ if $s.Inactive }} · {{ $s.Inactive }} inactive{{ end }}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Needs restock</div>
+      <div class="kpi-value{{ if $s.LowStock }} warn{{ end }}">{{ $s.LowStock }}</div>
+      <div class="kpi-sub">{{ if $s.OutOfStock }}{{ $s.OutOfStock }} out of stock{{ else }}none out of stock{{ end }}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Stock value</div>
+      <div class="kpi-value">{{ currency $s.CostValue }}</div>
+      <div class="kpi-sub">at cost</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Retail value</div>
+      <div class="kpi-value">{{ currency $s.RetailValue }}</div>
+      <div class="kpi-sub">if all stock sells</div>
+    </div>
+  </section>
+
+  {{ if $s.LowStock }}
+  <div class="alert" role="status">
+    <span>
+      <strong>{{ $s.LowStock }} {{ if eq $s.LowStock 1 }}product needs{{ else }}products need{{ end }} restocking:</strong>
+      {{ range $i, $n := $s.LowNames }}{{ if $i }}, {{ end }}{{ $n }}{{ end }}{{ if gt $s.LowStock (len $s.LowNames) }} and more{{ end }}.
+    </span>
+    <button type="button" data-show="low">Show them</button>
+  </div>
+  {{ end }}
+
+  <div class="toolbar" role="search">
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="product-search" placeholder="Search name, SKU or category" aria-label="Search products">
+    </label>
+    <div class="chips" role="group" aria-label="Show">
+      <button type="button" data-filter="all" aria-pressed="true">All<span class="count">{{ $s.Total }}</span></button>
+      <button type="button" data-filter="active" aria-pressed="false">Active<span class="count">{{ $s.Active }}</span></button>
+      <button type="button" data-filter="low" aria-pressed="false">Low stock<span class="count">{{ $s.LowStock }}</span></button>
+      {{ if $s.Inactive }}<button type="button" data-filter="inactive" aria-pressed="false">Inactive<span class="count">{{ $s.Inactive }}</span></button>{{ end }}
+    </div>
+    {{ if $s.Categories }}
+    <select class="ctl" id="product-category" aria-label="Category">
+      <option value="">All categories</option>
+      {{ range $s.Categories }}<option value="{{ . }}">{{ . }}</option>{{ end }}
+    </select>
+    {{ end }}
+    <select class="ctl" id="product-sort" aria-label="Sort by">
+      <option value="name">Name A–Z</option>
+      <option value="price-desc">Price: high to low</option>
+      <option value="price-asc">Price: low to high</option>
+      <option value="stock-asc">Stock: lowest first</option>
+    </select>
+    <div class="view" role="group" aria-label="Layout">
+      <button type="button" data-view="grid" aria-pressed="true" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
+      <button type="button" data-view="list" aria-pressed="false" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     </div>
   </div>
 
-  {{ if .Products }}
-  <table>
-    <thead>
-      <tr>
-        <th>Product</th>
-        <th class="hide-sm">Category</th>
-        <th class="num">Price</th>
-        <th class="num">Stock</th>
-        <th>Status</th>
-        <th><span class="hide-sm">Picture</span></th>
-      </tr>
-    </thead>
-    <tbody id="product-rows">
-      {{ range .Products }}
-      <tr data-search="{{ .Name }} {{ .SKU }} {{ .Category }}">
-        <td>
-          <div class="prod">
-            <div class="thumb">{{ if .ImageURL }}<img src="{{ .ImageURL }}" alt="{{ .Name }}" loading="lazy" width="44" height="44">{{ else }}<span aria-hidden="true">{{ .Initial }}</span>{{ end }}</div>
-            <div><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></div>
+  <section class="products" id="products" aria-live="polite">
+    {{ range .Products }}
+    <article class="card{{ if eq .Status "inactive" }} inactive{{ end }}"
+      data-name="{{ .Name }}" data-search="{{ .Name }} {{ .SKU }} {{ .Category }}"
+      data-category="{{ .Category }}" data-status="{{ .Status }}"
+      data-low="{{ if or .LowStock .OutOfStock }}1{{ end }}"
+      data-price="{{ .Price }}" data-stock="{{ .StockQuantity }}">
+      <div class="pic">
+        {{ if .ImageURL }}<img src="{{ .ImageURL }}" alt="{{ .Name }}" loading="lazy">{{ else }}<div class="ph" aria-hidden="true">{{ .Initial }}</div>{{ end }}
+        <div class="flags">
+          {{ if eq .Status "inactive" }}<span class="flag inactive">Inactive</span>{{ end }}
+          {{ if .OutOfStock }}<span class="flag out">Out of stock</span>{{ else if .LowStock }}<span class="flag low">Low stock</span>{{ end }}
+        </div>
+      </div>
+      <div class="body">
+        <div class="info">
+          <div class="title">{{ .Name }}</div>
+          <div class="meta">
+            <span class="sku" title="{{ .SKU }}">{{ .SKU }}</span>
+            {{ with .Category }}<span class="cat">{{ . }}</span>{{ end }}
           </div>
-        </td>
-        <td class="hide-sm">{{ if .Category }}{{ .Category }}{{ else }}—{{ end }}</td>
-        <td class="num">{{ currency .Price }}</td>
-        <td class="num">{{ .StockQuantity }} {{ .Unit }}{{ if .LowStock }}<span class="badge low">Low</span>{{ end }}</td>
-        <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
-        <td>
-          <div class="pic-actions">
-            <form method="POST" action="/products/{{ .ID }}/image" enctype="multipart/form-data">
-              <label class="linkbtn camera-only">Take photo<input type="file" accept="image/*" capture="environment" data-image-source="pic-{{ .ID }}" aria-label="Take a photo of {{ .Name }}"></label>
-              <label class="linkbtn">{{ if .ImageURL }}Change{{ else }}Add picture{{ end }}<input type="file" id="pic-{{ .ID }}" name="image" class="pic-input" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-label="{{ if .ImageURL }}Change{{ else }}Add{{ end }} picture for {{ .Name }}"></label>
-            </form>
-            {{ if .ImageURL }}
-            <form method="POST" action="/products/{{ .ID }}/image/delete" class="pic-remove">
-              <button type="submit" class="linkbtn danger" aria-label="Remove picture for {{ .Name }}">Remove</button>
-            </form>
-            {{ end }}
+          <div class="list-badges">
+            {{ if eq .Status "inactive" }}<span class="badge inactive">Inactive</span>{{ end }}
+            {{ if .OutOfStock }}<span class="badge out">Out of stock</span>{{ else if .LowStock }}<span class="badge low">Low stock</span>{{ end }}
           </div>
-        </td>
-      </tr>
-      {{ end }}
-    </tbody>
-  </table>
+        </div>
+        <div class="stock">
+          <div class="stock-text"><span>In stock</span><strong>{{ .StockQuantity }} {{ .Unit }}</strong></div>
+          <div class="meter{{ if .OutOfStock }} out{{ else if .LowStock }} low{{ end }}" role="img" aria-label="{{ .StockQuantity }} {{ .Unit }} in stock{{ if .ReorderLevel }}, reorder at {{ .ReorderLevel }}{{ end }}"><span style="width:{{ .StockPercent }}%"></span></div>
+        </div>
+        <div class="price-row">
+          <span class="price">{{ currency .Price }}</span>
+          {{ if .HasMargin }}<span class="margin{{ if lt .Margin 0 }} neg{{ end }}" title="Profit margin over cost of {{ currency .Cost }}">{{ .Margin }}% margin</span>{{ end }}
+        </div>
+      </div>
+      <div class="foot">
+        <form method="POST" action="/products/{{ .ID }}/image" enctype="multipart/form-data">
+          <label class="linkbtn camera-only">Take photo<input type="file" accept="image/*" capture="environment" data-image-source="pic-{{ .ID }}" aria-label="Take a photo of {{ .Name }}"></label>
+          <label class="linkbtn">{{ if .ImageURL }}Change picture{{ else }}Add picture{{ end }}<input type="file" id="pic-{{ .ID }}" name="image" class="pic-input" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-label="{{ if .ImageURL }}Change{{ else }}Add{{ end }} picture for {{ .Name }}"></label>
+        </form>
+        {{ if .ImageURL }}
+        <form method="POST" action="/products/{{ .ID }}/image/delete" class="pic-remove">
+          <button type="submit" class="linkbtn danger" aria-label="Remove picture for {{ .Name }}">Remove</button>
+        </form>
+        {{ end }}
+      </div>
+    </article>
+    {{ end }}
+  </section>
+  <div class="no-match" id="no-match">No products match. <button type="button" class="linkbtn" id="clear-filters">Clear filters</button></div>
+
   {{ else }}
   <div class="empty">
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
     {{ if .ProductsUnavailable }}
-      Product list is unavailable right now.
+    <h2>Product list is unavailable right now</h2>
+    <p>Please try again in a moment.</p>
     {{ else }}
-      No products yet. Use Add Product to create the first one.
+    <h2>Add your first product</h2>
+    <p>Set a price and stock level, and add a picture so your team can spot it fast.</p>
+    <a class="btn primary" href="/addproduct">Add Product</a>
     {{ end }}
   </div>
   {{ end }}
-</section>
+</div>
 
-<script>
-(function () {
-  var input = document.getElementById('product-search');
-  var rows = document.querySelectorAll('#product-rows tr');
-  if (!input) return;
-  input.addEventListener('input', function () {
-    var q = input.value.trim().toLowerCase();
-    rows.forEach(function (tr) {
-      tr.hidden = q !== '' && tr.dataset.search.toLowerCase().indexOf(q) === -1;
-    });
-  });
-})();
-</script>
 {{ template "image_upload_script" }}
 <script>
-document.querySelectorAll(".pic-input").forEach(function (input) {
-  input.addEventListener("image:ready", function () {
-    var label = input.closest("label");
-    if (label.firstChild && label.firstChild.nodeType === 3) label.firstChild.nodeValue = "Uploading… ";
-    input.form.submit();
+(function () {
+  var list = document.getElementById("products");
+  if (!list) return;
+  var cards = Array.prototype.slice.call(list.querySelectorAll(".card"));
+  var state = { q: "", filter: "all", cat: "", sort: "name" };
+
+  function apply() {
+    var shown = 0;
+    cards.forEach(function (c) {
+      var d = c.dataset, ok = true;
+      if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
+      if (state.cat && d.category.toLowerCase() !== state.cat) ok = false;
+      if (state.filter === "active" && d.status !== "active") ok = false;
+      if (state.filter === "inactive" && d.status !== "inactive") ok = false;
+      if (state.filter === "low" && !(d.low && d.status === "active")) ok = false;
+      c.hidden = !ok;
+      if (ok) shown++;
+    });
+    document.getElementById("no-match").style.display = shown ? "none" : "block";
+  }
+
+  function sort() {
+    var by = {
+      "name": function (a, b) { return a.dataset.name.localeCompare(b.dataset.name); },
+      "price-desc": function (a, b) { return b.dataset.price - a.dataset.price; },
+      "price-asc": function (a, b) { return a.dataset.price - b.dataset.price; },
+      "stock-asc": function (a, b) { return a.dataset.stock - b.dataset.stock; }
+    }[state.sort];
+    cards.slice().sort(by).forEach(function (c) { list.appendChild(c); });
+  }
+
+  function setFilter(f) {
+    state.filter = f;
+    document.querySelectorAll("[data-filter]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.filter === f ? "true" : "false");
+    });
+    apply();
+  }
+
+  function setView(v) {
+    list.classList.toggle("list", v === "list");
+    document.querySelectorAll("[data-view]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.view === v ? "true" : "false");
+    });
+    try { localStorage.setItem("aumkeeper.products.view", v); } catch (e) {}
+  }
+
+  document.getElementById("product-search").addEventListener("input", function (e) {
+    state.q = e.target.value.trim().toLowerCase(); apply();
   });
-});
-document.querySelectorAll(".pic-remove").forEach(function (form) {
-  form.addEventListener("submit", function (e) { if (!confirm("Remove this picture?")) e.preventDefault(); });
-});
+  var cat = document.getElementById("product-category");
+  if (cat) cat.addEventListener("change", function () { state.cat = cat.value.toLowerCase(); apply(); });
+  document.getElementById("product-sort").addEventListener("change", function (e) { state.sort = e.target.value; sort(); });
+  document.querySelectorAll("[data-filter]").forEach(function (b) {
+    b.addEventListener("click", function () { setFilter(b.dataset.filter); });
+  });
+  document.querySelectorAll("[data-show]").forEach(function (b) {
+    b.addEventListener("click", function () { setFilter(b.dataset.show); list.scrollIntoView({ behavior: "smooth", block: "start" }); });
+  });
+  document.querySelectorAll("[data-view]").forEach(function (b) {
+    b.addEventListener("click", function () { setView(b.dataset.view); });
+  });
+  document.getElementById("clear-filters").addEventListener("click", function () {
+    state.q = ""; state.cat = "";
+    document.getElementById("product-search").value = "";
+    if (cat) cat.value = "";
+    setFilter("all");
+  });
+  try { if (localStorage.getItem("aumkeeper.products.view") === "list") setView("list"); } catch (e) {}
+
+  // Picture upload: submit as soon as a picture is ready.
+  document.querySelectorAll(".pic-input").forEach(function (input) {
+    input.addEventListener("image:ready", function () {
+      var label = input.closest("label");
+      if (label.firstChild && label.firstChild.nodeType === 3) label.firstChild.nodeValue = "Uploading… ";
+      input.form.submit();
+    });
+  });
+  document.querySelectorAll(".pic-remove").forEach(function (form) {
+    form.addEventListener("submit", function (e) { if (!confirm("Remove this picture?")) e.preventDefault(); });
+  });
+})();
 </script>
 </body>
 </html>

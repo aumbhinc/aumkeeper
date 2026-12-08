@@ -60,3 +60,18 @@
     </ul>
 </nav>
 {{ end }}
+
+{{/* products_tabs: "products", "addproduct" or "catalog". */}}
+{{ define "products_tabs" }}
+{{ template "section_tabs_style" }}
+<nav class="stabs" aria-label="Products">
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <span class="stabs-title">Products</span>
+    <ul class="stabs-list">
+        <li><a href="/products"{{ if eq . "products" }} aria-current="page"{{ end }}>All Products</a></li>
+        <li><a href="/addproduct"{{ if eq . "addproduct" }} aria-current="page"{{ end }}>Add Product</a></li>
+        <li><a href="/products/catalog"{{ if eq . "catalog" }} aria-current="page"{{ end }}>Share Catalog</a></li>
+        <li><a href="/orders">Orders</a></li>
+    </ul>
+</nav>
+{{ end }}

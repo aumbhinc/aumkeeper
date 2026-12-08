@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -75,15 +77,7 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ ListProducts error:", err)
 		data.ProductsUnavailable = true
 	} else {
-		for _, p := range products {
-			data.Products = append(data.Products, render.ProductRow{
-				ID: p.ID, SKU: p.SKU, Name: p.Name, Category: p.Category,
-				Unit: p.Unit, Price: p.Price, StockQuantity: p.StockQuantity,
-				Status: p.Status, LowStock: p.NeedsReorder(),
-				ImageURL: productImageURL(p),
-				Initial:  initial(p.Name),
-			})
-		}
+		data.Products, data.ProductsSummary = productRows(products)
 	}
 
 	q := r.URL.Query()
@@ -222,4 +216,64 @@ func initial(name string) string {
 		return strings.ToUpper(string(r))
 	}
 	return "?"
+}
+
+// productRows builds the catalog rows and their totals.
+func productRows(products []domain.Product) ([]render.ProductRow, render.ProductsSummary) {
+	var (
+		rows []render.ProductRow
+		sum  render.ProductsSummary
+		cats = map[string]bool{}
+	)
+	for _, p := range products {
+		row := render.ProductRow{
+			ID: p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
+			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
+			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
+			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.StockQuantity <= 0,
+			ImageURL: productImageURL(p), Initial: initial(p.Name),
+		}
+		if p.Price > 0 && p.Cost > 0 {
+			row.HasMargin = true
+			row.Margin = int(math.Round((p.Price - p.Cost) / p.Price * 100))
+		}
+		switch {
+		case p.StockQuantity <= 0:
+			row.StockPercent = 0
+		case p.ReorderLevel > 0:
+			row.StockPercent = min(100, p.StockQuantity*100/(3*p.ReorderLevel))
+			row.StockPercent = max(row.StockPercent, 4)
+		default:
+			row.StockPercent = 100
+		}
+		rows = append(rows, row)
+
+		sum.Total++
+		if p.Status == domain.ProductStatusActive {
+			sum.Active++
+		} else {
+			sum.Inactive++
+		}
+		if p.Status == domain.ProductStatusActive && (row.LowStock || row.OutOfStock) {
+			sum.LowStock++
+			if len(sum.LowNames) < 3 {
+				sum.LowNames = append(sum.LowNames, p.Name)
+			}
+		}
+		if row.OutOfStock {
+			sum.OutOfStock++
+		}
+		if p.StockQuantity > 0 {
+			sum.CostValue += p.Cost * float64(p.StockQuantity)
+			sum.RetailValue += p.Price * float64(p.StockQuantity)
+		}
+		if c := strings.TrimSpace(p.Category); c != "" && !cats[strings.ToLower(c)] {
+			cats[strings.ToLower(c)] = true
+			sum.Categories = append(sum.Categories, c)
+		}
+	}
+	sort.Slice(sum.Categories, func(i, j int) bool {
+		return strings.ToLower(sum.Categories[i]) < strings.ToLower(sum.Categories[j])
+	})
+	return rows, sum
 }

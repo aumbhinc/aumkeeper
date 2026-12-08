@@ -218,6 +218,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var dashboardService *services.DashboardService
 	var taskService *services.TaskService
 	var productService *services.ProductService
+	var catalogService *services.CatalogService
 	var orderService *services.OrderService
 	var invoiceService *services.InvoiceService
 	var reportService *services.ReportService
@@ -251,6 +252,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			mailer,
 		)
 		billingService = newBillingService(repos)
+		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -301,6 +303,10 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	productsHandler := protect(handlers.NewProductsHandler(renderer, productService))
 	mux.Handle("/products", productsHandler)
 	mux.Handle("/products/", productsHandler)
+	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))
+	mux.Handle("/products/catalog", catalogHandler)
+	mux.Handle("/products/catalog.pdf", catalogHandler)
+	mux.Handle("/products/catalog/send", catalogHandler)
 	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
 	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
 	mux.Handle("/orders", ordersHandler)

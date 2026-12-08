@@ -50,7 +50,7 @@ func TestLedgerTemplateRendersData(t *testing.T) {
 		},
 	})
 	body := rec.Body.String()
-	for _, want := range []string{"−$1175.00", `href="/invoices?id=3"`, "from invoice", `action="/ledger/7/delete"`, "−$1200.00",
+	for _, want := range []string{"−$1,175.00", `href="/invoices?id=3"`, "from invoice", `action="/ledger/7/delete"`, "−$1,200.00",
 		"Enter an amount such as 120.50.", `value="12,x"`, `value="income" selected`, `list="cat-income"`, "Export CSV"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ledger page missing %q", want)
@@ -99,7 +99,7 @@ func TestLedgerFlow(t *testing.T) {
 	}
 
 	body := do(owner, http.MethodGet, "/ledger", nil).Body.String()
-	if !strings.Contains(body, "−$1200.50") || !strings.Contains(body, "Rent") || !strings.Contains(body, "&#39;=HYPERLINK(1)") && !strings.Contains(body, "=HYPERLINK(1)") {
+	if !strings.Contains(body, "−$1,200.50") || !strings.Contains(body, "Rent") || !strings.Contains(body, "&#39;=HYPERLINK(1)") && !strings.Contains(body, "=HYPERLINK(1)") {
 		t.Fatal("ledger should list the new expense")
 	}
 	if strings.Contains(do(other, http.MethodGet, "/ledger", nil).Body.String(), "1200.50") {

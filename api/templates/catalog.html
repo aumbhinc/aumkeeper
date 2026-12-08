@@ -1,0 +1,162 @@
+{{ define "catalog" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{--bg:#f5f7fb;--surface:#fff;--surface-2:#f8fafc;--text:#0f172a;--muted:#64748b;--faint:#94a3b8;--line:#e6ebf2;--blue:#2563eb;--green:#047857;--red:#b91c1c;--radius:16px;--shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.04)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 20px calc(32px + env(safe-area-inset-bottom))}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:1.6rem;font-weight:700;margin:4px 0 4px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:14px;margin:0 0 18px}
+.notice{margin:0 0 14px;padding:11px 14px;border-radius:12px;background:#ecfdf5;color:var(--green);font-size:14px}
+.notice.error{background:#fef2f2;color:var(--red)}
+.grid{display:grid;grid-template-columns:1fr 1.25fr;gap:16px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+
+.step{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.num{width:24px;height:24px;border-radius:50%;background:#eef4ff;color:var(--blue);font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
+h2{font-size:1.02rem;margin:0}
+.hint{color:var(--muted);font-size:13px;margin:4px 0 14px}
+label.field{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}
+select,textarea{width:100%;border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:10px 12px;font:inherit;font-size:14px;color:var(--text)}
+select:focus,textarea:focus{outline:none;border-color:#bfdbfe;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.08)}
+textarea{min-height:96px;resize:vertical}
+.check{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);font-size:14px;cursor:pointer}
+.check:first-of-type{border-top:0}
+.check input{margin-top:3px;width:16px;height:16px;accent-color:var(--blue)}
+.check small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.summary{margin-top:14px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--muted)}
+.summary strong{color:var(--text)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:10px 16px;border-radius:999px;font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer}
+.btn:hover{border-color:#cbd5e1}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover{background:#1d4ed8}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.small{font-size:12px;color:var(--faint);margin-top:8px}
+.small a{color:#0369a1}
+.empty{text-align:center;padding:40px 20px}
+@media (max-width:820px){.grid{grid-template-columns:1fr}}
+@media (max-width:640px){.wrap{padding:14px 12px 28px}.btn{flex:1;justify-content:center}}
+</style>
+</head>
+<body>
+{{ template "products_tabs" "catalog" }}
+{{ $c := .Catalog }}
+<div class="wrap">
+  <div class="eyebrow">Inventory &amp; Catalog</div>
+  <h1>Share your catalog</h1>
+  <p class="sub">Make a PDF of your products with pictures and prices. Download it, or email it straight to a customer.</p>
+
+  {{ with $c.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+  {{ with $c.Error }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if $c.Unavailable }}
+  <div class="card empty">The catalog is unavailable right now. Please try again in a moment.</div>
+  {{ else if not $c.Total }}
+  <div class="card empty">
+    <h2>No products yet</h2>
+    <p class="hint">Add products first, then come back to share them.</p>
+    <a class="btn primary" href="/addproduct">Add Product</a>
+  </div>
+  {{ else }}
+  <div class="grid">
+    <!-- 1. Options (also the download form) -->
+    <form class="card" id="opts" method="GET" action="/products/catalog.pdf">
+      <div class="step"><span class="num">1</span><h2>Choose what's in it</h2></div>
+      <p class="hint">Only active products are included.</p>
+
+      {{ if $c.Categories }}
+      <label class="field" for="category">Products</label>
+      <select id="category" name="category">
+        <option value="">All categories</option>
+        {{ range $c.Categories }}<option value="{{ . }}"{{ if eq . $c.Category }} selected{{ end }}>{{ . }}</option>{{ end }}
+      </select>
+      {{ end }}
+
+      <div style="margin-top:12px">
+        <label class="check"><input type="checkbox" name="outofstock" value="1"{{ if $c.IncludeOutOfStock }} checked{{ end }}>
+          <span>Include out-of-stock products<small>Off: only products you can sell today.</small></span></label>
+        <label class="check"><input type="checkbox" name="stock" value="1"{{ if $c.ShowStock }} checked{{ end }}>
+          <span>Show stock levels<small>Prints how many of each you have.</small></span></label>
+      </div>
+
+      <div class="summary">
+        <strong>{{ $c.InStock }}</strong> of {{ $c.Total }} active products are in stock.
+        The PDF has your business name{{ with $c.Business }} (<strong>{{ . }}</strong>){{ end }}, today's date, pictures and prices.
+      </div>
+
+      <div class="step" style="margin-top:22px"><span class="num">2</span><h2>Download</h2></div>
+      <div class="btns">
+        <button class="btn" type="submit" name="view" value="1" formtarget="_blank">Preview</button>
+        <button class="btn primary" type="submit">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+          Download PDF
+        </button>
+      </div>
+      <p class="small">Tip: on a phone, open Preview and use Share to send it by text or WhatsApp.</p>
+    </form>
+
+    <!-- 3. Email -->
+    <form class="card" method="POST" action="/products/catalog/send" id="send">
+      <div class="step"><span class="num">3</span><h2>Or email it to a customer</h2></div>
+      <p class="hint">The PDF is attached. When they reply, it goes to your own inbox.</p>
+
+      <input type="hidden" name="category" value="{{ $c.Category }}">
+      <input type="hidden" name="outofstock" value="{{ if $c.IncludeOutOfStock }}1{{ end }}">
+      <input type="hidden" name="stock" value="{{ if $c.ShowStock }}1{{ end }}">
+
+      {{ if $c.Customers }}
+      <label class="field" for="customer">Send to</label>
+      <select id="customer" name="customer" required>
+        <option value="">Choose a customer</option>
+        {{ range $c.Customers }}<option value="{{ .ID }}"{{ if eq .ID $c.CustomerID }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+      </select>
+      {{ if $c.NoEmail }}<p class="small">{{ $c.NoEmail }} active {{ if eq $c.NoEmail 1 }}customer isn't{{ else }}customers aren't{{ end }} listed because they have no email. <a href="/customers">Add emails</a></p>{{ end }}
+
+      <label class="field" for="message">Message <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+      <textarea id="message" name="message" maxlength="1000" placeholder="Hi! Here's our latest menu and prices. Let me know what you'd like to order.">{{ $c.Message }}</textarea>
+
+      <div class="btns">
+        <button class="btn primary" type="submit" id="send-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>
+          Email catalog
+        </button>
+      </div>
+      {{ else }}
+      <p class="hint" style="margin-top:12px">None of your active customers has an email address yet.</p>
+      <a class="btn" href="/customers">Go to Customers</a>
+      {{ end }}
+    </form>
+  </div>
+  {{ end }}
+</div>
+
+<script>
+(function () {
+  var opts = document.getElementById("opts"), send = document.getElementById("send");
+  if (!opts || !send) return;
+  // Keep the email form's options in step with step 1.
+  function sync() {
+    ["category", "outofstock", "stock"].forEach(function (name) {
+      var src = opts.elements[name], dst = send.elements[name];
+      if (!dst) return;
+      dst.value = !src ? "" : (src.type === "checkbox" ? (src.checked ? "1" : "") : src.value);
+    });
+  }
+  opts.addEventListener("change", sync);
+  sync();
+  send.addEventListener("submit", function () {
+    var b = document.getElementById("send-btn");
+    setTimeout(function () { b.disabled = true; b.lastChild.nodeValue = " Sending…"; }, 0);
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}
