@@ -1,0 +1,362 @@
+{{ define "product" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>{{ .Title }} • AumKeeper</title>
+<style>
+/* One product, managed in one place: what it is, what it costs, the ways
+   it's sold (single, packs, cases), its stock and where that stock went,
+   how it sells, and who changed what. */
+:root{
+  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#8b929c; --sep:rgba(60,60,67,.14);
+  --tint:#0a66ff; --tint-press:#0050d6; --tint-soft:#e8f0ff; --green:#11845b; --green-soft:#e6f4ee; --orange:#b54e00; --red:#d70015;
+  --radius:16px;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#242426; --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#7c7c82; --sep:rgba(84,84,88,.6);
+    --tint:#3d8bff; --tint-press:#2a74e6; --tint-soft:#14243f; --green:#30d158; --green-soft:#0f2a1c; --orange:#ff9f0a; --red:#ff453a}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--label);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--tint);text-decoration:none}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 55%,transparent);outline-offset:2px;border-radius:8px}
+[hidden]{display:none !important}
+.ic{width:20px;height:20px;flex:none;display:block}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:980px;margin:0 auto;padding:12px 16px 64px}
+.back{display:inline-flex;align-items:center;gap:2px;min-height:44px}
+.back .ic{transform:rotate(180deg)}
+.top{display:flex;gap:16px;align-items:center;margin:4px 0 12px}
+.pic{width:72px;height:72px;border-radius:14px;background:var(--fill);overflow:hidden;display:grid;place-items:center;font-size:28px;font-weight:700;color:var(--label-3);flex:none}
+.pic img{width:100%;height:100%;object-fit:cover}
+.top h1{font-size:26px;line-height:1.15;margin:0}
+.top .sub{color:var(--label-2);font-size:15px;margin-top:4px}
+.badge{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--fill);color:var(--label-2);vertical-align:middle;margin-left:6px}
+.badge.active{background:var(--green-soft);color:var(--green)}
+.badge.low{background:color-mix(in srgb,var(--orange) 14%,var(--card));color:var(--orange)}
+.badge.out{background:color-mix(in srgb,var(--red) 12%,var(--card));color:var(--red)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.fact{background:var(--card);border-radius:14px;padding:12px 14px}
+.fact small{display:block;font-size:13px;color:var(--label-2)}
+.fact b{font-size:22px}
+.fact span{display:block;font-size:13px;color:var(--label-2)}
+nav.jump{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0;margin-bottom:4px}
+nav.jump a{flex:none;min-height:38px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;background:var(--fill);color:var(--label);font-size:15px;font-weight:500}
+nav.jump a:hover{background:var(--tint-soft)}
+section.card{background:var(--card);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px;scroll-margin-top:60px}
+section.card>h2{font-size:19px;margin:0 0 4px}
+section.card>p.lead{margin:0 0 12px;color:var(--label-2);font-size:14px}
+.notice{background:var(--green-soft);color:var(--green);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:600}
+.alert{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red);border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:15px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
+@media (max-width:640px){ .grid{grid-template-columns:1fr} }
+.grid .full{grid-column:1/-1}
+label.f{display:block;font-size:14px;font-weight:600;margin-bottom:5px}
+label.f .hint{font-weight:400;color:var(--label-2)}
+.in{width:100%;min-height:44px;border:1px solid var(--sep);border-radius:10px;background:var(--card);padding:8px 10px;font-size:16px}
+.in:focus{outline:none;border-color:var(--tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 22%,transparent)}
+textarea.in{resize:vertical}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{min-height:44px;border:0;border-radius:12px;padding:0 18px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.primary{background:var(--tint);color:#fff}
+.btn.primary:hover{background:var(--tint-press)}
+.btn.plain{background:var(--fill)}
+.btn.danger{background:none;color:var(--red)}
+.actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.readonly{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.readonly div{background:var(--fill-2);border-radius:12px;padding:10px 12px}
+.readonly small{display:block;color:var(--label-2);font-size:13px}
+.readonly b{font-size:18px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;font-weight:600;color:var(--label-2);padding:8px 8px;border-bottom:1px solid var(--sep)}
+td{padding:10px 8px;border-bottom:1px solid var(--sep);vertical-align:top}
+td.r,th.r{text-align:right}
+.in-chg{color:var(--green);font-weight:600}
+.out-chg{color:var(--label)}
+.muted{color:var(--label-2);font-size:13px}
+.tablewrap{overflow-x:auto}
+details.pack{border:1px solid var(--sep);border-radius:14px;margin-bottom:10px}
+details.pack>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:56px}
+details.pack>summary::-webkit-details-marker{display:none}
+details.pack>summary .n{flex:1}
+details.pack>summary .n b{display:block}
+details.pack>summary .p{text-align:right}
+details.pack>summary .p b{display:block}
+details.pack .body{padding:0 14px 14px;border-top:1px solid var(--sep)}
+details.pack .body h3{font-size:15px;margin:14px 0 8px}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--fill);color:var(--label-2)}
+.chip.off{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red)}
+.sales{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:640px){ .sales{grid-template-columns:1fr} }
+.sales div{background:var(--fill-2);border-radius:12px;padding:12px 14px}
+.sales h3{font-size:14px;margin:0 0 6px;color:var(--label-2)}
+.sales .big{font-size:24px;font-weight:700}
+.events li{padding:8px 0;border-bottom:1px solid var(--sep);list-style:none}
+.events{margin:0;padding:0}
+.dup{font-size:14px;margin-top:6px}
+.dup.bad{color:var(--red);font-weight:600}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+{{ $v := .ProductDetail }}{{ $f := $v.Form }}
+<main class="wrap">
+  <a class="back" href="/products">{{ icon "chevron" }}Products</a>
+  <div class="top">
+    <span class="pic">{{ if $v.ImageURL }}<img src="{{ $v.ImageURL }}" alt="">{{ else }}{{ $v.Initial }}{{ end }}</span>
+    <div>
+      <h1>{{ $v.Name }} <span class="badge {{ $v.StatusTag }}">{{ $v.Status }}</span></h1>
+      <div class="sub">{{ with $f.Brand }}{{ . }} · {{ end }}{{ $f.SKU }}{{ with $f.Category }} · {{ . }}{{ end }}</div>
+    </div>
+  </div>
+
+  {{ with $v.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+
+  <div class="facts">
+    <div class="fact"><small>Price</small><b class="num">{{ currency $v.Price }}</b><span>per {{ $v.Unit }}{{ if $v.HasWholesale }} · wholesale {{ currency $v.WholesalePrice }}{{ end }}</span></div>
+    <div class="fact"><small>On hand</small><b class="num">{{ $v.Stock }}</b><span>{{ $v.Unit }}{{ if $v.OutOfStock }} · <span class="badge out">Out of stock</span>{{ else if $v.LowStock }} · <span class="badge low">Reorder</span>{{ end }}</span></div>
+    {{ if $v.CanPrice }}<div class="fact"><small>Cost</small><b class="num">{{ currency $v.Cost }}</b><span>{{ if $v.HasMargin }}{{ $v.Margin }}% margin{{ else }}Set a cost to see margin{{ end }}</span></div>{{ end }}
+    {{ with index $v.Sales 0 }}<div class="fact"><small>Sold, last 30 days</small><b class="num">{{ .Units }}</b><span>{{ currency .Revenue }}</span></div>{{ end }}
+  </div>
+
+  <nav class="jump" aria-label="On this page">
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a><a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+  </nav>
+
+  <!-- Details -->
+  <section class="card" id="details" aria-labelledby="h-details">
+    <h2 id="h-details">Details</h2>
+    <p class="lead">What it is and how it's found. Scanning any of its barcodes at the register adds it.</p>
+    {{ if and $v.Error (eq $v.Section "details") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}" id="detailsForm" novalidate>
+      <input type="hidden" name="version" value="{{ $v.Version }}">
+      <div class="grid">
+        <div class="full"><label class="f" for="name">Name</label><input class="in" id="name" name="name" required maxlength="200" value="{{ $f.Name }}"></div>
+        <div><label class="f" for="brand">Brand</label><input class="in" id="brand" name="brand" maxlength="100" value="{{ $f.Brand }}" autocomplete="off"></div>
+        <div><label class="f" for="category">Category</label><input class="in" id="category" name="category" maxlength="100" value="{{ $f.Category }}"></div>
+        <div><label class="f" for="sku">SKU</label><input class="in" id="sku" name="sku" maxlength="64" value="{{ $f.SKU }}" autocapitalize="characters" spellcheck="false" data-check-code></div>
+        <div><label class="f" for="unit">Sold by <span class="hint">(each, can, kg…)</span></label><input class="in" id="unit" name="unit" maxlength="20" value="{{ $f.Unit }}"></div>
+        <div class="full">
+          <label class="f" for="barcodes">Barcodes <span class="hint">(scan or type, one per line)</span></label>
+          <textarea class="in" id="barcodes" name="barcodes" rows="2" spellcheck="false" data-check-code>{{ $f.Barcodes }}</textarea>
+        </div>
+        <div class="full"><label class="f" for="description">Description</label><textarea class="in" id="description" name="description" rows="3">{{ $f.Description }}</textarea></div>
+        <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
+        {{ if $v.CanPrice }}
+        <div><label class="f" for="status">Status</label>
+          <select class="in" id="status" name="status">{{ range $v.Statuses }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+          <div class="muted" style="margin-top:4px">Only active products can be sold.</div>
+        </div>
+        {{ end }}
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Save details</button></div>
+    </form>
+  </section>
+
+  <!-- Pricing -->
+  <section class="card" id="pricing" aria-labelledby="h-pricing">
+    <h2 id="h-pricing">Pricing</h2>
+    <p class="lead">Per single {{ $v.Unit }}. Wholesale customers pay the wholesale price; anyone buying the quantities below pays less. The lowest price that applies wins.</p>
+    {{ if and $v.Error (eq $v.Section "tiers") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    {{ if $v.CanPrice }}
+    <div class="grid">
+      <div><label class="f" for="price">Retail price ($)</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
+      <div><label class="f" for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
+      <div><label class="f" for="cost">Cost ($) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
+      <div><label class="f">Margin</label><div class="in num" style="background:var(--fill-2);border:0;display:flex;align-items:center" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
+    </div>
+    <div class="actions"><button class="btn primary" type="submit" form="detailsForm">Save prices</button></div>
+    <form method="POST" action="/products/{{ $v.ID }}/tiers" style="margin-top:16px">
+      <input type="hidden" name="pack" value="0">
+      <label class="f" for="tiers">Quantity prices <span class="hint">(one per line, such as “10+ 1.25”: 10 or more cost $1.25 each)</span></label>
+      <textarea class="in num" id="tiers" name="tiers" rows="3" spellcheck="false" placeholder="10+ 1.25&#10;24+ 1.10">{{ $v.TiersText }}</textarea>
+      <div class="actions"><button class="btn plain" type="submit">Save quantity prices</button></div>
+    </form>
+    {{ else }}
+    <div class="readonly">
+      <div><small>Retail</small><b class="num">{{ currency $v.Price }}</b></div>
+      <div><small>Wholesale</small><b class="num">{{ if $v.HasWholesale }}{{ currency $v.WholesalePrice }}{{ else }}Same as retail{{ end }}</b></div>
+      {{ range $v.Tiers }}<div><small>{{ .MinQty }} or more</small><b class="num">{{ currency .Price }} each</b></div>{{ end }}
+    </div>
+    <p class="muted">Only an owner or admin can change prices.</p>
+    {{ end }}
+  </section>
+
+  <!-- Pack sizes -->
+  <section class="card" id="packs" aria-labelledby="h-packs">
+    <h2 id="h-packs">Pack sizes</h2>
+    <p class="lead">Other ways to sell it, like a 6-pack or a case of 24. They all share one stock count in single {{ $v.Unit }}: selling a case of 24 takes 24 out.</p>
+    {{ range $v.Packs }}{{ $pk := . }}{{ $sec := printf "pack-%d" .ID }}
+    <details class="pack" id="pack-{{ .ID }}"{{ if eq $v.Section $sec }} open{{ end }}>
+      <summary>
+        <span class="n"><b>{{ .Name }}</b><span class="muted">{{ .Units }} {{ $v.Unit }} · {{ currency .PerUnit }} each{{ with .SKU }} · {{ . }}{{ end }}{{ if $v.CanPrice }}{{ if .HasMargin }} · {{ .Margin }}% margin{{ end }}{{ end }}</span></span>
+        {{ if not .Active }}<span class="chip off">Not for sale</span>{{ end }}
+        <span class="p"><b class="num">{{ currency .Price }}</b><span class="muted">{{ .InStock }} in stock</span></span>
+      </summary>
+      <div class="body">
+        {{ if and $v.Error (eq $v.Section $sec) }}<div class="alert" role="alert" style="margin-top:12px">{{ $v.Error }}</div>{{ end }}
+        {{ if $v.CanPrice }}
+        <form method="POST" action="/products/{{ $v.ID }}/packs" novalidate>
+          <input type="hidden" name="packId" value="{{ .ID }}">
+          <div class="grid" style="margin-top:12px">
+            <div><label class="f" for="pn{{ .ID }}">Name</label><input class="in" id="pn{{ .ID }}" name="packName" maxlength="60" value="{{ .Name }}"></div>
+            <div><label class="f" for="pu{{ .ID }}">{{ $v.Unit }} in the pack</label><input class="in num" id="pu{{ .ID }}" name="units" inputmode="numeric" value="{{ .Units }}"></div>
+            <div><label class="f" for="pp{{ .ID }}">Price ($)</label><input class="in num" id="pp{{ .ID }}" name="packPrice" inputmode="decimal" value="{{ printf "%.2f" .Price }}"></div>
+            <div><label class="f" for="pw{{ .ID }}">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="pw{{ .ID }}" name="packWholesale" inputmode="decimal" value="{{ .WholesalePrice }}"></div>
+            <div><label class="f" for="ps{{ .ID }}">Pack SKU <span class="hint">(optional)</span></label><input class="in" id="ps{{ .ID }}" name="packSku" maxlength="64" value="{{ .SKU }}" spellcheck="false" data-check-code></div>
+            <div><label class="f" for="pb{{ .ID }}">Pack barcodes <span class="hint">(one per line)</span></label><textarea class="in" id="pb{{ .ID }}" name="packBarcodes" rows="2" spellcheck="false" data-check-code>{{ .Barcodes }}</textarea></div>
+            <label class="row full" style="min-height:44px"><input type="checkbox" name="packActive" value="1"{{ if .Active }} checked{{ end }} style="width:20px;height:20px"> For sale</label>
+          </div>
+          <div class="actions">
+            <button class="btn danger" type="submit" formaction="/products/{{ $v.ID }}/packs/{{ .ID }}/delete" data-confirm="Remove {{ .Name }}? Past orders keep it.">Remove pack</button>
+            <button class="btn primary" type="submit">Save pack</button>
+          </div>
+        </form>
+        <form method="POST" action="/products/{{ $v.ID }}/tiers">
+          <h3>Quantity prices for {{ .Name }}</h3>
+          <input type="hidden" name="pack" value="{{ .ID }}">
+          <label class="f" for="pt{{ .ID }}"><span class="hint">One per line, such as “5+ 26.00”: 5 or more {{ .Name }} cost $26.00 each.</span></label>
+          <textarea class="in num" id="pt{{ .ID }}" name="tiers" rows="2" spellcheck="false">{{ .TiersText }}</textarea>
+          <div class="actions"><button class="btn plain" type="submit">Save quantity prices</button></div>
+        </form>
+        {{ else }}
+        <div class="readonly" style="margin-top:12px">
+          <div><small>Wholesale</small><b class="num">{{ if .HasWholesale }}${{ .WholesalePrice }}{{ else }}Same as retail{{ end }}</b></div>
+          {{ range .Tiers }}<div><small>{{ .MinQty }} or more</small><b class="num">{{ currency .Price }} each</b></div>{{ end }}
+          {{ with .Barcodes }}<div><small>Barcodes</small><b style="font-size:15px">{{ . }}</b></div>{{ end }}
+        </div>
+        {{ end }}
+      </div>
+    </details>
+    {{ else }}
+    <p class="muted">Sold only as single {{ $v.Unit }}.</p>
+    {{ end }}
+    {{ if $v.CanPrice }}
+    <details class="pack" id="pack-new"{{ if eq $v.Section "pack-new" }} open{{ end }}>
+      <summary><span class="n"><b style="color:var(--tint)">+ Add a pack size</b><span class="muted">6-pack, 12-pack, case…</span></span></summary>
+      <div class="body">
+        {{ if and $v.Error (eq $v.Section "pack-new") }}<div class="alert" role="alert" style="margin-top:12px">{{ $v.Error }}</div>{{ end }}
+        <form method="POST" action="/products/{{ $v.ID }}/packs" novalidate>
+          <input type="hidden" name="packId" value="0">
+          <div class="grid" style="margin-top:12px">
+            <div><label class="f" for="npu">{{ $v.Unit }} in the pack</label><input class="in num" id="npu" name="units" inputmode="numeric" placeholder="24" required></div>
+            <div><label class="f" for="npn">Name <span class="hint">(blank = “Pack of 24”)</span></label><input class="in" id="npn" name="packName" maxlength="60" placeholder="Case of 24"></div>
+            <div><label class="f" for="npp">Price ($)</label><input class="in num" id="npp" name="packPrice" inputmode="decimal" placeholder="0.00" required><div class="muted" id="npHint"></div></div>
+            <div><label class="f" for="npw">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="npw" name="packWholesale" inputmode="decimal"></div>
+            <div><label class="f" for="nps">Pack SKU <span class="hint">(optional)</span></label><input class="in" id="nps" name="packSku" maxlength="64" spellcheck="false" data-check-code></div>
+            <div><label class="f" for="npb">Pack barcodes <span class="hint">(the case's own barcode)</span></label><textarea class="in" id="npb" name="packBarcodes" rows="2" spellcheck="false" data-check-code></textarea></div>
+          </div>
+          <div class="actions"><button class="btn primary" type="submit">Add pack size</button></div>
+        </form>
+      </div>
+    </details>
+    {{ end }}
+  </section>
+
+  <!-- Stock -->
+  <section class="card" id="stock" aria-labelledby="h-stock">
+    <h2 id="h-stock">Stock</h2>
+    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
+    {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate>
+      <div class="grid">
+        <div><label class="f" for="reason">What happened</label>
+          <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}">{{ .Label }}</option>{{ end }}</select></div>
+        <div><label class="f" for="quantity" id="qtyLabel">How many {{ $v.Unit }}</label><input class="in num" id="quantity" name="quantity" inputmode="numeric" required>
+          <div class="muted" id="qtyHint"></div></div>
+        <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Record stock change</button></div>
+    </form>
+    <div class="tablewrap" style="margin-top:8px">
+      <table>
+        <thead><tr><th>When</th><th>What</th><th class="r">Change</th><th class="r">Balance</th></tr></thead>
+        <tbody>
+          {{ range $v.Movements }}
+          <tr>
+            <td class="num">{{ .When }}<div class="muted">{{ .Who }}</div></td>
+            <td>{{ .Reason }}{{ if .OrderID }} · <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a>{{ end }}{{ with .Note }}<div class="muted">{{ . }}</div>{{ end }}</td>
+            <td class="r num {{ if .In }}in-chg{{ else }}out-chg{{ end }}">{{ .Change }}</td>
+            <td class="r num">{{ .Balance }}</td>
+          </tr>
+          {{ else }}
+          <tr><td colspan="4" class="muted">No stock changes yet.</td></tr>
+          {{ end }}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Sales -->
+  <section class="card" id="sales" aria-labelledby="h-sales">
+    <h2 id="h-sales">Sales</h2>
+    <p class="lead">From orders that weren't cancelled. Packs count as the {{ $v.Unit }} they hold.{{ if $v.CanPrice }} Profit uses today's cost.{{ end }}</p>
+    <div class="sales">
+      {{ range $v.Sales }}
+      <div>
+        <h3>{{ .Label }}</h3>
+        <div class="big num">{{ .Units }} <span style="font-size:15px;font-weight:400">{{ $v.Unit }}</span></div>
+        <div class="num">{{ currency .Revenue }} from {{ .Orders }} order{{ if ne .Orders 1 }}s{{ end }}</div>
+        {{ if and $v.CanPrice .HasProfit }}<div class="num muted">{{ currency .Profit }} profit · {{ .Margin }}%</div>{{ end }}
+      </div>
+      {{ end }}
+    </div>
+  </section>
+
+  <!-- History -->
+  <section class="card" id="history" aria-labelledby="h-history">
+    <h2 id="h-history">History</h2>
+    <ul class="events">
+      {{ range $v.Events }}<li>{{ .Summary }}<div class="muted">{{ .When }}{{ with .Who }} · {{ . }}{{ end }}</div></li>{{ else }}<li class="muted">No changes recorded yet.</li>{{ end }}
+    </ul>
+  </section>
+</main>
+<script>
+(() => {
+  // Confirm before removing a pack.
+  document.querySelectorAll("[data-confirm]").forEach(b => b.addEventListener("click", e => { if (!confirm(b.dataset.confirm)) e.preventDefault(); }));
+
+  // The quantity field says what it means for the chosen reason.
+  const reason = document.getElementById("reason"), hint = document.getElementById("qtyHint");
+  const meaning = { received: "Added to stock.", counted: "The total you counted; stock is set to it.", damaged: "Taken out of stock.", returned: "Added back to stock.", correction: "The right total; stock is set to it. Say why in the note." };
+  const showHint = () => { hint.textContent = meaning[reason.value] || ""; };
+  reason.addEventListener("change", showHint); showHint();
+
+  // Pack price: show the price per unit as it's typed.
+  const nu = document.getElementById("npu"), np = document.getElementById("npp"), nh = document.getElementById("npHint");
+  if (nu && np) {
+    const per = () => { const u = parseInt(nu.value, 10), p = parseFloat(np.value); nh.textContent = u > 1 && p > 0 ? "$" + (p / u).toFixed(2) + " each" : ""; };
+    nu.addEventListener("input", per); np.addEventListener("input", per);
+  }
+
+  // Codes: warn as soon as a SKU or barcode already belongs to another product.
+  const me = {{ $v.ID }};
+  document.querySelectorAll("[data-check-code]").forEach(el => {
+    const out = document.createElement("div"); out.className = "dup"; out.setAttribute("role", "status"); el.after(out);
+    el.addEventListener("change", async () => {
+      out.textContent = ""; out.className = "dup";
+      for (const code of el.value.split(/[\s,]+/).filter(Boolean)) {
+        try {
+          const r = await fetch("/products/lookup?code=" + encodeURIComponent(code), { headers: { Accept: "application/json" } });
+          const j = await r.json();
+          if (j.found && j.id !== me) {
+            out.className = "dup bad";
+            out.textContent = code + " already belongs to " + j.name + (j.pack ? " (" + j.pack + ")" : "") + ". ";
+            const a = document.createElement("a"); a.href = j.url; a.textContent = "Open it"; out.appendChild(a);
+            return;
+          }
+        } catch (e) { return; }
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

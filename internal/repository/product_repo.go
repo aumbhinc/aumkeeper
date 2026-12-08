@@ -13,10 +13,44 @@ import (
 )
 
 type ProductRepository interface {
-	Create(ctx context.Context, product domain.Product) (domain.Product, error)
+	// Create stores a new product with its barcodes and records its
+	// starting stock and its creation in the history. *ErrCodeTaken (or
+	// ErrDuplicate) when its SKU or a barcode is already used.
+	Create(ctx context.Context, product domain.Product, by domain.User) (domain.Product, error)
 
-	// List returns a workspace's products ordered by name.
+	// List returns a workspace's products ordered by name, with barcodes,
+	// packs and price tiers.
 	List(ctx context.Context, workspaceID int) ([]domain.Product, error)
+
+	// Get returns one product with its barcodes, packs and tiers.
+	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
+
+	// Lookup says what a SKU or barcode means in the workspace.
+	Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error)
+
+	// Update saves a product's details, prices and barcodes if it hasn't
+	// changed since version (its UpdatedAt when loaded), else
+	// ErrEditConflict. changes are logged in its history. Stock is not
+	// changed here: see AdjustStock.
+	Update(ctx context.Context, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error)
+
+	// SavePack adds (pk.ID 0) or changes a pack size. ErrDuplicate for a
+	// second pack with the same number of units; *ErrCodeTaken.
+	SavePack(ctx context.Context, workspaceID, productID int, pk domain.Pack, by domain.User, summary string) (domain.Pack, error)
+	// DeletePack removes a pack size. Past orders keep its name and size.
+	DeletePack(ctx context.Context, workspaceID, productID, packID int, by domain.User, summary string) error
+	// SetTiers replaces the quantity prices of a product (packID 0) or pack.
+	SetTiers(ctx context.Context, workspaceID, productID, packID int, tiers []domain.PriceTier, by domain.User, summary string) error
+
+	// AdjustStock changes stock by change, or to *setTo when set, and
+	// records why. *ErrStockBelowZero when it would go below zero.
+	AdjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User) (domain.StockMovement, error)
+	// Movements is a product's stock history, newest first.
+	Movements(ctx context.Context, workspaceID, productID, limit int) ([]domain.StockMovement, error)
+	// Events is a product's change history, newest first.
+	Events(ctx context.Context, workspaceID, productID, limit int) ([]domain.ProductEvent, error)
+	// Sales sums a product's sales on orders dated since (not cancelled).
+	Sales(ctx context.Context, workspaceID, productID int, since time.Time) (domain.ProductSales, error)
 
 	// SetImage stores (or replaces) a product's picture. It returns
 	// ErrNotFound when the product is not in img.WorkspaceID.
@@ -45,49 +79,37 @@ func NewProductRepository(r *Repositories) ProductRepository {
 	return &productRepository{repos: r}
 }
 
-func (r *productRepository) Create(
-	ctx context.Context,
-	p domain.Product,
-) (domain.Product, error) {
+// productColumns and productDest read a product row (joined to its
+// picture as i).
+const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
+	p.status, i.updated_at, p.created_at, p.updated_at`
 
-	query := `
-		INSERT INTO products (
-			workspace_id,
-			sku,
-			name,
-			description,
-			category,
-			unit,
-			price,
-			cost,
-			stock_quantity,
-			reorder_level,
-			status
-		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		RETURNING id, created_at, updated_at;
-	`
+func productDest(p *domain.Product) []any {
+	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt}
+}
 
-	err := r.repos.DB.QueryRow(
-		ctx,
-		query,
-		p.WorkspaceID,
-		p.SKU,
-		p.Name,
-		p.Description,
-		p.Category,
-		p.Unit,
-		p.Price,
-		p.Cost,
-		p.StockQuantity,
-		p.ReorderLevel,
-		p.Status,
-	).Scan(
-		&p.ID,
-		&p.CreatedAt,
-		&p.UpdatedAt,
-	)
+func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.Product{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
 
+	if err := checkCodesFree(ctx, tx, p.WorkspaceID, 0, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
+		return domain.Product{}, err
+	}
+	// Stock starts at 0 and the starting amount is recorded as a movement.
+	err = tx.QueryRow(ctx, `
+		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12)
+		RETURNING id, created_at`,
+		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status,
+	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -95,15 +117,27 @@ func (r *productRepository) Create(
 		}
 		return domain.Product{}, fmt.Errorf("create product: %w", err)
 	}
-
+	if err := replaceCodes(ctx, tx, p.WorkspaceID, p.ID, 0, "", p.Barcodes); err != nil {
+		return domain.Product{}, err
+	}
+	if _, err := moveStock(ctx, tx, p.WorkspaceID, p.ID, p.StockQuantity, domain.StockOpening, "", 0, by); err != nil {
+		return domain.Product{}, err
+	}
+	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, "Added the product"); err != nil {
+		return domain.Product{}, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT updated_at FROM products WHERE id = $1`, p.ID).Scan(&p.UpdatedAt); err != nil {
+		return domain.Product{}, fmt.Errorf("read product: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Product{}, fmt.Errorf("commit: %w", err)
+	}
 	return p, nil
 }
 
 func (r *productRepository) List(ctx context.Context, workspaceID int) ([]domain.Product, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT p.id, p.workspace_id, p.sku, p.name, p.description, p.category,
-		       p.unit, p.price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
-		       p.status, i.updated_at, p.created_at, p.updated_at
+		SELECT `+productColumns+`
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id = p.id
 		WHERE p.workspace_id = $1
@@ -112,21 +146,20 @@ func (r *productRepository) List(ctx context.Context, workspaceID int) ([]domain
 	if err != nil {
 		return nil, fmt.Errorf("list products: %w", err)
 	}
-	defer rows.Close()
-
 	var out []domain.Product
 	for rows.Next() {
 		var p domain.Product
-		if err := rows.Scan(
-			&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Description, &p.Category,
-			&p.Unit, &p.Price, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-			&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt,
-		); err != nil {
+		if err := rows.Scan(productDest(&p)...); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("scan product: %w", err)
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, loadCatalogExtras(ctx, r.repos.DB, workspaceID, out)
 }
 
 func (r *productRepository) SetImage(ctx context.Context, img domain.ProductImage) (domain.ProductImage, error) {

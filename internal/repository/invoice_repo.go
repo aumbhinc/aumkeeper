@@ -109,7 +109,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT i.id, i.workspace_id, i.number, i.order_id, i.issue_date, i.due_date,
 		       i.amount::float8, i.status, i.paid_on, i.created_at, i.updated_at, i.amount_paid::float8,
-		       o.number, o.order_date, o.notes, o.total::float8,
+		       o.number, o.order_date, o.notes, o.subtotal::float8, o.discount::float8, o.tax_rate::float8, o.tax::float8, o.total::float8,
 		       c.id, c.first_name, c.last_name, c.company, c.email, c.phone_number,
 		       c.street_address, c.city, c.state, c.zip_code
 		FROM invoices i
@@ -130,7 +130,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 		c := &inv.Customer
 		if err := rows.Scan(&inv.ID, &inv.WorkspaceID, &inv.Number, &inv.OrderID, &inv.IssueDate, &inv.DueDate,
 			&inv.Amount, &inv.Status, &paidOn, &inv.CreatedAt, &inv.UpdatedAt, &inv.AmountPaid,
-			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Total,
+			&inv.Order.Number, &inv.Order.OrderDate, &inv.Order.Notes, &inv.Order.Subtotal, &inv.Order.Discount, &inv.Order.TaxRate, &inv.Order.Tax, &inv.Order.Total,
 			&c.ID, &c.FirstName, &c.LastName, &c.Company, &c.Email, &c.PhoneNumber,
 			&c.Street, &c.City, &c.State, &c.ZipCode); err != nil {
 			rows.Close()
@@ -153,7 +153,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, line_total::float8
+		SELECT order_id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8
 		FROM order_items WHERE order_id = ANY($1) ORDER BY id`, orderIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list items: %w", err)
@@ -161,7 +161,7 @@ func (r *invoiceRepository) List(ctx context.Context, workspaceID, limit int) ([
 	for items.Next() {
 		var orderID int
 		var it domain.OrderItem
-		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.LineTotal); err != nil {
+		if err := items.Scan(&orderID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal); err != nil {
 			items.Close()
 			return nil, fmt.Errorf("scan item: %w", err)
 		}

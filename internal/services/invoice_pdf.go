@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"aumkeeper/internal/domain"
@@ -199,8 +200,12 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "", 10)
 		pdf.SetTextColor(15, 23, 42)
+		name := oneLine(it.Name, 120)
+		if it.Discount > 0 {
+			name += " (-" + money(it.Discount) + " off)"
+		}
 		vals := []string{
-			fit(pdf, oneLine(it.Name, 120), cols[0].w-2),
+			fit(pdf, name, cols[0].w-2),
 			fit(pdf, oneLine(it.SKU, 40), cols[1].w-2),
 			fmt.Sprintf("%d", it.Quantity),
 			money(it.UnitPrice),
@@ -232,6 +237,23 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 			return sealSize + 6
 		}
 		return 0
+	}
+	// Subtotal, discount and sales tax, when the order had any.
+	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || o.Tax > 0 {
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.SetTextColor(51, 65, 85)
+		row := func(label, amount string) {
+			pdf.SetX(pageW - margin - 110)
+			pdf.CellFormat(70, 7, tr(label), "", 0, "L", false, 0, "")
+			pdf.CellFormat(40, 7, amount, "", 1, "R", false, 0, "")
+		}
+		row("Subtotal", money(o.Subtotal))
+		if o.Discount > 0 {
+			row("Discount", "-"+money(o.Discount))
+		}
+		if o.Tax > 0 {
+			row(fmt.Sprintf("Sales tax (%s%%)", strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
+		}
 	}
 	pdf.SetX(pageW - margin - 70)
 	pdf.SetFont("Helvetica", "B", 12)

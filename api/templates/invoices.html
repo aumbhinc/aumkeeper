@@ -377,9 +377,15 @@ a.fact span{color:var(--tint)}
           <ul class="lines">
             {{ range .Items }}
             <li class="line">
-              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}</div></div>
+              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</div></div>
               <div class="lamt num">{{ currency .LineTotal }}</div>
             </li>
+            {{ end }}
+            {{ if .Breakdown }}
+            <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
+            {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
+            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">Sales tax ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
+            {{ if not .Payments }}<li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>{{ end }}
             {{ end }}
             {{ if .Payments }}
             <li class="line"><div class="lbody"><div class="lname">Invoice total</div></div><div class="lamt num">{{ currency .Amount }}</div></li>

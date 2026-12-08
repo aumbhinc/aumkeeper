@@ -301,3 +301,168 @@ func TestInvoicesFlow(t *testing.T) {
 		t.Error("paid invoice should be confirmed and offer no more status buttons")
 	}
 }
+
+// End-to-end point of sale: walk-in customer, discounts, sales tax, split
+// payment with change, receipt, a repeated submit, and who may discount.
+func TestPOSSaleFlow(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_pos")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	customers := services.NewCustomerService(repository.NewCustomerRepository(repos))
+	products := services.NewProductService(repository.NewProductRepository(repos))
+	orders := services.NewOrderService(repository.NewOrderRepository(repos), nil)
+	invoices := services.NewInvoiceService(repository.NewInvoiceRepository(repos), nil)
+	r := render.NewRenderer(loadTemplates(t), false)
+	mux := http.NewServeMux()
+	oh := handlers.NewOrdersHandler(r, orders, customers, products, nil)
+	for _, p := range []string{"/orders", "/orders/", "/addorder", "/addorder/"} {
+		mux.Handle(p, oh)
+	}
+	ih := handlers.NewInvoicesHandler(r, invoices)
+	mux.Handle("/invoices", ih)
+
+	owner := newAccount(t, ctx, pool, "owner@example.com")
+	owner.Role = domain.RoleOwner
+	ws := owner.Workspace.ID
+	member := owner
+	member.Role = domain.RoleMember
+
+	rice, _ := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "RICE", Name: "Rice", Price: 12.99, StockQuantity: 10})
+	tea, _ := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "TEA", Name: "Tea", Price: 6.25, StockQuantity: 10})
+
+	send := func(acct domain.Account, method, target string, form url.Values, accept string) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if form != nil {
+			req = httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req = httptest.NewRequest(method, target, nil)
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		rec := httptest.NewRecorder()
+		asAccount(acct, mux).ServeHTTP(rec, req)
+		return rec
+	}
+
+	// The page works with no customers at all: sales go to walk-ins.
+	body := send(owner, http.MethodGet, "/addorder", nil, "").Body.String()
+	for _, want := range []string{"New sale", "Walk-in customer", `name="token"`, "Rice", `data-can-discount="1"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sale page missing %q", want)
+		}
+	}
+
+	// Owners set the tax rate; members can't.
+	if rec := send(member, http.MethodPost, "/addorder/tax", url.Values{"rate": {"8.25"}}, "application/json"); rec.Code != http.StatusForbidden {
+		t.Fatalf("member tax rate: %d", rec.Code)
+	}
+	if rec := send(owner, http.MethodPost, "/addorder/tax", url.Values{"rate": {"31"}}, "application/json"); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("tax rate 31: %d", rec.Code)
+	}
+	if rec := send(owner, http.MethodPost, "/addorder/tax", url.Values{"rate": {"8.25"}}, "application/json"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rate":8.25`) {
+		t.Fatalf("tax rate: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// rice 2 × 12.99 = 25.98 − 10% (2.60) = 23.38; tea 3 × 6.25 = 18.75
+	// subtotal 42.13 − 5.00 = 37.13; tax 8.25% = 3.06; total 40.19
+	sale := url.Values{
+		"token": {"tok-1"}, "customer": {"walkin"}, "action": {"charge"},
+		"product": {itoa(rice.ID), itoa(tea.ID)}, "quantity": {"2", "3"}, "discount": {"10%", ""},
+		"orderDiscount": {"5"},
+		"payMethod":     {"card", "cash"}, "payAmount": {"20.00", "20.19"}, "payRef": {"4242", ""}, "tendered": {"40"},
+	}
+
+	// A member may not discount.
+	if rec := send(member, http.MethodPost, "/addorder", sale, ""); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Only an owner or admin") {
+		t.Fatalf("member discount: %d", rec.Code)
+	}
+	// Payments that don't add up: refused, nothing saved.
+	bad := url.Values{}
+	for k, v := range sale {
+		bad[k] = v
+	}
+	bad["payAmount"] = []string{"20.00", "10.00"}
+	if rec := send(owner, http.MethodPost, "/addorder", bad, ""); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "$40.19") {
+		t.Fatalf("short payment: %d", rec.Code)
+	}
+	if list, _ := products.ListProducts(ctx, ws); list[0].StockQuantity != 10 || list[1].StockQuantity != 10 {
+		t.Fatal("a refused sale must not take stock")
+	}
+
+	rec := send(owner, http.MethodPost, "/addorder", sale, "")
+	if rec.Code != http.StatusSeeOther || !strings.HasSuffix(rec.Header().Get("Location"), "/receipt") {
+		t.Fatalf("sale: %d %s %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	receipt := rec.Header().Get("Location")
+	body = send(owner, http.MethodGet, receipt, nil, "").Body.String()
+	for _, want := range []string{"Sale complete", "Walk-in customer", "$40.19", "$42.13", "−$5.00", "Sales tax (8.25%)", "$3.06", "Card · 4242", "Change due", "$19.81", "−$2.60 off"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("receipt missing %q", want)
+		}
+	}
+
+	// The same form sent again shows the same sale and charges nothing.
+	rec = send(owner, http.MethodPost, "/addorder", sale, "")
+	if rec.Header().Get("Location") != receipt+"?again=1" {
+		t.Fatalf("resubmit: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if body := send(owner, http.MethodGet, "/addorder/placed?token=tok-1", nil, "").Body.String(); !strings.Contains(body, `"code":"ORD-0001"`) {
+		t.Fatalf("placed lookup: %s", body)
+	}
+	list, _ := orders.ListOrders(ctx, ws)
+	if len(list) != 1 {
+		t.Fatalf("want 1 order, got %d", len(list))
+	}
+	o := list[0]
+	if o.Status != domain.OrderStatusFulfilled || o.Subtotal != 42.13 || o.Discount != 5 || o.Tax != 3.06 || o.Total != 40.19 || o.TaxRate != 8.25 {
+		t.Fatalf("stored sale: %+v", o)
+	}
+	if p, _ := products.ListProducts(ctx, ws); p[0].StockQuantity != 8 || p[1].StockQuantity != 7 {
+		t.Fatalf("stock after sale: %d %d", p[0].StockQuantity, p[1].StockQuantity)
+	}
+	invs, _ := invoices.ListInvoices(ctx, ws)
+	if len(invs) != 1 || invs[0].Status != domain.InvoiceStatusPaid || invs[0].Amount != 40.19 || len(invs[0].Payments) != 2 ||
+		!strings.Contains(invs[0].Payments[1].Note, "change $19.81") {
+		t.Fatalf("invoice: %+v", invs)
+	}
+
+	// A second walk-in sale reuses the one walk-in customer; it's hidden
+	// from the customer picker but listed under Customers.
+	rec = send(owner, http.MethodPost, "/addorder", url.Values{
+		"token": {"tok-2"}, "customer": {"walkin"}, "action": {"charge"}, "taxExempt": {"1"},
+		"product": {itoa(tea.ID)}, "quantity": {"1"}, "payMethod": {"cash"}, "payAmount": {"6.25"},
+	}, "")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("tax-free sale: %d %s", rec.Code, rec.Body.String())
+	}
+	cs, _ := customers.ListCustomers(ctx, ws)
+	if len(cs) != 1 || !cs[0].WalkIn {
+		t.Fatalf("walk-in customers: %+v", cs)
+	}
+	if body := send(owner, http.MethodGet, "/addorder", nil, "").Body.String(); strings.Contains(body, `class="opt cust"`) {
+		t.Error("the walk-in customer must not be listed as a regular customer")
+	}
+
+	// Saving for later still works as before and goes to the orders list.
+	cust, _ := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, Company: "Acme"})
+	rec = send(member, http.MethodPost, "/addorder", url.Values{
+		"token": {"tok-3"}, "customer": {itoa(cust.ID)}, "action": {"save"},
+		"product": {itoa(rice.ID)}, "quantity": {"1"},
+	}, "")
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "done=added") {
+		t.Fatalf("save for later: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if body := send(owner, http.MethodGet, rec.Header().Get("Location"), nil, "").Body.String(); !strings.Contains(body, "Sales tax (8.25%)") || !strings.Contains(body, "$14.06") {
+		t.Error("orders page should show the saved order's tax and total ($12.99 + $1.07)")
+	}
+}

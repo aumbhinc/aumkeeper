@@ -648,6 +648,29 @@ a.btn{
             </div>
             {{ end }}
 
+            {{ if .Customers.Form.CanSetLevel }}
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <span class="material-icons">sell</span>
+                        Prices
+                    </div>
+                    <div class="card-subtitle">
+                        Wholesale customers pay each product's wholesale price at the register
+                    </div>
+                </div>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label for="priceLevel">Price level</label>
+                        <select id="priceLevel" name="priceLevel">
+                            <option value="retail"{{ if ne .Customers.Form.PriceLevel "wholesale" }} selected{{ end }}>Retail prices</option>
+                            <option value="wholesale"{{ if eq .Customers.Form.PriceLevel "wholesale" }} selected{{ end }}>Wholesale prices</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            {{ end }}
+
             <!-- NOTES -->
 
             <div class="card">

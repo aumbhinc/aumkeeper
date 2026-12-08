@@ -62,8 +62,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
           <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}">
         </div>
         <div>
+          <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
+          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code autofocus>
+          {{ with index .Errors "barcodes" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
           <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
-          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}">
+          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code>
+        </div>
+        <div>
+          <label for="brand">Brand</label>
+          <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}">
         </div>
         <div>
           <label for="category">Category</label>
@@ -107,6 +116,11 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
           {{ with index .Errors "price" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
+          <label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
+          <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ with index $.Errors "wholesalePrice" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index .Errors "wholesalePrice" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
           <label for="cost">Cost ($)</label>
           <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ with index $.Errors "cost" }} class="invalid" aria-invalid="true"{{ end }}>
           {{ with index .Errors "cost" }}<div class="field-error">{{ . }}</div>{{ end }}
@@ -129,7 +143,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
           <label for="status">Status</label>
           {{ $st := .ProductForm.Status }}
           <select id="status" name="status">
-            <option value="active"{{ if ne $st "inactive" }} selected{{ end }}>Active</option>
+            <option value="active"{{ if or (eq $st "active") (eq $st "") }} selected{{ end }}>Active (for sale)</option>
+            <option value="draft"{{ if eq $st "draft" }} selected{{ end }}>Draft (still setting it up)</option>
             <option value="inactive"{{ if eq $st "inactive" }} selected{{ end }}>Inactive</option>
           </select>
         </div>
@@ -145,6 +160,28 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
 {{ template "image_upload_script" }}
 <script>
 (function () {
+  // Stop duplicates early: say at once if a barcode or SKU is already used.
+  document.querySelectorAll("[data-check-code]").forEach(function (el) {
+    var out = document.createElement("div"); out.className = "field-error"; out.setAttribute("role", "status"); out.hidden = true;
+    el.parentNode.appendChild(out);
+    function check() {
+      var code = el.value.trim().split(/[\s,]+/)[0];
+      out.hidden = true;
+      if (!code) return;
+      fetch("/products/lookup?code=" + encodeURIComponent(code), { headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : { found: false }; })
+        .then(function (j) {
+          if (!j.found) return;
+          out.textContent = code + " already belongs to " + j.name + (j.pack ? " (" + j.pack + ")" : "") + ". ";
+          var a = document.createElement("a"); a.href = j.url; a.textContent = "Open it instead"; out.appendChild(a);
+          out.hidden = false;
+        }).catch(function () {});
+    }
+    el.addEventListener("change", check);
+    // A scanner ends with Enter: check, and don't submit the form.
+    el.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); var n = document.getElementById("name"); if (n && !n.value) n.focus(); } });
+  });
+
   var box = document.getElementById("picture-preview"), last;
   document.getElementById("image").addEventListener("image:ready", function (e) {
     if (last) URL.revokeObjectURL(last);

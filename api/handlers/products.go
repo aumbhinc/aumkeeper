@@ -40,16 +40,27 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// /products/{id}/image[/delete]
+	if h.ProductService == nil {
+		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == "/products/lookup" && r.Method == http.MethodGet {
+		h.lookup(w, r)
+		return
+	}
+
+	// /products/{id}[/…]
 	rest := strings.TrimPrefix(r.URL.Path, "/products/")
 	idPart, action, _ := strings.Cut(rest, "/")
 	id, err := strconv.Atoi(idPart)
-	if err != nil || id <= 0 || (action != "image" && action != "image/delete") {
+	if err != nil || id <= 0 {
 		http.NotFound(w, r)
 		return
 	}
-	if h.ProductService == nil {
-		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
+	if action != "image" && action != "image/delete" {
+		if !h.productRoute(w, r, id, strings.TrimSuffix(action, "/")) {
+			http.NotFound(w, r)
+		}
 		return
 	}
 	switch {
@@ -79,6 +90,7 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data.Products, data.ProductsSummary = productRows(products)
 	}
+	data.ProductsCanSeeCost = canPrice(r)
 
 	q := r.URL.Query()
 	switch q.Get("msg") {
@@ -259,8 +271,21 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		cats = map[string]bool{}
 	)
 	for _, p := range products {
+		var codes, packs []string
+		codes = append(codes, p.Barcodes...)
+		for _, pk := range p.Packs {
+			codes = append(codes, pk.Barcodes...)
+			if pk.SKU != "" {
+				codes = append(codes, pk.SKU)
+			}
+			if pk.Active {
+				packs = append(packs, pk.Name)
+			}
+		}
 		row := render.ProductRow{
-			ID: p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
+			Brand: p.Brand, Codes: strings.Join(codes, " "), Packs: strings.Join(packs, " · "),
+			StatusLabel: productStatusLabel(p.Status),
+			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
 			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.StockQuantity <= 0,

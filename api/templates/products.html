@@ -252,9 +252,15 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   {{ if .Products }}
   <section class="summary" aria-label="Inventory">
     <div>
+      {{ if $.ProductsCanSeeCost }}
       <div class="summary-label">Inventory value</div>
       <div class="summary-value">{{ currency $s.CostValue }}</div>
       <div class="summary-sub">{{ currency $s.RetailValue }} at retail · {{ $s.Active }} active</div>
+      {{ else }}
+      <div class="summary-label">Products for sale</div>
+      <div class="summary-value">{{ $s.Active }}</div>
+      <div class="summary-sub">{{ $s.Total }} in the catalog</div>
+      {{ end }}
     </div>
     {{ if $s.LowStock }}
     <button type="button" class="chip-alert" data-go="restock">
@@ -277,7 +283,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="thumb" aria-hidden="true"></span>
       <button type="button" data-seg="active" aria-pressed="true">Active<span class="n">{{ $s.Active }}</span></button>
       <button type="button" data-seg="restock" aria-pressed="false">Restock<span class="n">{{ $s.LowStock }}</span></button>
-      {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Inactive<span class="n">{{ $s.Inactive }}</span></button>{{ end }}
+      {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Not for sale<span class="n">{{ $s.Inactive }}</span></button>{{ end }}
     </div>
     <div class="sort">
       <span class="icon-btn" aria-hidden="true">
@@ -301,18 +307,19 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 
   <section class="list" id="list" aria-label="Products">
     {{ range .Products }}
-    <button type="button" class="item{{ if eq .Status "inactive" }} inactive{{ end }}"
+    <button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}"
       data-id="{{ .ID }}" data-name="{{ .Name }}" data-sku="{{ .SKU }}" data-category="{{ .Category }}"
-      data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}"
-      data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if .Cost }}{{ currency .Cost }}{{ end }}"
-      data-margin="{{ if .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
+      data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}" data-status-label="{{ .StatusLabel }}"
+      data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
+      data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $.ProductsCanSeeCost .Cost }}{{ currency .Cost }}{{ end }}"
+      data-margin="{{ if and $.ProductsCanSeeCost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
       data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
-      data-search="{{ .Name }} {{ .SKU }} {{ .Category }}">
+      data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
       <span class="text">
         <span class="name">{{ .Name }}</span>
-        <span class="sub">{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}</span>
+        <span class="sub">{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
       </span>
       <span class="trail">
         <span class="trail-text">
@@ -378,8 +385,9 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <p class="desc" id="s-desc"></p>
 
     <div class="s-actions">
+      <a class="btn primary" id="s-open" href="#">Manage product: prices, packs, stock</a>
       <form method="POST" id="s-photo" enctype="multipart/form-data">
-        <label class="btn primary camera-only">
+        <label class="btn plain camera-only">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
           Take Photo
           <input type="file" accept="image/*" capture="environment" data-image-source="s-pic" aria-label="Take a photo">
@@ -440,7 +448,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       items.forEach(function (el) {
         var d = el.dataset, ok = true;
         if (state.seg === "active" && d.status !== "active") ok = false;
-        if (state.seg === "inactive" && d.status !== "inactive") ok = false;
+        if (state.seg === "inactive" && d.status === "active") ok = false;
         if (state.seg === "restock" && !(d.status === "active" && (d.low || d.out))) ok = false;
         if (state.cat && d.category.toLowerCase() !== state.cat) ok = false;
         if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
@@ -531,14 +539,14 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
         hero.appendChild(ph); hero.appendChild(hint);
       }
       setText("s-name", d.name);
-      setText("s-sub", d.category || "Uncategorized");
+      setText("s-sub", [d.brand, d.category || "Uncategorized", d.packs].filter(Boolean).join(" · "));
       setText("s-price", d.priceText);
       var each = !d.unit || d.unit === "each";
       setText("s-unit", each ? "each" : "per " + d.unit);
       var badges = $("s-badges");
       badges.textContent = "";
       function badge(cls, text) { var b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; badges.appendChild(b); }
-      if (d.status === "inactive") badge("inactive", "Inactive");
+      if (d.status !== "active") badge("inactive", d.statusLabel || d.status);
       if (d.out) badge("out", "Out of stock"); else if (d.low) badge("low", "Low stock");
       setText("s-stock", d.stock);
       row("s-reorder-row", d.reorder > 0); setText("s-reorder", d.reorder);
@@ -546,6 +554,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       row("s-margin-row", d.margin !== ""); setText("s-margin", d.margin + "%");
       setText("s-sku", d.sku);
       setText("s-desc", d.desc); $("s-desc").style.display = d.desc ? "" : "none";
+      $("s-open").href = "/products/" + d.id;
       $("s-photo").action = "/products/" + d.id + "/image";
       $("s-remove").action = "/products/" + d.id + "/image/delete";
       $("s-remove").style.display = d.img ? "" : "none";

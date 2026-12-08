@@ -38,7 +38,7 @@ func TestProductRepositoryIntegration(t *testing.T) {
 		Category: "Grocery", Unit: "bag", Price: 12.99, Cost: 8.5,
 		StockQuantity: 40, ReorderLevel: 10, Status: domain.ProductStatusActive,
 	}
-	created, err := repo.Create(ctx, p)
+	created, err := repo.Create(ctx, p, domain.User{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -46,14 +46,14 @@ func TestProductRepositoryIntegration(t *testing.T) {
 		t.Fatalf("id/timestamps not returned: %+v", created)
 	}
 
-	if _, err := repo.Create(ctx, p); !errors.Is(err, ErrDuplicate) {
+	if _, err := repo.Create(ctx, p, domain.User{}); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate SKU: want ErrDuplicate, got %v", err)
 	}
 
 	// Another workspace may use the same SKU, and does not see ours.
 	q := p
 	q.WorkspaceID = other.ID
-	if _, err := repo.Create(ctx, q); err != nil {
+	if _, err := repo.Create(ctx, q, domain.User{}); err != nil {
 		t.Fatalf("same SKU in another workspace: %v", err)
 	}
 	if l, err := repo.List(ctx, other.ID); err != nil || len(l) != 1 {
@@ -61,7 +61,7 @@ func TestProductRepositoryIntegration(t *testing.T) {
 	}
 
 	p.SKU, p.Name = "ATTA-10KG", "Atta Flour 10kg"
-	if _, err := repo.Create(ctx, p); err != nil {
+	if _, err := repo.Create(ctx, p, domain.User{}); err != nil {
 		t.Fatalf("create second: %v", err)
 	}
 
@@ -77,7 +77,7 @@ func TestProductRepositoryIntegration(t *testing.T) {
 	}
 
 	p.SKU, p.Price = "BAD-1", -1
-	if _, err := repo.Create(ctx, p); err == nil {
+	if _, err := repo.Create(ctx, p, domain.User{}); err == nil {
 		t.Fatal("database CHECK should reject a negative price")
 	}
 }

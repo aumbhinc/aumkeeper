@@ -23,6 +23,13 @@ type Customer struct {
 	Notes  string
 	Status string
 
+	// PriceLevel is retail or wholesale: which prices they pay.
+	PriceLevel string
+
+	// WalkIn marks the workspace's "Walk-in customer", used for quick
+	// sales to people who don't need a customer record.
+	WalkIn bool
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

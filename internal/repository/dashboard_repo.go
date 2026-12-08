@@ -109,12 +109,12 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 	err := db.QueryRow(ctx, `
 		WITH o AS (
 			SELECT
-				COALESCE(SUM(total) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
+				COALESCE(SUM(total - tax) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
 				COUNT(*) FILTER (WHERE order_date = $2::date) AS today_n,
-				COALESCE(SUM(total) FILTER (WHERE order_date = $2::date - 7), 0)::float8 AS week_ago,
-				COALESCE(SUM(total) FILTER (WHERE order_date >= $3::date), 0)::float8 AS month,
+				COALESCE(SUM(total - tax) FILTER (WHERE order_date = $2::date - 7), 0)::float8 AS week_ago,
+				COALESCE(SUM(total - tax) FILTER (WHERE order_date >= $3::date), 0)::float8 AS month,
 				COUNT(*) FILTER (WHERE order_date >= $3::date) AS month_n,
-				COALESCE(SUM(total) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
+				COALESCE(SUM(total - tax) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
 			FROM orders
 			WHERE workspace_id = $1 AND status <> 'cancelled'
 			  AND order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
@@ -138,7 +138,7 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 	}
 
 	rows, err := db.Query(ctx, `
-		SELECT d::date, COALESCE(SUM(o.total), 0)::float8
+		SELECT d::date, COALESCE(SUM(o.total - o.tax), 0)::float8
 		FROM generate_series($2::date - 6, $2::date, interval '1 day') d
 		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date = d::date
 		GROUP BY d ORDER BY d`, ws, day(today))

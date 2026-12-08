@@ -7,7 +7,8 @@ import "time"
 type ExecutiveSummary struct {
 	From, To time.Time
 
-	// Sales: orders dated in the range that are not cancelled.
+	// Sales: orders dated in the range that are not cancelled, before sales
+	// tax (the tax collected is owed to the state, not earned).
 	Orders     int
 	Sales      float64
 	DailySales []DailyAmount // one per day in the range
