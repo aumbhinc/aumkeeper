@@ -40,6 +40,9 @@ type TaskRepository interface {
 	Get(ctx context.Context, workspaceID, id int) (domain.Task, error)
 	// Delete removes a task; ErrNotFound if it is not in the workspace.
 	Delete(ctx context.Context, workspaceID, id int) error
+	// Check approves submitted work (done) or sends it back (in progress,
+	// with note). ErrNotFound; ErrTaskClosed if it isn't waiting.
+	Check(ctx context.Context, workspaceID, id int, approve bool, note string, by int, at time.Time) error
 }
 
 // ErrTaskClosed means the task is done or cancelled, so the change does
@@ -59,15 +62,15 @@ func (r *taskRepository) Create(ctx context.Context, t domain.Task) (domain.Task
 		t.Kind = domain.TaskKindWork
 	}
 	err := r.repos.DB.QueryRow(ctx, `
-		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, plan_id)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, plan_id, needs_check)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 		WHERE ($2::bigint IS NULL
 		   OR EXISTS (SELECT 1 FROM staff WHERE id = $2 AND workspace_id = $1))
 		  AND ($10::bigint IS NULL
 		   OR EXISTS (SELECT 1 FROM improvement_plans WHERE id = $10 AND workspace_id = $1))
 		RETURNING id, created_at
 	`, t.WorkspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status,
-		t.DueDate, nullIfZero(t.CreatedBy), t.Kind, nullIfZero(t.PlanID),
+		t.DueDate, nullIfZero(t.CreatedBy), t.Kind, nullIfZero(t.PlanID), t.NeedsCheck,
 	).Scan(&t.ID, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Task{}, ErrNotFound
@@ -89,8 +92,8 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 		LEFT JOIN staff s ON s.id = t.staff_id
 		WHERE t.workspace_id = $1
 		  AND ($2 = 0 OR t.staff_id = $2)
-		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress')) OR t.status = $3)
-		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress')
+		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress', 'submitted')) OR t.status = $3)
+		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress', 'submitted')
 		       OR COALESCE(t.completed_at, t.cancelled_at) >= $4)
 		ORDER BY t.status IN ('done', 'cancelled'), t.status = 'cancelled', t.status <> 'in_progress',
 		         t.due_date NULLS LAST,
@@ -118,14 +121,16 @@ const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
 		       COALESCE(concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), ''),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
-		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason`
+		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,
+		       t.needs_check, t.submitted_at, t.check_note`
 
 func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 	var t domain.Task
 	if err := row.Scan(&t.ID, &t.WorkspaceID, &t.StaffID, &t.StaffName,
 		&t.Title, &t.Notes, &t.Priority, &t.Status, &t.DueDate,
 		&t.CreatedBy, &t.CreatedAt, &t.CompletedAt,
-		&t.Kind, &t.PlanID, &t.CancelReason); err != nil {
+		&t.Kind, &t.PlanID, &t.CancelReason,
+		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote); err != nil {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	return t, nil
@@ -146,13 +151,15 @@ func (r *taskRepository) Get(ctx context.Context, workspaceID, id int) (domain.T
 func (r *taskRepository) SetStatus(ctx context.Context, workspaceID, id int, status string, at time.Time) error {
 	tag, err := r.repos.DB.Exec(ctx, `
 		UPDATE tasks
-		SET status = $3,
-		    completed_at = CASE WHEN $3 = 'done' THEN COALESCE(completed_at, $4) END,
+		SET status = CASE WHEN $3 = 'done' AND needs_check THEN 'submitted' ELSE $3 END,
+		    completed_at = CASE WHEN $3 = 'done' AND NOT needs_check THEN COALESCE(completed_at, $4) END,
+		    submitted_at = CASE WHEN $3 = 'done' AND needs_check THEN $4 END,
 		    cancelled_at = NULL,
 		    cancel_reason = '',
 		    updated_at = NOW()
 		WHERE id = $1 AND workspace_id = $2
 		  AND (status <> 'cancelled' OR $3 = 'todo')
+		  AND status <> 'submitted'
 	`, id, workspaceID, status, at)
 	if err != nil {
 		return fmt.Errorf("set task status: %w", err)
@@ -209,4 +216,24 @@ func nullIfZero(n int) any {
 		return nil
 	}
 	return n
+}
+
+func (r *taskRepository) Check(ctx context.Context, workspaceID, id int, approve bool, note string, by int, at time.Time) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE tasks
+		SET status = CASE WHEN $3 THEN 'done' ELSE 'in_progress' END,
+		    completed_at = CASE WHEN $3 THEN $6::timestamptz END,
+		    submitted_at = NULL,
+		    checked_by = $5, checked_at = $6,
+		    check_note = CASE WHEN $3 THEN '' ELSE $4 END,
+		    updated_at = NOW()
+		WHERE id = $1 AND workspace_id = $2 AND status = 'submitted'
+	`, id, workspaceID, approve, note, nullIfZero(by), at)
+	if err != nil {
+		return fmt.Errorf("check task: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return r.missingOrClosed(ctx, workspaceID, id)
+	}
+	return nil
 }

@@ -46,7 +46,9 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 var TaskNotices = map[string]string{
 	"task_added":         "Task added.",
 	"task_start":         "Task started.",
-	"task_done":          "Task marked done.",
+	"task_done":          "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
+	"task_approve":       "Checked and approved. The task is done.",
+	"task_sendback":      "Sent back with your note.",
 	"task_reopen":        "Task reopened.",
 	"task_cancel":        "Task cancelled. It won't count for or against anyone.",
 	"task_deleted":       "Task deleted.",
@@ -62,6 +64,8 @@ var TaskErrors = map[string]string{
 	"task_missing":          "That task no longer exists.",
 	"task_forbidden":        "Only owners and admins can delete tasks.",
 	"task_cancel_forbidden": "Only owners and admins can cancel tasks.",
+	"task_check_forbidden":  "Only owners and admins can check work.",
+	"task_note_needed":      "Say what needs fixing before sending it back.",
 	"task_closed":           "That task is already done or cancelled. Reopen it first.",
 	"task_failed":           "Something went wrong. Please try again.",
 	"media_big":             "Those files are too big together. Add up to 100 MB at a time (about two short videos).",
@@ -173,10 +177,12 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		StaffID:  r.PostFormValue("staff"),
 		Priority: r.PostFormValue("priority"),
 		DueDate:  strings.TrimSpace(r.PostFormValue("dueDate")),
+
+		NeedsCheck: r.PostFormValue("needsCheck") != "",
 	}
 	next := r.PostFormValue("next")
 
-	t := domain.Task{WorkspaceID: workspaceID(r), Title: form.Title, Notes: form.Notes, Priority: form.Priority}
+	t := domain.Task{WorkspaceID: workspaceID(r), Title: form.Title, Notes: form.Notes, Priority: form.Priority, NeedsCheck: form.NeedsCheck}
 	if acct, ok := AccountFrom(r.Context()); ok {
 		t.CreatedBy = acct.User.ID
 	}
@@ -275,6 +281,17 @@ func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = h.Tasks.CancelTask(r.Context(), workspaceID(r), id, r.PostFormValue("reason"))
+	} else if msg == "approve" || msg == "sendback" {
+		acct, ok := AccountFrom(r.Context())
+		if ok && !acct.CanManageTeam() {
+			http.Redirect(w, r, withParam(next, "err", "task_check_forbidden", staffID), http.StatusSeeOther)
+			return
+		}
+		err = h.Tasks.CheckTask(r.Context(), workspaceID(r), id, msg == "approve", r.PostFormValue("note"), acct.User)
+		if errors.Is(err, services.ErrInvalidInput) {
+			http.Redirect(w, r, withParam(next, "err", "task_note_needed", staffID), http.StatusSeeOther)
+			return
+		}
 	} else {
 		err = h.Tasks.ApplyAction(r.Context(), workspaceID(r), id, msg)
 	}
@@ -329,6 +346,11 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			Status: t.Status, StatusLabel: statusLabel(t.Status),
 			Overdue:  t.Overdue(today),
 			Training: t.Kind == domain.TaskKindTraining,
+
+			NeedsCheck: t.NeedsCheck,
+		}
+		if t.SentBack() {
+			row.CheckNote = t.CheckNote
 		}
 		if t.Status == domain.TaskCancelled {
 			row.CancelReason = t.CancelReason
@@ -364,6 +386,8 @@ func statusLabel(s string) string {
 	switch s {
 	case domain.TaskInProgress:
 		return "In progress"
+	case domain.TaskSubmitted:
+		return "Waiting for check"
 	case domain.TaskDone:
 		return "Done"
 	case domain.TaskCancelled:

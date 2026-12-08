@@ -130,6 +130,8 @@ type RenderData struct {
 	ProductsCanSeeCost bool
 	// ProductDetail is the product page (/products/{id}).
 	ProductDetail ProductDetailView
+	// MyDay is the My day page.
+	MyDay MyDayView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -1060,6 +1062,10 @@ type TaskRow struct {
 	Training bool
 	// CancelReason says why a cancelled task was called off.
 	CancelReason string
+	// NeedsCheck: done goes to an owner or admin first; CheckNote says why
+	// it was sent back (shown while it's being redone).
+	NeedsCheck bool
+	CheckNote  string
 	// Media are photos, videos and links that show how to do the task;
 	// CanAddMedia shows the "add" control.
 	Media       []TaskMediaRow
@@ -1083,6 +1089,8 @@ type TaskForm struct {
 	StaffID  string
 	Priority string
 	DueDate  string // YYYY-MM-DD
+	// NeedsCheck: an owner or admin checks the work before it counts as done.
+	NeedsCheck bool
 }
 
 type Renderer struct {
@@ -1324,4 +1332,25 @@ type SalesRow struct {
 	Profit    float64
 	Margin    int
 	HasProfit bool
+}
+
+// MyDayView is a team member's day: their clock, their tasks, and for
+// owners and admins, work waiting to be checked.
+type MyDayView struct {
+	Unavailable bool
+	HasRecord   bool
+	Name        string
+	Role        string
+	Date        string // "Tuesday, December 8"
+	OnClock     bool
+	Since       string // "9:02 AM"
+	SinceISO    string
+	Tasks       []TaskRow
+	Overdue     int
+	SentBack    int
+	ToCheck     []TaskRow
+	CanManage   bool
+	Notice      string
+	Error       string
+	Next        string
 }

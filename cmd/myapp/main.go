@@ -228,6 +228,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var ledgerService *services.LedgerService
 	var payrollService *services.PayrollService
 	var performanceService *services.PerformanceService
+	var myDayService *services.MyDayService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -245,6 +246,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			repository.NewTimeEntryRepository(repos),
 		)
 		taskService = services.NewTaskService(repository.NewTaskRepository(repos)).WithMedia(repository.NewTaskMediaRepository(repos))
+		myDayService = services.NewMyDayService(repository.NewMyDayRepository(repos), taskService, timeClockService, config.Location())
 		performanceService = services.NewPerformanceService(
 			repository.NewPerformanceRepository(repos), staffRepo, taskService, config.Location(),
 		)
@@ -305,6 +307,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
+	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()))
+	mux.Handle("/myday", myDayHandler)
+	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
