@@ -63,6 +63,7 @@ body.nav-open{overflow:hidden}
 .nav a:hover{background:var(--fill-2)}
 .nav a[aria-current=page]{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint);font-weight:600}
 .nav a[aria-current=page] .ic{color:var(--tint)}
+.nav-h{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label-3);padding:18px 12px 6px}
 .side-foot{margin-top:auto;padding:16px 12px 0;border-top:.5px solid var(--sep)}
 .side-foot .who{font-size:14px;color:var(--label-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
 .link-btn{display:inline-flex;align-items:center;gap:8px;border:0;background:none;color:var(--tint);font-size:16px;padding:8px 0;cursor:pointer;min-height:44px}
@@ -225,14 +226,26 @@ a.row:active{background:var(--fill-2)}
   <div class="brand"><div class="logo" aria-hidden="true">A</div>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
   <nav class="nav" aria-label="Main">
     <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
-    <a href="/products">{{ icon "box" }}Products</a>
-    <a href="/customers">{{ icon "customers" }}Customers</a>
-    <a href="/staffs">{{ icon "staff" }}Staffs</a>
-    <a href="/orders">{{ icon "cart" }}Orders</a>
-    <a href="/ledger">{{ icon "bank" }}Ledger</a>
-    <a href="/executive">{{ icon "chart" }}Executive</a>
-    <a href="/team">{{ icon "team" }}Team</a>
-    <a href="/billing">{{ icon "card" }}Billing</a>
+
+    <div class="nav-h" id="nav-business">Business</div>
+    <div role="group" aria-labelledby="nav-business">
+      <a href="/products">{{ icon "box" }}Products</a>
+      <a href="/customers">{{ icon "customers" }}Customers</a>
+      <a href="/staffs">{{ icon "staff" }}Staffs</a>
+      <a href="/orders">{{ icon "cart" }}Orders</a>
+    </div>
+
+    <div class="nav-h" id="nav-finance">Finance</div>
+    <div role="group" aria-labelledby="nav-finance">
+      <a href="/ledger">{{ icon "bank" }}Ledger</a>
+      <a href="/executive">{{ icon "chart" }}Reports</a>
+    </div>
+
+    <div class="nav-h" id="nav-settings">Settings</div>
+    <div role="group" aria-labelledby="nav-settings">
+      <a href="/team">{{ icon "team" }}Team</a>
+      <a href="/billing">{{ icon "card" }}Billing</a>
+    </div>
   </nav>
   {{ with .Account.Email }}
   <div class="side-foot">
