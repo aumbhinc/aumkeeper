@@ -9,10 +9,13 @@ import (
 // dashboard, a staff scorecard and the review form.
 type PerformanceView struct {
 	Unavailable bool
-	// Forbidden is set for people who are not owners or admins.
+	// Forbidden is set when the page is for owners and admins only.
 	Forbidden bool
-	Notice    string
-	Error     string
+	// Team is the "rate your team" page for staff who aren't owners or
+	// admins (they can rate teammates and see their own scorecard).
+	Team   *PerfTeam
+	Notice string
+	Error  string
 
 	// Filters.
 	Period       string // day, week, month, all, custom
@@ -116,6 +119,41 @@ type PerfScorecard struct {
 	// open, to prompt the manager.
 	PlanSuggested bool
 	Next          string
+	// Self is set when people see their own scorecard: no manager tools,
+	// and teammates' ratings are anonymous.
+	Self bool
+	// CanRate is set when the viewer may rate this person.
+	CanRate bool
+}
+
+// PerfTeam is what a team member can rate.
+type PerfTeam struct {
+	// Mine links to the viewer's own scorecards.
+	Mine      []PerfTeamPerson
+	Teammates []PerfTeamPerson
+	Tasks     []PerfRateTask
+	// Linked is false when no staff record has the viewer's email, so
+	// they have no scorecard of their own.
+	Linked bool
+	Days   int // how far back Tasks looks
+}
+
+// PerfTeamPerson is a staff member on the team page.
+type PerfTeamPerson struct {
+	ID       int
+	Name     string
+	Role     string
+	Initials string
+	PhotoURL string
+}
+
+// PerfRateTask is a teammate's finished task the viewer can rate.
+type PerfRateTask struct {
+	ID       int
+	Title    string
+	Staff    string
+	Done     string
+	Training bool
 }
 
 // PerfCategory is a category average on the scorecard.
@@ -147,6 +185,10 @@ type PerfReviewRow struct {
 	OnTime   string // "On time", "Late" or ""
 	Scores   []PerfScore
 	CanEdit  bool
+	// EditURL opens the viewer's own rating to change it.
+	EditURL string
+	// Teammate is set for a rating of the person's work in general.
+	Teammate bool
 }
 
 // PerfScore is one category's rating in a review.
@@ -214,10 +256,13 @@ type PerfReviewForm struct {
 	Completed string
 	Due       string
 	OnTime    string
-	// Existing is set when the task was already reviewed; the form then
-	// replaces that review.
+	// Teammate is set when rating a person's work in general (no task);
+	// Action is where the form posts.
+	Teammate bool
+	Action   string
+	// Existing is set when the rater already rated this; the form then
+	// replaces their rating.
 	Existing   bool
-	ExistingBy string
 	Categories []PerfRatingInput
 	Comment    string
 	Errors     map[string]string

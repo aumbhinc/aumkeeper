@@ -18,10 +18,15 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// PerformanceHandler serves the staff performance pages. Everything here
-// is for owners and admins only: other members get a 403 page.
+// PerformanceHandler serves the staff performance pages. Owners and
+// admins see everything. Other team members can rate teammates (a
+// finished task, or their work in general) and see their own scorecard
+// (the staff record with their email); the rest is 403 for them.
 //
 //	GET  /performance                          dashboard and leaderboard
+//	                                           (others: rate your team)
+//	GET  /performance/staff/{id}/rate          rate a teammate's work
+//	POST /performance/staff/{id}/rate          save that rating
 //	     ?period=day|week|month|all|custom&from=&to=&role=
 //	GET  /performance/staff/{id}               a staff member's scorecard
 //	GET  /performance/staff/{id}/photo         their profile photo
@@ -48,6 +53,7 @@ const (
 	perfDashboard = "GET /performance"
 	perfStaff     = "GET /performance/staff/{id}"
 	perfPhoto     = "GET /performance/staff/{id}/photo"
+	perfRate      = "GET /performance/staff/{id}/rate"
 	perfStaffPost = "POST /performance/staff/{id}/{action}"
 	perfReview    = "/performance/tasks/{id}/review"
 	perfPlanPost  = "POST /performance/plans/{id}/{action}"
@@ -60,7 +66,7 @@ func (h *PerformanceHandler) Register(mux *http.ServeMux, wrap func(http.Handler
 	if wrap == nil {
 		wrap = func(h http.Handler) http.Handler { return h }
 	}
-	for _, p := range []string{perfDashboard, perfStaff, perfPhoto, perfStaffPost, perfReview, perfPlanPost, perfResource} {
+	for _, p := range []string{perfDashboard, perfStaff, perfPhoto, perfRate, perfStaffPost, perfReview, perfPlanPost, perfResource} {
 		mux.Handle(p, wrap(h))
 	}
 }
@@ -68,6 +74,7 @@ func (h *PerformanceHandler) Register(mux *http.ServeMux, wrap func(http.Handler
 var (
 	perfNotices = map[string]string{
 		"reviewed":    "Rating saved.",
+		"rated":       "Thanks! Your rating was saved.",
 		"feedback":    "Feedback added.",
 		"plan":        "Improvement plan started. Add training tasks and materials below.",
 		"training":    "Training task assigned.",
@@ -84,9 +91,32 @@ var (
 	}
 )
 
+// rater is the signed-in user; without sign-in (local mode) they manage.
+func rater(r *http.Request) services.Rater {
+	acct, ok := AccountFrom(r.Context())
+	return services.Rater{User: acct.User, Manager: !ok || acct.CanManageTeam()}
+}
+
+// memberAllowed reports whether a team member who isn't an owner or
+// admin may use this route. Their own scorecard is checked later.
+func memberAllowed(pattern, action string) bool {
+	switch pattern {
+	case perfDashboard, perfStaff, perfPhoto, perfResource, perfReview, perfRate:
+		return true
+	case perfStaffPost:
+		return action == "rate"
+	}
+	return false
+}
+
+func (h *PerformanceHandler) forbidden(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusForbidden, "performance", "Staff performance", render.PerformanceView{Forbidden: true})
+}
+
 func (h *PerformanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
-		h.render(w, r, http.StatusForbidden, "performance", "Staff performance", render.PerformanceView{Forbidden: true})
+	who := rater(r)
+	if !who.Manager && !memberAllowed(r.Pattern, r.PathValue("action")) {
+		h.forbidden(w, r)
 		return
 	}
 	if h.Service == nil {
@@ -101,10 +131,14 @@ func (h *PerformanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	id, _ := strconv.Atoi(r.PathValue("id"))
 	switch pattern := r.Pattern; {
+	case (pattern == perfDashboard || (pattern == "" && r.URL.Path == "/performance")) && !who.Manager:
+		h.team(w, r)
 	case pattern == perfDashboard || (pattern == "" && r.URL.Path == "/performance"):
 		h.dashboard(w, r)
 	case pattern == perfStaff:
 		h.scorecard(w, r, id, http.StatusOK, nil, nil)
+	case pattern == perfRate:
+		h.showRate(w, r, id, http.StatusOK, nil, nil)
 	case pattern == perfPhoto:
 		h.servePhoto(w, r, id)
 	case pattern == perfResource:
@@ -405,6 +439,16 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 		Error:  perfErrors[r.URL.Query().Get("err")],
 	}
 	base := fmt.Sprintf("/performance/staff/%d", staffID)
+	who := rater(r)
+	isMe, err := h.Service.IsMe(r.Context(), workspaceID(r), who.User, staffID)
+	if err != nil {
+		h.fail(w, "performance scorecard", err)
+		return
+	}
+	if !who.Manager && !isMe {
+		h.forbidden(w, r)
+		return
+	}
 	p := h.filters(r, &view, base, true)
 
 	sc, err := h.Service.Scorecard(r.Context(), workspaceID(r), staffID, p)
@@ -424,6 +468,8 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 		ReviewsMax: 50,
 		Errors:     errs,
 		Next:       base,
+		Self:       !who.Manager,
+		CanRate:    !isMe,
 	}
 	if card.Errors == nil {
 		card.Errors = map[string]string{}
@@ -476,14 +522,26 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 	card.WeeklyTasks = taskBars(sc.Weekly, "week")
 
 	loc := h.Service.Location()
+	today := h.Service.Today()
 	for _, rv := range sc.Reviews {
 		row := render.PerfReviewRow{
 			TaskID: rv.TaskID, Title: rv.TaskTitle, Training: rv.TaskKind == domain.TaskKindTraining,
-			Reviewer: rv.ReviewerName, Comment: rv.Comment,
+			Reviewer: reviewerLabel(rv, card.Self), Comment: rv.Comment,
 			Overall: fmt.Sprintf("%.1f", rv.Overall), OverallPct: perfPct(rv.Overall, 5),
 			Low: rv.Overall < domain.LowRating, Position: rv.JobRole, Name: rv.StaffName,
-			CanEdit: rv.TaskID > 0,
+			Teammate: rv.Kind == domain.ReviewKindTeammate,
 		}
+		mine := rv.ReviewerID == who.User.ID
+		switch {
+		case row.Teammate:
+			row.Title = "Overall work"
+			if mine && rv.RatedOn != nil && rv.RatedOn.Format("2006-01-02") == today.Format("2006-01-02") {
+				row.EditURL = fmt.Sprintf("/performance/staff/%d/rate?next=%s", rv.StaffID, url.QueryEscape(base))
+			}
+		case mine && rv.TaskID > 0:
+			row.EditURL = fmt.Sprintf("/performance/tasks/%d/review?next=%s", rv.TaskID, url.QueryEscape(base))
+		}
+		row.CanEdit = row.EditURL != ""
 		when := rv.ReviewedAt
 		if rv.CompletedAt != nil {
 			when = *rv.CompletedAt
@@ -497,6 +555,9 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 			row.Scores = append(row.Scores, render.PerfScore{Label: cat.Label, Value: ratings[cat.Key]})
 		}
 		card.Reviews = append(card.Reviews, row)
+	}
+	if card.Self {
+		sc.Awaiting = nil
 	}
 	for _, t := range sc.Awaiting {
 		a := render.PerfAwaiting{ID: t.ID, Title: t.Title, Training: t.Kind == domain.TaskKindTraining}
@@ -517,12 +578,24 @@ func (h *PerformanceHandler) scorecard(w http.ResponseWriter, r *http.Request, s
 			card.HasOpenPlan = true
 		}
 	}
-	if len(sc.Reviews) > 0 && sc.Reviews[0].Overall < domain.LowRating && !card.HasOpenPlan {
+	if !card.Self && len(sc.Reviews) > 0 && sc.Reviews[0].Overall < domain.LowRating && !card.HasOpenPlan {
 		card.PlanSuggested = true
 	}
 
 	view.Card = card
 	h.render(w, r, status, "performance_staff", sc.Name+" · Scorecard", view)
+}
+
+// reviewerLabel names who gave a rating. On people's own scorecards,
+// teammates' ratings are anonymous; managers are named.
+func reviewerLabel(rv domain.TaskReview, self bool) string {
+	switch {
+	case self && !rv.ByManager:
+		return "A teammate"
+	case !rv.ByManager:
+		return rv.ReviewerName + " (teammate)"
+	}
+	return rv.ReviewerName
 }
 
 func planRow(pl domain.ImprovementPlan, loc *time.Location, now time.Time) render.PerfPlanRow {
@@ -574,6 +647,9 @@ func (h *PerformanceHandler) staffAction(w http.ResponseWriter, r *http.Request,
 	}
 	var err error
 	switch action {
+	case "rate":
+		h.saveRate(w, r, staffID)
+		return
 	case "photo":
 		data, reason := readUploadedImage(w, r)
 		if reason != "" {
@@ -731,12 +807,13 @@ func (h *PerformanceHandler) reviewForm(w http.ResponseWriter, r *http.Request, 
 // showReview renders the rating form. input and errs keep a failed
 // submission's values.
 func (h *PerformanceHandler) showReview(w http.ResponseWriter, r *http.Request, taskID, status int, input *services.ReviewInput, errs map[string]string, next string) {
-	t, existing, err := h.Service.ReviewTarget(r.Context(), workspaceID(r), taskID)
+	who := rater(r)
+	t, existing, err := h.Service.ReviewTarget(r.Context(), workspaceID(r), taskID, who.User)
 	if errors.Is(err, services.ErrTaskNotFound) {
 		http.NotFound(w, r)
 		return
 	}
-	if err != nil && !errors.Is(err, services.ErrNotReviewable) {
+	if err != nil && !errors.Is(err, services.ErrNotReviewable) && !errors.Is(err, services.ErrSelfReview) {
 		h.fail(w, "review form", err)
 		return
 	}
@@ -744,18 +821,21 @@ func (h *PerformanceHandler) showReview(w http.ResponseWriter, r *http.Request, 
 	form := &render.PerfReviewForm{
 		TaskID: t.ID, TaskTitle: t.Title, TaskNotes: t.Notes, Training: t.Kind == domain.TaskKindTraining,
 		StaffID: t.StaffID, StaffName: t.StaffName, Errors: errs,
+		Action: fmt.Sprintf("/performance/tasks/%d/review", t.ID),
 	}
 	if form.Errors == nil {
 		form.Errors = map[string]string{}
 	}
 	form.Next = safeNext(next, "")
-	if form.Next == "" && t.StaffID > 0 {
+	if form.Next == "" && t.StaffID > 0 && who.Manager {
 		form.Next = fmt.Sprintf("/performance/staff/%d", t.StaffID)
 	}
 	if form.Next == "" {
 		form.Next = "/performance"
 	}
 	switch {
+	case errors.Is(err, services.ErrSelfReview):
+		form.Blocked = "This is your own task. Your teammates and managers rate it, and you'll see the result on your scorecard."
 	case errors.Is(err, services.ErrNotReviewable) && t.StaffID == 0:
 		form.Blocked = "Only tasks assigned to someone can be rated. Assign this task first."
 	case errors.Is(err, services.ErrNotReviewable):
@@ -773,10 +853,29 @@ func (h *PerformanceHandler) showReview(w http.ResponseWriter, r *http.Request, 
 		form.Due = t.DueDate.Format("Jan 2, 2006")
 	}
 
+	if existing != nil {
+		form.Role = existing.JobRole
+	}
+	fillRatingForm(form, existing, input, false)
+	h.render(w, r, status, "performance_review", "Rate task", render.PerformanceView{Review: form})
+}
+
+// teammateQuestions word the categories for rating someone's work in
+// general rather than one task.
+var teammateQuestions = map[string]string{
+	domain.CategoryCompletion:  "Gets the work they're given done",
+	domain.CategoryQuality:     "Quality and accuracy of their work",
+	domain.CategoryTimeliness:  "On time and reliable",
+	domain.CategoryConsistency: "Keeps up the standard every day",
+	domain.CategoryTraining:    "Learns and uses what they're trained on",
+}
+
+// fillRatingForm sets the categories and comment from the rater's earlier
+// rating (existing) or a failed submission (input).
+func fillRatingForm(form *render.PerfReviewForm, existing *domain.TaskReview, input *services.ReviewInput, teammate bool) {
 	values := map[string]int{}
 	if existing != nil {
-		form.Existing, form.ExistingBy = true, existing.ReviewerName
-		form.Role = existing.JobRole
+		form.Existing = true
 		values = existing.Ratings()
 		form.Comment = existing.Comment
 	}
@@ -784,18 +883,18 @@ func (h *PerformanceHandler) showReview(w http.ResponseWriter, r *http.Request, 
 		values, form.Comment = input.Ratings, input.Comment
 	}
 	for _, c := range domain.RatingCategories {
+		q := c.Question
+		if teammate && teammateQuestions[c.Key] != "" {
+			q = teammateQuestions[c.Key]
+		}
 		form.Categories = append(form.Categories, render.PerfRatingInput{
-			Key: c.Key, Label: c.Label, Question: c.Question, Optional: c.Optional, Value: values[c.Key],
+			Key: c.Key, Label: c.Label, Question: q, Optional: c.Optional, Value: values[c.Key],
 		})
 	}
-	h.render(w, r, status, "performance_review", "Rate task", render.PerformanceView{Review: form})
 }
 
-func (h *PerformanceHandler) saveReview(w http.ResponseWriter, r *http.Request, taskID int) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Bad form", http.StatusBadRequest)
-		return
-	}
+// readRatingForm reads the star ratings and comment from a rating form.
+func readRatingForm(r *http.Request) services.ReviewInput {
 	in := services.ReviewInput{Ratings: map[string]int{}, Comment: r.PostFormValue("comment")}
 	for _, c := range domain.RatingCategories {
 		v, err := strconv.Atoi(r.PostFormValue("rating_" + c.Key))
@@ -807,32 +906,141 @@ func (h *PerformanceHandler) saveReview(w http.ResponseWriter, r *http.Request, 
 		}
 		in.Ratings[c.Key] = v
 	}
-	next := r.PostFormValue("next")
+	return in
+}
 
-	acct, _ := AccountFrom(r.Context())
-	rv, err := h.Service.SubmitReview(r.Context(), workspaceID(r), acct.User, taskID, in)
+func clearMissing(in *services.ReviewInput) {
+	for k, v := range in.Ratings {
+		if v < 0 {
+			in.Ratings[k] = 0
+		}
+	}
+}
+
+// showRate renders the form to rate a teammate's work in general.
+func (h *PerformanceHandler) showRate(w http.ResponseWriter, r *http.Request, staffID, status int, input *services.ReviewInput, errs map[string]string) {
+	who := rater(r)
+	st, existing, err := h.Service.TeammateTarget(r.Context(), workspaceID(r), who.User, staffID)
+	if errors.Is(err, services.ErrStaffNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil && !errors.Is(err, services.ErrNotReviewable) && !errors.Is(err, services.ErrSelfReview) {
+		h.fail(w, "rate teammate form", err)
+		return
+	}
+	name := strings.TrimSpace(strings.Join([]string{st.FirstName, st.LastName}, " "))
+	form := &render.PerfReviewForm{
+		Teammate: true, StaffID: st.ID, StaffName: name, TaskTitle: name, Role: st.Role,
+		Action: fmt.Sprintf("/performance/staff/%d/rate", st.ID), Errors: errs,
+		Next: safeNext(r.FormValue("next"), "/performance"),
+	}
+	if form.Errors == nil {
+		form.Errors = map[string]string{}
+	}
+	switch {
+	case errors.Is(err, services.ErrSelfReview):
+		form.Blocked = "You can't rate yourself. Your teammates and managers do, and you'll see the result on your scorecard."
+	case errors.Is(err, services.ErrNotReviewable):
+		form.Blocked = name + " is no longer active, so they can't be rated."
+	}
+	fillRatingForm(form, existing, input, true)
+	h.render(w, r, status, "performance_review", "Rate "+name, render.PerformanceView{Review: form})
+}
+
+func (h *PerformanceHandler) saveRate(w http.ResponseWriter, r *http.Request, staffID int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad form", http.StatusBadRequest)
+		return
+	}
+	in := readRatingForm(r)
+	_, err := h.Service.RateTeammate(r.Context(), workspaceID(r), rater(r), staffID, in)
 	var fe services.FieldErrors
 	switch {
 	case errors.As(err, &fe):
-		for k, v := range in.Ratings {
-			if v < 0 {
-				in.Ratings[k] = 0
-			}
+		clearMissing(&in)
+		h.showRate(w, r, staffID, http.StatusUnprocessableEntity, &in, fe)
+		return
+	case errors.Is(err, services.ErrStaffNotFound):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, services.ErrSelfReview), errors.Is(err, services.ErrNotReviewable):
+		clearMissing(&in)
+		h.showRate(w, r, staffID, http.StatusUnprocessableEntity, &in, nil)
+		return
+	case err != nil:
+		h.fail(w, "rate teammate", err)
+		return
+	}
+	http.Redirect(w, r, withParam(safeNext(r.PostFormValue("next"), "/performance"), "msg", "rated", 0), http.StatusSeeOther)
+}
+
+// team is the page for team members who aren't owners or admins: rate
+// teammates and open your own scorecard.
+func (h *PerformanceHandler) team(w http.ResponseWriter, r *http.Request) {
+	view := render.PerformanceView{Notice: perfNotices[r.URL.Query().Get("msg")]}
+	tr, err := h.Service.TeamToRate(r.Context(), workspaceID(r), rater(r).User)
+	if err != nil {
+		log.Println("❌ performance team error:", err)
+		view.Unavailable = true
+		h.render(w, r, http.StatusOK, "performance", "Rate your team", view)
+		return
+	}
+	loc := h.Service.Location()
+	team := &render.PerfTeam{Linked: len(tr.Mine) > 0, Days: services.RateableDays}
+	person := func(st domain.Staff) render.PerfTeamPerson {
+		name := strings.TrimSpace(strings.Join([]string{st.FirstName, st.LastName}, " "))
+		return render.PerfTeamPerson{ID: st.ID, Name: name, Role: st.Role, Initials: initials(name)}
+	}
+	for _, st := range tr.Mine {
+		team.Mine = append(team.Mine, person(st))
+	}
+	for _, st := range tr.Teammates {
+		team.Teammates = append(team.Teammates, person(st))
+	}
+	for _, t := range tr.Tasks {
+		row := render.PerfRateTask{ID: t.ID, Title: t.Title, Staff: t.StaffName, Training: t.Kind == domain.TaskKindTraining}
+		if t.CompletedAt != nil {
+			row.Done = "Done " + t.CompletedAt.In(loc).Format("Jan 2")
 		}
+		team.Tasks = append(team.Tasks, row)
+	}
+	view.Team = team
+	h.render(w, r, http.StatusOK, "performance", "Rate your team", view)
+}
+
+func (h *PerformanceHandler) saveReview(w http.ResponseWriter, r *http.Request, taskID int) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad form", http.StatusBadRequest)
+		return
+	}
+	in := readRatingForm(r)
+	next := r.PostFormValue("next")
+
+	who := rater(r)
+	rv, err := h.Service.SubmitReview(r.Context(), workspaceID(r), who, taskID, in)
+	var fe services.FieldErrors
+	switch {
+	case errors.As(err, &fe):
+		clearMissing(&in)
 		h.showReview(w, r, taskID, http.StatusUnprocessableEntity, &in, fe, next)
 		return
 	case errors.Is(err, services.ErrTaskNotFound):
 		http.NotFound(w, r)
 		return
-	case errors.Is(err, services.ErrNotReviewable):
+	case errors.Is(err, services.ErrNotReviewable), errors.Is(err, services.ErrSelfReview):
+		clearMissing(&in)
 		h.showReview(w, r, taskID, http.StatusUnprocessableEntity, &in, nil, next)
 		return
 	case err != nil:
 		h.fail(w, "save review", err)
 		return
 	}
-	target := safeNext(next, fmt.Sprintf("/performance/staff/%d", rv.StaffID))
-	http.Redirect(w, r, withParam(target, "msg", "reviewed", 0), http.StatusSeeOther)
+	fallback, msg := "/performance", "rated"
+	if who.Manager {
+		fallback, msg = fmt.Sprintf("/performance/staff/%d", rv.StaffID), "reviewed"
+	}
+	http.Redirect(w, r, withParam(safeNext(next, fallback), "msg", msg, 0), http.StatusSeeOther)
 }
 
 // ---------------------------------------------------------------------------

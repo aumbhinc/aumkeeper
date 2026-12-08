@@ -15,9 +15,56 @@
 {{ if .Forbidden }}
 <section class="card">
     <h1>Staff performance</h1>
-    <p class="lead">Only owners and admins can see staff performance, ratings and feedback.</p>
-    <a class="btn" href="/tasks">Back to tasks</a>
+    <p class="lead">Only owners and admins can see everyone's scores. You can rate your teammates and see your own scorecard.</p>
+    <a class="btn btn-primary" href="/performance">Rate your team</a>
 </section>
+{{ else if .Team }}
+{{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+{{ with .Team }}
+<section class="card">
+    <div class="eyebrow">Performance</div>
+    <h1>Rate your team</h1>
+    <p class="lead">Honest ratings help everyone get better. Your ratings of teammates are anonymous to them; owners and admins can see who rated.</p>
+    {{ range .Mine }}<a class="btn mine-link" href="/performance/staff/{{ .ID }}"><span class="material-icons" aria-hidden="true">insights</span>See your scorecard</a>{{ end }}
+    {{ if not .Linked }}<p class="muted small">To see your own scorecard, ask an owner or admin to add your sign-in email to your staff profile.</p>{{ end }}
+</section>
+
+<section class="card" id="to-rate">
+    <h2>Finished tasks to rate</h2>
+    <p class="muted small">Your teammates' work from the last {{ .Days }} days that you haven't rated yet.</p>
+    {{ if .Tasks }}
+    <ul class="rate-list">
+        {{ range .Tasks }}
+        <li>
+            <div class="grow"><strong>{{ .Title }}</strong>{{ if .Training }} <span class="tag training">Training</span>{{ end }}
+                <div class="muted small">{{ .Staff }}{{ with .Done }} · {{ . }}{{ end }}</div></div>
+            <a class="btn btn-primary btn-sm" href="/performance/tasks/{{ .ID }}/review?next=/performance">Rate</a>
+        </li>
+        {{ end }}
+    </ul>
+    {{ else }}
+    <p class="empty">You're all caught up. Nothing new to rate.</p>
+    {{ end }}
+</section>
+
+<section class="card" id="teammates">
+    <h2>Rate a teammate's work</h2>
+    <p class="muted small">Not about one task: how they work in general. You can rate each person once a day; rating again the same day updates it.</p>
+    {{ if .Teammates }}
+    <ul class="rate-list">
+        {{ range .Teammates }}
+        <li>
+            <span class="avatar" aria-hidden="true">{{ .Initials }}</span>
+            <div class="grow"><strong>{{ .Name }}</strong>{{ with .Role }}<div class="muted small">{{ . }}</div>{{ end }}</div>
+            <a class="btn btn-sm" href="/performance/staff/{{ .ID }}/rate?next=/performance">Rate</a>
+        </li>
+        {{ end }}
+    </ul>
+    {{ else }}
+    <p class="empty">No teammates to rate yet.</p>
+    {{ end }}
+</section>
+{{ end }}
 {{ else if .Unavailable }}
 <section class="card">
     <h1>Staff performance</h1>
@@ -231,6 +278,14 @@
 .perf h2{font-size:17px;margin:0 0 4px}
 .perf .card{margin-bottom:16px}
 .eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64748b}
+.rate-list{list-style:none;margin:10px 0 0;padding:0}
+.rate-list li{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #eef2f7}
+.rate-list li:first-child{border-top:0}
+.rate-list .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.rate-list .btn{min-height:44px;padding:0 18px;flex:none}
+.mine-link{margin-top:12px;min-height:44px}
+.rate-list .btn:not(.btn-primary),.mine-link,.rate-btn:not(.btn-primary){background:#e0f2fe;color:#075985;text-decoration:none}
+.rate-btn{margin-top:12px;min-height:44px}
 .muted{color:#64748b}.small{font-size:13px}.red{color:#b91c1c;font-weight:600}
 .perf-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .perf-head .btn{text-decoration:none}

@@ -12,7 +12,7 @@
 
 <main class="page wide perf">
 {{ with .Performance }}
-<a class="back-link" href="/performance"><span class="material-icons" aria-hidden="true">arrow_back</span>All staff</a>
+<a class="back-link" href="/performance"><span class="material-icons" aria-hidden="true">arrow_back</span>{{ if and .Card .Card.Self }}Rate your team{{ else }}All staff{{ end }}</a>
 
 {{ if .Unavailable }}
 <section class="card"><p class="empty">This scorecard can't be loaded right now. Please refresh in a few seconds.</p></section>
@@ -28,14 +28,18 @@
     {{ with .Person }}
     {{ if .PhotoURL }}<img class="avatar lg" src="{{ .PhotoURL }}" alt="Photo of {{ .Name }}" width="88" height="88">{{ else }}<span class="avatar lg" aria-hidden="true">{{ .Initials }}</span>{{ end }}
     <div class="grow">
-        <div class="eyebrow">Performance scorecard</div>
+        <div class="eyebrow">{{ if $c.Self }}Your scorecard{{ else }}Performance scorecard{{ end }}</div>
         <h1>{{ .Name }}</h1>
         <div class="muted">{{ with .Role }}{{ . }}{{ else }}No position set{{ end }}{{ if .Inactive }} · <span class="tag">Inactive</span>{{ end }}{{ if .Rank }} · Rank #{{ .Rank }}{{ end }}</div>
+        {{ if not $c.Self }}
         <form class="photo-form" method="POST" action="/performance/staff/{{ .ID }}/photo" enctype="multipart/form-data">
             <label class="mini" for="photo">{{ if .PhotoURL }}Change photo{{ else }}Add photo{{ end }}</label>
             <input id="photo" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" onchange="this.form.submit()" class="sr-only">
             <noscript><button class="mini" type="submit">Upload</button></noscript>
         </form>
+        {{ end }}
+        {{ if $c.CanRate }}<a class="btn btn-primary rate-btn" href="/performance/staff/{{ .ID }}/rate?next={{ $c.Next }}">Rate {{ .Name }}'s work</a>{{ end }}
+        {{ if $c.Self }}<p class="muted small">Ratings from your teammates are anonymous. Ratings from owners and admins show their name.</p>{{ end }}
     </div>
     {{ end }}
 </section>
@@ -109,7 +113,7 @@
             <td class="nowrap"><strong class="{{ if .Low }}down{{ end }}">{{ .Overall }}</strong>{{ if .Low }} <span class="tag low">Low</span>{{ end }}</td>
             {{ range .Scores }}<td class="num hide-sm">{{ if .Value }}{{ .Value }}{{ else }}<span class="muted" title="Not applicable">n/a</span>{{ end }}</td>{{ end }}
             <td class="hide-sm">{{ .Reviewer }}</td>
-            <td>{{ if .CanEdit }}<a class="mini" href="/performance/tasks/{{ .TaskID }}/review?next={{ $next }}">Edit</a>{{ end }}</td>
+            <td>{{ if .CanEdit }}<a class="mini" href="{{ .EditURL }}">Edit</a>{{ end }}</td>
         </tr>
         {{ end }}
         </tbody>
@@ -123,7 +127,8 @@
 
 <div class="grid2">
 <section class="card" id="feedback">
-    <h2>Manager comments &amp; feedback</h2>
+    <h2>{{ if .Self }}Comments from your managers{{ else }}Manager comments &amp; feedback{{ end }}</h2>
+    {{ if not .Self }}
     <form method="POST" action="/performance/staff/{{ .Person.ID }}/feedback" novalidate>
         <div class="field full{{ if index $errs "feedback" }} has-error{{ end }}">
             <label for="feedback" class="sr-only">Feedback</label>
@@ -132,6 +137,7 @@
         </div>
         <button class="btn btn-primary" type="submit">Add feedback</button>
     </form>
+    {{ end }}
     <ul class="feed">
         {{ range .Feedback }}
         <li><div class="muted small"><strong>{{ .Author }}</strong> · {{ .When }}</div><p>{{ .Body }}</p></li>
@@ -144,7 +150,8 @@
 <section class="card" id="plans">
     <h2>Training &amp; improvement</h2>
     {{ if .PlanSuggested }}<div class="alert alert-error" role="status">The latest rating is below 3.0. Consider starting an improvement plan with extra training.</div>{{ end }}
-    {{ if not .HasOpenPlan }}
+    {{ if .Self }}
+    {{ else if not .HasOpenPlan }}
     <form method="POST" action="/performance/staff/{{ .Person.ID }}/plans" novalidate>
         <div class="field full{{ if index $errs "notes" }} has-error{{ end }}">
             <label for="notes">Start an improvement plan</label>
@@ -185,7 +192,7 @@
         <li class="empty">No training tasks yet.</li>
         {{ end }}
     </ul>
-    {{ if .Open }}
+    {{ if and .Open (not $c.Self) }}
     <details{{ if and $mine (or (index $errs "training_title") (index $errs "training_dueDate") (index $errs "training_notes") (index $errs "training_form")) }} open{{ end }}>
         <summary>Assign a training task</summary>
         <form method="POST" action="/performance/plans/{{ .ID }}/training" class="form-grid" novalidate>
@@ -225,7 +232,7 @@
         <li class="empty">No videos, photos or links attached.</li>
         {{ end }}
     </ul>
-    {{ if .Open }}
+    {{ if and .Open (not $c.Self) }}
     <details{{ if and $mine (or (index $errs "resource_title") (index $errs "resource_url") (index $errs "resource_file") (index $errs "resource_kind")) }} open{{ end }}>
         <summary>Attach a training video, photo or link</summary>
         <form method="POST" action="/performance/plans/{{ .ID }}/resources" enctype="multipart/form-data" class="form-grid" novalidate>

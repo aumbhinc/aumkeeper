@@ -10,11 +10,12 @@
 .rate .q{font-size:13px;color:#64748b;margin-bottom:6px}
 .star-input{display:inline-flex;flex-direction:row-reverse;gap:2px}
 .star-input input{position:absolute;opacity:0;width:1px;height:1px}
-.star-input label{font-size:30px;line-height:1;color:#cbd5e1;cursor:pointer;padding:0 2px}
+.star-input label{font-size:34px;line-height:1;color:#cbd5e1;cursor:pointer;padding:4px 3px;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
 .star-input label:hover,.star-input label:hover ~ label,.star-input input:checked ~ label{color:#f59e0b}
 .star-input input:focus-visible + label{outline:2px solid #0ea5e9;border-radius:4px}
-.na{margin-left:12px;font-size:13px;color:#475569}
-.na input{width:auto;margin-right:4px}
+.na{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-top:2px;font-size:14px;color:#475569;white-space:nowrap}
+.na input{width:auto;margin:0}
+.rate .star-input + .na{display:flex}
 .task-facts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:#475569;margin:6px 0 18px}
 </style>
 </head>
@@ -25,12 +26,17 @@
 <main class="page perf">
 {{ with .Performance }}
 {{ if .Forbidden }}
-<section class="card"><h1>Rate task</h1><p class="lead">Only owners and admins can rate tasks.</p></section>
+<section class="card"><h1>Rate</h1><p class="lead">You can't open this page.</p></section>
 {{ else }}
 {{ with .Review }}
 <a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
 <section class="card">
-    <div class="eyebrow">{{ if .Existing }}Update rating{{ else }}Rate finished task{{ end }}</div>
+    {{ if .Teammate }}
+    <div class="eyebrow">{{ if .Existing }}Update today's rating{{ else }}Rate a teammate{{ end }}</div>
+    <h1>{{ .StaffName }}</h1>
+    <div class="task-facts"><span>{{ with .Role }}{{ . }} · {{ end }}How do they work in general?</span></div>
+    {{ else }}
+    <div class="eyebrow">{{ if .Existing }}Update your rating{{ else }}Rate finished task{{ end }}</div>
     <h1>{{ .TaskTitle }}</h1>
     <div class="task-facts">
         <span>{{ with .StaffName }}{{ . }}{{ else }}Unassigned{{ end }}{{ with .Role }} · {{ . }}{{ end }}</span>
@@ -40,14 +46,15 @@
         {{ with .OnTime }}<span>{{ . }}</span>{{ end }}
     </div>
     {{ with .TaskNotes }}<p class="task-notes">{{ . }}</p>{{ end }}
+    {{ end }}
 
     {{ if .Blocked }}
     <div class="alert alert-error" role="alert">{{ .Blocked }}</div>
     {{ else }}
-    {{ if .Existing }}<div class="alert alert-notice" role="status">Already rated{{ with .ExistingBy }} by {{ . }}{{ end }}. Saving replaces that rating.</div>{{ end }}
+    {{ if .Existing }}<div class="alert alert-notice" role="status">You already rated {{ if .Teammate }}{{ .StaffName }} today{{ else }}this task{{ end }}. Saving replaces your rating.</div>{{ end }}
     {{ with index .Errors "form" }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
-    <form method="POST" action="/performance/tasks/{{ .TaskID }}/review" novalidate>
+    <form method="POST" action="{{ .Action }}" novalidate>
         <input type="hidden" name="next" value="{{ .Next }}">
         {{ $errs := .Errors }}
         {{ range .Categories }}

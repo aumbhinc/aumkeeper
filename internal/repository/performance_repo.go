@@ -45,16 +45,28 @@ type PerformanceRepository interface {
 
 	// Reviews returns a staff member's reviews, newest first.
 	Reviews(ctx context.Context, workspaceID, staffID, limit int) ([]domain.TaskReview, error)
-	// ReviewForTask returns a task's review; ErrNotFound if it has none.
-	ReviewForTask(ctx context.Context, workspaceID, taskID int) (domain.TaskReview, error)
+	// ReviewForTask returns reviewerID's rating of a task; ErrNotFound if
+	// they haven't rated it.
+	ReviewForTask(ctx context.Context, workspaceID, taskID, reviewerID int) (domain.TaskReview, error)
+	// TeammateRating returns reviewerID's teammate rating of staffID on
+	// day; ErrNotFound if there is none.
+	TeammateRating(ctx context.Context, workspaceID, staffID, reviewerID int, day time.Time) (domain.TaskReview, error)
+	// SaveTeammateRating saves (or replaces that day's) teammate rating,
+	// copying in the person's name and position; ErrNotFound if the staff
+	// member isn't in the workspace.
+	SaveTeammateRating(ctx context.Context, rv domain.TaskReview, day time.Time) (domain.TaskReview, error)
+	// RateableTasks returns done, assigned tasks completed since since that
+	// reviewerID hasn't rated, leaving out tasks of the staff in skip.
+	RateableTasks(ctx context.Context, workspaceID, reviewerID int, skip []int, since time.Time, limit int) ([]domain.Task, error)
 	// SaveReview saves (or replaces) the review of rv.TaskID, copying in
 	// the staff member's name and position and the task's details. It
 	// returns ErrNotFound unless the task is in the workspace, done and
 	// assigned.
 	SaveReview(ctx context.Context, rv domain.TaskReview, tz string) (domain.TaskReview, error)
-	// Unreviewed returns done, assigned tasks with no review, newest first.
+	// Unreviewed returns done, assigned tasks no manager has rated yet,
+	// newest first.
 	Unreviewed(ctx context.Context, workspaceID, staffID, limit int) ([]domain.Task, error)
-	// AwaitingReview counts done, assigned tasks with no review.
+	// AwaitingReview counts done, assigned tasks no manager has rated.
 	AwaitingReview(ctx context.Context, workspaceID int) (int, error)
 
 	// AddFeedback saves a manager comment; ErrNotFound if the staff member
@@ -269,7 +281,7 @@ const reviewColumns = `rv.id, rv.workspace_id, COALESCE(rv.task_id, 0), COALESCE
 	rv.staff_name, rv.job_role, rv.task_title, rv.task_kind, rv.due_date, rv.completed_at, rv.on_time,
 	rv.completion, rv.quality, rv.timeliness, rv.consistency, COALESCE(rv.training, 0),
 	rv.overall::float8, rv.comment, COALESCE(rv.reviewer_id, 0), rv.reviewer_name,
-	rv.reviewed_at, rv.updated_at`
+	rv.reviewed_at, rv.updated_at, rv.kind, rv.by_manager, rv.rated_on`
 
 func scanReview(row interface{ Scan(...any) error }) (domain.TaskReview, error) {
 	var rv domain.TaskReview
@@ -277,7 +289,7 @@ func scanReview(row interface{ Scan(...any) error }) (domain.TaskReview, error) 
 		&rv.StaffName, &rv.JobRole, &rv.TaskTitle, &rv.TaskKind, &rv.DueDate, &rv.CompletedAt, &rv.OnTime,
 		&rv.Completion, &rv.Quality, &rv.Timeliness, &rv.Consistency, &rv.Training,
 		&rv.Overall, &rv.Comment, &rv.ReviewerID, &rv.ReviewerName,
-		&rv.ReviewedAt, &rv.UpdatedAt)
+		&rv.ReviewedAt, &rv.UpdatedAt, &rv.Kind, &rv.ByManager, &rv.RatedOn)
 	return rv, err
 }
 
@@ -304,12 +316,12 @@ func (r *performanceRepository) Reviews(ctx context.Context, workspaceID, staffI
 	return out, rows.Err()
 }
 
-func (r *performanceRepository) ReviewForTask(ctx context.Context, workspaceID, taskID int) (domain.TaskReview, error) {
+func (r *performanceRepository) ReviewForTask(ctx context.Context, workspaceID, taskID, reviewerID int) (domain.TaskReview, error) {
 	rv, err := scanReview(r.repos.DB.QueryRow(ctx, `
 		SELECT `+reviewColumns+`
 		FROM task_reviews rv
-		WHERE rv.workspace_id = $1 AND rv.task_id = $2
-	`, workspaceID, taskID))
+		WHERE rv.workspace_id = $1 AND rv.task_id = $2 AND rv.reviewer_id = $3
+	`, workspaceID, taskID, reviewerID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.TaskReview{}, ErrNotFound
 	}
@@ -326,27 +338,27 @@ func (r *performanceRepository) SaveReview(ctx context.Context, rv domain.TaskRe
 			workspace_id, task_id, staff_id, staff_name, job_role, task_title, task_kind,
 			due_date, completed_at, on_time,
 			completion, quality, timeliness, consistency, training, overall, comment,
-			reviewer_id, reviewer_name)
+			reviewer_id, reviewer_name, kind, by_manager)
 		SELECT $1, t.id, t.staff_id,
 		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), s.job_role,
 		       t.title, t.kind, t.due_date, t.completed_at,
 		       CASE WHEN t.due_date IS NULL OR t.completed_at IS NULL THEN NULL
 		            ELSE (t.completed_at AT TIME ZONE $3)::date <= t.due_date END,
-		       $4, $5, $6, $7, $8, $9, $10, $11, $12
+		       $4, $5, $6, $7, $8, $9, $10, $11, $12, 'task', $13
 		FROM tasks t
 		JOIN staff s ON s.id = t.staff_id AND s.workspace_id = t.workspace_id
 		WHERE t.workspace_id = $1 AND t.id = $2 AND t.status = 'done'
-		ON CONFLICT (task_id) DO UPDATE
+		ON CONFLICT (task_id, reviewer_id) WHERE task_id IS NOT NULL DO UPDATE
 		SET completion = EXCLUDED.completion, quality = EXCLUDED.quality,
 		    timeliness = EXCLUDED.timeliness, consistency = EXCLUDED.consistency,
 		    training = EXCLUDED.training, overall = EXCLUDED.overall,
-		    comment = EXCLUDED.comment, reviewer_id = EXCLUDED.reviewer_id,
-		    reviewer_name = EXCLUDED.reviewer_name, updated_at = NOW()
+		    comment = EXCLUDED.comment, reviewer_name = EXCLUDED.reviewer_name,
+		    by_manager = EXCLUDED.by_manager, updated_at = NOW()
 		WHERE task_reviews.workspace_id = EXCLUDED.workspace_id
 		RETURNING id
 	`, rv.WorkspaceID, rv.TaskID, tz,
 		rv.Completion, rv.Quality, rv.Timeliness, rv.Consistency, nullIfZero(rv.Training),
-		rv.Overall, rv.Comment, nullIfZero(rv.ReviewerID), rv.ReviewerName,
+		rv.Overall, rv.Comment, nullIfZero(rv.ReviewerID), rv.ReviewerName, rv.ByManager,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.TaskReview{}, ErrNotFound
@@ -354,7 +366,101 @@ func (r *performanceRepository) SaveReview(ctx context.Context, rv domain.TaskRe
 	if err != nil {
 		return domain.TaskReview{}, fmt.Errorf("save review: %w", err)
 	}
-	return r.ReviewForTask(ctx, rv.WorkspaceID, rv.TaskID)
+	return r.reviewByID(ctx, rv.WorkspaceID, id)
+}
+
+func (r *performanceRepository) reviewByID(ctx context.Context, workspaceID, id int) (domain.TaskReview, error) {
+	rv, err := scanReview(r.repos.DB.QueryRow(ctx, `
+		SELECT `+reviewColumns+` FROM task_reviews rv WHERE rv.workspace_id = $1 AND rv.id = $2
+	`, workspaceID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.TaskReview{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.TaskReview{}, fmt.Errorf("get review: %w", err)
+	}
+	return rv, nil
+}
+
+func (r *performanceRepository) TeammateRating(ctx context.Context, workspaceID, staffID, reviewerID int, day time.Time) (domain.TaskReview, error) {
+	rv, err := scanReview(r.repos.DB.QueryRow(ctx, `
+		SELECT `+reviewColumns+`
+		FROM task_reviews rv
+		WHERE rv.workspace_id = $1 AND rv.kind = 'teammate'
+		  AND rv.staff_id = $2 AND rv.reviewer_id = $3 AND rv.rated_on = $4::date
+	`, workspaceID, staffID, reviewerID, day.Format("2006-01-02")))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.TaskReview{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.TaskReview{}, fmt.Errorf("get teammate rating: %w", err)
+	}
+	return rv, nil
+}
+
+func (r *performanceRepository) SaveTeammateRating(ctx context.Context, rv domain.TaskReview, day time.Time) (domain.TaskReview, error) {
+	var id int
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO task_reviews (
+			workspace_id, task_id, staff_id, staff_name, job_role, task_title, task_kind,
+			completion, quality, timeliness, consistency, training, overall, comment,
+			reviewer_id, reviewer_name, kind, by_manager, rated_on, reviewed_at)
+		SELECT $1, NULL, s.id,
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), s.job_role,
+		       '', 'work',
+		       $3, $4, $5, $6, $7, $8, $9, $10, $11, 'teammate', $12, $13::date, NOW()
+		FROM staff s
+		WHERE s.workspace_id = $1 AND s.id = $2
+		ON CONFLICT (reviewer_id, staff_id, rated_on) WHERE kind = 'teammate' DO UPDATE
+		SET completion = EXCLUDED.completion, quality = EXCLUDED.quality,
+		    timeliness = EXCLUDED.timeliness, consistency = EXCLUDED.consistency,
+		    training = EXCLUDED.training, overall = EXCLUDED.overall,
+		    comment = EXCLUDED.comment, reviewer_name = EXCLUDED.reviewer_name,
+		    by_manager = EXCLUDED.by_manager, updated_at = NOW()
+		WHERE task_reviews.workspace_id = EXCLUDED.workspace_id
+		RETURNING id
+	`, rv.WorkspaceID, rv.StaffID,
+		rv.Completion, rv.Quality, rv.Timeliness, rv.Consistency, nullIfZero(rv.Training),
+		rv.Overall, rv.Comment, nullIfZero(rv.ReviewerID), rv.ReviewerName, rv.ByManager,
+		day.Format("2006-01-02"),
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.TaskReview{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.TaskReview{}, fmt.Errorf("save teammate rating: %w", err)
+	}
+	return r.reviewByID(ctx, rv.WorkspaceID, id)
+}
+
+func (r *performanceRepository) RateableTasks(ctx context.Context, workspaceID, reviewerID int, skip []int, since time.Time, limit int) ([]domain.Task, error) {
+	if skip == nil {
+		skip = []int{}
+	}
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT `+taskColumns+`
+		FROM tasks t
+		JOIN staff s ON s.id = t.staff_id AND s.workspace_id = t.workspace_id
+		WHERE t.workspace_id = $1 AND t.status = 'done'
+		  AND t.completed_at >= $4
+		  AND NOT (t.staff_id = ANY($3::bigint[]))
+		  AND NOT EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.task_id = t.id AND rv.reviewer_id = $2)
+		ORDER BY t.completed_at DESC, t.id DESC
+		LIMIT $5
+	`, workspaceID, reviewerID, skip, since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("rateable tasks: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 func (r *performanceRepository) Unreviewed(ctx context.Context, workspaceID, staffID, limit int) ([]domain.Task, error) {
@@ -364,7 +470,7 @@ func (r *performanceRepository) Unreviewed(ctx context.Context, workspaceID, sta
 		JOIN staff s ON s.id = t.staff_id AND s.workspace_id = t.workspace_id
 		WHERE t.workspace_id = $1 AND t.status = 'done'
 		  AND ($2 = 0 OR t.staff_id = $2)
-		  AND NOT EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.task_id = t.id)
+		  AND NOT EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.task_id = t.id AND rv.by_manager)
 		ORDER BY t.completed_at DESC NULLS LAST, t.id DESC
 		LIMIT $3
 	`, workspaceID, staffID, limit)
@@ -390,7 +496,7 @@ func (r *performanceRepository) AwaitingReview(ctx context.Context, workspaceID 
 		FROM tasks t
 		JOIN staff s ON s.id = t.staff_id AND s.workspace_id = t.workspace_id
 		WHERE t.workspace_id = $1 AND t.status = 'done'
-		  AND NOT EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.task_id = t.id)
+		  AND NOT EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.task_id = t.id AND rv.by_manager)
 	`, workspaceID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("awaiting review: %w", err)
