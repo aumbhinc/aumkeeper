@@ -51,7 +51,7 @@ func period(run domain.PayrollRun) string {
 }
 
 func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
-	data := &render.RenderData{Title: "Payroll", Description: "Gross pay from hours and wages", Page: "payroll"}
+	data := &render.RenderData{Title: "Payroll prep", Description: "Gross pay from hours and wages, before taxes", Page: "payroll"}
 	v := &data.Payroll
 	v.Error = errMsg
 	if h.Payroll == nil {

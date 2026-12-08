@@ -13,7 +13,7 @@
     {{ if .Title }}{{ .Title }} | AumKeeper{{ else }}AumKeeper | ERP Dashboard{{ end }}
   </title>
 
-  <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Sharp" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Sharp&display=block" rel="stylesheet" />
   <link rel="stylesheet" href="/static/css/base.css" />
 
   {{ if .IncludeDashboardJS }}
@@ -25,6 +25,8 @@
   {{ end }}
 
   {{ block "head" . }}{{ end }}
+<style>.material-icons,.material-icons-sharp{display:inline-block;width:1em;height:1em;overflow:hidden;line-height:1;white-space:nowrap;vertical-align:middle;color:transparent}.icons-ok .material-icons,.icons-ok .material-icons-sharp{color:inherit}</style>
+<script>(function(){if(!document.fonts)return;function c(){var ok=false;document.fonts.forEach(function(f){if(/Material Icons/.test(f.family)&&f.status==="loaded")ok=true});if(ok)document.documentElement.classList.add("icons-ok")}if(document.fonts.addEventListener)document.fonts.addEventListener("loadingdone",c);addEventListener("load",function(){document.fonts.ready.then(c)})})()</script>
 </head>
 
 <body class="{{ if .IncludeDashboardJS }}dashboard-page{{ else if .IncludeStaffJS }}staffs-page{{ else }}site-page{{ end }}">
