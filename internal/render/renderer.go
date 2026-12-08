@@ -570,8 +570,9 @@ type CustomersView struct {
 	Notice string
 	// Error is a one-line problem, e.g. a customer that no longer exists.
 	Error string
-	// Active and Inactive count the customers by status.
-	Active, Inactive int
+	// Active and Inactive count the customers by status; Owing counts
+	// active customers with unpaid invoices.
+	Active, Inactive, Owing int
 	// Form keeps the add or edit form's values after an error.
 	Form CustomerForm
 	// Editing is set on the edit form, for the customer EditID.
@@ -590,15 +591,22 @@ type CustomersView struct {
 
 // CustomerRow is one customer in the list and detail panel.
 type CustomerRow struct {
-	ID      int
-	Name    string
-	Company string
-	Email   string
-	Phone   string
-	Address string // multi-line, e.g. "1 Main St\nAustin, Texas 78701"
-	Notes   string
-	Status  string
-	Since   string // e.g. "Dec 6, 2026"
+	ID       int
+	Name     string
+	Initials string
+	// PhoneURI and SMSURI are tel: and sms: links; empty when the phone
+	// number has too few digits.
+	PhoneURI template.URL
+	SMSURI   template.URL
+	// Selected opens this customer's card (?customer=ID).
+	Selected bool
+	Company  string
+	Email    string
+	Phone    string
+	Address  string // multi-line, e.g. "1 Main St\nAustin, Texas 78701"
+	Notes    string
+	Status   string
+	Since    string // e.g. "Dec 6, 2026"
 
 	// Order history.
 	Orders      int
@@ -616,6 +624,7 @@ type CustomerOrderRow struct {
 	Code          string // e.g. "SO-0012"
 	Date          string
 	Status        string
+	StatusLabel   string // e.g. "Fulfilled"
 	Total         float64
 	InvoiceID     int
 	InvoiceCode   string
