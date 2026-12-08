@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"html/template"
 	"log"
 	"net/http"
 	"strconv"
@@ -117,6 +118,9 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 				view.Inactive++
 			} else {
 				view.Active++
+				if row.Unpaid > 0 {
+					view.Owing++
+				}
 			}
 		}
 	}
@@ -128,9 +132,10 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 		pick = q.Get("added")
 	}
 	if id, err := strconv.Atoi(pick); err == nil {
-		for _, row := range view.Rows {
+		for i, row := range view.Rows {
 			if row.ID == id {
 				view.SelectedID = id
+				view.Rows[i].Selected = true
 				switch {
 				case q.Get("added") != "" || q.Get("msg") == "added":
 					view.Notice = row.Name + " was added."
@@ -143,9 +148,8 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 	if q.Get("msg") == "deleted" {
 		view.Notice = "The customer was deleted."
 	}
-	if view.SelectedID == 0 && len(view.Rows) > 0 {
-		view.SelectedID = view.Rows[0].ID
-	}
+	// No customer is opened unless asked for: on a phone the card is a
+	// sheet over the list. Wide screens show the first one from script.
 
 	h.Renderer.OK(w, "customers", data)
 }
@@ -308,17 +312,25 @@ func customerRow(c domain.Customer) render.CustomerRow {
 		}
 	}
 
-	return render.CustomerRow{
-		ID:      c.ID,
-		Name:    services.CustomerName(c),
-		Company: c.Company,
-		Email:   c.Email,
-		Phone:   c.PhoneNumber,
-		Address: strings.Join(address, "\n"),
-		Notes:   c.Notes,
-		Status:  c.Status,
-		Since:   c.CreatedAt.Format("Jan 2, 2006"),
+	name := services.CustomerName(c)
+	row := render.CustomerRow{
+		ID:       c.ID,
+		Name:     name,
+		Initials: initials(name),
+		Company:  c.Company,
+		Email:    c.Email,
+		Phone:    c.PhoneNumber,
+		Address:  strings.Join(address, "\n"),
+		Notes:    c.Notes,
+		Status:   c.Status,
+		Since:    c.CreatedAt.Format("Jan 2, 2006"),
 	}
+	if digits := phoneDigits(c.PhoneNumber); digits != "" {
+		// html/template blocks tel: and sms: links unless marked safe;
+		// these are built from digits and + only.
+		row.PhoneURI, row.SMSURI = template.URL("tel:"+digits), template.URL("sms:"+digits)
+	}
+	return row
 }
 
 // addActivity copies a customer's order history into their row.
@@ -330,11 +342,12 @@ func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 	}
 	for _, o := range a.RecentOrders {
 		or := render.CustomerOrderRow{
-			ID:     o.ID,
-			Code:   domain.Order{Number: o.Number}.Code(),
-			Date:   o.OrderDate.Format("Jan 2, 2006"),
-			Status: o.Status,
-			Total:  o.Total,
+			ID:          o.ID,
+			Code:        domain.Order{Number: o.Number}.Code(),
+			Date:        o.OrderDate.Format("Jan 2, 2006"),
+			Status:      o.Status,
+			StatusLabel: orderStatusLabel(o.Status),
+			Total:       o.Total,
 		}
 		if o.InvoiceID != 0 {
 			or.InvoiceID = o.InvoiceID

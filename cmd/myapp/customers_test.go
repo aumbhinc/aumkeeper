@@ -222,18 +222,19 @@ func TestCustomerTemplatesRenderData(t *testing.T) {
 		SelectedID: 2,
 		Notice:     "Acme was added.",
 		Rows: []render.CustomerRow{
-			{ID: 1, Name: "Ann Lee", Company: "Acme", Email: "ann@acme.com", Status: "active", Since: "Dec 6, 2026"},
-			{ID: 2, Name: "Beta LLC", Company: "Beta LLC", Phone: "555", Address: "1 Main St\nAustin, Texas", Notes: "Net 30", Status: "active", Since: "Dec 6, 2026"},
+			{ID: 1, Name: "Ann Lee", Company: "Acme", Email: "ann@acme.com", Status: "active", Since: "Dec 6, 2026", Unpaid: 40, UnpaidCount: 1,
+				Phone: "(555) 123-4567", PhoneURI: "tel:+15551234567", SMSURI: "sms:+15551234567"},
+			{ID: 2, Name: "Beta LLC", Company: "Beta LLC", Phone: "555", Address: "1 Main St\nAustin, Texas", Notes: "Net 30", Status: "active", Since: "Dec 6, 2026", Selected: true},
 		},
 	}})
 	body := rec.Body.String()
-	for _, want := range []string{"2 customers", "Acme was added.", `staff-row active"`, "mailto:ann@acme.com", "Austin, Texas", "Net 30", "No address"} {
+	for _, want := range []string{"2 customers", "Acme was added.", `name="viewport"`, "mailto:ann@acme.com", `href="tel:&#43;15551234567"`, `href="sms:&#43;15551234567"`, `data-owing="1"`, "$40.00", "Austin, Texas", "Net 30", "No address"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("customers page missing %q", want)
 		}
 	}
-	if strings.Count(body, `customer-detail active"`) != 1 {
-		t.Error("exactly one customer's details should be shown")
+	if strings.Count(body, `data-selected="1" hidden`) != 1 || !strings.Contains(body, `data-id="2" data-selected="1" hidden`) {
+		t.Error("exactly one customer, Beta LLC, should be opened")
 	}
 
 	rec = httptest.NewRecorder()
