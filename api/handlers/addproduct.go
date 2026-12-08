@@ -12,6 +12,9 @@ import (
 	"aumkeeper/internal/services"
 )
 
+// maxProductFormBytes caps the add product request body.
+const maxProductFormBytes = 16 << 10
+
 type AddProductHandler struct {
 	Renderer       *render.Renderer
 	ProductService *services.ProductService
@@ -28,8 +31,18 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.render(w, http.StatusOK, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, nil)
 
 	case http.MethodPost:
+		// The longest real form is well under 8 KB; refuse anything far
+		// bigger before reading it into memory.
+		r.Body = http.MaxBytesReader(w, r.Body, maxProductFormBytes)
 		if err := r.ParseForm(); err != nil {
-			h.render(w, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
+			status := http.StatusBadRequest
+			msg := "Invalid form submission"
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				status = http.StatusRequestEntityTooLarge
+				msg = "That form is too large. Shorten the description and try again."
+			}
+			h.render(w, status, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, map[string]string{"form": msg})
 			return
 		}
 
@@ -59,16 +72,18 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		product.WorkspaceID = workspaceID(r)
 		created, err := h.ProductService.CreateProduct(r.Context(), product)
-		if err != nil {
-			status := http.StatusInternalServerError
-			msg := "Could not save the product. Please try again."
-			if errors.Is(err, services.ErrInvalidInput) {
-				status = http.StatusUnprocessableEntity
-				msg = strings.TrimPrefix(err.Error(), services.ErrInvalidInput.Error()+": ")
-			} else {
-				log.Println("❌ ProductService.CreateProduct error:", err)
+		var fe *services.FieldError
+		switch {
+		case errors.As(err, &fe):
+			errs := map[string]string{fe.Field: fe.Msg}
+			if fe.Field != "form" {
+				errs["form"] = "Please fix the highlighted fields."
 			}
-			h.render(w, status, form, map[string]string{"form": msg})
+			h.render(w, http.StatusUnprocessableEntity, form, errs)
+			return
+		case err != nil:
+			log.Println("❌ ProductService.CreateProduct error:", err)
+			h.render(w, http.StatusInternalServerError, form, map[string]string{"form": "Could not save the product. Please try again."})
 			return
 		}
 
@@ -118,6 +133,9 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 }
 
 func (h *AddProductHandler) render(w http.ResponseWriter, status int, form render.ProductFormData, errs map[string]string) {
+	if errs == nil {
+		errs = map[string]string{}
+	}
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
 		Title:       "Add Product",
 		Description: "Create a catalog item",

@@ -48,19 +48,23 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
       <div class="grid">
         <div class="full">
           <label for="name">Product name</label>
-          <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}">
+          <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}"{{ with index $.Errors "name" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index .Errors "name" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
           <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
-          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}">
+          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}"{{ with index $.Errors "sku" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index .Errors "sku" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
           <label for="category">Category</label>
-          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}">
+          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}"{{ with index $.Errors "category" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index .Errors "category" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div class="full">
           <label for="description">Description</label>
-          <textarea id="description" name="description" rows="3">{{ .ProductForm.Description }}</textarea>
+          <textarea id="description" name="description" rows="3" maxlength="2000"{{ with index $.Errors "description" }} class="invalid" aria-invalid="true"{{ end }}>{{ .ProductForm.Description }}</textarea>
+          {{ with index .Errors "description" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
       </div>
     </div>
@@ -90,7 +94,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
         </div>
         <div>
           <label for="unit">Unit of measure</label>
-          <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}">
+          <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}"{{ with index $.Errors "unit" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index .Errors "unit" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
           <label for="status">Status</label>
@@ -99,6 +104,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
             <option value="active"{{ if ne $st "inactive" }} selected{{ end }}>Active</option>
             <option value="inactive"{{ if eq $st "inactive" }} selected{{ end }}>Inactive</option>
           </select>
+          {{ with index .Errors "status" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
       </div>
     </div>

@@ -35,6 +35,9 @@ type FieldError struct {
 
 func (e *FieldError) Error() string { return e.Msg }
 
+// Unwrap makes every FieldError match errors.Is(err, ErrInvalidInput).
+func (e *FieldError) Unwrap() error { return ErrInvalidInput }
+
 // CreateOrder validates and places an order: lines for the same product
 // are combined, prices come from the catalog, and stock is taken out.
 // Validation problems are returned as *FieldError.

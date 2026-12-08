@@ -2,11 +2,12 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -21,7 +22,8 @@ func NewProductService(repo repository.ProductRepository) *ProductService {
 }
 
 // CreateProduct validates, normalises and stores a new product.
-// Validation errors wrap ErrInvalidInput.
+// Validation problems are returned as *FieldError, which also matches
+// errors.Is(err, ErrInvalidInput).
 func (s *ProductService) CreateProduct(ctx context.Context, p domain.Product) (domain.Product, error) {
 	if p.WorkspaceID <= 0 {
 		return domain.Product{}, ErrNoWorkspace
@@ -42,32 +44,15 @@ func (s *ProductService) CreateProduct(ctx context.Context, p domain.Product) (d
 	// 2. VALIDATE
 	// ==============================
 
-	if p.Name == "" {
-		return domain.Product{}, fmt.Errorf("%w: product name required", ErrInvalidInput)
-	}
-	if strings.ContainsAny(p.SKU, " \t") {
-		return domain.Product{}, fmt.Errorf("%w: SKU must not contain spaces", ErrInvalidInput)
-	}
-	if invalidAmount(p.Price) {
-		return domain.Product{}, fmt.Errorf("%w: price must be zero or more", ErrInvalidInput)
-	}
-	if invalidAmount(p.Cost) {
-		return domain.Product{}, fmt.Errorf("%w: cost must be zero or more", ErrInvalidInput)
-	}
-	if p.StockQuantity < 0 {
-		return domain.Product{}, fmt.Errorf("%w: stock quantity must be zero or more", ErrInvalidInput)
-	}
-	if p.ReorderLevel < 0 {
-		return domain.Product{}, fmt.Errorf("%w: reorder level must be zero or more", ErrInvalidInput)
+	if err := validateProduct(p); err != nil {
+		return domain.Product{}, err
 	}
 
 	// ==============================
 	// 3. DEFAULTS
 	// ==============================
 
-	if p.SKU == "" {
-		p.SKU = generateSKU()
-	}
+	generated := p.SKU == ""
 	if p.Unit == "" {
 		p.Unit = "each"
 	}
@@ -76,7 +61,7 @@ func (s *ProductService) CreateProduct(ctx context.Context, p domain.Product) (d
 		p.Status = domain.ProductStatusActive
 	case domain.ProductStatusActive, domain.ProductStatusInactive:
 	default:
-		return domain.Product{}, fmt.Errorf("%w: unknown status %q", ErrInvalidInput, p.Status)
+		return domain.Product{}, &FieldError{"status", fmt.Sprintf("Unknown status %q.", p.Status)}
 	}
 
 	// Store money rounded to cents, matching NUMERIC(12,2).
@@ -87,11 +72,31 @@ func (s *ProductService) CreateProduct(ctx context.Context, p domain.Product) (d
 	// 4. PERSIST
 	// ==============================
 
-	created, err := s.repo.Create(ctx, p)
-	if errors.Is(err, repository.ErrDuplicate) {
-		return domain.Product{}, fmt.Errorf("%w: a product with SKU %s already exists", ErrInvalidInput, p.SKU)
+	if !generated {
+		created, err := s.repo.Create(ctx, p)
+		if errors.Is(err, repository.ErrDuplicate) {
+			return domain.Product{}, &FieldError{"sku", fmt.Sprintf("A product with SKU %s already exists.", p.SKU)}
+		}
+		return created, err
 	}
-	return created, err
+
+	// A generated SKU can, very rarely, match one already in the
+	// workspace: the unique index catches it and we try a fresh one.
+	for attempt := 0; ; attempt++ {
+		sku, err := generateSKU()
+		if err != nil {
+			return domain.Product{}, err
+		}
+		p.SKU = sku
+		created, err := s.repo.Create(ctx, p)
+		if errors.Is(err, repository.ErrDuplicate) && attempt < skuAttempts-1 {
+			continue
+		}
+		if errors.Is(err, repository.ErrDuplicate) {
+			return domain.Product{}, fmt.Errorf("generate unique SKU: %w", err)
+		}
+		return created, err
+	}
 }
 
 // ListProducts returns a workspace's product catalog ordered by name.
@@ -109,7 +114,70 @@ func invalidAmount(v float64) bool {
 	return math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxAmount
 }
 
-// Simple generator, same approach as generateEmployeeCode.
-func generateSKU() string {
-	return fmt.Sprintf("SKU-%d", time.Now().UnixNano())
+// Product text limits. The form uses the same values as maxlength.
+const (
+	MaxProductNameLen        = 200
+	MaxProductSKULen         = 64
+	MaxProductCategoryLen    = 100
+	MaxProductUnitLen        = 20
+	MaxProductDescriptionLen = 2000
+)
+
+// validateProduct checks a normalised product. Problems are returned as
+// *FieldError so the form can show them next to the field.
+func validateProduct(p domain.Product) error {
+	if p.Name == "" {
+		return &FieldError{"name", "Enter a product name."}
+	}
+	for _, c := range []struct {
+		field, value, label string
+		max                 int
+	}{
+		{"name", p.Name, "Product name", MaxProductNameLen},
+		{"sku", p.SKU, "SKU", MaxProductSKULen},
+		{"category", p.Category, "Category", MaxProductCategoryLen},
+		{"unit", p.Unit, "Unit", MaxProductUnitLen},
+		{"description", p.Description, "Description", MaxProductDescriptionLen},
+	} {
+		if utf8.RuneCountInString(c.value) > c.max {
+			return &FieldError{c.field, fmt.Sprintf("%s must be %d characters or fewer.", c.label, c.max)}
+		}
+	}
+	if strings.ContainsAny(p.SKU, " \t") {
+		return &FieldError{"sku", "SKU must not contain spaces."}
+	}
+	if invalidAmount(p.Price) {
+		return &FieldError{"price", "Price must be zero or more."}
+	}
+	if invalidAmount(p.Cost) {
+		return &FieldError{"cost", "Cost must be zero or more."}
+	}
+	if p.StockQuantity < 0 {
+		return &FieldError{"stockQuantity", "Stock must be zero or more."}
+	}
+	if p.ReorderLevel < 0 {
+		return &FieldError{"reorderLevel", "Reorder level must be zero or more."}
+	}
+	return nil
+}
+
+// skuAttempts is how many generated SKUs CreateProduct tries before
+// giving up on a run of collisions.
+const skuAttempts = 5
+
+// skuAlphabet leaves out 0/O and 1/I/L so a SKU can be read aloud or
+// copied from a label without mistakes.
+const skuAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+// generateSKU returns a short random code such as "SKU-7KQ2MX".
+// 31^6 is about 887 million codes per workspace.
+func generateSKU() (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate SKU: %w", err)
+	}
+	for i := range b {
+		b[i] = skuAlphabet[int(b[i])%len(skuAlphabet)]
+	}
+	return "SKU-" + string(b), nil
 }

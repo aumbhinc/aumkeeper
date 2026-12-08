@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -103,5 +104,112 @@ func TestNeedsReorder(t *testing.T) {
 		if p.NeedsReorder() != c.want {
 			t.Errorf("stock=%d level=%d: want %v", c.stock, c.level, c.want)
 		}
+	}
+}
+
+// dupThenOKRepo reports a duplicate for its first `dups` inserts, then saves.
+type dupThenOKRepo struct {
+	dups  int
+	tried []string
+}
+
+func (f *dupThenOKRepo) Create(_ context.Context, p domain.Product) (domain.Product, error) {
+	f.tried = append(f.tried, p.SKU)
+	if len(f.tried) <= f.dups {
+		return domain.Product{}, repository.ErrDuplicate
+	}
+	p.ID = 1
+	return p, nil
+}
+
+func (f *dupThenOKRepo) List(context.Context, int) ([]domain.Product, error) { return nil, nil }
+
+func TestCreateProductFieldErrors(t *testing.T) {
+	cases := []struct {
+		name, field string
+		mutate      func(*domain.Product)
+	}{
+		{"blank name", "name", func(p *domain.Product) { p.Name = " " }},
+		{"long name", "name", func(p *domain.Product) { p.Name = strings.Repeat("é", MaxProductNameLen+1) }},
+		{"long sku", "sku", func(p *domain.Product) { p.SKU = strings.Repeat("A", MaxProductSKULen+1) }},
+		{"long category", "category", func(p *domain.Product) { p.Category = strings.Repeat("c", MaxProductCategoryLen+1) }},
+		{"long unit", "unit", func(p *domain.Product) { p.Unit = strings.Repeat("u", MaxProductUnitLen+1) }},
+		{"long description", "description", func(p *domain.Product) { p.Description = strings.Repeat("d", MaxProductDescriptionLen+1) }},
+		{"sku spaces", "sku", func(p *domain.Product) { p.SKU = "AB 12" }},
+		{"neg price", "price", func(p *domain.Product) { p.Price = -1 }},
+		{"neg stock", "stockQuantity", func(p *domain.Product) { p.StockQuantity = -1 }},
+		{"bad status", "status", func(p *domain.Product) { p.Status = "deleted" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := validProduct()
+			c.mutate(&p)
+			_, err := NewProductService(&fakeProductRepo{}).CreateProduct(context.Background(), p)
+			var fe *FieldError
+			if !errors.As(err, &fe) || fe.Field != c.field {
+				t.Fatalf("want FieldError on %q, got %v", c.field, err)
+			}
+		})
+	}
+}
+
+// Limits count characters, not bytes: 200 accented letters is allowed.
+func TestCreateProductLimitCountsCharacters(t *testing.T) {
+	p := validProduct()
+	p.Name = strings.Repeat("é", MaxProductNameLen)
+	if _, err := NewProductService(&fakeProductRepo{}).CreateProduct(context.Background(), p); err != nil {
+		t.Fatalf("200-character name should be accepted: %v", err)
+	}
+}
+
+func TestCreateProductDuplicateSKUIsFieldError(t *testing.T) {
+	p := validProduct()
+	p.SKU = "rice-5kg"
+	_, err := NewProductService(&fakeProductRepo{err: repository.ErrDuplicate}).CreateProduct(context.Background(), p)
+	var fe *FieldError
+	if !errors.As(err, &fe) || fe.Field != "sku" || !strings.Contains(fe.Msg, "RICE-5KG") {
+		t.Fatalf("want sku FieldError naming RICE-5KG, got %v", err)
+	}
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("FieldError should match ErrInvalidInput")
+	}
+}
+
+func TestGeneratedSKUFormat(t *testing.T) {
+	repo := &fakeProductRepo{}
+	created, err := NewProductService(repo).CreateProduct(context.Background(), validProduct())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^SKU-[2-9A-HJKMNP-Z]{6}$`).MatchString(created.SKU) {
+		t.Fatalf("generated SKU %q is not SKU- plus 6 readable characters", created.SKU)
+	}
+}
+
+// A generated SKU that collides is replaced; one the user typed is not.
+func TestGeneratedSKURetriesOnCollision(t *testing.T) {
+	repo := &dupThenOKRepo{dups: 2}
+	created, err := NewProductService(repo).CreateProduct(context.Background(), validProduct())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.tried) != 3 || created.SKU != repo.tried[2] {
+		t.Fatalf("want 3 attempts ending in the saved SKU, got %v (saved %s)", repo.tried, created.SKU)
+	}
+	if repo.tried[0] == repo.tried[1] {
+		t.Fatal("each retry should use a new SKU")
+	}
+
+	stuck := &dupThenOKRepo{dups: 100}
+	_, err = NewProductService(stuck).CreateProduct(context.Background(), validProduct())
+	if err == nil || errors.Is(err, ErrInvalidInput) || len(stuck.tried) != skuAttempts {
+		t.Fatalf("after %d collisions want an internal error, got %v after %d tries", skuAttempts, err, len(stuck.tried))
+	}
+
+	typed := &dupThenOKRepo{dups: 1}
+	p := validProduct()
+	p.SKU = "RICE"
+	if _, err := NewProductService(typed).CreateProduct(context.Background(), p); len(typed.tried) != 1 || err == nil {
+		t.Fatal("a SKU the user typed must not be retried or replaced")
 	}
 }
