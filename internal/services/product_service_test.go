@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -35,6 +36,21 @@ func (f *fakeProductRepo) Image(_ context.Context, ws, id int) (domain.ProductIm
 		return img, nil
 	}
 	return domain.ProductImage{}, repository.ErrNotFound
+}
+
+func (f *fakeProductRepo) Thumb(_ context.Context, ws, id int) ([]byte, time.Time, error) {
+	if img, ok := f.images[id]; ok && img.WorkspaceID == ws {
+		return img.Thumb, img.UpdatedAt, nil
+	}
+	return nil, time.Time{}, repository.ErrNotFound
+}
+
+func (f *fakeProductRepo) SetThumb(_ context.Context, ws, id int, savedAt time.Time, thumb []byte) error {
+	if img, ok := f.images[id]; ok && img.WorkspaceID == ws && img.UpdatedAt.Equal(savedAt) {
+		img.Thumb = thumb
+		f.images[id] = img
+	}
+	return nil
 }
 
 func (f *fakeProductRepo) DeleteImage(_ context.Context, ws, id int) error {

@@ -58,4 +58,6 @@ type ProductImage struct {
 	Width       int
 	Height      int
 	UpdatedAt   time.Time
+	// Thumb is a small JPEG of the picture (nil until made).
+	Thumb []byte
 }

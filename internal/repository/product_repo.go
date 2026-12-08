@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -26,6 +27,14 @@ type ProductRepository interface {
 
 	// DeleteImage removes a product's picture, or returns ErrNotFound.
 	DeleteImage(ctx context.Context, workspaceID, productID int) error
+
+	// Thumb returns a product picture's thumbnail (nil when not made yet)
+	// and when the picture was saved, or ErrNotFound with no picture.
+	Thumb(ctx context.Context, workspaceID, productID int) ([]byte, time.Time, error)
+
+	// SetThumb stores the thumbnail of the picture saved at savedAt. It
+	// does nothing if the picture has been replaced since.
+	SetThumb(ctx context.Context, workspaceID, productID int, savedAt time.Time, thumb []byte) error
 }
 
 type productRepository struct {
@@ -124,17 +133,18 @@ func (r *productRepository) SetImage(ctx context.Context, img domain.ProductImag
 	// The SELECT only finds the product inside the workspace, so a
 	// picture can never be attached to another workspace's product.
 	err := r.repos.DB.QueryRow(ctx, `
-		INSERT INTO product_images (product_id, workspace_id, content_type, data, width, height)
-		SELECT id, workspace_id, $3, $4, $5, $6
+		INSERT INTO product_images (product_id, workspace_id, content_type, data, width, height, thumb)
+		SELECT id, workspace_id, $3, $4, $5, $6, $7
 		FROM products WHERE id = $1 AND workspace_id = $2
 		ON CONFLICT (product_id) DO UPDATE SET
 			content_type = EXCLUDED.content_type,
 			data = EXCLUDED.data,
 			width = EXCLUDED.width,
 			height = EXCLUDED.height,
+			thumb = EXCLUDED.thumb,
 			updated_at = NOW()
 		RETURNING updated_at
-	`, img.ProductID, img.WorkspaceID, img.ContentType, img.Data, img.Width, img.Height).Scan(&img.UpdatedAt)
+	`, img.ProductID, img.WorkspaceID, img.ContentType, img.Data, img.Width, img.Height, img.Thumb).Scan(&img.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ProductImage{}, ErrNotFound
 	}
@@ -168,6 +178,33 @@ func (r *productRepository) DeleteImage(ctx context.Context, workspaceID, produc
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *productRepository) Thumb(ctx context.Context, workspaceID, productID int) ([]byte, time.Time, error) {
+	var thumb []byte
+	var savedAt time.Time
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT thumb, updated_at FROM product_images
+		WHERE product_id = $1 AND workspace_id = $2
+	`, productID, workspaceID).Scan(&thumb, &savedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("get product thumb: %w", err)
+	}
+	return thumb, savedAt, nil
+}
+
+func (r *productRepository) SetThumb(ctx context.Context, workspaceID, productID int, savedAt time.Time, thumb []byte) error {
+	_, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_images SET thumb = $4
+		WHERE product_id = $1 AND workspace_id = $2 AND updated_at = $3
+	`, productID, workspaceID, savedAt, thumb)
+	if err != nil {
+		return fmt.Errorf("set product thumb: %w", err)
 	}
 	return nil
 }

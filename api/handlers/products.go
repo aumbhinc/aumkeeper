@@ -104,6 +104,14 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 	h.Renderer.OK(w, "products", data)
 }
 
+// productThumbURL is the small version of the picture, for lists.
+func productThumbURL(p domain.Product) string {
+	if u := productImageURL(p); u != "" {
+		return u + "&size=thumb"
+	}
+	return ""
+}
+
 // productImageURL versions the URL with the picture's time, so a browser
 // may cache it for good and still sees a new picture at once.
 func productImageURL(p domain.Product) string {
@@ -114,6 +122,10 @@ func productImageURL(p domain.Product) string {
 }
 
 func (h *ProductsHandler) serveImage(w http.ResponseWriter, r *http.Request, id int) {
+	if r.URL.Query().Get("size") == "thumb" {
+		h.serveThumb(w, r, id)
+		return
+	}
 	img, err := h.ProductService.ProductImage(r.Context(), workspaceID(r), id)
 	if errors.Is(err, services.ErrImageNotFound) {
 		http.NotFound(w, r)
@@ -125,10 +137,32 @@ func (h *ProductsHandler) serveImage(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 
+	setPictureHeaders(w, r, img.ContentType)
+	http.ServeContent(w, r, "", img.UpdatedAt.Truncate(time.Second), bytes.NewReader(img.Data))
+}
+
+// serveThumb serves the small JPEG used in lists and cards.
+func (h *ProductsHandler) serveThumb(w http.ResponseWriter, r *http.Request, id int) {
+	thumb, err := h.ProductService.ProductThumb(r.Context(), workspaceID(r), id)
+	if errors.Is(err, services.ErrImageNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ ProductThumb error:", err)
+		http.Error(w, "The picture could not be loaded.", http.StatusInternalServerError)
+		return
+	}
+	setPictureHeaders(w, r, "image/jpeg")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(thumb))
+}
+
+// setPictureHeaders marks a response as a picture that is never run as a
+// page, cached for good when its URL is versioned.
+func setPictureHeaders(w http.ResponseWriter, r *http.Request, contentType string) {
 	hdr := w.Header()
-	hdr.Set("Content-Type", img.ContentType)
+	hdr.Set("Content-Type", contentType)
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	// A picture is never a page: no scripts, no frames.
 	hdr.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	hdr.Set("Content-Disposition", "inline")
 	if r.URL.Query().Get("v") != "" {
@@ -136,7 +170,6 @@ func (h *ProductsHandler) serveImage(w http.ResponseWriter, r *http.Request, id 
 	} else {
 		hdr.Set("Cache-Control", "private, no-cache")
 	}
-	http.ServeContent(w, r, "", img.UpdatedAt.Truncate(time.Second), bytes.NewReader(img.Data))
 }
 
 // maxUploadBody is the most a picture upload may send: the picture plus
@@ -178,14 +211,14 @@ func readUploadedImage(w http.ResponseWriter, r *http.Request) (data []byte, rea
 func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id int) {
 	data, reason := readUploadedImage(w, r)
 	if reason != "" {
-		http.Redirect(w, r, "/products?error="+reason, http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/products?error=%s&product=%d", reason, id), http.StatusSeeOther)
 		return
 	}
 	_, err := h.ProductService.SetProductImage(r.Context(), workspaceID(r), id, data)
 	var ie *services.ImageError
 	switch {
 	case errors.As(err, &ie):
-		http.Redirect(w, r, "/products?error=image-type", http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/products?error=image-type&product=%d", id), http.StatusSeeOther)
 	case errors.Is(err, services.ErrProductNotFound):
 		http.NotFound(w, r)
 	case err != nil:
@@ -193,7 +226,7 @@ func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id
 		http.Error(w, "The picture could not be saved. Please try again.", http.StatusInternalServerError)
 	default:
 		log.Printf("✅ Product image saved: product=%d bytes=%d", id, len(data))
-		http.Redirect(w, r, "/products?msg=image", http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/products?msg=image&product=%d", id), http.StatusSeeOther)
 	}
 }
 
@@ -206,7 +239,7 @@ func (h *ProductsHandler) removeImage(w http.ResponseWriter, r *http.Request, id
 		log.Println("❌ RemoveProductImage error:", err)
 		http.Error(w, "The picture could not be removed. Please try again.", http.StatusInternalServerError)
 	default:
-		http.Redirect(w, r, "/products?msg=image-removed", http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/products?msg=image-removed&product=%d", id), http.StatusSeeOther)
 	}
 }
 
@@ -231,7 +264,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,
 			StockQuantity: p.StockQuantity, ReorderLevel: p.ReorderLevel,
 			Status: p.Status, LowStock: p.NeedsReorder(), OutOfStock: p.StockQuantity <= 0,
-			ImageURL: productImageURL(p), Initial: initial(p.Name),
+			ImageURL: productImageURL(p), ThumbURL: productThumbURL(p), Initial: initial(p.Name),
 		}
 		if p.Price > 0 && p.Cost > 0 {
 			row.HasMargin = true
