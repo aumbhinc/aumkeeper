@@ -34,6 +34,10 @@ func TestRenderInvoicePDF(t *testing.T) {
 		if !bytes.Contains(data, []byte("/Count 2")) {
 			t.Errorf("%s: 40 items should span two pages", status)
 		}
+		// The seal sits beside the total, so it never adds a page.
+		if !bytes.Contains(data, []byte("/Producer (AumKeeper)")) {
+			t.Errorf("%s: PDF should say it was produced by AumKeeper", status)
+		}
 	}
 	// Partly paid, with payments listed.
 	inv.Status, inv.AmountPaid = domain.InvoiceStatusUnpaid, 500
