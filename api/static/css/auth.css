@@ -373,3 +373,28 @@ h2 {
     gap: 16px;
     margin-top: 24px;
 }
+
+/* Phones: 16px text in fields so iOS doesn't zoom in on focus, roomier
+   tap targets, and a header that fits beside the brand. */
+@media (max-width: 600px) {
+    input,
+    select,
+    textarea {
+        font-size: 16px;
+    }
+
+    .back-link {
+        min-height: 44px;
+        margin-bottom: 6px;
+    }
+
+    .nav-user .link-button {
+        padding: 10px 4px;
+    }
+}
+
+@media (max-width: 480px) {
+    .nav-user > span {
+        display: none;
+    }
+}

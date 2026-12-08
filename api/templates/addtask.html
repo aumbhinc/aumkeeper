@@ -4,12 +4,41 @@
 <head>
 {{ template "auth_head" . }}
 {{ template "task_styles" }}
+<style>
+/* Add task: built for one thumb. Big targets, no tiny dropdowns where a
+   tap will do, and Save always in reach. */
+.add-task .form-grid{gap:18px}
+.add-task textarea{font-size:16px;min-height:88px;overflow:hidden}
+.add-task fieldset{border:0;padding:0;margin:0;min-width:0}
+.add-task legend{font-size:14px;font-weight:600;color:#334155;margin-bottom:8px;padding:0}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.seg input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.seg label{-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 6px;border:1px solid #d6dee8;border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .15s,border-color .15s,color .15s}
+.seg label .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.seg .p-low .dot{background:#94a3b8}.seg .p-medium .dot{background:#0ea5e9}.seg .p-high .dot{background:#f59e0b}.seg .p-critical .dot{background:#ef4444}
+.seg input:checked+label{border-color:#0284c7;background:#e0f2fe;color:#075985}
+.seg input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.quick button{-webkit-tap-highlight-color:transparent;min-height:44px;padding:0 4px;white-space:nowrap;border-radius:999px;border:1px solid #d6dee8;background:#fff;font:inherit;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation}
+.quick button[aria-pressed="true"]{border-color:#0284c7;background:#e0f2fe;color:#075985}
+.field-error{margin-top:6px}
+.save-bar{margin-top:22px}
+.save-bar .btn{min-height:52px;font-size:16px}
+.save-bar .btn[disabled]{opacity:.7;cursor:progress}
+@media (max-width:600px){
+  .save-bar{position:sticky;bottom:0;z-index:5;margin:22px -18px -24px;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid #e5eaf1;border-radius:0 0 20px 20px}
+  html body:has(.save-bar) .fb-fab{bottom:calc(112px + env(safe-area-inset-bottom,0px))}
+  .seg label{font-size:14px;padding:0 4px}
+  .quick button{font-size:14px}
+}
+@media (max-width:360px){.seg{grid-template-columns:1fr 1fr}}
+</style>
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account "Tabs" false) }}
 {{ template "auth_nav" . }}
 
-<main class="page">
+<main class="page add-task">
     {{ with .Tasks }}
     <a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
 
@@ -22,57 +51,113 @@
         {{ end }}
         {{ with index .Errors "form" }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
-        <form method="POST" action="/addtask" novalidate>
+        <form method="POST" action="/addtask" novalidate data-task-form>
             <input type="hidden" name="next" value="{{ .Next }}">
             <div class="form-grid">
                 {{ $e := .Errors }}{{ $f := .Form }}
                 <div class="field full{{ if index $e "title" }} has-error{{ end }}">
                     <label for="title">Task</label>
                     <input id="title" name="title" type="text" maxlength="200" value="{{ $f.Title }}"
-                           placeholder="e.g. Restock the front counter" required autofocus
+                           placeholder="e.g. Restock the front counter" required
+                           autocomplete="off" autocapitalize="sentences" enterkeyhint="next"
+                           {{ if not $e }}autofocus{{ end }}
                            {{ with index $e "title" }}aria-invalid="true" aria-describedby="title-error"{{ end }}>
                     {{ with index $e "title" }}<div class="field-error" id="title-error">{{ . }}</div>{{ end }}
                 </div>
 
-                <div class="field{{ if index $e "staff" }} has-error{{ end }}">
+                <div class="field full{{ if index $e "staff" }} has-error{{ end }}">
                     <label for="staff">Assign to</label>
-                    <select id="staff" name="staff">
+                    <select id="staff" name="staff"{{ with index $e "staff" }} aria-invalid="true" aria-describedby="staff-error"{{ end }}>
                         <option value="">Unassigned</option>
                         {{ range .Staff }}
                         <option value="{{ .Value }}"{{ if eq .Value $f.StaffID }} selected{{ end }}>{{ .Label }}</option>
                         {{ end }}
                     </select>
-                    {{ with index $e "staff" }}<div class="field-error">{{ . }}</div>{{ end }}
+                    {{ with index $e "staff" }}<div class="field-error" id="staff-error">{{ . }}</div>{{ end }}
                 </div>
 
-                <div class="field{{ if index $e "priority" }} has-error{{ end }}">
-                    <label for="priority">Priority</label>
-                    <select id="priority" name="priority">
+                <fieldset class="field full{{ if index $e "priority" }} has-error{{ end }}"{{ with index $e "priority" }} aria-invalid="true" aria-describedby="priority-error"{{ end }}>
+                    <legend>Priority</legend>
+                    <div class="seg">
                         {{ range .Priorities }}
-                        <option value="{{ .Value }}"{{ if eq .Value $f.Priority }} selected{{ end }}>{{ .Label }}</option>
+                        <input type="radio" id="p-{{ .Value }}" name="priority" value="{{ .Value }}"{{ if eq .Value $f.Priority }} checked{{ end }}>
+                        <label class="p-{{ .Value }}" for="p-{{ .Value }}"><span class="dot" aria-hidden="true"></span>{{ .Label }}</label>
                         {{ end }}
-                    </select>
-                    {{ with index $e "priority" }}<div class="field-error">{{ . }}</div>{{ end }}
-                </div>
+                    </div>
+                    {{ with index $e "priority" }}<div class="field-error" id="priority-error">{{ . }}</div>{{ end }}
+                </fieldset>
 
-                <div class="field{{ if index $e "dueDate" }} has-error{{ end }}">
+                <div class="field full{{ if index $e "dueDate" }} has-error{{ end }}">
                     <label for="dueDate">Due date <span class="muted">(optional)</span></label>
+                    <div class="quick" role="group" aria-label="Quick due dates" hidden>
+                        <button type="button" data-days="0" aria-pressed="false">Today</button>
+                        <button type="button" data-days="1" aria-pressed="false">Tomorrow</button>
+                        <button type="button" data-days="7" aria-pressed="false">Next week</button>
+                        <button type="button" data-days="" aria-pressed="false">No date</button>
+                    </div>
                     <input id="dueDate" name="dueDate" type="date" value="{{ $f.DueDate }}"
-                           {{ with index $e "dueDate" }}aria-invalid="true"{{ end }}>
-                    {{ with index $e "dueDate" }}<div class="field-error">{{ . }}</div>{{ end }}
+                           {{ with index $e "dueDate" }}aria-invalid="true" aria-describedby="due-error"{{ end }}>
+                    {{ with index $e "dueDate" }}<div class="field-error" id="due-error">{{ . }}</div>{{ end }}
                 </div>
 
                 <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
                     <label for="notes">Notes <span class="muted">(optional)</span></label>
-                    <textarea id="notes" name="notes" rows="4" maxlength="2000">{{ $f.Notes }}</textarea>
-                    {{ with index $e "notes" }}<div class="field-error">{{ . }}</div>{{ end }}
+                    <textarea id="notes" name="notes" rows="3" maxlength="2000" autocapitalize="sentences"
+                              placeholder="Anything that helps get it done right"
+                              {{ with index $e "notes" }}aria-invalid="true" aria-describedby="notes-error"{{ end }}>{{ $f.Notes }}</textarea>
+                    {{ with index $e "notes" }}<div class="field-error" id="notes-error">{{ . }}</div>{{ end }}
                 </div>
             </div>
-            <button class="btn btn-primary btn-block" type="submit">Save task</button>
+            <div class="save-bar">
+                <button class="btn btn-primary btn-block" type="submit"{{ if .Unavailable }} disabled{{ end }}>Save task</button>
+            </div>
         </form>
     </section>
     {{ end }}
 </main>
+<script>
+(() => {
+  const form = document.querySelector("[data-task-form]");
+  if (!form) return;
+
+  // Quick due dates fill the date field with a local date.
+  const due = form.querySelector("#dueDate");
+  const quick = form.querySelector(".quick");
+  const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const dayFrom = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return iso(d); };
+  const mark = () => quick.querySelectorAll("button").forEach(b => {
+    const v = b.dataset.days === "" ? "" : dayFrom(+b.dataset.days);
+    b.setAttribute("aria-pressed", String(v === due.value));
+  });
+  quick.hidden = false;
+  quick.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    due.value = b.dataset.days === "" ? "" : dayFrom(+b.dataset.days);
+    mark();
+  });
+  due.addEventListener("change", mark);
+  mark();
+
+  // Notes grow with what's typed.
+  const notes = form.querySelector("#notes");
+  const grow = () => { notes.style.height = "auto"; notes.style.height = Math.max(88, notes.scrollHeight + 2) + "px"; };
+  notes.addEventListener("input", grow); grow();
+
+  // After a failed save, go straight to the first problem.
+  const bad = form.querySelector('[aria-invalid="true"]');
+  if (bad) {
+    const target = bad.matches("fieldset") ? bad.querySelector("input:checked, input") : bad;
+    bad.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+  }
+
+  // One tap, one task.
+  form.addEventListener("submit", () => {
+    const btn = form.querySelector('button[type="submit"]');
+    setTimeout(() => { btn.disabled = true; btn.textContent = "Saving…"; }, 0);
+  });
+})();
+</script>
 </body>
 </html>
 {{ end }}
