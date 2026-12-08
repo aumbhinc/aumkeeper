@@ -43,6 +43,32 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
 .empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
 @media (max-width:720px){ .hide-sm{display:none} }
+.notice{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#ecfdf5;color:#047857;font-size:14px}
+.notice.error{background:#fef2f2;color:#b91c1c}
+.prod{display:flex;align-items:center;gap:12px}
+.thumb{width:44px;height:44px;flex:none;border-radius:10px;background:#f1f5f9;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18px;font-weight:700}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.pic-actions{display:flex;gap:10px;align-items:center;white-space:nowrap}
+.pic-actions form{margin:0;display:flex;gap:10px}
+.camera-only{display:none !important}
+@media (pointer:coarse){.camera-only{display:inline-block !important}}
+/* Phones: each product becomes a card so nothing scrolls sideways. */
+@media (max-width:640px){
+  table thead{display:none}
+  table,tbody,tr,td{display:block}
+  tbody tr{display:grid;grid-template-columns:1fr auto;gap:8px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  tbody td{padding:0;border:0}
+  tbody td:first-child{grid-column:1/-1}
+  tbody td.num{text-align:left}
+  tbody td:nth-child(4){text-align:right}
+  tbody td:last-child{justify-self:end}
+  .pic-actions{gap:14px}
+  .linkbtn{font-size:14px;padding:6px 0}
+}
+.linkbtn{background:none;border:0;padding:0;font:inherit;font-size:12px;color:#0284c7;cursor:pointer}
+.linkbtn.danger{color:#b91c1c}
+.linkbtn input{position:absolute;width:1px;height:1px;opacity:0}
+label.linkbtn:focus-within{outline:2px solid #2563eb;outline-offset:2px}
 </style>
 </head>
 <body>
@@ -57,6 +83,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <a class="action-btn primary" href="/addproduct">Add Product</a>
   </div>
 </section>
+
+{{ with .ProductsNotice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+{{ with .ProductsError }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
 
 <section class="panel">
   <div class="panel-header">
@@ -78,16 +107,35 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
         <th class="num">Price</th>
         <th class="num">Stock</th>
         <th>Status</th>
+        <th><span class="hide-sm">Picture</span></th>
       </tr>
     </thead>
     <tbody id="product-rows">
       {{ range .Products }}
       <tr data-search="{{ .Name }} {{ .SKU }} {{ .Category }}">
-        <td><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></td>
+        <td>
+          <div class="prod">
+            <div class="thumb">{{ if .ImageURL }}<img src="{{ .ImageURL }}" alt="{{ .Name }}" loading="lazy" width="44" height="44">{{ else }}<span aria-hidden="true">{{ .Initial }}</span>{{ end }}</div>
+            <div><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></div>
+          </div>
+        </td>
         <td class="hide-sm">{{ if .Category }}{{ .Category }}{{ else }}—{{ end }}</td>
         <td class="num">{{ currency .Price }}</td>
         <td class="num">{{ .StockQuantity }} {{ .Unit }}{{ if .LowStock }}<span class="badge low">Low</span>{{ end }}</td>
         <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
+        <td>
+          <div class="pic-actions">
+            <form method="POST" action="/products/{{ .ID }}/image" enctype="multipart/form-data">
+              <label class="linkbtn camera-only">Take photo<input type="file" accept="image/*" capture="environment" data-image-source="pic-{{ .ID }}" aria-label="Take a photo of {{ .Name }}"></label>
+              <label class="linkbtn">{{ if .ImageURL }}Change{{ else }}Add picture{{ end }}<input type="file" id="pic-{{ .ID }}" name="image" class="pic-input" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-label="{{ if .ImageURL }}Change{{ else }}Add{{ end }} picture for {{ .Name }}"></label>
+            </form>
+            {{ if .ImageURL }}
+            <form method="POST" action="/products/{{ .ID }}/image/delete" class="pic-remove">
+              <button type="submit" class="linkbtn danger" aria-label="Remove picture for {{ .Name }}">Remove</button>
+            </form>
+            {{ end }}
+          </div>
+        </td>
       </tr>
       {{ end }}
     </tbody>
@@ -115,6 +163,19 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     });
   });
 })();
+</script>
+{{ template "image_upload_script" }}
+<script>
+document.querySelectorAll(".pic-input").forEach(function (input) {
+  input.addEventListener("image:ready", function () {
+    var label = input.closest("label");
+    if (label.firstChild && label.firstChild.nodeType === 3) label.firstChild.nodeValue = "Uploading… ";
+    input.form.submit();
+  });
+});
+document.querySelectorAll(".pic-remove").forEach(function (form) {
+  form.addEventListener("submit", function (e) { if (!confirm("Remove this picture?")) e.preventDefault(); });
+});
 </script>
 </body>
 </html>

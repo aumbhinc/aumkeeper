@@ -1,0 +1,94 @@
+{{/* image_upload_script: shared picture-picking code for product pages.
+
+     Markup: a hidden <input type="file" name="image" data-image-target>
+     receives the final file. Any number of <input type="file"
+     data-image-source="ID"> (no name, so they are never sent) pick a file,
+     e.g. one with capture="environment" to open the phone camera. The
+     chosen picture is shrunk on the device before it is used, so large
+     phone photos upload quickly and stay under the 5 MB limit.
+
+     A target fires "image:ready" (detail: {file, url}) when it has a file. */}}
+{{ define "image_upload_script" }}
+<script>
+(function () {
+  var MAX_SIDE = 2000, MAX_BYTES = 5 * 1024 * 1024;
+  var TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+  function loadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { resolve({ img: img, url: url }); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("unreadable")); };
+      img.src = url;
+    });
+  }
+
+  // shrink returns a JPEG no larger than MAX_SIDE on its longest side.
+  // GIFs (which may be animated) and small pictures are kept as they are.
+  function shrink(file) {
+    if (file.type === "image/gif") return Promise.resolve(file);
+    return loadImage(file).then(function (r) {
+      var w = r.img.naturalWidth, h = r.img.naturalHeight;
+      var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+      var ok = TYPES.indexOf(file.type) >= 0;
+      if (scale === 1 && ok && file.size <= 1.5 * 1024 * 1024) {
+        URL.revokeObjectURL(r.url);
+        return file;
+      }
+      var c = document.createElement("canvas");
+      c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+      var ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); // PNG transparency
+      ctx.drawImage(r.img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(r.url);
+      return new Promise(function (resolve) {
+        c.toBlob(function (blob) {
+          if (!blob) return resolve(file);
+          var name = (file.name || "photo").replace(/\.[^.]*$/, "") + ".jpg";
+          resolve(new File([blob], name, { type: "image/jpeg" }));
+        }, "image/jpeg", 0.85);
+      });
+    });
+  }
+
+  function setFile(target, file) {
+    try {
+      var dt = new DataTransfer();
+      dt.items.add(file);
+      target.files = dt.files;
+      return true;
+    } catch (e) {
+      return false; // very old browser: can't replace the file
+    }
+  }
+
+  function handle(source, target) {
+    var f = source.files && source.files[0];
+    if (!f) return;
+    shrink(f).catch(function () { return f; }).then(function (file) {
+      if (file.size > MAX_BYTES) {
+        alert("Pictures can be up to 5 MB. Choose a smaller one.");
+        source.value = "";
+        return;
+      }
+      if (source !== target && !setFile(target, file)) {
+        alert("This browser can't attach the picture. Try another browser.");
+        return;
+      }
+      if (source === target && file !== f) setFile(target, file);
+      target.dispatchEvent(new CustomEvent("image:ready", { detail: { file: file, url: URL.createObjectURL(file) } }));
+      if (source !== target) source.value = "";
+    });
+  }
+
+  document.querySelectorAll("input[type=file][data-image-source]").forEach(function (src) {
+    var target = document.getElementById(src.dataset.imageSource);
+    if (target) src.addEventListener("change", function () { handle(src, target); });
+  });
+  document.querySelectorAll("input[type=file][data-image-target]").forEach(function (t) {
+    t.addEventListener("change", function () { handle(t, t); });
+  });
+})();
+</script>
+{{ end }}

@@ -34,6 +34,10 @@ type Product struct {
 
 	Status string
 
+	// ImageUpdatedAt is when the product's picture was last set; nil when
+	// it has none. It also versions the image URL so browsers can cache it.
+	ImageUpdatedAt *time.Time
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -43,4 +47,15 @@ type Product struct {
 // A reorder level of 0 means reordering is not tracked for this product.
 func (p Product) NeedsReorder() bool {
 	return p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
+}
+
+// ProductImage is a product's picture.
+type ProductImage struct {
+	ProductID   int
+	WorkspaceID int
+	ContentType string // image/jpeg, image/png, image/gif or image/webp
+	Data        []byte
+	Width       int
+	Height      int
+	UpdatedAt   time.Time
 }

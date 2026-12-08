@@ -1,13 +1,24 @@
 package handlers
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
 
+// ProductsHandler serves the catalog (/products) and product pictures:
+// GET /products/{id}/image shows one, POST /products/{id}/image uploads or
+// replaces it, and POST /products/{id}/image/delete removes it.
 type ProductsHandler struct {
 	Renderer       *render.Renderer
 	ProductService *services.ProductService // nil when no database is configured
@@ -18,11 +29,40 @@ func NewProductsHandler(r *render.Renderer, svc *services.ProductService) *Produ
 }
 
 func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	if r.URL.Path == "/products" {
+		if r.Method != http.MethodGet {
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		h.list(w, r)
 		return
 	}
 
+	// /products/{id}/image[/delete]
+	rest := strings.TrimPrefix(r.URL.Path, "/products/")
+	idPart, action, _ := strings.Cut(rest, "/")
+	id, err := strconv.Atoi(idPart)
+	if err != nil || id <= 0 || (action != "image" && action != "image/delete") {
+		http.NotFound(w, r)
+		return
+	}
+	if h.ProductService == nil {
+		http.Error(w, "Products are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	switch {
+	case action == "image" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.serveImage(w, r, id)
+	case action == "image" && r.Method == http.MethodPost:
+		h.uploadImage(w, r, id)
+	case action == "image/delete" && r.Method == http.MethodPost:
+		h.removeImage(w, r, id)
+	default:
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 	data := &render.RenderData{
 		Title:       "Products",
 		Description: "Product catalog, pricing and stock",
@@ -40,9 +80,146 @@ func (h *ProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ID: p.ID, SKU: p.SKU, Name: p.Name, Category: p.Category,
 				Unit: p.Unit, Price: p.Price, StockQuantity: p.StockQuantity,
 				Status: p.Status, LowStock: p.NeedsReorder(),
+				ImageURL: productImageURL(p),
+				Initial:  initial(p.Name),
 			})
 		}
 	}
 
+	q := r.URL.Query()
+	switch q.Get("msg") {
+	case "added":
+		data.ProductsNotice = "The product was added."
+	case "image":
+		data.ProductsNotice = "The picture was saved."
+	case "image-removed":
+		data.ProductsNotice = "The picture was removed."
+	}
+	if e := q.Get("error"); e != "" {
+		// Only messages this handler wrote itself are shown.
+		switch e {
+		case "image-missing":
+			data.ProductsError = "Choose a picture to upload."
+		case "image-large":
+			data.ProductsError = "Pictures can be up to 5 MB. Choose a smaller one."
+		case "image-type":
+			data.ProductsError = "Choose a JPEG, PNG, GIF or WebP picture, up to 8000 × 8000 pixels."
+		}
+	}
+
 	h.Renderer.OK(w, "products", data)
+}
+
+// productImageURL versions the URL with the picture's time, so a browser
+// may cache it for good and still sees a new picture at once.
+func productImageURL(p domain.Product) string {
+	if p.ImageUpdatedAt == nil {
+		return ""
+	}
+	return fmt.Sprintf("/products/%d/image?v=%d", p.ID, p.ImageUpdatedAt.UnixMilli())
+}
+
+func (h *ProductsHandler) serveImage(w http.ResponseWriter, r *http.Request, id int) {
+	img, err := h.ProductService.ProductImage(r.Context(), workspaceID(r), id)
+	if errors.Is(err, services.ErrImageNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ ProductImage error:", err)
+		http.Error(w, "The picture could not be loaded.", http.StatusInternalServerError)
+		return
+	}
+
+	hdr := w.Header()
+	hdr.Set("Content-Type", img.ContentType)
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	// A picture is never a page: no scripts, no frames.
+	hdr.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	hdr.Set("Content-Disposition", "inline")
+	if r.URL.Query().Get("v") != "" {
+		hdr.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		hdr.Set("Cache-Control", "private, no-cache")
+	}
+	http.ServeContent(w, r, "", img.UpdatedAt.Truncate(time.Second), bytes.NewReader(img.Data))
+}
+
+// maxUploadBody is the most a picture upload may send: the picture plus
+// room for the multipart wrapping.
+const maxUploadBody = services.MaxProductImageBytes + 64<<10
+
+// readUploadedImage reads the "image" file from a multipart form. ok is
+// false (with a reason key) when there is no usable file.
+func readUploadedImage(w http.ResponseWriter, r *http.Request) (data []byte, reason string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBody)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return nil, "image-large"
+		}
+		return nil, "image-missing"
+	}
+	// Large files are spooled to disk while parsing; clean them up once
+	// the picture is in memory. Form values stay readable.
+	defer r.MultipartForm.RemoveAll()
+	file, _, err := r.FormFile("image")
+	if err != nil {
+		return nil, "image-missing"
+	}
+	defer file.Close()
+	data, err = io.ReadAll(io.LimitReader(file, services.MaxProductImageBytes+1))
+	if err != nil {
+		return nil, "image-missing"
+	}
+	if len(data) == 0 {
+		return nil, "image-missing"
+	}
+	if len(data) > services.MaxProductImageBytes {
+		return nil, "image-large"
+	}
+	return data, ""
+}
+
+func (h *ProductsHandler) uploadImage(w http.ResponseWriter, r *http.Request, id int) {
+	data, reason := readUploadedImage(w, r)
+	if reason != "" {
+		http.Redirect(w, r, "/products?error="+reason, http.StatusSeeOther)
+		return
+	}
+	_, err := h.ProductService.SetProductImage(r.Context(), workspaceID(r), id, data)
+	var ie *services.ImageError
+	switch {
+	case errors.As(err, &ie):
+		http.Redirect(w, r, "/products?error=image-type", http.StatusSeeOther)
+	case errors.Is(err, services.ErrProductNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ SetProductImage error:", err)
+		http.Error(w, "The picture could not be saved. Please try again.", http.StatusInternalServerError)
+	default:
+		log.Printf("✅ Product image saved: product=%d bytes=%d", id, len(data))
+		http.Redirect(w, r, "/products?msg=image", http.StatusSeeOther)
+	}
+}
+
+func (h *ProductsHandler) removeImage(w http.ResponseWriter, r *http.Request, id int) {
+	err := h.ProductService.RemoveProductImage(r.Context(), workspaceID(r), id)
+	switch {
+	case errors.Is(err, services.ErrImageNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ RemoveProductImage error:", err)
+		http.Error(w, "The picture could not be removed. Please try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/products?msg=image-removed", http.StatusSeeOther)
+	}
+}
+
+// initial is the first letter of name, upper-cased ("?" when empty).
+func initial(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		return strings.ToUpper(string(r))
+	}
+	return "?"
 }
