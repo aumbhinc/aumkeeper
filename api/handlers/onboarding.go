@@ -20,6 +20,7 @@ const SessionCookie = "aumkeeper_session"
 // echoes arbitrary query text.
 var (
 	homeErrors = map[string]string{
+		"toomany":     "We've already sent several sign-in links to this address. Use the newest one in your inbox (check spam too), or try again in an hour.",
 		"email":       "Enter a valid email address.",
 		"mail":        "We could not send the sign-in email. Please try again in a few minutes.",
 		"busy":        "Too many sign-in requests. Please wait 15 minutes and try again.",
@@ -125,6 +126,14 @@ func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Already signed in: no email needed.
+	if c, err := r.Cookie(SessionCookie); err == nil {
+		if acct, err := h.Service.Account(r.Context(), c.Value); err == nil {
+			http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
+			return
+		}
+	}
+
 	if !h.SignInLimit.Allow(clientIP(r)) {
 		log.Println("⚠️ sign-in rate limit hit")
 		homeWith(w, r, "busy")
@@ -138,6 +147,8 @@ func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
 		homeWith(w, r, "email")
 	case errors.Is(err, services.ErrMailUnavailable):
 		homeWith(w, r, "mail")
+	case errors.Is(err, services.ErrTooManyLinks):
+		homeWith(w, r, "toomany")
 	default:
 		log.Println("❌ sign-in start error:", err)
 		homeWith(w, r, "unavailable")
@@ -330,12 +341,18 @@ func secureCookies(baseURL string, dev bool) bool {
 	return strings.HasPrefix(baseURL, "https://") || !dev
 }
 
+// cookieMaxAge is the longest lifetime browsers accept for a cookie.
+const cookieMaxAge = 400 * 24 * 60 * 60
+
 func setSessionCookie(w http.ResponseWriter, value string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    value,
-		Path:     "/",
-		MaxAge:   int(services.SessionTTL.Seconds()),
+		Name:  SessionCookie,
+		Value: value,
+		Path:  "/",
+		// The browser keeps the cookie for its maximum (400 days); the
+		// server decides when the session ends (see SessionTTL), so a
+		// session renewed on the server stays signed in here too.
+		MaxAge:   cookieMaxAge,
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,

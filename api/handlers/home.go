@@ -6,10 +6,20 @@ import (
 
 	"aumkeeper/api/viewdata"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
 )
 
 type HomeHandler struct {
 	Renderer *render.Renderer
+	// Sessions, if set, sends people who are already signed in straight
+	// to the app instead of asking them for a sign-in email again.
+	Sessions *services.OnboardingService
+}
+
+// WithSessions sends signed-in visitors of / to their dashboard.
+func (h *HomeHandler) WithSessions(svc *services.OnboardingService) *HomeHandler {
+	h.Sessions = svc
+	return h
 }
 
 func NewHomeHandler(renderer *render.Renderer) *HomeHandler {
@@ -23,6 +33,16 @@ func (h *HomeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	q := r.URL.Query()
+	if h.Sessions != nil && r.URL.Path == "/" && q.Get("err") == "" && q.Get("msg") == "" {
+		if c, err := r.Cookie(SessionCookie); err == nil {
+			if acct, err := h.Sessions.Account(r.Context(), c.Value); err == nil {
+				http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
+				return
+			}
+		}
+	}
+
 	layout := viewdata.Layout{
 		Title:       "Home",
 		Description: "AumKeeper ERP platform",
@@ -30,7 +50,6 @@ func (h *HomeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Page:        "home",
 	}
 
-	q := r.URL.Query()
 	h.Renderer.OK(w, "home", &render.RenderData{
 		Title:       layout.Title,
 		Description: layout.Description,
