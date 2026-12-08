@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -234,7 +235,17 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 			if c.Status == domain.CustomerInactive {
 				continue
 			}
-			view.Customers = append(view.Customers, render.OrderOption{ID: c.ID, Label: services.CustomerName(c)})
+			name := services.CustomerName(c)
+			var sub []string
+			for _, s := range []string{c.Company, c.Email, c.PhoneNumber} {
+				if s != "" && s != name {
+					sub = append(sub, s)
+				}
+			}
+			view.Customers = append(view.Customers, render.OrderOption{
+				ID: c.ID, Label: name, Name: name, Sub: strings.Join(sub, " · "),
+				Search: strings.ToLower(strings.Join([]string{name, c.Company, c.Email, c.PhoneNumber}, " ")),
+			})
 		}
 		products, err := h.Products.ListProducts(r.Context(), ws)
 		if err != nil {
@@ -247,8 +258,21 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 			}
 			view.Products = append(view.Products, render.OrderOption{
 				ID: p.ID, Label: p.Name + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+				Name: p.Name, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
+				Search: strings.ToLower(p.Name + " " + p.SKU + " " + p.Category),
 			})
 		}
+		sort.SliceStable(view.Customers, func(i, j int) bool {
+			return strings.ToLower(view.Customers[i].Name) < strings.ToLower(view.Customers[j].Name)
+		})
+		seen := map[string]bool{}
+		for _, p := range view.Products {
+			if p.Category != "" && !seen[p.Category] {
+				seen[p.Category] = true
+				view.Categories = append(view.Categories, p.Category)
+			}
+		}
+		sort.Strings(view.Categories)
 	}
 
 	h.Renderer.RenderStatus(w, status, "addorder", data)

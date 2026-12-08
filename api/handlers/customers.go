@@ -221,6 +221,10 @@ func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *d
 	}
 
 	log.Printf("✅ Customer %s: id=%d", msg, out.ID)
+	if saved == nil && r.URL.Query().Get("next") == "order" {
+		http.Redirect(w, r, fmt.Sprintf("/addorder?customer=%d", out.ID), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, fmt.Sprintf("/customers?customer=%d&msg=%s", out.ID, msg), http.StatusSeeOther)
 }
 
@@ -255,6 +259,10 @@ func canManage(r *http.Request) bool {
 // renderForm shows the add form (saved is nil) or the edit form for saved.
 func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, saved *domain.Customer, form render.CustomerForm, errs map[string]string) {
 	view := render.CustomersView{Form: form, Action: "/addcustomer", States: services.USStates}
+	// From "New customer" on the add order page: come back to the order.
+	if saved == nil && r.URL.Query().Get("next") == "order" {
+		view.Action = "/addcustomer?next=order"
+	}
 	data := &render.RenderData{
 		Title:       "Add Customer",
 		Description: "Add a person or company you sell to",
