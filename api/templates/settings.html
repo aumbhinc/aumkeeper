@@ -1,0 +1,148 @@
+{{ define "settings" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --primary:#2563eb; --danger:#dc2626;
+  --bg:#f4f7fb; --card:#fff; --border:#dbe4ee;
+  --text:#0f172a; --muted:#64748b; --radius:20px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+.wrap{max-width:860px;margin:0 auto;padding:24px 20px 48px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:1.4rem;font-weight:650;margin:2px 0 18px}
+.back{font-size:13px;color:var(--muted);text-decoration:none}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 10px 30px rgba(15,23,42,.06)}
+.card h2{font-size:.95rem;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.full{grid-column:1/-1}
+label{display:block;font-size:12px;font-weight:600;margin-bottom:6px}
+.hint{font-weight:400;color:var(--muted)}
+input,select,textarea{width:100%;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:var(--primary)}
+.invalid{border-color:var(--danger)}
+.field-error{color:var(--danger);font-size:12px;margin-top:4px}
+.alert{background:#fef2f2;border:1px solid #fecaca;color:var(--danger);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+.buttons{display:flex;justify-content:flex-end;gap:10px}
+.btn{border:1px solid var(--border);background:#fff;color:var(--text);border-radius:999px;padding:10px 18px;font-size:14px;font-weight:500;cursor:pointer;text-decoration:none}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+@media (max-width:640px){ .grid{grid-template-columns:1fr} }
+.notice{background:#ecfdf5;border:1px solid #bbf7d0;color:#047857;border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+.readonly{background:#f8fafc;border:1px solid var(--border);color:var(--muted);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+fieldset:disabled input,fieldset:disabled select{background:#f8fafc;color:var(--muted)}
+.terms{display:flex;align-items:center;gap:10px}
+.terms input{max-width:120px}
+</style>
+</head>
+<body>
+{{ $v := .Settings }}{{ $f := $v.Form }}
+<div class="wrap">
+  <a class="back" href="/dashboard">← Dashboard</a>
+  <div class="eyebrow" style="margin-top:14px">Settings</div>
+  <h1>Business details</h1>
+
+  {{ if $v.Unavailable }}
+  <div class="card">Settings are unavailable right now.</div>
+  {{ else }}
+  {{ with $v.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+  {{ if .Errors }}<div class="alert" role="alert">Please fix the highlighted fields.</div>{{ end }}
+  {{ if not $v.CanEdit }}<div class="readonly">Only owners and admins can change these settings.</div>{{ end }}
+
+  <form method="post" action="/settings" novalidate>
+  <fieldset{{ if not $v.CanEdit }} disabled{{ end }}>
+    <div class="card">
+      <h2>Business</h2>
+      <div class="grid">
+        <div class="full">
+          <label for="name">Business name</label>
+          <input id="name" name="name" maxlength="120" required value="{{ $f.Name }}"{{ with index $.Errors "name" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "name" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="industry">Industry</label>
+          <select id="industry" name="industry"{{ with index $.Errors "industry" }} class="invalid" aria-invalid="true"{{ end }}>
+            <option value="">Choose…</option>
+            {{ range $v.Industries }}<option{{ if eq . $f.Industry }} selected{{ end }}>{{ . }}</option>{{ end }}
+          </select>
+          {{ with index $.Errors "industry" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="teamSize">Team size</label>
+          <select id="teamSize" name="teamSize"{{ with index $.Errors "teamSize" }} class="invalid" aria-invalid="true"{{ end }}>
+            <option value="">Choose…</option>
+            {{ range $v.TeamSizes }}<option{{ if eq . $f.TeamSize }} selected{{ end }}>{{ . }}</option>{{ end }}
+          </select>
+          {{ with index $.Errors "teamSize" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Address and contact <span class="hint">· printed on your invoices</span></h2>
+      <div class="grid">
+        <div class="full">
+          <label for="street">Street address <span class="hint">(optional)</span></label>
+          <input id="street" name="street" maxlength="200" autocomplete="street-address" value="{{ $f.Street }}"{{ with index $.Errors "street" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "street" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="city">City <span class="hint">(optional)</span></label>
+          <input id="city" name="city" maxlength="200" autocomplete="address-level2" value="{{ $f.City }}"{{ with index $.Errors "city" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "city" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="state">State</label>
+          <select id="state" name="state"{{ with index $.Errors "state" }} class="invalid" aria-invalid="true"{{ end }}>
+            <option value="">Choose…</option>
+            {{ range $v.States }}<option{{ if eq . $f.State }} selected{{ end }}>{{ . }}</option>{{ end }}
+          </select>
+          {{ with index $.Errors "state" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="zipCode">ZIP code <span class="hint">(optional)</span></label>
+          <input id="zipCode" name="zipCode" maxlength="20" autocomplete="postal-code" value="{{ $f.ZipCode }}"{{ with index $.Errors "zipCode" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "zipCode" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="phoneNumber">Phone <span class="hint">(optional)</span></label>
+          <input id="phoneNumber" name="phoneNumber" type="tel" maxlength="40" autocomplete="tel" value="{{ $f.PhoneNumber }}"{{ with index $.Errors "phoneNumber" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "phoneNumber" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div class="full">
+          <label for="email">Billing email <span class="hint">(optional)</span></label>
+          <input id="email" name="email" type="email" maxlength="254" autocomplete="email" value="{{ $f.Email }}"{{ with index $.Errors "email" }} class="invalid" aria-invalid="true"{{ end }}>
+          {{ with index $.Errors "email" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Invoices</h2>
+      <label for="invoiceTermsDays">Payment terms</label>
+      <div class="terms">
+        <input id="invoiceTermsDays" name="invoiceTermsDays" type="number" min="0" max="365" step="1" inputmode="numeric" value="{{ $f.InvoiceTermsDays }}"{{ with index $.Errors "invoiceTermsDays" }} class="invalid" aria-invalid="true"{{ end }}>
+        <span class="hint">days after the issue date (0 = due on receipt)</span>
+      </div>
+      {{ with index $.Errors "invoiceTermsDays" }}<div class="field-error">{{ . }}</div>{{ end }}
+      <p class="hint" style="font-size:12px;margin:10px 0 0">Applies to new invoices. Invoices already issued keep their due date.</p>
+    </div>
+
+    {{ if $v.CanEdit }}
+    <div class="buttons">
+      <a class="btn" href="/dashboard">Cancel</a>
+      <button class="btn primary" type="submit">Save settings</button>
+    </div>
+    {{ end }}
+  </fieldset>
+  </form>
+  {{ end }}
+</div>
+</body>
+</html>
+{{ end }}
