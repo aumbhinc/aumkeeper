@@ -45,6 +45,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
 <div class="wrap">
   <a class="back" href="/products">← Products</a>
   <div class="eyebrow" style="margin-top:14px">Inventory &amp; Catalog</div>

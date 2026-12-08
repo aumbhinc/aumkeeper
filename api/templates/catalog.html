@@ -46,6 +46,7 @@ textarea{min-height:96px;resize:vertical}
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
 {{ template "products_tabs" "catalog" }}
 {{ $c := .Catalog }}
 <div class="wrap">

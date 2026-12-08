@@ -262,6 +262,7 @@ a.fact span{color:var(--tint)}
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
 {{ template "orders_tabs" "orders" }}
 
 <header class="nav" id="nav">

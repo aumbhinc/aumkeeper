@@ -6,6 +6,7 @@
 {{ template "task_styles" }}
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account "Tabs" false) }}
 {{ template "auth_nav" . }}
 
 <main class="page">
