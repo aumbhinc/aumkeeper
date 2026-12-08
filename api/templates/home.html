@@ -4,12 +4,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>AumKeeper · Know your team is doing the work</title>
-<meta name="description" content="Tasks, time clock, performance ratings and training for small businesses, with products, customers, orders and invoices in the same simple app. 14-day free trial, no card needed.">
+<title>AumKeeper · Run your shop and your team from one simple app</title>
+<meta name="description" content="Orders, invoices, products, stock, customers and your team in one simple app for small businesses. Take orders, get paid in any way, keep stock right and know your team is doing the work. 14-day free trial, no card needed.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AumKeeper">
-<meta property="og:title" content="AumKeeper · Know your team is doing the work">
-<meta property="og:description" content="Assign tasks, track time, rate the work and train your team, with your products, customers and orders in one simple app.">
+<meta property="og:title" content="AumKeeper · Run your shop and your team from one simple app">
+<meta property="og:description" content="Orders and invoices, products and stock, customers, and your team, in one simple app made for your phone.">
 <meta name="twitter:card" content="summary">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66ff'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
@@ -97,7 +97,10 @@ a{color:inherit}
 .tag.late{background:#fde8ea;color:var(--red)}
 .tag.train{background:#ede9fe;color:#5b21b6}
 .tag.ok{background:#e3f6ee;color:var(--green)}
-@media(max-width:900px){.showcase{grid-template-columns:1fr;max-width:360px}.phone{grid-column:1}.side-card{display:none}}
+.tag.part{background:var(--tint-soft);color:var(--tint)}
+.kpi-big{font-size:28px;font-weight:800;letter-spacing:-.02em;margin:-2px 0 6px}
+.side-card .paid{color:var(--green);font-weight:600}
+@media(max-width:900px){.showcase{grid-template-columns:1fr;max-width:360px}.phone{grid-column:1}.side-card{display:none}.side-card:first-child{display:block}}
 
 /* Sections */
 section.block{padding:96px 0}
@@ -112,6 +115,17 @@ section.alt{background:var(--bg-2)}
 .step h3{font-size:20px;letter-spacing:-.01em;margin-bottom:6px}
 .step p{color:var(--muted);font-size:16px}
 
+.modules{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+.module{border:1px solid var(--line);border-radius:var(--radius);padding:26px;background:#fff}
+.module-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
+.module-head .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);flex:none}
+.module h3{font-size:20px;letter-spacing:-.01em}
+.module-head p{color:var(--muted);font-size:15px;margin-top:2px}
+.module ul{list-style:none;margin:0;padding:0}
+.module li{display:flex;gap:10px;padding:6px 0;font-size:15.5px;line-height:1.45}
+.module li .ic{width:18px;height:18px;color:var(--green);margin-top:3px}
+.also{text-align:center;color:var(--muted);max-width:720px;margin:28px auto 0;font-size:16px}
+@media(max-width:900px){.modules{grid-template-columns:1fr}}
 .features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .feature{border:1px solid var(--line);border-radius:var(--radius);padding:24px;background:#fff}
 .feature .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);margin-bottom:14px}
@@ -180,9 +194,9 @@ footer a:hover{color:var(--text)}
 <main>
 <section class="hero">
   <div class="wrap">
-    <span class="eyebrow">For small businesses with a team</span>
-    <h1>Know your team is doing the work.</h1>
-    <p class="lead">Assign tasks, track time, rate the work and train people up, with your products, customers, orders and invoices in the same simple app.</p>
+    <span class="eyebrow">Orders · Products · Customers · Team</span>
+    <h1>Run your shop and your team from one simple app.</h1>
+    <p class="lead">Take orders and get paid, keep stock right, know every customer, and see who on your team is doing great work. All in one place, made for your phone.</p>
 
     {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
@@ -198,10 +212,11 @@ footer a:hover{color:var(--text)}
 
   <div class="showcase reveal" aria-label="Example of a staff scorecard in AumKeeper">
     <div class="side-card" aria-hidden="true">
-      <h4>Today's tasks</h4>
-      <div class="task done"><span class="check done"></span><span class="t">Open the store</span><span class="tag ok">Rated 5</span></div>
-      <div class="task"><span class="check"></span><span class="t">Restock the counter</span><span class="tag late">Late</span></div>
-      <div class="task"><span class="check"></span><span class="t">Watch till training</span><span class="tag train">Training</span></div>
+      <h4>Today's sales</h4>
+      <div class="kpi-big">$1,284.50</div>
+      <div class="task"><span class="t">ORD-0102 · Rivera Wholesale</span><span class="tag ok">Paid</span></div>
+      <div class="task"><span class="t">ORD-0101 · Ann Lee</span><span class="tag part">Part paid</span></div>
+      <div class="task"><span class="t">Oat milk · 3 left</span><span class="tag late">Low stock</span></div>
     </div>
     <div class="phone" aria-hidden="true">
       <div class="screen">
@@ -219,41 +234,36 @@ footer a:hover{color:var(--text)}
       </div>
     </div>
     <div class="side-card" aria-hidden="true">
-      <h4>Leaderboard · this week</h4>
-      <div class="task"><strong>1</strong><span class="t">Jane Doe</span><span class="stars">4.6</span></div>
-      <div class="task"><strong>2</strong><span class="t">Sam Patel</span><span class="stars">4.2</span></div>
-      <div class="task"><strong>3</strong><span class="t">Luis Romero</span><span class="stars">3.9</span></div>
+      <h4>Invoice INV-0007</h4>
+      <div class="task"><span class="t">Total</span><strong>$1,284.50</strong></div>
+      <div class="task"><span class="t">Cash · Dec 2</span><span class="paid">−$500.00</span></div>
+      <div class="task"><span class="t">Zelle · Dec 5</span><span class="paid">−$500.00</span></div>
+      <div class="task"><strong class="t">Balance due</strong><strong>$284.50</strong></div>
     </div>
   </div>
 </section>
 
 <section class="block alt" id="how">
   <div class="wrap">
-    <div class="head reveal"><h2>Three steps to a team you can count on.</h2><p>No setup project, no consultants. Most businesses are running on day one.</p></div>
+    <div class="head reveal"><h2>One app for the whole day.</h2><p>No setup project, no consultants. Most businesses are running on day one.</p></div>
     <div class="steps">
-      <div class="step reveal"><div class="n">1</div><h3>Assign the work</h3><p>Give each person their tasks with a due date and priority. Everyone sees what's theirs.</p></div>
-      <div class="step reveal"><div class="n">2</div><h3>Rate what's done</h3><p>When a task is finished, rate it on completion, quality, timing and consistency in a few taps.</p></div>
-      <div class="step reveal"><div class="n">3</div><h3>Coach and improve</h3><p>Spot who needs help, assign training with videos and photos, and watch the ratings climb.</p></div>
+      <div class="step reveal"><div class="n">1</div><h3>Sell</h3><p>Take an order in a few taps. Stock comes off automatically, and the customer's history is always one tap away.</p></div>
+      <div class="step reveal"><div class="n">2</div><h3>Get paid</h3><p>Turn the order into an invoice and send the PDF. Record payments in full or in parts, by cash, card, check, bank transfer, Zelle and more.</p></div>
+      <div class="step reveal"><div class="n">3</div><h3>Run the team</h3><p>Assign the work, track time, rate what's done and coach people up, with a scorecard for everyone.</p></div>
     </div>
   </div>
 </section>
 
 <section class="block" id="features">
   <div class="wrap">
-    <div class="head reveal"><h2>Everything a small team runs on.</h2><p>One app for your people and your sales, made to work on your phone.</p></div>
-    <div class="features">
-      <div class="feature wide reveal">
-        <span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.8 5.8 21.1l1.4-7L2 9.3l7-.8z"/></svg></span>
-        <h3>Staff performance scorecards</h3>
-        <p>Every person gets a scorecard: tasks done, on-time rate, ratings by category, trends and manager feedback. A leaderboard shows who's excelling and who needs support, by day, week, month or job position. Cancelled tasks never count against anyone.</p>
-      </div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><h3>Tasks</h3><p>Assign, start, finish and rate work. Overdue tasks surface on your dashboard.</p></div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h3>Time clock &amp; timesheets</h3><p>Clock in and out, weekly hours with overtime, and a CSV for payroll.</p></div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></span><h3>Training plans</h3><p>After a low rating, open a plan, assign training tasks and track the improvement.</p></div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></span><h3>Products &amp; stock</h3><p>Prices, costs, margins and photos. Stock updates with every order, with low-stock alerts.</p></div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h3>Customers &amp; orders</h3><p>Customer history, orders and a shareable PDF product catalog.</p></div>
-      <div class="feature reveal"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span><h3>Invoices &amp; money</h3><p>Invoice orders, track what's owed and overdue, and see sales at a glance.</p></div>
+    <div class="head reveal"><h2>Everything a small business runs on.</h2><p>Four parts that work together, so an order, its stock, its customer and the person who handled it are always connected.</p></div>
+    <div class="modules">
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></svg></span><div><h3>Orders &amp; invoices</h3><p>Sell, bill and get paid.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Take orders in a few taps, from phone or desktop</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Invoice any order and download a professional PDF</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payments in full or in parts: cash, card, check, bank transfer, Zelle, Venmo, Cash App, PayPal</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>See what you&rsquo;re owed and what&rsquo;s overdue at a glance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Sales, collections and a simple ledger in your reports</li></ul></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8l-9-5-9 5v8l9 5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg></span><div><h3>Products &amp; stock</h3><p>Know what you have and what it earns.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Products with prices, costs, margins and photos</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Stock updates with every order, and comes back if an order is cancelled</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Low-stock alerts on your dashboard</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>A shareable PDF catalog to download or email to customers</li></ul></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><div><h3>Customers</h3><p>Every customer, with their whole story.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>People and companies with contact details and addresses</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Each customer&rsquo;s orders, invoices and unpaid balance</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Find anyone in seconds, then call or email in one tap</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Send them your product catalog</li></ul></div>
+      <div class="module reveal"><div class="module-head"><span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.8 5.8 21.1l1.4-7L2 9.3l7-.8z"/></svg></span><div><h3>Team</h3><p>Know your team is doing the work.</p></div></div><ul><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Assign tasks with priorities and due dates</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Time clock and weekly timesheets with overtime</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Rate finished work; scorecards, leaderboard and trends</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Training plans with videos and photos when someone needs help</li><li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>Payroll prep: hours and gross pay ready for your accountant</li></ul></div>
     </div>
+    <p class="also reveal">Plus a dashboard that shows today&rsquo;s sales, who&rsquo;s clocked in and what needs attention, team roles for owners, admins and members, and in-app feedback straight to us.</p>
   </div>
 </section>
 
@@ -299,6 +309,8 @@ footer a:hover{color:var(--text)}
       <details><summary>Can I pay in person?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes, for either plan. Place an order under Billing and we'll contact you to take payment, then switch your plan on. You can also pay by card online.</p></details>
       <details><summary>How is the Specialist plan priced?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>$2,000 a month for each location. It includes everything in Standard, plus a dedicated product specialist who trains your staff on site and helps with daily store operations.</p></details>
       <details><summary>Does it work on my phone?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. AumKeeper runs in your phone's browser, with nothing to install. Add it to your home screen for one-tap access.</p></details>
+      <details><summary>Can customers pay an invoice in parts?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. Record each payment as it comes in, by cash, card, check, bank transfer, Zelle, Venmo, Cash App, PayPal or anything else. AumKeeper keeps the balance, and the invoice is marked paid when it's settled.</p></details>
+      <details><summary>Does stock update by itself?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. Every order takes its items out of stock, a cancelled order puts them back, and the dashboard warns you when something runs low.</p></details>
       <details><summary>Is my staff's information safe?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Social Security numbers are encrypted when stored, sign-in uses one-time email links instead of passwords, and each business's data is kept separate. Ratings and feedback are visible only to owners and admins.</p></details>
       <details><summary>Can I cancel?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Card plans can be cancelled any time from Billing. In-person plans simply run until the end of the period you paid for.</p></details>
     </div>
@@ -307,7 +319,7 @@ footer a:hover{color:var(--text)}
 
 <section class="closing alt">
   <div class="wrap reveal">
-    <h2>Run a team you can count on.</h2>
+    <h2>Your shop and your team, finally in one place.</h2>
     <p>Free for 14 days. Set up in minutes.</p>
     <a class="btn primary" href="#start" style="min-width:220px">Start free trial</a>
   </div>
