@@ -1,0 +1,279 @@
+package handlers
+
+import (
+	"encoding/csv"
+	"fmt"
+	"log"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// AdminHandler is AumKeeper staff's overview of every business
+// (BillingConfig's AdminEmails). Everyone else gets 404.
+//
+//	GET /admin                  sign-ups, trials, paying, follow-ups
+//	GET /admin/businesses.csv   every business listed, for a spreadsheet
+//
+// Mount it behind RequireWorkspace (a signed-in user).
+type AdminHandler struct {
+	Renderer *render.Renderer
+	Admin    *services.AdminService
+	Billing  *services.BillingService
+	Loc      *time.Location
+}
+
+func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return &AdminHandler{Renderer: r, Admin: admin, Billing: billing, Loc: loc}
+}
+
+func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || h.Admin == nil || h.Billing == nil || !h.Billing.IsAdmin(acct.User.Email) {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case "/admin":
+		h.page(w, r, acct)
+	case "/admin/businesses.csv":
+		h.csv(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *AdminHandler) page(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	data := &render.RenderData{Title: "Admin", Page: "admin", Account: accountBar(acct)}
+	data.Auth.UserEmail = acct.User.Email
+	o, err := h.Admin.Overview(r.Context())
+	if err != nil {
+		log.Println("❌ admin overview:", err)
+		data.AdminOverview.Error = "The numbers can't be loaded right now. Try again in a minute."
+	} else {
+		data.AdminOverview = adminView(o, time.Now().In(h.Loc), h.Loc)
+	}
+	h.Renderer.OK(w, "admin", data)
+}
+
+// adminView turns the overview into what the page shows.
+func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render.AdminOverviewView {
+	var v render.AdminOverviewView
+
+	week := 0
+	for i, d := range o.SignupsByDay {
+		if i >= len(o.SignupsByDay)-7 {
+			week += d.Count
+		}
+		v.ChartTotal += d.Count
+		if d.Count > v.ChartMax {
+			v.ChartMax = d.Count
+		}
+	}
+	for i, d := range o.SignupsByDay {
+		bar := render.AdminBar{Label: d.Day.Format("Mon Jan 2"), Count: d.Count, Today: i == len(o.SignupsByDay)-1}
+		if v.ChartMax > 0 {
+			bar.Pct = d.Count * 100 / v.ChartMax
+		}
+		v.Chart = append(v.Chart, bar)
+	}
+
+	paying := o.PayingCard + o.PayingInPerson
+	v.Tiles = []render.AdminTile{
+		{Label: "New businesses", Value: strconv.Itoa(week), Note: fmt.Sprintf("last 7 days · %d in %d days", v.ChartTotal, domain.FunnelDays)},
+		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying"},
+		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person", o.PayingCard, o.PayingInPerson)},
+		{Label: "Monthly revenue", Value: money(o.MonthlyCents), Note: "from active plans"},
+		{Label: "Open plan orders", Value: strconv.Itoa(o.OpenOrders), Note: "waiting for payment", Href: "/admin/billing", Alert: o.OpenOrders > 0},
+		{Label: "New feedback", Value: strconv.Itoa(o.NewFeedback), Note: "not triaged yet", Href: "/admin/feedback?status=new", Alert: o.NewFeedback > 0},
+	}
+	if o.PastDue > 0 {
+		v.Tiles = append(v.Tiles, render.AdminTile{Label: "Card payment failed", Value: strconv.Itoa(o.PastDue), Note: "Stripe is retrying", Alert: true})
+	}
+
+	f := o.Funnel
+	pct := func(n int) int {
+		if f.Requested == 0 {
+			return 0
+		}
+		return n * 100 / f.Requested
+	}
+	v.Funnel = []render.AdminFunnelStep{
+		{Label: "Asked for a sign-in link", Count: f.Requested, Pct: pct(f.Requested), Note: "entered their email"},
+		{Label: "Clicked the link", Count: f.Verified, Pct: pct(f.Verified), Note: fmt.Sprintf("%d%% of sign-ups", pct(f.Verified))},
+		{Label: "Set up a business", Count: f.SetUp, Pct: pct(f.SetUp), Note: fmt.Sprintf("%d%% of sign-ups", pct(f.SetUp))},
+	}
+
+	counts := map[string]int{}
+	type ending struct {
+		at  time.Time
+		row render.AdminBusinessRow
+	}
+	var soon []ending
+	for _, b := range o.Recent {
+		row := adminBusinessRow(b, now, loc)
+		counts[row.Stage]++
+		v.Businesses = append(v.Businesses, row)
+		if row.Stage == "trial" && b.Sub.TrialEndsAt.Sub(now) <= 7*24*time.Hour {
+			soon = append(soon, ending{b.Sub.TrialEndsAt, row})
+		}
+	}
+	sort.SliceStable(soon, func(i, j int) bool { return soon[i].at.Before(soon[j].at) })
+	for _, e := range soon {
+		v.TrialsEnding = append(v.TrialsEnding, e.row)
+	}
+	v.Truncated = o.Businesses > len(o.Recent)
+	v.Filters = []render.AdminFilter{{Key: "", Label: "All", Count: len(o.Recent)}}
+	for _, st := range adminStages {
+		if counts[st.key] > 0 {
+			v.Filters = append(v.Filters, render.AdminFilter{Key: st.key, Label: st.label, Count: counts[st.key]})
+		}
+	}
+
+	var emails []string
+	for _, s := range o.Stuck {
+		row := render.AdminStuckRow{Email: s.Email, When: adminWhen(s.CreatedAt, now, loc), Clicked: s.Verified, Step: "Never clicked the sign-in link"}
+		if s.Verified {
+			row.Step = "Clicked the link, didn't set up a business"
+		}
+		v.Stuck = append(v.Stuck, row)
+		emails = append(emails, s.Email)
+	}
+	v.StuckEmails = strings.Join(emails, ", ")
+	return v
+}
+
+var adminStages = []struct{ key, label string }{
+	{"trial", "On trial"},
+	{"trial_ended", "Trial ended"},
+	{"paying", "Paying"},
+	{"past_due", "Payment failed"},
+	{"canceled", "Canceled"},
+}
+
+func adminStageLabel(stage string) string {
+	for _, s := range adminStages {
+		if s.key == stage {
+			return s.label
+		}
+	}
+	return stage
+}
+
+func adminBusinessRow(b domain.AdminBusiness, now time.Time, loc *time.Location) render.AdminBusinessRow {
+	row := render.AdminBusinessRow{
+		Name:     b.Name,
+		Owner:    b.OwnerEmail,
+		SignedUp: adminWhen(b.CreatedAt, now, loc),
+		Stage:    b.Stage(now),
+		Idle:     b.Staff+b.Products+b.Customers+b.Orders == 0,
+	}
+	row.StageLabel = adminStageLabel(row.Stage)
+	var about []string
+	for _, s := range []string{b.Industry, b.TeamSize, b.State} {
+		if s != "" {
+			about = append(about, s)
+		}
+	}
+	row.About = strings.Join(about, " · ")
+
+	switch row.Stage {
+	case "trial":
+		days := b.Sub.TrialDaysLeft(now)
+		row.Plan = "Trial · " + plural(days, "day") + " left"
+	case "trial_ended":
+		row.Plan = "Trial ended " + b.Sub.TrialEndsAt.In(loc).Format("Jan 2")
+	default:
+		row.Plan = adminPlanName(b.Sub)
+		if b.Sub.PaymentMethod == domain.PayInPerson {
+			row.Plan += " · in person"
+			if b.Sub.PaidThrough != nil {
+				row.Plan += " · paid through " + b.Sub.PaidThrough.UTC().Format("Jan 2")
+			}
+		} else {
+			row.Plan += " · card"
+		}
+	}
+
+	staff := strconv.Itoa(b.Staff) + " staff"
+	row.Usage = strings.Join([]string{staff, plural(b.Products, "product"), plural(b.Customers, "customer"), plural(b.Orders, "order")}, " · ")
+	if b.Members > 1 {
+		row.Usage = plural(b.Members, "user") + " · " + row.Usage
+	}
+	if b.LastOrderAt != nil {
+		row.LastOrder = "Last order " + adminWhen(*b.LastOrderAt, now, loc)
+	}
+	return row
+}
+
+func adminPlanName(s domain.Subscription) string {
+	p, ok := domain.PlanByKey(s.Plan)
+	if !ok {
+		return "No plan"
+	}
+	if p.PerLocation && s.Locations > 1 {
+		return fmt.Sprintf("%s × %d", p.Name, s.Locations)
+	}
+	return p.Name
+}
+
+// adminWhen is "today", "yesterday", "Dec 3" or "Dec 3, 2025".
+func adminWhen(t, now time.Time, loc *time.Location) string {
+	t, now = t.In(loc), now.In(loc)
+	y1, m1, d1 := t.Date()
+	y2, m2, d2 := now.Date()
+	day := time.Date(y1, m1, d1, 0, 0, 0, 0, loc)
+	today := time.Date(y2, m2, d2, 0, 0, 0, 0, loc)
+	switch {
+	case day.Equal(today):
+		return "Today"
+	case day.Equal(today.AddDate(0, 0, -1)):
+		return "Yesterday"
+	case y1 == y2:
+		return t.Format("Jan 2")
+	}
+	return t.Format("Jan 2, 2006")
+}
+
+// csv downloads every listed business, for marketing follow-ups.
+func (h *AdminHandler) csv(w http.ResponseWriter, r *http.Request) {
+	o, err := h.Admin.Overview(r.Context())
+	if err != nil {
+		log.Println("❌ admin export:", err)
+		http.Error(w, "The export can't be made right now. Try again in a minute.", http.StatusInternalServerError)
+		return
+	}
+	now := time.Now().In(h.Loc)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="aumkeeper-businesses-%s.csv"`, now.Format("2006-01-02")))
+	writeAdminCSV(w, o.Recent, now, h.Loc)
+}
+
+func writeAdminCSV(w http.ResponseWriter, list []domain.AdminBusiness, now time.Time, loc *time.Location) {
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"Business", "Owner email", "Industry", "Team size", "State", "Signed up",
+		"Stage", "Plan", "Users", "Staff", "Products", "Customers", "Orders", "Last order"})
+	day := func(t *time.Time) string {
+		if t == nil {
+			return ""
+		}
+		return t.In(loc).Format("2006-01-02")
+	}
+	for _, b := range list {
+		row := adminBusinessRow(b, now, loc)
+		created := b.CreatedAt
+		_ = cw.Write([]string{csvSafe(b.Name), csvSafe(b.OwnerEmail), csvSafe(b.Industry), csvSafe(b.TeamSize), csvSafe(b.State), day(&created),
+			row.StageLabel, row.Plan, strconv.Itoa(b.Members), strconv.Itoa(b.Staff), strconv.Itoa(b.Products),
+			strconv.Itoa(b.Customers), strconv.Itoa(b.Orders), day(b.LastOrderAt)})
+	}
+	cw.Flush()
+}

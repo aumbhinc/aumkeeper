@@ -217,6 +217,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
 	var feedbackService *services.FeedbackService
+	var adminService *services.AdminService
 	var dashboardService *services.DashboardService
 	var taskService *services.TaskService
 	var productService *services.ProductService
@@ -258,6 +259,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			mailer,
 		)
 		billingService = newBillingService(repos).WithMailer(mailer)
+		adminService = services.NewAdminService(repository.NewAdminRepository(repos), config.Location())
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
 		if feedbackInbox == "" {
 			feedbackInbox = os.Getenv("SALES_EMAIL")
@@ -357,6 +359,10 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	adminBilling := handlers.RequireWorkspace(onboardingService, handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
+	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
+	adminOverview := handlers.RequireWorkspace(onboardingService, handlers.NewAdminHandler(renderer, adminService, billingService, config.Location()))
+	mux.Handle("GET /admin", adminOverview)
+	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 

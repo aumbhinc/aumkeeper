@@ -110,6 +110,9 @@ type RenderData struct {
 	// FeedbackAdmin is the view model for the team's feedback inbox.
 	FeedbackAdmin FeedbackAdminView
 
+	// AdminOverview is AumKeeper staff's view of every business (/admin).
+	AdminOverview AdminOverviewView
+
 	// ProductForm holds submitted values for the add product page.
 	ProductForm ProductFormData
 	// Products is the catalog list for the products page.

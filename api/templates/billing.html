@@ -57,7 +57,7 @@
         {{ else }}
         <p class="empty">Only the workspace owner or an admin can change billing.</p>
         {{ end }}
-        {{ if .IsAdmin }}<a class="link-button" href="/admin/billing">Plan orders (AumKeeper staff)</a>{{ end }}
+        {{ if .IsAdmin }}<a class="link-button" href="/admin">Admin overview (AumKeeper staff)</a> <a class="link-button" href="/admin/billing">Plan orders</a>{{ end }}
         </div>
     </section>
 

@@ -1,0 +1,176 @@
+{{ define "admin" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.page.wide.adm{max-width:1100px}
+.adm h1{margin-bottom:4px}
+.adm h2{font-size:18px;margin:0 0 4px}
+.adm .sub{color:#64748b;font-size:14px;margin:0 0 14px}
+.adm-links{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
+.adm-links a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:12px;background:#f1f5f9;color:#0a66ff;text-decoration:none;font-weight:600;font-size:14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:16px}
+.tile{display:block;border:1px solid #e5eaf1;border-radius:14px;padding:12px 14px;background:#fff;color:inherit;text-decoration:none}
+a.tile:hover{border-color:#0a66ff}
+.tile .k{font-size:12px;font-weight:600;color:#64748b}
+.tile .v{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:2px 0;font-variant-numeric:tabular-nums}
+.tile .n{font-size:12px;color:#64748b}
+.tile.alert{border-color:#fbbf24;background:#fffbeb}
+.chart{display:flex;align-items:flex-end;gap:3px;height:140px;padding-top:18px}
+.chart .b{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative}
+.chart .b span{display:block;width:100%;background:#0a66ff;border-radius:3px 3px 0 0;min-height:2px;opacity:.85}
+.chart .b.zero span{background:#e2e8f0}
+.chart .b.today span{opacity:1;background:#0050d6}
+.chart .b em{position:absolute;top:-16px;font-style:normal;font-size:10px;color:#475569}
+.axis{display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-top:6px}
+.funnel .step{margin:10px 0}
+.funnel .row{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.funnel .row strong{font-variant-numeric:tabular-nums}
+.funnel .track{height:10px;border-radius:5px;background:#eef2f7;overflow:hidden;margin-top:6px}
+.funnel .track span{display:block;height:100%;background:#0a66ff;border-radius:5px}
+.funnel .note{font-size:12px;color:#64748b;margin-top:2px}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:4px 0 12px;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;min-height:40px;padding:0 14px;border-radius:999px;border:0;background:#f1f5f9;color:#334155;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.chips button[aria-pressed="true"]{background:#0a66ff;color:#fff}
+.chips .n{font-weight:500;opacity:.75;margin-left:4px}
+.biz{border-top:1px solid #eef2f7;padding:12px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}
+.biz:first-of-type{border-top:0}
+.biz .name{font-weight:700;font-size:16px;overflow-wrap:anywhere}
+.biz .m{font-size:13px;color:#64748b;overflow-wrap:anywhere}
+.biz .m a{color:inherit}
+.biz .right{text-align:right;font-size:13px;color:#64748b;max-width:46vw}
+.biz .usage{grid-column:1/-1;font-size:13px;color:#334155;margin-top:4px}
+.biz .usage .idle{color:#b45309;font-weight:600}
+.stage{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:#f1f5f9;color:#475569;margin-bottom:2px}
+.stage.trial{background:#e0f2fe;color:#0369a1}
+.stage.paying{background:#dcfce7;color:#15803d}
+.stage.trial_ended,.stage.past_due{background:#fef3c7;color:#92400e}
+.stuck{border-top:1px solid #eef2f7;padding:10px 0;display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.stuck:first-of-type{border-top:0}
+.stuck a{overflow-wrap:anywhere;color:#0f172a}
+.stuck .m{font-size:12px;color:#64748b}
+.stuck .w{font-size:13px;color:#64748b;white-space:nowrap}
+.copy{min-height:44px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.two>.card{margin:0}
+@media(max-width:760px){.two{grid-template-columns:1fr}.chart{height:110px}.chart .b em{display:none}.tiles{grid-template-columns:1fr 1fr}.tile .v{font-size:22px}}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+<main class="page wide adm">
+{{ with .AdminOverview }}
+  <section class="card">
+    <h1>Admin</h1>
+    <p class="lead">Every business using AumKeeper: who signed up, who's trying it, who pays, and who needs a follow-up. Only AumKeeper staff can see this page.</p>
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <div class="adm-links">
+      <a href="/admin/billing"><span class="material-icons" aria-hidden="true">receipt_long</span>Plan orders</a>
+      <a href="/admin/feedback"><span class="material-icons" aria-hidden="true">forum</span>Feedback</a>
+      <a href="/admin/businesses.csv"><span class="material-icons" aria-hidden="true">download</span>Download businesses (CSV)</a>
+    </div>
+    {{ if .Tiles }}
+    <div class="tiles">
+      {{ range .Tiles }}{{ if .Href }}<a class="tile{{ if .Alert }} alert{{ end }}" href="{{ .Href }}">{{ else }}<div class="tile{{ if .Alert }} alert{{ end }}">{{ end }}
+        <div class="k">{{ .Label }}</div><div class="v">{{ .Value }}</div><div class="n">{{ .Note }}</div>
+      {{ if .Href }}</a>{{ else }}</div>{{ end }}{{ end }}
+    </div>
+    {{ end }}
+  </section>
+
+  {{ if .Chart }}
+  <div class="two">
+    <section class="card">
+      <h2>New businesses</h2>
+      <p class="sub">{{ .ChartTotal }} in the last {{ len .Chart }} days</p>
+      <div class="chart" role="img" aria-label="New businesses per day: {{ .ChartTotal }} in {{ len .Chart }} days">
+        {{ range .Chart }}<div class="b{{ if eq .Count 0 }} zero{{ end }}{{ if .Today }} today{{ end }}" title="{{ .Label }}: {{ .Count }}">{{ if .Count }}<em>{{ .Count }}</em>{{ end }}<span style="height:{{ .Pct }}%"></span></div>{{ end }}
+      </div>
+      <div class="axis"><span>{{ (index .Chart 0).Label }}</span><span>Today</span></div>
+    </section>
+    <section class="card funnel">
+      <h2>Sign-up funnel</h2>
+      <p class="sub">Last {{ len .Chart }} days. People who joined by invitation aren't counted.</p>
+      {{ range .Funnel }}
+      <div class="step">
+        <div class="row"><span>{{ .Label }}</span><strong>{{ .Count }}</strong></div>
+        <div class="track"><span style="width:{{ .Pct }}%"></span></div>
+        <div class="note">{{ .Note }}</div>
+      </div>
+      {{ end }}
+    </section>
+  </div>
+  {{ end }}
+
+  {{ if .TrialsEnding }}
+  <section class="card">
+    <h2>Trials ending this week</h2>
+    <p class="sub">Your best moment to call. Idle ones haven't added anything yet.</p>
+    {{ range .TrialsEnding }}{{ template "admin_biz" . }}{{ end }}
+  </section>
+  {{ end }}
+
+  {{ if .Filters }}
+  <section class="card">
+    <h2>Businesses</h2>
+    <p class="sub">Newest first.{{ if .Truncated }} Showing the newest {{ len .Businesses }}; the CSV has the same list.{{ end }}</p>
+    {{ if gt (len .Filters) 2 }}
+    <div class="chips" role="group" aria-label="Show">
+      {{ range $i, $f := .Filters }}<button type="button" data-stage="{{ .Key }}" aria-pressed="{{ if eq $i 0 }}true{{ else }}false{{ end }}">{{ .Label }}<span class="n">{{ .Count }}</span></button>{{ end }}
+    </div>
+    {{ end }}
+    <div id="biz-list">
+      {{ range .Businesses }}{{ template "admin_biz" . }}{{ else }}<p class="empty">No businesses yet.</p>{{ end }}
+    </div>
+  </section>
+  {{ end }}
+
+  {{ if .Stuck }}
+  <section class="card">
+    <h2>Didn't finish signing up</h2>
+    <p class="sub">Last {{ len .Chart }} days, newest first. A friendly email often brings them back.</p>
+    <button type="button" class="btn copy" data-copy="{{ .StuckEmails }}"><span class="material-icons" aria-hidden="true">content_copy</span> Copy all {{ len .Stuck }} emails</button>
+    <div style="margin-top:8px">
+      {{ range .Stuck }}
+      <div class="stuck">
+        <div><a href="mailto:{{ .Email }}">{{ .Email }}</a><div class="m">{{ .Step }}</div></div>
+        <span class="w">{{ .When }}</span>
+      </div>
+      {{ end }}
+    </div>
+  </section>
+  {{ end }}
+{{ end }}
+</main>
+<script>
+(() => {
+  const chips = document.querySelectorAll(".chips button");
+  chips.forEach(b => b.addEventListener("click", () => {
+    chips.forEach(c => c.setAttribute("aria-pressed", c === b ? "true" : "false"));
+    const st = b.dataset.stage;
+    document.querySelectorAll("#biz-list .biz").forEach(r => { r.hidden = st !== "" && r.dataset.stage !== st; });
+  }));
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+    const label = b.lastChild.textContent;
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.lastChild.textContent = " Copied"; }
+    catch (e) { prompt("Copy these emails:", b.dataset.copy); return; }
+    setTimeout(() => { b.lastChild.textContent = label; }, 2000);
+  }));
+})();
+</script>
+</body>
+</html>
+{{ end }}
+
+{{ define "admin_biz" }}
+<div class="biz" data-stage="{{ .Stage }}">
+  <div>
+    <div class="name">{{ .Name }}</div>
+    <div class="m">{{ with .Owner }}<a href="mailto:{{ . }}">{{ . }}</a>{{ end }}{{ with .About }} · {{ . }}{{ end }}</div>
+  </div>
+  <div class="right"><span class="stage {{ .Stage }}">{{ .StageLabel }}</span><div>{{ .Plan }}</div><div>Joined {{ .SignedUp }}</div></div>
+  <div class="usage">{{ if .Idle }}<span class="idle">Hasn't added anything yet</span>{{ else }}{{ .Usage }}{{ with .LastOrder }} · {{ . }}{{ end }}{{ end }}</div>
+</div>
+{{ end }}
