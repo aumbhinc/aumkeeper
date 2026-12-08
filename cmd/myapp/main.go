@@ -224,6 +224,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var reportService *services.ReportService
 	var ledgerService *services.LedgerService
 	var payrollService *services.PayrollService
+	var performanceService *services.PerformanceService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -241,6 +242,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			repository.NewTimeEntryRepository(repos),
 		)
 		taskService = services.NewTaskService(repository.NewTaskRepository(repos))
+		performanceService = services.NewPerformanceService(
+			repository.NewPerformanceRepository(repos), staffRepo, taskService, config.Location(),
+		)
 		dashboardService = services.NewDashboardService(
 			repository.NewDashboardRepository(repos),
 			timeClockService,
@@ -296,6 +300,8 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/addtask", tasksHandler)
 	mux.Handle("POST /tasks/{id}/action", tasksHandler)
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
+	// Staff performance: owners and admins only (checked by the handler).
+	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))

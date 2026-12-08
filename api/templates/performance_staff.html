@@ -1,0 +1,312 @@
+{{ define "performance_staff" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "perf_styles" }}
+{{ template "perf_staff_styles" }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "performance" }}
+
+<main class="page wide perf">
+{{ with .Performance }}
+<a class="back-link" href="/performance"><span class="material-icons" aria-hidden="true">arrow_back</span>All staff</a>
+
+{{ if .Unavailable }}
+<section class="card"><p class="empty">This scorecard can't be loaded right now. Please refresh in a few seconds.</p></section>
+{{ else }}
+{{ $v := . }}
+{{ with .Card }}
+{{ $c := . }}{{ $errs := .Errors }}{{ $next := .Next }}
+
+{{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+{{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+<section class="card profile">
+    {{ with .Person }}
+    {{ if .PhotoURL }}<img class="avatar lg" src="{{ .PhotoURL }}" alt="Photo of {{ .Name }}" width="88" height="88">{{ else }}<span class="avatar lg" aria-hidden="true">{{ .Initials }}</span>{{ end }}
+    <div class="grow">
+        <div class="eyebrow">Performance scorecard</div>
+        <h1>{{ .Name }}</h1>
+        <div class="muted">{{ with .Role }}{{ . }}{{ else }}No position set{{ end }}{{ if .Inactive }} · <span class="tag">Inactive</span>{{ end }}{{ if .Rank }} · Rank #{{ .Rank }}{{ end }}</div>
+        <form class="photo-form" method="POST" action="/performance/staff/{{ .ID }}/photo" enctype="multipart/form-data">
+            <label class="mini" for="photo">{{ if .PhotoURL }}Change photo{{ else }}Add photo{{ end }}</label>
+            <input id="photo" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" onchange="this.form.submit()" class="sr-only">
+            <noscript><button class="mini" type="submit">Upload</button></noscript>
+        </form>
+    </div>
+    {{ end }}
+</section>
+
+{{ template "perf_filters" (dict "V" $v "Action" $next "Roles" false) }}
+
+<div class="kpis">
+    {{ range .KPIs }}
+    <div class="kpi {{ .Tone }}"><div class="label">{{ .Label }}</div><div class="value">{{ .Value }}</div><div class="sub">{{ .Sub }}</div></div>
+    {{ end }}
+</div>
+
+<div class="grid2">
+    <section class="card">
+        <h2>Performance categories</h2>
+        <p class="muted small">Averages of submitted reviews in this period. Unrated tasks are not counted.</p>
+        <div class="cats">
+            {{ range .Categories }}
+            <div class="cat">
+                <div class="cat-head"><strong>{{ .Label }}</strong><span class="{{ if .Low }}down{{ end }}">{{ if .Rated }}{{ .Value }} <span class="stars" aria-hidden="true">★</span>{{ else }}<span class="muted">Not rated</span>{{ end }}</span></div>
+                <div class="muted small">{{ .Question }}{{ if .Rated }} · {{ .Count }} review{{ if ne .Count 1 }}s{{ end }}{{ end }}</div>
+                <span class="meter wide block"><span class="fill{{ if .Low }} bad{{ else if ge .Pct 80 }} good{{ end }}" style="width:{{ .Pct }}%"></span></span>
+            </div>
+            {{ end }}
+        </div>
+    </section>
+    <section class="card">
+        <h2>Rating trend</h2>
+        <p class="muted small">Weekly average over the last 12 weeks.</p>
+        {{ template "perf_bars" .WeeklyRating }}
+    </section>
+    <section class="card">
+        <h2>Monthly rating</h2>
+        <p class="muted small">Last 6 months.</p>
+        {{ template "perf_bars" .MonthlyRating }}
+    </section>
+    <section class="card">
+        <h2>Task completion trend</h2>
+        <p class="muted small">Tasks due each week (light) and done (dark).</p>
+        {{ template "perf_task_bars" .WeeklyTasks }}
+    </section>
+</div>
+
+{{ if .Awaiting }}
+<section class="card" id="awaiting">
+    <h2>Waiting for a rating</h2>
+    <p class="muted small">Finished tasks nobody has rated yet. They don't count toward the average until they are rated.</p>
+    <ul class="people-list">
+        {{ range .Awaiting }}
+        <li><div class="grow"><strong>{{ .Title }}</strong>{{ if .Training }} <span class="tag training">Training</span>{{ end }}<div class="muted small">{{ .Done }}</div></div>
+            <a class="btn btn-primary" href="/performance/tasks/{{ .ID }}/review?next={{ $next }}">Rate</a></li>
+        {{ end }}
+    </ul>
+</section>
+{{ end }}
+
+<section class="card" id="history">
+    <h2>Performance history</h2>
+    <p class="muted small">Every rating is kept as it was given, with the name and position at the time.</p>
+    {{ if .Reviews }}
+    <div class="table-wrap">
+    <table class="board">
+        <thead><tr><th>Task</th><th>Completed</th><th>Overall</th>{{ range (index .Reviews 0).Scores }}<th class="num hide-sm">{{ .Label }}</th>{{ end }}<th class="hide-sm">Reviewer</th><th></th></tr></thead>
+        <tbody>
+        {{ range .Reviews }}
+        <tr>
+            <td><strong>{{ .Title }}</strong>{{ if .Training }} <span class="tag training">Training</span>{{ end }}
+                {{ if ne .Position $c.Person.Role }}{{ with .Position }}<div class="muted small">As {{ . }}</div>{{ end }}{{ end }}
+                {{ with .Comment }}<div class="comment">“{{ . }}”</div>{{ end }}</td>
+            <td class="nowrap">{{ .Date }}{{ with .OnTime }}<div class="muted small">{{ . }}</div>{{ end }}</td>
+            <td class="nowrap"><strong class="{{ if .Low }}down{{ end }}">{{ .Overall }}</strong>{{ if .Low }} <span class="tag low">Low</span>{{ end }}</td>
+            {{ range .Scores }}<td class="num hide-sm">{{ if .Value }}{{ .Value }}{{ else }}<span class="muted" title="Not applicable">n/a</span>{{ end }}</td>{{ end }}
+            <td class="hide-sm">{{ .Reviewer }}</td>
+            <td>{{ if .CanEdit }}<a class="mini" href="/performance/tasks/{{ .TaskID }}/review?next={{ $next }}">Edit</a>{{ end }}</td>
+        </tr>
+        {{ end }}
+        </tbody>
+    </table>
+    </div>
+    {{ if ge (len .Reviews) .ReviewsMax }}<p class="muted small">Showing the latest {{ .ReviewsMax }} ratings.</p>{{ end }}
+    {{ else }}
+    <p class="empty">No ratings yet. Mark a task done, then rate it from the task list or above.</p>
+    {{ end }}
+</section>
+
+<div class="grid2">
+<section class="card" id="feedback">
+    <h2>Manager comments &amp; feedback</h2>
+    <form method="POST" action="/performance/staff/{{ .Person.ID }}/feedback" novalidate>
+        <div class="field full{{ if index $errs "feedback" }} has-error{{ end }}">
+            <label for="feedback" class="sr-only">Feedback</label>
+            <textarea id="feedback" name="feedback" rows="3" maxlength="2000" placeholder="What went well, what to work on…">{{ .FeedbackText }}</textarea>
+            {{ with index $errs "feedback" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <button class="btn btn-primary" type="submit">Add feedback</button>
+    </form>
+    <ul class="feed">
+        {{ range .Feedback }}
+        <li><div class="muted small"><strong>{{ .Author }}</strong> · {{ .When }}</div><p>{{ .Body }}</p></li>
+        {{ else }}
+        <li class="empty">No feedback yet.</li>
+        {{ end }}
+    </ul>
+</section>
+
+<section class="card" id="plans">
+    <h2>Training &amp; improvement</h2>
+    {{ if .PlanSuggested }}<div class="alert alert-error" role="status">The latest rating is below 3.0. Consider starting an improvement plan with extra training.</div>{{ end }}
+    {{ if not .HasOpenPlan }}
+    <form method="POST" action="/performance/staff/{{ .Person.ID }}/plans" novalidate>
+        <div class="field full{{ if index $errs "notes" }} has-error{{ end }}">
+            <label for="notes">Start an improvement plan</label>
+            <textarea id="notes" name="notes" rows="3" maxlength="2000" placeholder="What needs to improve, and how you'll support it">{{ .PlanNotes }}</textarea>
+            {{ with index $errs "notes" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <button class="btn btn-primary" type="submit">Start plan</button>
+    </form>
+    {{ else }}
+    <p class="muted small">An improvement plan is open below. Close it before starting another.</p>
+    {{ end }}
+    {{ if not .Plans }}<p class="empty">No improvement plans.</p>{{ end }}
+</section>
+</div>
+
+{{ range .Plans }}
+{{ $pid := printf "%d" .ID }}{{ $mine := eq (index $errs "plan") $pid }}
+<section class="card plan{{ if .Open }} open{{ end }}" id="plan-{{ .ID }}">
+    <div class="card-head">
+        <h2>Improvement plan <span class="tag{{ if .Open }} plan{{ end }}">{{ if .Open }}Open{{ else }}Closed{{ end }}</span></h2>
+        <span class="muted small">Started {{ .Opened }}{{ with .By }} by {{ . }}{{ end }}{{ with .Closed }} · Closed {{ . }}{{ end }}</span>
+    </div>
+    <p class="plan-notes">{{ .Notes }}</p>
+    {{ with .Outcome }}<p class="muted"><strong>Outcome:</strong> {{ . }}</p>{{ end }}
+
+    <div class="plan-stats">
+        <div><div class="label">Before the plan</div><div class="value">{{ with .Baseline }}{{ . }}{{ else }}—{{ end }}</div><div class="muted small">{{ .BaselineReviews }} review{{ if ne .BaselineReviews 1 }}s{{ end }}, prior 90 days</div></div>
+        <div><div class="label">Since the plan</div><div class="value">{{ with .After }}{{ . }}{{ else }}—{{ end }}</div><div class="muted small">{{ .AfterReviews }} review{{ if ne .AfterReviews 1 }}s{{ end }}</div></div>
+        <div><div class="label">Result</div><div class="value small-value {{ if .Up }}up{{ else if .Down }}down{{ end }}">{{ with .Result }}{{ . }}{{ else }}Waiting for new ratings{{ end }}</div></div>
+        <div><div class="label">Training done</div><div class="value">{{ .TrainingDone }} / {{ .TrainingTotal }}</div><span class="meter wide block"><span class="fill good" style="width:{{ .TrainingPct }}%"></span></span></div>
+    </div>
+
+    <h3>Training tasks</h3>
+    <ul class="task-list">
+        {{ range .Training }}
+        {{ template "task_item" (dict "Row" . "Next" (printf "%s#plan-%s" $next $pid) "CanDelete" true "ShowStaff" false) }}
+        {{ else }}
+        <li class="empty">No training tasks yet.</li>
+        {{ end }}
+    </ul>
+    {{ if .Open }}
+    <details{{ if and $mine (or (index $errs "training_title") (index $errs "training_dueDate") (index $errs "training_notes") (index $errs "training_form")) }} open{{ end }}>
+        <summary>Assign a training task</summary>
+        <form method="POST" action="/performance/plans/{{ .ID }}/training" class="form-grid" novalidate>
+            <div class="field full{{ if and $mine (index $errs "training_title") }} has-error{{ end }}">
+                <label for="t-title-{{ .ID }}">Training task</label>
+                <input id="t-title-{{ .ID }}" name="title" maxlength="200" placeholder="e.g. Watch the till-closing video and practise twice">
+                {{ if $mine }}{{ with index $errs "training_title" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field{{ if and $mine (index $errs "training_dueDate") }} has-error{{ end }}">
+                <label for="t-due-{{ .ID }}">Due date <span class="muted">(optional)</span></label>
+                <input id="t-due-{{ .ID }}" name="dueDate" type="date">
+                {{ if $mine }}{{ with index $errs "training_dueDate" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field full">
+                <label for="t-notes-{{ .ID }}">Instructions <span class="muted">(optional)</span></label>
+                <textarea id="t-notes-{{ .ID }}" name="notes" rows="2" maxlength="2000"></textarea>
+                {{ if $mine }}{{ with index $errs "training_notes" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field full"><button class="btn btn-primary" type="submit">Assign training</button></div>
+        </form>
+    </details>
+    {{ end }}
+
+    <h3>Training materials</h3>
+    <ul class="resources">
+        {{ range .Resources }}
+        <li>
+            {{ if .ImageURL }}
+            <a href="{{ .ImageURL }}" target="_blank" rel="noopener"><img src="{{ .ImageURL }}" alt="{{ .Title }}" loading="lazy"></a>
+            <div><span class="tag">Photo</span> {{ .Title }}</div>
+            {{ else }}
+            <div><span class="tag">{{ if eq .Kind "video" }}Video{{ else if eq .Kind "photo" }}Photo{{ else }}Link{{ end }}</span>
+                <a href="{{ .URL }}" target="_blank" rel="noopener noreferrer">{{ .Title }}</a></div>
+            {{ end }}
+        </li>
+        {{ else }}
+        <li class="empty">No videos, photos or links attached.</li>
+        {{ end }}
+    </ul>
+    {{ if .Open }}
+    <details{{ if and $mine (or (index $errs "resource_title") (index $errs "resource_url") (index $errs "resource_file") (index $errs "resource_kind")) }} open{{ end }}>
+        <summary>Attach a training video, photo or link</summary>
+        <form method="POST" action="/performance/plans/{{ .ID }}/resources" enctype="multipart/form-data" class="form-grid" novalidate>
+            <div class="field">
+                <label for="r-kind-{{ .ID }}">Type</label>
+                <select id="r-kind-{{ .ID }}" name="kind">
+                    <option value="video">Video link</option>
+                    <option value="photo">Photo</option>
+                    <option value="link">Web page or document link</option>
+                </select>
+                {{ if $mine }}{{ with index $errs "resource_kind" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field{{ if and $mine (index $errs "resource_title") }} has-error{{ end }}">
+                <label for="r-title-{{ .ID }}">Title</label>
+                <input id="r-title-{{ .ID }}" name="title" maxlength="200" placeholder="e.g. Shelf facing standard">
+                {{ if $mine }}{{ with index $errs "resource_title" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field full{{ if and $mine (index $errs "resource_url") }} has-error{{ end }}">
+                <label for="r-url-{{ .ID }}">Address <span class="muted">(for videos and links)</span></label>
+                <input id="r-url-{{ .ID }}" name="url" type="url" placeholder="https://">
+                {{ if $mine }}{{ with index $errs "resource_url" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field full{{ if and $mine (index $errs "resource_file") }} has-error{{ end }}">
+                <label for="r-file-{{ .ID }}">Photo <span class="muted">(for photos)</span></label>
+                <input id="r-file-{{ .ID }}" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp">
+                {{ if $mine }}{{ with index $errs "resource_file" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <div class="field full"><button class="btn btn-primary" type="submit">Attach</button></div>
+        </form>
+    </details>
+
+    <details{{ if and $mine (index $errs "outcome") }} open{{ end }}>
+        <summary>Close this plan</summary>
+        <form method="POST" action="/performance/plans/{{ .ID }}/close" novalidate>
+            <div class="field full{{ if and $mine (index $errs "outcome") }} has-error{{ end }}">
+                <label for="outcome-{{ .ID }}">How did it go? <span class="muted">(optional)</span></label>
+                <textarea id="outcome-{{ .ID }}" name="outcome" rows="2" maxlength="1000"></textarea>
+                {{ if $mine }}{{ with index $errs "outcome" }}<div class="field-error">{{ . }}</div>{{ end }}{{ end }}
+            </div>
+            <button class="btn" type="submit">Close plan</button>
+        </form>
+    </details>
+    {{ end }}
+</section>
+{{ end }}
+
+{{ end }}
+{{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "perf_staff_styles" }}
+<style>
+.profile{display:flex;gap:18px;align-items:center}
+.profile .grow{flex:1;min-width:0}
+.photo-form{margin-top:8px}
+.photo-form label.mini{display:inline-block;cursor:pointer}
+.cats{display:flex;flex-direction:column;gap:14px;margin-top:10px}
+.cat-head{display:flex;justify-content:space-between;gap:8px}
+.meter.block{display:block;margin-top:6px;height:8px}
+.nowrap{white-space:nowrap}
+.comment{font-size:13px;color:#334155;margin-top:4px;white-space:pre-line}
+.feed{list-style:none;margin:14px 0 0;padding:0}
+.feed li{padding:10px 0;border-top:1px solid #eef2f7}
+.feed p{margin:4px 0 0;white-space:pre-line}
+.plan.open{border-left:4px solid #f59e0b}
+.plan h3{font-size:15px;margin:18px 0 6px}
+.plan-notes{white-space:pre-line;margin:6px 0 12px}
+.plan-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:#f8fafc;border-radius:12px;padding:12px}
+.plan-stats .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b}
+.plan-stats .value{font-size:1.25rem;font-weight:650;margin:2px 0}
+.plan-stats .small-value{font-size:14px}
+.resources{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:12px}
+.resources li{max-width:220px}
+.resources img{display:block;width:200px;height:140px;object-fit:cover;border-radius:10px;border:1px solid #e5eaf1;margin-bottom:4px}
+details{margin-top:12px;border:1px solid #e5eaf1;border-radius:12px;padding:10px 14px}
+details summary{cursor:pointer;font-weight:600;color:#0369a1}
+details form{margin-top:12px}
+@media(max-width:760px){.plan-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.profile{align-items:flex-start}}
+</style>
+{{ end }}

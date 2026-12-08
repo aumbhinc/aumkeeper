@@ -1,0 +1,83 @@
+{{ define "performance_review" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "perf_styles" }}
+<style>
+.rate{border:none;margin:0 0 18px;padding:0}
+.rate legend{font-weight:600;padding:0}
+.rate .q{font-size:13px;color:#64748b;margin-bottom:6px}
+.star-input{display:inline-flex;flex-direction:row-reverse;gap:2px}
+.star-input input{position:absolute;opacity:0;width:1px;height:1px}
+.star-input label{font-size:30px;line-height:1;color:#cbd5e1;cursor:pointer;padding:0 2px}
+.star-input label:hover,.star-input label:hover ~ label,.star-input input:checked ~ label{color:#f59e0b}
+.star-input input:focus-visible + label{outline:2px solid #0ea5e9;border-radius:4px}
+.na{margin-left:12px;font-size:13px;color:#475569}
+.na input{width:auto;margin-right:4px}
+.task-facts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:#475569;margin:6px 0 18px}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "performance" }}
+
+<main class="page perf">
+{{ with .Performance }}
+{{ if .Forbidden }}
+<section class="card"><h1>Rate task</h1><p class="lead">Only owners and admins can rate tasks.</p></section>
+{{ else }}
+{{ with .Review }}
+<a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
+<section class="card">
+    <div class="eyebrow">{{ if .Existing }}Update rating{{ else }}Rate finished task{{ end }}</div>
+    <h1>{{ .TaskTitle }}</h1>
+    <div class="task-facts">
+        <span>{{ with .StaffName }}{{ . }}{{ else }}Unassigned{{ end }}{{ with .Role }} · {{ . }}{{ end }}</span>
+        {{ if .Training }}<span class="tag training">Training</span>{{ end }}
+        {{ with .Due }}<span>Due {{ . }}</span>{{ end }}
+        {{ with .Completed }}<span>Completed {{ . }}</span>{{ end }}
+        {{ with .OnTime }}<span>{{ . }}</span>{{ end }}
+    </div>
+    {{ with .TaskNotes }}<p class="task-notes">{{ . }}</p>{{ end }}
+
+    {{ if .Blocked }}
+    <div class="alert alert-error" role="alert">{{ .Blocked }}</div>
+    {{ else }}
+    {{ if .Existing }}<div class="alert alert-notice" role="status">Already rated{{ with .ExistingBy }} by {{ . }}{{ end }}. Saving replaces that rating.</div>{{ end }}
+    {{ with index .Errors "form" }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <form method="POST" action="/performance/tasks/{{ .TaskID }}/review" novalidate>
+        <input type="hidden" name="next" value="{{ .Next }}">
+        {{ $errs := .Errors }}
+        {{ range .Categories }}
+        {{ $key := .Key }}{{ $val := .Value }}
+        <fieldset class="rate{{ if index $errs .Key }} has-error{{ end }}">
+            <legend>{{ .Label }}{{ if .Optional }} <span class="muted small">(optional)</span>{{ end }}</legend>
+            <div class="q">{{ .Question }}</div>
+            <div class="star-input">
+                {{ range starChoices }}
+                <input type="radio" id="r-{{ $key }}-{{ . }}" name="rating_{{ $key }}" value="{{ . }}"{{ if eq . $val }} checked{{ end }}>
+                <label for="r-{{ $key }}-{{ . }}" title="{{ . }} out of 5"><span aria-hidden="true">★</span><span class="sr-only">{{ . }} out of 5</span></label>
+                {{ end }}
+            </div>
+            {{ if .Optional }}<label class="na"><input type="radio" name="rating_{{ $key }}" value="0"{{ if eq $val 0 }} checked{{ end }}>Not applicable</label>{{ end }}
+            {{ with index $errs .Key }}<div class="field-error">{{ . }}</div>{{ end }}
+        </fieldset>
+        {{ end }}
+        <div class="field full{{ if index .Errors "comment" }} has-error{{ end }}">
+            <label for="comment">Comment <span class="muted">(optional)</span></label>
+            <textarea id="comment" name="comment" rows="3" maxlength="2000" placeholder="What was good, what to improve">{{ .Comment }}</textarea>
+            {{ with index .Errors "comment" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Save rating</button>
+    </form>
+    {{ end }}
+</section>
+{{ end }}
+{{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
