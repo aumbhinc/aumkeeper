@@ -41,6 +41,10 @@ type Account struct {
 	Role      string
 }
 
+// CanGiveDiscounts reports whether the account may give discounts, sell
+// without sales tax and set the tax rate at the point of sale.
+func (a Account) CanGiveDiscounts() bool { return a.CanManageTeam() }
+
 // CanManageTeam reports whether the account may invite and remove people.
 func (a Account) CanManageTeam() bool {
 	return a.Workspace != nil && (a.Role == RoleOwner || a.Role == RoleAdmin)

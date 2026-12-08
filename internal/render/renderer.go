@@ -370,6 +370,13 @@ type InvoiceRow struct {
 	Open  bool
 	Items []OrderItemRow
 	Notes string
+	// Money breakdown from the order (see OrderRow).
+	Subtotal      float64
+	ItemDiscounts float64
+	Discount      float64
+	TaxRate       float64
+	Tax           float64
+	Breakdown     bool
 
 	// Payments received, what they add up to, and what's still owed.
 	Payments   []InvoicePaymentRow
@@ -579,6 +586,32 @@ type OrdersView struct {
 	Products  []OrderOption
 	// Categories are the products' categories, for the add order filters.
 	Categories []string
+
+	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
+	// CanDiscount is set for owners and admins: they may give discounts,
+	// remove tax and change the tax rate. Cashier names who is selling.
+	TaxRate     float64
+	CanDiscount bool
+	Cashier     string
+	// Methods are the ways a sale can be paid, most common first.
+	Methods []PaymentMethodOption
+
+	// Receipt is the sale shown on /orders/{id}/receipt.
+	Receipt OrderReceipt
+}
+
+// OrderReceipt is a placed order shown as a receipt.
+type OrderReceipt struct {
+	Order    OrderRow
+	Business string
+	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
+	Paid     float64
+	Change   float64 // cash handed back, from the cash payment's note
+	Payments []InvoicePaymentRow
+	// PDFURL is the invoice PDF, when there is an invoice.
+	PDFURL string
+	// Again is set when the same sale was sent twice: it was charged once.
+	Again bool
 }
 
 // OrderRow is one order in the list and detail panel.
@@ -595,6 +628,15 @@ type OrderRow struct {
 	ItemCount int
 	Items     []OrderItemRow
 	Notes     string
+	// Money breakdown: Subtotal is after item discounts; Discount is off
+	// the whole order; Tax at TaxRate percent. Breakdown is set when any of
+	// ItemDiscounts, Discount or Tax is not zero.
+	Subtotal      float64
+	ItemDiscounts float64
+	Discount      float64
+	TaxRate       float64
+	Tax           float64
+	Breakdown     bool
 	// Open orders can be marked fulfilled or cancelled.
 	Open bool
 	// InvoiceID / InvoiceCode are set when the order has an invoice.
@@ -608,21 +650,29 @@ type OrderItemRow struct {
 	Name      string
 	Quantity  int
 	UnitPrice float64
+	Discount  float64
 	LineTotal float64
 }
 
 // OrderForm holds the add order form's values.
 type OrderForm struct {
 	CustomerID int
+	WalkIn     bool
 	OrderDate  string // YYYY-MM-DD
 	Notes      string
 	Lines      []OrderLine
+	// OrderDiscount is as typed ("10%" or "5.00"); TaxExempt removes tax.
+	OrderDiscount string
+	TaxExempt     bool
+	// Token is the form's one-time key against double submits.
+	Token string
 }
 
 // OrderLine is one product row in the add order form.
 type OrderLine struct {
 	ProductID int
 	Quantity  string
+	Discount  string // as typed: "10%" or "2.50"
 }
 
 // OrderOption is a customer or product choice in the add order form.

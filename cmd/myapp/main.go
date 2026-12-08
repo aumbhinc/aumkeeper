@@ -332,6 +332,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/orders", ordersHandler)
 	mux.Handle("/orders/", ordersHandler)
 	mux.Handle("/addorder", ordersHandler)
+	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	invoicesHandler := protect(handlers.NewInvoicesHandler(renderer, invoiceService))
 	mux.Handle("/invoices", invoicesHandler)
 	mux.Handle("/invoices/", invoicesHandler)

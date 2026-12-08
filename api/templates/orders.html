@@ -331,9 +331,14 @@ a.fact span{color:var(--tint)}
           <ul class="lines">
             {{ range .Items }}
             <li class="line">
-              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}</div></div>
+              <div class="lbody"><div class="lname">{{ .Name }}</div><div class="lmeta">{{ with .SKU }}{{ . }} · {{ end }}{{ .Quantity }} × {{ currency .UnitPrice }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</div></div>
               <div class="lamt num">{{ currency .LineTotal }}</div>
             </li>
+            {{ end }}
+            {{ if .Breakdown }}
+            <li class="line"><div class="lbody"><div class="lname">Subtotal</div></div><div class="lamt num">{{ currency .Subtotal }}</div></li>
+            {{ if gt .Discount 0.0 }}<li class="line"><div class="lbody"><div class="lname">Order discount</div></div><div class="lamt num">−{{ currency .Discount }}</div></li>{{ end }}
+            {{ if gt .Tax 0.0 }}<li class="line"><div class="lbody"><div class="lname">Sales tax ({{ .TaxRate }}%)</div></div><div class="lamt num">{{ currency .Tax }}</div></li>{{ end }}
             {{ end }}
             <li class="line total"><div class="lbody"><div class="lname">Total</div></div><div class="lamt num">{{ currency .Total }}</div></li>
           </ul>
@@ -383,6 +388,9 @@ a.fact span{color:var(--tint)}
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
+
+  /* An order was just placed: the sale page's kept draft is done. */
+  if (/[?&]done=added\b/.test(location.search)) { try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {} }
 
   /* Toast */
   var toastTimer;

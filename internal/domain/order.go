@@ -25,7 +25,25 @@ type Order struct {
 	OrderDate time.Time // date only
 	Status    string
 	Notes     string
-	Total     float64
+
+	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
+	// items' line totals (after their own discounts). See PriceSale.
+	Subtotal float64
+	Discount float64 // money off the whole order
+	TaxRate  float64 // percent, copied from the workspace when placed
+	Tax      float64
+	Total    float64
+
+	// Set when placing an order; not stored as such.
+	WalkIn        bool     // sell to the workspace's walk-in customer
+	OrderDiscount Discount // as typed; becomes Discount
+	TaxExempt     bool     // no sales tax on this order
+	// ClientToken is a one-time key from the order page: a second submit
+	// with the same token does not place the order again.
+	ClientToken string
+
+	// Payments are the payments on the order's invoice (filled in by Get).
+	Payments []InvoicePayment
 
 	Items []OrderItem
 
@@ -46,7 +64,29 @@ type OrderItem struct {
 	Name      string
 	Quantity  int
 	UnitPrice float64
-	LineTotal float64
+	Discount  float64 // money off this line
+	LineTotal float64 // UnitPrice × Quantity − Discount
+
+	// LineDiscount is the discount as typed when placing the order.
+	LineDiscount Discount
+}
+
+// ItemDiscounts is the sum of the order's line discounts.
+func (o Order) ItemDiscounts() float64 {
+	var c int64
+	for _, it := range o.Items {
+		c += Cents(it.Discount)
+	}
+	return Dollars(c)
+}
+
+// Paid is the sum of the order's payments.
+func (o Order) Paid() float64 {
+	var c int64
+	for _, p := range o.Payments {
+		c += Cents(p.Amount)
+	}
+	return Dollars(c)
 }
 
 // Code is the order's display number, e.g. "ORD-0042".

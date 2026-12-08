@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"errors"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,48 @@ type fakeOrderRepo struct {
 	created []domain.Order
 	err     error
 	status  map[int]string
+
+	sales    [][]domain.InvoicePayment
+	saleDay  time.Time
+	taxRate  float64
+	setRates []float64
+}
+
+func (f *fakeOrderRepo) CreateSale(_ context.Context, o domain.Order, p []domain.InvoicePayment, _ int, issue time.Time) (domain.Order, error) {
+	if f.err != nil {
+		return domain.Order{}, f.err
+	}
+	o.ID, o.Number = len(f.created)+1, len(f.created)+1
+	o.Payments, o.Status = p, domain.OrderStatusFulfilled
+	f.created = append(f.created, o)
+	f.sales = append(f.sales, p)
+	f.saleDay = issue
+	return o, nil
+}
+
+func (f *fakeOrderRepo) Get(_ context.Context, _, id int) (domain.Order, error) {
+	for _, o := range f.created {
+		if o.ID == id {
+			return o, nil
+		}
+	}
+	return domain.Order{}, repository.ErrNotFound
+}
+
+func (f *fakeOrderRepo) PlacedWith(_ context.Context, _ int, token string) (int, error) {
+	for _, o := range f.created {
+		if token != "" && o.ClientToken == token {
+			return o.ID, nil
+		}
+	}
+	return 0, f.err
+}
+
+func (f *fakeOrderRepo) TaxRate(context.Context, int) (float64, error) { return f.taxRate, f.err }
+
+func (f *fakeOrderRepo) SetTaxRate(_ context.Context, _ int, rate float64) error {
+	f.setRates = append(f.setRates, rate)
+	return f.err
 }
 
 func (f *fakeOrderRepo) Create(_ context.Context, o domain.Order) (domain.Order, error) {
@@ -140,5 +184,100 @@ func TestSetOrderStatus(t *testing.T) {
 func TestOrderCode(t *testing.T) {
 	if got := (domain.Order{Number: 42}).Code(); got != "ORD-0042" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCreateOrderWalkInAndDiscounts(t *testing.T) {
+	repo := &fakeOrderRepo{}
+	o := validOrder()
+	o.CustomerID, o.WalkIn = 0, true
+	o.Items = []domain.OrderItem{{ProductID: 3, Quantity: 1, LineDiscount: domain.Discount{Percent: 10}}, {ProductID: 3, Quantity: 2}}
+	o.ClientToken = strings.Repeat("x", 100)
+	got, err := NewOrderService(repo, nil).CreateOrder(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.WalkIn || got.CustomerID != 0 || len(got.Items) != 1 || got.Items[0].Quantity != 3 || got.Items[0].LineDiscount.Percent != 10 {
+		t.Fatalf("walk-in order: %+v", got)
+	}
+	if len(got.ClientToken) != MaxClientToken {
+		t.Fatalf("token not capped: %d", len(got.ClientToken))
+	}
+
+	o.Items = []domain.OrderItem{{ProductID: 3, Quantity: 1, LineDiscount: domain.Discount{Amount: 1}}, {ProductID: 3, Quantity: 1, LineDiscount: domain.Discount{Amount: 2}}}
+	var fe *FieldError
+	if _, err := NewOrderService(repo, nil).CreateOrder(context.Background(), o); !errors.As(err, &fe) || fe.Field != "discount" {
+		t.Fatalf("two discounts on one product: %v", err)
+	}
+}
+
+func TestCreateOrderPlacementErrors(t *testing.T) {
+	var placed *AlreadyPlacedError
+	if _, err := NewOrderService(&fakeOrderRepo{err: &repository.ErrAlreadyPlaced{ID: 9}}, nil).
+		CreateOrder(context.Background(), validOrder()); !errors.As(err, &placed) || placed.OrderID != 9 {
+		t.Fatalf("repeated submit: %v", err)
+	}
+	var fe *FieldError
+	if _, err := NewOrderService(&fakeOrderRepo{err: &domain.PriceError{Line: -1, Msg: "too much"}}, nil).
+		CreateOrder(context.Background(), validOrder()); !errors.As(err, &fe) || fe.Field != "discount" || fe.Msg != "too much" {
+		t.Fatalf("discount too big: %v", err)
+	}
+	if _, err := NewOrderService(&fakeOrderRepo{err: &repository.ErrPaymentTotal{Total: 12.5}}, nil).
+		CreateSale(context.Background(), validOrder(), SaleInput{Payments: []PaymentInput{{Amount: 10, Method: "card"}}}, domain.User{}); !errors.As(err, &fe) || fe.Field != "payment" || !strings.Contains(fe.Msg, "$12.50") {
+		t.Fatalf("payment mismatch: %v", err)
+	}
+}
+
+func TestCreateSalePayments(t *testing.T) {
+	loc, _ := time.LoadLocation("America/Chicago")
+	repo := &fakeOrderRepo{}
+	svc := NewOrderService(repo, loc)
+	by := domain.User{ID: 4, Email: "cashier@example.com"}
+
+	got, err := svc.CreateSale(context.Background(), validOrder(), SaleInput{
+		Payments: []PaymentInput{{Amount: 20, Method: "card", Reference: " 4242 "}, {Amount: 12.996, Method: "cash"}, {}},
+		Tendered: 40,
+	}, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pays := repo.sales[0]
+	if len(pays) != 2 || pays[0].Reference != "4242" || pays[0].RecordedBy != by.Email || pays[1].Amount != 13 {
+		t.Fatalf("payments: %+v", pays)
+	}
+	if pays[1].Note != "Cash handed over $40.00, change $27.00" {
+		t.Fatalf("change note: %q", pays[1].Note)
+	}
+	if got.Status != domain.OrderStatusFulfilled || repo.saleDay != svc.today() {
+		t.Fatalf("sale: %+v on %v", got, repo.saleDay)
+	}
+
+	for name, in := range map[string]SaleInput{
+		"bad method": {Payments: []PaymentInput{{Amount: 5, Method: "gold"}}},
+		"no method":  {Payments: []PaymentInput{{Amount: 5}}},
+		"negative":   {Payments: []PaymentInput{{Amount: -5, Method: "cash"}}},
+		"short cash": {Payments: []PaymentInput{{Amount: 5, Method: "cash"}}, Tendered: 4},
+		"long ref":   {Payments: []PaymentInput{{Amount: 5, Method: "card", Reference: strings.Repeat("9", 101)}}},
+	} {
+		var fe *FieldError
+		if _, err := svc.CreateSale(context.Background(), validOrder(), in, by); !errors.As(err, &fe) || fe.Field != "payment" {
+			t.Errorf("%s: want payment error, got %v", name, err)
+		}
+	}
+	if len(repo.sales) != 1 {
+		t.Fatal("invalid payments must not be saved")
+	}
+}
+
+func TestSetTaxRate(t *testing.T) {
+	repo := &fakeOrderRepo{}
+	svc := NewOrderService(repo, nil)
+	for _, bad := range []float64{-1, 30.5, math.NaN()} {
+		if err := svc.SetTaxRate(context.Background(), 1, bad); !errors.Is(err, ErrTaxRate) {
+			t.Errorf("%v: want ErrTaxRate, got %v", bad, err)
+		}
+	}
+	if err := svc.SetTaxRate(context.Background(), 1, 8.87549); err != nil || repo.setRates[0] != 8.875 {
+		t.Fatalf("set: %v %v", err, repo.setRates)
 	}
 }

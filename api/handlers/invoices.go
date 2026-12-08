@@ -268,9 +268,12 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 
 	for _, it := range inv.Order.Items {
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, LineTotal: it.LineTotal,
+			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal,
 		})
 	}
+	o := inv.Order
+	row.Subtotal, row.ItemDiscounts, row.Discount, row.TaxRate, row.Tax = o.Subtotal, o.ItemDiscounts(), o.Discount, o.TaxRate, o.Tax
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
 	return row
 }
 

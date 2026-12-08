@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -45,14 +48,27 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.list(w, r)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodGet:
 		form := render.OrderForm{OrderDate: time.Now().In(h.Location).Format(time.DateOnly)}
-		// ?customer=<id> comes from a customer's "New order" button.
+		// ?customer=<id> comes from a customer's "New order" button; a new
+		// sale is otherwise to a walk-in customer.
 		form.CustomerID, _ = strconv.Atoi(r.URL.Query().Get("customer"))
-		h.renderForm(w, r, http.StatusOK, form, nil)
+		form.WalkIn = form.CustomerID <= 0
+		var errs map[string]string
+		if r.URL.Query().Get("error") == "tax" {
+			errs = map[string]string{"form": "Enter a sales tax rate from 0 to 30, such as 8.25."}
+		}
+		h.renderForm(w, r, http.StatusOK, form, errs)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
+	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
+		h.setTaxRate(w, r)
+	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
+		h.placed(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
 		h.setStatus(w, r)
-	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || strings.HasSuffix(r.URL.Path, "/status"):
+	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodGet:
+		h.receipt(w, r)
+	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" ||
+		strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/receipt"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
 		http.NotFound(w, r)
@@ -122,33 +138,63 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		h.renderForm(w, r, http.StatusBadRequest, render.OrderForm{}, map[string]string{"form": "Invalid form submission."})
 		return
 	}
+	acct, _ := AccountFrom(r.Context())
 
 	form := render.OrderForm{
-		OrderDate: strings.TrimSpace(r.PostFormValue("orderDate")),
-		Notes:     r.PostFormValue("notes"),
+		OrderDate:     strings.TrimSpace(r.PostFormValue("orderDate")),
+		Notes:         r.PostFormValue("notes"),
+		OrderDiscount: strings.TrimSpace(r.PostFormValue("orderDiscount")),
+		TaxExempt:     r.PostFormValue("taxExempt") != "",
+		Token:         r.PostFormValue("token"),
 	}
-	form.CustomerID, _ = strconv.Atoi(r.PostFormValue("customer"))
+	if c := r.PostFormValue("customer"); c == "walkin" {
+		form.WalkIn = true
+	} else {
+		form.CustomerID, _ = strconv.Atoi(c)
+	}
 
 	errs := map[string]string{}
-	order := domain.Order{WorkspaceID: workspaceID(r), CustomerID: form.CustomerID, Notes: form.Notes}
+	order := domain.Order{
+		WorkspaceID: workspaceID(r), CustomerID: form.CustomerID, WalkIn: form.WalkIn,
+		Notes: form.Notes, TaxExempt: form.TaxExempt, ClientToken: form.Token,
+	}
 
-	productIDs, quantities := r.PostForm["product"], r.PostForm["quantity"]
+	productIDs, quantities, discounts := r.PostForm["product"], r.PostForm["quantity"], r.PostForm["discount"]
+	discounted := form.TaxExempt
 	for i, p := range productIDs {
-		qty := ""
+		qty, disc := "", ""
 		if i < len(quantities) {
 			qty = strings.TrimSpace(quantities[i])
+		}
+		if i < len(discounts) {
+			disc = strings.TrimSpace(discounts[i])
 		}
 		id, _ := strconv.Atoi(p)
 		if id <= 0 && qty == "" {
 			continue // blank row
 		}
-		form.Lines = append(form.Lines, render.OrderLine{ProductID: id, Quantity: qty})
+		form.Lines = append(form.Lines, render.OrderLine{ProductID: id, Quantity: qty, Discount: disc})
 		n, err := strconv.Atoi(qty)
 		if err != nil {
 			errs["items"] = "Enter each quantity as a whole number, such as 3."
 			continue
 		}
-		order.Items = append(order.Items, domain.OrderItem{ProductID: id, Quantity: n})
+		d, err := domain.ParseDiscount(disc)
+		if err != nil {
+			errs["discount"] = "Enter each discount as a percentage or an amount, such as 10% or 2.50."
+			continue
+		}
+		discounted = discounted || !d.IsZero()
+		order.Items = append(order.Items, domain.OrderItem{ProductID: id, Quantity: n, LineDiscount: d})
+	}
+	if d, err := domain.ParseDiscount(form.OrderDiscount); err != nil {
+		errs["discount"] = "Enter the order discount as a percentage or an amount, such as 10% or 5.00."
+	} else {
+		order.OrderDiscount = d
+		discounted = discounted || !d.IsZero()
+	}
+	if discounted && !acct.CanGiveDiscounts() {
+		errs["discount"] = "Only an owner or admin can give discounts or remove sales tax."
 	}
 
 	if form.OrderDate != "" {
@@ -159,25 +205,201 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		order.OrderDate = d
 	}
 
+	// "Charge" takes the payment now; anything else places the order to
+	// be invoiced and paid later.
+	charge := r.PostFormValue("action") == "charge"
+	var sale services.SaleInput
+	if charge {
+		methods, amounts, refs := r.PostForm["payMethod"], r.PostForm["payAmount"], r.PostForm["payRef"]
+		for i, m := range methods {
+			p := services.PaymentInput{Method: m}
+			if i < len(amounts) {
+				p.Amount = services.ParseAmount(amounts[i])
+			}
+			if i < len(refs) {
+				p.Reference = refs[i]
+			}
+			sale.Payments = append(sale.Payments, p)
+		}
+		// No payments is only right for a sale that comes to $0.00; the
+		// server checks the payments against the total it works out.
+		sale.Tendered = services.ParseAmount(r.PostFormValue("tendered"))
+	}
+
 	if len(errs) > 0 {
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, errs)
 		return
 	}
 
-	created, err := h.Orders.CreateOrder(r.Context(), order)
+	var created domain.Order
+	var err error
+	if charge {
+		created, err = h.Orders.CreateSale(r.Context(), order, sale, acct.User)
+	} else {
+		created, err = h.Orders.CreateOrder(r.Context(), order)
+	}
 	var fe *services.FieldError
+	var placed *services.AlreadyPlacedError
 	switch {
+	case errors.As(err, &placed):
+		// The same form came in twice (a double tap or a resubmit after a
+		// slow network): show what the first one placed.
+		log.Printf("ℹ️ Order form submitted again; already placed as id=%d", placed.OrderID)
+		if charge {
+			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=1", placed.OrderID), http.StatusSeeOther)
+		} else {
+			http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", placed.OrderID), http.StatusSeeOther)
+		}
+		return
 	case errors.As(err, &fe):
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{fe.Field: fe.Msg})
 		return
 	case err != nil:
 		log.Println("❌ CreateOrder error:", err)
-		h.renderForm(w, r, http.StatusInternalServerError, form, map[string]string{"form": "The order could not be saved. Please try again."})
+		h.renderForm(w, r, http.StatusInternalServerError, form, map[string]string{"form": "The order could not be saved, and nothing was charged. Please try again."})
 		return
 	}
 
+	if charge {
+		log.Printf("✅ Sale completed: id=%d %s total=%.2f", created.ID, created.Code(), created.Total)
+		http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt", created.ID), http.StatusSeeOther)
+		return
+	}
 	log.Printf("✅ Order created: id=%d %s", created.ID, created.Code())
 	http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", created.ID), http.StatusSeeOther)
+}
+
+// receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
+// where a sale lands once it is paid, ready to print or start the next.
+func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
+	if h.Orders == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/orders/"), "/receipt"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	o, err := h.Orders.GetOrder(r.Context(), workspaceID(r), id)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ GetOrder error:", err)
+		http.Error(w, "The receipt could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+
+	data := &render.RenderData{Title: "Receipt " + o.Code(), Description: "Sale receipt", Page: "receipt"}
+	rc := &data.Orders.Receipt
+	rc.Order = orderRow(o)
+	rc.Placed = o.CreatedAt.In(h.Location).Format("Jan 2, 2006, 3:04 PM")
+	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+		rc.Business = acct.Workspace.Name
+	}
+	rc.Paid = o.Paid()
+	rc.Again = r.URL.Query().Get("again") != ""
+	for _, p := range o.Payments {
+		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
+			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),
+			Reference: p.Reference, Note: p.Note, By: p.RecordedBy,
+		})
+		if p.Method == domain.PayCash {
+			rc.Change += changeFromNote(p.Note)
+		}
+	}
+	if o.InvoiceID != 0 {
+		rc.PDFURL = fmt.Sprintf("/invoices/%d.pdf", o.InvoiceID)
+	}
+	h.Renderer.OK(w, "receipt", data)
+}
+
+// placed answers whether an order form's one-time key already placed an
+// order (GET /addorder/placed?token=…): {"id": 12} or {"id": 0}. The sale
+// page asks before bringing back a sale it kept, so a sale that went
+// through is not shown again as if it hadn't.
+func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
+	if h.Orders == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := h.Orders.PlacedWith(r.Context(), workspaceID(r), r.URL.Query().Get("token"))
+	if err != nil {
+		log.Println("❌ PlacedWith error:", err)
+		http.Error(w, "Please try again.", http.StatusInternalServerError)
+		return
+	}
+	code := ""
+	if id > 0 {
+		if o, err := h.Orders.GetOrder(r.Context(), workspaceID(r), id); err == nil {
+			code = o.Code()
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	fmt.Fprintf(w, `{"id":%d,"code":%q}`, id, code)
+}
+
+// changeFromNote reads the change given from a cash payment's note
+// ("Cash handed over $40.00, change $7.32"), or 0.
+func changeFromNote(note string) float64 {
+	_, after, ok := strings.Cut(note, "change $")
+	if !ok {
+		return 0
+	}
+	return services.ParseAmount(after)
+}
+
+// setTaxRate saves the workspace's sales tax rate (POST /addorder/tax),
+// for owners and admins. The new order page sends it in the background
+// (Accept: application/json) and keeps the sale in progress; without
+// JavaScript it comes back to the page.
+func (h *OrdersHandler) setTaxRate(w http.ResponseWriter, r *http.Request) {
+	if h.Orders == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	acct, _ := AccountFrom(r.Context())
+	if !acct.CanGiveDiscounts() {
+		http.Error(w, "Only an owner or admin can change the sales tax rate.", http.StatusForbidden)
+		return
+	}
+	raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(r.PostFormValue("rate")), "%"))
+	rate := 0.0
+	err := services.ErrTaxRate
+	if raw == "" {
+		err = nil
+	} else if v, perr := strconv.ParseFloat(raw, 64); perr == nil {
+		rate, err = v, nil
+	}
+	if err == nil {
+		err = h.Orders.SetTaxRate(r.Context(), workspaceID(r), rate)
+	}
+	asJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
+	switch {
+	case errors.Is(err, services.ErrTaxRate):
+		if asJSON {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprintf(w, `{"error":%q}`, "Enter a rate from 0 to 30, such as 8.25.")
+			return
+		}
+		http.Redirect(w, r, "/addorder?error=tax", http.StatusSeeOther)
+		return
+	case err != nil:
+		log.Println("❌ SetTaxRate error:", err)
+		http.Error(w, "The tax rate could not be saved. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	log.Printf("✅ Sales tax rate set to %.3f%% for workspace %d", rate, workspaceID(r))
+	if asJSON {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"rate":%s}`, strconv.FormatFloat(math.Round(rate*1000)/1000, 'f', -1, 64))
+		return
+	}
+	http.Redirect(w, r, "/addorder", http.StatusSeeOther)
 }
 
 func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
@@ -210,29 +432,51 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, form render.OrderForm, errs map[string]string) {
 	data := &render.RenderData{
-		Title:       "New Order",
-		Description: "Place an order for a customer",
+		Title:       "New sale",
+		Description: "Ring up a sale or place an order for a customer",
 		Page:        "addorder",
 		Errors:      errs,
 	}
 	view := &data.Orders
+	if form.Token == "" {
+		form.Token = newFormToken()
+	}
 	view.Form = form
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
+	}
+	for _, m := range domain.PaymentMethods {
+		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
+	}
+
+	acct, _ := AccountFrom(r.Context())
+	view.CanDiscount = acct.CanGiveDiscounts()
+	view.Cashier = acct.User.FullName
+	if view.Cashier == "" {
+		view.Cashier = acct.User.Email
 	}
 
 	ws := workspaceID(r)
 	if h.Customers == nil || h.Products == nil {
 		view.Unavailable = true
 	} else {
+		if h.Orders != nil {
+			rate, err := h.Orders.TaxRate(r.Context(), ws)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				log.Println("❌ TaxRate error:", err)
+				view.Unavailable = true
+			}
+			view.TaxRate = rate
+		}
 		customers, err := h.Customers.ListCustomers(r.Context(), ws)
 		if err != nil {
 			log.Println("❌ ListCustomers error:", err)
 			view.Unavailable = true
 		}
 		for _, c := range customers {
-			// Inactive customers can't get new orders.
-			if c.Status == domain.CustomerInactive {
+			// Inactive customers can't get new orders; the walk-in customer
+			// is offered on its own.
+			if c.Status == domain.CustomerInactive || c.WalkIn {
 				continue
 			}
 			name := services.CustomerName(c)
@@ -278,6 +522,15 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 	h.Renderer.RenderStatus(w, status, "addorder", data)
 }
 
+// newFormToken is a random one-time key for an order form.
+func newFormToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
 func orderRow(o domain.Order) render.OrderRow {
 	row := render.OrderRow{
 		ID:          o.ID,
@@ -289,7 +542,14 @@ func orderRow(o domain.Order) render.OrderRow {
 		Total:       o.Total,
 		Notes:       o.Notes,
 		Open:        o.Status == domain.OrderStatusOpen,
+
+		Subtotal:      o.Subtotal,
+		ItemDiscounts: o.ItemDiscounts(),
+		Discount:      o.Discount,
+		TaxRate:       o.TaxRate,
+		Tax:           o.Tax,
 	}
+	row.Breakdown = row.ItemDiscounts > 0 || row.Discount > 0 || row.Tax > 0
 	if o.InvoiceID != 0 {
 		row.InvoiceID = o.InvoiceID
 		row.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
@@ -297,7 +557,7 @@ func orderRow(o domain.Order) render.OrderRow {
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, LineTotal: it.LineTotal,
+			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal,
 		})
 	}
 	return row

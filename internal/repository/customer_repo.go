@@ -65,14 +65,14 @@ func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (dom
 
 const customerColumns = `id, workspace_id, first_name, last_name, company, email,
 	phone_number, street_address, city, state, zip_code, notes,
-	status, created_at, updated_at`
+	status, created_at, updated_at, is_walk_in`
 
 func scanCustomer(row interface{ Scan(...any) error }) (domain.Customer, error) {
 	var c domain.Customer
 	err := row.Scan(
 		&c.ID, &c.WorkspaceID, &c.FirstName, &c.LastName, &c.Company, &c.Email,
 		&c.PhoneNumber, &c.Street, &c.City, &c.State, &c.ZipCode, &c.Notes,
-		&c.Status, &c.CreatedAt, &c.UpdatedAt,
+		&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn,
 	)
 	return c, err
 }
@@ -210,7 +210,7 @@ func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domai
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT id, workspace_id, first_name, last_name, company, email,
 		       phone_number, street_address, city, state, zip_code, notes,
-		       status, created_at, updated_at
+		       status, created_at, updated_at, is_walk_in
 		FROM customers
 		WHERE workspace_id = $1
 		ORDER BY lower(COALESCE(NULLIF(last_name, ''), company)), lower(first_name), id
@@ -226,7 +226,7 @@ func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domai
 		if err := rows.Scan(
 			&c.ID, &c.WorkspaceID, &c.FirstName, &c.LastName, &c.Company, &c.Email,
 			&c.PhoneNumber, &c.Street, &c.City, &c.State, &c.ZipCode, &c.Notes,
-			&c.Status, &c.CreatedAt, &c.UpdatedAt,
+			&c.Status, &c.CreatedAt, &c.UpdatedAt, &c.WalkIn,
 		); err != nil {
 			return nil, fmt.Errorf("scan customer: %w", err)
 		}

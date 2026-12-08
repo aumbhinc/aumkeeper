@@ -29,7 +29,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	s := domain.ExecutiveSummary{From: from, To: to}
 
 	if err := db.QueryRow(ctx, `
-		SELECT COUNT(*), COALESCE(SUM(total), 0)::float8
+		SELECT COUNT(*), COALESCE(SUM(total - tax), 0)::float8
 		FROM orders
 		WHERE workspace_id = $1 AND status <> 'cancelled' AND order_date BETWEEN $2 AND $3`,
 		ws, from, to).Scan(&s.Orders, &s.Sales); err != nil {
@@ -37,7 +37,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	}
 
 	rows, err := db.Query(ctx, `
-		SELECT d::date, COALESCE(SUM(o.total), 0)::float8
+		SELECT d::date, COALESCE(SUM(o.total - o.tax), 0)::float8
 		FROM generate_series($2::date, $3::date, interval '1 day') d
 		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date = d::date
 		GROUP BY d ORDER BY d`, ws, from, to)
@@ -97,7 +97,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	}
 	if s.TopCustomers, err = ranked(`
 		SELECT COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       COUNT(*)::int, SUM(o.total)::float8
+		       COUNT(*)::int, SUM(o.total - o.tax)::float8
 		FROM orders o JOIN customers c ON c.id = o.customer_id
 		WHERE o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date BETWEEN $2 AND $3
 		GROUP BY c.id

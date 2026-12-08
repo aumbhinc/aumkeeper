@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -35,15 +38,27 @@ type FieldError struct {
 
 func (e *FieldError) Error() string { return e.Msg }
 
-// CreateOrder validates and places an order: lines for the same product
-// are combined, prices come from the catalog, and stock is taken out.
-// Validation problems are returned as *FieldError.
-func (s *OrderService) CreateOrder(ctx context.Context, o domain.Order) (domain.Order, error) {
+// MaxClientToken caps the length of an order page's one-time key.
+const MaxClientToken = 64
+
+// AlreadyPlacedError is returned by CreateOrder and CreateSale when the
+// same order form was submitted twice; OrderID is the order the first
+// submit placed.
+type AlreadyPlacedError struct{ OrderID int }
+
+func (e *AlreadyPlacedError) Error() string { return "this order was already placed" }
+
+// prepareOrder validates o and fills in its defaults: lines for the same
+// product are combined, and the date defaults to today.
+func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
 	if o.WorkspaceID <= 0 {
 		return domain.Order{}, ErrNoWorkspace
 	}
-	if o.CustomerID <= 0 {
+	if o.CustomerID <= 0 && !o.WalkIn {
 		return domain.Order{}, &FieldError{"customer", "Choose a customer."}
+	}
+	if o.WalkIn {
+		o.CustomerID = 0
 	}
 
 	var items []domain.OrderItem
@@ -60,32 +75,182 @@ func (s *OrderService) CreateOrder(ctx context.Context, o domain.Order) (domain.
 			if items[i].Quantity > MaxOrderQuantity {
 				return domain.Order{}, &FieldError{"items", fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
 			}
+			if !it.LineDiscount.IsZero() {
+				if !items[i].LineDiscount.IsZero() {
+					return domain.Order{}, &FieldError{"discount", "A product is in the order twice with a discount on each. Combine them into one line."}
+				}
+				items[i].LineDiscount = it.LineDiscount
+			}
 			continue
 		}
 		seen[it.ProductID] = len(items)
-		items = append(items, domain.OrderItem{ProductID: it.ProductID, Quantity: it.Quantity})
+		items = append(items, domain.OrderItem{ProductID: it.ProductID, Quantity: it.Quantity, LineDiscount: it.LineDiscount})
 	}
 	if len(items) == 0 {
 		return domain.Order{}, &FieldError{"items", "Add at least one product."}
 	}
 	o.Items = items
 
+	if len(o.ClientToken) > MaxClientToken {
+		o.ClientToken = o.ClientToken[:MaxClientToken]
+	}
 	if o.OrderDate.IsZero() {
-		y, m, d := time.Now().In(s.loc).Date()
-		o.OrderDate = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+		o.OrderDate = s.today()
 	}
 	o.Notes = strings.TrimSpace(o.Notes)
 	o.Status = domain.OrderStatusOpen
+	return o, nil
+}
 
-	created, err := s.repo.Create(ctx, o)
+// today is the current date in the service's time zone (midnight UTC).
+func (s *OrderService) today() time.Time {
+	y, m, d := time.Now().In(s.loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// orderError turns repository errors from placing an order into form
+// errors.
+func orderError(err error) error {
 	var short *repository.ErrInsufficientStock
+	var placed *repository.ErrAlreadyPlaced
+	var price *domain.PriceError
+	var total *repository.ErrPaymentTotal
 	switch {
 	case errors.As(err, &short):
-		return domain.Order{}, &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
+		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):
-		return domain.Order{}, &FieldError{"form", "That customer or product is no longer available. Please check the order and try again."}
+		return &FieldError{"form", "That customer or product is no longer available. Please check the order and try again."}
+	case errors.As(err, &placed):
+		return &AlreadyPlacedError{OrderID: placed.ID}
+	case errors.As(err, &price):
+		return &FieldError{"discount", price.Msg}
+	case errors.As(err, &total):
+		return &FieldError{"payment", fmt.Sprintf("The total is now $%.2f, so the payment no longer matches. Nothing was charged. Check the sale and take the payment again.", total.Total)}
 	}
-	return created, err
+	return err
+}
+
+// CreateOrder validates and places an order to be paid later: lines for
+// the same product are combined, prices come from the catalog, discounts
+// and sales tax are applied, and stock is taken out. Validation problems
+// are returned as *FieldError; a repeated submit as *AlreadyPlacedError.
+func (s *OrderService) CreateOrder(ctx context.Context, o domain.Order) (domain.Order, error) {
+	o, err := s.prepareOrder(o)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	created, err := s.repo.Create(ctx, o)
+	if err != nil {
+		return domain.Order{}, orderError(err)
+	}
+	return created, nil
+}
+
+// SaleInput is how a sale at the counter is paid: one payment, or several
+// (a split payment). Tendered is the cash the customer handed over, when
+// more than the cash payment; the difference is their change.
+type SaleInput struct {
+	Payments []PaymentInput
+	Tendered float64
+}
+
+// CreateSale places an order and takes its payment in one go: the order
+// is invoiced, the payments are recorded and it is marked fulfilled. The
+// payments must add up to the order's total as the server prices it;
+// otherwise nothing is saved and a *FieldError for "payment" says the new
+// total. Change given for cash is noted on the cash payment.
+func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleInput, by domain.User) (domain.Order, error) {
+	o, err := s.prepareOrder(o)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	var pays []domain.InvoicePayment
+	var cash int64
+	cashAt := -1
+	for _, p := range in.Payments {
+		amount := domain.Cents(p.Amount)
+		if amount == 0 && p.Method == "" {
+			continue
+		}
+		if amount <= 0 || math.IsNaN(p.Amount) || p.Amount > 1e9 {
+			return domain.Order{}, &FieldError{"payment", "Enter each payment's amount."}
+		}
+		if !slices.Contains(paymentMethodKeys(), p.Method) {
+			return domain.Order{}, &FieldError{"payment", "Choose how they paid."}
+		}
+		ref := strings.Join(strings.Fields(p.Reference), " ")
+		if utf8.RuneCountInString(ref) > 100 {
+			return domain.Order{}, &FieldError{"payment", "Keep payment references under 100 characters."}
+		}
+		if p.Method == domain.PayCash {
+			cash += amount
+			cashAt = len(pays)
+		}
+		pays = append(pays, domain.InvoicePayment{
+			Amount: domain.Dollars(amount), Method: p.Method, Reference: ref, RecordedBy: by.Email,
+		})
+	}
+	if tendered := domain.Cents(in.Tendered); tendered > 0 && cashAt >= 0 {
+		if tendered < cash {
+			return domain.Order{}, &FieldError{"payment", "The cash handed over is less than the cash payment."}
+		}
+		if tendered > cash {
+			pays[cashAt].Note = fmt.Sprintf("Cash handed over $%.2f, change $%.2f", domain.Dollars(tendered), domain.Dollars(tendered-cash))
+		}
+	}
+
+	created, err := s.repo.CreateSale(ctx, o, pays, by.ID, s.today())
+	if err != nil {
+		return domain.Order{}, orderError(err)
+	}
+	return created, nil
+}
+
+// GetOrder returns one of the workspace's orders with its payments.
+// repository.ErrNotFound for an unknown order.
+func (s *OrderService) GetOrder(ctx context.Context, workspaceID, orderID int) (domain.Order, error) {
+	if workspaceID <= 0 {
+		return domain.Order{}, ErrNoWorkspace
+	}
+	if orderID <= 0 {
+		return domain.Order{}, repository.ErrNotFound
+	}
+	return s.repo.Get(ctx, workspaceID, orderID)
+}
+
+// PlacedWith returns the order an order form's one-time key placed, or 0
+// if it placed none.
+func (s *OrderService) PlacedWith(ctx context.Context, workspaceID int, token string) (int, error) {
+	if workspaceID <= 0 {
+		return 0, ErrNoWorkspace
+	}
+	if len(token) > MaxClientToken {
+		token = token[:MaxClientToken]
+	}
+	return s.repo.PlacedWith(ctx, workspaceID, token)
+}
+
+// TaxRate is the workspace's sales tax rate in percent.
+func (s *OrderService) TaxRate(ctx context.Context, workspaceID int) (float64, error) {
+	if workspaceID <= 0 {
+		return 0, ErrNoWorkspace
+	}
+	return s.repo.TaxRate(ctx, workspaceID)
+}
+
+// ErrTaxRate is returned by SetTaxRate for a rate out of range.
+var ErrTaxRate = fmt.Errorf("enter a sales tax rate from 0 to %d%%, such as 8.25", domain.MaxSalesTaxRate)
+
+// SetTaxRate sets the workspace's sales tax rate in percent (up to three
+// decimals). It applies to orders placed from now on.
+func (s *OrderService) SetTaxRate(ctx context.Context, workspaceID int, rate float64) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	if math.IsNaN(rate) || rate < 0 || rate > domain.MaxSalesTaxRate {
+		return ErrTaxRate
+	}
+	return s.repo.SetTaxRate(ctx, workspaceID, math.Round(rate*1000)/1000)
 }
 
 // ListOrders returns a workspace's most recent orders, newest first.
