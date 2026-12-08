@@ -1,0 +1,35 @@
+name: Customer feedback
+description: Something a customer or beta user told us
+labels: ["feedback"]
+body:
+  - type: input
+    id: who
+    attributes:
+      label: Who and where
+      description: Business, person's role, and source (in-app, beta call, support email, specialist visit).
+      placeholder: "Rivera Coffee, owner, beta call Dec 10"
+    validations:
+      required: true
+  - type: textarea
+    id: said
+    attributes:
+      label: What they said
+      description: Their words, as close as possible.
+    validations:
+      required: true
+  - type: textarea
+    id: job
+    attributes:
+      label: What they were trying to do
+  - type: dropdown
+    id: pain
+    attributes:
+      label: Pain
+      options: ["1 – annoying", "2 – slows them down", "3 – blocks them / loses data or money"]
+    validations:
+      required: true
+  - type: input
+    id: feedback_link
+    attributes:
+      label: In-app feedback link
+      description: The /admin/feedback item, if it came from the app.

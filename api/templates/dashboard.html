@@ -261,6 +261,7 @@ a.row:active{background:var(--fill-2)}
   </nav>
   {{ with .Account.Email }}
   <div class="side-foot">
+    <button class="link-btn" type="button" data-feedback-open>{{ icon "message" }}Send feedback</button>
     <div class="who">{{ . }}</div>
     <form method="POST" action="/auth/logout"><button class="link-btn" type="submit">{{ icon "logout" }}Sign out</button></form>
   </div>
@@ -466,6 +467,7 @@ a.row:active{background:var(--fill-2)}
 </div>
 </main>
 
+{{ template "feedback_widget" }}
 <nav class="m-tabs" aria-label="Tabs">
   <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
   <a href="/products">{{ icon "box" }}Products</a>

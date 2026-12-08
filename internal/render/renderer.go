@@ -104,6 +104,8 @@ type RenderData struct {
 	Tasks TasksView
 	// Performance is the view model for the staff performance pages.
 	Performance PerformanceView
+	// FeedbackAdmin is the view model for the team's feedback inbox.
+	FeedbackAdmin FeedbackAdminView
 
 	// ProductForm holds submitted values for the add product page.
 	ProductForm ProductFormData
@@ -1036,4 +1038,36 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+}
+
+// FeedbackAdminView is AumKeeper's own team's inbox of in-app feedback.
+type FeedbackAdminView struct {
+	Notice   string
+	Error    string
+	Status   string // current filter
+	Filters  []FeedbackFilter
+	Statuses []string
+	Items    []FeedbackRow
+}
+
+// FeedbackFilter is one status tab with its count.
+type FeedbackFilter struct {
+	Key    string
+	Label  string
+	Count  int
+	Active bool
+}
+
+// FeedbackRow is one piece of feedback.
+type FeedbackRow struct {
+	ID       int
+	Kind     string // problem, idea, praise
+	Message  string
+	Page     string
+	From     string
+	Business string
+	When     string
+	Status   string
+	IssueURL string
+	Note     string
 }

@@ -1,0 +1,62 @@
+{{ define "feedback_admin" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.page.wide.fb{max-width:1000px}
+.fb-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 16px}
+.fb-tabs a{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;background:#f1f5f9;color:#334155;text-decoration:none;font-size:14px;font-weight:600}
+.fb-tabs a.on{background:#0a66ff;color:#fff}
+.fb-tabs .n{font-weight:500;opacity:.75}
+.fb-item{border:1px solid #e5eaf1;border-radius:14px;padding:14px 16px;margin-bottom:12px;background:#fff}
+.fb-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:#64748b}
+.kind{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px}
+.kind.problem{background:#fee2e2;color:#b91c1c}.kind.idea{background:#e0f2fe;color:#0369a1}.kind.praise{background:#dcfce7;color:#15803d}
+.st{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:#f1f5f9;color:#475569}
+.st.new{background:#fef3c7;color:#92400e}
+.fb-msg-text{white-space:pre-line;margin:10px 0;font-size:16px;color:#0f172a}
+.fb-edit{display:grid;grid-template-columns:140px 1fr;gap:8px;margin-top:10px}
+.fb-edit select,.fb-edit input,.fb-edit textarea{font:inherit;font-size:14px;padding:8px 10px;border:1px solid #d6dee8;border-radius:10px;width:100%;box-sizing:border-box}
+.fb-edit textarea{grid-column:1/-1;min-height:44px}
+.fb-edit button{grid-column:1/-1;justify-self:start}
+@media(max-width:600px){.fb-edit{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+<main class="page wide fb">
+{{ with .FeedbackAdmin }}
+  <section class="card">
+    <h1>Feedback</h1>
+    <p class="lead">What people tell us from inside the app. Triage weekly: mark each item planned, done or declined, and link the GitHub issue it became.</p>
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <nav class="fb-tabs" aria-label="Filter">
+      {{ range .Filters }}<a href="/admin/feedback{{ with .Key }}?status={{ . }}{{ end }}"{{ if .Active }} class="on" aria-current="true"{{ end }}>{{ .Label }} <span class="n">{{ .Count }}</span></a>{{ end }}
+    </nav>
+    {{ $statuses := .Statuses }}{{ $filter := .Status }}
+    {{ range .Items }}
+    <article class="fb-item" id="f{{ .ID }}">
+      <div class="fb-top"><span class="kind {{ .Kind }}">{{ .Kind }}</span><span class="st {{ .Status }}">{{ .Status }}</span>
+        <span>{{ .Business }} · {{ .From }} · {{ .When }}</span>{{ with .Page }}<code>{{ . }}</code>{{ end }}</div>
+      <p class="fb-msg-text">{{ .Message }}</p>
+      {{ with .IssueURL }}<p class="small"><a href="{{ . }}" target="_blank" rel="noopener">Linked issue</a></p>{{ end }}
+      <form class="fb-edit" method="POST" action="/admin/feedback/{{ .ID }}">
+        <input type="hidden" name="filter" value="{{ $filter }}">
+        {{ $cur := .Status }}
+        <select name="status" aria-label="Status">{{ range $statuses }}<option value="{{ . }}"{{ if eq . $cur }} selected{{ end }}>{{ . }}</option>{{ end }}</select>
+        <input name="issue_url" type="url" value="{{ .IssueURL }}" placeholder="https://github.com/…/issues/…" aria-label="Issue link">
+        <textarea name="note" placeholder="Team note (e.g. replied to the customer on Dec 9)" aria-label="Team note">{{ .Note }}</textarea>
+        <button class="btn btn-primary" type="submit">Save</button>
+      </form>
+    </article>
+    {{ else }}
+    <p class="empty">Nothing here yet.</p>
+    {{ end }}
+  </section>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

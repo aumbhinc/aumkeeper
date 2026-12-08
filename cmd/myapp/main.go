@@ -216,6 +216,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var teamService *services.TeamService
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
+	var feedbackService *services.FeedbackService
 	var dashboardService *services.DashboardService
 	var taskService *services.TaskService
 	var productService *services.ProductService
@@ -257,6 +258,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			mailer,
 		)
 		billingService = newBillingService(repos).WithMailer(mailer)
+		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
+		if feedbackInbox == "" {
+			feedbackInbox = os.Getenv("SALES_EMAIL")
+		}
+		feedbackService = services.NewFeedbackService(repository.NewFeedbackRepository(repos), mailer,
+			feedbackInbox, strings.Split(os.Getenv("ADMIN_EMAILS"), ","), os.Getenv("BASE_URL"))
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
@@ -337,6 +344,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	// signature instead of a session.
 	billingHandler := handlers.NewBillingHandler(renderer, billingService)
 	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
+	// In-app feedback (any signed-in user, even read-only) and the team's
+	// inbox (ADMIN_EMAILS only).
+	feedbackHandler := handlers.RequireWorkspace(onboardingService, handlers.NewFeedbackHandler(renderer, feedbackService))
+	mux.Handle("POST /feedback", feedbackHandler)
+	mux.Handle("/admin/feedback", feedbackHandler)
+	mux.Handle("/admin/feedback/", feedbackHandler)
 	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
 	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
