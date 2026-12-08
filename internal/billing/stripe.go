@@ -110,6 +110,7 @@ func (c *Client) CreateCustomer(ctx context.Context, workspaceID int, email, nam
 type CheckoutParams struct {
 	CustomerID  string
 	PriceID     string
+	Quantity    int // units of the price, e.g. locations; 0 means 1
 	WorkspaceID int
 	SuccessURL  string
 	CancelURL   string
@@ -119,11 +120,12 @@ type CheckoutParams struct {
 // customer subscribes to PriceID.
 func (c *Client) CreateCheckoutSession(ctx context.Context, p CheckoutParams) (string, error) {
 	ws := strconv.Itoa(p.WorkspaceID)
+	qty := max(1, p.Quantity)
 	form := url.Values{
 		"mode":                    {"subscription"},
 		"customer":                {p.CustomerID},
 		"line_items[0][price]":    {p.PriceID},
-		"line_items[0][quantity]": {"1"},
+		"line_items[0][quantity]": {strconv.Itoa(qty)},
 		"client_reference_id":     {ws},
 		"subscription_data[metadata][workspace_id]": {ws},
 		"success_url":           {p.SuccessURL},
@@ -166,6 +168,17 @@ type Subscription struct {
 	Metadata struct {
 		WorkspaceID string `json:"workspace_id"`
 	} `json:"metadata"`
+	Items struct {
+		Data []SubscriptionItem `json:"data"`
+	} `json:"items"`
+}
+
+// SubscriptionItem is one price on a subscription.
+type SubscriptionItem struct {
+	Quantity int `json:"quantity"`
+	Price    struct {
+		ID string `json:"id"`
+	} `json:"price"`
 }
 
 // GetSubscription fetches a subscription's current state.
