@@ -297,6 +297,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
+	mux.Handle("/customers/", protect(customersHandler))
 	mux.Handle("/products", protect(handlers.NewProductsHandler(renderer, productService)))
 	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
 	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))

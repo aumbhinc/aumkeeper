@@ -70,7 +70,8 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(NULLIF(TRIM(first_name || ' ' || last_name), ''), company)
-		 FROM customers WHERE id = $1 AND workspace_id = $2`,
+		 FROM customers WHERE id = $1 AND workspace_id = $2 AND status = 'active'
+		 FOR SHARE`,
 		o.CustomerID, o.WorkspaceID,
 	).Scan(&o.CustomerName); errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
