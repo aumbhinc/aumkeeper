@@ -28,7 +28,24 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.render(w, http.StatusOK, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, nil)
 
 	case http.MethodPost:
-		if err := r.ParseForm(); err != nil {
+		// The form is multipart (it can carry a picture); a plain form
+		// without a picture is accepted too.
+		var imageData []byte
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			data, reason := readUploadedImage(w, r)
+			switch reason {
+			case "":
+				imageData = data
+			case "image-large":
+				h.render(w, http.StatusRequestEntityTooLarge, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive},
+					map[string]string{"form": "That picture is too large.", "image": "Pictures can be up to 5 MB. Choose a smaller one."})
+				return
+			}
+			if r.MultipartForm == nil {
+				h.render(w, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
+				return
+			}
+		} else if err := r.ParseForm(); err != nil {
 			h.render(w, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
 			return
 		}
@@ -47,6 +64,11 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		product, fieldErrs := productFromForm(form)
+		if imageData != nil {
+			if _, err := services.CheckProductImage(imageData); err != nil {
+				fieldErrs["image"] = err.Error()
+			}
+		}
 		if len(fieldErrs) > 0 {
 			fieldErrs["form"] = "Please fix the highlighted fields."
 			h.render(w, http.StatusUnprocessableEntity, form, fieldErrs)
@@ -73,7 +95,14 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		log.Printf("✅ Product created: id=%d sku=%s", created.ID, created.SKU)
-		http.Redirect(w, r, "/products", http.StatusSeeOther)
+		if imageData != nil {
+			if _, err := h.ProductService.SetProductImage(r.Context(), created.WorkspaceID, created.ID, imageData); err != nil {
+				log.Println("❌ SetProductImage error:", err)
+				http.Redirect(w, r, "/products?msg=added&error=image-type", http.StatusSeeOther)
+				return
+			}
+		}
+		http.Redirect(w, r, "/products?msg=added", http.StatusSeeOther)
 
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

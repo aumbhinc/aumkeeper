@@ -102,6 +102,10 @@ type RenderData struct {
 	Products []ProductRow
 	// ProductsUnavailable is set when the catalog could not be loaded.
 	ProductsUnavailable bool
+	// ProductsNotice and ProductsError are one-line messages on the
+	// products page, e.g. after uploading a picture.
+	ProductsNotice string
+	ProductsError  string
 
 	// Orders is the view model for the orders list and add order form.
 	Orders OrdersView
@@ -495,6 +499,10 @@ type ProductRow struct {
 	StockQuantity int
 	Status        string
 	LowStock      bool
+	// ImageURL is the product's picture (empty when it has none).
+	ImageURL string
+	// Initial is shown in place of a missing picture, e.g. "R".
+	Initial string
 }
 
 // CustomersView is everything the customer list and add customer pages render.

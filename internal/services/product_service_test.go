@@ -14,6 +14,35 @@ import (
 type fakeProductRepo struct {
 	created []domain.Product
 	err     error
+	images  map[int]domain.ProductImage
+}
+
+func (f *fakeProductRepo) SetImage(_ context.Context, img domain.ProductImage) (domain.ProductImage, error) {
+	for _, p := range f.created {
+		if p.ID == img.ProductID && p.WorkspaceID == img.WorkspaceID {
+			if f.images == nil {
+				f.images = map[int]domain.ProductImage{}
+			}
+			f.images[img.ProductID] = img
+			return img, nil
+		}
+	}
+	return domain.ProductImage{}, repository.ErrNotFound
+}
+
+func (f *fakeProductRepo) Image(_ context.Context, ws, id int) (domain.ProductImage, error) {
+	if img, ok := f.images[id]; ok && img.WorkspaceID == ws {
+		return img, nil
+	}
+	return domain.ProductImage{}, repository.ErrNotFound
+}
+
+func (f *fakeProductRepo) DeleteImage(_ context.Context, ws, id int) error {
+	if img, ok := f.images[id]; ok && img.WorkspaceID == ws {
+		delete(f.images, id)
+		return nil
+	}
+	return repository.ErrNotFound
 }
 
 func (f *fakeProductRepo) Create(_ context.Context, p domain.Product) (domain.Product, error) {
