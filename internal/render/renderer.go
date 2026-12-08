@@ -506,8 +506,24 @@ type CustomersView struct {
 	SelectedID int
 	// Notice is a one-line message, e.g. after adding a customer.
 	Notice string
-	// Form keeps the add form's values after an error.
+	// Error is a one-line problem, e.g. a customer that no longer exists.
+	Error string
+	// Active and Inactive count the customers by status.
+	Active, Inactive int
+	// Form keeps the add or edit form's values after an error.
 	Form CustomerForm
+	// Editing is set on the edit form, for the customer EditID.
+	Editing bool
+	EditID  int
+	// Action is where the form posts.
+	Action string
+	// CanDelete is set when the signed-in user may delete customers.
+	CanDelete bool
+	// HasOrders is set when the customer being edited has orders, so
+	// deleting is refused.
+	HasOrders bool
+	// States lists the choices for the state field.
+	States []string
 }
 
 // CustomerRow is one customer in the list and detail panel.
@@ -521,6 +537,27 @@ type CustomerRow struct {
 	Notes   string
 	Status  string
 	Since   string // e.g. "Dec 6, 2026"
+
+	// Order history.
+	Orders      int
+	OpenOrders  int
+	Sales       float64 // orders that were not cancelled
+	Unpaid      float64 // unpaid invoices
+	UnpaidCount int
+	LastOrder   string // e.g. "Dec 6, 2026"; empty with no orders
+	Recent      []CustomerOrderRow
+}
+
+// CustomerOrderRow is one of a customer's latest orders.
+type CustomerOrderRow struct {
+	ID            int
+	Code          string // e.g. "SO-0012"
+	Date          string
+	Status        string
+	Total         float64
+	InvoiceID     int
+	InvoiceCode   string
+	InvoiceStatus string
 }
 
 // CustomerForm holds the add customer form's values.
@@ -535,6 +572,7 @@ type CustomerForm struct {
 	State       string
 	ZipCode     string
 	Notes       string
+	Status      string
 }
 
 // TeamView is everything the team and invitation pages render.

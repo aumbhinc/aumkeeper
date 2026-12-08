@@ -26,3 +26,36 @@ type Customer struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// Customer statuses. Inactive customers stay on record with their orders
+// but are no longer offered when placing an order.
+const (
+	CustomerActive   = "active"
+	CustomerInactive = "inactive"
+)
+
+// CustomerActivity sums up a customer's orders and invoices.
+type CustomerActivity struct {
+	Orders     int
+	OpenOrders int
+	// Sales is the total of orders that were not cancelled.
+	Sales float64
+	// Unpaid is what the customer owes on unpaid invoices.
+	Unpaid       float64
+	UnpaidCount  int
+	LastOrderOn  *time.Time
+	RecentOrders []CustomerOrder // newest first
+}
+
+// CustomerOrder is one order in a customer's history.
+type CustomerOrder struct {
+	ID        int
+	Number    int
+	OrderDate time.Time
+	Status    string
+	Total     float64
+	// Invoice, if one was issued.
+	InvoiceID     int
+	InvoiceNumber int
+	InvoiceStatus string
+}

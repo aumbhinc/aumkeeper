@@ -43,7 +43,10 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/orders" && r.Method == http.MethodGet:
 		h.list(w, r)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodGet:
-		h.renderForm(w, r, http.StatusOK, render.OrderForm{OrderDate: time.Now().In(h.Location).Format(time.DateOnly)}, nil)
+		form := render.OrderForm{OrderDate: time.Now().In(h.Location).Format(time.DateOnly)}
+		// ?customer=<id> comes from a customer's "New order" button.
+		form.CustomerID, _ = strconv.Atoi(r.URL.Query().Get("customer"))
+		h.renderForm(w, r, http.StatusOK, form, nil)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -219,6 +222,10 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 			view.Unavailable = true
 		}
 		for _, c := range customers {
+			// Inactive customers can't get new orders.
+			if c.Status == domain.CustomerInactive {
+				continue
+			}
 			view.Customers = append(view.Customers, render.OrderOption{ID: c.ID, Label: services.CustomerName(c)})
 		}
 		products, err := h.Products.ListProducts(r.Context(), ws)

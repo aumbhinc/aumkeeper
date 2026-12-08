@@ -13,8 +13,9 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// CustomersHandler serves the customer list (/customers) and the add
-// customer form (/addcustomer).
+// CustomersHandler serves the customer list (/customers), the add form
+// (/addcustomer), the edit form (/customers/{id}/edit) and deleting
+// (POST /customers/{id}/delete).
 type CustomersHandler struct {
 	Renderer *render.Renderer
 	Service  *services.CustomerService // nil when no database is configured
@@ -25,17 +26,66 @@ func NewCustomersHandler(r *render.Renderer, svc *services.CustomerService) *Cus
 }
 
 func (h *CustomersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
 	switch {
-	case r.URL.Path == "/customers" && r.Method == http.MethodGet:
+	case path == "/customers" && r.Method == http.MethodGet:
 		h.list(w, r)
-	case r.URL.Path == "/addcustomer" && r.Method == http.MethodGet:
-		h.renderForm(w, http.StatusOK, render.CustomerForm{}, nil)
-	case r.URL.Path == "/addcustomer" && r.Method == http.MethodPost:
-		h.add(w, r)
-	case r.URL.Path == "/customers" || r.URL.Path == "/addcustomer":
+	case path == "/addcustomer" && r.Method == http.MethodGet:
+		h.renderForm(w, r, http.StatusOK, nil, render.CustomerForm{Status: domain.CustomerActive}, nil)
+	case path == "/addcustomer" && r.Method == http.MethodPost:
+		h.save(w, r, nil)
+	case path == "/customers" || path == "/addcustomer":
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	case strings.HasPrefix(path, "/customers/"):
+		h.one(w, r)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+// one handles /customers/{id}/edit and /customers/{id}/delete.
+func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/customers/")
+	idPart, action, _ := strings.Cut(rest, "/")
+	id, err := strconv.Atoi(idPart)
+	if err != nil || id <= 0 || (action != "edit" && action != "delete") {
+		http.NotFound(w, r)
+		return
+	}
+	if action == "delete" && r.Method != http.MethodPost || r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if h.Service == nil {
+		http.Error(w, "Customers are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+
+	saved, err := h.Service.GetCustomer(r.Context(), workspaceID(r), id)
+	if errors.Is(err, services.ErrCustomerNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ GetCustomer error:", err)
+		http.Error(w, "The customer could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+
+	switch {
+	case action == "delete":
+		h.delete(w, r, saved)
+	case r.Method == http.MethodPost:
+		h.save(w, r, &saved)
+	default:
+		var errs map[string]string
+		switch r.URL.Query().Get("err") {
+		case "orders":
+			errs = map[string]string{"form": "This customer has orders, so they can't be deleted. Set their status to Inactive instead."}
+		case "forbidden":
+			errs = map[string]string{"form": "Only the workspace owner or an admin can delete customers."}
+		}
+		h.renderForm(w, r, http.StatusOK, &saved, customerForm(saved), errs)
 	}
 }
 
@@ -46,26 +96,52 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 		Page:        "customers",
 	}
 	view := &data.Customers
+	ws := workspaceID(r)
 
 	if h.Service == nil {
 		view.Unavailable = true
-	} else if customers, err := h.Service.ListCustomers(r.Context(), workspaceID(r)); err != nil {
+	} else if customers, err := h.Service.ListCustomers(r.Context(), ws); err != nil {
 		log.Println("❌ ListCustomers error:", err)
 		view.Unavailable = true
 	} else {
+		activity, err := h.Service.CustomerActivity(r.Context(), ws)
+		if err != nil {
+			// The list is still useful without order totals.
+			log.Println("❌ CustomerActivity error:", err)
+		}
 		for _, c := range customers {
-			view.Rows = append(view.Rows, customerRow(c))
+			row := customerRow(c)
+			addActivity(&row, activity[c.ID])
+			view.Rows = append(view.Rows, row)
+			if c.Status == domain.CustomerInactive {
+				view.Inactive++
+			} else {
+				view.Active++
+			}
 		}
 	}
 
-	// ?added=<id> selects a just-created customer and confirms it.
-	if id, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil {
+	// ?customer=<id> selects a customer; ?added=<id> (older links) too.
+	q := r.URL.Query()
+	pick := q.Get("customer")
+	if pick == "" {
+		pick = q.Get("added")
+	}
+	if id, err := strconv.Atoi(pick); err == nil {
 		for _, row := range view.Rows {
 			if row.ID == id {
 				view.SelectedID = id
-				view.Notice = row.Name + " was added."
+				switch {
+				case q.Get("added") != "" || q.Get("msg") == "added":
+					view.Notice = row.Name + " was added."
+				case q.Get("msg") == "updated":
+					view.Notice = row.Name + " was updated."
+				}
 			}
 		}
+	}
+	if q.Get("msg") == "deleted" {
+		view.Notice = "The customer was deleted."
 	}
 	if view.SelectedID == 0 && len(view.Rows) > 0 {
 		view.SelectedID = view.Rows[0].ID
@@ -74,13 +150,14 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 	h.Renderer.OK(w, "customers", data)
 }
 
-func (h *CustomersHandler) add(w http.ResponseWriter, r *http.Request) {
+// save creates a customer (saved is nil) or updates saved.
+func (h *CustomersHandler) save(w http.ResponseWriter, r *http.Request, saved *domain.Customer) {
 	if h.Service == nil {
 		http.Error(w, "Customers are unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.renderForm(w, http.StatusBadRequest, render.CustomerForm{}, map[string]string{"form": "Invalid form submission."})
+		h.renderForm(w, r, http.StatusBadRequest, saved, render.CustomerForm{}, map[string]string{"form": "Invalid form submission."})
 		return
 	}
 
@@ -95,9 +172,9 @@ func (h *CustomersHandler) add(w http.ResponseWriter, r *http.Request) {
 		State:       r.PostFormValue("state"),
 		ZipCode:     r.PostFormValue("zipCode"),
 		Notes:       r.PostFormValue("notes"),
+		Status:      r.PostFormValue("status"),
 	}
-
-	created, err := h.Service.CreateCustomer(r.Context(), domain.Customer{
+	c := domain.Customer{
 		WorkspaceID: workspaceID(r),
 		FirstName:   form.FirstName,
 		LastName:    form.LastName,
@@ -109,30 +186,111 @@ func (h *CustomersHandler) add(w http.ResponseWriter, r *http.Request) {
 		State:       form.State,
 		ZipCode:     form.ZipCode,
 		Notes:       form.Notes,
-	})
-	var ce *services.CustomerError
+		Status:      form.Status,
+	}
+
+	var (
+		out domain.Customer
+		err error
+		msg = "added"
+	)
+	if saved == nil {
+		c.Status = domain.CustomerActive // new customers start active
+		out, err = h.Service.CreateCustomer(r.Context(), c)
+	} else {
+		c.ID, c.WorkspaceID, msg = saved.ID, saved.WorkspaceID, "updated"
+		out, err = h.Service.UpdateCustomer(r.Context(), c)
+	}
+
+	var ce services.CustomerErrors
 	switch {
 	case errors.As(err, &ce):
-		h.renderForm(w, http.StatusUnprocessableEntity, form, map[string]string{ce.Field: ce.Msg})
+		h.renderForm(w, r, http.StatusUnprocessableEntity, saved, form, ce)
+		return
+	case errors.Is(err, services.ErrCustomerNotFound):
+		http.NotFound(w, r)
 		return
 	case err != nil:
-		log.Println("❌ CreateCustomer error:", err)
-		h.renderForm(w, http.StatusInternalServerError, form, map[string]string{"form": "The customer could not be saved. Please try again."})
+		log.Printf("❌ Save customer (%s) error: %v", msg, err)
+		h.renderForm(w, r, http.StatusInternalServerError, saved, form, map[string]string{"form": "The customer could not be saved. Please try again."})
 		return
 	}
 
-	log.Printf("✅ Customer created: id=%d", created.ID)
-	http.Redirect(w, r, fmt.Sprintf("/customers?added=%d", created.ID), http.StatusSeeOther)
+	log.Printf("✅ Customer %s: id=%d", msg, out.ID)
+	http.Redirect(w, r, fmt.Sprintf("/customers?customer=%d&msg=%s", out.ID, msg), http.StatusSeeOther)
 }
 
-func (h *CustomersHandler) renderForm(w http.ResponseWriter, status int, form render.CustomerForm, errs map[string]string) {
-	h.Renderer.RenderStatus(w, status, "addcustomer", &render.RenderData{
+func (h *CustomersHandler) delete(w http.ResponseWriter, r *http.Request, saved domain.Customer) {
+	editURL := fmt.Sprintf("/customers/%d/edit", saved.ID)
+	if !canManage(r) {
+		http.Redirect(w, r, editURL+"?err=forbidden", http.StatusSeeOther)
+		return
+	}
+	err := h.Service.DeleteCustomer(r.Context(), saved.WorkspaceID, saved.ID)
+	switch {
+	case errors.Is(err, services.ErrCustomerHasOrders):
+		http.Redirect(w, r, editURL+"?err=orders", http.StatusSeeOther)
+	case errors.Is(err, services.ErrCustomerNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ DeleteCustomer error:", err)
+		http.Error(w, "The customer could not be deleted. Please try again.", http.StatusInternalServerError)
+	default:
+		log.Printf("✅ Customer deleted: id=%d", saved.ID)
+		http.Redirect(w, r, "/customers?msg=deleted", http.StatusSeeOther)
+	}
+}
+
+// canManage reports whether the signed-in user is the workspace owner or
+// an admin. Without accounts (no database) there is nobody to refuse.
+func canManage(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return !ok || acct.CanManageTeam()
+}
+
+// renderForm shows the add form (saved is nil) or the edit form for saved.
+func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, saved *domain.Customer, form render.CustomerForm, errs map[string]string) {
+	view := render.CustomersView{Form: form, Action: "/addcustomer", States: services.USStates}
+	data := &render.RenderData{
 		Title:       "Add Customer",
 		Description: "Add a person or company you sell to",
 		Page:        "addcustomer",
-		Errors:      errs,
-		Customers:   render.CustomersView{Form: form},
-	})
+	}
+	if saved != nil {
+		view.Editing, view.EditID = true, saved.ID
+		view.Action = fmt.Sprintf("/customers/%d/edit", saved.ID)
+		view.CanDelete = canManage(r)
+		if h.Service != nil {
+			if activity, err := h.Service.CustomerActivity(r.Context(), saved.WorkspaceID); err == nil {
+				view.HasOrders = activity[saved.ID].Orders > 0
+			}
+		}
+		data.Title = "Edit Customer"
+		data.Description = "Update " + services.CustomerName(*saved) + "'s details"
+	}
+	if len(errs) > 0 {
+		copied := map[string]string{}
+		for k, v := range errs {
+			copied[k] = v
+		}
+		if copied["form"] == "" && status == http.StatusUnprocessableEntity {
+			copied["form"] = "Please fix the highlighted fields."
+		}
+		errs = copied
+	}
+	data.Errors = errs
+	data.Customers = view
+	h.Renderer.RenderStatus(w, status, "addcustomer", data)
+}
+
+// customerForm fills the edit form from a saved customer.
+func customerForm(c domain.Customer) render.CustomerForm {
+	return render.CustomerForm{
+		FirstName: c.FirstName, LastName: c.LastName, Company: c.Company,
+		Email: c.Email, PhoneNumber: c.PhoneNumber,
+		Street: c.Street, City: c.City, State: c.State, ZipCode: c.ZipCode,
+		Notes: c.Notes, Status: c.Status,
+	}
 }
 
 func customerRow(c domain.Customer) render.CustomerRow {
@@ -160,5 +318,29 @@ func customerRow(c domain.Customer) render.CustomerRow {
 		Notes:   c.Notes,
 		Status:  c.Status,
 		Since:   c.CreatedAt.Format("Jan 2, 2006"),
+	}
+}
+
+// addActivity copies a customer's order history into their row.
+func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
+	row.Orders, row.OpenOrders = a.Orders, a.OpenOrders
+	row.Sales, row.Unpaid, row.UnpaidCount = a.Sales, a.Unpaid, a.UnpaidCount
+	if a.LastOrderOn != nil {
+		row.LastOrder = a.LastOrderOn.Format("Jan 2, 2006")
+	}
+	for _, o := range a.RecentOrders {
+		or := render.CustomerOrderRow{
+			ID:     o.ID,
+			Code:   domain.Order{Number: o.Number}.Code(),
+			Date:   o.OrderDate.Format("Jan 2, 2006"),
+			Status: o.Status,
+			Total:  o.Total,
+		}
+		if o.InvoiceID != 0 {
+			or.InvoiceID = o.InvoiceID
+			or.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
+			or.InvoiceStatus = o.InvoiceStatus
+		}
+		row.Recent = append(row.Recent, or)
 	}
 }

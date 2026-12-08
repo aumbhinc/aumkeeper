@@ -4,16 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"aumkeeper/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// ErrHasOrders is returned when deleting a customer who has orders: their
+// sales history must stay, so the customer is marked inactive instead.
+var ErrHasOrders = errors.New("customer has orders")
+
+// CustomerRepository methods only see customers in the given workspace.
 type CustomerRepository interface {
 	Create(ctx context.Context, c domain.Customer) (domain.Customer, error)
 	// List returns a workspace's customers ordered by name.
 	List(ctx context.Context, workspaceID int) ([]domain.Customer, error)
+	// Get returns one customer, or ErrNotFound.
+	Get(ctx context.Context, workspaceID, id int) (domain.Customer, error)
+	// Update saves c (matched on c.ID and c.WorkspaceID); ErrNotFound or
+	// ErrDuplicate (email in use by another customer).
+	Update(ctx context.Context, c domain.Customer) (domain.Customer, error)
+	// Delete removes a customer with no orders; ErrNotFound or ErrHasOrders.
+	Delete(ctx context.Context, workspaceID, id int) error
+	// Activity sums up each customer's orders and invoices, keyed by
+	// customer ID, with up to recent of their latest orders.
+	Activity(ctx context.Context, workspaceID, recent int) (map[int]domain.CustomerActivity, error)
 }
 
 type customerRepository struct {
@@ -44,6 +61,149 @@ func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (dom
 		return domain.Customer{}, fmt.Errorf("create customer: %w", err)
 	}
 	return c, nil
+}
+
+const customerColumns = `id, workspace_id, first_name, last_name, company, email,
+	phone_number, street_address, city, state, zip_code, notes,
+	status, created_at, updated_at`
+
+func scanCustomer(row interface{ Scan(...any) error }) (domain.Customer, error) {
+	var c domain.Customer
+	err := row.Scan(
+		&c.ID, &c.WorkspaceID, &c.FirstName, &c.LastName, &c.Company, &c.Email,
+		&c.PhoneNumber, &c.Street, &c.City, &c.State, &c.ZipCode, &c.Notes,
+		&c.Status, &c.CreatedAt, &c.UpdatedAt,
+	)
+	return c, err
+}
+
+func (r *customerRepository) Get(ctx context.Context, workspaceID, id int) (domain.Customer, error) {
+	c, err := scanCustomer(r.repos.DB.QueryRow(ctx,
+		`SELECT `+customerColumns+` FROM customers WHERE id = $1 AND workspace_id = $2`, id, workspaceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Customer{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Customer{}, fmt.Errorf("get customer: %w", err)
+	}
+	return c, nil
+}
+
+func (r *customerRepository) Update(ctx context.Context, c domain.Customer) (domain.Customer, error) {
+	out, err := scanCustomer(r.repos.DB.QueryRow(ctx, `
+		UPDATE customers SET
+			first_name = $3, last_name = $4, company = $5, email = $6,
+			phone_number = $7, street_address = $8, city = $9, state = $10,
+			zip_code = $11, notes = $12, status = $13, updated_at = NOW()
+		WHERE id = $1 AND workspace_id = $2
+		RETURNING `+customerColumns,
+		c.ID, c.WorkspaceID, c.FirstName, c.LastName, c.Company, c.Email,
+		c.PhoneNumber, c.Street, c.City, c.State, c.ZipCode, c.Notes, c.Status,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Customer{}, ErrNotFound
+	}
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.Customer{}, ErrDuplicate
+		}
+		return domain.Customer{}, fmt.Errorf("update customer: %w", err)
+	}
+	return out, nil
+}
+
+func (r *customerRepository) Delete(ctx context.Context, workspaceID, id int) error {
+	// One statement, so an order placed meanwhile cannot slip in between
+	// the check and the delete (the foreign key would refuse it anyway).
+	tag, err := r.repos.DB.Exec(ctx, `
+		DELETE FROM customers c
+		WHERE c.id = $1 AND c.workspace_id = $2
+		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+	`, id, workspaceID)
+	if err != nil {
+		return fmt.Errorf("delete customer: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	var exists bool
+	if err := r.repos.DB.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM customers WHERE id = $1 AND workspace_id = $2)`,
+		id, workspaceID).Scan(&exists); err != nil {
+		return fmt.Errorf("delete customer: %w", err)
+	}
+	if exists {
+		return ErrHasOrders
+	}
+	return ErrNotFound
+}
+
+func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent int) (map[int]domain.CustomerActivity, error) {
+	out := map[int]domain.CustomerActivity{}
+
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT o.customer_id,
+		       count(*),
+		       count(*) FILTER (WHERE o.status = 'open'),
+		       COALESCE(sum(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
+		       COALESCE(sum(i.amount) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
+		       count(i.id) FILTER (WHERE i.status = 'unpaid'),
+		       max(o.order_date)
+		FROM orders o
+		LEFT JOIN invoices i ON i.order_id = o.id
+		WHERE o.workspace_id = $1
+		GROUP BY o.customer_id
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("customer activity: %w", err)
+	}
+	for rows.Next() {
+		var id int
+		var a domain.CustomerActivity
+		var last time.Time
+		if err := rows.Scan(&id, &a.Orders, &a.OpenOrders, &a.Sales, &a.Unpaid, &a.UnpaidCount, &last); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan customer activity: %w", err)
+		}
+		a.LastOrderOn = &last
+		out[id] = a
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("customer activity: %w", err)
+	}
+
+	rows, err = r.repos.DB.Query(ctx, `
+		SELECT customer_id, id, number, order_date, status, total::float8,
+		       COALESCE(invoice_id, 0), COALESCE(invoice_number, 0), COALESCE(invoice_status, '')
+		FROM (
+			SELECT o.customer_id, o.id, o.number, o.order_date, o.status, o.total,
+			       i.id AS invoice_id, i.number AS invoice_number, i.status AS invoice_status,
+			       row_number() OVER (PARTITION BY o.customer_id ORDER BY o.order_date DESC, o.number DESC) AS n
+			FROM orders o
+			LEFT JOIN invoices i ON i.order_id = o.id
+			WHERE o.workspace_id = $1
+		) ranked
+		WHERE n <= $2
+		ORDER BY customer_id, n
+	`, workspaceID, recent)
+	if err != nil {
+		return nil, fmt.Errorf("customer orders: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var o domain.CustomerOrder
+		if err := rows.Scan(&id, &o.ID, &o.Number, &o.OrderDate, &o.Status, &o.Total,
+			&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceStatus); err != nil {
+			return nil, fmt.Errorf("scan customer order: %w", err)
+		}
+		a := out[id]
+		a.RecentOrders = append(a.RecentOrders, o)
+		out[id] = a
+	}
+	return out, rows.Err()
 }
 
 func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domain.Customer, error) {

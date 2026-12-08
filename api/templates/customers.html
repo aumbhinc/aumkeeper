@@ -1,4 +1,5 @@
 {{ define "customers" }}
+{{ template "customers_tabs" "customers" }}
 
 <style>
 :root{
@@ -389,6 +390,35 @@ a.action-btn{
   color:#047857;
   font-size:14px;
 }
+
+.notice.error{background:#fef2f2;color:#b91c1c}
+.status-chips{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.status-chips button{border:1px solid #e5e7eb;background:#fff;color:#475569;border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
+.status-chips button[aria-pressed="true"]{background:#e6f4ff;border-color:#bae0fd;color:#0369a1;font-weight:600}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;text-transform:capitalize}
+.badge.active,.badge.fulfilled,.badge.paid{background:#ecfdf5;color:#047857}
+.badge.inactive,.badge.cancelled,.badge.void{background:#f1f5f9;color:#64748b}
+.badge.open,.badge.unpaid{background:#fff7ed;color:#c2410c}
+.detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.detail-actions a{text-decoration:none;font-size:13px;padding:7px 14px;border-radius:10px;border:1px solid #e5e7eb;color:#0f172a;background:#fff}
+.detail-actions a.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:#eef2f7;border-bottom:1px solid #eef2f7}
+.stat{background:#fff;padding:14px 18px}
+.stat-label{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b}
+.stat-value{font-size:20px;font-weight:700;margin-top:4px}
+.stat-value.warn{color:#c2410c}
+.stat-sub{font-size:12px;color:#94a3b8;margin-top:2px}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr}
+.detail-grid .detail-section:first-child{border-right:1px solid #eef2f7}
+table.recent{width:100%;border-collapse:collapse;font-size:13px}
+table.recent th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b;font-weight:600;padding:6px 8px 6px 0}
+table.recent td{padding:8px 8px 8px 0;border-top:1px solid #f1f5f9}
+.staffs-grid{grid-template-columns:minmax(280px,2fr) 3fr}
+table.recent td{white-space:nowrap}
+table.recent td.num,table.recent th.num{text-align:right}
+table.recent a{color:#0284c7;text-decoration:none}
+@media(max-width:980px){.staffs-grid{grid-template-columns:1fr}}
+@media(max-width:640px){.recent-wrap{overflow-x:auto}.stat-grid{grid-template-columns:1fr 1fr}.detail-grid{grid-template-columns:1fr}.detail-grid .detail-section:first-child{border-right:0}}
 </style>
 
 <!-- =========================================
@@ -397,23 +427,13 @@ a.action-btn{
 <section class="staffs-topbar">
 
   <div class="topbar-left">
-    <div class="eyebrow">
-      Customer Directory
-    </div>
-
-    <div class="page-title">
-      Customers
-    </div>
+    <div class="eyebrow">Customer Directory</div>
+    <div class="page-title">Customers</div>
   </div>
 
   <div class="topbar-actions">
-    <a class="action-btn" href="/dashboard">
-      Dashboard
-    </a>
-
-    <a class="action-btn primary" href="/addcustomer">
-      Add Customer
-    </a>
+    <a class="action-btn" href="/orders">Orders</a>
+    <a class="action-btn primary" href="/addcustomer">Add Customer</a>
   </div>
 
 </section>
@@ -421,45 +441,43 @@ a.action-btn{
 {{ with .Customers.Notice }}
 <div class="notice" role="status">{{ . }}</div>
 {{ end }}
+{{ with .Customers.Error }}
+<div class="notice error" role="alert">{{ . }}</div>
+{{ end }}
 
-<!-- =========================================
-     MAIN GRID
-========================================= -->
 <section class="staffs-grid">
 
-  <!-- =====================================
-       LEFT = CUSTOMER LIST
-  ====================================== -->
+  <!-- LEFT = CUSTOMER LIST -->
   <aside class="staffs-left">
 
     <div class="left-header">
-
       <div class="left-title">
         {{ len .Customers.Rows }} {{ if eq (len .Customers.Rows) 1 }}customer{{ else }}customers{{ end }}
       </div>
-
       <div class="left-sub">
-        Select a customer to see their details.
+        {{ .Customers.Active }} active{{ if .Customers.Inactive }} · {{ .Customers.Inactive }} inactive{{ end }}
       </div>
 
       <div class="staff-search">
-        <input
-          type="search"
-          id="customer-search-input"
-          placeholder="Search customers..."
-          aria-label="Search customers"
-        >
+        <input type="search" id="customer-search-input" placeholder="Search customers..." aria-label="Search customers">
       </div>
 
+      {{ if .Customers.Inactive }}
+      <div class="status-chips" role="group" aria-label="Show customers">
+        <button type="button" data-status="" aria-pressed="true">All</button>
+        <button type="button" data-status="active" aria-pressed="false">Active</button>
+        <button type="button" data-status="inactive" aria-pressed="false">Inactive</button>
+      </div>
+      {{ end }}
     </div>
 
     <div class="staff-list" id="customer-list">
-
       {{ $selected := .Customers.SelectedID }}
-      {{ range $i, $c := .Customers.Rows }}
+      {{ range $c := .Customers.Rows }}
       <div
         class="staff-row{{ if eq $c.ID $selected }} active{{ end }}"
         data-id="{{ $c.ID }}"
+        data-status="{{ $c.Status }}"
         data-search="{{ $c.Name }} {{ $c.Company }} {{ $c.Email }} {{ $c.Phone }}"
         tabindex="0"
       >
@@ -469,10 +487,9 @@ a.action-btn{
             {{ if and $c.Company (ne $c.Company $c.Name) }}{{ $c.Company }}{{ else if $c.Email }}{{ $c.Email }}{{ else }}{{ $c.Phone }}{{ end }}
           </div>
         </div>
-
         <div class="staff-load">
-          <strong>{{ $c.Status }}</strong>
-          since {{ $c.Since }}
+          <span class="badge {{ $c.Status }}">{{ $c.Status }}</span><br>
+          {{ if $c.Orders }}{{ $c.Orders }} {{ if eq $c.Orders 1 }}order{{ else }}orders{{ end }}{{ else }}since {{ $c.Since }}{{ end }}
         </div>
       </div>
       {{ else }}
@@ -484,38 +501,84 @@ a.action-btn{
         {{ end }}
       </div>
       {{ end }}
-
     </div>
 
   </aside>
 
-  <!-- =====================================
-       RIGHT = CUSTOMER DETAILS
-  ====================================== -->
+  <!-- RIGHT = CUSTOMER PROFILE -->
   <main class="staffs-right">
 
     {{ range .Customers.Rows }}
     <div class="customer-detail{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
 
       <div class="right-header">
-        <div class="assignment-title">{{ .Name }}</div>
+        <div class="assignment-title">{{ .Name }} <span class="badge {{ .Status }}">{{ .Status }}</span></div>
         <div class="assignment-sub">
           {{ if and .Company (ne .Company .Name) }}{{ .Company }} · {{ end }}Customer since {{ .Since }}
         </div>
+        <div class="detail-actions">
+          {{ if eq .Status "active" }}<a class="primary" href="/addorder?customer={{ .ID }}">New order</a>{{ end }}
+          <a href="/customers/{{ .ID }}/edit">Edit</a>
+          {{ if .Email }}<a href="mailto:{{ .Email }}">Email</a>{{ end }}
+          {{ if .Phone }}<a href="tel:{{ .Phone }}">Call</a>{{ end }}
+        </div>
       </div>
 
-      <div class="detail-section">
-        <div class="detail-label">Contact</div>
-        <div class="detail-value">
-          {{ if .Email }}<a href="mailto:{{ .Email }}">{{ .Email }}</a><br>{{ end }}
-          {{ if .Phone }}<a href="tel:{{ .Phone }}">{{ .Phone }}</a>{{ end }}
-          {{ if not (or .Email .Phone) }}<span class="detail-muted">No email or phone</span>{{ end }}
+      <div class="stat-grid">
+        <div class="stat">
+          <div class="stat-label">Orders</div>
+          <div class="stat-value">{{ .Orders }}</div>
+          <div class="stat-sub">{{ if .OpenOrders }}{{ .OpenOrders }} open{{ else }}none open{{ end }}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Total sales</div>
+          <div class="stat-value">${{ printf "%.2f" .Sales }}</div>
+          <div class="stat-sub">not counting cancelled</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Unpaid</div>
+          <div class="stat-value{{ if .UnpaidCount }} warn{{ end }}">${{ printf "%.2f" .Unpaid }}</div>
+          <div class="stat-sub">{{ .UnpaidCount }} {{ if eq .UnpaidCount 1 }}invoice{{ else }}invoices{{ end }}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Last order</div>
+          <div class="stat-value" style="font-size:15px">{{ with .LastOrder }}{{ . }}{{ else }}—{{ end }}</div>
+        </div>
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-section">
+          <div class="detail-label">Contact</div>
+          <div class="detail-value">{{ if .Email }}<a href="mailto:{{ .Email }}">{{ .Email }}</a>{{ end }}{{ if and .Email .Phone }}
+{{ end }}{{ if .Phone }}<a href="tel:{{ .Phone }}">{{ .Phone }}</a>{{ end }}{{ if not (or .Email .Phone) }}<span class="detail-muted">No email or phone</span>{{ end }}</div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-label">Address</div>
+          <div class="detail-value">{{ with .Address }}{{ . }}{{ else }}<span class="detail-muted">No address</span>{{ end }}</div>
         </div>
       </div>
 
       <div class="detail-section">
-        <div class="detail-label">Address</div>
-        <div class="detail-value">{{ with .Address }}{{ . }}{{ else }}<span class="detail-muted">No address</span>{{ end }}</div>
+        <div class="detail-label">Recent orders</div>
+        {{ if .Recent }}
+        <div class="recent-wrap"><table class="recent">
+          <thead><tr><th>Order</th><th>Date</th><th>Status</th><th>Invoice</th><th class="num">Total</th></tr></thead>
+          <tbody>
+            {{ range .Recent }}
+            <tr>
+              <td><a href="/orders?id={{ .ID }}">{{ .Code }}</a></td>
+              <td>{{ .Date }}</td>
+              <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
+              <td>{{ if .InvoiceID }}<a href="/invoices?id={{ .InvoiceID }}">{{ .InvoiceCode }}</a> <span class="badge {{ .InvoiceStatus }}">{{ .InvoiceStatus }}</span>{{ else }}<span class="detail-muted">—</span>{{ end }}</td>
+              <td class="num">${{ printf "%.2f" .Total }}</td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table></div>
+        {{ if gt .Orders (len .Recent) }}<div class="stat-sub" style="margin-top:8px">Showing the latest {{ len .Recent }} of {{ .Orders }} orders.</div>{{ end }}
+        {{ else }}
+        <div class="detail-value"><span class="detail-muted">No orders yet.</span></div>
+        {{ end }}
       </div>
 
       <div class="detail-section">
@@ -537,35 +600,48 @@ a.action-btn{
 
 <script>
 document.addEventListener("DOMContentLoaded", () => {
-
   const rows = document.querySelectorAll("#customer-list .staff-row");
   const details = document.querySelectorAll(".customer-detail");
+  let query = "", status = "";
 
   const select = (row) => {
     rows.forEach(r => r.classList.toggle("active", r === row));
     details.forEach(d => d.classList.toggle("active", d.dataset.id === row.dataset.id));
+    const url = new URL(location.href);
+    url.searchParams.set("customer", row.dataset.id);
+    url.searchParams.delete("msg");
+    url.searchParams.delete("added");
+    history.replaceState(null, "", url);
+  };
+
+  const filter = () => {
+    rows.forEach(row => {
+      const show = row.dataset.search.toLowerCase().includes(query) &&
+        (status === "" || row.dataset.status === status);
+      row.style.display = show ? "flex" : "none";
+    });
   };
 
   rows.forEach(row => {
     row.addEventListener("click", () => select(row));
     row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        select(row);
-      }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(row); }
     });
   });
 
-  document
-    .getElementById("customer-search-input")
-    ?.addEventListener("input", (e) => {
-      const q = e.target.value.toLowerCase();
-      rows.forEach(row => {
-        row.style.display =
-          row.dataset.search.toLowerCase().includes(q) ? "flex" : "none";
-      });
-    });
+  document.getElementById("customer-search-input")?.addEventListener("input", (e) => {
+    query = e.target.value.toLowerCase();
+    filter();
+  });
 
+  document.querySelectorAll(".status-chips button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      status = btn.dataset.status;
+      document.querySelectorAll(".status-chips button").forEach(b =>
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+      filter();
+    });
+  });
 });
 </script>
 

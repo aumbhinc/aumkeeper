@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"aumkeeper/internal/domain"
@@ -27,6 +28,34 @@ func (f *fakeCustomerRepo) List(context.Context, int) ([]domain.Customer, error)
 	return f.created, nil
 }
 
+func (f *fakeCustomerRepo) Get(_ context.Context, ws, id int) (domain.Customer, error) {
+	for _, c := range f.created {
+		if c.ID == id && c.WorkspaceID == ws {
+			return c, nil
+		}
+	}
+	return domain.Customer{}, repository.ErrNotFound
+}
+
+func (f *fakeCustomerRepo) Update(_ context.Context, c domain.Customer) (domain.Customer, error) {
+	if f.err != nil {
+		return domain.Customer{}, f.err
+	}
+	for i, old := range f.created {
+		if old.ID == c.ID && old.WorkspaceID == c.WorkspaceID {
+			f.created[i] = c
+			return c, nil
+		}
+	}
+	return domain.Customer{}, repository.ErrNotFound
+}
+
+func (f *fakeCustomerRepo) Delete(context.Context, int, int) error { return f.err }
+
+func (f *fakeCustomerRepo) Activity(context.Context, int, int) (map[int]domain.CustomerActivity, error) {
+	return nil, nil
+}
+
 func TestCreateCustomerValidation(t *testing.T) {
 	cases := map[string]struct {
 		c     domain.Customer
@@ -38,13 +67,19 @@ func TestCreateCustomerValidation(t *testing.T) {
 		"last name only":     {domain.Customer{WorkspaceID: 1, LastName: "Lee", Company: "Acme"}, "firstName"},
 		"bad email":          {domain.Customer{WorkspaceID: 1, Company: "Acme", Email: "acme.com"}, "email"},
 		"email with name":    {domain.Customer{WorkspaceID: 1, Company: "Acme", Email: "Bob <bob@acme.com>"}, "email"},
+		"short phone":        {domain.Customer{WorkspaceID: 1, Company: "Acme", PhoneNumber: "555-0100"}, "phoneNumber"},
+		"unknown state":      {domain.Customer{WorkspaceID: 1, Company: "Acme", State: "Texass"}, "state"},
+		"bad zip":            {domain.Customer{WorkspaceID: 1, Company: "Acme", ZipCode: "7870"}, "zipCode"},
+		"bad status":         {domain.Customer{WorkspaceID: 1, Company: "Acme", Status: "gone"}, "status"},
+		"long company":       {domain.Customer{WorkspaceID: 1, Company: strings.Repeat("a", 201)}, "company"},
+		"long notes":         {domain.Customer{WorkspaceID: 1, Company: "Acme", Notes: strings.Repeat("a", 2001)}, "notes"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			repo := &fakeCustomerRepo{}
 			_, err := NewCustomerService(repo).CreateCustomer(context.Background(), tc.c)
-			var ce *CustomerError
-			if !errors.As(err, &ce) || ce.Field != tc.field {
+			var ce CustomerErrors
+			if !errors.As(err, &ce) || ce[tc.field] == "" {
 				t.Fatalf("want error on %q, got %v", tc.field, err)
 			}
 			if len(repo.created) != 0 {
@@ -62,11 +97,13 @@ func TestCreateCustomerNormalizes(t *testing.T) {
 	repo := &fakeCustomerRepo{}
 	got, err := NewCustomerService(repo).CreateCustomer(context.Background(), domain.Customer{
 		WorkspaceID: 1, FirstName: " Ann ", LastName: "Lee ", Email: " Ann@Example.COM ",
+		PhoneNumber: "(555) 123 4567", City: "  New   York ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.FirstName != "Ann" || got.LastName != "Lee" || got.Email != "ann@example.com" || got.Status != "active" {
+	if got.FirstName != "Ann" || got.LastName != "Lee" || got.Email != "ann@example.com" || got.Status != "active" ||
+		got.PhoneNumber != "555-123-4567" || got.City != "New York" {
 		t.Fatalf("not normalized: %+v", got)
 	}
 
@@ -79,8 +116,8 @@ func TestCreateCustomerNormalizes(t *testing.T) {
 func TestCreateCustomerDuplicateEmail(t *testing.T) {
 	repo := &fakeCustomerRepo{err: repository.ErrDuplicate}
 	_, err := NewCustomerService(repo).CreateCustomer(context.Background(), domain.Customer{WorkspaceID: 1, Company: "Acme", Email: "a@acme.com"})
-	var ce *CustomerError
-	if !errors.As(err, &ce) || ce.Field != "email" {
+	var ce CustomerErrors
+	if !errors.As(err, &ce) || ce["email"] == "" {
 		t.Fatalf("want email error, got %v", err)
 	}
 }
@@ -91,5 +128,54 @@ func TestCustomerName(t *testing.T) {
 	}
 	if got := CustomerName(domain.Customer{Company: "Acme"}); got != "Acme" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestCustomerErrorsShowEveryProblem(t *testing.T) {
+	_, err := NewCustomerService(&fakeCustomerRepo{}).CreateCustomer(context.Background(), domain.Customer{
+		WorkspaceID: 1, Email: "nope", PhoneNumber: "12", ZipCode: "abc", State: "Nowhere",
+	})
+	var ce CustomerErrors
+	if !errors.As(err, &ce) {
+		t.Fatalf("want CustomerErrors, got %v", err)
+	}
+	for _, f := range []string{"firstName", "email", "phoneNumber", "zipCode", "state"} {
+		if ce[f] == "" {
+			t.Errorf("no error for %s: %v", f, ce)
+		}
+	}
+	if ce.Error() != ce["firstName"] {
+		t.Errorf("Error() should report the first field on the form, got %q", ce.Error())
+	}
+}
+
+func TestUpdateAndDeleteCustomer(t *testing.T) {
+	repo := &fakeCustomerRepo{}
+	svc := NewCustomerService(repo)
+	ctx := context.Background()
+	c, err := svc.CreateCustomer(ctx, domain.Customer{WorkspaceID: 1, Company: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.Company, c.Status = "Acme Corp", domain.CustomerInactive
+	got, err := svc.UpdateCustomer(ctx, c)
+	if err != nil || got.Company != "Acme Corp" || got.Status != "inactive" {
+		t.Fatalf("update: %+v %v", got, err)
+	}
+	if _, err := svc.UpdateCustomer(ctx, domain.Customer{WorkspaceID: 1, ID: 99, Company: "X"}); !errors.Is(err, ErrCustomerNotFound) {
+		t.Fatalf("update missing: want ErrCustomerNotFound, got %v", err)
+	}
+	if _, err := svc.GetCustomer(ctx, 2, c.ID); !errors.Is(err, ErrCustomerNotFound) {
+		t.Fatalf("other workspace: want ErrCustomerNotFound, got %v", err)
+	}
+
+	repo.err = repository.ErrHasOrders
+	if err := svc.DeleteCustomer(ctx, 1, c.ID); !errors.Is(err, ErrCustomerHasOrders) {
+		t.Fatalf("delete with orders: got %v", err)
+	}
+	repo.err = repository.ErrNotFound
+	if err := svc.DeleteCustomer(ctx, 1, c.ID); !errors.Is(err, ErrCustomerNotFound) {
+		t.Fatalf("delete missing: got %v", err)
 	}
 }
