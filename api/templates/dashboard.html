@@ -228,8 +228,6 @@ a.row:active{background:var(--fill-2)}
   <div class="brand"><div class="logo" aria-hidden="true">A</div>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
   <nav class="nav" aria-label="Main">
     <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
-    <a href="/orders">{{ icon "cart" }}Orders</a>
-    <div class="sub"><a href="/invoices">{{ icon "receipt" }}Invoices</a></div>
     <a href="/products">{{ icon "box" }}Products</a>
     <a href="/customers">{{ icon "customers" }}Customers</a>
     <a href="/staffs">{{ icon "staff" }}Staff</a>
@@ -239,6 +237,8 @@ a.row:active{background:var(--fill-2)}
       <a href="/timesheet">{{ icon "calendar" }}Timesheet</a>
       <a href="/payroll">{{ icon "payroll" }}Payroll</a>
     </div>
+    <a href="/orders">{{ icon "cart" }}Orders</a>
+    <div class="sub"><a href="/invoices">{{ icon "receipt" }}Invoices</a></div>
     <a href="/ledger">{{ icon "bank" }}Ledger</a>
     <a href="/executive">{{ icon "chart" }}Executive</a>
     <a href="/team">{{ icon "team" }}Team</a>
@@ -454,8 +454,8 @@ a.row:active{background:var(--fill-2)}
 <nav class="m-tabs" aria-label="Tabs">
   <a href="/dashboard" aria-current="page">{{ icon "home" }}Home</a>
   {{ if $manage }}
-  <a href="/orders">{{ icon "cart" }}Orders</a>
   <a href="/products">{{ icon "box" }}Products</a>
+  <a href="/orders">{{ icon "cart" }}Orders</a>
   {{ else }}
   <a href="/tasks">{{ icon "tasks" }}Tasks</a>
   <a href="/staffs">{{ icon "staff" }}Staff</a>
