@@ -57,6 +57,7 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $ts := .Timesheet }}
 {{ template "staff_tabs" "timesheet" }}
 <header>

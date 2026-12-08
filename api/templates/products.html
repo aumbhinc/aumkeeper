@@ -223,6 +223,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 </style>
 </head>
 <body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
 {{ template "products_tabs" "products" }}
 
 <header class="nav" id="nav">
