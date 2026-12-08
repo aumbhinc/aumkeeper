@@ -17,7 +17,7 @@ import (
 
 // InvoicesHandler serves the invoices page (/invoices), creating an
 // invoice from an order (POST /invoices) and status changes
-// (POST /invoices/{id}/status).
+// (POST /invoices/{id}/status), and the invoice PDF (GET /invoices/{id}.pdf).
 type InvoicesHandler struct {
 	Renderer *render.Renderer
 	Invoices *services.InvoiceService // nil when no database is configured
@@ -33,6 +33,9 @@ func (h *InvoicesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.list(w, r)
 	case r.URL.Path == "/invoices" && r.Method == http.MethodPost:
 		h.create(w, r)
+	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, ".pdf") &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.pdf(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
 		h.setStatus(w, r)
 	case r.URL.Path == "/invoices" || strings.HasSuffix(r.URL.Path, "/status"):
@@ -128,6 +131,48 @@ func (h *InvoicesHandler) create(w http.ResponseWriter, r *http.Request) {
 		log.Printf("✅ Invoice created: id=%d %s", inv.ID, inv.Code())
 		http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&done=created", inv.ID), http.StatusSeeOther)
 	}
+}
+
+// pdf serves /invoices/{id}.pdf: the invoice to print or send. ?view=1
+// opens it in the browser instead of downloading.
+func (h *InvoicesHandler) pdf(w http.ResponseWriter, r *http.Request) {
+	if h.Invoices == nil {
+		http.Error(w, "Database is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/invoices/"), ".pdf"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	business := ""
+	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+		business = acct.Workspace.Name
+	}
+	doc, err := h.Invoices.InvoicePDF(r.Context(), workspaceID(r), id, business)
+	if errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ invoice PDF error:", err)
+		http.Error(w, "The invoice PDF could not be made. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	disposition := "attachment"
+	if r.URL.Query().Get("view") == "1" {
+		disposition = "inline"
+	}
+	hdr := w.Header()
+	hdr.Set("Content-Type", "application/pdf")
+	hdr.Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, doc.FileName))
+	hdr.Set("Content-Length", strconv.Itoa(len(doc.PDF)))
+	hdr.Set("Cache-Control", "private, no-store")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodHead {
+		return
+	}
+	w.Write(doc.PDF)
 }
 
 func (h *InvoicesHandler) setStatus(w http.ResponseWriter, r *http.Request) {

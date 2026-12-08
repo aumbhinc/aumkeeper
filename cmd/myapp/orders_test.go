@@ -208,7 +208,7 @@ func TestInvoiceTemplateRendersData(t *testing.T) {
 	}})
 	body := rec.Body.String()
 	for _, want := range []string{"Corner Store", "Austin, Texas 78701", "badge overdue", `action="/invoices/2/status"`, "Mark paid", "$25.98", `href="/orders?id=5"`, "Paid Nov 3, 2026",
-		`name="viewport"`, `data-id="2" data-selected="1" hidden`, `data-tags="overdue unpaid"`, "Print or Save PDF"} {
+		`name="viewport"`, `data-id="2" data-selected="1" hidden`, `data-tags="overdue unpaid"`, "Download PDF", `href="/invoices/2.pdf"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("invoices page missing %q", want)
 		}
