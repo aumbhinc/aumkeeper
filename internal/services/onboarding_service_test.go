@@ -48,6 +48,21 @@ func (f *fakeAccounts) LastLoginTokenAt(_ context.Context, id int) (time.Time, e
 	return f.lastToken[id], nil
 }
 
+func (f *fakeAccounts) LoginTokensSince(_ context.Context, id int, since time.Time) (int, error) {
+	n := 0
+	for _, t := range f.tokens {
+		if t.userID == id && !t.expires.Add(-LoginLinkTTL).Before(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeAccounts) ExtendSession(_ context.Context, h []byte, now, renewBefore, until time.Time) (bool, error) {
+	_, ok := f.sessions[string(h)]
+	return ok, nil
+}
+
 func (f *fakeAccounts) CreateLoginToken(_ context.Context, id int, h []byte, exp time.Time) error {
 	f.tokens[string(h)] = fakeToken{userID: id, expires: exp}
 	f.lastToken[id] = exp.Add(-LoginLinkTTL)
@@ -268,5 +283,53 @@ func TestCreateWorkspace(t *testing.T) {
 	}
 	if _, err := svc.CreateWorkspace(ctx, 1, in); !errors.Is(err, ErrAlreadyOnboarded) {
 		t.Fatalf("second workspace: %v", err)
+	}
+}
+
+// One address can't flood its own inbox with sign-in links.
+func TestSignInLinkCaps(t *testing.T) {
+	ctx := context.Background()
+	mail := &captureMail{}
+	svc := NewOnboardingService(newFakeAccounts(), mail)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	send := func() error { return svc.StartSignIn(ctx, "a@example.com", "https://app.test/auth/verify") }
+
+	// Within the cooldown, no second email (and no error: "check your inbox").
+	send()
+	send()
+	if len(mail.sent) != 1 {
+		t.Fatalf("cooldown: %d emails", len(mail.sent))
+	}
+	// Spaced out: at most MaxLinksPerHour in an hour.
+	for i := 1; i < MaxLinksPerHour; i++ {
+		now = now.Add(LoginLinkCooldown + time.Second)
+		if err := send(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(LoginLinkCooldown + time.Second)
+	if err := send(); !errors.Is(err, ErrTooManyLinks) {
+		t.Fatalf("over the hourly cap: %v", err)
+	}
+	if len(mail.sent) != MaxLinksPerHour {
+		t.Fatalf("sent %d, want %d", len(mail.sent), MaxLinksPerHour)
+	}
+	// An hour later it works again, up to the daily cap.
+	now = now.Add(time.Hour)
+	for len(mail.sent) < MaxLinksPerDay {
+		if err := send(); err != nil {
+			t.Fatalf("email %d: %v", len(mail.sent)+1, err)
+		}
+		now = now.Add(LoginLinkCooldown + time.Second)
+	}
+	now = now.Add(time.Hour)
+	if err := send(); !errors.Is(err, ErrTooManyLinks) {
+		t.Fatalf("over the daily cap: %v", err)
+	}
+	// The next day is fine.
+	now = now.Add(24 * time.Hour)
+	if err := send(); err != nil {
+		t.Fatalf("next day: %v", err)
 	}
 }

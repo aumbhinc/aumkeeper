@@ -25,6 +25,8 @@ type AccountRepository interface {
 	// LastLoginTokenAt returns when the newest sign-in link for the user
 	// was created, or the zero time if there is none.
 	LastLoginTokenAt(ctx context.Context, userID int) (time.Time, error)
+	// LoginTokensSince counts sign-in links created for the user since t.
+	LoginTokensSince(ctx context.Context, userID int, since time.Time) (int, error)
 	CreateLoginToken(ctx context.Context, userID int, hash []byte, expires time.Time) error
 	// DeleteLoginToken removes a link that was never delivered, so it
 	// does not count toward the resend cooldown.
@@ -38,6 +40,10 @@ type AccountRepository interface {
 	// ErrNotFound for an unknown or expired session.
 	AccountBySession(ctx context.Context, hash []byte, now time.Time) (domain.Account, error)
 	DeleteSession(ctx context.Context, hash []byte) error
+	// ExtendSession moves an unexpired session's expiry to until, but only
+	// if it currently expires before renewBefore. It reports whether it
+	// changed anything.
+	ExtendSession(ctx context.Context, hash []byte, now, renewBefore, until time.Time) (bool, error)
 
 	// CreateWorkspace creates the workspace, makes the user its owner and
 	// saves their name. ErrWorkspaceExists if they already have one.
@@ -78,6 +84,28 @@ func (r *accountRepository) LastLoginTokenAt(ctx context.Context, userID int) (t
 		return time.Time{}, nil
 	}
 	return *t, nil
+}
+
+func (r *accountRepository) LoginTokensSince(ctx context.Context, userID int, since time.Time) (int, error) {
+	var n int
+	err := r.repos.DB.QueryRow(ctx,
+		`SELECT count(*) FROM login_tokens WHERE user_id = $1 AND created_at >= $2`, userID, since,
+	).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count login tokens: %w", err)
+	}
+	return n, nil
+}
+
+func (r *accountRepository) ExtendSession(ctx context.Context, hash []byte, now, renewBefore, until time.Time) (bool, error) {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE sessions SET expires_at = $4
+		WHERE token_hash = $1 AND expires_at > $2 AND expires_at < $3`,
+		hash, now, renewBefore, until)
+	if err != nil {
+		return false, fmt.Errorf("extend session: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (r *accountRepository) CreateLoginToken(ctx context.Context, userID int, hash []byte, expires time.Time) error {
