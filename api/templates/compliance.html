@@ -1,0 +1,111 @@
+{{ define "compliance" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
+  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
+  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+a{color:inherit}
+
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
+.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
+.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel-title{font-size:1rem;font-weight:600}
+.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
+.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
+td{padding:14px 18px;border-top:1px solid var(--line)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.active{background:#dcfce7;color:var(--green)}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
+.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:720px){ .hide-sm{display:none} }
+.summary{margin:0 20px 16px;padding:14px 18px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:14px}
+.summary.ok{background:#ecfdf5;border-color:#bbf7d0;color:#047857}
+.check{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:start;padding:16px 18px;border-top:1px solid var(--line)}
+.check:first-child{border-top:none}
+.dot{width:10px;height:10px;border-radius:50%;margin-top:6px}
+.dot.high{background:var(--red)}
+.dot.medium{background:var(--orange)}
+.dot.low{background:#eab308}
+.dot.pass{background:var(--green)}
+.check .title{font-weight:600;font-size:14px}
+.check .area{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-left:6px;font-weight:500}
+.check .fix{font-size:13px;color:var(--muted);margin-top:4px}
+.check .examples{font-size:12px;margin-top:6px}
+.check .count{font-weight:650;font-size:1.1rem;text-align:right;font-variant-numeric:tabular-nums}
+.check.pass .title{font-weight:500;color:var(--muted)}
+.check a.go{font-size:12px;display:block;margin-top:4px;color:var(--blue);text-decoration:none;text-align:right}
+</style>
+</head>
+<body>
+{{ $v := .Compliance }}
+
+<section class="topbar">
+  <div>
+    <div class="eyebrow">Compliance</div>
+    <div class="page-title">Records that need attention</div>
+  </div>
+  <div class="actions">
+    <a class="action-btn" href="/dashboard">Dashboard</a>
+  </div>
+</section>
+
+{{ if $v.Unavailable }}
+<div class="panel"><div class="empty">The compliance checklist is unavailable right now.</div></div>
+{{ else }}
+{{ if $v.Open }}
+<div class="summary">{{ $v.Open }} check{{ if ne $v.Open 1 }}s{{ end }} need{{ if eq $v.Open 1 }}s{{ end }} attention · {{ $v.Passed }} passed</div>
+{{ else }}
+<div class="summary ok">All {{ $v.Passed }} checks pass.</div>
+{{ end }}
+
+<section class="panel">
+  {{ range $v.Checks }}
+  {{ if .Count }}
+  <div class="check">
+    <span class="dot {{ .Severity }}" title="{{ .Severity }} priority"></span>
+    <div>
+      <div class="title">{{ .Title }}<span class="area">{{ .Area }}</span></div>
+      <div class="fix">{{ .Fix }}</div>
+      <div class="examples">{{ range $i, $e := .Examples }}{{ if $i }}, {{ end }}{{ $e }}{{ end }}{{ if .More }} and {{ .More }} more{{ end }}</div>
+    </div>
+    <div><div class="count">{{ .Count }}</div><a class="go" href="{{ .Link }}">Fix →</a></div>
+  </div>
+  {{ else }}
+  <div class="check pass">
+    <span class="dot pass" title="passed"></span>
+    <div><div class="title">{{ .Title }}<span class="area">{{ .Area }}</span></div></div>
+    <div class="count" style="color:var(--green)">✓</div>
+  </div>
+  {{ end }}
+  {{ end }}
+</section>
+<p class="panel-sub" style="margin:0 20px 20px">These checks look for gaps in your records. They aren't legal or tax advice.</p>
+{{ end }}
+</body>
+</html>
+{{ end }}

@@ -189,6 +189,11 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	var productService *services.ProductService
 	var orderService *services.OrderService
 	var invoiceService *services.InvoiceService
+	var reportService *services.ReportService
+	var ledgerService *services.LedgerService
+	var payrollService *services.PayrollService
+	var complianceService *services.ComplianceService
+	var settingsService *services.SettingsService
 
 	if pool != nil {
 		repos := repository.New(pool)
@@ -197,7 +202,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
 		productService = services.NewProductService(repository.NewProductRepository(repos))
 		orderService = services.NewOrderService(repository.NewOrderRepository(repos), config.Location())
+		settingsService = services.NewSettingsService(repository.NewSettingsRepository(repos))
 		invoiceService = services.NewInvoiceService(repository.NewInvoiceRepository(repos), config.Location())
+		invoiceService.UseTerms(settingsService.InvoiceTermsDays)
+		reportService = services.NewReportService(repository.NewReportRepository(repos), config.Location())
+		ledgerService = services.NewLedgerService(repository.NewLedgerRepository(repos), config.Location())
+		payrollService = services.NewPayrollService(repository.NewPayrollRepository(repos), repository.NewTimeEntryRepository(repos), config.Location())
+		complianceService = services.NewComplianceService(repository.NewComplianceRepository(repos), config.Location())
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
@@ -253,9 +264,20 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	mux.Handle("/orders", ordersHandler)
 	mux.Handle("/orders/", ordersHandler)
 	mux.Handle("/addorder", ordersHandler)
-	invoicesHandler := protect(handlers.NewInvoicesHandler(renderer, invoiceService))
+	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
+	invoices.Settings = settingsService
+	invoicesHandler := protect(invoices)
 	mux.Handle("/invoices", invoicesHandler)
 	mux.Handle("/invoices/", invoicesHandler)
+	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService)))
+	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
+	mux.Handle("/ledger", ledgerHandler)
+	mux.Handle("/ledger/", ledgerHandler)
+	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
+	mux.Handle("/payroll", payrollHandler)
+	mux.Handle("/payroll/", payrollHandler)
+	mux.Handle("/compliance", protect(handlers.NewComplianceHandler(renderer, complianceService)))
+	mux.Handle("/settings", protect(handlers.NewSettingsHandler(renderer, settingsService)))
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
