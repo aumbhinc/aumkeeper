@@ -128,9 +128,9 @@ func TestWorkspaceAccess(t *testing.T) {
 		t.Helper()
 		rec := do(c, http.MethodPost, "/addstaff", url.Values{
 			"firstName": {first}, "lastName": {"Smith"}, "role": {"Baker"},
-			"email": {email}, "phoneNumber": {"555"},
+			"email": {email}, "phoneNumber": {"555-123-4567"},
 		})
-		if loc := rec.Header().Get("Location"); loc != "/staffs" {
+		if loc := rec.Header().Get("Location"); loc != "/staffs?msg=added" {
 			t.Fatalf("add %s: %d %q", first, rec.Code, loc)
 		}
 	}

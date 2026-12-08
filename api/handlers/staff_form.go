@@ -1,0 +1,313 @@
+package handlers
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// AddStaffHandler serves the add staff form (/addstaff).
+type AddStaffHandler struct {
+	Renderer     *render.Renderer
+	StaffService *services.StaffService
+}
+
+func NewAddStaffHandler(renderer *render.Renderer, staffService *services.StaffService) *AddStaffHandler {
+	return &AddStaffHandler{Renderer: renderer, StaffService: staffService}
+}
+
+func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		renderStaffForm(h.Renderer, w, http.StatusOK, staffFormPage{}, render.FormData{}, nil)
+
+	case http.MethodPost:
+		staff, form, errs := staffFromForm(r)
+		staff.WorkspaceID = workspaceID(r)
+		if errs == nil {
+			created, err := h.StaffService.CreateStaff(r.Context(), staff)
+			if err == nil {
+				// Never log the full record: it contains SSN and other PII.
+				log.Printf("✅ Staff created: id=%d code=%s", created.ID, created.EmployeeCode)
+				http.Redirect(w, r, "/staffs?msg=added", http.StatusSeeOther)
+				return
+			}
+			errs = formErrors(err, "create")
+		}
+		renderStaffForm(h.Renderer, w, statusFor(errs), staffFormPage{}, form, errs)
+
+	default:
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+// EditStaffHandler serves /staffs/{id}/edit (GET shows the form, POST
+// saves it) and POST /staffs/{id}/delete.
+type EditStaffHandler struct {
+	Renderer     *render.Renderer
+	StaffService *services.StaffService
+}
+
+func NewEditStaffHandler(renderer *render.Renderer, staffService *services.StaffService) *EditStaffHandler {
+	return &EditStaffHandler{Renderer: renderer, StaffService: staffService}
+}
+
+func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	saved, err := h.StaffService.GetStaff(r.Context(), workspaceID(r), id)
+	if errors.Is(err, services.ErrStaffNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ GetStaff error:", err)
+		http.Error(w, "Staff member could not be loaded. Please try again.", http.StatusInternalServerError)
+		return
+	}
+
+	acct, _ := AccountFrom(r.Context())
+	page := staffFormPage{staff: &saved, canDelete: acct.CanManageTeam()}
+
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
+		h.delete(w, r, page)
+
+	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodGet:
+		var errs map[string]string
+		switch r.URL.Query().Get("err") {
+		case "history":
+			errs = map[string]string{"form": "This staff member has time clock history, so they can't be deleted. Set their status to Inactive instead."}
+		case "forbidden":
+			errs = map[string]string{"form": "Only the workspace owner or an admin can delete staff."}
+		}
+		renderStaffForm(h.Renderer, w, http.StatusOK, page, formDataFrom(saved), errs)
+
+	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
+		staff, form, errs := staffFromForm(r)
+		staff.ID, staff.WorkspaceID = saved.ID, saved.WorkspaceID
+		if errs == nil {
+			_, err := h.StaffService.UpdateStaff(r.Context(), staff)
+			if err == nil {
+				log.Printf("✅ Staff updated: id=%d", saved.ID)
+				http.Redirect(w, r, "/staffs?msg=updated", http.StatusSeeOther)
+				return
+			}
+			errs = formErrors(err, "update")
+		}
+		renderStaffForm(h.Renderer, w, statusFor(errs), page, form, errs)
+
+	default:
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *EditStaffHandler) delete(w http.ResponseWriter, r *http.Request, page staffFormPage) {
+	editURL := fmt.Sprintf("/staffs/%d/edit", page.staff.ID)
+	if !page.canDelete {
+		http.Redirect(w, r, editURL+"?err=forbidden", http.StatusSeeOther)
+		return
+	}
+	err := h.StaffService.DeleteStaff(r.Context(), page.staff.WorkspaceID, page.staff.ID)
+	switch {
+	case errors.Is(err, services.ErrStaffHasTimeEntries):
+		http.Redirect(w, r, editURL+"?err=history", http.StatusSeeOther)
+	case errors.Is(err, services.ErrStaffNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ DeleteStaff error:", err)
+		http.Error(w, "Staff member could not be deleted. Please try again.", http.StatusInternalServerError)
+	default:
+		log.Printf("✅ Staff deleted: id=%d", page.staff.ID)
+		http.Redirect(w, r, "/staffs?msg=deleted", http.StatusSeeOther)
+	}
+}
+
+// staffFormPage says which form is shown: staff is nil when adding.
+type staffFormPage struct {
+	staff     *domain.Staff
+	canDelete bool
+}
+
+func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, status int, page staffFormPage, form render.FormData, errs map[string]string) {
+	view := render.StaffFormView{
+		Action:      "/addstaff",
+		States:      services.USStates,
+		Frequencies: frequencyOptions(),
+	}
+	title, desc := "Add Staff", "Create employee onboarding record"
+	if page.staff != nil {
+		view.Editing = true
+		view.ID = page.staff.ID
+		view.EmployeeCode = page.staff.EmployeeCode
+		view.Action = fmt.Sprintf("/staffs/%d/edit", page.staff.ID)
+		view.SSNLast4 = page.staff.SSNLast4
+		view.CanDelete = page.canDelete
+		title, desc = "Edit Staff", "Update "+strings.TrimSpace(page.staff.FirstName+" "+page.staff.LastName)+"'s record"
+	}
+	// The SSN typed into the form is never sent back to the browser.
+	if form.SSN != "" {
+		view.SSNCleared = true
+		form.SSN = ""
+	}
+	if len(errs) > 0 && errs["form"] == "" {
+		errs["form"] = "Please fix the highlighted fields."
+	}
+	rd.RenderStatus(w, status, "addstaff", &render.RenderData{
+		Title:       title,
+		Description: desc,
+		Page:        "addstaff",
+		FormData:    form,
+		Errors:      errs,
+		StaffForm:   view,
+	})
+}
+
+// staffFromForm reads the posted form. It returns the staff record, the
+// raw values to show again, and errors for numbers that do not parse.
+func staffFromForm(r *http.Request) (domain.Staff, render.FormData, map[string]string) {
+	if err := r.ParseForm(); err != nil {
+		return domain.Staff{}, render.FormData{}, map[string]string{"form": "Invalid form submission."}
+	}
+	form := render.FormData{
+		FirstName:        r.PostFormValue("firstName"),
+		MiddleName:       r.PostFormValue("middleName"),
+		LastName:         r.PostFormValue("lastName"),
+		Role:             r.PostFormValue("role"),
+		Email:            r.PostFormValue("email"),
+		PhoneNumber:      r.PostFormValue("phoneNumber"),
+		Street:           r.PostFormValue("street"),
+		City:             r.PostFormValue("city"),
+		State:            r.PostFormValue("state"),
+		ZipCode:          r.PostFormValue("zipCode"),
+		SSN:              r.PostFormValue("ssn"),
+		DependentClaims:  strings.TrimSpace(r.PostFormValue("dependentClaims")),
+		Wage:             strings.TrimSpace(r.PostFormValue("wage")),
+		PaymentFrequency: r.PostFormValue("paymentFrequency"),
+		Comments:         r.PostFormValue("comments"),
+		Status:           r.PostFormValue("status"),
+	}
+	staff := domain.Staff{
+		FirstName:        form.FirstName,
+		MiddleName:       form.MiddleName,
+		LastName:         form.LastName,
+		Role:             form.Role,
+		Email:            form.Email,
+		PhoneNumber:      form.PhoneNumber,
+		Street:           form.Street,
+		City:             form.City,
+		State:            form.State,
+		ZipCode:          form.ZipCode,
+		SSN:              form.SSN,
+		PaymentFrequency: form.PaymentFrequency,
+		Comments:         form.Comments,
+		Status:           form.Status,
+	}
+
+	// Numbers are parsed strictly: a typo must be reported, never saved
+	// as 0 (a $0 wage would flow into payroll).
+	errs := map[string]string{}
+	if v, ok := parseCount(form.DependentClaims); ok {
+		staff.DependentClaims = v
+	} else {
+		errs["dependentClaims"] = "Enter a whole number of 0 or more"
+	}
+	if v, ok := parseMoney(form.Wage); ok {
+		staff.Wage = v
+	} else {
+		errs["wage"] = "Enter an amount such as 18.50"
+	}
+	if len(errs) == 0 {
+		return staff, form, nil
+	}
+
+	// Also report the other fields' problems, so everything can be fixed
+	// in one go.
+	if verrs := services.ValidateStaff(staff); verrs != nil {
+		for k, v := range verrs {
+			if _, set := errs[k]; !set {
+				errs[k] = v
+			}
+		}
+	}
+	return staff, form, errs
+}
+
+const saveFailed = "The staff record could not be saved. Please try again."
+
+// formErrors turns a service error into messages for the form.
+func formErrors(err error, action string) map[string]string {
+	var se services.StaffErrors
+	if errors.As(err, &se) {
+		return map[string]string(se)
+	}
+	log.Printf("❌ staff %s error: %v", action, err)
+	return map[string]string{"form": saveFailed}
+}
+
+// statusFor is 500 when saving failed, 422 for problems with the input.
+func statusFor(errs map[string]string) int {
+	if errs["form"] == saveFailed {
+		return http.StatusInternalServerError
+	}
+	return http.StatusUnprocessableEntity
+}
+
+func frequencyOptions() []render.Option {
+	out := make([]render.Option, len(services.PaymentFrequencies))
+	for i, f := range services.PaymentFrequencies {
+		out[i] = render.Option{Value: f.Value, Label: f.Label}
+	}
+	return out
+}
+
+func formDataFrom(staff domain.Staff) render.FormData {
+	return render.FormData{
+		FirstName:        staff.FirstName,
+		MiddleName:       staff.MiddleName,
+		LastName:         staff.LastName,
+		Role:             staff.Role,
+		Email:            staff.Email,
+		PhoneNumber:      staff.PhoneNumber,
+		Street:           staff.Street,
+		City:             staff.City,
+		State:            staff.State,
+		ZipCode:          staff.ZipCode,
+		DependentClaims:  strconv.Itoa(staff.DependentClaims),
+		Wage:             strconv.FormatFloat(staff.Wage, 'f', 2, 64),
+		PaymentFrequency: staff.PaymentFrequency,
+		Comments:         staff.Comments,
+		Status:           staff.Status,
+	}
+}
+
+// parseCount parses a non-negative whole number; "" means 0.
+func parseCount(s string) (int, bool) {
+	if s == "" {
+		return 0, true
+	}
+	v, err := strconv.Atoi(s)
+	return v, err == nil && v >= 0
+}
+
+// parseMoney parses a non-negative amount such as "18.50" or "$18.50";
+// "" means 0.
+func parseMoney(s string) (float64, bool) {
+	s = strings.TrimPrefix(s, "$")
+	if s == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	return v, err == nil && v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v)
+}

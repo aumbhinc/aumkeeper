@@ -21,6 +21,9 @@ type Workspace struct {
 	State     string
 	CreatedBy int
 	CreatedAt time.Time
+
+	// Subscription is the workspace's plan and billing state.
+	Subscription Subscription
 }
 
 // Workspace member roles.

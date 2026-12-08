@@ -1,0 +1,206 @@
+{{ define "orders" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
+  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
+  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+a{color:inherit}
+
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
+.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
+.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel-title{font-size:1rem;font-weight:600}
+.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
+.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
+td{padding:14px 18px;border-top:1px solid var(--line)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.active{background:#dcfce7;color:var(--green)}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
+.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:720px){ .hide-sm{display:none} }
+.badge.open{background:#dbeafe;color:var(--blue)}
+.badge.fulfilled{background:#dcfce7;color:var(--green)}
+.badge.cancelled{background:#f1f5f9;color:var(--muted)}
+.notice{margin:0 20px 14px;padding:10px 14px;border-radius:12px;background:#ecfdf5;color:#047857;font-size:13px}
+.notice.error{background:#fef2f2;color:var(--red)}
+.layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:16px;margin:0 20px 20px}
+.layout .panel{margin:0}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--surface-2)}
+tbody tr.active td{background:#eff6ff}
+.detail{display:none;padding:18px}
+.detail.active{display:block}
+.detail h3{margin:0;font-size:1.05rem}
+.detail .meta{font-size:12px;color:var(--muted);margin:4px 0 14px}
+.detail table{font-size:12px}
+.detail td,.detail th{padding:8px 0}
+.detail tfoot td{font-weight:650;border-top:2px solid var(--line)}
+.detail .notes{white-space:pre-line;font-size:13px;margin-top:14px;color:var(--text)}
+.detail form{display:inline}
+.detail .buttons{display:flex;gap:8px;margin-top:16px}
+.btn-sm{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;text-decoration:none;color:var(--text)}
+.btn-sm.go{background:var(--green);border-color:var(--green);color:#fff}
+@media (max-width:900px){ .layout{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+
+{{ template "orders_tabs" "orders" }}
+
+<section class="topbar">
+  <div>
+    <div class="eyebrow">Sales</div>
+    <div class="page-title">Orders</div>
+  </div>
+  <div class="actions">
+    <a class="action-btn" href="/customers">Customers</a>
+    <a class="action-btn" href="/products">Products</a>
+    <a class="action-btn primary" href="/addorder">New Order</a>
+  </div>
+</section>
+
+{{ with .Orders.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+{{ with .Orders.Error }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
+
+{{ $selected := .Orders.SelectedID }}
+<div class="layout">
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <div class="panel-title">Recent orders</div>
+      <div class="panel-sub">{{ len .Orders.Rows }} order{{ if ne (len .Orders.Rows) 1 }}s{{ end }}</div>
+    </div>
+    <div class="search">
+      <input type="search" id="order-search" placeholder="Search order or customer…" aria-label="Search orders">
+    </div>
+  </div>
+
+  {{ if .Orders.Rows }}
+  <table>
+    <thead>
+      <tr>
+        <th>Order</th>
+        <th>Customer</th>
+        <th class="hide-sm">Date</th>
+        <th class="num">Total</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="order-rows">
+      {{ range .Orders.Rows }}
+      <tr data-id="{{ .ID }}" data-search="{{ .Code }} {{ .Customer }}" tabindex="0"{{ if eq .ID $selected }} class="active"{{ end }}>
+        <td class="sku">{{ .Code }}</td>
+        <td class="name">{{ .Customer }}</td>
+        <td class="hide-sm">{{ .Date }}</td>
+        <td class="num">{{ currency .Total }}</td>
+        <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
+      </tr>
+      {{ end }}
+    </tbody>
+  </table>
+  {{ else }}
+  <div class="empty">
+    {{ if .Orders.Unavailable }}
+      Orders are unavailable right now.
+    {{ else }}
+      No orders yet. Use New Order to place the first one.
+    {{ end }}
+  </div>
+  {{ end }}
+</section>
+
+<section class="panel">
+  {{ range .Orders.Rows }}
+  <div class="detail{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
+    <h3>{{ .Code }} · {{ .Customer }}</h3>
+    <div class="meta">{{ .Date }} · <span class="badge {{ .Status }}">{{ .Status }}</span></div>
+    <table>
+      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+      <tbody>
+        {{ range .Items }}
+        <tr><td>{{ .Name }}<div class="sku">{{ .SKU }}</div></td><td class="num">{{ .Quantity }}</td><td class="num">{{ currency .UnitPrice }}</td><td class="num">{{ currency .LineTotal }}</td></tr>
+        {{ end }}
+      </tbody>
+      <tfoot><tr><td colspan="3">Total</td><td class="num">{{ currency .Total }}</td></tr></tfoot>
+    </table>
+    {{ with .Notes }}<div class="notes">{{ . }}</div>{{ end }}
+    <div class="buttons">
+      {{ if .InvoiceID }}
+      <a class="btn-sm" href="/invoices?id={{ .InvoiceID }}">View {{ .InvoiceCode }}</a>
+      {{ else if ne .Status "cancelled" }}
+      <form method="POST" action="/invoices">
+        <input type="hidden" name="order" value="{{ .ID }}">
+        <button class="btn-sm" type="submit">Create invoice</button>
+      </form>
+      {{ end }}
+      {{ if .Open }}
+      <form method="POST" action="/orders/{{ .ID }}/status">
+        <input type="hidden" name="status" value="fulfilled">
+        <button class="btn-sm go" type="submit">Mark fulfilled</button>
+      </form>
+      <form method="POST" action="/orders/{{ .ID }}/status" onsubmit="return confirm('Cancel {{ .Code }} and put its stock back?')">
+        <input type="hidden" name="status" value="cancelled">
+        <button class="btn-sm" type="submit">Cancel order</button>
+      </form>
+      {{ end }}
+    </div>
+  </div>
+  {{ else }}
+  <div class="empty">Order details appear here.</div>
+  {{ end }}
+</section>
+
+</div>
+
+<script>
+(function () {
+  var rows = document.querySelectorAll('#order-rows tr');
+  var details = document.querySelectorAll('.detail');
+  function select(tr) {
+    rows.forEach(function (r) { r.classList.toggle('active', r === tr); });
+    details.forEach(function (d) { d.classList.toggle('active', d.dataset.id === tr.dataset.id); });
+  }
+  rows.forEach(function (tr) {
+    tr.addEventListener('click', function () { select(tr); });
+    tr.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(tr); }
+    });
+  });
+  var input = document.getElementById('order-search');
+  if (input) input.addEventListener('input', function () {
+    var q = input.value.trim().toLowerCase();
+    rows.forEach(function (tr) {
+      tr.hidden = q !== '' && tr.dataset.search.toLowerCase().indexOf(q) === -1;
+    });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

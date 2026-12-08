@@ -1,0 +1,61 @@
+{{ define "billing" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page wide">
+    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+
+    {{ with .Billing.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Billing.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <h1>Billing</h1>
+        <p class="lead">
+            Plan for {{ .Account.WorkspaceName }}:
+            <span class="badge">{{ .Billing.StatusLabel }}</span>
+        </p>
+
+        {{ with .Billing }}
+        {{ if .PlanEnded }}
+        <p>Your free trial has ended. Everything you entered is safe and you can still view it. Subscribe to start saving changes again.</p>
+        {{ else if .PaymentDue }}
+        <p>Your last payment didn't go through. Everything still works while we retry the card. Please update your payment method.</p>
+        {{ else if .Paid }}
+        <p>Your subscription is active. Thank you for using AumKeeper.</p>
+        {{ else }}
+        <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}). Subscribe any time; you won't lose anything you've entered.</p>
+        {{ end }}
+
+        <div class="billing-actions">
+        {{ if .CanManage }}
+            {{ if .Paid }}
+            <form method="POST" action="/billing/portal">
+                <button class="btn btn-primary" type="submit">{{ if .PaymentDue }}Update payment method{{ else }}Manage billing{{ end }}</button>
+            </form>
+            {{ else if .Enabled }}
+            <form method="POST" action="/billing/checkout">
+                <button class="btn btn-primary" type="submit">Subscribe</button>
+            </form>
+            {{ if .HasPortal }}
+            <form method="POST" action="/billing/portal">
+                <button class="link-button" type="submit">View past invoices</button>
+            </form>
+            {{ end }}
+            {{ else }}
+            <p class="empty">Online payment isn't set up yet. Please contact support to subscribe.</p>
+            {{ end }}
+        {{ else }}
+        <p class="empty">Only the workspace owner or an admin can change billing.</p>
+        {{ end }}
+        </div>
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

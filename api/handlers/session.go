@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
@@ -61,5 +62,30 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		// kept after sign-out.
 		w.Header().Set("Cache-Control", "private, no-store")
 		next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+	})
+}
+
+// now is the clock for subscription checks; tests replace it.
+var now = time.Now
+
+// RequireWritable lets reads through always, but blocks saving (any request
+// other than GET or HEAD) for a workspace whose subscription is read-only:
+// its trial has ended or it was canceled. The user is sent to the
+// dashboard, which explains why. Requests with no account in the context
+// (local mode, no database) pass through. Use inside RequireWorkspace.
+func RequireWritable(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
+		acct, ok := AccountFrom(r.Context())
+		if ok && acct.Workspace != nil && !acct.Workspace.Subscription.CanWrite(now()) {
+			log.Printf("🔒 write blocked: workspace=%d status=%s path=%s",
+				acct.Workspace.ID, acct.Workspace.Subscription.Status, r.URL.Path)
+			http.Redirect(w, r, "/dashboard?plan=ended", http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }

@@ -1,0 +1,48 @@
+{{/* Section tab bars. A section groups related pages under one heading:
+     Staff (directory, tasks, timeclock, timesheet, payroll) and Orders
+     (orders, invoices). Pass the current page's key. */}}
+
+{{ define "section_tabs_style" }}
+<style>
+.stabs{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 20px;background:#fff;border-bottom:1px solid #e6ebf2;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;font-size:14px;line-height:1.2}
+.stabs a{text-decoration:none}
+.stabs .stabs-home{display:inline-flex;align-items:center;gap:6px;color:#64748b}
+.stabs .stabs-home:hover{color:#0f172a}
+.stabs .stabs-title{font-weight:700;color:#0f172a;padding-left:18px;border-left:1px solid #e6ebf2}
+.stabs-list{display:flex;gap:4px;flex-wrap:wrap;margin:0;padding:0;list-style:none}
+.stabs-list a{display:block;padding:7px 14px;border-radius:999px;color:#475569}
+.stabs-list a:hover{background:#f1f5f9;color:#0f172a}
+.stabs-list a[aria-current="page"]{background:#e6f4ff;color:#0369a1;font-weight:600}
+@media(max-width:600px){.stabs{gap:10px;padding:10px 12px}.stabs .stabs-title{display:none}.stabs-list a{padding:6px 10px}}
+@media print{.stabs{display:none}}
+</style>
+{{ end }}
+
+{{/* staff_tabs: "staff", "tasks", "timeclock", "timesheet" or "payroll". */}}
+{{ define "staff_tabs" }}
+{{ template "section_tabs_style" }}
+<nav class="stabs" aria-label="Staff">
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <span class="stabs-title">Staff</span>
+    <ul class="stabs-list">
+        <li><a href="/staffs"{{ if eq . "staff" }} aria-current="page"{{ end }}>Directory</a></li>
+        <li><a href="/tasks"{{ if eq . "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
+        <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Timeclock</a></li>
+        <li><a href="/timesheet"{{ if eq . "timesheet" }} aria-current="page"{{ end }}>Timesheet</a></li>
+        <li><a href="/payroll"{{ if eq . "payroll" }} aria-current="page"{{ end }}>Payroll</a></li>
+    </ul>
+</nav>
+{{ end }}
+
+{{/* orders_tabs: "orders" or "invoices". */}}
+{{ define "orders_tabs" }}
+{{ template "section_tabs_style" }}
+<nav class="stabs" aria-label="Orders">
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <span class="stabs-title">Orders</span>
+    <ul class="stabs-list">
+        <li><a href="/orders"{{ if eq . "orders" }} aria-current="page"{{ end }}>Orders</a></li>
+        <li><a href="/invoices"{{ if eq . "invoices" }} aria-current="page"{{ end }}>Invoices</a></li>
+    </ul>
+</nav>
+{{ end }}

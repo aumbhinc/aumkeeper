@@ -1,0 +1,144 @@
+package handlers
+
+import (
+	"errors"
+	"log"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// ExecutiveHandler serves the executive report (/executive?from=&to=).
+type ExecutiveHandler struct {
+	Renderer *render.Renderer
+	Reports  *services.ReportService // nil when no database is configured
+}
+
+func NewExecutiveHandler(r *render.Renderer, svc *services.ReportService) *ExecutiveHandler {
+	return &ExecutiveHandler{Renderer: r, Reports: svc}
+}
+
+func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	data := &render.RenderData{Title: "Executive", Description: "Business summary", Page: "executive"}
+	view := &data.Executive
+
+	if h.Reports == nil {
+		view.Unavailable = true
+		h.Renderer.OK(w, "executive", data)
+		return
+	}
+
+	from, to := h.Reports.MonthToDate()
+	q := r.URL.Query()
+	if q.Get("from") != "" || q.Get("to") != "" {
+		f, err1 := time.Parse(time.DateOnly, q.Get("from"))
+		t, err2 := time.Parse(time.DateOnly, q.Get("to"))
+		if err1 != nil || err2 != nil {
+			view.Error = "Enter dates such as 2026-12-01."
+		} else {
+			from, to = f, t
+		}
+	}
+	view.From, view.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
+	view.Presets = rangePresets("/executive", h.Reports.Today(), from, to)
+
+	if view.Error == "" {
+		summary, err := h.Reports.Executive(r.Context(), workspaceID(r), from, to)
+		switch {
+		case errors.Is(err, services.ErrReportRange):
+			view.Error = "Choose a start date on or before the end date, at most a year apart."
+		case err != nil:
+			log.Println("❌ Executive report error:", err)
+			view.Unavailable = true
+		default:
+			fillExecutive(view, summary)
+		}
+	}
+
+	status := http.StatusOK
+	if view.Error != "" {
+		status = http.StatusBadRequest
+	}
+	h.Renderer.RenderStatus(w, status, "executive", data)
+}
+
+// rangePresets are quick date-range links for a report page at path.
+func rangePresets(path string, today, from, to time.Time) []render.ReportPreset {
+	first := today.AddDate(0, 0, 1-today.Day())
+	ranges := []struct {
+		label    string
+		from, to time.Time
+	}{
+		{"This month", first, today},
+		{"Last month", first.AddDate(0, -1, 0), first.AddDate(0, 0, -1)},
+		{"Last 30 days", today.AddDate(0, 0, -29), today},
+		{"This year", time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC), today},
+	}
+	var out []render.ReportPreset
+	for _, p := range ranges {
+		out = append(out, render.ReportPreset{
+			Label:  p.label,
+			URL:    path + "?" + url.Values{"from": {p.from.Format(time.DateOnly)}, "to": {p.to.Format(time.DateOnly)}}.Encode(),
+			Active: p.from.Equal(from) && p.to.Equal(to),
+		})
+	}
+	return out
+}
+
+func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
+	v.Label = s.From.Format("Jan 2, 2006") + " – " + s.To.Format("Jan 2, 2006")
+	v.Orders, v.Sales = s.Orders, s.Sales
+	if s.Orders > 0 {
+		v.AverageOrder = math.Round(s.Sales/float64(s.Orders)*100) / 100
+	}
+	v.Invoiced, v.Collected = s.Invoiced, s.Collected
+	v.Outstanding, v.Overdue, v.OverdueCount = s.Outstanding, s.Overdue, s.OverdueCount
+	v.StaffHours = strconv.FormatFloat(math.Round(s.StaffHours*10)/10, 'f', 1, 64)
+	v.ActiveStaff = s.ActiveStaff
+
+	max := 0.0
+	for _, d := range s.DailySales {
+		max = math.Max(max, d.Amount)
+	}
+	for _, d := range s.DailySales {
+		v.Days = append(v.Days, render.DayBar{Label: d.Day.Format("Jan 2"), Amount: d.Amount, Pct: pct(d.Amount, max)})
+	}
+	if n := len(v.Days); n > 0 {
+		v.AxisStart, v.AxisEnd = v.Days[0].Label, v.Days[n-1].Label
+	}
+	v.TopProducts = rankRows(s.TopProducts)
+	v.TopCustomers = rankRows(s.TopCustomers)
+	for _, p := range s.LowStock {
+		v.LowStock = append(v.LowStock, render.LowStockRow{Name: p.Name, SKU: p.SKU, Unit: p.Unit, Stock: p.StockQuantity, Reorder: p.ReorderLevel})
+	}
+}
+
+func rankRows(in []domain.RankedAmount) []render.RankRow {
+	var out []render.RankRow
+	for _, a := range in {
+		max := in[0].Amount // sorted by amount, largest first
+		out = append(out, render.RankRow{Name: a.Name, Quantity: a.Quantity, Amount: a.Amount, Pct: pct(a.Amount, max)})
+	}
+	return out
+}
+
+func pct(v, max float64) int {
+	if max <= 0 {
+		return 0
+	}
+	p := int(math.Round(v / max * 100))
+	if v > 0 && p < 2 {
+		p = 2 // keep tiny non-zero bars visible
+	}
+	return p
+}

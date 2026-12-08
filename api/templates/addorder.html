@@ -1,0 +1,163 @@
+{{ define "addorder" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --primary:#2563eb; --danger:#dc2626;
+  --bg:#f4f7fb; --card:#fff; --border:#dbe4ee;
+  --text:#0f172a; --muted:#64748b; --radius:20px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+.wrap{max-width:860px;margin:0 auto;padding:24px 20px 48px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:1.4rem;font-weight:650;margin:2px 0 18px}
+.back{font-size:13px;color:var(--muted);text-decoration:none}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 10px 30px rgba(15,23,42,.06)}
+.card h2{font-size:.95rem;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.full{grid-column:1/-1}
+label{display:block;font-size:12px;font-weight:600;margin-bottom:6px}
+.hint{font-weight:400;color:var(--muted)}
+input,select,textarea{width:100%;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:var(--primary)}
+.invalid{border-color:var(--danger)}
+.field-error{color:var(--danger);font-size:12px;margin-top:4px}
+.alert{background:#fef2f2;border:1px solid #fecaca;color:var(--danger);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+.buttons{display:flex;justify-content:flex-end;gap:10px}
+.btn{border:1px solid var(--border);background:#fff;color:var(--text);border-radius:999px;padding:10px 18px;font-size:14px;font-weight:500;cursor:pointer;text-decoration:none}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+@media (max-width:640px){ .grid{grid-template-columns:1fr} }
+.lines{width:100%;border-collapse:collapse}
+.lines th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:0 8px 8px 0}
+.lines td{padding:0 8px 8px 0;vertical-align:top}
+.lines td.qty{width:110px}
+.lines td.amt{width:110px;text-align:right;padding-top:10px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.total{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-weight:650}
+.link-btn{background:none;border:none;color:var(--primary);font:inherit;font-size:13px;cursor:pointer;padding:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/orders">← Orders</a>
+  <div class="eyebrow" style="margin-top:14px">Sales</div>
+  <h1>New Order</h1>
+
+  {{ with index .Errors "form" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if .Orders.Unavailable }}
+  <div class="alert" role="alert">Orders are unavailable right now. Please try again shortly.</div>
+  {{ else if not .Orders.Customers }}
+  <div class="card">You need a customer before you can place an order. <a href="/addcustomer">Add a customer</a>.</div>
+  {{ else if not .Orders.Products }}
+  <div class="card">You need an active product before you can place an order. <a href="/addproduct">Add a product</a>.</div>
+  {{ else }}
+  {{ $form := .Orders.Form }}
+  {{ $products := .Orders.Products }}
+  <form method="POST" action="/addorder" id="orderForm" novalidate>
+
+    <div class="card">
+      <h2>Order</h2>
+      <div class="grid">
+        <div>
+          <label for="customer">Customer</label>
+          <select id="customer" name="customer"{{ if index .Errors "customer" }} class="invalid"{{ end }}>
+            <option value="">Choose a customer</option>
+            {{ range .Orders.Customers }}
+            <option value="{{ .ID }}"{{ if eq .ID $form.CustomerID }} selected{{ end }}>{{ .Label }}</option>
+            {{ end }}
+          </select>
+          {{ with index .Errors "customer" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+        <div>
+          <label for="orderDate">Order date</label>
+          <input type="date" id="orderDate" name="orderDate" value="{{ $form.OrderDate }}"{{ if index .Errors "orderDate" }} class="invalid"{{ end }}>
+          {{ with index .Errors "orderDate" }}<div class="field-error">{{ . }}</div>{{ end }}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Items</h2>
+      <table class="lines">
+        <thead><tr><th>Product</th><th>Quantity</th><th style="text-align:right">Amount</th></tr></thead>
+        <tbody id="lines">
+          {{ range $form.Lines }}
+          {{ $line := . }}
+          <tr class="line">
+            <td>
+              <select name="product" aria-label="Product">
+                <option value="">Choose a product</option>
+                {{ range $products }}
+                <option value="{{ .ID }}" data-price="{{ .Price }}"{{ if eq .ID $line.ProductID }} selected{{ end }}>{{ .Label }} · {{ currency .Price }} · {{ .Stock }} in stock</option>
+                {{ end }}
+              </select>
+            </td>
+            <td class="qty"><input type="text" name="quantity" inputmode="numeric" value="{{ $line.Quantity }}" placeholder="1" aria-label="Quantity"></td>
+            <td class="amt">—</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      <button type="button" class="link-btn" id="addLine">+ Add another product</button>
+      {{ with index .Errors "items" }}<div class="field-error">{{ . }}</div>{{ end }}
+      <div class="total"><span>Estimated total</span><span id="total">$0.00</span></div>
+      <div class="hint" style="font-size:12px;margin-top:4px">Prices come from the catalog when the order is placed. Stock is reduced right away.</div>
+    </div>
+
+    <div class="card">
+      <h2>Notes</h2>
+      <textarea name="notes" rows="3" placeholder="Delivery instructions, PO number…">{{ $form.Notes }}</textarea>
+    </div>
+
+    <div class="buttons">
+      <a class="btn" href="/orders">Cancel</a>
+      <button class="btn primary" type="submit">Place order</button>
+    </div>
+  </form>
+  {{ end }}
+</div>
+
+<script>
+(function () {
+  var body = document.getElementById('lines');
+  if (!body) return;
+  function money(n) { return '$' + n.toFixed(2); }
+  function update() {
+    var total = 0;
+    body.querySelectorAll('tr.line').forEach(function (tr) {
+      var opt = tr.querySelector('select').selectedOptions[0];
+      var qty = parseInt(tr.querySelector('input').value || (opt && opt.value ? '1' : '0'), 10);
+      var price = opt && opt.dataset.price ? parseFloat(opt.dataset.price) : 0;
+      var amt = (isNaN(qty) ? 0 : qty) * price;
+      tr.querySelector('.amt').textContent = opt && opt.value ? money(amt) : '—';
+      total += amt;
+    });
+    document.getElementById('total').textContent = money(total);
+  }
+  body.addEventListener('change', update);
+  body.addEventListener('input', update);
+  document.getElementById('addLine').addEventListener('click', function () {
+    var row = body.querySelector('tr.line').cloneNode(true);
+    row.querySelector('select').selectedIndex = 0;
+    row.querySelector('input').value = '';
+    body.appendChild(row);
+    update();
+  });
+  // A product with no quantity means 1.
+  document.getElementById('orderForm').addEventListener('submit', function () {
+    body.querySelectorAll('tr.line').forEach(function (tr) {
+      var input = tr.querySelector('input');
+      if (tr.querySelector('select').value && input.value.trim() === '') input.value = '1';
+    });
+  });
+  update();
+})();
+</script>
+</body>
+</html>
+{{ end }}

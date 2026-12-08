@@ -16,10 +16,12 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/secure"
 	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -63,6 +65,9 @@ func main() {
 
 	renderer := render.NewRenderer(templates, false)
 
+	// Encrypts staff SSNs; nil means SSNs are refused (see config.SSNCipher).
+	ssnCipher := config.SSNCipher()
+
 	// --------------------------------------------------
 	// Routes + Database
 	// --------------------------------------------------
@@ -72,7 +77,7 @@ func main() {
 	// down. When the database is reachable and migrated, the full routes
 	// are swapped in. The app never exits because the database is down.
 	app := &swapHandler{}
-	app.set(buildRoutes(renderer, nil))
+	app.set(buildRoutes(renderer, nil, ssnCipher))
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 
@@ -93,13 +98,13 @@ func main() {
 				if err := db.Migrate(ctx, pool); err != nil {
 					return fmt.Errorf("migrate: %w", err)
 				}
-				return nil
+				return encryptPlainSSNs(ctx, pool, ssnCipher)
 			})
 			if err != nil {
 				return // shutting down
 			}
 			log.Println("✅ Postgres connected, schema up to date")
-			app.set(buildRoutes(renderer, pool))
+			app.set(buildRoutes(renderer, pool, ssnCipher))
 			log.Println("✅ Services initialized (DB mode)")
 		}()
 
@@ -178,29 +183,74 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// encryptPlainSSNs encrypts SSNs saved before encryption was added. With
+// no cipher it only warns if any are waiting.
+func encryptPlainSSNs(ctx context.Context, pool *pgxpool.Pool, c *secure.Cipher) error {
+	if c == nil {
+		var waiting bool
+		err := pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM staff WHERE ssn <> '' AND ssn NOT LIKE 'v1:%')`,
+		).Scan(&waiting)
+		if err == nil && waiting {
+			log.Println("⚠️ Some staff SSNs are stored unencrypted: set SSN_ENCRYPTION_KEY to encrypt them")
+		}
+		return nil
+	}
+	n, err := repository.EncryptPlainSSNs(ctx, repository.New(pool), secure.IsSealed, c.Seal, services.SSNLast4)
+	if err != nil {
+		return fmt.Errorf("encrypt SSNs: %w", err)
+	}
+	if n > 0 {
+		log.Printf("🔒 Encrypted %d staff SSNs saved before encryption", n)
+	}
+	return nil
+}
+
 // buildRoutes wires services, handlers and routes. pool may be nil: every
 // page then renders its "unavailable" state and writes return 503.
-func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
+func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secure.Cipher) *http.ServeMux {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
 	var teamService *services.TeamService
 	var customerService *services.CustomerService
+	var billingService *services.BillingService
+	var dashboardService *services.DashboardService
+	var taskService *services.TaskService
+	var productService *services.ProductService
+	var orderService *services.OrderService
+	var invoiceService *services.InvoiceService
+	var reportService *services.ReportService
+	var ledgerService *services.LedgerService
+	var payrollService *services.PayrollService
 
 	if pool != nil {
 		repos := repository.New(pool)
 		staffRepo := repository.NewStaffRepository(repos)
-		staffService = services.NewStaffService(staffRepo)
+		staffService = services.NewStaffService(staffRepo).WithSSNCipher(ssnCipher)
 		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
+		productService = services.NewProductService(repository.NewProductRepository(repos))
+		orderService = services.NewOrderService(repository.NewOrderRepository(repos), config.Location())
+		invoiceService = services.NewInvoiceService(repository.NewInvoiceRepository(repos), config.Location())
+		reportService = services.NewReportService(repository.NewReportRepository(repos), config.Location())
+		ledgerService = services.NewLedgerService(repository.NewLedgerRepository(repos), config.Location())
+		payrollService = services.NewPayrollService(repository.NewPayrollRepository(repos), repository.NewTimeEntryRepository(repos), config.Location())
 		timeClockService = services.NewTimeClockService(
 			staffRepo,
 			repository.NewTimeEntryRepository(repos),
+		)
+		taskService = services.NewTaskService(repository.NewTaskRepository(repos))
+		dashboardService = services.NewDashboardService(
+			repository.NewDashboardRepository(repos),
+			timeClockService,
+			config.Location(),
 		)
 		mailer := mail.FromEnv()
 		onboardingService = services.NewOnboardingService(
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
+		billingService = newBillingService(repos)
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -230,30 +280,90 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 
 	// Routes
 	mux.Handle("/", handlers.NewHomeHandler(renderer))
-	// App pages need a signed-in user with a workspace (in DB mode).
+	// App pages need a signed-in user with a workspace (in DB mode), and
+	// saving needs a trial or paid plan that has not ended.
 	protect := func(h http.Handler) http.Handler {
-		return handlers.RequireWorkspace(onboardingService, h)
+		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
-	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer)))
-	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService)))
+	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
+	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location())))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
+	mux.Handle("/tasks", tasksHandler)
+	mux.Handle("/addtask", tasksHandler)
+	mux.Handle("POST /tasks/{id}/action", tasksHandler)
+	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
+	mux.Handle("/products", protect(handlers.NewProductsHandler(renderer, productService)))
+	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
+	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
+	mux.Handle("/orders", ordersHandler)
+	mux.Handle("/orders/", ordersHandler)
+	mux.Handle("/addorder", ordersHandler)
+	invoicesHandler := protect(handlers.NewInvoicesHandler(renderer, invoiceService))
+	mux.Handle("/invoices", invoicesHandler)
+	mux.Handle("/invoices/", invoicesHandler)
+	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService)))
+	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
+	mux.Handle("/ledger", ledgerHandler)
+	mux.Handle("/ledger/", ledgerHandler)
+	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
+	mux.Handle("/payroll", payrollHandler)
+	mux.Handle("/payroll/", payrollHandler)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
+	// Billing is reachable even when saving is paused, so an ended trial
+	// can subscribe. The Stripe webhook is public and checks Stripe's
+	// signature instead of a session.
+	billingHandler := handlers.NewBillingHandler(renderer, billingService)
+	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
 	if staffService != nil {
 		mux.Handle("/addstaff", protect(handlers.NewAddStaffHandler(renderer, staffService)))
+		editStaff := protect(handlers.NewEditStaffHandler(renderer, staffService))
+		mux.Handle("/staffs/{id}/edit", editStaff)
+		mux.Handle("POST /staffs/{id}/delete", editStaff)
 	} else {
 		mux.HandleFunc("/addstaff", dbUnavailable)
+		mux.HandleFunc("/staffs/{id}/edit", dbUnavailable)
+		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}
 
 	return mux
+}
+
+// newBillingService sets up Stripe billing from STRIPE_SECRET_KEY,
+// STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET. With no secret key the
+// billing page still shows the plan, but checkout is disabled.
+func newBillingService(repos *repository.Repositories) *services.BillingService {
+	cfg := services.BillingConfig{
+		PriceID:       os.Getenv("STRIPE_PRICE_ID"),
+		WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:       os.Getenv("BASE_URL"),
+	}
+	var api services.StripeAPI
+	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+		api = billing.NewClient(key)
+	}
+	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
+	switch {
+	case api == nil:
+		log.Println("⚠️ STRIPE_SECRET_KEY not set: checkout is disabled")
+	case !svc.Enabled():
+		log.Println("⚠️ STRIPE_PRICE_ID or BASE_URL not set: checkout is disabled")
+	}
+	if api != nil && cfg.WebhookSecret == "" {
+		log.Println("⚠️ STRIPE_WEBHOOK_SECRET not set: payments will not activate workspaces")
+	}
+	return svc
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

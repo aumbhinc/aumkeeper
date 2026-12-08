@@ -1,0 +1,121 @@
+{{ define "products" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
+  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
+  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+a{color:inherit}
+
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
+.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
+.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel-title{font-size:1rem;font-weight:600}
+.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
+.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
+td{padding:14px 18px;border-top:1px solid var(--line)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.active{background:#dcfce7;color:var(--green)}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
+.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:720px){ .hide-sm{display:none} }
+</style>
+</head>
+<body>
+
+<section class="topbar">
+  <div>
+    <div class="eyebrow">Inventory &amp; Catalog</div>
+    <div class="page-title">Products</div>
+  </div>
+  <div class="actions">
+    <a class="action-btn" href="/dashboard">Dashboard</a>
+    <a class="action-btn primary" href="/addproduct">Add Product</a>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <div class="panel-title">Catalog</div>
+      <div class="panel-sub">{{ len .Products }} product{{ if ne (len .Products) 1 }}s{{ end }}</div>
+    </div>
+    <div class="search">
+      <input type="search" id="product-search" placeholder="Search name, SKU or category…" aria-label="Search products">
+    </div>
+  </div>
+
+  {{ if .Products }}
+  <table>
+    <thead>
+      <tr>
+        <th>Product</th>
+        <th class="hide-sm">Category</th>
+        <th class="num">Price</th>
+        <th class="num">Stock</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="product-rows">
+      {{ range .Products }}
+      <tr data-search="{{ .Name }} {{ .SKU }} {{ .Category }}">
+        <td><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></td>
+        <td class="hide-sm">{{ if .Category }}{{ .Category }}{{ else }}—{{ end }}</td>
+        <td class="num">{{ currency .Price }}</td>
+        <td class="num">{{ .StockQuantity }} {{ .Unit }}{{ if .LowStock }}<span class="badge low">Low</span>{{ end }}</td>
+        <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
+      </tr>
+      {{ end }}
+    </tbody>
+  </table>
+  {{ else }}
+  <div class="empty">
+    {{ if .ProductsUnavailable }}
+      Product list is unavailable right now.
+    {{ else }}
+      No products yet. Use Add Product to create the first one.
+    {{ end }}
+  </div>
+  {{ end }}
+</section>
+
+<script>
+(function () {
+  var input = document.getElementById('product-search');
+  var rows = document.querySelectorAll('#product-rows tr');
+  if (!input) return;
+  input.addEventListener('input', function () {
+    var q = input.value.trim().toLowerCase();
+    rows.forEach(function (tr) {
+      tr.hidden = q !== '' && tr.dataset.search.toLowerCase().indexOf(q) === -1;
+    });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

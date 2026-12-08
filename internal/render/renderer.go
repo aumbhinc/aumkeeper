@@ -24,6 +24,32 @@ type FormData struct {
 	Wage             string
 	PaymentFrequency string
 	Comments         string
+	Status           string
+}
+
+// StaffFormView is the add / edit staff page's extra state.
+type StaffFormView struct {
+	// Editing is set on /staffs/{id}/edit; otherwise the page adds staff.
+	Editing      bool
+	ID           int
+	EmployeeCode string
+	// Action is where the form posts.
+	Action string
+	// SSNLast4 is the saved SSN's last four digits ("" if none saved).
+	SSNLast4 string
+	// SSNCleared is set after an error: the typed SSN is never sent back
+	// to the browser, so it must be entered again.
+	SSNCleared bool
+	// CanDelete is set for owners and admins on the edit page.
+	CanDelete bool
+	// Choices for the selects.
+	States      []string
+	Frequencies []Option
+}
+
+// Option is one choice in a select.
+type Option struct {
+	Value, Label string
 }
 
 type RenderData struct {
@@ -33,6 +59,10 @@ type RenderData struct {
 
 	FormData FormData
 	Errors   map[string]string
+	// StaffForm is the add / edit staff page's extra state.
+	StaffForm StaffFormView
+	// StaffNotice is a one-line message on the staff list (after a save).
+	StaffNotice string
 
 	// Staff is the directory list for the staffs page.
 	Staff []StaffRow
@@ -59,6 +89,412 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
+	// Billing is the view model for the billing page.
+	Billing BillingView
+	// Dashboard is the view model for the dashboard.
+	Dashboard DashboardView
+	// Tasks is the view model for the task pages.
+	Tasks TasksView
+
+	// ProductForm holds submitted values for the add product page.
+	ProductForm ProductFormData
+	// Products is the catalog list for the products page.
+	Products []ProductRow
+	// ProductsUnavailable is set when the catalog could not be loaded.
+	ProductsUnavailable bool
+
+	// Orders is the view model for the orders list and add order form.
+	Orders OrdersView
+	// Invoices is the view model for the invoices page.
+	Invoices InvoicesView
+	// Executive is the view model for the executive report.
+	Executive ExecutiveView
+	// Ledger is the view model for the ledger page.
+	Ledger LedgerView
+	// Payroll is the view model for the payroll page.
+	Payroll PayrollView
+}
+
+// PayrollView is everything the payroll page renders.
+type PayrollView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	Runs []PayRunRow
+	// Detail is the selected saved run, or a preview of a new one.
+	Detail *PayRunDetail
+
+	// New pay run form.
+	Starts []PayStartOption
+	Weeks  int
+}
+
+// PayStartOption is a Monday to start a pay run on.
+type PayStartOption struct {
+	Value    string // YYYY-MM-DD
+	Label    string // e.g. "Nov 23 – Nov 29"
+	Selected bool
+}
+
+// PayRunRow is one saved pay run in the list.
+type PayRunRow struct {
+	ID     int
+	Period string
+	Status string
+	Total  float64
+	Active bool
+}
+
+// PayRunDetail is a saved pay run or a preview.
+type PayRunDetail struct {
+	ID      int // 0 for a preview
+	Period  string
+	Status  string
+	PaidOn  string
+	Total   float64
+	Lines   []PayLineRow
+	Draft   bool
+	Preview bool
+	// Preview only: the form values to save it, and what blocks saving.
+	Start      string
+	Weeks      int
+	CanSave    bool
+	Blocker    string
+	OpenShifts []string
+}
+
+// PayLineRow is one staff member's pay.
+type PayLineRow struct {
+	Name     string
+	PayType  string
+	Rate     float64
+	Regular  string // hours, e.g. "38.50"
+	Overtime string
+	Gross    float64
+	Note     string
+}
+
+// LedgerView is everything the ledger page renders.
+type LedgerView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	From, To string // YYYY-MM-DD
+	Label    string
+	Presets  []ReportPreset
+	CSVURL   string
+
+	Income, Expenses, Net float64
+	IncomeByCategory      []RankRow
+	ExpenseByCategory     []RankRow
+	Entries               []LedgerRow
+
+	// Add entry form.
+	Form              LedgerForm
+	IncomeCategories  []string
+	ExpenseCategories []string
+}
+
+// LedgerRow is one ledger line.
+type LedgerRow struct {
+	ID          int // manual entries only; 0 for paid invoices
+	Date        string
+	Kind        string
+	Category    string
+	Description string
+	Amount      float64
+	InvoiceID   int
+	InvoiceCode string
+	// PayrollRunID is set for paid pay runs.
+	PayrollRunID int
+}
+
+// LedgerForm holds the add entry form's values.
+type LedgerForm struct {
+	Kind        string
+	Date        string
+	Category    string
+	Description string
+	Amount      string
+}
+
+// ExecutiveView is everything the executive report renders.
+type ExecutiveView struct {
+	Unavailable bool
+	Error       string
+
+	// Range: From / To as YYYY-MM-DD for the form, Label for display.
+	From, To string
+	Label    string
+	Presets  []ReportPreset
+
+	Orders       int
+	Sales        float64
+	AverageOrder float64
+	Invoiced     float64
+	Collected    float64
+	Outstanding  float64
+	Overdue      float64
+	OverdueCount int
+
+	Days []DayBar
+	// AxisStart / AxisEnd label the chart's first and last day.
+	AxisStart, AxisEnd string
+
+	TopProducts  []RankRow
+	TopCustomers []RankRow
+	LowStock     []LowStockRow
+
+	StaffHours  string // e.g. "312.5"
+	ActiveStaff int
+}
+
+// ReportPreset is a quick date-range link, e.g. "Last month".
+type ReportPreset struct {
+	Label  string
+	URL    string
+	Active bool
+}
+
+// DayBar is one day in the sales chart; Pct is its height (0-100).
+type DayBar struct {
+	Label  string // e.g. "Dec 6"
+	Amount float64
+	Pct    int
+}
+
+// RankRow is one entry in a top-5 list; Pct is the bar width (0-100).
+type RankRow struct {
+	Name     string
+	Quantity int
+	Amount   float64
+	Pct      int
+}
+
+// LowStockRow is a product at or below its reorder level.
+type LowStockRow struct {
+	Name    string
+	SKU     string
+	Unit    string
+	Stock   int
+	Reorder int
+}
+
+// InvoicesView is everything the invoices page renders.
+type InvoicesView struct {
+	Rows []InvoiceRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the invoice shown in the detail panel.
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+	// Business is the workspace name printed on invoices.
+	Business string
+	// Outstanding is the total of unpaid invoices; Overdue of those past due.
+	Outstanding float64
+	Overdue     float64
+}
+
+// InvoiceRow is one invoice in the list and detail panel.
+type InvoiceRow struct {
+	ID        int
+	Code      string // e.g. "INV-0007"
+	OrderID   int
+	OrderCode string
+	Customer  string
+	// BillTo is the customer's company, address and contact lines.
+	BillTo    []string
+	IssueDate string
+	DueDate   string
+	PaidOn    string
+	Amount    float64
+	// Status is unpaid, overdue, paid or void.
+	Status string
+	// Open invoices can be marked paid or voided.
+	Open  bool
+	Items []OrderItemRow
+	Notes string
+}
+
+// DashboardView is everything the dashboard renders.
+type DashboardView struct {
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// CanManage is set for owners and admins (billing, invites).
+	CanManage bool
+
+	ActiveStaff    int
+	TotalStaff     int
+	OnClockCount   int
+	WeekHours      string // e.g. "32h 15m"
+	WeekOvertime   string // "" when there is no overtime
+	WeekRange      string // e.g. "Dec 7 – Dec 13, 2026"
+	Customers      int
+	NewCustomers   int // this month
+	Members        int
+	PendingInvites int
+	OpenTasks      int
+	OverdueTasks   int
+
+	Days    []DashboardDay
+	OnClock []DashboardOnClock
+	Recent  []DashboardShift
+
+	// Setup is the getting-started checklist; hidden once every step is done.
+	Setup     []SetupStep
+	SetupDone int
+}
+
+// DashboardDay is one bar of the hours-this-week chart.
+type DashboardDay struct {
+	Label   string // "Mon"
+	Hours   string // "7h 30m", or "" for none
+	Short   string // "7.5h", for narrow screens
+	Percent int    // bar height relative to the busiest day
+	Today   bool
+}
+
+// DashboardOnClock is someone clocked in right now.
+type DashboardOnClock struct {
+	Name  string
+	Role  string
+	Since string // "9:02 AM"
+	For   string // "3h 12m"
+}
+
+// DashboardShift is one recent shift.
+type DashboardShift struct {
+	Name   string
+	Date   string // "Mon, Dec 7"
+	In     string
+	Out    string // "" while open
+	Length string
+	Open   bool
+}
+
+// SetupStep is one getting-started task.
+type SetupStep struct {
+	Label string
+	Href  string
+	Done  bool
+}
+
+// BillingView is everything the billing page renders.
+type BillingView struct {
+	Notice string
+	Error  string
+
+	// Enabled is false until Stripe is configured on the server.
+	Enabled bool
+	// CanManage is set for owners and admins.
+	CanManage bool
+
+	StatusLabel   string // "Free trial", "Active", "Payment failed", "Ended"
+	TrialDaysLeft int
+	TrialEndsOn   string // e.g. "Dec 21, 2026"
+	Paid          bool   // active or past due: manage in the portal
+	PlanEnded     bool
+	PaymentDue    bool
+	HasPortal     bool // a Stripe customer exists
+}
+
+// OrdersView is everything the orders list and add order pages render.
+type OrdersView struct {
+	Rows []OrderRow
+	// Unavailable is set when there is no database or loading failed.
+	Unavailable bool
+	// SelectedID is the order shown in the detail panel.
+	SelectedID int
+	// Notice / Error are one-line messages from the last action.
+	Notice string
+	Error  string
+
+	// Add order form.
+	Form      OrderForm
+	Customers []OrderOption
+	Products  []OrderOption
+}
+
+// OrderRow is one order in the list and detail panel.
+type OrderRow struct {
+	ID        int
+	Code      string // e.g. "ORD-0042"
+	Customer  string
+	Date      string // e.g. "Dec 6, 2026"
+	Status    string
+	Total     float64
+	ItemCount int
+	Items     []OrderItemRow
+	Notes     string
+	// Open orders can be marked fulfilled or cancelled.
+	Open bool
+	// InvoiceID / InvoiceCode are set when the order has an invoice.
+	InvoiceID   int
+	InvoiceCode string
+}
+
+// OrderItemRow is one product line of an order.
+type OrderItemRow struct {
+	SKU       string
+	Name      string
+	Quantity  int
+	UnitPrice float64
+	LineTotal float64
+}
+
+// OrderForm holds the add order form's values.
+type OrderForm struct {
+	CustomerID int
+	OrderDate  string // YYYY-MM-DD
+	Notes      string
+	Lines      []OrderLine
+}
+
+// OrderLine is one product row in the add order form.
+type OrderLine struct {
+	ProductID int
+	Quantity  string
+}
+
+// OrderOption is a customer or product choice in the add order form.
+type OrderOption struct {
+	ID    int
+	Label string
+	// Products only: price and stock, for the form's running total.
+	Price float64
+	Stock int
+}
+
+// ProductFormData holds the raw (string) values of the add product form so
+// they can be shown again after a validation error.
+type ProductFormData struct {
+	SKU           string
+	Name          string
+	Description   string
+	Category      string
+	Unit          string
+	Price         string
+	Cost          string
+	StockQuantity string
+	ReorderLevel  string
+	Status        string
+}
+
+// ProductRow is the view model for one catalog entry.
+type ProductRow struct {
+	ID            int
+	SKU           string
+	Name          string
+	Category      string
+	Unit          string
+	Price         float64
+	StockQuantity int
+	Status        string
+	LowStock      bool
 }
 
 // CustomersView is everything the customer list and add customer pages render.
@@ -144,6 +580,14 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+
+	// Plan state, for the dashboard banner.
+	TrialDaysLeft int  // > 0 while on a free trial
+	PlanEnded     bool // read-only: trial over or canceled
+	PaymentDue    bool // a payment failed; still working for now
+	// SaveBlocked is set when the user was sent here after trying to save
+	// while PlanEnded.
+	SaveBlocked bool
 }
 
 // AuthView is everything the sign-in and onboarding pages render.
@@ -237,6 +681,57 @@ type StaffRow struct {
 	Name   string
 	Role   string
 	Status string
+	// Tasks are this person's unfinished and recently finished tasks.
+	Tasks     []TaskRow
+	OpenTasks int
+	// Selected is the staff member whose tasks the page shows first.
+	Selected bool
+}
+
+// TasksView is everything the task list and add task pages render.
+type TasksView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+
+	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
+	Filter      string
+	StaffFilter int
+	Rows        []TaskRow
+	// CanDelete is set for owners and admins.
+	CanDelete bool
+
+	// Add task form.
+	Form       TaskForm
+	Errors     map[string]string
+	Staff      []Option
+	Priorities []Option
+	// Next is where the form returns after saving (a local path).
+	Next string
+}
+
+// TaskRow is one task in a list.
+type TaskRow struct {
+	ID            int
+	Title         string
+	Notes         string
+	StaffID       int
+	StaffName     string // "" when unassigned
+	Priority      string // "low" … "critical"
+	PriorityLabel string
+	Status        string // "todo", "in_progress", "done"
+	StatusLabel   string // "Assigned", "In progress", "Done"
+	Due           string // "Due today", "Overdue · Dec 3", or ""
+	Overdue       bool
+}
+
+// TaskForm holds the add task form's values.
+type TaskForm struct {
+	Title    string
+	Notes    string
+	StaffID  string
+	Priority string
+	DueDate  string // YYYY-MM-DD
 }
 
 type Renderer struct {

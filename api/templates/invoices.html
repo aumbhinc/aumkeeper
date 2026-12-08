@@ -1,0 +1,241 @@
+{{ define "invoices" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+<style>
+:root{
+  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
+  --text:#0f172a; --muted:#64748b; --line:#e5e7eb;
+  --blue:#2563eb; --green:#16a34a; --orange:#ea580c; --red:#dc2626;
+  --radius:18px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
+a{color:inherit}
+
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
+.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
+.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
+.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.panel-title{font-size:1rem;font-weight:600}
+.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
+.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
+.search input:focus{border-color:#bfdbfe;background:#fff}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
+td{padding:14px 18px;border-top:1px solid var(--line)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
+.name{font-weight:600}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.active{background:#dcfce7;color:var(--green)}
+.badge.inactive{background:#f1f5f9;color:var(--muted)}
+.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
+.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:720px){ .hide-sm{display:none} }
+.badge.unpaid{background:#dbeafe;color:var(--blue)}
+.badge.overdue{background:#fee2e2;color:var(--red)}
+.badge.paid{background:#dcfce7;color:var(--green)}
+.badge.void{background:#f1f5f9;color:var(--muted)}
+.notice{margin:0 20px 14px;padding:10px 14px;border-radius:12px;background:#ecfdf5;color:#047857;font-size:13px}
+.notice.error{background:#fef2f2;color:var(--red)}
+.stats{display:flex;gap:12px;margin:0 20px 14px;flex-wrap:wrap}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 16px;min-width:180px}
+.stat .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.stat .value{font-size:1.2rem;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.stat .value.red{color:var(--red)}
+.layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,2fr);gap:16px;margin:0 20px 20px}
+.layout .panel{margin:0}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--surface-2)}
+tbody tr.active td{background:#eff6ff}
+.invoice{display:none;padding:22px}
+.invoice.active{display:block}
+.inv-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.inv-head h3{margin:0;font-size:1.2rem}
+.inv-head .business{font-weight:650}
+.inv-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0;font-size:13px}
+.inv-meta .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.invoice table{font-size:12px}
+.invoice td,.invoice th{padding:8px 0}
+.invoice tfoot td{font-weight:650;border-top:2px solid var(--line);font-size:14px}
+.invoice .notes{white-space:pre-line;font-size:12px;margin-top:14px;color:var(--muted)}
+.invoice form{display:inline}
+.invoice .buttons{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+.btn-sm{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;text-decoration:none;color:var(--text)}
+.btn-sm.go{background:var(--green);border-color:var(--green);color:#fff}
+@media (max-width:900px){ .layout{grid-template-columns:1fr} }
+@media print{
+  body{background:#fff}
+  .topbar,.notice,.stats,.layout>.panel:first-child,.invoice .buttons{display:none !important}
+  .layout{display:block;margin:0}
+  .panel{border:none}
+}
+</style>
+</head>
+<body>
+{{ template "orders_tabs" "invoices" }}
+
+<section class="topbar">
+  <div>
+    <div class="eyebrow">Orders</div>
+    <div class="page-title">Invoices</div>
+  </div>
+</section>
+
+{{ with .Invoices.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
+{{ with .Invoices.Error }}<div class="notice error" role="alert">{{ . }}</div>{{ end }}
+
+{{ if .Invoices.Rows }}
+<div class="stats">
+  <div class="stat"><div class="label">Outstanding</div><div class="value">{{ currency .Invoices.Outstanding }}</div></div>
+  <div class="stat"><div class="label">Overdue</div><div class="value{{ if .Invoices.Overdue }} red{{ end }}">{{ currency .Invoices.Overdue }}</div></div>
+</div>
+{{ end }}
+
+{{ $selected := .Invoices.SelectedID }}
+{{ $business := .Invoices.Business }}
+<div class="layout">
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <div class="panel-title">Recent invoices</div>
+      <div class="panel-sub">{{ len .Invoices.Rows }} invoice{{ if ne (len .Invoices.Rows) 1 }}s{{ end }} · create one from an order</div>
+    </div>
+    <div class="search">
+      <input type="search" id="invoice-search" placeholder="Search invoice, order or customer…" aria-label="Search invoices">
+    </div>
+  </div>
+
+  {{ if .Invoices.Rows }}
+  <table>
+    <thead>
+      <tr>
+        <th>Invoice</th>
+        <th>Customer</th>
+        <th class="hide-sm">Due</th>
+        <th class="num">Amount</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="invoice-rows">
+      {{ range .Invoices.Rows }}
+      <tr data-id="{{ .ID }}" data-search="{{ .Code }} {{ .OrderCode }} {{ .Customer }}" tabindex="0"{{ if eq .ID $selected }} class="active"{{ end }}>
+        <td class="sku">{{ .Code }}</td>
+        <td class="name">{{ .Customer }}</td>
+        <td class="hide-sm">{{ .DueDate }}</td>
+        <td class="num">{{ currency .Amount }}</td>
+        <td><span class="badge {{ .Status }}">{{ .Status }}</span></td>
+      </tr>
+      {{ end }}
+    </tbody>
+  </table>
+  {{ else }}
+  <div class="empty">
+    {{ if .Invoices.Unavailable }}
+      Invoices are unavailable right now.
+    {{ else }}
+      No invoices yet. Open an order and choose Create invoice.
+    {{ end }}
+  </div>
+  {{ end }}
+</section>
+
+<section class="panel">
+  {{ range .Invoices.Rows }}
+  <article class="invoice{{ if eq .ID $selected }} active{{ end }}" data-id="{{ .ID }}">
+    <div class="inv-head">
+      <div>
+        <div class="eyebrow">Invoice</div>
+        <h3>{{ .Code }}</h3>
+      </div>
+      <div style="text-align:right">
+        {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
+        <span class="badge {{ .Status }}">{{ .Status }}</span>
+      </div>
+    </div>
+
+    <div class="inv-meta">
+      <div>
+        <div class="label">Bill to</div>
+        <div class="name">{{ .Customer }}</div>
+        {{ range .BillTo }}<div>{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <div class="label">Details</div>
+        <div>Issued {{ .IssueDate }}</div>
+        <div>Due {{ .DueDate }}</div>
+        {{ with .PaidOn }}<div>Paid {{ . }}</div>{{ end }}
+        <div>Order <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a></div>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+      <tbody>
+        {{ range .Items }}
+        <tr><td>{{ .Name }}<div class="sku">{{ .SKU }}</div></td><td class="num">{{ .Quantity }}</td><td class="num">{{ currency .UnitPrice }}</td><td class="num">{{ currency .LineTotal }}</td></tr>
+        {{ end }}
+      </tbody>
+      <tfoot><tr><td colspan="3">Amount due</td><td class="num">{{ if eq .Status "paid" "void" }}$0.00{{ else }}{{ currency .Amount }}{{ end }}</td></tr></tfoot>
+    </table>
+    {{ with .Notes }}<div class="notes">{{ . }}</div>{{ end }}
+
+    <div class="buttons">
+      <button class="btn-sm" type="button" onclick="window.print()">Print</button>
+      {{ if .Open }}
+      <form method="POST" action="/invoices/{{ .ID }}/status">
+        <input type="hidden" name="status" value="paid">
+        <button class="btn-sm go" type="submit">Mark paid</button>
+      </form>
+      <form method="POST" action="/invoices/{{ .ID }}/status" onsubmit="return confirm('Void {{ .Code }}? This cannot be undone.')">
+        <input type="hidden" name="status" value="void">
+        <button class="btn-sm" type="submit">Void</button>
+      </form>
+      {{ end }}
+    </div>
+  </article>
+  {{ else }}
+  <div class="empty">Invoice details appear here.</div>
+  {{ end }}
+</section>
+
+</div>
+
+<script>
+(function () {
+  var rows = document.querySelectorAll('#invoice-rows tr');
+  var cards = document.querySelectorAll('.invoice');
+  function select(tr) {
+    rows.forEach(function (r) { r.classList.toggle('active', r === tr); });
+    cards.forEach(function (d) { d.classList.toggle('active', d.dataset.id === tr.dataset.id); });
+  }
+  rows.forEach(function (tr) {
+    tr.addEventListener('click', function () { select(tr); });
+    tr.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(tr); }
+    });
+  });
+  var input = document.getElementById('invoice-search');
+  if (input) input.addEventListener('input', function () {
+    var q = input.value.trim().toLowerCase();
+    rows.forEach(function (tr) {
+      tr.hidden = q !== '' && tr.dataset.search.toLowerCase().indexOf(q) === -1;
+    });
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}
