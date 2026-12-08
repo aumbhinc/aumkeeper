@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Staff • AumKeeper</title>
+<title>Staffs • AumKeeper</title>
 <style>
 /* ------------------------------------------------------------------
    Staff: a contacts-style list. Tap a person for a card with call,
@@ -63,6 +63,13 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .btn:active{transform:scale(.97)}
 .btn.primary{background:var(--tint);color:#fff}
 .btn .ic{width:20px;height:20px}
+
+/* Staff tools: Tasks, Timeclock, Timesheet, Payroll */
+.tools{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.tools a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:68px;padding:10px 4px;border-radius:12px;background:var(--card);color:var(--tint);font-size:13px;font-weight:500;transition:transform .12s var(--ease)}
+.tools a:active{transform:scale(.96)}
+.tools .ic{width:24px;height:24px}
+@media (min-width:1024px){ .tools{grid-template-columns:repeat(4,minmax(0,170px));} .tools a{flex-direction:row;min-height:48px;gap:8px;font-size:15px} .tools .ic{width:20px;height:20px} }
 
 /* Search + segments */
 .search{display:block;position:relative;margin-bottom:10px}
@@ -210,18 +217,25 @@ a.fact span{color:var(--tint)}
 
 <header class="nav" id="nav">
   <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
-  <div class="nav-title" aria-hidden="true">Staff</div>
+  <div class="nav-title" aria-hidden="true">Staffs</div>
   <a class="icon-btn" href="/addstaff" aria-label="Add staff">{{ icon "plus" }}</a>
 </header>
 
 <main class="page">
   <div class="head">
-    <h1 id="title">Staff</h1>
+    <h1 id="title">Staffs</h1>
     <div class="head-actions">
       <a class="btn" href="/addstaff">Add Staff</a>
       <a class="btn primary" href="/addtask?next=%2Fstaffs">Add Task</a>
     </div>
   </div>
+
+  <nav class="tools" aria-label="Staff tools">
+    <a href="/tasks">{{ icon "tasks" }}Tasks</a>
+    <a href="/timeclock">{{ icon "clock" }}Timeclock</a>
+    <a href="/timesheet">{{ icon "calendar" }}Timesheet</a>
+    <a href="/payroll">{{ icon "payroll" }}Payroll</a>
+  </nav>
 
   {{ $s := .StaffSummary }}
   {{ if .Staff }}
