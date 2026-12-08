@@ -143,7 +143,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
 		       w.id, w.name, w.industry, w.team_size, w.state, w.created_by, w.created_at,
 		       COALESCE(w.role, ''),
-		       sub.status, sub.plan,
+		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
 		       -- is treated as on a trial from when it was created.
 		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval)

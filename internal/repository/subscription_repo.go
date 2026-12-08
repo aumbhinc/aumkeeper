@@ -19,16 +19,47 @@ type SubscriptionRepository interface {
 	// creates the row if the workspace has none yet.
 	SetStripeCustomer(ctx context.Context, workspaceID int, customerID string) error
 	// ApplyStripe sets the plan for the workspace whose Stripe customer is
-	// customerID, and returns that workspace's ID. It returns ErrNotFound
-	// if no workspace has that customer, or if a subscription other than
-	// the workspace's current one was canceled (an old one).
-	ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string) (int, error)
+	// customerID, and returns that workspace's ID. The plan becomes a card
+	// plan. It returns ErrNotFound if no workspace has that customer, or if
+	// a subscription other than the workspace's current one was canceled
+	// (an old one).
+	ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int) (int, error)
+
+	// CreateOrder saves an order for a plan paid in person. It returns
+	// ErrOrderPending if the workspace already has an open order.
+	CreateOrder(ctx context.Context, o domain.PlanOrder) (domain.PlanOrder, error)
+	// PendingOrder returns the workspace's open order (ErrNotFound if none).
+	PendingOrder(ctx context.Context, workspaceID int) (domain.PlanOrder, error)
+	// CancelOrder cancels the workspace's open order (ErrNotFound if none).
+	CancelOrder(ctx context.Context, workspaceID, orderID int) error
+	// Orders lists orders from every workspace, newest first, with the
+	// workspace's name: open ones only when pendingOnly.
+	Orders(ctx context.Context, pendingOnly bool, limit int) ([]domain.PlanOrder, error)
+	// ActivateOrder marks an open order paid for months and puts its
+	// workspace on that plan, paid in person, through a day months later
+	// (counted on from the current paid-through day, if later than
+	// today). It returns ErrNotFound if the order is not open.
+	ActivateOrder(ctx context.Context, orderID, months int, by string, today time.Time) (domain.PlanOrder, time.Time, error)
 	// RecordEvent stores a Stripe event ID. It returns false if the event
 	// was already recorded, so it is applied once.
 	RecordEvent(ctx context.Context, id, eventType string) (bool, error)
 	// ForgetEvent removes a recorded event, so a Stripe retry is applied
 	// after processing it failed.
 	ForgetEvent(ctx context.Context, id string) error
+}
+
+// ErrOrderPending means the workspace already has an open plan order.
+var ErrOrderPending = errors.New("an order is already open")
+
+// effectiveStatus is the SQL for a subscription's status (table alias a)
+// at now (a SQL timestamptz): an in-person plan whose paid days are over
+// is past due for domain.InPersonGrace, then canceled.
+func effectiveStatus(a, now string) string {
+	end := "((" + a + ".paid_through + 1)::timestamp AT TIME ZONE 'UTC')"
+	return "(CASE WHEN " + a + ".status = 'active' AND " + a + ".payment_method = 'in_person'" +
+		" AND " + a + ".paid_through IS NOT NULL AND " + now + " >= " + end +
+		" THEN CASE WHEN " + now + " >= " + end + " + INTERVAL '14 days' THEN 'canceled' ELSE 'past_due' END" +
+		" ELSE " + a + ".status END)"
 }
 
 type subscriptionRepository struct{ repos *Repositories }
@@ -41,10 +72,12 @@ func (r *subscriptionRepository) Get(ctx context.Context, workspaceID int) (doma
 	var s domain.Subscription
 	var trialEnds *time.Time
 	err := r.repos.DB.QueryRow(ctx, `
-		SELECT status, plan, trial_ends_at,
-		       COALESCE(stripe_customer_id, ''), COALESCE(stripe_subscription_id, '')
-		FROM subscriptions WHERE workspace_id = $1`, workspaceID,
-	).Scan(&s.Status, &s.Plan, &trialEnds, &s.StripeCustomerID, &s.StripeSubscriptionID)
+		SELECT `+effectiveStatus("sub", "NOW()")+`, plan, trial_ends_at,
+		       COALESCE(stripe_customer_id, ''), COALESCE(stripe_subscription_id, ''),
+		       locations, payment_method, paid_through
+		FROM subscriptions sub WHERE workspace_id = $1`, workspaceID,
+	).Scan(&s.Status, &s.Plan, &trialEnds, &s.StripeCustomerID, &s.StripeSubscriptionID,
+		&s.Locations, &s.PaymentMethod, &s.PaidThrough)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Subscription{}, ErrNotFound
 	}
@@ -70,16 +103,22 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	return nil
 }
 
-func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string) (int, error) {
+func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int) (int, error) {
+	if locations < 1 {
+		locations = 1
+	}
 	var ws int
 	err := r.repos.DB.QueryRow(ctx, `
 		UPDATE subscriptions
-		SET status = $2, plan = $3, stripe_subscription_id = $4, updated_at = NOW()
+		SET status = $2, plan = $3, stripe_subscription_id = $4, locations = $5,
+		    payment_method = 'card', paid_through = NULL, updated_at = NOW()
 		WHERE stripe_customer_id = $1
 		  -- An old subscription ending must not cancel a newer one.
 		  AND (stripe_subscription_id IS NULL OR stripe_subscription_id = $4 OR $2 <> 'canceled')
+		  -- Nor end a plan that is now paid in person.
+		  AND NOT ($2 = 'canceled' AND payment_method = 'in_person')
 		RETURNING workspace_id`,
-		customerID, status, plan, subscriptionID).Scan(&ws)
+		customerID, status, plan, subscriptionID, locations).Scan(&ws)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -101,4 +140,135 @@ func (r *subscriptionRepository) RecordEvent(ctx context.Context, id, eventType 
 func (r *subscriptionRepository) ForgetEvent(ctx context.Context, id string) error {
 	_, err := r.repos.DB.Exec(ctx, `DELETE FROM stripe_events WHERE id = $1`, id)
 	return err
+}
+
+const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
+	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
+	o.created_by_email, o.created_at, COALESCE(o.months_paid, 0), o.activated_at, o.activated_by_email`
+
+func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
+	var o domain.PlanOrder
+	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
+		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
+		&o.CreatedByEmail, &o.CreatedAt, &o.MonthsPaid, &o.ActivatedAt, &o.ActivatedBy)
+	return o, err
+}
+
+func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanOrder) (domain.PlanOrder, error) {
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO plan_orders (workspace_id, plan, locations, contact_name, contact_phone, notes,
+		                         created_by, created_by_email)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8
+		WHERE NOT EXISTS (SELECT 1 FROM plan_orders WHERE workspace_id = $1 AND status = 'pending')
+		RETURNING id, status, created_at
+	`, o.WorkspaceID, o.Plan, o.Locations, o.ContactName, o.ContactPhone, o.Notes,
+		nullIfZero(o.CreatedBy), o.CreatedByEmail).Scan(&o.ID, &o.Status, &o.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, ErrOrderPending
+	}
+	if err != nil {
+		return domain.PlanOrder{}, fmt.Errorf("create plan order: %w", err)
+	}
+	return o, nil
+}
+
+func (r *subscriptionRepository) PendingOrder(ctx context.Context, workspaceID int) (domain.PlanOrder, error) {
+	o, err := scanOrder(r.repos.DB.QueryRow(ctx, `
+		SELECT `+orderColumns+`
+		FROM plan_orders o LEFT JOIN workspaces w ON w.id = o.workspace_id
+		WHERE o.workspace_id = $1 AND o.status = 'pending'`, workspaceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.PlanOrder{}, fmt.Errorf("pending plan order: %w", err)
+	}
+	return o, nil
+}
+
+func (r *subscriptionRepository) CancelOrder(ctx context.Context, workspaceID, orderID int) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE plan_orders SET status = 'cancelled'
+		WHERE id = $1 AND workspace_id = $2 AND status = 'pending'`, orderID, workspaceID)
+	if err != nil {
+		return fmt.Errorf("cancel plan order: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *subscriptionRepository) Orders(ctx context.Context, pendingOnly bool, limit int) ([]domain.PlanOrder, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT `+orderColumns+`
+		FROM plan_orders o LEFT JOIN workspaces w ON w.id = o.workspace_id
+		WHERE NOT $1 OR o.status = 'pending'
+		ORDER BY o.status <> 'pending', o.created_at DESC, o.id DESC
+		LIMIT $2`, pendingOnly, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list plan orders: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.PlanOrder
+	for rows.Next() {
+		o, err := scanOrder(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan plan order: %w", err)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, months int, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var ws int
+	err = tx.QueryRow(ctx, `
+		UPDATE plan_orders
+		SET status = 'activated', months_paid = $2, activated_at = NOW(), activated_by_email = $3
+		WHERE id = $1 AND status = 'pending'
+		RETURNING workspace_id`, orderID, months, by).Scan(&ws)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+
+	var paidThrough time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO subscriptions (workspace_id, status, plan, locations, payment_method, paid_through)
+		SELECT o.workspace_id, 'active', o.plan, o.locations, 'in_person',
+		       ($3::date - 1 + make_interval(months => $2))::date
+		FROM plan_orders o WHERE o.id = $1
+		ON CONFLICT (workspace_id) DO UPDATE
+		SET status = 'active', plan = EXCLUDED.plan, locations = EXCLUDED.locations,
+		    payment_method = 'in_person',
+		    -- Renewals add on to the days already paid for.
+		    paid_through = (GREATEST(
+		        CASE WHEN subscriptions.payment_method = 'in_person' THEN subscriptions.paid_through END,
+		        $3::date - 1) + make_interval(months => $2))::date,
+		    updated_at = NOW()
+		RETURNING paid_through`, orderID, months, today.Format("2006-01-02")).Scan(&paidThrough)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan: %w", err)
+	}
+
+	o, err := scanOrder(tx.QueryRow(ctx, `
+		SELECT `+orderColumns+`
+		FROM plan_orders o LEFT JOIN workspaces w ON w.id = o.workspace_id
+		WHERE o.id = $1`, orderID))
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	return o, paidThrough, nil
 }

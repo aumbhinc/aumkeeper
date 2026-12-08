@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/domain"
@@ -16,13 +19,19 @@ import (
 // shows arbitrary query text.
 var (
 	billingNotices = map[string]string{
-		"thanks": "Thank you! Your subscription is being activated; this page updates within a minute.",
+		"thanks":    "Thank you! Your subscription is being activated; this page updates within a minute.",
+		"ordered":   "Order placed. We'll contact you to arrange payment, then switch your plan on.",
+		"cancelled": "Order cancelled.",
 	}
 	billingErrors = map[string]string{
 		"forbidden": "Only the workspace owner or an admin can manage billing.",
 		"disabled":  "Online payment isn't set up yet. Please contact support to subscribe.",
 		"stripe":    "We couldn't reach our payment provider. Please try again in a minute.",
 		"noaccount": "There is no billing account yet. Subscribe first.",
+		"plan":      "That plan can't be paid online yet. Place an order and pay in person instead.",
+		"pending":   "You already have an order waiting. Cancel it first to change it.",
+		"noorder":   "That order is no longer open.",
+		"locations": "Enter how many locations the plan should cover.",
 	}
 )
 
@@ -31,6 +40,11 @@ var (
 //	GET  /billing           plan status and buttons (signed in)
 //	POST /billing/checkout  go to Stripe checkout (owners, admins)
 //	POST /billing/portal    go to Stripe's billing portal (owners, admins)
+//	POST /billing/order     place an order to pay in person (owners, admins)
+//	POST /billing/order/cancel  cancel the open order (owners, admins)
+//
+// /billing/checkout takes plan (standard or specialist) and, for
+// Specialist, locations.
 //
 // Mount it behind RequireWorkspace but not RequireWritable: a workspace
 // whose trial has ended must still be able to subscribe.
@@ -59,8 +73,36 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
 			return
 		}
-		url, err := h.Service.CheckoutURL(r.Context(), acct)
+		locations, _ := strconv.Atoi(r.PostFormValue("locations"))
+		plan := r.PostFormValue("plan")
+		if plan == "" {
+			plan = domain.PlanStandard
+		}
+		url, err := h.Service.CheckoutURL(r.Context(), acct, plan, locations)
 		h.redirect(w, r, url, err)
+
+	case r.URL.Path == "/billing/order" && r.Method == http.MethodPost:
+		if !acct.CanManageTeam() {
+			http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
+			return
+		}
+		h.placeOrder(w, r, acct)
+
+	case r.URL.Path == "/billing/order/cancel" && r.Method == http.MethodPost:
+		if !acct.CanManageTeam() {
+			http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
+			return
+		}
+		id, _ := strconv.Atoi(r.PostFormValue("id"))
+		switch err := h.Service.CancelOrder(r.Context(), workspaceID(r), id); {
+		case errors.Is(err, services.ErrOrderNotFound):
+			http.Redirect(w, r, "/billing?err=noorder", http.StatusSeeOther)
+		case err != nil:
+			log.Println("❌ cancel plan order:", err)
+			http.Redirect(w, r, "/billing?err=stripe", http.StatusSeeOther)
+		default:
+			http.Redirect(w, r, "/billing?msg=cancelled", http.StatusSeeOther)
+		}
 
 	case r.URL.Path == "/billing/portal" && r.Method == http.MethodPost:
 		if !acct.CanManageTeam() {
@@ -70,7 +112,8 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		url, err := h.Service.PortalURL(r.Context(), workspaceID(r))
 		h.redirect(w, r, url, err)
 
-	case r.URL.Path == "/billing" || r.URL.Path == "/billing/checkout" || r.URL.Path == "/billing/portal":
+	case r.URL.Path == "/billing" || r.URL.Path == "/billing/checkout" || r.URL.Path == "/billing/portal" ||
+		r.URL.Path == "/billing/order" || r.URL.Path == "/billing/order/cancel":
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
 		http.NotFound(w, r)
@@ -95,14 +138,62 @@ func (h *BillingHandler) redirect(w http.ResponseWriter, r *http.Request, url st
 		http.Redirect(w, r, "/billing?err=disabled", http.StatusSeeOther)
 	case errors.Is(err, services.ErrNoBillingAccount):
 		http.Redirect(w, r, "/billing?err=noaccount", http.StatusSeeOther)
+	case errors.Is(err, services.ErrPlanUnavailable), errors.Is(err, services.ErrInvalidInput):
+		http.Redirect(w, r, "/billing?err=plan", http.StatusSeeOther)
+	case errors.As(err, new(services.OrderErrors)):
+		http.Redirect(w, r, "/billing?err=locations", http.StatusSeeOther)
 	default:
 		log.Println("❌ billing error:", err)
 		http.Redirect(w, r, "/billing?err=stripe", http.StatusSeeOther)
 	}
 }
 
+func (h *BillingHandler) placeOrder(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	form := render.BillingOrderForm{
+		Plan: r.PostFormValue("plan"), Locations: strings.TrimSpace(r.PostFormValue("locations")),
+		ContactName: r.PostFormValue("contact_name"), ContactPhone: r.PostFormValue("contact_phone"),
+		Notes: r.PostFormValue("notes"),
+	}
+	locations, err := strconv.Atoi(form.Locations)
+	if err != nil {
+		locations = 0
+		if form.Locations == "" {
+			locations = 1
+		}
+	}
+	_, err = h.Service.PlaceOrder(r.Context(), acct, services.OrderInput{
+		Plan: form.Plan, Locations: locations, ContactName: form.ContactName,
+		ContactPhone: form.ContactPhone, Notes: form.Notes,
+	})
+	var oe services.OrderErrors
+	switch {
+	case errors.As(err, &oe):
+		h.render(w, r, acct, http.StatusUnprocessableEntity, form, oe)
+	case errors.Is(err, services.ErrOrderPending):
+		http.Redirect(w, r, "/billing?err=pending", http.StatusSeeOther)
+	case err != nil:
+		log.Println("❌ place plan order:", err)
+		http.Redirect(w, r, "/billing?err=stripe", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/billing?msg=ordered", http.StatusSeeOther)
+	}
+}
+
 func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	h.render(w, r, acct, http.StatusOK, render.BillingOrderForm{Plan: domain.PlanStandard, Locations: "1"}, nil)
+}
+
+// money formats cents as dollars: 200000 → "$2,000.00".
+func money(cents int) string { return render.USD(float64(cents) / 100) }
+
+// wholeDollars formats cents without cents when whole: 6900 → "$69".
+func wholeDollars(cents int) string {
+	return strings.TrimSuffix(money(cents), ".00")
+}
+
+func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct domain.Account, status int, form render.BillingOrderForm, errs map[string]string) {
 	view := render.BillingView{
+		OrderForm: form, OrderErrors: errs, IsAdmin: h.Service.IsAdmin(acct.User.Email),
 		Enabled:   h.Service.Enabled(),
 		CanManage: acct.CanManageTeam(),
 		Notice:    billingNotices[r.URL.Query().Get("msg")],
@@ -137,6 +228,33 @@ func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domai
 		}
 	}
 	view.HasPortal = sub.StripeCustomerID != ""
+	if view.Paid {
+		if plan, ok := domain.PlanByKey(sub.Plan); ok {
+			view.CurrentPlan = plan.Name
+			view.Locations = max(1, sub.Locations)
+			view.MonthlyTotal = money(plan.MonthlyTotalCents(view.Locations))
+		}
+		if sub.PaymentMethod == domain.PayInPerson {
+			view.PayInPerson = true
+			if sub.PaidThrough != nil {
+				view.PaidThrough = sub.PaidThrough.Format("Jan 2, 2006")
+			}
+		}
+	}
+	for _, p := range domain.Plans {
+		view.Plans = append(view.Plans, render.BillingPlan{
+			Key: p.Key, Name: p.Name, Price: wholeDollars(p.MonthlyCents), PerLocation: p.PerLocation,
+			Summary: p.Summary, Includes: p.Includes, CardEnabled: h.Service.CardEnabled(p.Key),
+			Current: view.Paid && sub.Plan == p.Key,
+		})
+	}
+	if acct.Workspace != nil {
+		if o, err := h.Service.PendingOrder(r.Context(), acct.Workspace.ID); err != nil {
+			log.Println("❌ pending plan order:", err)
+		} else if o != nil {
+			view.Pending = planOrderRow(*o)
+		}
+	}
 
 	data := &render.RenderData{
 		Title:       "Billing",
@@ -146,7 +264,92 @@ func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domai
 		Billing:     view,
 	}
 	data.Auth.UserEmail = acct.User.Email
-	h.Renderer.OK(w, "billing", data)
+	h.Renderer.RenderStatus(w, status, "billing", data)
+}
+
+// planOrderRow formats an order for display.
+func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
+	row := &render.BillingOrder{
+		ID: o.ID, Business: o.WorkspaceName, Plan: o.Plan, Locations: o.Locations,
+		Contact: o.ContactName, Phone: o.ContactPhone, Notes: o.Notes, PlacedBy: o.CreatedByEmail,
+		Placed: o.CreatedAt.Format("Jan 2, 2006"), Status: o.Status, MonthsPaid: o.MonthsPaid,
+		ActivatedBy: o.ActivatedBy,
+	}
+	if plan, ok := domain.PlanByKey(o.Plan); ok {
+		row.Plan = plan.Name
+		row.Monthly = money(plan.MonthlyTotalCents(o.Locations))
+	}
+	if o.ActivatedAt != nil {
+		row.Activated = o.ActivatedAt.Format("Jan 2, 2006")
+	}
+	return row
+}
+
+// AdminBillingHandler is for AumKeeper's own staff (BillingConfig's
+// AdminEmails): it lists "pay in person" orders from every workspace and
+// activates them once paid. Everyone else gets 404.
+//
+//	GET  /admin/billing                        orders, open first
+//	POST /admin/billing/orders/{id}/activate   months → plan on, paid through
+//
+// Mount it behind RequireWorkspace (a signed-in user).
+type AdminBillingHandler struct {
+	Renderer *render.Renderer
+	Service  *services.BillingService
+}
+
+func NewAdminBillingHandler(r *render.Renderer, svc *services.BillingService) *AdminBillingHandler {
+	return &AdminBillingHandler{Renderer: r, Service: svc}
+}
+
+func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if h.Service == nil || !ok || !h.Service.IsAdmin(acct.User.Email) {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case r.URL.Path == "/admin/billing" && r.Method == http.MethodGet:
+		view := render.BillingAdminView{}
+		if msg := r.URL.Query().Get("activated"); msg != "" {
+			view.Notice = "Order activated. Paid through " + msg + "."
+		}
+		if r.URL.Query().Get("err") == "months" {
+			view.Error = "Enter 1 to 24 months."
+		} else if r.URL.Query().Get("err") == "noorder" {
+			view.Error = "That order is no longer open."
+		}
+		orders, err := h.Service.AdminOrders(r.Context())
+		if err != nil {
+			log.Println("❌ admin plan orders:", err)
+			view.Error = "Orders can't be loaded right now."
+		}
+		for _, o := range orders {
+			view.Orders = append(view.Orders, *planOrderRow(o))
+		}
+		data := &render.RenderData{Title: "Plan orders", Page: "billing_admin", Account: accountBar(acct), BillingAdmin: view}
+		data.Auth.UserEmail = acct.User.Email
+		h.Renderer.OK(w, "billing_admin", data)
+
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/admin/billing/orders/") &&
+		strings.HasSuffix(r.URL.Path, "/activate"):
+		id, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/admin/billing/orders/"), "/activate"))
+		months, _ := strconv.Atoi(r.PostFormValue("months"))
+		_, through, err := h.Service.ActivateOrder(r.Context(), acct.User, id, months)
+		switch {
+		case errors.As(err, new(services.OrderErrors)):
+			http.Redirect(w, r, "/admin/billing?err=months", http.StatusSeeOther)
+		case errors.Is(err, services.ErrOrderNotFound):
+			http.Redirect(w, r, "/admin/billing?err=noorder", http.StatusSeeOther)
+		case err != nil:
+			log.Println("❌ activate plan order:", err)
+			http.Error(w, "Something went wrong. Please try again.", http.StatusInternalServerError)
+		default:
+			http.Redirect(w, r, fmt.Sprintf("/admin/billing?activated=%s", through.Format("Jan+2,+2006")), http.StatusSeeOther)
+		}
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // StripeWebhookHandler receives Stripe's webhook events at
