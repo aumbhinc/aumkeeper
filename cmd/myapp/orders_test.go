@@ -42,19 +42,23 @@ func TestOrderTemplatesRenderData(t *testing.T) {
 		SelectedID: 2,
 		Notice:     "ORD-0002 was placed.",
 		Rows: []render.OrderRow{
-			{ID: 2, Code: "ORD-0002", Customer: "Acme", Date: "Dec 6, 2026", Status: "open", Total: 38.97, Open: true,
+			{ID: 2, Code: "ORD-0002", Customer: "Acme", Date: "Dec 6, 2026", Status: "open", StatusLabel: "Open", Total: 38.97, Open: true, Selected: true,
 				Items: []render.OrderItemRow{{SKU: "RICE", Name: "Rice", Quantity: 3, UnitPrice: 12.99, LineTotal: 38.97}}},
 			{ID: 1, Code: "ORD-0001", Customer: "Ann Lee", Date: "Dec 5, 2026", Status: "cancelled", Total: 5},
 		},
 	}})
 	body := rec.Body.String()
-	for _, want := range []string{"ORD-0002 was placed.", "$38.97", `action="/orders/2/status"`, "Mark fulfilled", "Ann Lee"} {
+	for _, want := range []string{"ORD-0002 was placed.", "$38.97", `action="/orders/2/status"`, "Mark fulfilled", "Ann Lee",
+		`name="viewport"`, `data-id="2" data-selected="1" hidden`, `<span class="st open">Open</span>`, "3 × $12.99"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("orders page missing %q", want)
 		}
 	}
 	if strings.Contains(body, `action="/orders/1/status"`) {
 		t.Error("a cancelled order must not offer status buttons")
+	}
+	if strings.Count(body, `data-selected="1" hidden`) != 1 {
+		t.Error("only the order asked for should open")
 	}
 
 	rec = httptest.NewRecorder()
@@ -197,13 +201,14 @@ func TestInvoiceTemplateRendersData(t *testing.T) {
 		SelectedID: 2, Business: "Corner Store", Outstanding: 30, Overdue: 25.98,
 		Rows: []render.InvoiceRow{
 			{ID: 2, Code: "INV-0002", OrderID: 5, OrderCode: "ORD-0005", Customer: "Ann Lee", BillTo: []string{"Acme", "Austin, Texas 78701"},
-				IssueDate: "Nov 1, 2026", DueDate: "Dec 1, 2026", Amount: 25.98, Status: "overdue", Open: true,
+				IssueDate: "Nov 1, 2026", DueDate: "Dec 1, 2026", Amount: 25.98, Status: "overdue", StatusLabel: "Overdue", Open: true, Selected: true,
 				Items: []render.OrderItemRow{{SKU: "RICE", Name: "Rice", Quantity: 2, UnitPrice: 12.99, LineTotal: 25.98}}},
 			{ID: 1, Code: "INV-0001", Customer: "Bob", Amount: 4.02, Status: "paid", PaidOn: "Nov 3, 2026"},
 		},
 	}})
 	body := rec.Body.String()
-	for _, want := range []string{"Corner Store", "Austin, Texas 78701", "badge overdue", `action="/invoices/2/status"`, "Mark paid", "$25.98", `href="/orders?id=5"`, "Paid Nov 3, 2026"} {
+	for _, want := range []string{"Corner Store", "Austin, Texas 78701", "badge overdue", `action="/invoices/2/status"`, "Mark paid", "$25.98", `href="/orders?id=5"`, "Paid Nov 3, 2026",
+		`name="viewport"`, `data-id="2" data-selected="1" hidden`, `data-tags="overdue unpaid"`, "Print or Save PDF"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("invoices page missing %q", want)
 		}

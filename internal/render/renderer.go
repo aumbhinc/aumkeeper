@@ -310,6 +310,8 @@ type InvoicesView struct {
 	// Outstanding is the total of unpaid invoices; Overdue of those past due.
 	Outstanding float64
 	Overdue     float64
+	// Counts by status, for the list's filters. Unpaid includes overdue.
+	Unpaid, OverdueCount, Paid, Void int
 }
 
 // InvoiceRow is one invoice in the list and detail panel.
@@ -326,7 +328,10 @@ type InvoiceRow struct {
 	PaidOn    string
 	Amount    float64
 	// Status is unpaid, overdue, paid or void.
-	Status string
+	Status      string
+	StatusLabel string // "Unpaid", "Overdue", "Paid", "Void"
+	// Selected opens this invoice's card (?id=ID).
+	Selected bool
 	// Open invoices can be marked paid or voided.
 	Open  bool
 	Items []OrderItemRow
@@ -456,6 +461,8 @@ type OrdersView struct {
 	// Notice / Error are one-line messages from the last action.
 	Notice string
 	Error  string
+	// Counts by status, for the list's filters.
+	Open, Fulfilled, Cancelled int
 
 	// Add order form.
 	Form      OrderForm
@@ -465,11 +472,14 @@ type OrdersView struct {
 
 // OrderRow is one order in the list and detail panel.
 type OrderRow struct {
-	ID        int
-	Code      string // e.g. "ORD-0042"
-	Customer  string
-	Date      string // e.g. "Dec 6, 2026"
-	Status    string
+	ID          int
+	Code        string // e.g. "ORD-0042"
+	Customer    string
+	Date        string // e.g. "Dec 6, 2026"
+	Status      string
+	StatusLabel string // "Open", "Fulfilled", "Cancelled"
+	// Selected opens this order's card (?id=ID).
+	Selected  bool
 	Total     float64
 	ItemCount int
 	Items     []OrderItemRow

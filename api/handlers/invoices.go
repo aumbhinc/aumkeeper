@@ -63,17 +63,25 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 			case "overdue":
 				view.Overdue += inv.Amount
 				view.Outstanding += inv.Amount
+				view.OverdueCount++
+				view.Unpaid++
 			case domain.InvoiceStatusUnpaid:
 				view.Outstanding += inv.Amount
+				view.Unpaid++
+			case domain.InvoiceStatusPaid:
+				view.Paid++
+			case domain.InvoiceStatusVoid:
+				view.Void++
 			}
 		}
 	}
 
 	q := r.URL.Query()
 	if id, err := strconv.Atoi(q.Get("id")); err == nil {
-		for _, row := range view.Rows {
+		for i, row := range view.Rows {
 			if row.ID == id {
 				view.SelectedID = id
+				view.Rows[i].Selected = true
 				switch q.Get("done") {
 				case "created":
 					view.Notice = row.Code + " was issued for " + row.OrderCode + "."
@@ -88,9 +96,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	if q.Get("error") == "status" {
 		view.Error = "Only unpaid invoices can be marked paid or voided."
 	}
-	if view.SelectedID == 0 && len(view.Rows) > 0 {
-		view.SelectedID = view.Rows[0].ID
-	}
+	// No invoice opens unless asked for (see the orders list).
 
 	h.Renderer.OK(w, "invoices", data)
 }
@@ -169,6 +175,7 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	if inv.Overdue(today) {
 		row.Status = "overdue"
 	}
+	row.StatusLabel = invoiceStatusLabel(row.Status)
 	if !inv.PaidOn.IsZero() {
 		row.PaidOn = inv.PaidOn.Format(day)
 	}
@@ -191,4 +198,19 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 		})
 	}
 	return row
+}
+
+// invoiceStatusLabel writes an invoice status for people: "Overdue".
+func invoiceStatusLabel(s string) string {
+	switch s {
+	case domain.InvoiceStatusUnpaid:
+		return "Unpaid"
+	case "overdue":
+		return "Overdue"
+	case domain.InvoiceStatusPaid:
+		return "Paid"
+	case domain.InvoiceStatusVoid:
+		return "Void"
+	}
+	return s
 }
