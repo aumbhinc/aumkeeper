@@ -1,1120 +1,494 @@
 {{ define "dashboard" }}
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AumKeeper">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-
-<title>AumKeeper • Business Operating System</title>
-
-<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-
+<title>Dashboard • AumKeeper</title>
 <style>
-
-/* =========================
-   DESIGN SYSTEM (UNIFIED)
-========================= */
-
+/* ------------------------------------------------------------------
+   Dashboard: today at a glance. Phone first; every item leads to the
+   page where it's handled.
+------------------------------------------------------------------- */
 :root{
-    --bg:#f5f7fb;
-    --card:#ffffff;
-    --panel:#ffffff;
-
-    --text:#0f172a;
-    --muted:#64748b;
-
-    --primary:#0ea5e9;
-    --primary-dark:#0284c7;
-
-    --border:#e6ebf2;
-
-    --shadow:
-        0 2px 8px rgba(0,0,0,0.04),
-        0 12px 30px rgba(15,23,42,0.06);
-
-    --radius:18px;
-}
-
-*{
-    margin:0;
-    padding:0;
-    box-sizing:border-box;
-    font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;
-}
-
-body{
-    background:var(--bg);
-    color:var(--text);
-    height:100vh;
-    overflow:hidden;
-}
-
-/* =========================
-   LAYOUT
-========================= */
-
-.layout{
-    display:grid;
-    grid-template-columns:260px 1fr 340px;
-    height:100vh;
-}
-
-/* =========================
-   LEFT NAV
-========================= */
-
-.sidebar{
-    background:#fff;
-    border-right:1px solid var(--border);
-    padding:18px;
-    overflow-y:auto;
-}
-
-.brand{
-    display:flex;
-    align-items:center;
-    gap:10px;
-    font-weight:700;
-    margin-bottom:20px;
-}
-
-.logo{
-    width:34px;
-    height:34px;
-    border-radius:10px;
-    background:linear-gradient(135deg,var(--primary),var(--primary-dark));
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    color:white;
-}
-
-.nav-item{
-    display:flex;
-    align-items:center;
-    gap:10px;
-    padding:10px 12px;
-    border-radius:12px;
-    color:var(--text);
-    text-decoration:none;
-    font-size:14px;
-    margin-bottom:6px;
-    transition:.2s ease;
-}
-
-.nav-item:hover{
-    background:#eef7ff;
-}
-
-.nav-item.active{
-    background:#e6f4ff;
-    color:var(--primary-dark);
-}
-
-/* =========================
-   MAIN
-========================= */
-
-.main{
-    padding:22px;
-    overflow-y:auto;
-}
-
-.header{
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-    margin-bottom:18px;
-}
-
-.header h1{
-    font-size:20px;
-    font-weight:700;
-}
-
-.sub{
-    font-size:13px;
-    color:var(--muted);
-}
-
-/* =========================
-   KPI CARDS
-========================= */
-
-.kpis{
-    display:grid;
-    grid-template-columns:repeat(4,1fr);
-    gap:14px;
-    margin-bottom:18px;
-}
-
-.kpi{
-    background:#fff;
-    border:1px solid var(--border);
-    border-radius:var(--radius);
-    padding:14px;
-    box-shadow:var(--shadow);
-}
-
-.kpi h3{
-    font-size:12px;
-    color:var(--muted);
-}
-
-.kpi p{
-    font-size:18px;
-    font-weight:700;
-    margin-top:4px;
-}
-
-/* =========================
-   CHARTS
-========================= */
-
-.grid{
-    display:grid;
-    grid-template-columns:2fr 1fr;
-    gap:14px;
-    margin-bottom:18px;
-}
-
-.card{
-    background:#fff;
-    border:1px solid var(--border);
-    border-radius:var(--radius);
-    padding:14px;
-    box-shadow:var(--shadow);
-}
-
-/* =========================
-   TABLE
-========================= */
-
-table{
-    width:100%;
-    border-collapse:collapse;
-    font-size:13px;
-}
-
-th,td{
-    padding:10px;
-    border-bottom:1px solid var(--border);
-    text-align:left;
-}
-
-/* =========================
-   RIGHT PANEL
-========================= */
-
-.right{
-    background:#fff;
-    border-left:1px solid var(--border);
-    padding:14px;
-    overflow-y:auto;
-}
-
-.section{
-    margin-bottom:14px;
-}
-
-.section h4{
-    font-size:13px;
-    margin-bottom:8px;
-    color:var(--muted);
-}
-
-.item{
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-    padding:10px;
-    border-radius:12px;
-    background:#f8fafc;
-    margin-bottom:8px;
-    font-size:13px;
-}
-
-/* =========================
-   BUTTONS
-========================= */
-
-.quick-actions{
-    display:flex;
-    gap:10px;
-    margin-bottom:14px;
-}
-
-.btn{
-    padding:10px 12px;
-    border-radius:12px;
-    border:1px solid var(--border);
-    background:#fff;
-    font-size:13px;
-    cursor:pointer;
-}
-
-.btn.primary{
-    background:var(--primary);
-    color:#fff;
-    border:none;
-}
-
-a.btn{
-    text-decoration:none;
-    color:inherit;
-    display:inline-flex;
-    align-items:center;
-}
-
-a.btn.primary{
-    color:#fff;
-}
-
-/* =========================
-   ACCOUNT + WELCOME
-========================= */
-
-.account{
-    display:flex;
-    align-items:center;
-    gap:12px;
-    font-size:13px;
-    color:var(--muted);
-}
-
-.link-button{
-    background:none;
-    border:none;
-    color:var(--primary-dark);
-    font-weight:600;
-    font-size:13px;
-    cursor:pointer;
-}
-
-.welcome{
-    display:flex;
-    align-items:center;
-    gap:14px;
-    margin-bottom:18px;
-    padding:16px 18px;
-    background:#f0f9ff;
-    border:1px solid #bae6fd;
-    border-radius:var(--radius);
-    font-size:14px;
-}
-
-.welcome .material-icons{
-    color:var(--primary-dark);
-}
-
-.welcome div{
-    flex:1;
-}
-
-.welcome.warn{
-    background:#fffbeb;
-    border-color:#fde68a;
-}
-
-.welcome.warn .material-icons{
-    color:#b45309;
-}
-
-.welcome.ended{
-    background:#fef2f2;
-    border-color:#fecaca;
-}
-
-.welcome.ended .material-icons{
-    color:#dc2626;
-}
-
-/* =========================
-   RESPONSIVE
-========================= */
-
-@media(max-width:1100px){
-    body{
-        height:auto;
-        overflow:auto;
-    }
-    .layout{
-        grid-template-columns:220px 1fr;
-        height:auto;
-        min-height:100vh;
-    }
-    .sidebar{
-        position:sticky;
-        top:0;
-        height:100vh;
-    }
-    .main{
-        overflow:visible;
-    }
-    .right{
-        grid-column:2;
-        background:transparent;
-        border-left:none;
-        padding:0 22px 22px;
-        overflow:visible;
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(240px,1fr));
-        gap:14px;
-        align-items:start;
-    }
-    .right .section{
-        background:#fff;
-        border:1px solid var(--border);
-        border-radius:var(--radius);
-        padding:14px;
-        margin:0;
-    }
-}
-
-
-/* =========================
-   LIVE DASHBOARD
-========================= */
-
-.nav-label{
-    margin:16px 12px 6px;
-    font-size:11px;
-    text-transform:uppercase;
-    letter-spacing:.06em;
-    color:var(--muted);
-}
-
-.nav-sub{
-    margin:-2px 0 6px 22px;
-    padding-left:10px;
-    border-left:1px solid var(--border);
-}
-
-.nav-sub .nav-item{
-    padding:7px 10px;
-    font-size:13px;
-    color:var(--muted);
-    margin-bottom:2px;
-}
-
-.nav-sub .nav-item .material-icons{
-    font-size:18px;
-}
-
-.nav-item.soon{
-    color:#94a3b8;
-    cursor:default;
-}
-
-.nav-item.soon:hover{
-    background:none;
-}
-
-a.kpi{
-    display:block;
-    color:inherit;
-    text-decoration:none;
-    transition:.2s ease;
-}
-
-a.kpi:hover{
-    border-color:#bae6fd;
-}
-
-.kpi small{
-    display:block;
-    margin-top:4px;
-    font-size:12px;
-    color:var(--muted);
-}
-
-.warn-text{
-    color:#b45309;
-    font-weight:600;
-}
-
-.card-head{
-    display:flex;
-    justify-content:space-between;
-    align-items:baseline;
-    margin-bottom:12px;
-}
-
-.card-head h3{
-    font-size:15px;
-}
-
-a.sub{
-    text-decoration:none;
-    color:var(--primary-dark);
-}
-
-.card.empty{
-    margin-bottom:18px;
-    font-size:14px;
-}
-
-.bars{
-    display:grid;
-    grid-template-columns:repeat(7,1fr);
-    gap:10px;
-    height:200px;
-}
-
-.bar-col{
-    display:flex;
-    flex-direction:column;
-    align-items:center;
-    gap:6px;
-    min-width:0;
-}
-
-.bar-track{
-    flex:1;
-    width:100%;
-    max-width:42px;
-    display:flex;
-    align-items:flex-end;
-    background:#f1f5f9;
-    border-radius:10px;
-    overflow:hidden;
-}
-
-.bar{
-    width:100%;
-    background:linear-gradient(180deg,var(--primary),var(--primary-dark));
-    border-radius:10px 10px 0 0;
-}
-
-.bar-value{
-    font-size:11px;
-    color:var(--muted);
-    min-height:14px;
-    white-space:nowrap;
-}
-
-.bar-label{
-    font-size:12px;
-    color:var(--muted);
-}
-
-.bar-col.today .bar-label{
-    color:var(--primary-dark);
-    font-weight:700;
-}
-
-a.item{
-    color:inherit;
-    text-decoration:none;
-}
-
-a.item:hover{
-    background:#eef7ff;
-}
-
-.item.done{
-    color:var(--muted);
-    text-decoration:line-through;
-}
-
-.item.done .material-icons{
-    color:#16a34a;
-    text-decoration:none;
-}
-
-.item .material-icons{
-    font-size:18px;
-}
-
-.right-text{
-    text-align:right;
-}
-
-.item.overdue{
-    background:#fef2f2;
-    color:#b91c1c;
-    font-weight:600;
-}
-
-.pill{
-    display:inline-block;
-    padding:2px 8px;
-    border-radius:999px;
-    background:#dcfce7;
-    color:#166534;
-    font-size:12px;
-    font-weight:600;
-}
-
-/* =========================
-   PHONE (iPhone)
-========================= */
-
-.m-top,
-.m-tabs,
-.backdrop,
-.bar-short{
-    display:none;
-}
-
-html{
-    -webkit-text-size-adjust:100%;
-    text-size-adjust:100%;
-}
-
-a,button{
-    -webkit-tap-highlight-color:transparent;
-}
-
-@media(max-width:800px){
-    body{
-        overflow:auto;
-        height:auto;
-        /* room for the tab bar and the home indicator */
-        padding-bottom:calc(64px + env(safe-area-inset-bottom));
-    }
-    body.nav-open{
-        overflow:hidden;
-    }
-
-    /* top bar */
-    .m-top{
-        display:flex;
-        align-items:center;
-        gap:10px;
-        position:sticky;
-        top:0;
-        z-index:30;
-        padding:calc(8px + env(safe-area-inset-top)) 12px 8px;
-        padding-left:calc(12px + env(safe-area-inset-left));
-        padding-right:calc(12px + env(safe-area-inset-right));
-        background:rgba(255,255,255,.92);
-        -webkit-backdrop-filter:saturate(180%) blur(16px);
-        backdrop-filter:saturate(180%) blur(16px);
-        border-bottom:1px solid var(--border);
-    }
-    .m-top .logo{
-        width:30px;
-        height:30px;
-        border-radius:9px;
-        font-weight:700;
-    }
-    .m-title{
-        flex:1;
-        min-width:0;
-        font-weight:700;
-        font-size:16px;
-        white-space:nowrap;
-        overflow:hidden;
-        text-overflow:ellipsis;
-    }
-    .icon-btn{
-        width:44px;
-        height:44px;
-        display:inline-flex;
-        align-items:center;
-        justify-content:center;
-        border:none;
-        background:none;
-        border-radius:12px;
-        color:var(--text);
-        cursor:pointer;
-    }
-    .icon-btn:active{
-        background:#eef2f7;
-    }
-
-    /* menu drawer */
-    .layout{
-        display:block;
-        height:auto;
-    }
-    .sidebar{
-        position:fixed;
-        top:0;
-        bottom:0;
-        left:0;
-        z-index:50;
-        width:min(300px,85vw);
-        height:100%;
-        padding-top:calc(18px + env(safe-area-inset-top));
-        padding-bottom:calc(18px + env(safe-area-inset-bottom));
-        padding-left:calc(18px + env(safe-area-inset-left));
-        transform:translateX(-105%);
-        transition:transform .25s ease;
-        box-shadow:0 0 40px rgba(15,23,42,.18);
-        -webkit-overflow-scrolling:touch;
-    }
-    body.nav-open .sidebar{
-        transform:none;
-    }
-    .sidebar .nav-item{
-        min-height:44px;
-    }
-    .backdrop{
-        display:block;
-        position:fixed;
-        inset:0;
-        z-index:40;
-        background:rgba(15,23,42,.35);
-        opacity:0;
-        pointer-events:none;
-        transition:opacity .25s ease;
-    }
-    body.nav-open .backdrop{
-        opacity:1;
-        pointer-events:auto;
-    }
-
-    /* content */
-    .main{
-        padding:16px;
-        padding-left:calc(16px + env(safe-area-inset-left));
-        padding-right:calc(16px + env(safe-area-inset-right));
-        overflow:visible;
-    }
-    .header{
-        align-items:flex-start;
-        gap:12px;
-        margin-bottom:14px;
-    }
-    .header h1{
-        font-size:22px;
-    }
-    .account span{
-        display:none;
-    }
-    .welcome{
-        flex-wrap:wrap;
-        padding:14px;
-    }
-    .welcome .btn{
-        width:100%;
-        justify-content:center;
-        min-height:44px;
-    }
-    .quick-actions{
-        flex-wrap:nowrap;
-        overflow-x:auto;
-        margin:0 -16px 14px;
-        padding:0 16px 2px;
-        scrollbar-width:none;
-        -webkit-overflow-scrolling:touch;
-    }
-    .quick-actions::-webkit-scrollbar{
-        display:none;
-    }
-    .quick-actions .btn{
-        flex:0 0 auto;
-        min-height:44px;
-        white-space:nowrap;
-    }
-    .kpis{
-        grid-template-columns:repeat(2,1fr);
-        gap:10px;
-    }
-    .kpi p{
-        font-size:20px;
-    }
-    .grid{
-        grid-template-columns:1fr;
-    }
-    .bars{
-        height:170px;
-        gap:6px;
-    }
-    .bar-full{
-        display:none;
-    }
-    .bar-short{
-        display:inline;
-    }
-    /* the In column is dropped; Out and Length still show */
-    .shifts th:nth-child(3),
-    .shifts td:nth-child(3){
-        display:none;
-    }
-    .shifts th,
-    .shifts td{
-        padding:10px 6px;
-    }
-    .right{
-        display:block;
-        padding:0 16px 16px;
-        padding-left:calc(16px + env(safe-area-inset-left));
-        padding-right:calc(16px + env(safe-area-inset-right));
-    }
-    .right .section{
-        margin-bottom:12px;
-    }
-    .item{
-        min-height:44px;
-    }
-
-    /* bottom tab bar */
-    .m-tabs{
-        display:flex;
-        position:fixed;
-        left:0;
-        right:0;
-        bottom:0;
-        z-index:30;
-        padding:6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
-        background:rgba(255,255,255,.94);
-        -webkit-backdrop-filter:saturate(180%) blur(16px);
-        backdrop-filter:saturate(180%) blur(16px);
-        border-top:1px solid var(--border);
-    }
-    .m-tabs a,
-    .m-tabs button{
-        flex:1;
-        display:flex;
-        flex-direction:column;
-        align-items:center;
-        gap:2px;
-        min-height:48px;
-        justify-content:center;
-        font:inherit;
-        font-size:11px;
-        color:var(--muted);
-        text-decoration:none;
-        background:none;
-        border:none;
-        cursor:pointer;
-    }
-    .m-tabs .material-icons{
-        font-size:24px;
-    }
-    .m-tabs [aria-current="page"]{
-        color:var(--primary-dark);
-        font-weight:600;
-    }
-}
+  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
+  --tint:#0a66ff; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --bar:rgba(246,247,249,.82); --radius:16px; --ease:cubic-bezier(.32,.72,0,1);
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  --side:248px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
+    --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
+    --bar:rgba(18,18,20,.78);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+[hidden]{display:none !important}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 45%,transparent);outline-offset:2px;border-radius:10px}
+.ic{width:22px;height:22px;flex:none;display:block}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- Phone top bar ---------- */
+.m-top{position:sticky;top:0;z-index:30;height:calc(52px + var(--safe-t));padding:var(--safe-t) 8px 0;display:flex;align-items:center;gap:8px;background:transparent;border-bottom:.5px solid transparent;transition:border-color .2s,background .2s}
+.m-top.scrolled{border-bottom-color:var(--sep);background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.m-top .ws{font-weight:600;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+.m-top.scrolled .ws{opacity:1;transform:none}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;background:none;color:var(--tint);border-radius:22px;cursor:pointer;flex:none}
+@media (min-width:1024px){ .m-top{display:none} }
+
+/* ---------- Sidebar (drawer on phones) ---------- */
+.sidebar{position:fixed;z-index:50;top:0;bottom:0;left:0;width:min(300px,84vw);background:var(--card);padding:calc(16px + var(--safe-t)) 12px calc(16px + var(--safe-b));display:flex;flex-direction:column;overflow-y:auto;transform:translateX(-102%);transition:transform .32s var(--ease);box-shadow:0 0 40px rgba(0,0,0,.18)}
+body.nav-open .sidebar{transform:none}
+body.nav-open{overflow:hidden}
+.backdrop{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.32);animation:fade .25s ease}
+@keyframes fade{from{opacity:0}}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;padding:6px 10px 18px}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2f7bff,#0a52d6);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px}
+.nav a{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:10px;font-size:16px;color:var(--label)}
+.nav a .ic{color:var(--label-2)}
+.nav a:hover{background:var(--fill-2)}
+.nav a[aria-current=page]{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint);font-weight:600}
+.nav a[aria-current=page] .ic{color:var(--tint)}
+.nav .sub{margin-left:22px;padding-left:12px;border-left:1.5px solid var(--sep)}
+.nav .sub a{font-size:15px;min-height:40px}
+.nav .sub .ic{width:20px;height:20px}
+.side-foot{margin-top:auto;padding:16px 12px 0;border-top:.5px solid var(--sep)}
+.side-foot .who{font-size:14px;color:var(--label-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
+.link-btn{display:inline-flex;align-items:center;gap:8px;border:0;background:none;color:var(--tint);font-size:16px;padding:8px 0;cursor:pointer;min-height:44px}
+.side-foot form{margin:0}
+@media (min-width:1024px){
+  .sidebar{transform:none;box-shadow:none;width:var(--side);border-right:.5px solid var(--sep);transition:none}
+  .backdrop{display:none}
+  body.nav-open{overflow:auto}
+}
+
+/* ---------- Page ---------- */
+.main{padding:0 16px calc(96px + var(--safe-b))}
+@media (min-width:1024px){ .main{margin-left:var(--side);padding:32px 32px 48px} }
+.page{max-width:1120px;margin:0 auto}
+
+.hello{padding:4px 4px 16px}
+.hello .date{font-size:13px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--label-2)}
+.hello h1{font-size:30px;line-height:1.12;font-weight:700;letter-spacing:.005em;margin:4px 0 0}
+@media (min-width:768px){ .hello h1{font-size:34px} }
+
+/* Banners */
+.banner{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--radius);padding:12px 14px;margin-bottom:12px;font-size:15px;line-height:1.35}
+.banner .badge-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint)}
+.banner .badge-ic .ic{width:20px;height:20px}
+.banner .txt{flex:1;min-width:0}
+.banner .txt span{color:var(--label-2)}
+.banner .go{color:var(--label-3)}
+.banner .go .ic{width:16px;height:16px}
+.banner.warn .badge-ic{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+.banner.ended .badge-ic{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.banner .btn{flex:none}
+a.banner:active{transform:scale(.99)}
+@media (max-width:520px){ .banner.stack{flex-wrap:wrap} .banner.stack .btn{width:100%} }
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border-radius:12px;border:0;font-weight:600;font-size:15px;cursor:pointer;background:var(--fill);color:var(--tint);transition:transform .12s var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--tint);color:#fff}
+
+/* Quick actions: four round buttons within thumb reach. */
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 18px}
+.action{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:min(12.5px,3.2vw);font-weight:500;color:var(--label);text-align:center;white-space:nowrap;min-height:44px}
+.action .dot{width:56px;height:56px;border-radius:28px;background:var(--card);display:grid;place-items:center;color:var(--tint);box-shadow:0 1px 2px rgba(0,0,0,.04);transition:transform .15s var(--ease),background .15s}
+.action:first-child .dot{background:var(--tint);color:#fff}
+.action:active .dot{transform:scale(.92)}
+@media (min-width:768px){
+  .actions{display:flex;gap:10px}
+  .action{flex-direction:row;gap:8px;background:var(--card);padding:0 16px 0 6px;border-radius:24px;min-height:48px;font-size:15px}
+  .action .dot{width:36px;height:36px;border-radius:18px;box-shadow:none;background:var(--fill)}
+  .action .dot .ic{width:20px;height:20px}
+  .action:hover{background:var(--fill-2)}
+}
+
+/* Layout */
+.grid{display:grid;gap:12px}
+.col{display:grid;gap:12px;align-content:start;min-width:0}
+@media (min-width:1100px){ .grid{grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:20px} .col{gap:20px} }
+
+.card{background:var(--card);border-radius:var(--radius);padding:16px 18px;min-width:0}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
+.card-head h2{font-size:20px;font-weight:700;margin:0;letter-spacing:.005em}
+.card-head a{color:var(--tint);font-size:15px;white-space:nowrap}
+.label{font-size:13px;font-weight:600;color:var(--label-2)}
+.note{color:var(--label-2);font-size:15px;margin:0}
+
+/* Sales today */
+.hero{padding:18px 18px 14px}
+.hero .amount{font-size:40px;line-height:1.05;font-weight:700;letter-spacing:-.02em;margin-top:4px}
+.hero .meta{display:flex;flex-wrap:wrap;gap:2px 6px;margin-top:6px;font-size:15px;color:var(--label-2)}
+.hero .meta > span + span::before{content:"·";color:var(--label-3);margin-right:6px;font-weight:400}
+.up{color:var(--green);font-weight:600}
+.down{color:var(--red);font-weight:600}
+.chart{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:96px;margin-top:18px}
+.chart .col-bar{display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+.chart .track{width:100%;max-width:34px;flex:1;display:flex;align-items:flex-end}
+.chart .bar{width:100%;border-radius:6px;background:color-mix(in srgb,var(--tint) 30%,transparent);min-height:4px;transform-origin:bottom;animation:grow .7s var(--ease) both}
+.chart .bar.none{background:var(--fill)}
+.chart .today .bar{background:var(--tint)}
+.chart .day{font-size:12px;color:var(--label-3)}
+.chart .today .day{color:var(--tint);font-weight:700}
+@keyframes grow{from{transform:scaleY(0)}}
+.hero-foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:.5px solid var(--sep);font-size:15px}
+.hero-foot a{color:var(--tint);display:inline-flex;align-items:center;gap:2px}
+.hero-foot a .ic{width:14px;height:14px}
+
+/* Two tiles */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (min-width:1100px){ .tiles{gap:20px} }
+.tile{display:block;background:var(--card);border-radius:var(--radius);padding:14px 16px;min-width:0;transition:transform .15s var(--ease)}
+.tile:active{transform:scale(.98)}
+.tile .value{font-size:24px;font-weight:700;letter-spacing:-.01em;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .sub{font-size:13px;color:var(--label-2);margin-top:4px;line-height:1.3}
+.tile .sub.red{color:var(--red);font-weight:600}
+
+/* Inset lists */
+.list{margin:0 -18px -16px;border-top:.5px solid var(--sep)}
+.list.flush{border-top:0}
+.row{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 18px;position:relative}
+.row + .row::before{content:"";position:absolute;top:0;left:66px;right:0;border-top:.5px solid var(--sep)}
+.list.plain .row + .row::before{left:18px}
+a.row:active{background:var(--fill-2)}
+@media (hover:hover){ a.row:hover{background:var(--fill-2)} }
+.row .lead{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none}
+.row .lead .ic{width:20px;height:20px}
+.lead.red{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.lead.orange{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+.lead.blue{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint)}
+.lead.green{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.avatar{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;flex:none;font-size:14px;font-weight:600;color:#fff;background:linear-gradient(135deg,#7aa7ff,#3d6fe0)}
+.avatar.long{background:linear-gradient(135deg,#ffb347,#e07a10)}
+.row .body{flex:1;min-width:0}
+.row .t{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .d{display:block;font-size:14px;color:var(--label-2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .end{text-align:right;flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.row .end strong{font-size:16px;font-weight:600}
+.row .end small{font-size:13px;color:var(--label-2)}
+.row .chev{color:var(--label-3);flex:none}
+.row .chev .ic{width:14px;height:14px}
+.pill{font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--fill);color:var(--label-2)}
+.pill.open{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint)}
+.pill.fulfilled{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.pill.long{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+
+.caught{display:flex;align-items:center;gap:12px;color:var(--label-2);font-size:15px}
+.caught .lead{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none}
+.caught .lead .ic{width:20px;height:20px}
+.count{font-size:15px;color:var(--label-2);font-weight:500}
+
+/* Getting started */
+.progress{height:6px;border-radius:3px;background:var(--fill);overflow:hidden;margin:2px 0 6px}
+.progress span{display:block;height:100%;background:var(--green);border-radius:3px}
+.step.done .t{color:var(--label-3);text-decoration:line-through;font-weight:500}
+.step .circle{width:24px;height:24px;border-radius:12px;border:1.8px solid var(--label-3);flex:none;display:grid;place-items:center}
+.step.done .circle{border-color:var(--green);background:var(--green);color:#fff}
+.step .circle .ic{width:14px;height:14px;stroke-width:2.6}
+.list.steps .row + .row::before{left:54px}
+
+/* Phone tab bar */
+.m-tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 4px var(--safe-b);background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
+.m-tabs a,.m-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;justify-content:center;border:0;background:none;font-size:10.5px;font-weight:500;color:var(--label-3);cursor:pointer}
+.m-tabs .ic{width:25px;height:25px}
+.m-tabs [aria-current=page]{color:var(--tint)}
+@media (min-width:1024px){ .m-tabs{display:none} }
 
 @media (prefers-reduced-motion: reduce){
-    .sidebar,
-    .backdrop{
-        transition:none;
-    }
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
-
 </style>
-
 </head>
-
 <body>
+{{ $d := .Dashboard }}
+{{ $manage := $d.CanManage }}
 
-<header class="m-top">
-    <button class="icon-btn" type="button" id="menu-open" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">
-        <span class="material-icons" aria-hidden="true">menu</span>
-    </button>
-    <div class="logo" aria-hidden="true">A</div>
-    <div class="m-title">{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
+<header class="m-top" id="m-top">
+  <button class="icon-btn" type="button" id="menu-open" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">{{ icon "menu" }}</button>
+  <div class="ws">{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
 </header>
 <div class="backdrop" id="backdrop" hidden></div>
 
-<div class="layout">
-
-<!-- =========================
-     SIDEBAR
-========================= -->
 <aside class="sidebar" id="sidebar" aria-label="Menu">
-
-    <div class="brand">
-        <div class="logo">A</div>
-        AumKeeper
+  <div class="brand"><div class="logo" aria-hidden="true">A</div>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
+  <nav class="nav" aria-label="Main">
+    <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
+    <a href="/orders">{{ icon "cart" }}Orders</a>
+    <div class="sub"><a href="/invoices">{{ icon "receipt" }}Invoices</a></div>
+    <a href="/products">{{ icon "box" }}Products</a>
+    <a href="/customers">{{ icon "customers" }}Customers</a>
+    <a href="/staffs">{{ icon "staff" }}Staff</a>
+    <div class="sub">
+      <a href="/tasks">{{ icon "tasks" }}Tasks</a>
+      <a href="/timeclock">{{ icon "clock" }}Timeclock</a>
+      <a href="/timesheet">{{ icon "calendar" }}Timesheet</a>
+      <a href="/payroll">{{ icon "payroll" }}Payroll</a>
     </div>
-
-    <nav aria-label="Main">
-    <a class="nav-item active" href="/dashboard" aria-current="page"><span class="material-icons" aria-hidden="true">dashboard</span>Dashboard</a>
-    <a class="nav-item" href="/staffs"><span class="material-icons" aria-hidden="true">badge</span>Staff</a>
-    <div class="nav-sub">
-        <a class="nav-item" href="/tasks"><span class="material-icons" aria-hidden="true">task_alt</span>Tasks</a>
-        <a class="nav-item" href="/timeclock"><span class="material-icons" aria-hidden="true">schedule</span>Timeclock</a>
-        <a class="nav-item" href="/timesheet"><span class="material-icons" aria-hidden="true">event_note</span>Timesheet</a>
-        <a class="nav-item" href="/payroll"><span class="material-icons" aria-hidden="true">payments</span>Payroll</a>
-    </div>
-    <a class="nav-item" href="/customers"><span class="material-icons" aria-hidden="true">group</span>Customers</a>
-    <a class="nav-item" href="/products"><span class="material-icons" aria-hidden="true">inventory_2</span>Products</a>
-    <a class="nav-item" href="/orders"><span class="material-icons" aria-hidden="true">shopping_cart</span>Orders</a>
-    <div class="nav-sub">
-        <a class="nav-item" href="/invoices"><span class="material-icons" aria-hidden="true">receipt_long</span>Invoices</a>
-    </div>
-    <a class="nav-item" href="/ledger"><span class="material-icons" aria-hidden="true">account_balance</span>Ledger</a>
-    <a class="nav-item" href="/executive"><span class="material-icons" aria-hidden="true">leaderboard</span>Executive</a>
-    <a class="nav-item" href="/team"><span class="material-icons" aria-hidden="true">groups</span>Team</a>
-    <a class="nav-item" href="/billing"><span class="material-icons" aria-hidden="true">credit_card</span>Billing</a>
-    </nav>
-
+    <a href="/ledger">{{ icon "bank" }}Ledger</a>
+    <a href="/executive">{{ icon "chart" }}Executive</a>
+    <a href="/team">{{ icon "team" }}Team</a>
+    <a href="/billing">{{ icon "card" }}Billing</a>
+  </nav>
+  {{ with .Account.Email }}
+  <div class="side-foot">
+    <div class="who">{{ . }}</div>
+    <form method="POST" action="/auth/logout"><button class="link-btn" type="submit">{{ icon "logout" }}Sign out</button></form>
+  </div>
+  {{ end }}
 </aside>
 
-<!-- =========================
-     MAIN
-========================= -->
 <main class="main">
+<div class="page">
 
-    <div class="header">
-        <div>
-            <h1>{{ if .Account.FirstName }}Hello, {{ .Account.FirstName }}{{ else }}Good afternoon{{ end }}</h1>
-            <div class="sub">{{ with .Account.WorkspaceName }}{{ . }} · {{ end }}Here’s your business overview</div>
-        </div>
-        {{ with .Account.Email }}
-        <div class="account">
-            <span>{{ . }}</span>
-            <form method="POST" action="/auth/logout">
-                <button class="link-button" type="submit">Sign out</button>
-            </form>
-        </div>
-        {{ end }}
-    </div>
+  <header class="hello">
+    {{ with $d.Date }}<div class="date">{{ . }}</div>{{ end }}
+    <h1 id="hello">{{ with $d.Greeting }}{{ . }}{{ else }}Hello{{ end }}{{ with .Account.FirstName }}, {{ . }}{{ end }}</h1>
+  </header>
 
-    {{ with .Account }}
-    {{ if .PlanEnded }}
-    <div class="welcome ended" role="alert">
-        <span class="material-icons" aria-hidden="true">lock</span>
-        <div>
-            <strong>Your free trial has ended.</strong>
-            {{ if .SaveBlocked }}Your change was not saved. {{ end }}You can still view everything, but saving is paused until you subscribe.
-        </div>
-        <a class="btn primary" href="/billing">Subscribe</a>
-    </div>
-    {{ else if .PaymentDue }}
-    <div class="welcome warn" role="status">
-        <span class="material-icons" aria-hidden="true">credit_card</span>
-        <div>
-            <strong>Your last payment didn't go through.</strong>
-            Everything still works while we retry. Please update your payment method.
-        </div>
-        <a class="btn" href="/billing">Update payment</a>
-    </div>
-    {{ else if .TrialDaysLeft }}
-    <div class="welcome{{ if le .TrialDaysLeft 3 }} warn{{ end }}" role="status">
-        <span class="material-icons" aria-hidden="true">schedule</span>
-        <div>
-            <strong>Free trial: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong>
-            Everything is unlocked while you try AumKeeper.
-        </div>
-        <a class="btn" href="/billing">Billing</a>
-    </div>
-    {{ end }}
-    {{ end }}
+  {{ with .Account }}
+  {{ if .PlanEnded }}
+  <div class="banner ended stack" role="alert">
+    <span class="badge-ic">{{ icon "alert" }}</span>
+    <div class="txt"><strong>Your free trial has ended.</strong> <span>{{ if .SaveBlocked }}Your change was not saved. {{ end }}You can still view everything, but saving is paused until you subscribe.</span></div>
+    <a class="btn primary" href="/billing">Subscribe</a>
+  </div>
+  {{ else if .PaymentDue }}
+  <div class="banner warn stack" role="status">
+    <span class="badge-ic">{{ icon "card" }}</span>
+    <div class="txt"><strong>Your last payment didn't go through.</strong> <span>Everything still works while we retry. Please update your payment method.</span></div>
+    <a class="btn" href="/billing">Update payment</a>
+  </div>
+  {{ else if .TrialDaysLeft }}
+  <a class="banner{{ if le .TrialDaysLeft 3 }} warn{{ end }}" href="/billing">
+    <span class="badge-ic">{{ icon "clock" }}</span>
+    <div class="txt"><strong>Free trial: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong> <span>Everything is unlocked while you try AumKeeper.</span></div>
+    <span class="go">{{ icon "chevron" }}</span>
+  </a>
+  {{ end }}
+  {{ end }}
 
-    {{ if .Joined }}
-    <div class="welcome" role="status">
-        <span class="material-icons" aria-hidden="true">waving_hand</span>
-        <div>
-            <strong>Welcome to {{ .Account.WorkspaceName }}.</strong>
-            You have joined the team.
-        </div>
-        <a class="btn" href="/team">See your team</a>
-    </div>
-    {{ end }}
+  {{ if .Joined }}
+  <div class="banner" role="status">
+    <span class="badge-ic">{{ icon "team" }}</span>
+    <div class="txt"><strong>Welcome to {{ .Account.WorkspaceName }}.</strong> <span>You have joined the team.</span></div>
+    <a class="btn" href="/team">Your team</a>
+  </div>
+  {{ end }}
+  {{ if .Welcome }}
+  <div class="banner" role="status">
+    <span class="badge-ic">{{ icon "check" }}</span>
+    <div class="txt"><strong>{{ .Account.WorkspaceName }} is ready.</strong> <span>Add a product and a customer, then take your first order.</span></div>
+  </div>
+  {{ end }}
 
-    {{ if .Welcome }}
-    <div class="welcome" role="status">
-        <span class="material-icons" aria-hidden="true">celebration</span>
-        <div>
-            <strong>{{ .Account.WorkspaceName }} is ready.</strong>
-            Add your staff, then clock them in from the Timeclock.
-            <a href="/team">Invite a manager or partner</a> to help run it.
-        </div>
-        <a class="btn primary" href="/addstaff">Add your first staff member</a>
-    </div>
-    {{ end }}
-
-    <!-- QUICK ACTIONS -->
-    <div class="quick-actions">
-        <a class="btn primary" href="/addstaff">+ Add staff</a>
-        <a class="btn" href="/addtask?next=%2Fdashboard">+ Add task</a>
-        <a class="btn" href="/timeclock">Clock in / out</a>
-        <a class="btn" href="/addcustomer">+ Add customer</a>
-        <a class="btn" href="/timesheet">This week's timesheet</a>
-    </div>
-
-    {{ with .Dashboard }}
-    {{ if .Unavailable }}
-    <div class="card empty" role="status">
-        <strong>Your numbers can't be loaded right now.</strong>
-        Please refresh in a few seconds.
-    </div>
+  <nav class="actions" aria-label="Quick actions">
+    {{ if $manage }}
+    <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New Order</a>
+    <a class="action" href="/addproduct"><span class="dot">{{ icon "box" }}</span>Add Product</a>
+    <a class="action" href="/addcustomer"><span class="dot">{{ icon "person-add" }}</span>Add Customer</a>
+    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock In</a>
     {{ else }}
+    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock In</a>
+    <a class="action" href="/addtask?next=%2Fdashboard"><span class="dot">{{ icon "plus" }}</span>Add Task</a>
+    <a class="action" href="/tasks"><span class="dot">{{ icon "tasks" }}</span>Tasks</a>
+    <a class="action" href="/timesheet"><span class="dot">{{ icon "calendar" }}</span>Timesheet</a>
+    {{ end }}
+  </nav>
 
-    <!-- KPI -->
-    <div class="kpis">
-        <a class="kpi" href="/staffs">
-            <h3>Active staff</h3>
-            <p>{{ .ActiveStaff }}</p>
-            <small>{{ if ne .ActiveStaff .TotalStaff }}{{ .TotalStaff }} on file{{ else }}on your team{{ end }}</small>
-        </a>
-        <a class="kpi" href="/timeclock">
-            <h3>On the clock now</h3>
-            <p>{{ .OnClockCount }}</p>
-            <small>{{ if .OnClockCount }}working right now{{ else }}nobody clocked in{{ end }}</small>
-        </a>
-        <a class="kpi" href="/timesheet">
-            <h3>Hours this week</h3>
-            <p>{{ .WeekHours }}</p>
-            <small>{{ with .WeekOvertime }}<span class="warn-text">{{ . }} overtime</span>{{ else }}no overtime{{ end }}</small>
-        </a>
-        <a class="kpi" href="/customers">
-            <h3>Customers</h3>
-            <p>{{ .Customers }}</p>
-            <small>{{ if .NewCustomers }}+{{ .NewCustomers }} this month{{ else }}none new this month{{ end }}</small>
-        </a>
-    </div>
+  {{ if $d.Unavailable }}
+  <div class="card" role="status">
+    <strong>Your numbers can't be loaded right now.</strong>
+    <p class="note">Please refresh in a few seconds.</p>
+  </div>
+  {{ else }}
+  <div class="grid">
+    <div class="col">
 
-    <!-- CHART + ON THE CLOCK -->
-    <div class="grid">
-        <div class="card">
-            <div class="card-head">
-                <h3>Hours worked</h3>
-                <span class="sub">{{ .WeekRange }}</span>
-            </div>
-            <div class="bars" role="img" aria-label="Hours worked each day this week">
-                {{ range .Days }}
-                <div class="bar-col{{ if .Today }} today{{ end }}">
-                    <span class="bar-value"><span class="bar-full">{{ .Hours }}</span><span class="bar-short">{{ .Short }}</span></span>
-                    <div class="bar-track"><div class="bar" style="height: {{ .Percent }}%"></div></div>
-                    <span class="bar-label">{{ .Label }}</span>
-                </div>
-                {{ end }}
-            </div>
+      {{ if $manage }}
+      {{ if $d.MoneyFailed }}
+      <div class="card" role="status">
+        <span class="label">Sales</span>
+        <p class="note">Sales can't be loaded right now. The rest of your dashboard is up to date.</p>
+      </div>
+      {{ else }}
+      <section class="card hero" aria-labelledby="sales-today">
+        <div class="label" id="sales-today">Sales today</div>
+        <div class="amount num">{{ $d.SalesToday }}</div>
+        <div class="meta">
+          <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
+          {{ with $d.TodayTrend }}<span class="{{ if .Up }}up{{ else if .Down }}down{{ end }}">{{ .Text }}</span>{{ end }}
         </div>
-
-        <div class="card">
-            <div class="card-head">
-                <h3>On the clock</h3>
-                <a class="sub" href="/timeclock">Timeclock →</a>
-            </div>
-            {{ range .OnClock }}
-            <div class="item">
-                <div><strong>{{ .Name }}</strong>{{ with .Role }}<div class="sub">{{ . }}</div>{{ end }}</div>
-                <div class="right-text"><div>{{ .For }}</div><div class="sub">since {{ .Since }}</div></div>
-            </div>
-            {{ else }}
-            <p class="sub">Nobody is clocked in.</p>
-            {{ end }}
+        <div class="chart" role="img" aria-label="Sales in the last 7 days:{{ range $d.Week }} {{ .Label }} {{ .Amount }}.{{ end }}">
+          {{ range $d.Week }}
+          <div class="col-bar{{ if .Today }} today{{ end }}" title="{{ .Label }}: {{ .Amount }}">
+            <div class="track"><div class="bar{{ if not .Percent }} none{{ end }}" style="height:{{ if .Percent }}{{ .Percent }}{{ else }}4{{ end }}%"></div></div>
+            <span class="day">{{ if .Today }}Today{{ else }}{{ .Label }}{{ end }}</span>
+          </div>
+          {{ end }}
         </div>
-    </div>
-
-    <!-- RECENT SHIFTS -->
-    <div class="card">
-        <div class="card-head">
-            <h3>Recent shifts</h3>
-            <a class="sub" href="/timesheet">Full timesheet →</a>
+        <div class="hero-foot">
+          <span><span class="count">Last 7 days</span> <strong class="num">{{ $d.WeekTotal }}</strong></span>
+          <a href="/executive">Reports {{ icon "chevron" }}</a>
         </div>
-        {{ if .Recent }}
-        <table class="shifts">
-            <thead>
-            <tr><th>Staff</th><th>Date</th><th>In</th><th>Out</th><th>Length</th></tr>
-            </thead>
-            <tbody>
-            {{ range .Recent }}
-            <tr>
-                <td>{{ .Name }}</td>
-                <td>{{ .Date }}</td>
-                <td>{{ .In }}</td>
-                <td>{{ if .Open }}<span class="pill">On the clock</span>{{ else }}{{ .Out }}{{ end }}</td>
-                <td>{{ .Length }}</td>
-            </tr>
-            {{ end }}
-            </tbody>
-        </table>
+      </section>
+
+      <div class="tiles">
+        <a class="tile" href="/orders">
+          <div class="label">This month</div>
+          <div class="value num">{{ $d.SalesMonth }}</div>
+          <div class="sub">{{ with $d.MonthTrend.Text }}<span class="{{ if $d.MonthTrend.Up }}up{{ else if $d.MonthTrend.Down }}down{{ end }}">{{ . }}</span>{{ else }}{{ $d.OrdersMonth }} order{{ if ne $d.OrdersMonth 1 }}s{{ end }}{{ end }}</div>
+        </a>
+        <a class="tile" href="/invoices">
+          <div class="label">Owed to you</div>
+          <div class="value num">{{ $d.Owed }}</div>
+          {{ with $d.Overdue }}<div class="sub red">{{ . }} overdue</div>{{ else }}<div class="sub">Nothing overdue</div>{{ end }}
+        </a>
+      </div>
+      {{ end }}
+      {{ end }}
+
+      <section class="card" aria-labelledby="attention">
+        <div class="card-head"><h2 id="attention">Needs attention</h2></div>
+        {{ if $d.Attention }}
+        <div class="list">
+          {{ range $d.Attention }}
+          <a class="row" href="{{ .Href }}">
+            <span class="lead {{ .Tone }}">{{ icon .Icon }}</span>
+            <span class="body"><span class="t">{{ .Title }}</span><span class="d">{{ .Detail }}</span></span>
+            <span class="chev">{{ icon "chevron" }}</span>
+          </a>
+          {{ end }}
+        </div>
         {{ else }}
-        <p class="sub">No shifts yet. Clock someone in from the <a href="/timeclock">Timeclock</a>.</p>
+        <div class="caught"><span class="lead green">{{ icon "check" }}</span>All caught up. Nothing needs you right now.</div>
         {{ end }}
-    </div>
+      </section>
 
-    {{ end }}
-    {{ end }}
-
-</main>
-
-<!-- =========================
-     RIGHT PANEL
-========================= -->
-<aside class="right">
-
-    {{ with .Dashboard }}{{ if not .Unavailable }}
-    {{ if lt .SetupDone (len .Setup) }}
-    <div class="section">
-        <h4>Getting started · {{ .SetupDone }} of {{ len .Setup }}</h4>
-        {{ range .Setup }}
-        {{ if .Done }}
-        <div class="item done"><span>{{ .Label }}</span><span class="material-icons" aria-label="Done">check_circle</span></div>
+      {{ if and $manage (not $d.MoneyFailed) }}
+      <section class="card" aria-labelledby="recent-orders">
+        <div class="card-head"><h2 id="recent-orders">Recent orders</h2>{{ if $d.RecentOrders }}<a href="/orders">See All</a>{{ end }}</div>
+        {{ if $d.RecentOrders }}
+        <div class="list plain">
+          {{ range $d.RecentOrders }}
+          <a class="row" href="/orders">
+            <span class="body"><span class="t">{{ .Customer }}</span><span class="d">{{ .Number }} · {{ .Date }}</span></span>
+            <span class="end"><strong class="num">{{ .Total }}</strong><span class="pill {{ .Status }}">{{ .StatusLabel }}</span></span>
+          </a>
+          {{ end }}
+        </div>
         {{ else }}
-        <a class="item" href="{{ .Href }}"><span>{{ .Label }}</span><span class="material-icons" aria-hidden="true">chevron_right</span></a>
+        <p class="note">No orders yet. <a href="/addorder" style="color:var(--tint)">Create your first order</a>.</p>
         {{ end }}
-        {{ end }}
-    </div>
-    {{ end }}
-
-    <div class="section">
-        <h4>Tasks</h4>
-        <a class="item" href="/tasks"><span>Open tasks</span><span>{{ .OpenTasks }}</span></a>
-        {{ if .OverdueTasks }}
-        <a class="item overdue" href="/tasks"><span>Overdue</span><span>{{ .OverdueTasks }}</span></a>
-        {{ end }}
+      </section>
+      {{ end }}
     </div>
 
-    <div class="section">
-        <h4>Team</h4>
-        <a class="item" href="/team"><span>People with access</span><span>{{ .Members }}</span></a>
-        {{ if .PendingInvites }}
-        <a class="item" href="/team"><span>Invites waiting</span><span>{{ .PendingInvites }}</span></a>
+    <div class="col">
+      <section class="card" aria-labelledby="on-clock">
+        <div class="card-head"><h2 id="on-clock">On the clock{{ if $d.OnClockCount }} <span class="count num">{{ $d.OnClockCount }}</span>{{ end }}</h2><a href="/timeclock">Timeclock</a></div>
+        {{ if $d.ClockFailed }}
+        <p class="note">The time clock can't be loaded right now.</p>
+        {{ else if $d.OnClock }}
+        <div class="list">
+          {{ range $d.OnClock }}
+          <div class="row">
+            <span class="avatar{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}</span>
+            <span class="body"><span class="t">{{ .Name }}</span><span class="d">{{ with .Role }}{{ . }} · {{ end }}since {{ .Since }}</span></span>
+            <span class="end">{{ if .Long }}<span class="pill long num">{{ .For }}</span>{{ else }}<small class="num">{{ .For }}</small>{{ end }}</span>
+          </div>
+          {{ end }}
+        </div>
+        {{ else }}
+        <p class="note">Nobody is clocked in.</p>
         {{ end }}
-    </div>
-    {{ end }}{{ end }}
+      </section>
 
-    <div class="section">
-        <h4>Plan</h4>
-        {{ with .Account }}
-        <a class="item" href="/billing">
-            <span>{{ if .PlanEnded }}Ended{{ else if .PaymentDue }}Payment failed{{ else if .TrialDaysLeft }}Free trial{{ else }}Active{{ end }}</span>
-            <span>{{ if .TrialDaysLeft }}{{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left{{ else }}Manage{{ end }}</span>
-        </a>
-        {{ end }}
-    </div>
+      {{ if lt $d.SetupDone (len $d.Setup) }}
+      <section class="card" aria-labelledby="setup">
+        <div class="card-head"><h2 id="setup">Getting started</h2><span class="count">{{ $d.SetupDone }} of {{ len $d.Setup }}</span></div>
+        <div class="progress" role="progressbar" aria-label="Getting started · {{ $d.SetupDone }} of {{ len $d.Setup }}" aria-valuemin="0" aria-valuemax="{{ len $d.Setup }}" aria-valuenow="{{ $d.SetupDone }}"><span style="width:{{ $d.SetupPercent }}%"></span></div>
+        <div class="list steps flush">
+          {{ range $d.Setup }}
+          {{ if .Done }}
+          <div class="row step done"><span class="circle">{{ icon "check" }}</span><span class="body"><span class="t">{{ .Label }}</span></span></div>
+          {{ else }}
+          <a class="row step" href="{{ .Href }}"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span></span><span class="chev">{{ icon "chevron" }}</span></a>
+          {{ end }}
+          {{ end }}
+        </div>
+      </section>
+      {{ end }}
 
-</aside>
+      <section class="card" aria-labelledby="glance">
+        <div class="card-head"><h2 id="glance">Your team</h2></div>
+        <div class="list plain">
+          <a class="row" href="/tasks"><span class="body"><span class="t">Open tasks</span>{{ if $d.OverdueTasks }}<span class="d down">{{ $d.OverdueTasks }} overdue</span>{{ end }}</span><span class="end"><strong class="num">{{ $d.OpenTasks }}</strong></span><span class="chev">{{ icon "chevron" }}</span></a>
+          <a class="row" href="/staffs"><span class="body"><span class="t">Active staff</span></span><span class="end"><strong class="num">{{ $d.ActiveStaff }}</strong></span><span class="chev">{{ icon "chevron" }}</span></a>
+          {{ if $manage }}
+          <a class="row" href="/team"><span class="body"><span class="t">People with access</span>{{ if $d.PendingInvites }}<span class="d">{{ $d.PendingInvites }} invite{{ if ne $d.PendingInvites 1 }}s{{ end }} waiting</span>{{ end }}</span><span class="end"><strong class="num">{{ $d.Members }}</strong></span><span class="chev">{{ icon "chevron" }}</span></a>
+          {{ end }}
+        </div>
+      </section>
+    </div>
+  </div>
+  {{ end }}
 
 </div>
+</main>
 
-<nav class="m-tabs" aria-label="Quick">
-    <a href="/dashboard" aria-current="page"><span class="material-icons" aria-hidden="true">dashboard</span>Home</a>
-    <a href="/staffs"><span class="material-icons" aria-hidden="true">badge</span>Staff</a>
-    <a href="/timeclock"><span class="material-icons" aria-hidden="true">schedule</span>Clock</a>
-    <a href="/orders"><span class="material-icons" aria-hidden="true">shopping_cart</span>Orders</a>
-    <button type="button" id="menu-more" aria-controls="sidebar" aria-expanded="false"><span class="material-icons" aria-hidden="true">menu</span>More</button>
+<nav class="m-tabs" aria-label="Tabs">
+  <a href="/dashboard" aria-current="page">{{ icon "home" }}Home</a>
+  {{ if $manage }}
+  <a href="/orders">{{ icon "cart" }}Orders</a>
+  <a href="/products">{{ icon "box" }}Products</a>
+  {{ else }}
+  <a href="/tasks">{{ icon "tasks" }}Tasks</a>
+  <a href="/staffs">{{ icon "staff" }}Staff</a>
+  {{ end }}
+  <a href="/timeclock">{{ icon "clock" }}Clock</a>
+  <button type="button" id="menu-more" aria-controls="sidebar" aria-expanded="false">{{ icon "menu" }}More</button>
 </nav>
 
 <script>
 (() => {
-    const body = document.body;
-    const backdrop = document.getElementById("backdrop");
-    const sidebar = document.getElementById("sidebar");
-    const toggles = [document.getElementById("menu-open"), document.getElementById("menu-more")];
-    const setOpen = (open) => {
-        body.classList.toggle("nav-open", open);
-        backdrop.hidden = !open;
-        toggles.forEach(t => t && t.setAttribute("aria-expanded", String(open)));
-        if (open) sidebar.querySelector("a")?.focus({ preventScroll: true });
-    };
-    toggles.forEach(t => t?.addEventListener("click", () => setOpen(!body.classList.contains("nav-open"))));
-    backdrop.addEventListener("click", () => setOpen(false));
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
-    // Closing on wider screens keeps the page from staying locked.
-    matchMedia("(min-width: 801px)").addEventListener("change", (e) => { if (e.matches) setOpen(false); });
+  const body = document.body;
+  const backdrop = document.getElementById("backdrop");
+  const sidebar = document.getElementById("sidebar");
+  const toggles = [document.getElementById("menu-open"), document.getElementById("menu-more")];
+  const setOpen = (open) => {
+    body.classList.toggle("nav-open", open);
+    backdrop.hidden = !open;
+    toggles.forEach(t => t && t.setAttribute("aria-expanded", String(open)));
+    if (open) sidebar.querySelector("a")?.focus({ preventScroll: true });
+  };
+  toggles.forEach(t => t?.addEventListener("click", () => setOpen(!body.classList.contains("nav-open"))));
+  backdrop.addEventListener("click", () => setOpen(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+  matchMedia("(min-width: 1024px)").addEventListener("change", (e) => { if (e.matches) setOpen(false); });
+
+  // The workspace name slides into the top bar once the greeting scrolls away.
+  const top = document.getElementById("m-top"), hello = document.getElementById("hello");
+  if (top && hello && "IntersectionObserver" in window) {
+    new IntersectionObserver((e) => top.classList.toggle("scrolled", !e[0].isIntersecting),
+      { rootMargin: "-52px 0px 0px 0px" }).observe(hello);
+  }
 })();
 </script>
-
 </body>
 </html>
-
 {{ end }}

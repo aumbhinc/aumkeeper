@@ -1,12 +1,9 @@
 package api
 
 import (
-	"fmt"
+	"aumkeeper/internal/render"
 	"html/template"
 	"log"
-	"math"
-	"strconv"
-	"strings"
 )
 
 // FuncMap returns reusable template helpers for all templates.
@@ -34,6 +31,10 @@ func FuncMap() template.FuncMap {
 		// Usage: {{ currency 1234.56 }} → $1,234.56
 		"currency": formatUSD,
 
+		// icon helper: an inline SVG icon from internal/render/icons.go
+		// Usage: {{ icon "clock" }}
+		"icon": render.Icon,
+
 		// neg helper: negate a number, e.g. to show a loss as "−$12.00"
 		// Usage: {{ currency (neg .Net) }}
 		"neg": func(v float64) float64 { return -v },
@@ -55,23 +56,4 @@ func FuncMap() template.FuncMap {
 
 // formatUSD formats v as dollars with thousands separators:
 // 1234.5 → "$1,234.50", -12 → "-$12.00".
-func formatUSD(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(math.Round(v * 100))
-	digits := strconv.FormatInt(cents/100, 10)
-	var b strings.Builder
-	for i, d := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(d)
-	}
-	out := fmt.Sprintf("$%s.%02d", b.String(), cents%100)
-	if neg && cents != 0 {
-		out = "-" + out
-	}
-	return out
-}
+func formatUSD(v float64) string { return render.USD(v) }

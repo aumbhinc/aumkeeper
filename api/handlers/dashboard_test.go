@@ -1,0 +1,63 @@
+package handlers
+
+import (
+	"testing"
+	"time"
+)
+
+func TestDashboardTrend(t *testing.T) {
+	for _, c := range []struct {
+		now, before float64
+		want        string
+		up, down    bool
+	}{
+		{120, 100, "▲ 20% vs last Tuesday", true, false},
+		{50, 100, "▼ 50% vs last Tuesday", false, true},
+		{100, 100, "Same as last Tuesday", false, false},
+		{100, 0, "", false, false}, // nothing to compare with
+	} {
+		got := trend(c.now, c.before, "last Tuesday")
+		if got.Text != c.want || got.Up != c.up || got.Down != c.down {
+			t.Errorf("trend(%v, %v) = %+v, want %q", c.now, c.before, got, c.want)
+		}
+	}
+}
+
+func TestRelativeDay(t *testing.T) {
+	loc := time.FixedZone("CST", -6*3600)
+	now := time.Date(2026, 12, 8, 23, 30, 0, 0, loc) // late evening, already the 9th in UTC
+	date := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		d    time.Time
+		want string
+	}{
+		{date(2026, 12, 8), "Today"},
+		{date(2026, 12, 7), "Yesterday"},
+		{date(2026, 11, 30), "Nov 30"},
+		{date(2025, 12, 30), "Dec 30, 2025"},
+	} {
+		if got := relativeDay(c.d, now); got != c.want {
+			t.Errorf("relativeDay(%s) = %q, want %q", c.d.Format("2006-01-02"), got, c.want)
+		}
+	}
+}
+
+func TestDashboardWords(t *testing.T) {
+	if got := initials("jane  van doe"); got != "JV" {
+		t.Errorf("initials = %q", got)
+	}
+	if got := initials("Élodie"); got != "É" {
+		t.Errorf("initials = %q", got)
+	}
+	if got := initials("  "); got != "?" {
+		t.Errorf("initials of blank = %q", got)
+	}
+	if plural(1, "order") != "1 order" || plural(3, "order") != "3 orders" {
+		t.Error("plural")
+	}
+	for h, want := range map[int]string{3: "Good evening", 9: "Good morning", 14: "Good afternoon", 20: "Good evening"} {
+		if got := greeting(time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC)); got != want {
+			t.Errorf("greeting at %d:00 = %q", h, got)
+		}
+	}
+}

@@ -11,17 +11,59 @@ type DashboardCounts struct {
 	Staff          int
 	ActiveStaff    int
 	Customers      int
-	NewCustomers   int // created since the start of the month
+	Products       int
+	Orders         int // every order ever placed, any status
 	Members        int // people who can sign in to the workspace
 	PendingInvites int
-	Shifts         int // every shift ever clocked
+	HasShifts      bool // at least one shift was ever clocked
 	OpenTasks      int
 	OverdueTasks   int // unfinished and due before today
 }
 
-// DashboardRepository reads the dashboard's counts in one round trip.
+// DashboardBusiness is the money side of the dashboard. Sales are orders
+// that are not cancelled, by order date.
+type DashboardBusiness struct {
+	SalesToday     float64
+	OrdersToday    int
+	SalesWeekAgo   float64 // the same weekday last week
+	SalesMonth     float64 // the 1st of this month through today
+	OrdersMonth    int
+	SalesPrevMonth float64 // the same days of last month
+
+	Owed         float64 // unpaid invoices
+	Overdue      float64 // unpaid and past due
+	OverdueCount int
+
+	OpenOrders int // placed but not yet fulfilled
+	Restock    int // active products out of stock or at their reorder level
+
+	Last7 []DailySales // oldest first, ending today
+}
+
+// DailySales is one day's sales.
+type DailySales struct {
+	Day    time.Time
+	Amount float64
+}
+
+// DashboardOrder is one recent order.
+type DashboardOrder struct {
+	ID       int
+	Number   int
+	Date     time.Time
+	Status   string
+	Total    float64
+	Customer string
+}
+
+// DashboardRepository reads the dashboard's numbers.
 type DashboardRepository interface {
-	Counts(ctx context.Context, workspaceID int, monthStart, now time.Time) (DashboardCounts, error)
+	Counts(ctx context.Context, workspaceID int, today time.Time) (DashboardCounts, error)
+	// Business reads sales and money owed. today and monthStart are
+	// dates in the workspace's time zone; prevStart and prevEnd bound the
+	// same days of the previous month.
+	Business(ctx context.Context, workspaceID int, today, monthStart, prevStart, prevEnd time.Time) (DashboardBusiness, error)
+	RecentOrders(ctx context.Context, workspaceID, limit int) ([]DashboardOrder, error)
 }
 
 type dashboardRepository struct {
@@ -32,28 +74,110 @@ func NewDashboardRepository(r *Repositories) DashboardRepository {
 	return &dashboardRepository{repos: r}
 }
 
-func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, monthStart, now time.Time) (DashboardCounts, error) {
+func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today time.Time) (DashboardCounts, error) {
 	var c DashboardCounts
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT
 			(SELECT count(*) FROM staff WHERE workspace_id = $1),
 			(SELECT count(*) FROM staff WHERE workspace_id = $1 AND status = 'active'),
 			(SELECT count(*) FROM customers WHERE workspace_id = $1),
-			(SELECT count(*) FROM customers WHERE workspace_id = $1 AND created_at >= $2),
+			(SELECT count(*) FROM products WHERE workspace_id = $1),
+			(SELECT count(*) FROM orders WHERE workspace_id = $1),
 			(SELECT count(*) FROM workspace_members WHERE workspace_id = $1),
 			(SELECT count(*) FROM invitations
-			  WHERE workspace_id = $1 AND accepted_at IS NULL AND expires_at > $3),
-			(SELECT count(*) FROM time_entries t JOIN staff s ON s.id = t.staff_id
+			  WHERE workspace_id = $1 AND accepted_at IS NULL AND expires_at > NOW()),
+			EXISTS (SELECT 1 FROM time_entries t JOIN staff s ON s.id = t.staff_id
 			  WHERE s.workspace_id = $1),
 			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status <> 'done'),
 			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status <> 'done'
-			  AND due_date < $4::date)
-	`, workspaceID, monthStart, now, now.Format("2006-01-02")).Scan(
-		&c.Staff, &c.ActiveStaff, &c.Customers, &c.NewCustomers,
-		&c.Members, &c.PendingInvites, &c.Shifts, &c.OpenTasks, &c.OverdueTasks,
+			  AND due_date < $2::date)
+	`, workspaceID, today.Format("2006-01-02")).Scan(
+		&c.Staff, &c.ActiveStaff, &c.Customers, &c.Products, &c.Orders,
+		&c.Members, &c.PendingInvites, &c.HasShifts, &c.OpenTasks, &c.OverdueTasks,
 	)
 	if err != nil {
 		return DashboardCounts{}, fmt.Errorf("dashboard counts: %w", err)
 	}
 	return c, nil
+}
+
+func (r *dashboardRepository) Business(ctx context.Context, ws int, today, monthStart, prevStart, prevEnd time.Time) (DashboardBusiness, error) {
+	db := r.repos.DB
+	var b DashboardBusiness
+	day := func(t time.Time) string { return t.Format("2006-01-02") }
+
+	err := db.QueryRow(ctx, `
+		WITH o AS (
+			SELECT
+				COALESCE(SUM(total) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
+				COUNT(*) FILTER (WHERE order_date = $2::date) AS today_n,
+				COALESCE(SUM(total) FILTER (WHERE order_date = $2::date - 7), 0)::float8 AS week_ago,
+				COALESCE(SUM(total) FILTER (WHERE order_date >= $3::date), 0)::float8 AS month,
+				COUNT(*) FILTER (WHERE order_date >= $3::date) AS month_n,
+				COALESCE(SUM(total) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
+			FROM orders
+			WHERE workspace_id = $1 AND status <> 'cancelled'
+			  AND order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
+		), i AS (
+			SELECT COALESCE(SUM(amount), 0)::float8 AS owed,
+			       COALESCE(SUM(amount) FILTER (WHERE due_date < $2::date), 0)::float8 AS overdue,
+			       COUNT(*) FILTER (WHERE due_date < $2::date) AS overdue_n
+			FROM invoices WHERE workspace_id = $1 AND status = 'unpaid'
+		)
+		SELECT o.today, o.today_n, o.week_ago, o.month, o.month_n, o.prev,
+		       i.owed, i.overdue, i.overdue_n,
+		       (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'),
+		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'
+		          AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level)))
+		FROM o, i`,
+		ws, day(today), day(monthStart), day(prevStart), day(prevEnd)).Scan(
+		&b.SalesToday, &b.OrdersToday, &b.SalesWeekAgo, &b.SalesMonth, &b.OrdersMonth, &b.SalesPrevMonth,
+		&b.Owed, &b.Overdue, &b.OverdueCount, &b.OpenOrders, &b.Restock)
+	if err != nil {
+		return DashboardBusiness{}, fmt.Errorf("dashboard business: %w", err)
+	}
+
+	rows, err := db.Query(ctx, `
+		SELECT d::date, COALESCE(SUM(o.total), 0)::float8
+		FROM generate_series($2::date - 6, $2::date, interval '1 day') d
+		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date = d::date
+		GROUP BY d ORDER BY d`, ws, day(today))
+	if err != nil {
+		return DashboardBusiness{}, fmt.Errorf("dashboard daily sales: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DailySales
+		if err := rows.Scan(&d.Day, &d.Amount); err != nil {
+			return DashboardBusiness{}, fmt.Errorf("scan daily sales: %w", err)
+		}
+		b.Last7 = append(b.Last7, d)
+	}
+	if err := rows.Err(); err != nil {
+		return DashboardBusiness{}, fmt.Errorf("dashboard daily sales: %w", err)
+	}
+	return b, nil
+}
+
+func (r *dashboardRepository) RecentOrders(ctx context.Context, ws, limit int) ([]DashboardOrder, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT o.id, o.number, o.order_date, o.status, o.total::float8,
+		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company)
+		FROM orders o JOIN customers c ON c.id = o.customer_id
+		WHERE o.workspace_id = $1
+		ORDER BY o.created_at DESC, o.id DESC
+		LIMIT $2`, ws, limit)
+	if err != nil {
+		return nil, fmt.Errorf("recent orders: %w", err)
+	}
+	defer rows.Close()
+	var out []DashboardOrder
+	for rows.Next() {
+		var o DashboardOrder
+		if err := rows.Scan(&o.ID, &o.Number, &o.Date, &o.Status, &o.Total, &o.Customer); err != nil {
+			return nil, fmt.Errorf("scan recent order: %w", err)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }

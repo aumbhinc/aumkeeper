@@ -146,7 +146,7 @@ func TestTasksFlow(t *testing.T) {
 		t.Error("staff page still shows sample tasks")
 	}
 	dashPage := do(alice, http.MethodGet, "/dashboard", nil).Body.String()
-	if !strings.Contains(dashPage, `<span>Overdue</span><span>1</span>`) {
+	if !strings.Contains(dashPage, "1 task overdue") {
 		t.Error("dashboard should count the overdue task")
 	}
 

@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -52,7 +54,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if h.Service == nil || !signedIn {
 		data.Dashboard.Unavailable = true
-	} else if o, err := h.Service.Overview(r.Context(), workspaceID(r)); err != nil {
+	} else if o, err := h.Service.Overview(r.Context(), workspaceID(r), data.Dashboard.CanManage); err != nil {
 		log.Println("❌ Dashboard error:", err)
 		data.Dashboard.Unavailable = true
 	} else {
@@ -64,78 +66,226 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // fillDashboard turns the overview into display strings.
 func fillDashboard(v *render.DashboardView, o services.Overview) {
 	c := o.Counts
-	v.ActiveStaff, v.TotalStaff = c.ActiveStaff, c.Staff
-	v.Customers, v.NewCustomers = c.Customers, c.NewCustomers
-	v.Members, v.PendingInvites = c.Members, c.PendingInvites
+	v.Greeting = greeting(o.Now)
+	v.Date = o.Now.Format("Monday, January 2")
 	v.OpenTasks, v.OverdueTasks = c.OpenTasks, c.OverdueTasks
+	v.ActiveStaff, v.Members, v.PendingInvites = c.ActiveStaff, c.Members, c.PendingInvites
+
+	if o.Money && !o.MoneyFailed {
+		fillMoney(v, o)
+	}
+	v.MoneyFailed = o.MoneyFailed
+
+	v.ClockFailed = o.ClockFailed
 	v.OnClockCount = len(o.OnClock)
-
-	v.WeekHours = formatDuration(o.Week.Total)
-	if o.Week.Overtime > 0 {
-		v.WeekOvertime = formatDuration(o.Week.Overtime)
-	}
-	v.WeekRange = weekRange(o.Week.WeekStart)
-
-	var busiest time.Duration
-	for _, d := range o.Week.DayTotals {
-		busiest = max(busiest, d)
-	}
-	today := o.Now.Format("2006-01-02")
-	for i, day := range o.Week.Days {
-		d := o.Week.DayTotals[i]
-		bar := render.DashboardDay{Label: day.Format("Mon"), Today: day.Format("2006-01-02") == today}
-		if d > 0 {
-			bar.Hours = formatDuration(d)
-			bar.Short = shortHours(d)
-			// At least a sliver, so a short day is still visible.
-			bar.Percent = max(4, int(100*d/busiest))
-		}
-		v.Days = append(v.Days, bar)
-	}
-
 	for _, st := range o.OnClock {
+		d := st.OpenShift.Duration(o.Now)
 		v.OnClock = append(v.OnClock, render.DashboardOnClock{
-			Name:  st.Name,
-			Role:  st.Role,
-			Since: st.OpenShift.ClockIn.In(o.Location).Format("3:04 PM"),
-			For:   formatDuration(st.OpenShift.Duration(o.Now)),
+			Name:     st.Name,
+			Initials: initials(st.Name),
+			Role:     st.Role,
+			Since:    st.OpenShift.ClockIn.In(o.Location).Format("3:04 PM"),
+			For:      formatDuration(d),
+			Long:     d >= services.LongShift,
 		})
 	}
 
-	for _, e := range o.Recent {
-		row := render.DashboardShift{
-			Name:   e.StaffName,
-			Date:   e.ClockIn.In(o.Location).Format("Mon, Jan 2"),
-			In:     e.ClockIn.In(o.Location).Format("3:04 PM"),
-			Length: formatDuration(e.Duration(o.Now)),
-			Open:   e.Open(),
+	// Needs attention: most urgent first.
+	b := o.Business
+	if o.Money && !o.MoneyFailed {
+		if b.OverdueCount > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "receipt", Tone: "red", Href: "/invoices",
+				Title:  plural(b.OverdueCount, "invoice") + " overdue",
+				Detail: render.USD(b.Overdue) + " past due",
+			})
 		}
-		if e.ClockOut != nil {
-			row.Out = e.ClockOut.In(o.Location).Format("3:04 PM")
+		if b.OpenOrders > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "bag", Tone: "blue", Href: "/orders",
+				Title:  plural(b.OpenOrders, "order") + " to fulfill",
+				Detail: "Placed and waiting",
+			})
 		}
-		v.Recent = append(v.Recent, row)
+		if b.Restock > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "box", Tone: "orange", Href: "/products?show=restock",
+				Title:  plural(b.Restock, "product") + " to restock",
+				Detail: "Out of stock or at reorder level",
+			})
+		}
+	}
+	if c.OverdueTasks > 0 {
+		v.Attention = append(v.Attention, render.AttentionItem{
+			Icon: "tasks", Tone: "red", Href: "/tasks",
+			Title:  plural(c.OverdueTasks, "task") + " overdue",
+			Detail: plural(c.OpenTasks, "open task") + " in all",
+		})
+	}
+	if o.LongShifts > 0 {
+		v.Attention = append(v.Attention, render.AttentionItem{
+			Icon: "clock", Tone: "orange", Href: "/timeclock",
+			Title:  plural(o.LongShifts, "shift") + " open over 12 hours",
+			Detail: "May have forgotten to clock out",
+		})
 	}
 
-	v.Setup = []render.SetupStep{
-		{Label: "Add your first staff member", Href: "/addstaff", Done: c.Staff > 0},
-		{Label: "Clock in a shift", Href: "/timeclock", Done: c.Shifts > 0},
-		{Label: "Add a customer", Href: "/addcustomer", Done: c.Customers > 0},
-		{Label: "Invite a manager or partner", Href: "/team", Done: c.Members > 1 || c.PendingInvites > 0},
+	if v.CanManage {
+		v.Setup = []render.SetupStep{
+			{Label: "Add a product", Href: "/addproduct", Done: c.Products > 0},
+			{Label: "Add a customer", Href: "/addcustomer", Done: c.Customers > 0},
+			{Label: "Create your first order", Href: "/addorder", Done: c.Orders > 0},
+			{Label: "Add a staff member", Href: "/addstaff", Done: c.Staff > 0},
+			{Label: "Invite a manager or partner", Href: "/team", Done: c.Members > 1 || c.PendingInvites > 0},
+		}
+	} else {
+		v.Setup = []render.SetupStep{
+			{Label: "Clock in a shift", Href: "/timeclock", Done: c.HasShifts},
+		}
 	}
 	for _, s := range v.Setup {
 		if s.Done {
 			v.SetupDone++
 		}
 	}
+	v.SetupPercent = 100 * v.SetupDone / len(v.Setup)
 }
 
-// shortHours renders a day's hours compactly: "7.5h", "12h", "0.3h".
-func shortHours(d time.Duration) string {
-	s := strconv.FormatFloat(math.Round(d.Hours()*10)/10, 'f', -1, 64)
-	if s == "0" {
-		s = "0.1"
+func fillMoney(v *render.DashboardView, o services.Overview) {
+	b := o.Business
+	v.SalesToday, v.OrdersToday = render.USD(b.SalesToday), b.OrdersToday
+	v.SalesMonth, v.OrdersMonth = render.USD(b.SalesMonth), b.OrdersMonth
+	v.Owed = render.USD(b.Owed)
+	if b.Overdue > 0 {
+		v.Overdue = render.USD(b.Overdue)
 	}
-	return s + "h"
+
+	weekday := o.Now.Format("Monday")
+	v.TodayTrend = trend(b.SalesToday, b.SalesWeekAgo, "last "+weekday)
+	if v.TodayTrend.Text == "" && b.SalesToday == 0 {
+		v.TodayTrend.Text = "No sales yet today"
+	} else if v.TodayTrend.Text == "" {
+		v.TodayTrend.Text = "Nothing sold last " + weekday
+	}
+	prevMonth := o.Now.AddDate(0, 0, 1-o.Now.Day()).AddDate(0, -1, 0).Format("January")
+	v.MonthTrend = trend(b.SalesMonth, b.SalesPrevMonth, "this point in "+prevMonth)
+
+	var best, total float64
+	for _, d := range b.Last7 {
+		best = max(best, d.Amount)
+		total += d.Amount
+	}
+	v.WeekTotal = render.USD(total)
+	today := o.Now.Format("2006-01-02")
+	for _, d := range b.Last7 {
+		bar := render.DashboardBar{
+			Label:  d.Day.Format("Mon"),
+			Amount: render.USD(d.Amount),
+			Today:  d.Day.Format("2006-01-02") == today,
+		}
+		if best > 0 && d.Amount > 0 {
+			// At least a sliver, so a small day is still visible.
+			bar.Percent = max(6, int(math.Round(100*d.Amount/best)))
+		}
+		v.Week = append(v.Week, bar)
+	}
+
+	for _, r := range o.RecentOrders {
+		v.RecentOrders = append(v.RecentOrders, render.DashboardOrder{
+			Number:      domain.Order{Number: r.Number}.Code(),
+			Customer:    r.Customer,
+			Date:        relativeDay(r.Date, o.Now),
+			Total:       render.USD(r.Total),
+			Status:      r.Status,
+			StatusLabel: orderStatusLabel(r.Status),
+		})
+	}
+}
+
+// trend compares now with before: "▲ 12% vs last Tuesday". It is empty
+// when there is nothing to compare with.
+func trend(now, before float64, label string) render.Trend {
+	if before <= 0 {
+		return render.Trend{}
+	}
+	pct := math.Round((now - before) / before * 100)
+	switch {
+	case pct > 0:
+		return render.Trend{Text: fmt.Sprintf("▲ %.0f%% vs %s", pct, label), Up: true}
+	case pct < 0:
+		return render.Trend{Text: fmt.Sprintf("▼ %.0f%% vs %s", -pct, label), Down: true}
+	default:
+		return render.Trend{Text: "Same as " + label}
+	}
+}
+
+func greeting(t time.Time) string {
+	switch h := t.Hour(); {
+	case h < 5:
+		return "Good evening"
+	case h < 12:
+		return "Good morning"
+	case h < 17:
+		return "Good afternoon"
+	default:
+		return "Good evening"
+	}
+}
+
+// relativeDay shows a date as "Today", "Yesterday" or "Dec 3". d is a
+// calendar date (midnight UTC); now is in the workspace's time zone.
+func relativeDay(d, now time.Time) string {
+	y, m, dd := now.Date()
+	today := time.Date(y, m, dd, 0, 0, 0, 0, time.UTC)
+	date := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+	switch today.Sub(date) {
+	case 0:
+		return "Today"
+	case 24 * time.Hour:
+		return "Yesterday"
+	}
+	if d.Year() != y {
+		return d.Format("Jan 2, 2006")
+	}
+	return d.Format("Jan 2")
+}
+
+func orderStatusLabel(s string) string {
+	switch s {
+	case domain.OrderStatusOpen:
+		return "Open"
+	case domain.OrderStatusFulfilled:
+		return "Fulfilled"
+	case domain.OrderStatusCancelled:
+		return "Cancelled"
+	}
+	return s
+}
+
+// plural writes "1 order", "3 orders".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+// initials takes the first letter of the first two words: "Jane Doe" → "JD".
+func initials(name string) string {
+	var out []rune
+	for _, w := range strings.Fields(name) {
+		for _, r := range w {
+			out = append(out, unicode.ToUpper(r))
+			break
+		}
+		if len(out) == 2 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return "?"
+	}
+	return string(out)
 }
 
 func accountBar(acct domain.Account) render.AccountBar {
