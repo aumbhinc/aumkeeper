@@ -71,7 +71,7 @@ func TestOrderTemplatesRenderData(t *testing.T) {
 		},
 	})
 	body = rec.Body.String()
-	for _, want := range []string{"Not enough stock: only 1 of Rice left.", `value="7" selected`, `value="3" data-price="12.99" selected`, `value="5"`, `value="2026-12-06"`} {
+	for _, want := range []string{"Not enough stock: only 1 of Rice left.", `value="7" selected`, `<option value="3" selected>`, `data-id="3"`, `data-price="12.99"`, `data-stock="1"`, `value="5"`, `value="2026-12-06"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("add order form missing %q", want)
 		}
