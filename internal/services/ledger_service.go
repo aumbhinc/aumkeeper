@@ -14,7 +14,7 @@ import (
 // Suggested categories, offered alongside the workspace's own.
 var (
 	DefaultIncomeCategories  = []string{"Sales", "Services", "Other income"}
-	DefaultExpenseCategories = []string{"Inventory", "Rent", "Utilities", "Payroll", "Supplies", "Marketing", "Fees", "Other"}
+	DefaultExpenseCategories = []string{"Inventory", "Rent", "Utilities", "Supplies", "Marketing", "Fees", "Other"}
 )
 
 type LedgerService struct {

@@ -10,8 +10,9 @@ import (
 
 type LedgerRepository interface {
 	Create(ctx context.Context, e domain.LedgerEntry, createdBy int) (domain.LedgerEntry, error)
-	// List returns manual entries and paid invoices (as income, category
-	// "Sales", dated when paid) between from and to inclusive, newest first.
+	// List returns manual entries, paid invoices (as income, category
+	// "Sales") and paid pay runs (as expenses, category "Payroll"), dated
+	// when paid, between from and to inclusive, newest first.
 	List(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.LedgerEntry, error)
 	// Delete removes a manual entry. ErrNotFound if it is not in the workspace.
 	Delete(ctx context.Context, workspaceID, id int) error
@@ -45,19 +46,25 @@ func (r *ledgerRepository) Create(ctx context.Context, e domain.LedgerEntry, cre
 
 func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.LedgerEntry, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT id, entry_date, kind, category, description, amount::float8, 0, 0
+		SELECT id, entry_date, kind, category, description, amount::float8, 0, 0, 0
 		FROM ledger_entries
 		WHERE workspace_id = $1 AND entry_date BETWEEN $2 AND $3
 		UNION ALL
 		SELECT 0, i.paid_on, 'income', 'Sales',
 		       'Payment for ' || 'INV-' || LPAD(i.number::text, 4, '0') || ' · ' ||
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       i.amount::float8, i.id, i.number
+		       i.amount::float8, i.id, i.number, 0
 		FROM invoices i
 		JOIN orders o ON o.id = i.order_id
 		JOIN customers c ON c.id = o.customer_id
 		WHERE i.workspace_id = $1 AND i.status = 'paid' AND i.paid_on BETWEEN $2 AND $3
-		ORDER BY 2 DESC, 1 DESC, 7 DESC`, workspaceID, from, to)
+		UNION ALL
+		SELECT 0, paid_on, 'expense', 'Payroll',
+		       'Pay run ' || to_char(period_start, 'Mon FMDD') || ' – ' || to_char(period_end, 'Mon FMDD, YYYY'),
+		       total_gross::float8, 0, 0, id
+		FROM payroll_runs
+		WHERE workspace_id = $1 AND status = 'paid' AND paid_on BETWEEN $2 AND $3
+		ORDER BY 2 DESC, 1 DESC, 7 DESC, 9 DESC`, workspaceID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("list ledger: %w", err)
 	}
@@ -65,7 +72,7 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 	var out []domain.LedgerEntry
 	for rows.Next() {
 		e := domain.LedgerEntry{WorkspaceID: workspaceID}
-		if err := rows.Scan(&e.ID, &e.Date, &e.Kind, &e.Category, &e.Description, &e.Amount, &e.InvoiceID, &e.InvoiceNumber); err != nil {
+		if err := rows.Scan(&e.ID, &e.Date, &e.Kind, &e.Category, &e.Description, &e.Amount, &e.InvoiceID, &e.InvoiceNumber, &e.PayrollRunID); err != nil {
 			return nil, fmt.Errorf("scan ledger: %w", err)
 		}
 		out = append(out, e)

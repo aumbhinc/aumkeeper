@@ -147,7 +147,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 {{ end }}
 
 <section class="panel">
-  <div class="panel-header"><div><div class="panel-title">Entries</div><div class="panel-sub">Add income or an expense. Paid invoices appear here automatically.</div></div></div>
+  <div class="panel-header"><div><div class="panel-title">Entries</div><div class="panel-sub">Add income or an expense. Paid invoices and pay runs appear here automatically.</div></div></div>
 
   {{ with index $errs "form" }}<div class="form-error" role="alert">{{ . }}</div>{{ end }}
   <form class="entry-form" method="POST" action="/ledger" novalidate>
@@ -194,7 +194,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
             <input type="hidden" name="from" value="{{ $v.From }}"><input type="hidden" name="to" value="{{ $v.To }}">
             <button class="del" type="submit">Delete</button>
           </form>
-          {{ else }}<span class="tag">from invoice</span>{{ end }}
+          {{ else if .PayrollRunID }}<a class="tag" href="/payroll?id={{ .PayrollRunID }}">from payroll</a>{{ else }}<span class="tag">from invoice</span>{{ end }}
         </td>
       </tr>
       {{ end }}

@@ -64,6 +64,7 @@ tbody tr.active td{background:#eff6ff}
 .inv-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .inv-head h3{margin:0;font-size:1.2rem}
 .inv-head .business{font-weight:650}
+.inv-head .business-line{font-size:12px;color:var(--muted)}
 .inv-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0;font-size:13px}
 .inv-meta .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
 .invoice table{font-size:12px}
@@ -107,7 +108,7 @@ tbody tr.active td{background:#eff6ff}
 {{ end }}
 
 {{ $selected := .Invoices.SelectedID }}
-{{ $business := .Invoices.Business }}
+{{ $business := .Invoices.Business }}{{ $businessLines := .Invoices.BusinessLines }}
 <div class="layout">
 
 <section class="panel">
@@ -165,6 +166,7 @@ tbody tr.active td{background:#eff6ff}
       </div>
       <div style="text-align:right">
         {{ with $business }}<div class="business">{{ . }}</div>{{ end }}
+        {{ range $businessLines }}<div class="business-line">{{ . }}</div>{{ end }}
         <span class="badge {{ .Status }}">{{ .Status }}</span>
       </div>
     </div>
