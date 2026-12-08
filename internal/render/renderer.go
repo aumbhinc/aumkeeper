@@ -96,6 +96,8 @@ type RenderData struct {
 	Customers CustomersView
 	// Billing is the view model for the billing page.
 	Billing BillingView
+	// BillingAdmin is the view model for AumKeeper staff's order list.
+	BillingAdmin BillingAdminView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
@@ -449,6 +451,68 @@ type BillingView struct {
 	PlanEnded     bool
 	PaymentDue    bool
 	HasPortal     bool // a Stripe customer exists
+
+	// Plans to choose from.
+	Plans []BillingPlan
+	// The current paid plan (empty on a trial or after it ended).
+	CurrentPlan  string // "Specialist"
+	Locations    int
+	MonthlyTotal string // "$4,000.00"
+	PayInPerson  bool
+	PaidThrough  string // "Jan 6, 2027", in-person plans
+	// Pending is the open "pay in person" order, if any.
+	Pending *BillingOrder
+	// Order form values and problems after a failed submit.
+	OrderForm   BillingOrderForm
+	OrderErrors map[string]string
+	// IsAdmin is set for AumKeeper staff (link to the orders page).
+	IsAdmin bool
+}
+
+// BillingPlan is one plan card on the billing page.
+type BillingPlan struct {
+	Key         string
+	Name        string
+	Price       string // "$69" or "$2,000"
+	PerLocation bool
+	Summary     string
+	Includes    []string
+	CardEnabled bool
+	Current     bool
+}
+
+// BillingOrder is an in-person order.
+type BillingOrder struct {
+	ID          int
+	Business    string
+	Plan        string
+	Locations   int
+	Monthly     string
+	Contact     string
+	Phone       string
+	Notes       string
+	PlacedBy    string
+	Placed      string
+	Status      string
+	MonthsPaid  int
+	Activated   string
+	ActivatedBy string
+}
+
+// BillingOrderForm keeps the order form's values.
+type BillingOrderForm struct {
+	Plan         string
+	Locations    string
+	ContactName  string
+	ContactPhone string
+	Notes        string
+}
+
+// BillingAdminView is AumKeeper staff's list of in-person orders.
+type BillingAdminView struct {
+	Notice string
+	Error  string
+	Orders []BillingOrder
 }
 
 // OrdersView is everything the orders list and add order pages render.

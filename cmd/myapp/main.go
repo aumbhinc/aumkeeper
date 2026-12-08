@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -251,7 +252,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
-		billingService = newBillingService(repos)
+		billingService = newBillingService(repos).WithMailer(mailer)
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
@@ -332,6 +333,10 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
 	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
 	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
+	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
+	adminBilling := handlers.RequireWorkspace(onboardingService, handlers.NewAdminBillingHandler(renderer, billingService))
+	mux.Handle("/admin/billing", adminBilling)
+	mux.Handle("/admin/billing/", adminBilling)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
@@ -354,9 +359,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 // billing page still shows the plan, but checkout is disabled.
 func newBillingService(repos *repository.Repositories) *services.BillingService {
 	cfg := services.BillingConfig{
-		PriceID:       os.Getenv("STRIPE_PRICE_ID"),
-		WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
-		BaseURL:       os.Getenv("BASE_URL"),
+		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
+		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
+		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:           os.Getenv("BASE_URL"),
+		SalesEmail:        os.Getenv("SALES_EMAIL"),
+		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
 	}
 	var api services.StripeAPI
 	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
