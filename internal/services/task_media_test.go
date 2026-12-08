@@ -23,8 +23,8 @@ func TestCheckUpload(t *testing.T) {
 		kind string
 		ct   string
 	}{
-		"png photo": {pic.Bytes(), domain.MediaPhoto, "image/png"},
-		"mp4 video": {append([]byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"), make([]byte, 64)...), domain.MediaVideo, "video/mp4"},
+		"png photo":  {pic.Bytes(), domain.MediaPhoto, "image/png"},
+		"mp4 video":  {append([]byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"), make([]byte, 64)...), domain.MediaVideo, "video/mp4"},
 		"iPhone mov": {append([]byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00"), make([]byte, 64)...), domain.MediaVideo, "video/quicktime"},
 		"webm video": {append([]byte("\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x84webm"), make([]byte, 64)...), domain.MediaVideo, "video/webm"},
 	}
