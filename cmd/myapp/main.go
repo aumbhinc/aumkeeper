@@ -288,7 +288,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
-	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location())))
+	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))

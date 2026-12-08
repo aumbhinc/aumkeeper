@@ -61,8 +61,13 @@ type RenderData struct {
 	Errors   map[string]string
 	// StaffForm is the add / edit staff page's extra state.
 	StaffForm StaffFormView
-	// StaffNotice is a one-line message on the staff list (after a save).
-	StaffNotice string
+	// StaffNotice is a one-line message on the staff list (after a save);
+	// StaffError is one after a failed action.
+	StaffNotice  string
+	StaffError   string
+	StaffSummary StaffSummary
+	// StaffCanManage is set for owners and admins.
+	StaffCanManage bool
 
 	// Staff is the directory list for the staffs page.
 	Staff []StaffRow
@@ -772,10 +777,22 @@ type TimeClockLog struct {
 
 // StaffRow is the view model for one staff directory entry.
 type StaffRow struct {
-	ID     int
-	Name   string
-	Role   string
-	Status string
+	ID       int
+	Name     string
+	Initials string
+	Role     string
+	Status   string
+	Code     string // employee code
+	Email    string
+	Phone    string
+	PhoneURI template.URL // "tel:+15551234567"; "" when the number has no digits
+	SMSURI   template.URL
+
+	// OnClock is set while the person has an open shift.
+	OnClock bool
+	OnSince string // "9:02 AM"
+	OnFor   string // "3h 12m"
+	Long    bool   // open over 12 hours
 	// Tasks are this person's unfinished and recently finished tasks.
 	Tasks     []TaskRow
 	OpenTasks int
@@ -921,4 +938,12 @@ type CatalogView struct {
 type CatalogCustomer struct {
 	ID    int
 	Label string // "Ann Lee (ann@example.com)"
+}
+
+// StaffSummary counts the staff page's segments.
+type StaffSummary struct {
+	Active    int
+	Inactive  int
+	OnClock   int
+	OpenTasks int
 }

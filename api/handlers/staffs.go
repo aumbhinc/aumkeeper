@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"html/template"
 	"log"
 	"net/http"
 	"strconv"
@@ -14,13 +15,22 @@ import (
 
 type StaffsHandler struct {
 	Renderer     *render.Renderer
-	StaffService *services.StaffService // nil when no database is configured
-	Tasks        *services.TaskService  // nil: no task feed
+	StaffService *services.StaffService     // nil when no database is configured
+	Tasks        *services.TaskService      // nil: no task feed
+	Clock        *services.TimeClockService // nil: no clock status
 	Location     *time.Location
+	now          func() time.Time
 }
 
 func NewStaffsHandler(r *render.Renderer, svc *services.StaffService) *StaffsHandler {
-	return &StaffsHandler{Renderer: r, StaffService: svc, Location: time.UTC}
+	return &StaffsHandler{Renderer: r, StaffService: svc, Location: time.UTC, now: time.Now}
+}
+
+// WithClock shows who is clocked in and lets the page clock people in
+// and out.
+func (h *StaffsHandler) WithClock(clock *services.TimeClockService) *StaffsHandler {
+	h.Clock = clock
+	return h
 }
 
 // WithTasks shows each staff member's tasks, with dates in loc.
@@ -44,6 +54,10 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Page:        "staffs",
 	}
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.StaffCanManage = acct.CanManageTeam()
+	}
+
 	if h.StaffService == nil {
 		data.StaffUnavailable = true
 	} else if staff, err := h.StaffService.ListStaff(r.Context(), workspaceID(r)); err != nil {
@@ -51,41 +65,105 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.StaffUnavailable = true
 	} else {
 		byStaff := h.tasksByStaff(r, data)
+		open := h.openShifts(r)
+		now := h.now()
 		selected, _ := strconv.Atoi(r.URL.Query().Get("staff"))
-		found := false
 		for _, s := range staff {
 			name := strings.Join(strings.Fields(s.FirstName+" "+s.MiddleName+" "+s.LastName), " ")
 			row := render.StaffRow{
-				ID: s.ID, Name: name, Role: s.Role, Status: s.Status,
+				ID: s.ID, Name: name, Initials: initials(name), Role: s.Role, Status: s.Status,
+				Code: s.EmployeeCode, Email: s.Email, Phone: s.PhoneNumber,
 				Tasks: byStaff[s.ID], Selected: s.ID == selected,
+			}
+			if row.Status == "" {
+				row.Status = "active"
+			}
+			if digits := phoneDigits(s.PhoneNumber); digits != "" {
+				// html/template blocks tel: and sms: links unless marked safe;
+				// these are built from digits and + only.
+				row.PhoneURI, row.SMSURI = template.URL("tel:"+digits), template.URL("sms:"+digits)
+			}
+			if shift, ok := open[s.ID]; ok {
+				d := shift.Duration(now)
+				row.OnClock = true
+				row.OnSince = shift.ClockIn.In(h.Location).Format("3:04 PM")
+				row.OnFor = formatDuration(d)
+				row.Long = d >= services.LongShift
+				data.StaffSummary.OnClock++
 			}
 			for _, t := range row.Tasks {
 				if t.Status != domain.TaskDone {
 					row.OpenTasks++
 				}
 			}
-			found = found || row.Selected
+			if row.Status == "active" {
+				data.StaffSummary.Active++
+				data.StaffSummary.OpenTasks += row.OpenTasks
+			} else {
+				data.StaffSummary.Inactive++
+			}
 			data.Staff = append(data.Staff, row)
-		}
-		if !found && len(data.Staff) > 0 {
-			data.Staff[0].Selected = true
 		}
 	}
 
 	q := r.URL.Query()
 	data.StaffNotice = map[string]string{
-		"added":   "Staff member added.",
-		"updated": "Changes saved.",
-		"deleted": "Staff member deleted.",
+		"added":     "Staff member added.",
+		"updated":   "Changes saved.",
+		"deleted":   "Staff member deleted.",
+		"clock_in":  "Clocked in.",
+		"clock_out": "Clocked out.",
 	}[q.Get("msg")]
 	if n, ok := TaskNotices[q.Get("msg")]; ok {
 		data.StaffNotice = n
 	}
+	data.StaffError = map[string]string{
+		"clock_already_in": "They're already clocked in.",
+		"clock_not_in":     "They aren't clocked in.",
+		"clock_unknown":    "That staff member no longer exists.",
+		"clock_failed":     "Something went wrong. Please try again.",
+		"clock_bad":        "Something went wrong. Please try again.",
+	}[q.Get("err")]
 	if e, ok := TaskErrors[q.Get("err")]; ok {
-		data.StaffNotice = e
+		data.StaffError = e
 	}
 
 	h.Renderer.OK(w, "staffs", data)
+}
+
+// openShifts loads who is clocked in; nil when unknown.
+func (h *StaffsHandler) openShifts(r *http.Request) map[int]domain.TimeEntry {
+	if h.Clock == nil {
+		return nil
+	}
+	open, err := h.Clock.OpenShifts(r.Context(), workspaceID(r))
+	if err != nil {
+		log.Println("❌ OpenShifts error:", err)
+		return nil
+	}
+	return open
+}
+
+// phoneDigits keeps a leading + and the digits, for tel: and sms: links.
+// A 10-digit US number gets +1.
+func phoneDigits(phone string) string {
+	var b strings.Builder
+	for i, r := range strings.TrimSpace(phone) {
+		if (r >= '0' && r <= '9') || (r == '+' && i == 0) {
+			b.WriteRune(r)
+		}
+	}
+	d := b.String()
+	if len(strings.TrimPrefix(d, "+")) < 3 {
+		return ""
+	}
+	switch {
+	case len(d) == 10 && !strings.HasPrefix(d, "+"):
+		d = "+1" + d
+	case len(d) == 11 && strings.HasPrefix(d, "1"):
+		d = "+" + d
+	}
+	return d
 }
 
 // tasksByStaff loads the workspace's current tasks grouped by staff ID.

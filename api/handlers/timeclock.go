@@ -135,6 +135,15 @@ func (h *TimeClockHandler) act(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TimeClockHandler) redirect(w http.ResponseWriter, r *http.Request, staffID int, msg, errCode string) {
+	// A form elsewhere (the staff page) can ask to come back to itself.
+	if next := safeNext(r.PostFormValue("next"), ""); next != "" {
+		key, value := "msg", "clock_"+msg
+		if errCode != "" {
+			key, value = "err", "clock_"+errCode
+		}
+		http.Redirect(w, r, withParam(next, key, value, staffID), http.StatusSeeOther)
+		return
+	}
 	q := url.Values{}
 	if staffID > 0 {
 		q.Set("staff", strconv.Itoa(staffID))

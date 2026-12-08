@@ -31,6 +31,13 @@ var icons = map[string]string{
 	"alert":      `<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17.2v.1"/>`,
 	"logout":     `<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10"/>`,
 	"close":      `<path d="m6 6 12 12M18 6 6 18"/>`,
+	"phone":      `<path d="M5 3.5h3.2l1.6 4.2-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1 4.2 1.6V17a2.5 2.5 0 0 1-2.7 2.5A15.5 15.5 0 0 1 2.5 6.2 2.5 2.5 0 0 1 5 3.5z"/>`,
+	"message":    `<path d="M4 5.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-4.5 3.5V17.5H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/>`,
+	"mail":       `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>`,
+	"edit":       `<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>`,
+	"trash":      `<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5.5M14 11v5.5"/>`,
+	"back":       `<path d="M15 5 8 12l7 7"/>`,
+	"search":     `<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.5-4.5"/>`,
 }
 
 // Icon returns the named icon as inline SVG, for {{ icon "clock" }}. The
