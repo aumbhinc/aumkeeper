@@ -230,7 +230,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		r, g, b = 148, 163, 184
 	}
 	drawSeal(pdf, tr, margin+sealSize/2, sealTop+sealSize/2, "POWERED BY AUMKEEPER  •  ASSET MANAGEMENT  •  ", r, g, b)
-	pdf.Link(margin, sealTop, sealSize, sealSize, "https://aumkeeper.com")
+	pdf.LinkString(margin, sealTop, sealSize, sealSize, "https://aumkeeper.com")
 	sealBottom := sealTop + sealSize + 3
 	// besideSeal moves text right while it's next to the seal.
 	besideSeal := func() float64 {
