@@ -21,10 +21,20 @@ Refs #146, #41, #55, #62, #42. Internal review checklist, not published terms or
 
 Record approved policy versions, reviewer and date; successful support delivery and escalation test; two-tenant export/deletion tests; public link checks; owner signoff. No legal or operational commitments are approved by this document.
 
+## Staff identifier removal (#156)
 
-## Staff identifier removal
+Before execution, verify that every running application instance uses a release that omits staff SSNs. Review retention and legal holds for backups, snapshots, replicas, and archived WAL. Obtain explicit owner approval for the target instance, database, and maintenance window. Test staff add, edit, and export using the compatible release.
 
-1. Deploy the application that omits SSNs and verify all running instances use it. Confirm that the add and edit workflows and workspace exports work without the legacy fields.
-2. Review retention for primary storage, backups, replicas, and any recovery snapshots. Obtain explicit owner approval for the production purge in #156 before running a separate migration.
-3. Validate the removal on disposable PostgreSQL using sample staff, wage, and attendance records. In production, record aggregate counts and schema checks only. Confirm that staff, wages, and attendance remain intact and that both legacy columns are gone.
-4. Keep the encryption key under its existing controls until any retained copy that contains encrypted identifiers has expired or been removed under the approved policy. A rollback after the purge must use a release that operates without either legacy column.
+The [manual PostgreSQL script](../db/maintenance/purge_staff_ssns.sql) is outside the application migrations. The operator supplies the approved database name as the `expected_database` psql variable. Verify the connected instance independently before running it. The script checks the database name and migration history and removes both legacy columns in one transaction. It then rewrites the live staff table with `VACUUM FULL`, which holds an exclusive lock and requires space for another copy of the table and its indexes.
+
+After approval, use a PostgreSQL service profile for the independently verified instance. Supply the approved database name from the change record.
+
+```sh
+PGSERVICE=approved-aumkeeper-instance psql -X \
+  --set=expected_database=approved_database_name \
+  --file=db/maintenance/purge_staff_ssns.sql
+```
+
+Record only aggregate evidence. Verify that both columns are absent, the rewrite completed, existing payroll and time records are intact, and staff add, edit, and export still work. If the rewrite fails after the column drop commits, the columns remain absent. Retry the script during the maintenance window to finish the rewrite.
+
+Treat retained backups, recovery snapshots, and archived WAL as potentially containing legacy identifiers. Keep the key under its existing controls until those copies have expired or been removed under the approved retention policy. Any recovery from an older snapshot must use an application release compatible with both schemas and repeat the approved purge before the restored database returns to service.
