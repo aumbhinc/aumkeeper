@@ -1,4 +1,4 @@
-CREATE TABLE owner_decisions (
+CREATE TABLE IF NOT EXISTS owner_decisions (
     workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     id TEXT NOT NULL CHECK (id <> ''),
     kind TEXT NOT NULL,
@@ -6,7 +6,7 @@ CREATE TABLE owner_decisions (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
     PRIMARY KEY (workspace_id, id)
 );
-CREATE TABLE owner_decision_audit (
+CREATE TABLE IF NOT EXISTS owner_decision_audit (
     workspace_id BIGINT NOT NULL,
     decision_id TEXT NOT NULL,
     actor_id BIGINT NOT NULL,
