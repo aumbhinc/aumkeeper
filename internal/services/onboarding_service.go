@@ -203,16 +203,25 @@ func (s *OnboardingService) CompleteSignIn(ctx context.Context, token string) (s
 	if !ok {
 		return "", domain.Account{}, ErrLinkInvalid
 	}
+	// Generate the session token before touching the one-time link, so a
+	// random-source failure cannot consume a usable login link.
+	session, sessionHash, err := s.newToken()
+	if err != nil {
+		return "", domain.Account{}, err
+	}
 	now := s.now()
-	user, err := s.repo.ConsumeLoginToken(ctx, hash, now)
+	_, err = s.repo.ConsumeLoginTokenAndCreateSession(ctx, hash, sessionHash, now, now.Add(SessionTTL))
 	if errors.Is(err, repository.ErrNotFound) {
 		return "", domain.Account{}, ErrLinkInvalid
 	}
 	if err != nil {
 		return "", domain.Account{}, err
 	}
-
-	return s.startSession(ctx, user.ID, now)
+	acct, err := s.repo.AccountBySession(ctx, sessionHash, now)
+	if err != nil {
+		return "", domain.Account{}, err
+	}
+	return session, acct, nil
 }
 
 // startSession creates a session for the user and returns its cookie

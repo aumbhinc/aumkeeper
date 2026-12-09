@@ -34,6 +34,9 @@ type AccountRepository interface {
 	// ConsumeLoginToken marks an unused, unexpired link as used, marks the
 	// user's email verified and returns the user. ErrNotFound otherwise.
 	ConsumeLoginToken(ctx context.Context, hash []byte, now time.Time) (domain.User, error)
+	// ConsumeLoginTokenAndCreateSession performs both writes atomically. A failed
+	// session insert leaves the one-time link usable for a retry.
+	ConsumeLoginTokenAndCreateSession(ctx context.Context, linkHash, sessionHash []byte, now, sessionExpires time.Time) (domain.User, error)
 
 	CreateSession(ctx context.Context, userID int, hash []byte, expires time.Time) error
 	// AccountBySession returns the session's user and workspace, or
@@ -144,6 +147,40 @@ func (r *accountRepository) ConsumeLoginToken(ctx context.Context, hash []byte, 
 	}
 	if err != nil {
 		return domain.User{}, fmt.Errorf("consume login token: %w", err)
+	}
+	return u, nil
+}
+
+// ConsumeLoginTokenAndCreateSession ensures an unusable session cannot burn a login link.
+// The data-modifying CTEs belong to one PostgreSQL statement: either the link
+// consumption, email verification and session insertion all succeed, or none do.
+func (r *accountRepository) ConsumeLoginTokenAndCreateSession(ctx context.Context, linkHash, sessionHash []byte, now, sessionExpires time.Time) (domain.User, error) {
+	var u domain.User
+	err := r.repos.DB.QueryRow(ctx, `
+		WITH used AS (
+			UPDATE login_tokens SET used_at = $3
+			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $3
+			RETURNING user_id
+		), verified AS (
+			UPDATE users SET email_verified_at = COALESCE(email_verified_at, $3),
+				updated_at = NOW()
+			WHERE users.id IN (SELECT user_id FROM used)
+			RETURNING id, email, full_name, email_verified_at, created_at
+		), issued AS (
+			INSERT INTO sessions (user_id, token_hash, expires_at)
+			SELECT id, $2, $4 FROM verified
+			RETURNING user_id
+		)
+		SELECT v.id, v.email, v.full_name, v.email_verified_at, v.created_at
+		FROM verified v JOIN issued s ON s.user_id = v.id
+	`, linkHash, sessionHash, now, sessionExpires).Scan(
+		&u.ID, &u.Email, &u.FullName, &u.EmailVerifiedAt, &u.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.User{}, fmt.Errorf("atomic sign-in: %w", err)
 	}
 	return u, nil
 }

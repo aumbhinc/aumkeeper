@@ -87,6 +87,20 @@ func (f *fakeAccounts) ConsumeLoginToken(_ context.Context, h []byte, now time.T
 	return f.userByID(t.userID), nil
 }
 
+func (f *fakeAccounts) ConsumeLoginTokenAndCreateSession(_ context.Context, linkHash, sessionHash []byte, now, _ time.Time) (domain.User, error) {
+	t, ok := f.tokens[string(linkHash)]
+	if !ok || t.used || !now.Before(t.expires) {
+		return domain.User{}, repository.ErrNotFound
+	}
+	if _, collision := f.sessions[string(sessionHash)]; collision {
+		return domain.User{}, errors.New("session token collision")
+	}
+	t.used = true
+	f.tokens[string(linkHash)] = t
+	f.sessions[string(sessionHash)] = t.userID
+	return f.userByID(t.userID), nil
+}
+
 func (f *fakeAccounts) CreateSession(_ context.Context, id int, h []byte, _ time.Time) error {
 	f.sessions[string(h)] = id
 	return nil
