@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -71,5 +73,39 @@ func TestStorefrontSettingsIntegration(t *testing.T) {
 	got, err := PublicStorefront(ctx, pool, s.Slug)
 	if err != nil || got != s {
 		t.Fatalf("storefront changed or failed to reload: %+v, %v", got, err)
+	}
+
+	products := NewProductRepository(New(pool))
+	for _, ws := range []int{a.ID, b.ID} {
+		p, err := products.Create(ctx, domain.Product{
+			WorkspaceID: ws, SKU: "PUBLIC", Name: "Public product",
+			Category: "Grocery", Unit: "each", Price: 12, StockQuantity: 10,
+			Status: domain.ProductStatusActive,
+		}, domain.User{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveOnlinePublishing(ctx, pool, ws, p.ID, OnlinePublishing{Published: true, PriceCents: 1200, Pickup: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := PublicCatalog(ctx, pool, got, 0)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("original catalog: %v %v", before, err)
+	}
+	s.Slug = "store-renamed"
+	if err := SaveStorefront(ctx, pool, a.ID, s); err != nil {
+		t.Fatal(err)
+	}
+	replacement := Storefront{WorkspaceID: b.ID, Slug: got.Slug, DisplayName: "Store B", Enabled: true}
+	if err := SaveStorefront(ctx, pool, b.ID, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := PublicCatalog(ctx, pool, got, 0); err != nil || len(stale) != 0 {
+		t.Fatalf("stale identity leaked replacement catalog: %v %v", stale, err)
+	}
+	fresh, err := PublicCatalog(ctx, pool, replacement, 0)
+	if err != nil || len(fresh) != 1 || fresh[0].ID == before[0].ID {
+		t.Fatalf("replacement catalog: %v %v", fresh, err)
 	}
 }
