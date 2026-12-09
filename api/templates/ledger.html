@@ -99,7 +99,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <section class="topbar">
   <div>
-    <div class="eyebrow">Accounting</div>
+    <div class="eyebrow">Recorded cash activity</div>
     <div class="page-title">Ledger{{ with $v.Label }} · {{ . }}{{ end }}</div>
   </div>
   <div class="actions">
@@ -128,14 +128,14 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 {{ if not $v.Error }}
 <div class="kpis">
-  <div class="kpi"><div class="label">Income</div><div class="value green">{{ currency $v.Income }}</div><div class="sub">Includes paid invoices</div></div>
-  <div class="kpi"><div class="label">Expenses</div><div class="value">{{ currency $v.Expenses }}</div></div>
-  <div class="kpi"><div class="label">Net</div><div class="value{{ if lt $v.Net 0.0 }} red{{ else }} green{{ end }}">{{ if lt $v.Net 0.0 }}−{{ currency (neg $v.Net) }}{{ else }}{{ currency $v.Net }}{{ end }}</div></div>
+  <div class="kpi"><div class="label">Cash in</div><div class="value green">{{ currency $v.Income }}</div><div class="sub">Includes invoice payments</div></div>
+  <div class="kpi"><div class="label">Cash out</div><div class="value">{{ currency $v.Expenses }}</div></div>
+  <div class="kpi"><div class="label">Net cash activity</div><div class="value{{ if lt $v.Net 0.0 }} red{{ else }} green{{ end }}">{{ if lt $v.Net 0.0 }}−{{ currency (neg $v.Net) }}{{ else }}{{ currency $v.Net }}{{ end }}</div></div>
 </div>
 
 <div class="grid2">
   <section class="panel">
-    <div class="panel-header"><div class="panel-title">Income by category</div></div>
+    <div class="panel-header"><div class="panel-title">Cash in by category</div></div>
     <div class="rank">
       {{ range $v.IncomeByCategory }}
       <div class="row"><span>{{ .Name }}</span><span>{{ currency .Amount }}</span></div>
@@ -144,7 +144,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     </div>
   </section>
   <section class="panel">
-    <div class="panel-header"><div class="panel-title">Expenses by category</div></div>
+    <div class="panel-header"><div class="panel-title">Cash out by category</div></div>
     <div class="rank">
       {{ range $v.ExpenseByCategory }}
       <div class="row"><span>{{ .Name }}</span><span>{{ currency .Amount }}</span></div>

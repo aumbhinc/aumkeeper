@@ -100,9 +100,8 @@ func rangePresets(path string, today, from, to time.Time) []render.ReportPreset 
 func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.Label = s.From.Format("Jan 2, 2006") + " – " + s.To.Format("Jan 2, 2006")
 	v.Orders, v.Sales = s.Orders, s.Sales
-	if s.Orders > 0 {
-		v.AverageOrder = math.Round(s.Sales/float64(s.Orders)*100) / 100
-	}
+	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
+	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
 	v.Invoiced, v.Collected = s.Invoiced, s.Collected
 	v.Outstanding, v.Overdue, v.OverdueCount = s.Outstanding, s.Overdue, s.OverdueCount
 	v.StaffHours = strconv.FormatFloat(math.Round(s.StaffHours*10)/10, 'f', 1, 64)
@@ -110,10 +109,11 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 
 	max := 0.0
 	for _, d := range s.DailySales {
-		max = math.Max(max, d.Amount)
+		max = math.Max(max, math.Abs(d.Amount))
+		v.HasNegativeDays = v.HasNegativeDays || d.Amount < 0
 	}
 	for _, d := range s.DailySales {
-		v.Days = append(v.Days, render.DayBar{Label: d.Day.Format("Jan 2"), Amount: d.Amount, Pct: pct(d.Amount, max)})
+		v.Days = append(v.Days, render.DayBar{Label: d.Day.Format("Jan 2"), Amount: d.Amount, Pct: pct(math.Abs(d.Amount), max)})
 	}
 	if n := len(v.Days); n > 0 {
 		v.AxisStart, v.AxisEnd = v.Days[0].Label, v.Days[n-1].Label

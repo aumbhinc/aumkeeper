@@ -152,6 +152,10 @@ a.banner:active{transform:scale(.99)}
 .chart .bar{width:100%;border-radius:6px;background:color-mix(in srgb,var(--tint) 30%,transparent);min-height:4px;transform-origin:bottom;animation:grow .7s var(--ease) both}
 .chart .bar.none{background:var(--fill)}
 .chart .today .bar{background:var(--tint)}
+.chart.signed .track{position:relative}
+.chart.signed .track::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--label-3)}
+.chart.signed .bar{position:absolute;bottom:50%;animation:none;min-height:0}
+.chart.signed .bar.negative{top:50%;bottom:auto;background:#db747d}
 .chart .day{font-size:12px;color:var(--label-3)}
 .chart .today .day{color:var(--tint);font-weight:700}
 @keyframes grow{from{transform:scaleY(0)}}
@@ -426,16 +430,16 @@ a.row:active{background:var(--fill-2)}
       {{ else }}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
-        <p class="note">Sales are not the same as cash collected or profit.</p>
+        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
           {{ with $d.TodayTrend }}<span class="{{ if .Up }}up{{ else if .Down }}down{{ end }}">{{ .Text }}</span>{{ end }}
         </div>
-        <div class="chart" role="img" aria-label="Sales in the last 7 days:{{ range $d.Week }} {{ .Label }} {{ .Amount }}.{{ end }}">
+        <div class="chart{{ if $d.WeekHasNegative }} signed{{ end }}" role="img" aria-label="Net sales in the last 7 days:{{ range $d.Week }} {{ .Label }} {{ .Amount }}.{{ end }}">
           {{ range $d.Week }}
           <div class="col-bar{{ if .Today }} today{{ end }}" title="{{ .Label }}: {{ .Amount }}">
-            <div class="track"><div class="bar{{ if not .Percent }} none{{ end }}" style="height:{{ if .Percent }}{{ .Percent }}{{ else }}4{{ end }}%"></div></div>
+            <div class="track"><div class="bar{{ if .Negative }} negative{{ end }}{{ if not .Percent }} none{{ end }}" style="height:{{ if $d.WeekHasNegative }}calc({{ .Percent }}% / 2){{ else if .Percent }}{{ .Percent }}%{{ else }}4%{{ end }}"></div></div>
             <span class="day">{{ if .Today }}Today{{ else }}{{ .Label }}{{ end }}</span>
           </div>
           {{ end }}

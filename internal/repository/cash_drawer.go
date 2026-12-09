@@ -89,20 +89,8 @@ func readDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time) (domain.C
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT p.id, 0, i.id, i.number, p.method, (p.amount*100)::bigint
-		FROM invoice_payments p
-		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id
-		JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
-		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
-		WHERE p.workspace_id = $1 AND p.paid_on = $2 AND i.status <> 'void'
-		UNION ALL
-		SELECT p.id, r.id, i.id, i.number, t.method, -t.amount_cents
-		FROM sale_reversal_tenders t
-		JOIN sale_reversals r ON r.id = t.reversal_id
-		JOIN orders o ON o.id = r.order_id
-		JOIN invoice_payments p ON p.id = t.payment_id AND p.workspace_id = o.workspace_id
-		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id AND i.order_id = o.id
-		WHERE o.workspace_id = $1 AND r.reversal_date = $2
+		SELECT payment_id, COALESCE(reversal_id, 0), invoice_id, invoice_number, method, cents
+		FROM financial_tender_events WHERE workspace_id = $1 AND business_date = $2
 		ORDER BY 2, 1`, ws, date)
 	if err != nil {
 		return d, err

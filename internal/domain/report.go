@@ -7,13 +7,17 @@ import "time"
 type ExecutiveSummary struct {
 	From, To time.Time
 
-	// Sales: orders dated in the range that are not cancelled, before sales
-	// tax (the tax collected is owed to the state, not earned).
-	Orders     int
-	Sales      float64
-	DailySales []DailyAmount // one per day in the range
+	// Sales are fulfilled orders less reversals, excluding sales tax.
+	Orders             int
+	Sales              float64
+	DailySales         []DailyAmount // one per day in the range
+	SalesTax           float64
+	GrossProfit        float64
+	GrossProfitKnown   bool
+	MissingSalesCosts  int64
+	MissingReturnCosts int64
 
-	// Invoices issued in the range (not void) and payments received in it.
+	// Invoices issued in the range (not void) and net payments received in it.
 	Invoiced  float64
 	Collected float64
 

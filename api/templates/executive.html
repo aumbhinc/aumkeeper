@@ -56,9 +56,13 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .kpi .value{font-size:1.35rem;font-weight:650;margin-top:6px;font-variant-numeric:tabular-nums}
 .kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
 .kpi .value.red{color:var(--red)}
-.chart{display:flex;align-items:flex-end;gap:2px;height:160px;padding:18px}
-.chart .bar{flex:1;background:#bfdbfe;border-radius:4px 4px 0 0;min-width:2px;position:relative}
-.chart .bar:hover{background:var(--blue)}
+.chart{display:flex;gap:2px;height:160px;padding:18px;overflow-x:auto}
+.chart .slot{flex:1;min-width:2px;position:relative}
+.chart .bar{position:absolute;inset-inline:0;bottom:0;background:#bfdbfe;border-radius:4px 4px 0 0}
+.chart .slot:hover .bar{background:var(--blue)}
+.chart.signed .slot::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--line)}
+.chart.signed .bar{bottom:50%}
+.chart.signed .bar.negative{top:50%;bottom:auto;background:#e78c92;border-radius:0 0 4px 4px}
 .axis{display:flex;justify-content:space-between;padding:0 18px 14px;font-size:11px;color:var(--muted)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0 20px 20px}
 .grid2 .panel{margin:0}
@@ -109,23 +113,33 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 {{ with $v.Error }}<div class="alert" role="alert">{{ . }}</div>{{ else }}
 
 <div class="kpis">
-  <div class="kpi"><div class="label">Sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} order{{ if ne $v.Orders 1 }}s{{ end }} · avg {{ currency $v.AverageOrder }}</div></div>
-  <div class="kpi"><div class="label">Collected</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">{{ currency $v.Invoiced }} invoiced</div></div>
+  <div class="kpi"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
+  <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
+  <div class="kpi"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+  <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
+  <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
   <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
   <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
 </div>
 
 <section class="panel">
-  <div class="panel-header"><div><div class="panel-title">Daily sales</div><div class="panel-sub">Orders by order date, excluding cancelled</div></div></div>
-  <div class="chart" role="img" aria-label="Daily sales chart">
-    {{ range $v.Days }}<div class="bar" style="height:{{ .Pct }}%" title="{{ .Label }}: {{ currency .Amount }}"></div>{{ end }}
+  <div class="panel-header"><div><div class="panel-title">Daily sales</div><div class="panel-sub">Fulfilled sales and reversals by business date</div></div></div>
+  <div class="chart{{ if $v.HasNegativeDays }} signed{{ end }}" role="img" aria-label="Daily net sales chart">
+    {{ range $v.Days }}<div class="slot" title="{{ .Label }} · {{ currency .Amount }}"><div class="bar{{ if lt .Amount 0.0 }} negative{{ end }}" style="height:{{ if $v.HasNegativeDays }}calc({{ .Pct }}% / 2){{ else }}{{ .Pct }}%{{ end }}"></div></div>{{ end }}
   </div>
-  {{ if $v.Days }}<div class="axis"><span>{{ $v.AxisStart }}</span><span>{{ $v.AxisEnd }}</span></div>{{ end }}
+  {{ if $v.Days }}
+  <div class="axis"><span>{{ $v.AxisStart }}</span><span>{{ $v.AxisEnd }}</span></div>
+  <details class="rank">
+    <summary>Daily totals</summary>
+    <table><thead><tr><th scope="col">Business date</th><th class="num" scope="col">Net sales</th></tr></thead>
+    <tbody>{{ range $v.Days }}<tr><td>{{ .Label }}</td><td class="num">{{ currency .Amount }}</td></tr>{{ end }}</tbody></table>
+  </details>
+  {{ end }}
 </section>
 
 <div class="grid2">
   <section class="panel">
-    <div class="panel-header"><div class="panel-title">Top products</div></div>
+    <div class="panel-header"><div class="panel-title">Products by net sales</div></div>
     <div class="rank">
       {{ range $v.TopProducts }}
       <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span>{{ currency .Amount }}</span></div>
@@ -134,7 +148,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     </div>
   </section>
   <section class="panel">
-    <div class="panel-header"><div class="panel-title">Top customers</div></div>
+    <div class="panel-header"><div class="panel-title">Customers by net sales</div></div>
     <div class="rank">
       {{ range $v.TopCustomers }}
       <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span>{{ currency .Amount }}</span></div>

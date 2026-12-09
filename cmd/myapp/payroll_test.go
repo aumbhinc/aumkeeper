@@ -118,8 +118,8 @@ func TestPayrollFlow(t *testing.T) {
 	}
 	loc := rec.Header().Get("Location")
 	id := strings.TrimPrefix(strings.Split(loc, "&")[0], "/payroll?id=")
-	if body := get(loc); !strings.Contains(body, "Pay run saved") || !strings.Contains(body, "Mark paid") {
-		t.Fatal("saved run should be shown as a draft with Mark paid")
+	if body := get(loc); !strings.Contains(body, "Pay run saved") || !strings.Contains(body, "Record as paid") {
+		t.Fatal("saved run should be shown as a draft with Record as paid")
 	}
 	if rec := post("/payroll", url.Values{"start": {startText}, "weeks": {"1"}}); rec.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(rec.Body.String(), "already exists") {

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type ReportRepository interface {
@@ -25,31 +27,39 @@ func NewReportRepository(r *Repositories) ReportRepository {
 }
 
 func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error) {
-	db := r.repos.DB
 	s := domain.ExecutiveSummary{From: from, To: to}
-
-	if err := db.QueryRow(ctx, `
-		SELECT COUNT(*), COALESCE(SUM(total - tax), 0)::float8
-		FROM orders
-		WHERE workspace_id = $1 AND status <> 'cancelled' AND order_date BETWEEN $2 AND $3`,
-		ws, from, to).Scan(&s.Orders, &s.Sales); err != nil {
-		return s, fmt.Errorf("sales: %w", err)
+	db, err := r.repos.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return s, err
 	}
-
+	defer db.Rollback(ctx)
 	rows, err := db.Query(ctx, `
-		SELECT d::date, COALESCE(SUM(o.total - o.tax), 0)::float8
+		WITH daily AS (
+			SELECT business_date, SUM(sale_count) AS orders,
+			       SUM(net_cents) AS net, SUM(tax_cents) AS tax
+			FROM financial_sales_events
+			WHERE workspace_id = $1 AND business_date BETWEEN $2::date AND $3::date
+			GROUP BY business_date
+		)
+		SELECT d::date, COALESCE(e.orders, 0), COALESCE(e.net, 0)::bigint, COALESCE(e.tax, 0)::bigint
 		FROM generate_series($2::date, $3::date, interval '1 day') d
-		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date = d::date
-		GROUP BY d ORDER BY d`, ws, from, to)
+		LEFT JOIN daily e ON e.business_date = d::date ORDER BY d`, ws, from, to)
 	if err != nil {
 		return s, fmt.Errorf("daily sales: %w", err)
 	}
+	var netCents, taxCents int64
 	for rows.Next() {
 		var d domain.DailyAmount
-		if err := rows.Scan(&d.Day, &d.Amount); err != nil {
+		var count int
+		var net, tax int64
+		if err := rows.Scan(&d.Day, &count, &net, &tax); err != nil {
 			rows.Close()
 			return s, fmt.Errorf("scan day: %w", err)
 		}
+		s.Orders += count
+		netCents += net
+		taxCents += tax
+		d.Amount = domain.Dollars(net)
 		s.DailySales = append(s.DailySales, d)
 	}
 	rows.Close()
@@ -57,12 +67,20 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 		return s, fmt.Errorf("daily sales: %w", err)
 	}
 
+	s.Sales, s.SalesTax = domain.Dollars(netCents), domain.Dollars(taxCents)
+	profit, err := readProfit(ctx, db, ws, from, to)
+	if err != nil {
+		return s, err
+	}
+	gross, known := profit.GrossProfit()
+	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
+	s.MissingSalesCosts, s.MissingReturnCosts = profit.MissingOrders, profit.MissingReversals
+
 	if err := db.QueryRow(ctx, `
 		SELECT
 		  COALESCE(SUM(amount) FILTER (WHERE status <> 'void' AND issue_date BETWEEN $2 AND $3), 0)::float8,
-		  (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p
-		     JOIN invoices pi ON pi.id = p.invoice_id
-		     WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on BETWEEN $2 AND $3),
+		  (SELECT (COALESCE(SUM(cents), 0) / 100.0)::float8 FROM financial_tender_events
+		     WHERE workspace_id = $1 AND business_date BETWEEN $2 AND $3),
 		  COALESCE(SUM(amount - amount_paid) FILTER (WHERE status = 'unpaid'), 0)::float8,
 		  COALESCE(SUM(amount - amount_paid) FILTER (WHERE status = 'unpaid' AND due_date < $4), 0)::float8,
 		  COUNT(*) FILTER (WHERE status = 'unpaid' AND due_date < $4)
@@ -87,19 +105,15 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 		}
 		return out, rows.Err()
 	}
-	if s.TopProducts, err = ranked(`
-		SELECT i.name, SUM(i.quantity)::int, SUM(i.line_total)::float8
-		FROM order_items i JOIN orders o ON o.id = i.order_id
-		WHERE o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date BETWEEN $2 AND $3
-		GROUP BY i.product_id, i.name
-		ORDER BY 3 DESC, 1 LIMIT 5`); err != nil {
+	if s.TopProducts, err = ranked(topProductsSQL); err != nil {
 		return s, fmt.Errorf("top products: %w", err)
 	}
 	if s.TopCustomers, err = ranked(`
 		SELECT COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       COUNT(*)::int, SUM(o.total - o.tax)::float8
-		FROM orders o JOIN customers c ON c.id = o.customer_id
-		WHERE o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date BETWEEN $2 AND $3
+		       SUM(e.sale_count)::int, (SUM(e.net_cents) / 100.0)::float8
+		FROM financial_sales_events e
+		JOIN customers c ON c.id = e.customer_id AND c.workspace_id = e.workspace_id
+		WHERE e.workspace_id = $1 AND e.business_date BETWEEN $2 AND $3
 		GROUP BY c.id
 		ORDER BY 3 DESC, 1 LIMIT 5`); err != nil {
 		return s, fmt.Errorf("top customers: %w", err)
@@ -138,3 +152,36 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 
 	return s, nil
 }
+
+// Allocate the same whole-order discount across lines that the refund path
+// uses. A partial refund takes the difference between cumulative quantities
+// before and after the return. Earlier refunds still count toward rounding
+// when only a later reversal is in the report range.
+const topProductsSQL = `
+	WITH orders_in_scope AS (
+		SELECT o.id, o.order_date, (o.total - o.tax) * 100 AS net, o.subtotal
+		FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
+		  AND (o.order_date BETWEEN $2 AND $3 OR EXISTS (
+		    SELECT 1 FROM sale_reversals r WHERE r.order_id = o.id AND r.reversal_date BETWEEN $2 AND $3
+		  ))
+	), lines AS (
+		SELECT i.id, i.product_id, i.name, i.quantity, o.order_date,
+		       COALESCE(FLOOR(o.net * SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) / NULLIF(o.subtotal, 0))
+		              - FLOOR(o.net * (SUM(i.line_total) OVER (PARTITION BY o.id ORDER BY i.id) - i.line_total)
+		                               / NULLIF(o.subtotal, 0)), 0) AS net_cents
+		FROM orders_in_scope o JOIN order_items i ON i.order_id = o.id
+	), returns AS (
+		SELECT i.product_id, i.name, r.reversal_date, -ri.quantity AS units, i.quantity,
+		       i.net_cents, SUM(ri.quantity) OVER (PARTITION BY i.id ORDER BY r.id) AS returned
+		FROM lines i JOIN sale_reversal_items ri ON ri.item_id = i.id
+		JOIN sale_reversals r ON r.id = ri.reversal_id
+	), events AS (
+		SELECT product_id, name, quantity AS units, net_cents FROM lines WHERE order_date BETWEEN $2 AND $3
+		UNION ALL
+		SELECT product_id, name, units,
+		       FLOOR(net_cents * (returned + units) / quantity) - FLOOR(net_cents * returned / quantity)
+		FROM returns WHERE reversal_date BETWEEN $2 AND $3
+	)
+	SELECT name, SUM(units)::int, (SUM(net_cents) / 100.0)::float8 FROM events
+	GROUP BY product_id, name
+	ORDER BY 3 DESC, 1, product_id LIMIT 5`

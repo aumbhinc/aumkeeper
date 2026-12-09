@@ -275,29 +275,31 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	weekday := o.Now.Format("Monday")
 	v.TodayTrend = trend(b.SalesToday, b.SalesWeekAgo, "last "+weekday)
 	if v.TodayTrend.Text == "" && b.SalesToday == 0 {
-		v.TodayTrend.Text = "No sales yet today"
+		v.TodayTrend.Text = "Net sales are zero today"
 	} else if v.TodayTrend.Text == "" {
-		v.TodayTrend.Text = "Nothing sold last " + weekday
+		v.TodayTrend.Text = "Net sales last " + weekday + " were " + render.USD(b.SalesWeekAgo)
 	}
 	prevMonth := o.Now.AddDate(0, 0, 1-o.Now.Day()).AddDate(0, -1, 0).Format("January")
 	v.MonthTrend = trend(b.SalesMonth, b.SalesPrevMonth, "this point in "+prevMonth)
 
 	var best, total float64
 	for _, d := range b.Last7 {
-		best = max(best, d.Amount)
+		best = max(best, math.Abs(d.Amount))
+		v.WeekHasNegative = v.WeekHasNegative || d.Amount < 0
 		total += d.Amount
 	}
 	v.WeekTotal = render.USD(total)
 	today := o.Now.Format("2006-01-02")
 	for _, d := range b.Last7 {
 		bar := render.DashboardBar{
-			Label:  d.Day.Format("Mon"),
-			Amount: render.USD(d.Amount),
-			Today:  d.Day.Format("2006-01-02") == today,
+			Label:    d.Day.Format("Mon"),
+			Amount:   render.USD(d.Amount),
+			Today:    d.Day.Format("2006-01-02") == today,
+			Negative: d.Amount < 0,
 		}
-		if best > 0 && d.Amount > 0 {
+		if best > 0 && d.Amount != 0 {
 			// At least a sliver, so a small day is still visible.
-			bar.Percent = max(6, int(math.Round(100*d.Amount/best)))
+			bar.Percent = max(6, int(math.Round(100*math.Abs(d.Amount)/best)))
 		}
 		v.Week = append(v.Week, bar)
 	}

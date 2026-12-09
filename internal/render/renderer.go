@@ -270,14 +270,19 @@ type ExecutiveView struct {
 	Label    string
 	Presets  []ReportPreset
 
-	Orders       int
-	Sales        float64
-	AverageOrder float64
-	Invoiced     float64
-	Collected    float64
-	Outstanding  float64
-	Overdue      float64
-	OverdueCount int
+	Orders             int
+	Sales              float64
+	SalesTax           float64
+	GrossProfit        float64
+	GrossProfitKnown   bool
+	MissingSalesCosts  int64
+	MissingReturnCosts int64
+	HasNegativeDays    bool
+	Invoiced           float64
+	Collected          float64
+	Outstanding        float64
+	Overdue            float64
+	OverdueCount       int
 
 	Days []DayBar
 	// AxisStart / AxisEnd label the chart's first and last day.
@@ -436,22 +441,23 @@ type DashboardView struct {
 	Date     string // "Tuesday, December 8"
 
 	// Money (owners and admins). MoneyFailed hides it with a short note.
-	CollectedToday string
-	CollectedMonth string
-	GrossProfit    string
-	ProfitNote     string
-	MoneyFailed    bool
-	SalesToday     string
-	OrdersToday    int
-	TodayTrend     Trend
-	Week           []DashboardBar // the last 7 days, ending today
-	WeekTotal      string
-	SalesMonth     string
-	OrdersMonth    int
-	MonthTrend     Trend
-	Owed           string
-	Overdue        string // "" when nothing is past due
-	RecentOrders   []DashboardOrder
+	CollectedToday  string
+	CollectedMonth  string
+	GrossProfit     string
+	ProfitNote      string
+	MoneyFailed     bool
+	SalesToday      string
+	OrdersToday     int
+	TodayTrend      Trend
+	Week            []DashboardBar // the last 7 days, ending today
+	WeekTotal       string
+	WeekHasNegative bool
+	SalesMonth      string
+	OrdersMonth     int
+	MonthTrend      Trend
+	Owed            string
+	Overdue         string // "" when nothing is past due
+	RecentOrders    []DashboardOrder
 
 	// Attention lists what needs someone today; empty means all caught up.
 	Attention []AttentionItem
@@ -493,10 +499,11 @@ type Trend struct {
 
 // DashboardBar is one day of the sales chart.
 type DashboardBar struct {
-	Label   string // "Mon"
-	Amount  string // "$120.00"
-	Percent int    // height relative to the best day; 0 for none
-	Today   bool
+	Label    string // "Mon"
+	Amount   string // "$120.00"
+	Percent  int    // height relative to the largest absolute amount
+	Negative bool
+	Today    bool
 }
 
 // AttentionItem is one thing that needs doing, linking to where it's done.
