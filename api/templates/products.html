@@ -242,6 +242,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 <main class="page">
   <div class="head">
     <h1 id="title">Products</h1>
+    {{ if .ProductsCanSeeCost }}<a class="btn plain" href="/online-store/products">Publish online</a>{{ end }}
     <div class="head-actions">
       <a class="btn plain" href="/products/catalog">Share Catalog</a>
       <a class="btn primary" href="/addproduct">Add Product</a>
