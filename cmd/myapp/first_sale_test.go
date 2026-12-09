@@ -164,10 +164,17 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	setup := url.Values{"fullName": {"Jane Owner"}, "businessName": {"First Sale Shop"}, "state": {"Texas"}}
 	welcome := redirect("create workspace", post("/onboarding", setup, owner), "/dashboard?welcome=1")
 	page("owner dashboard", welcome, owner, "First Sale Shop")
-	page("product form", "/addproduct", owner, "Product name")
+	page("empty sale", "/addorder", owner, `href="/addproduct?next=order"`)
+	page("product form from sale", "/addproduct?next=order", owner, "Product name", `action="/addproduct?next=order"`, "Save and return to sale")
+	invalidProduct := post("/addproduct?next=order", url.Values{"name": {"Breakfast Tea"}}, owner)
+	if invalidProduct.Code != http.StatusUnprocessableEntity || !strings.Contains(invalidProduct.Body.String(), "Enter at least 1 in stock") ||
+		!strings.Contains(invalidProduct.Body.String(), "Enter the selling price") ||
+		!strings.Contains(invalidProduct.Body.String(), `action="/addproduct?next=order"`) {
+		t.Fatal("sale product form should require price and stock while preserving the return path")
+	}
 	product := url.Values{"name": {"Breakfast Tea"}, "sku": {"START-TEA"}, "price": {"10.00"}, "cost": {"4.00"}, "stockQuantity": {"5"}}
-	productList := redirect("add product", post("/addproduct", product, owner), "/products?msg=added")
-	page("product list", productList, owner, "Breakfast Tea", "START-TEA")
+	salePath := redirect("add product and return to sale", post("/addproduct?next=order", product, owner), "/addorder?product=")
+	page("product list", "/products", owner, "Breakfast Tea", "START-TEA")
 	invalidTax := post("/addorder/tax", url.Values{"rate": {"31"}}, owner)
 	if invalidTax.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid tax rate: got %d", invalidTax.Code)
@@ -175,8 +182,8 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	if rec := post("/addorder/tax", url.Values{"rate": {"8.25"}}, owner); rec.Code != http.StatusOK {
 		t.Fatalf("set sales tax: got %d", rec.Code)
 	}
-	pos := page("new sale", "/addorder", owner, "Breakfast Tea", "Walk-in customer")
-	tile := regexp.MustCompile(`class="tile" data-id="([0-9]+)" data-name="Breakfast Tea"`).FindStringSubmatch(pos)
+	pos := page("new sale", salePath, owner, "Breakfast Tea", "Walk-in customer", "Product saved.", "data-just-added")
+	tile := regexp.MustCompile(`class="tile" data-id="([0-9]+)" data-just-added="true" data-name="Breakfast Tea"`).FindStringSubmatch(pos)
 	submissionToken := regexp.MustCompile(`name="token" id="token" value="([^"]+)"`)
 	saleToken := submissionToken.FindStringSubmatch(pos)
 	if len(tile) != 2 || len(saleToken) != 2 {

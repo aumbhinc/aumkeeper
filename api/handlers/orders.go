@@ -616,6 +616,7 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 				Search: strings.ToLower(strings.Join([]string{name, c.Company, c.Email, c.PhoneNumber}, " ")),
 			})
 		}
+		newProductID, _ := strconv.Atoi(r.URL.Query().Get("product"))
 		products, err := h.Products.ListProducts(r.Context(), ws)
 		if err != nil {
 			log.Println("❌ ListProducts error:", err)
@@ -624,6 +625,10 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 		for _, p := range products {
 			if p.Status != domain.ProductStatusActive {
 				continue
+			}
+			if p.ID == newProductID {
+				view.NewProductID = p.ID
+				view.ProductImageFailed = r.URL.Query().Get("error") == "image-type"
 			}
 			sell, codes, packNames := sellJSON(p)
 			view.Products = append(view.Products, render.OrderOption{

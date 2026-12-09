@@ -67,6 +67,16 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		product, fieldErrs := productFromForm(form)
+		fromSale := r.URL.Query().Get("next") == "order"
+		if fromSale {
+			if form.Price == "" {
+				fieldErrs["price"] = "Enter the selling price, including 0.00 for a free item."
+			}
+			if product.StockQuantity == 0 && fieldErrs["stockQuantity"] == "" {
+				fieldErrs["stockQuantity"] = "Enter at least 1 in stock to sell this product."
+			}
+			product.Status = domain.ProductStatusActive
+		}
 		if imageData != nil {
 			if _, err := services.CheckProductImage(imageData); err != nil {
 				fieldErrs["image"] = err.Error()
@@ -98,14 +108,18 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		log.Printf("✅ Product created: id=%d sku=%s", created.ID, created.SKU)
+		destination := "/products?msg=added"
+		if fromSale {
+			destination = "/addorder?product=" + strconv.Itoa(created.ID)
+		}
 		if imageData != nil {
 			if _, err := h.ProductService.SetProductImage(r.Context(), created.WorkspaceID, created.ID, imageData); err != nil {
 				log.Println("❌ SetProductImage error:", err)
-				http.Redirect(w, r, "/products?msg=added&error=image-type", http.StatusSeeOther)
+				http.Redirect(w, r, destination+"&error=image-type", http.StatusSeeOther)
 				return
 			}
 		}
-		http.Redirect(w, r, "/products?msg=added", http.StatusSeeOther)
+		http.Redirect(w, r, destination, http.StatusSeeOther)
 
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -155,11 +169,12 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 
 func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, status int, form render.ProductFormData, errs map[string]string) {
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
-		Account:     accountFor(r),
-		Title:       "Add Product",
-		Description: "Create a catalog item",
-		Page:        "addproduct",
-		ProductForm: form,
-		Errors:      errs,
+		Account:         accountFor(r),
+		Title:           "Add Product",
+		Description:     "Create a catalog item",
+		Page:            "addproduct",
+		ProductForm:     form,
+		ProductFromSale: r.URL.Query().Get("next") == "order",
+		Errors:          errs,
 	})
 }

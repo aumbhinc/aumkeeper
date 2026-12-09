@@ -56,6 +56,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .head{display:flex;align-items:center;gap:12px;min-height:52px;margin-bottom:6px}
 .back{display:inline-flex;align-items:center;gap:2px;min-height:44px;padding-right:6px;color:var(--tint)}
 .back .ic{transform:rotate(180deg)}
+.head{flex-wrap:wrap}
+.new-product{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 10px;border:1px solid var(--sep);border-radius:12px;background:var(--card);color:var(--tint);font-weight:600;font-size:14px}
+.new-product .ic{width:18px;height:18px}
 .head h1{font-size:22px;line-height:1.1;font-weight:700;letter-spacing:-.01em;margin:0}
 .head .who{font-size:14px;color:var(--label-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .head .grow{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -95,28 +98,29 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 /* Product tiles */
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px}
 @media (max-width:699px){ .tiles{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))} }
-.tile{position:relative;display:flex;flex-direction:column;text-align:left;border:0;padding:0;background:var(--card);border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--sep);transition:transform .12s var(--ease),box-shadow .15s}
-.tile:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--tint) 40%,var(--sep))}
-.tile:active{transform:scale(.97)}
-.tile .pic{aspect-ratio:16/10;background:var(--fill-2);display:grid;place-items:center;color:var(--label-3)}
-.tile .pic img{width:100%;height:100%;object-fit:cover;display:block}
-.tile .pic.noimg{display:none}
-.tile .info{padding:10px 12px 12px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:92px}
-.tile .t{font-size:15px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.tile .sku{font-size:12px;color:var(--label-3)}
+.product-card{min-width:0;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--sep);border-radius:14px}
+.tile{position:relative;width:100%;min-width:0;display:flex;flex-direction:column;flex:1;text-align:left;border:0;padding:0;background:var(--card);border-radius:13px;overflow:hidden;transition:box-shadow .15s;cursor:pointer}
+.tile:not(.out):hover{box-shadow:inset 0 0 0 1px var(--tint)}
+.tile.out{cursor:default}
+.tile .pic{position:relative;flex:none;width:100%;aspect-ratio:16/10;overflow:hidden;background:var(--fill-2);display:grid;place-items:center;color:var(--label-3)}
+.tile .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.tile .info{width:100%;min-width:0;padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.tile .t{font-size:15px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+.tile .sku{font-size:12px;color:var(--label-3);overflow-wrap:anywhere}
 .tile .packs{color:var(--tint);font-weight:600}
 .unit-sel{height:44px;border:1px solid var(--sep);border-radius:10px;background:var(--card);padding:0 8px;font-size:15px;max-width:150px}
 .line .why{font-size:12px;color:var(--green);font-weight:600}
-.tile .row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-top:auto}
+.tile .row{display:flex;align-items:baseline;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;margin-top:auto}
 .tile .p{font-size:16px;font-weight:700}
-.tile .s{font-size:12px;color:var(--label-2);white-space:nowrap}
+.tile .s{font-size:12px;color:var(--label-2)}
 .tile .s.low{color:var(--orange);font-weight:600}
 .tile .s.out{color:var(--red);font-weight:600}
-.tile.out{opacity:.5}
-.tile .badge{position:absolute;top:8px;right:8px;min-width:28px;height:28px;padding:0 8px;border-radius:14px;background:var(--tint);color:#fff;font-size:14px;font-weight:700;display:grid;place-items:center;transform:scale(0);transition:transform .2s var(--ease)}
-.tile.in .badge{transform:scale(1)}
-.tile.in{box-shadow:0 0 0 2px var(--tint)}
-.tile.in .t{padding-right:30px}
+.tile .add-label{min-height:36px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:10px;background:var(--tint-soft);color:var(--tint);font-size:14px;font-weight:650}
+.tile .add-label .ic{width:16px;height:16px}
+.tile .badge{display:none;font-size:12px;font-weight:650;color:var(--tint)}
+.tile.in .badge{display:block}
+.tile.in{box-shadow:inset 0 0 0 2px var(--tint)}
+.stock-link{display:flex;align-items:center;justify-content:center;min-height:44px;margin:0 12px 10px;border:1px solid var(--sep);border-radius:10px;color:var(--tint);font-size:14px;font-weight:600}
 .none{padding:24px 8px;text-align:center;color:var(--label-2)}
 .keys{margin-top:14px;font-size:13px;color:var(--label-3);display:none;gap:14px;flex-wrap:wrap}
 @media (min-width:1024px) and (pointer:fine){ .keys{display:flex} }
@@ -155,14 +159,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 /* Cart lines */
 .cart-empty{padding:32px 20px;text-align:center;color:var(--label-2)}
 .cart-empty .ic{width:32px;height:32px;margin:0 auto 8px;color:var(--label-3)}
-.line{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:12px 14px;border-bottom:1px solid var(--sep)}
+.line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:12px 14px;border-bottom:1px solid var(--sep)}
 .line.flash{animation:flash .6s var(--ease)}
 @keyframes flash{from{background:var(--tint-soft)}to{background:transparent}}
+.line .item{display:flex;align-items:center;gap:10px;min-width:0}
+.line .item > div{min-width:0}
+.line .thumb{flex:none;width:46px;height:46px;object-fit:contain;background:var(--fill-2);border-radius:10px}
 .line .t{font-weight:600;overflow-wrap:anywhere;line-height:1.25}
-.line .d{font-size:13px;color:var(--label-2)}
+.line .d{font-size:13px;color:var(--label-2);overflow-wrap:anywhere}
 .line .amt{font-weight:700;text-align:right;align-self:start}
 .line .was{font-size:13px;color:var(--label-3);text-decoration:line-through;text-align:right}
-.line .ctl{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:6px}
+.line .ctl{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap}
 .stepper{display:inline-flex;align-items:center;background:var(--fill);border-radius:12px;height:44px}
 .stepper button{width:44px;height:44px;border:0;background:none;font-size:22px;line-height:1;color:var(--tint);display:grid;place-items:center;border-radius:12px}
 .stepper button:hover{background:var(--fill-2)}
@@ -301,6 +308,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       <h1>New sale</h1>
       {{ with $v.Cashier }}<span class="who">Cashier: {{ . }}</span>{{ end }}
     </div>
+    <a class="new-product" href="/addproduct?next=order">{{ icon "plus" }}Add product</a>
   </div>
 
   {{ with index $errs "form" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
@@ -314,7 +322,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ if $v.Unavailable }}
   <div class="alert" role="alert">Sales are unavailable right now. Please try again in a minute.</div>
   {{ else if not $v.Products }}
-  <div class="empty-card">To make a sale you need something to sell. <a href="/addproduct">Add your first product</a>.</div>
+  <div class="empty-card">To make a sale you need something to sell. <a href="/addproduct?next=order">Add your first product</a>.</div>
   {{ else }}
   <form method="POST" action="/addorder" id="orderForm" novalidate
         data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}"
@@ -332,6 +340,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       <h1>New sale</h1>
       {{ with $v.Cashier }}<span class="who">Cashier: {{ . }}</span>{{ end }}
     </div>
+    <a class="new-product" href="/addproduct?next=order">{{ icon "plus" }}Add product</a>
   </div>
 
   {{ with index $errs "form" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
@@ -341,6 +350,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   <div class="note-ok" id="restored" role="status" hidden><span>We kept the sale that was in progress.</span><button type="button" class="btn-quiet" id="discardDraft">Start over</button></div>
 
+        {{ if $v.NewProductID }}
+        <p class="note-ok" id="newProductNotice" role="status">Product saved. Tap Add to put it in this sale.{{ if $v.ProductImageFailed }} The photo could not be saved.{{ end }}</p>
+        {{ end }}
         <div class="find">
           <label class="search"><span class="sr-only">Scan a barcode or search products</span>{{ icon "search" }}
             <input id="prodSearch" type="search" placeholder="Scan or search name, SKU" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
@@ -356,17 +368,21 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
         </div>
         <div class="tiles" id="tiles">
           {{ range $v.Products }}
-          <button type="button" class="tile{{ if le .Stock 0 }} out{{ end }}" data-id="{{ .ID }}" data-name="{{ .Name }}" data-sku="{{ .Sub }}" data-price="{{ .Price }}" data-stock="{{ .Stock }}" data-cat="{{ .Category }}" data-search="{{ .Search }}" data-sell="{{ .Sell }}" aria-label="Add {{ .Name }}, {{ currency .Price }}{{ if le .Stock 0 }}, out of stock{{ end }}">
-            <span class="pic{{ if not .Thumb }} noimg{{ end }}">{{ if .Thumb }}<img src="{{ .Thumb }}" alt="" loading="lazy" width="160" height="100">{{ end }}</span>
+          <div class="product-card">
+          <button type="button" class="tile{{ if le .Stock 0 }} out{{ end }}" data-id="{{ .ID }}"{{ if eq .ID $v.NewProductID }} data-just-added="true"{{ end }} data-name="{{ .Name }}" data-sku="{{ .Sub }}" data-price="{{ .Price }}" data-stock="{{ .Stock }}" data-cat="{{ .Category }}" data-search="{{ .Search }}" data-sell="{{ .Sell }}" aria-label="{{ if le .Stock 0 }}{{ .Name }}, out of stock{{ else }}Add {{ .Name }}, {{ currency .Price }}{{ end }}"{{ if le .Stock 0 }} aria-disabled="true"{{ end }}>
+            <span class="pic" aria-hidden="true">{{ if .Thumb }}<img src="{{ .Thumb }}" alt="" loading="lazy" width="160" height="100">{{ else }}{{ icon "box" }}{{ end }}</span>
             <span class="info">
               <span class="t">{{ .Name }}</span>
               {{ with .Sub }}<span class="sku">{{ . }}</span>{{ end }}
               {{ with .Packs }}<span class="sku packs">Also {{ . }}</span>{{ end }}
               <span class="row"><span class="p num">{{ currency .Price }}</span>
-                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}Out{{ else }}{{ .Stock }} left{{ end }}</span></span>
+                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}Out of stock{{ else }}{{ .Stock }} in stock{{ end }}</span></span>
+              {{ if gt .Stock 0 }}<span class="add-label" aria-hidden="true">{{ icon "plus" }}Add</span>{{ end }}
+              <span class="badge num" aria-hidden="true"></span>
             </span>
-            <span class="badge num" aria-hidden="true"></span>
           </button>
+          {{ if le .Stock 0 }}<a class="stock-link" href="/products/{{ .ID }}#stock" aria-label="Manage stock for {{ .Name }}">Manage stock</a>{{ end }}
+          </div>
           {{ end }}
         </div>
         <p class="none" id="prodNone" hidden>No product matches “<span id="prodNoneQ"></span>”.</p>
@@ -516,7 +532,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   </form>
 
   <div class="bar">
-    <button type="button" class="info" id="barInfo" aria-label="Review the sale"><span class="n" id="barCount">No items yet</span><span class="v num" id="barTotal">$0.00</span></button>
+    <button type="button" class="info" id="barInfo" aria-label="View cart"><span class="n" id="barCount">Cart is empty</span><span class="v num" id="barTotal">$0.00</span></button>
     <button type="button" class="primary" id="barCharge">Charge</button>
   </div>
   {{ end }}
@@ -629,11 +645,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // ---------- Products ----------
   const prodSearch = $("prodSearch");
   let cat = "";
-  const visibleTiles = () => tiles.filter(t => !t.hidden);
+  const visibleTiles = () => tiles.filter(t => !t.parentElement.hidden);
   const filterTiles = () => {
     const q = prodSearch.value.trim().toLowerCase();
     let shown = 0;
-    tiles.forEach(t => { const ok = (!q || t.dataset.search.includes(q)) && (!cat || t.dataset.cat === cat); t.hidden = !ok; if (ok) shown++; });
+    tiles.forEach(t => { const ok = (!q || t.dataset.search.includes(q)) && (!cat || t.dataset.cat === cat); t.parentElement.hidden = !ok; if (ok) shown++; });
     $("prodNone").hidden = shown > 0; $("prodNoneQ").textContent = prodSearch.value.trim();
     prodSearch.parentElement.querySelector(".clear").hidden = !q;
     prodSearch.parentElement.querySelector(".hint").hidden = !!q;
@@ -751,7 +767,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     row.className = "line" + (flashId === lineKey(l) ? " flash" : "");
     row.dataset.id = lineKey(l);
     row.innerHTML =
-      '<div><div class="t"></div><div class="d num"></div></div>' +
+      '<div class="item"><div><div class="t"></div><div class="d num"></div></div></div>' +
       '<div><div class="amt num"></div><div class="was num" hidden></div></div>' +
       '<div class="ctl"><div class="stepper">' +
         '<button type="button" data-k="minus" aria-label="One less">−</button>' +
@@ -761,6 +777,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       '<span class="sp"></span>' +
       (canDiscount ? '<button type="button" class="disc-btn" data-k="disc">Discount</button>' : "") +
       '<button type="button" class="icon-btn" data-k="rm">{{ icon "trash" }}</button></div>';
+    const photo = byId.get(l.id)?.querySelector(".pic img");
+    if (photo) {
+      const thumbnail = photo.cloneNode();
+      thumbnail.className = "thumb";
+      row.querySelector(".item").prepend(thumbnail);
+    }
     const label = p.name + (x.k ? " · " + x.k.n : "");
     row.querySelector(".t").textContent = label;
     row.querySelector(".d").textContent = fmt(x.unit) + (x.k ? " per " + x.k.n + " (" + x.k.u + ")" : " each") + (p.sku ? " · " + p.sku : "");
@@ -848,12 +870,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("sTotal").textContent = fmt(P.total);
     $("chargeAmt").textContent = has ? fmt(P.total) : "";
     $("barTotal").textContent = fmt(P.total);
-    $("barCount").textContent = P.count ? P.count + (P.count === 1 ? " item" : " items") + " · " + ($("custName").textContent) : "No items yet";
+    $("barCount").textContent = P.count ? P.count + (P.count === 1 ? " item" : " items") + " in cart" : "Cart is empty";
 
     tiles.forEach(t => {
       const q = S.lines.reduce((n, x) => x.id === t.dataset.id ? n + x.qty : n, 0);
       t.classList.toggle("in", q > 0);
-      t.querySelector(".badge").textContent = q || "";
+      t.querySelector(".badge").textContent = q ? q + " in cart" : "";
     });
     if (S.view === "pay") renderPay();
     refresh(); saveDraft();
@@ -1183,7 +1205,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   showCust(); filterTiles(); render();
   if (form.dataset.payError && S.lines.length) openPay();
-  else if (!phone.matches) prodSearch.focus({ preventScroll: true });
+  else {
+    const justAdded = tiles.find(t => t.hasAttribute("data-just-added"));
+    if (justAdded) justAdded.focus();
+    else if (!phone.matches) prodSearch.focus({ preventScroll: true });
+  }
 })();
 </script>
 </body>

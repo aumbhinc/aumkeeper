@@ -62,11 +62,11 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
 <div class="wrap">
-  <a class="back" href="/products">← Products</a>
+  <a class="back" href="{{ if .ProductFromSale }}/addorder{{ else }}/products{{ end }}">← {{ if .ProductFromSale }}New sale{{ else }}Products{{ end }}</a>
   <div class="eyebrow" style="margin-top:14px">Inventory &amp; Catalog</div>
   <h1>Add Product</h1>
 
-  <form method="POST" action="/addproduct" enctype="multipart/form-data" novalidate>
+  <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
     {{ with index .Errors "form" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
 
     <div class="card">
@@ -74,11 +74,11 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
       <div class="grid">
         <div class="full">
           <label for="name">Product name</label>
-          <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}">
+          <input id="name" name="name"{{ if .ProductFromSale }} autofocus="autofocus"{{ end }} required maxlength="200" value="{{ .ProductForm.Name }}">
         </div>
         <div>
           <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
-          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code autofocus>
+          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if not .ProductFromSale }} autofocus="autofocus"{{ end }}>
           {{ with index .Errors "barcodes" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
@@ -127,7 +127,7 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
       <div class="grid">
         <div>
           <label for="price">Selling price ($)</label>
-          <input id="price" name="price" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ with index $.Errors "price" }} class="invalid" aria-invalid="true"{{ end }}>
+          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ with index $.Errors "price" }} class="invalid" aria-invalid="true"{{ end }}>
           {{ with index .Errors "price" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
@@ -142,7 +142,7 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
         </div>
         <div>
           <label for="stockQuantity">Stock on hand</label>
-          <input id="stockQuantity" name="stockQuantity" inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ with index $.Errors "stockQuantity" }} class="invalid" aria-invalid="true"{{ end }}>
+          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ with index $.Errors "stockQuantity" }} class="invalid" aria-invalid="true"{{ end }}>
           {{ with index .Errors "stockQuantity" }}<div class="field-error">{{ . }}</div>{{ end }}
         </div>
         <div>
@@ -155,6 +155,7 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
           <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}">
         </div>
         <div>
+          {{ if not .ProductFromSale }}
           <label for="status">Status</label>
           {{ $st := .ProductForm.Status }}
           <select id="status" name="status">
@@ -162,13 +163,14 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
             <option value="draft"{{ if eq $st "draft" }} selected{{ end }}>Draft (still setting it up)</option>
             <option value="inactive"{{ if eq $st "inactive" }} selected{{ end }}>Inactive</option>
           </select>
+          {{ end }}
         </div>
       </div>
     </div>
 
     <div class="buttons">
-      <a class="btn" href="/products">Cancel</a>
-      <button class="btn primary" type="submit">Save product</button>
+      <a class="btn" href="{{ if .ProductFromSale }}/addorder{{ else }}/products{{ end }}">Cancel</a>
+      <button class="btn primary" type="submit">{{ if .ProductFromSale }}Save and return to sale{{ else }}Save product{{ end }}</button>
     </div>
   </form>
 </div>

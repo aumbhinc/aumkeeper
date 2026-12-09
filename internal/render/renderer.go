@@ -117,7 +117,8 @@ type RenderData struct {
 	AdminOverview AdminOverviewView
 
 	// ProductForm holds submitted values for the add product page.
-	ProductForm ProductFormData
+	ProductForm     ProductFormData
+	ProductFromSale bool
 	// Products is the catalog list for the products page.
 	Products []ProductRow
 	// ProductsUnavailable is set when the catalog could not be loaded.
@@ -651,7 +652,9 @@ type OrdersView struct {
 	Customers []OrderOption
 	Products  []OrderOption
 	// Categories are the products' categories, for the add order filters.
-	Categories []string
+	Categories         []string
+	NewProductID       int
+	ProductImageFailed bool
 
 	// Point of sale. TaxRate is the workspace's sales tax rate in percent.
 	// CanDiscount is set for owners and admins: they may give discounts,
