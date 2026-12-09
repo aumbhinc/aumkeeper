@@ -113,6 +113,18 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 		{Label: "Set up a business", Count: f.SetUp, Pct: pct(f.SetUp), Note: fmt.Sprintf("%d%% of sign-ups", pct(f.SetUp))},
 	}
 
+	v.ActivationSteps = domain.ActivationLabels[:]
+	var total domain.ActivationCohort
+	for i := len(o.Activation) - 1; i >= 0; i-- { // newest first
+		c := o.Activation[i]
+		v.Activation = append(v.Activation, cohortRow(c.WeekStart.Format("Jan 2"), c))
+		total.SignedUp += c.SignedUp
+		for s := range c.Reached {
+			total.Reached[s] += c.Reached[s]
+		}
+	}
+	v.ActivationTotal = cohortRow("All weeks", total)
+
 	counts := map[string]int{}
 	type ending struct {
 		at  time.Time
@@ -152,6 +164,20 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 	return v
 }
 
+// cohortRow shows how many of a week's sign-ups reached each step.
+func cohortRow(week string, c domain.ActivationCohort) render.AdminCohortRow {
+	row := render.AdminCohortRow{Week: week, SignedUp: c.SignedUp}
+	for _, n := range c.Reached {
+		cell := render.AdminCohortCell{Count: n}
+		if c.SignedUp > 0 {
+			cell.Pct = n * 100 / c.SignedUp
+			cell.Low = cell.Pct < 50
+		}
+		row.Steps = append(row.Steps, cell)
+	}
+	return row
+}
+
 var adminStages = []struct{ key, label string }{
 	{"trial", "On trial"},
 	{"trial_ended", "Trial ended"},
@@ -176,6 +202,10 @@ func adminBusinessRow(b domain.AdminBusiness, now time.Time, loc *time.Location)
 		SignedUp: adminWhen(b.CreatedAt, now, loc),
 		Stage:    b.Stage(now),
 		Idle:     b.Staff+b.Products+b.Customers+b.Orders == 0,
+		Progress: fmt.Sprintf("%d of %d steps", b.Activation.Done(), domain.ActivationStepCount),
+	}
+	if next, ok := b.Activation.Next(); ok {
+		row.NextStep = domain.ActivationNext[next]
 	}
 	row.StageLabel = adminStageLabel(row.Stage)
 	var about []string
@@ -261,7 +291,8 @@ func (h *AdminHandler) csv(w http.ResponseWriter, r *http.Request) {
 func writeAdminCSV(w http.ResponseWriter, list []domain.AdminBusiness, now time.Time, loc *time.Location) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"Business", "Owner email", "Industry", "Team size", "State", "Signed up",
-		"Stage", "Plan", "Users", "Staff", "Products", "Customers", "Orders", "Last order"})
+		"Stage", "Plan", "Users", "Staff", "Products", "Customers", "Orders", "Last order",
+		"Activation steps", "Next step"})
 	day := func(t *time.Time) string {
 		if t == nil {
 			return ""
@@ -273,7 +304,8 @@ func writeAdminCSV(w http.ResponseWriter, list []domain.AdminBusiness, now time.
 		created := b.CreatedAt
 		_ = cw.Write([]string{csvSafe(b.Name), csvSafe(b.OwnerEmail), csvSafe(b.Industry), csvSafe(b.TeamSize), csvSafe(b.State), day(&created),
 			row.StageLabel, row.Plan, strconv.Itoa(b.Members), strconv.Itoa(b.Staff), strconv.Itoa(b.Products),
-			strconv.Itoa(b.Customers), strconv.Itoa(b.Orders), day(b.LastOrderAt)})
+			strconv.Itoa(b.Customers), strconv.Itoa(b.Orders), day(b.LastOrderAt),
+			strconv.Itoa(b.Activation.Done()), row.NextStep})
 	}
 	cw.Flush()
 }

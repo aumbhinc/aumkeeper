@@ -92,3 +92,80 @@ func TestAdminOverview(t *testing.T) {
 		}
 	}
 }
+
+// Activation steps are read from each business's own records, grouped by
+// the week the business was set up.
+func TestAdminActivation(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE plan_orders, feedback, invitations, order_items, orders, products, customers, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	busy := newWorkspace(t, ctx, pool, "busy@example.com")
+	idle := newWorkspace(t, ctx, pool, "idle@example.com")
+	paidInPerson := newWorkspace(t, ctx, pool, "inperson@example.com")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var staffID int
+	if err := pool.QueryRow(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, status) VALUES ($1, 'Ana', 'Ruiz', 'Cashier', 'ana@example.com', 'active') RETURNING id`, busy.ID).Scan(&staffID); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO tasks (workspace_id, staff_id, title) VALUES ($1, $2, 'Open the store')`, busy.ID, staffID)
+	exec(`INSERT INTO tasks (workspace_id, title) VALUES ($1, 'Unassigned')`, idle.ID)
+	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity) VALUES ($1, 'A', 'A', 1, 1)`, busy.ID)
+	exec(`UPDATE subscriptions SET status = 'active', stripe_subscription_id = 'sub_1' WHERE workspace_id = $1`, busy.ID)
+	exec(`INSERT INTO plan_orders (workspace_id, plan, contact_name, status, activated_at) VALUES ($1, 'standard', 'Ann', 'activated', NOW())`, paidInPerson.ID)
+
+	repo := NewAdminRepository(New(pool))
+	cohorts, err := repo.Activation(ctx, time.Now().Add(-14*24*time.Hour), "America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedUp, reached := 0, [6]int{}
+	for _, c := range cohorts {
+		signedUp += c.SignedUp
+		for i, n := range c.Reached {
+			reached[i] += n
+		}
+		if c.WeekStart.Weekday() != time.Monday {
+			t.Errorf("week %v does not start on Monday", c.WeekStart)
+		}
+	}
+	// staff, assigned task, rated, product, order, paid
+	if signedUp != 3 || reached != [6]int{1, 1, 0, 1, 0, 2} {
+		t.Errorf("signed up %d, reached %v", signedUp, reached)
+	}
+
+	o, err := repo.Overview(ctx, time.Now(), time.Now().Add(-30*24*time.Hour), "America/Los_Angeles", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range o.Recent {
+		switch b.ID {
+		case busy.ID:
+			if b.Activation.Done() != 4 || b.Activation[2] || b.Activation[4] {
+				t.Errorf("busy %v", b.Activation)
+			}
+		case idle.ID:
+			if b.Activation.Done() != 0 {
+				t.Errorf("idle %v (an unassigned task is not the step)", b.Activation)
+			}
+		case paidInPerson.ID:
+			if !b.Activation[5] || b.Activation.Done() != 1 {
+				t.Errorf("in person %v", b.Activation)
+			}
+		}
+	}
+}

@@ -60,3 +60,49 @@ func TestAdminView(t *testing.T) {
 		t.Errorf("stuck %+v", v.Stuck)
 	}
 }
+
+// The activation table lists weeks newest first with a total row, marks
+// steps most of a cohort hasn't reached, and each business shows its
+// next step.
+func TestAdminViewActivation(t *testing.T) {
+	la, _ := time.LoadLocation("America/Los_Angeles")
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, la)
+	reached := func(n ...int) (r [domain.ActivationStepCount]int) {
+		copy(r[:], n)
+		return
+	}
+	o := domain.AdminOverview{
+		SignupsByDay: []domain.DayCount{{Day: now, Count: 1}},
+		Activation: []domain.ActivationCohort{
+			{WeekStart: time.Date(2026, 11, 30, 0, 0, 0, 0, la), SignedUp: 4, Reached: reached(4, 3, 1, 2, 2, 1)},
+			{WeekStart: time.Date(2026, 12, 7, 0, 0, 0, 0, la), SignedUp: 0},
+		},
+		Recent: []domain.AdminBusiness{
+			{Name: "New", CreatedAt: now, Sub: domain.Subscription{Status: "trialing", TrialEndsAt: now.AddDate(0, 0, 14)},
+				Activation: domain.Activation{true, false, false, true}},
+			{Name: "Done", CreatedAt: now, Sub: domain.Subscription{Status: "active", Plan: "standard"},
+				Activation: domain.Activation{true, true, true, true, true, true}},
+		},
+	}
+	v := adminView(o, now, la)
+
+	if len(v.ActivationSteps) != domain.ActivationStepCount || v.ActivationSteps[domain.StepPaid] != "Paid" {
+		t.Errorf("steps %v", v.ActivationSteps)
+	}
+	if len(v.Activation) != 2 || v.Activation[0].Week != "Dec 7" || v.Activation[1].Week != "Nov 30" {
+		t.Fatalf("weeks %+v", v.Activation)
+	}
+	nov := v.Activation[1]
+	if nov.Steps[domain.StepStaff].Pct != 100 || nov.Steps[domain.StepRated].Pct != 25 || !nov.Steps[domain.StepRated].Low || nov.Steps[domain.StepProduct].Low {
+		t.Errorf("nov cells %+v", nov.Steps)
+	}
+	if v.ActivationTotal.SignedUp != 4 || v.ActivationTotal.Steps[domain.StepTask].Count != 3 {
+		t.Errorf("total %+v", v.ActivationTotal)
+	}
+	if v.Businesses[0].Progress != "2 of 6 steps" || v.Businesses[0].NextStep != "Assign a task" {
+		t.Errorf("new business %+v", v.Businesses[0])
+	}
+	if v.Businesses[1].Progress != "6 of 6 steps" || v.Businesses[1].NextStep != "" {
+		t.Errorf("done business %+v", v.Businesses[1])
+	}
+}
