@@ -102,6 +102,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 .dup{font-size:14px;margin-top:6px}
 .dup.bad{color:var(--red);font-weight:600}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}

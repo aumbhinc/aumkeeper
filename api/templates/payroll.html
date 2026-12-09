@@ -77,6 +77,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .layout .panel{min-width:0;overflow-x:auto}
 @media(max-width:480px){.layout{grid-template-columns:minmax(0,1fr);margin-inline:12px}}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}

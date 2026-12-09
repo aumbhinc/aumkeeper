@@ -221,6 +221,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}

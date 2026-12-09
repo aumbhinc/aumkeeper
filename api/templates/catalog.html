@@ -49,6 +49,7 @@ textarea{min-height:96px;resize:vertical}
 select,textarea{min-height:44px;font-size:16px;min-width:0}
 @media(max-width:768px){.grid{grid-template-columns:minmax(0,1fr)}.card{min-width:0;overflow-wrap:anywhere}}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}

@@ -49,6 +49,7 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
 .buttons{flex-wrap:wrap}
 @media(max-width:400px){.wrap{padding-inline:12px}.card{padding:16px}}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}

@@ -260,6 +260,7 @@ a.fact span{color:var(--tint)}
   .lines{background:none !important;border:1px solid #ddd}
 }
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
