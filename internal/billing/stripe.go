@@ -207,7 +207,11 @@ const SignatureTolerance = 5 * time.Minute
 // VerifyEvent checks the Stripe-Signature header against the raw request
 // body and returns the event. See https://docs.stripe.com/webhooks#verify-manually
 func VerifyEvent(payload []byte, header, secret string, now time.Time) (Event, error) {
+	if strings.TrimSpace(secret) == "" {
+		return Event{}, ErrBadSignature
+	}
 	var ts int64
+	var seenTimestamp bool
 	var sigs []string
 	for _, part := range strings.Split(header, ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
@@ -216,7 +220,15 @@ func VerifyEvent(payload []byte, header, secret string, now time.Time) (Event, e
 		}
 		switch k {
 		case "t":
-			ts, _ = strconv.ParseInt(v, 10, 64)
+			if seenTimestamp {
+				return Event{}, ErrBadSignature
+			}
+			seenTimestamp = true
+			var err error
+			ts, err = strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return Event{}, ErrBadSignature
+			}
 		case "v1":
 			sigs = append(sigs, v)
 		}
@@ -239,6 +251,9 @@ func VerifyEvent(payload []byte, header, secret string, now time.Time) (Event, e
 			var ev Event
 			if err := json.Unmarshal(payload, &ev); err != nil {
 				return Event{}, fmt.Errorf("decode event: %w", err)
+			}
+			if strings.TrimSpace(ev.ID) == "" || strings.TrimSpace(ev.Type) == "" {
+				return Event{}, ErrBadSignature
 			}
 			return ev, nil
 		}
