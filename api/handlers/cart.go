@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
 
 	"aumkeeper/internal/repository"
@@ -13,7 +16,7 @@ import (
 
 // The first cart is a bounded, stateless review of customer-selected quantities.
 // No stock is reserved and no order is created here.
-var cartPage = template.Must(template.New("cart").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shopping cart</title></head><body><main style="max-width:680px;margin:auto;padding:20px;font:16px system-ui"><h1>Your cart</h1><a href="/shop/{{.Slug}}">Back to shop</a><form method="post">{{range .Lines}}<p>{{.Name}} — {{.Price}} cents each <label>Quantity <input type="number" name="qty_{{.ID}}" min="0" max="100" value="{{.Quantity}}"></label> · {{.Total}} cents</p>{{else}}<p>Your cart is empty.</p>{{end}}<button>Update cart</button></form><h2>Subtotal: {{.Subtotal}} cents</h2><p>Taxes and fulfillment fees are not included. Availability is checked again at checkout. Online checkout is not yet enabled.</p></main></body></html>`))
+var cartPage = template.Must(template.New("cart").Funcs(template.FuncMap{"money": func(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }}).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shopping cart</title></head><body><main style="max-width:680px;margin:auto;padding:20px;font:16px system-ui"><h1>Your cart</h1><a href="/shop/{{.Slug}}">Back to shop</a><form method="post">{{range .Lines}}<p>{{.Name}} — {{money .Price}} each <label>Quantity <input type="number" name="qty_{{.ID}}" min="0" max="100" value="{{.Quantity}}"></label> · {{money .Total}}</p>{{else}}<p>Your cart is empty.</p>{{end}}<button>Update cart</button></form><h2>Subtotal: {{money .Subtotal}}</h2><p>Taxes and fulfillment fees are not included. Availability is checked again at checkout. Online checkout is not yet enabled.</p></main></body></html>`))
 
 type cartLine struct {
 	ID       int
@@ -41,7 +44,7 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 			http.Error(w, "Invalid cart", http.StatusBadRequest)
 			return
 		}
-		if len(r.PostForm) > 50 {
+		if len(r.PostForm) > 100 {
 			http.Error(w, "Too many cart items", http.StatusBadRequest)
 			return
 		}
@@ -50,20 +53,13 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 			Lines    []cartLine
 			Subtotal int64
 		}{Slug: store.Slug}
-		for key, values := range r.PostForm {
-			if len(key) < 5 || key[:4] != "qty_" || len(values) != 1 {
-				http.Error(w, "Invalid cart item", http.StatusBadRequest)
-				return
-			}
-			id, e1 := strconv.Atoi(key[4:])
-			qty, e2 := strconv.Atoi(values[0])
-			if e1 != nil || e2 != nil || id <= 0 || qty < 0 || qty > 100 || key != "qty_"+strconv.Itoa(id) {
-				http.Error(w, "Invalid quantity", http.StatusBadRequest)
-				return
-			}
-			if qty == 0 {
-				continue
-			}
+		items, err := parseCartQuantities(r.PostForm)
+		if err != nil {
+			http.Error(w, "Invalid cart quantities", http.StatusBadRequest)
+			return
+		}
+		for _, item := range items {
+			id, qty := item.ID, item.Quantity
 			line := cartLine{ID: id, Quantity: qty}
 			var stock int
 			err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, slug, store.WorkspaceID, id).Scan(&line.Name, &line.Price, &stock)
@@ -82,4 +78,34 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = cartPage.Execute(w, view)
 	})
+}
+
+type cartQuantity struct {
+	ID       int
+	Quantity int
+}
+
+func parseCartQuantities(form url.Values) ([]cartQuantity, error) {
+	if len(form) > 100 {
+		return nil, errors.New("too many fields")
+	}
+	var items []cartQuantity
+	for key, values := range form {
+		if len(key) < 5 || key[:4] != "qty_" || len(values) != 1 {
+			return nil, errors.New("invalid cart item")
+		}
+		id, e1 := strconv.Atoi(key[4:])
+		qty, e2 := strconv.Atoi(values[0])
+		if e1 != nil || e2 != nil || id <= 0 || qty < 0 || qty > 100 || key != "qty_"+strconv.Itoa(id) {
+			return nil, errors.New("invalid quantity")
+		}
+		if qty > 0 {
+			items = append(items, cartQuantity{ID: id, Quantity: qty})
+		}
+	}
+	if len(items) > 50 {
+		return nil, errors.New("too many selected items")
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items, nil
 }
