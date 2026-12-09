@@ -69,27 +69,15 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		fillDashboard(&data.Dashboard, o)
 		if acct.Role == domain.RoleOwner && acct.Workspace != nil && h.Decisions != nil {
-			h.loadDecisions(r, &data.Dashboard, acct, o)
+			h.loadDecisions(r, &data.Dashboard, acct)
 		}
 	}
 	h.Renderer.OK(w, "dashboard", data)
 }
 
-func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardView, acct domain.Account, o services.Overview) {
+func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardView, acct domain.Account) {
 	v.OwnerDecisions = true
 	ws := acct.Workspace.ID
-	// Daily snapshots are deduplicated by tenant, exception kind and date.
-	// Approval records intent only; it never executes a business mutation.
-	for _, a := range v.Attention {
-		if o.MoneyFailed && a.Href != "/tasks" && a.Href != "/timeclock" {
-			continue
-		}
-		d := domain.OwnerDecision{WorkspaceID: ws, ID: strings.TrimPrefix(strings.Split(a.Href, "?")[0], "/") + "-" + o.Now.Format("2006-01-02"), Kind: a.Title, Summary: a.Detail}
-		if err := h.Decisions.Create(r.Context(), d); err != nil {
-			v.DecisionFailed = true
-			break
-		}
-	}
 	rows, err := h.Decisions.List(r.Context(), ws, acct.User.ID)
 	if err != nil {
 		v.DecisionFailed = true
