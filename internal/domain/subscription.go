@@ -71,6 +71,12 @@ func (s Subscription) CanWrite(now time.Time) bool {
 	return s.Access(now) != AccessReadOnly
 }
 
+// CardSubscriptionOpen reports whether Stripe still manages this workspace's plan.
+func (s Subscription) CardSubscriptionOpen() bool {
+	return s.PaymentMethod == PayByCard && s.StripeSubscriptionID != "" &&
+		(s.Status == SubTrialing || s.Status == SubActive || s.Status == SubPastDue)
+}
+
 // TrialDaysLeft is the whole days left in a trial, rounded up (so the last
 // few hours still count as 1), or 0 if the trial is over or not a trial.
 func (s Subscription) TrialDaysLeft(now time.Time) int {

@@ -548,13 +548,14 @@ type BillingView struct {
 	// CanManage is set for owners and admins.
 	CanManage bool
 
-	StatusLabel   string // "Free trial", "Active", "Payment failed", "Ended"
-	TrialDaysLeft int
-	TrialEndsOn   string // e.g. "Dec 21, 2026"
-	Paid          bool   // active or past due: manage in the portal
-	PlanEnded     bool
-	PaymentDue    bool
-	HasPortal     bool // a Stripe customer exists
+	StatusLabel          string // "Free trial", "Active", "Payment failed", "Ended"
+	TrialDaysLeft        int
+	TrialEndsOn          string // e.g. "Dec 21, 2026"
+	Paid                 bool   // active or past due: manage in the portal
+	PlanEnded            bool
+	PaymentDue           bool
+	HasPortal            bool // a Stripe customer exists
+	CardSubscriptionOpen bool
 
 	// Plans to choose from.
 	Plans []BillingPlan

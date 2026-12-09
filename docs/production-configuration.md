@@ -23,6 +23,16 @@ Use distinct live Stripe **recurring** price IDs in `STRIPE_PRICE_ID` and `STRIP
 6. In a controlled staging workspace, verify Standard and Specialist purchase, location validation, Stripe webhook authenticity/retries, failed payments, renewal, cancellation, correct entitlements and separation from in-store commerce payments. Verify two-tenant isolation. Follow #141 for lifecycle tests. Production live purchase smoke tests require explicit owner approval and safe spending limits; use a dedicated test customer and reconcile any live charges.
 7. Capture reviewer, date, environment, commit SHA, release ID, pass/fail evidence links and owner signoff. Mark #38 complete only after actual configuration and verification evidence exists; checking in this runbook does not complete the gate.
 
+### Stripe sandbox lifecycle evidence (#141)
+
+Use a dedicated Stripe sandbox, an isolated AumKeeper deployment and disposable workspaces. Configure both sandbox prices and the signing secret for the sandbox webhook endpoint. The signed webhook should reach the same app and database as Checkout.
+
+- For each plan, create a subscription from the normal billing page. Confirm the Stripe customer, plan, quantity, invoice total and workspace entitlement. Record a provider trial separately from an active paid subscription.
+- Exercise renewal, failed payment, recovery and cancellation with sandbox payment methods and Stripe test clocks where supported. Confirm access through the retry period and read-only access after cancellation.
+- Retry the same checkout while its session is open. Confirm the same session is reused and that Checkout redirects to billing management when Stripe already has an open subscription. Resend a handled webhook and confirm the entitlement stays consistent.
+- Repeat with a second workspace and verify that each portal, checkout and subscription belongs to the matching Stripe customer. Confirm that one-time merchant checkout leaves SaaS billing unchanged.
+- Record the deployment revision and sanitized evidence for both plans. The live smoke test follows separate owner approval.
+
 ## Evidence record (metadata only)
 
 | Gate | Verified by / UTC date | Evidence ref | Result / blocker |

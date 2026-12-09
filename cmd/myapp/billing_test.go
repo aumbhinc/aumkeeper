@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,12 @@ import (
 
 // fakeStripe records calls and serves subscriptions from a map.
 type fakeStripe struct {
-	customers int
-	checkout  []billing.CheckoutParams
-	prices    map[string]billing.Price
-	subs      map[string]billing.Subscription
-	failGet   bool
+	customers     int
+	checkout      []billing.CheckoutParams
+	prices        map[string]billing.Price
+	subs          map[string]billing.Subscription
+	openCustomers map[string]bool
+	failGet       bool
 }
 
 func (f *fakeStripe) CreateCustomer(_ context.Context, ws int, email, name string) (string, error) {
@@ -46,6 +48,10 @@ func (f *fakeStripe) GetPrice(_ context.Context, id string) (billing.Price, erro
 		return billing.Price{}, &billing.Error{Status: 404, Message: "no such price"}
 	}
 	return p, nil
+}
+
+func (f *fakeStripe) HasOpenSubscription(_ context.Context, customer string) (bool, error) {
+	return f.openCustomers[customer], nil
 }
 
 func stripePrice(id string, cents int, interval string) billing.Price {
@@ -82,7 +88,7 @@ func TestStripeBillingFlow(t *testing.T) {
 	repos := repository.New(pool)
 	stripe := &fakeStripe{subs: map[string]billing.Subscription{}, prices: map[string]billing.Price{
 		"price_test": stripePrice("price_test", 6900, "month"),
-	}}
+	}, openCustomers: map[string]bool{}}
 	billingSvc := services.NewBillingService(repository.NewSubscriptionRepository(repos), stripe, services.BillingConfig{
 		PriceID: "price_test", WebhookSecret: testWebhookSecret, BaseURL: "https://app.test/",
 	})
@@ -92,6 +98,13 @@ func TestStripeBillingFlow(t *testing.T) {
 	owner.Role = domain.RoleOwner
 	member := owner
 	member.Role = domain.RoleMember
+	neighbor := newAccount(t, ctx, pool, "neighbor@example.com")
+	standardSubscription := func(id, status string) billing.Subscription {
+		s := billing.Subscription{ID: id, Customer: "cus_test", Status: status}
+		s.Metadata.WorkspaceID = strconv.Itoa(owner.Workspace.ID)
+		s.Items.Data = []billing.SubscriptionItem{{Price: stripe.prices["price_test"], Quantity: 1}}
+		return s
+	}
 
 	// Load the workspace's subscription the way the session lookup does.
 	withSub := func(a domain.Account) domain.Account {
@@ -136,7 +149,10 @@ func TestStripeBillingFlow(t *testing.T) {
 		return rec.Code
 	}
 	status := func() (st, plan, sub string) {
-		pool.QueryRow(ctx, "SELECT status, plan, COALESCE(stripe_subscription_id, '') FROM subscriptions").Scan(&st, &plan, &sub)
+		t.Helper()
+		if err := pool.QueryRow(ctx, "SELECT status, plan, COALESCE(stripe_subscription_id, '') FROM subscriptions WHERE workspace_id = $1", owner.Workspace.ID).Scan(&st, &plan, &sub); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 
@@ -166,9 +182,18 @@ func TestStripeBillingFlow(t *testing.T) {
 		p.SuccessURL != "https://app.test/billing?msg=thanks" || p.CancelURL != "https://app.test/billing" {
 		t.Errorf("checkout params: %+v", p)
 	}
+	if p.IdempotencyKey == "" || p.IdempotencyKey != stripe.checkout[1].IdempotencyKey ||
+		p.ExpiresAt.IsZero() || p.ExpiresAt != stripe.checkout[1].ExpiresAt {
+		t.Fatal("repeat checkout did not reuse the provider request")
+	}
+	stripe.openCustomers["cus_test"] = true
+	if loc := do(owner, http.MethodPost, "/billing/checkout").Header().Get("Location"); !strings.HasPrefix(loc, "https://billing.stripe.test/portal") || len(stripe.checkout) != 2 {
+		t.Fatalf("checkout before the webhook arrived: %s", loc)
+	}
+	delete(stripe.openCustomers, "cus_test")
 
 	// Forged or unsigned webhooks are rejected and change nothing.
-	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "active"}
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "active")
 	if code := webhook("evt_forged", "checkout.session.completed", map[string]string{"subscription": "sub_1"}, "t=1,v1=00"); code != http.StatusBadRequest {
 		t.Errorf("forged webhook: %d", code)
 	}
@@ -176,6 +201,53 @@ func TestStripeBillingFlow(t *testing.T) {
 		t.Fatalf("forged webhook changed status to %s", st)
 	}
 
+	for _, tc := range []struct {
+		name   string
+		update func(*billing.Subscription)
+	}{
+		{"unknown price", func(s *billing.Subscription) { s.Items.Data[0].Price.ID = "price_other" }},
+		{"mismatched amount", func(s *billing.Subscription) { s.Items.Data[0].Price.UnitAmount = 1 }},
+		{"mismatched quantity", func(s *billing.Subscription) { s.Items.Data[0].Quantity = 2 }},
+		{"other workspace", func(s *billing.Subscription) { s.Metadata.WorkspaceID = strconv.Itoa(neighbor.Workspace.ID) }},
+		{"no workspace", func(s *billing.Subscription) { s.Metadata.WorkspaceID = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := standardSubscription("sub_1", "active")
+			tc.update(&sub)
+			stripe.subs["sub_1"] = sub
+			code := webhook("evt_rejected_"+tc.name, "customer.subscription.created", map[string]string{"id": "sub_1"}, "")
+			if local, err := billingSvc.Subscription(ctx, owner.Workspace.ID); code != http.StatusOK || err != nil ||
+				local.Status != domain.SubTrialing || local.StripeSubscriptionID != "" {
+				t.Fatalf("unverified event touched owner subscription: %d %+v %v", code, local, err)
+			}
+		})
+	}
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "active")
+	if code := webhook("evt_merchant", "checkout.session.completed", map[string]string{"subscription": "sub_1", "mode": "payment"}, ""); code != http.StatusOK {
+		t.Fatalf("merchant checkout event: %d", code)
+	}
+	for _, a := range []domain.Account{owner, neighbor} {
+		if sub, err := billingSvc.Subscription(ctx, a.Workspace.ID); err != nil || sub.Status != domain.SubTrialing || sub.StripeSubscriptionID != "" {
+			t.Fatalf("unrelated checkout changed workspace %d: %+v %v", a.Workspace.ID, sub, err)
+		}
+	}
+
+	trial := standardSubscription("sub_1", "trialing")
+	trial.TrialEnd = time.Now().Add(48 * time.Hour).Unix()
+	stripe.subs["sub_1"] = trial
+	if code := webhook("evt_trial", "customer.subscription.created", map[string]string{"id": "sub_1"}, ""); code != http.StatusOK {
+		t.Fatalf("trial webhook: %d", code)
+	}
+	if local, err := billingSvc.Subscription(ctx, owner.Workspace.ID); err != nil || local.Status != domain.SubTrialing ||
+		local.TrialEndsAt.Unix() != trial.TrialEnd || !local.CanWrite(time.Now()) {
+		t.Fatalf("provider trial: %+v %v", local, err)
+	}
+	trialPage := do(owner, http.MethodGet, "/billing").Body.String()
+	if !strings.Contains(trialPage, "Manage billing") || strings.Contains(trialPage, `name="review" value="standard"`) {
+		t.Fatal("provider trial should offer the portal")
+	}
+
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "active")
 	// If Stripe can't be reached, the webhook fails (Stripe retries) and
 	// the retry is applied.
 	stripe.failGet = true
@@ -199,7 +271,7 @@ func TestStripeBillingFlow(t *testing.T) {
 	}
 
 	// A payment fails: past due, still writable.
-	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "past_due"}
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "past_due")
 	webhook("evt_2", "customer.subscription.updated", map[string]string{"id": "sub_1"}, "")
 	if st, _, _ := status(); st != "past_due" {
 		t.Fatalf("after failed payment: %s", st)
@@ -207,26 +279,42 @@ func TestStripeBillingFlow(t *testing.T) {
 
 	// A duplicate of an old event is ignored, even though Stripe's state
 	// would now say otherwise.
-	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "active"}
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "active")
 	webhook("evt_2", "customer.subscription.updated", map[string]string{"id": "sub_1"}, "")
 	if st, _, _ := status(); st != "past_due" {
 		t.Fatalf("duplicate event was applied again: %s", st)
 	}
+	stripe.subs["sub_duplicate"] = standardSubscription("sub_duplicate", "active")
+	if code := webhook("evt_duplicate_sub", "customer.subscription.created", map[string]string{"id": "sub_duplicate"}, ""); code != http.StatusOK {
+		t.Fatalf("duplicate subscription event: %d", code)
+	}
+	if st, _, id := status(); st != domain.SubPastDue || id != "sub_1" {
+		t.Fatalf("duplicate replaced current subscription: %s %s", st, id)
+	}
 
 	// An old, different subscription ending does not cancel this one.
-	stripe.subs["sub_old"] = billing.Subscription{ID: "sub_old", Customer: "cus_test", Status: "canceled"}
+	stripe.subs["sub_old"] = standardSubscription("sub_old", "canceled")
 	if code := webhook("evt_3", "customer.subscription.deleted", map[string]string{"id": "sub_old"}, ""); code != http.StatusOK {
 		t.Errorf("old sub deleted: %d", code)
 	}
 	if st, _, sub := status(); st != "past_due" || sub != "sub_1" {
 		t.Fatalf("old subscription canceled the current one: %s %s", st, sub)
 	}
+	if code := webhook("evt_renewal", "customer.subscription.updated", map[string]string{"id": "sub_1"}, ""); code != http.StatusOK {
+		t.Fatalf("renewal webhook: %d", code)
+	}
+	if st, _, _ := status(); st != domain.SubActive {
+		t.Fatalf("after payment recovery: %s", st)
+	}
 
 	// Canceled: read-only, and Subscribe is offered again.
-	stripe.subs["sub_1"] = billing.Subscription{ID: "sub_1", Customer: "cus_test", Status: "canceled"}
+	stripe.subs["sub_1"] = standardSubscription("sub_1", "canceled")
 	webhook("evt_4", "customer.subscription.deleted", map[string]string{"id": "sub_1"}, "")
 	if st, _, _ := status(); st != "canceled" {
 		t.Fatalf("after cancel: %s", st)
+	}
+	if sub, err := billingSvc.Subscription(ctx, owner.Workspace.ID); err != nil || sub.CanWrite(time.Now()) {
+		t.Fatalf("canceled workspace remained writable: %+v %v", sub, err)
 	}
 	if !strings.Contains(do(owner, http.MethodGet, "/billing").Body.String(), `name="review" value="standard"`) {
 		t.Error("ended plan should offer Subscribe again")
@@ -235,6 +323,10 @@ func TestStripeBillingFlow(t *testing.T) {
 	// Events we don't use are accepted and ignored.
 	if code := webhook("evt_5", "invoice.paid", map[string]string{"id": "in_1"}, ""); code != http.StatusOK {
 		t.Errorf("unused event: %d", code)
+	}
+	if loc := do(owner, http.MethodPost, "/billing/checkout").Header().Get("Location"); loc != "https://checkout.stripe.test/session" ||
+		stripe.checkout[len(stripe.checkout)-1].IdempotencyKey == p.IdempotencyKey {
+		t.Fatalf("checkout after cancellation reused prior checkout: %s", loc)
 	}
 }
 

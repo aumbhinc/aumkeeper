@@ -106,7 +106,15 @@ func TestAuditHistoryAttributesChangesAndProtectsWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	stripe := domain.WithAuditActor(ctx, domain.AuditActor{Source: "stripe"})
-	if _, err := billing.ApplyStripe(stripe, "cus_private-audit", "sub_private-audit", "active", "standard", 1, domain.BillingRate{Interval: domain.BillingMonth, UnitCents: 6900}); err != nil {
+	if err := billing.ProcessStripeEvent(stripe, "evt_audit_test", "customer.subscription.updated", "sub_private-audit", func(store repository.StripeEventStore) error {
+		workspaceID, sub, err := store.LockCustomer(stripe, "cus_private-audit")
+		if err != nil {
+			return err
+		}
+		sub.Status, sub.Plan, sub.StripeSubscriptionID = domain.SubActive, domain.PlanStandard, "sub_private-audit"
+		sub.Rate = domain.BillingRate{Interval: domain.BillingMonth, UnitCents: 6900}
+		return store.SaveSubscription(stripe, workspaceID, sub)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// Verify rollback removes the audit row along with the attempted write.

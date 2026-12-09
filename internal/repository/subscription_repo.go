@@ -18,12 +18,10 @@ type SubscriptionRepository interface {
 	// SetStripeCustomer links a workspace to its Stripe customer. It
 	// creates the row if the workspace has none yet.
 	SetStripeCustomer(ctx context.Context, workspaceID int, customerID string) error
-	// ApplyStripe sets the plan for the workspace whose Stripe customer is
-	// customerID, and returns that workspace's ID. The plan becomes a card
-	// plan. It returns ErrNotFound if no workspace has that customer, or if
-	// a subscription other than the workspace's current one was canceled
-	// (an old one).
-	ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int, rate domain.BillingRate) (int, error)
+	// ProcessStripeEvent commits the receipt and any subscription changes together.
+	// The callback runs once per event, serialized with other events for this subscription.
+	ProcessStripeEvent(ctx context.Context, id, eventType, subscriptionID string, apply func(StripeEventStore) error) error
+	ReserveStripeCheckout(ctx context.Context, workspaceID int, priceID string, quantity int, now time.Time) (StripeCheckoutAttempt, error)
 
 	// CreateOrder saves an order for a plan paid in person. It returns
 	// ErrOrderPending if the workspace already has an open order.
@@ -40,12 +38,12 @@ type SubscriptionRepository interface {
 	// (counted on from the current paid-through day, if later than
 	// today). It returns ErrNotFound if the order is not open.
 	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
-	// RecordEvent stores a Stripe event ID. It returns false if the event
-	// was already recorded, so it is applied once.
-	RecordEvent(ctx context.Context, id, eventType string) (bool, error)
-	// ForgetEvent removes a recorded event, so a Stripe retry is applied
-	// after processing it failed.
-	ForgetEvent(ctx context.Context, id string) error
+}
+
+// StripeEventStore reads and updates a customer inside the webhook transaction.
+type StripeEventStore interface {
+	LockCustomer(ctx context.Context, customerID string) (int, domain.Subscription, error)
+	SaveSubscription(ctx context.Context, workspaceID int, sub domain.Subscription) error
 }
 
 // ErrOrderPending means the workspace already has an open plan order.
@@ -108,53 +106,67 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	return tx.Commit(ctx)
 }
 
-func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int, rate domain.BillingRate) (int, error) {
-	if locations < 1 {
-		locations = 1
-	}
-	var ws int
+func (r *subscriptionRepository) ProcessStripeEvent(ctx context.Context, id, eventType, subscriptionID string, apply func(StripeEventStore) error) error {
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `
+	tag, err := tx.Exec(ctx, `INSERT INTO stripe_events (id, type) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, id, eventType)
+	if err != nil {
+		return fmt.Errorf("record stripe event: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	// Serialize the provider read and write so a concurrent event cannot apply
+	// a snapshot fetched before the event that most recently updated the row.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('stripe-subscription:' || $1, 0))`, subscriptionID); err != nil {
+		return fmt.Errorf("lock stripe subscription: %w", err)
+	}
+	if err := apply(stripeEventTx{tx: tx}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+type stripeEventTx struct{ tx pgx.Tx }
+
+func (t stripeEventTx) LockCustomer(ctx context.Context, customerID string) (int, domain.Subscription, error) {
+	var workspaceID int
+	var sub domain.Subscription
+	err := t.tx.QueryRow(ctx, `
+		SELECT workspace_id, `+effectiveStatus("s", "NOW()")+`, plan, locations, payment_method,
+		       COALESCE(stripe_subscription_id, ''), billing_interval, unit_price_cents
+		FROM subscriptions s WHERE stripe_customer_id = $1 FOR UPDATE`, customerID).
+		Scan(&workspaceID, &sub.Status, &sub.Plan, &sub.Locations, &sub.PaymentMethod,
+			&sub.StripeSubscriptionID, &sub.Rate.Interval, &sub.Rate.UnitCents)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, domain.Subscription{}, ErrNotFound
+	}
+	return workspaceID, sub, err
+}
+
+func (t stripeEventTx) SaveSubscription(ctx context.Context, workspaceID int, sub domain.Subscription) error {
+	var trialEnd *time.Time
+	if !sub.TrialEndsAt.IsZero() {
+		trialEnd = &sub.TrialEndsAt
+	}
+	// The first accepted event for a new subscription consumes its checkout.
+	// Replays and updates for the same subscription leave later attempts alone.
+	if _, err := t.tx.Exec(ctx, `
+		DELETE FROM stripe_checkout_attempts a USING subscriptions s
+		WHERE a.workspace_id = $1 AND s.workspace_id = a.workspace_id
+		  AND s.stripe_subscription_id IS DISTINCT FROM $2`, workspaceID, sub.StripeSubscriptionID); err != nil {
+		return err
+	}
+	_, err := t.tx.Exec(ctx, `
 		UPDATE subscriptions
 		SET status = $2, plan = $3, stripe_subscription_id = $4, locations = $5,
-		    billing_interval = $6, unit_price_cents = $7,
+		    billing_interval = $6, unit_price_cents = $7, trial_ends_at = COALESCE($8, trial_ends_at),
 		    payment_method = 'card', paid_through = NULL, updated_at = NOW()
-		WHERE stripe_customer_id = $1
-		  -- An old subscription ending must not cancel a newer one.
-		  AND (stripe_subscription_id IS NULL OR stripe_subscription_id = $4 OR $2 <> 'canceled')
-		  -- Honor in-person terms until they end and a new card subscription starts.
-		  AND (payment_method <> 'in_person' OR
-		       ($2 <> 'canceled' AND stripe_subscription_id IS DISTINCT FROM $4 AND
-		        `+effectiveStatus("subscriptions", "NOW()")+` = 'canceled'))
-		RETURNING workspace_id`,
-		customerID, status, plan, subscriptionID, locations, rate.Interval, rate.UnitCents).Scan(&ws)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, fmt.Errorf("apply stripe status: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	return ws, nil
-}
-
-func (r *subscriptionRepository) RecordEvent(ctx context.Context, id, eventType string) (bool, error) {
-	tag, err := r.repos.DB.Exec(ctx,
-		`INSERT INTO stripe_events (id, type) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, id, eventType)
-	if err != nil {
-		return false, fmt.Errorf("record stripe event: %w", err)
-	}
-	return tag.RowsAffected() == 1, nil
-}
-
-func (r *subscriptionRepository) ForgetEvent(ctx context.Context, id string) error {
-	_, err := r.repos.DB.Exec(ctx, `DELETE FROM stripe_events WHERE id = $1`, id)
+		WHERE workspace_id = $1`, workspaceID, sub.Status, sub.Plan, sub.StripeSubscriptionID,
+		sub.Locations, sub.Rate.Interval, sub.Rate.UnitCents, trialEnd)
 	return err
 }
 
