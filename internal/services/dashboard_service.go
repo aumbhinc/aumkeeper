@@ -46,6 +46,7 @@ type Overview struct {
 	MoneyFailed  bool
 	Business     repository.DashboardBusiness
 	RecentOrders []repository.DashboardOrder
+	Profit       *repository.ProfitSnapshot
 
 	// OnClock are the staff with an open shift, as on the time clock.
 	OnClock     []StaffClockStatus
@@ -96,6 +97,22 @@ func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMo
 		}
 	}()
 	if withMoney {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			reader, ok := s.repo.(interface {
+				Profit(context.Context, int, time.Time, time.Time) (repository.ProfitSnapshot, error)
+			})
+			if !ok {
+				return
+			}
+			p, err := reader.Profit(ctx, workspaceID, monthStart, today)
+			if err != nil {
+				log.Printf("dashboard profit (workspace %d): %v", workspaceID, err)
+				return
+			}
+			o.Profit = &p
+		}()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
