@@ -413,7 +413,16 @@ type InvoiceRow struct {
 }
 
 // DashboardView is everything the dashboard renders.
+type DashboardDecision struct {
+	ID, Kind, Summary, Status, Reason, Date string
+	ActorID int
+}
+
 type DashboardView struct {
+	OwnerDecisions bool
+	DecisionFailed bool
+	Decisions []DashboardDecision
+
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// CanManage is set for owners and admins: they see sales and money.
