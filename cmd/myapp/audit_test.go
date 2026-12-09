@@ -140,6 +140,7 @@ func TestAuditHistoryAttributesChangesAndProtectsWorkspace(t *testing.T) {
 	requireEvent("invoice", "insert", owner.User.Email, "amount")
 	requireEvent("invoice payment", "insert", owner.User.Email, "method")
 	requireEvent("rating", "update", owner.User.Email, "comment")
+	requireEvent("role invitation", "insert", owner.User.Email, "role")
 	requireEvent("role", "insert", "audit-joiner@example.test", "role")
 	requireEvent("billing subscription", "update", "Stripe", "status")
 	var wageUpdates int

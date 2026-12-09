@@ -125,7 +125,7 @@ func (r *teamRepository) EmailHasWorkspace(ctx context.Context, email string) (b
 }
 
 func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation, invitedBy int, hash []byte) (domain.Invitation, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Invitation{}, err
 	}
@@ -152,7 +152,12 @@ func (r *teamRepository) CreateInvite(ctx context.Context, inv domain.Invitation
 }
 
 func (r *teamRepository) RevokeInvite(ctx context.Context, workspaceID, inviteID int, onlyRole string) error {
-	tag, err := r.repos.DB.Exec(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM invitations
 		WHERE id = $1 AND workspace_id = $2 AND accepted_at IS NULL
 		  AND ($3 = '' OR role = $3)
@@ -163,7 +168,7 @@ func (r *teamRepository) RevokeInvite(ctx context.Context, workspaceID, inviteID
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *teamRepository) InviteByToken(ctx context.Context, hash []byte, now time.Time) (domain.Invitation, string, error) {

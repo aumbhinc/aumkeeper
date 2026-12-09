@@ -66,6 +66,11 @@ BEGIN
             names := ARRAY['completion', 'quality', 'timeliness', 'consistency', 'training', 'overall', 'comment', 'manager rating'];
             field_values := ARRAY[entry.completion::text, entry.quality::text, entry.timeliness::text,
                                   entry.consistency::text, entry.training::text, entry.overall::text, entry.comment, entry.by_manager::text];
+        WHEN 'invitations' THEN
+            kind := 'role invitation';
+            target := entry.id;
+            names := ARRAY['role', 'accepted date'];
+            field_values := ARRAY[entry.role, entry.accepted_at::text];
         WHEN 'workspace_members' THEN
             kind := 'role';
             target := entry.user_id;
@@ -123,7 +128,7 @@ DO $$
 DECLARE t TEXT;
 BEGIN
     FOREACH t IN ARRAY ARRAY['staff', 'invoices', 'invoice_payments', 'sale_reversals', 'task_reviews',
-                            'workspace_members', 'subscriptions', 'plan_orders']
+                            'workspace_members', 'invitations', 'subscriptions', 'plan_orders']
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS capture_audit_event ON %I', t);
         EXECUTE format('CREATE TRIGGER capture_audit_event AFTER INSERT OR UPDATE OR DELETE ON %I

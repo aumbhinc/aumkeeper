@@ -5,7 +5,7 @@ BEGIN
         RAISE EXCEPTION 'Audit history already exists. Retain the schema when rolling back the application.';
     END IF;
     FOREACH t IN ARRAY ARRAY['staff', 'invoices', 'invoice_payments', 'sale_reversals', 'task_reviews',
-                            'workspace_members', 'subscriptions', 'plan_orders']
+                            'workspace_members', 'invitations', 'subscriptions', 'plan_orders']
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS capture_audit_event ON %I', t);
     END LOOP;
