@@ -71,6 +71,18 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 		}
 		return path
 	}
+	redirectParam := func(path, name string) string {
+		t.Helper()
+		target, err := url.Parse(path)
+		if err != nil {
+			t.Fatalf("parse redirect %q: %v", path, err)
+		}
+		value := target.Query().Get(name)
+		if value == "" {
+			t.Fatalf("redirect %q has no %s", path, name)
+		}
+		return value
+	}
 	page := func(step, path string, cookie *http.Cookie, want ...string) string {
 		t.Helper()
 		rec := get(path, cookie)
@@ -165,7 +177,8 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	}
 	pos := page("new sale", "/addorder", owner, "Breakfast Tea", "Walk-in customer")
 	tile := regexp.MustCompile(`class="tile" data-id="([0-9]+)" data-name="Breakfast Tea"`).FindStringSubmatch(pos)
-	saleToken := regexp.MustCompile(`name="token" id="token" value="([^"]+)"`).FindStringSubmatch(pos)
+	submissionToken := regexp.MustCompile(`name="token" id="token" value="([^"]+)"`)
+	saleToken := submissionToken.FindStringSubmatch(pos)
 	if len(tile) != 2 || len(saleToken) != 2 {
 		t.Fatal("sale page did not provide the product ID and submission token")
 	}
@@ -225,6 +238,60 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	if body := get("/products", otherOwner).Body.String(); strings.Contains(body, "START-TEA") {
 		t.Fatal("the first workspace's product appeared in the second workspace")
 	}
+
+	// The same owner can also place an order for a customer, fulfill it, and
+	// collect an invoice in two payments. The second owner stays signed in.
+	customer := url.Values{"firstName": {"Release"}, "lastName": {"Buyer"}, "email": {"release-buyer@example.test"}}
+	orderForm := redirect("add invoiced customer", post("/addcustomer?next=order", customer, owner), "/addorder?customer=")
+	orderToken := submissionToken.FindStringSubmatch(page("invoiced order form", orderForm, owner, "Release Buyer"))
+	if len(orderToken) != 2 {
+		t.Fatal("order form did not provide a submission token")
+	}
+	order := url.Values{
+		"token": {orderToken[1]}, "customer": {redirectParam(orderForm, "customer")},
+		"action": {"save"}, "product": {tile[1]}, "quantity": {"2"},
+	}
+	placed := redirect("place order", post("/addorder", order, owner), "/orders?id=")
+	orderID := redirectParam(placed, "id")
+	redirect("fulfill order", post("/orders/"+orderID+"/status", url.Values{"status": {"fulfilled"}}, owner), "/orders?id="+orderID+"&done=fulfilled")
+	page("stock after fulfillment", "/products/"+tile[1], owner, `<small>On hand</small><b class="num">2</b>`)
+
+	invoice := redirect("issue invoice", post("/invoices", url.Values{"order": {orderID}}, owner), "/invoices?id=")
+	page("issued invoice", invoice, owner, "Release Buyer", "$21.65")
+	invoiceID := redirectParam(invoice, "id")
+	pdfPath := "/invoices/" + invoiceID + ".pdf"
+	pdf := get(pdfPath, owner)
+	if pdf.Code != http.StatusOK || pdf.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(pdf.Body.String(), "%PDF-") {
+		t.Fatalf("invoice PDF: got status %d with content type %q", pdf.Code, pdf.Header().Get("Content-Type"))
+	}
+	if rec := get(pdfPath, otherOwner); rec.Code != http.StatusNotFound {
+		t.Fatalf("second workspace invoice PDF: got %d, want 404", rec.Code)
+	}
+	payments := "/invoices/" + invoiceID + "/payments"
+	partial := url.Values{"amount": {"8.00"}, "method": {"cash"}}
+	if rec := post(payments, partial, otherOwner); rec.Code != http.StatusNotFound {
+		t.Fatalf("second workspace invoice payment: got %d, want 404", rec.Code)
+	}
+	paidRedirect := "/invoices?id=" + invoiceID + "&done=payment"
+	redirect("record partial payment", post(payments, partial, owner), paidRedirect)
+	page("invoice balance", paidRedirect, owner, "Payment recorded. $13.65 still due")
+	final := url.Values{"amount": {"13.65"}, "method": {"cash"}}
+	redirect("record final payment", post(payments, final, owner), paidRedirect)
+	page("settled invoice", paidRedirect, owner, "is paid in full.")
+
+	reportRange := url.Values{
+		"from": {started.AddDate(0, 0, -1).Format(time.DateOnly)},
+		"to":   {time.Now().AddDate(0, 0, 1).Format(time.DateOnly)},
+	}
+	reportPath := "/executive?" + reportRange.Encode()
+	page("owner reconciliation", reportPath, owner,
+		`Net sales</div><div class="value">$30.00`,
+		`Net collections</div><div class="value">$32.48`,
+		`Gross profit</div><div class="value">$18.00`,
+		`Outstanding today</div><div class="value">$0.00`)
+	page("second workspace reporting", reportPath, otherOwner,
+		`Net sales</div><div class="value">$0.00`,
+		`Net collections</div><div class="value">$0.00`)
 
 	// The sign-in IP limit uses a shared store and survives a rebuilt router.
 	for n := range 5 {
