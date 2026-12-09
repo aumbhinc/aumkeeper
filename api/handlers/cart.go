@@ -4,8 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"html/template"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,10 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Cart quantities persist in a tenant-path cookie; all values remain untrusted.
-// No stock is reserved and no order is created here.
-var cartPage = template.Must(template.New("cart").Funcs(template.FuncMap{"money": func(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }}).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shopping cart</title></head><body><main style="max-width:680px;margin:auto;padding:20px;font:16px system-ui"><h1>Your cart</h1><a href="/shop/{{.Slug}}">Back to shop</a><form method="post" action="/shop/{{.Slug}}/cart?replace=1">{{range .Lines}}<p>{{.Name}} — {{money .Price}} each <label>Quantity <input type="number" name="qty_{{.ID}}" min="0" max="100" value="{{.Quantity}}"></label> · {{money .Total}}</p>{{else}}<p>Your cart is empty.</p>{{end}}<button>Update cart</button></form><h2>Subtotal: {{money .Subtotal}}</h2><p>Taxes and fulfillment fees are not included. Availability is checked again at checkout. {{if .Lines}}<a href="/shop/{{.Slug}}/cart/checkout">Continue to pickup checkout</a>{{end}}</p></main></body></html>`))
-
 type cartLine struct {
 	ID       int
 	Name     string
@@ -28,6 +22,8 @@ type cartLine struct {
 	Total    int64
 }
 
+// Cart quantities persist in a tenant-path cookie; all values remain untrusted.
+// No stock is reserved and no order is created here.
 func NewCartHandler(db repository.CommerceDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -92,7 +88,7 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Value: base64.RawURLEncoding.EncodeToString(data), Path: "/shop/" + store.Slug + "/cart", MaxAge: 86400, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = cartPage.Execute(w, view)
+		_ = commercePages.ExecuteTemplate(w, "cart.html", view)
 	})
 }
 

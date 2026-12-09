@@ -344,7 +344,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		"/static/",
 		http.FileServer(http.Dir("api/static")),
 	)
-	mux.Handle("/static/", cacheControlMiddleware(static))
+	static = cacheControlMiddleware(static)
+	mux.Handle("/static/", static)
+	shopMux.Handle("GET "+storefrontStylesheet, static)
 
 	// Health check: the process is up. It does not depend on the database,
 	// so a database outage does not make Fly restart the app.

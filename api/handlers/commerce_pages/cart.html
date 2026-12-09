@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <title>Shopping cart</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <a class="commerce-link" href="/shop/{{ .Slug }}">Back to shop</a>
+    <header class="commerce-heading">
+        <h1>Your cart</h1>
+    </header>
+
+    {{ if .Lines }}
+    <form class="commerce-card commerce-stack" method="post" action="/shop/{{ .Slug }}/cart?replace=1">
+        <p class="commerce-muted">Set a quantity to zero to remove that product.</p>
+        <ul class="commerce-lines">
+            {{ range .Lines }}
+            <li>
+                <div>
+                    <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
+                    <p class="commerce-muted">{{ money .Price }} each</p>
+                </div>
+                <label class="commerce-field commerce-quantity">
+                    <span id="quantity-{{ .ID }}">Quantity</span>
+                    <input type="number" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
+                        aria-labelledby="product-{{ .ID }} quantity-{{ .ID }}">
+                </label>
+                <strong class="commerce-price">{{ money .Total }}</strong>
+            </li>
+            {{ end }}
+        </ul>
+        <div class="commerce-actions"><button class="commerce-button commerce-secondary">Update cart</button></div>
+    </form>
+    <section class="commerce-card commerce-stack" aria-labelledby="cart-subtotal">
+        <h2 id="cart-subtotal">Subtotal: <span class="commerce-price">{{ money .Subtotal }}</span></h2>
+        <p class="commerce-muted">Pickup availability and sales tax are checked at checkout.</p>
+        <div class="commerce-actions">
+            <a class="commerce-button" href="/shop/{{ .Slug }}/cart/checkout">Continue to pickup checkout</a>
+        </div>
+    </section>
+    {{ else }}
+    <p class="commerce-card">Your cart is empty.</p>
+    {{ end }}
+</main>
+</body>
+</html>

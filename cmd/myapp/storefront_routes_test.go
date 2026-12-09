@@ -10,11 +10,42 @@ import (
 	"strings"
 	"testing"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
+
+func TestStorefrontStylesheetRouting(t *testing.T) {
+	t.Setenv("BASE_URL", "https://aumkeeper.test")
+	t.Setenv("STOREFRONT_BASE_DOMAIN", "shops.aumkeeper.test")
+	t.Chdir("../..")
+	app := secureHandler(buildRoutes(nil, nil), false)
+
+	for _, tt := range []struct {
+		host, path string
+		want       int
+	}{
+		{"aumkeeper.test", storefrontStylesheet, http.StatusOK},
+		{"sample.shops.aumkeeper.test", storefrontStylesheet, http.StatusOK},
+		{"sample.shops.aumkeeper.test", "/static/css/auth.css", http.StatusNotFound},
+		{"shops.aumkeeper.test", storefrontStylesheet, http.StatusNotFound},
+	} {
+		t.Run(tt.host+tt.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "https://"+tt.host+tt.path, nil)
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			}
+			if tt.want == http.StatusOK && (!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") ||
+				!strings.Contains(rec.Body.String(), ".commerce-page")) {
+				t.Fatal("response did not contain the commerce stylesheet")
+			}
+		})
+	}
+}
 
 func TestStorefrontHostRouting(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -52,6 +83,29 @@ func TestStorefrontHostRouting(t *testing.T) {
 	}
 	storeA, productA := createStore("shop-a", "Store A", "Apples")
 	storeB, _ := createStore("shop-b", "Store B", "Blueberries")
+
+	t.Run("occupied storefront URL preserves edits", func(t *testing.T) {
+		owner := domain.Account{Workspace: &domain.Workspace{ID: storeB.WorkspaceID}, Role: domain.RoleOwner}
+		h := asAccount(owner, handlers.NewMerchantStoreHandler(pool, "shops.aumkeeper.test"))
+		form := url.Values{
+			"slug": {storeA.Slug}, "name": {"Edited storefront"}, "description": {"Draft description"}, "enabled": {"yes"},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/online-store", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		page := rec.Body.String()
+		if rec.Code != http.StatusConflict || !strings.Contains(page, "Choose another.") {
+			t.Fatalf("expected a storefront URL conflict with recovery instructions, got %d", rec.Code)
+		}
+		if !strings.Contains(page, `value="Edited storefront"`) || !strings.Contains(page, "Draft description") {
+			t.Fatal("the storefront form lost submitted values")
+		}
+		if strings.Contains(page, "Open online storefront") {
+			t.Fatal("an unsaved URL should not produce storefront links")
+		}
+	})
 
 	renderer := render.NewRenderer(loadTemplates(t), false)
 	app := secureHandler(buildRoutes(renderer, pool), false)
