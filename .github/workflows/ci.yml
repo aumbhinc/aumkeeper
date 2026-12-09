@@ -64,7 +64,12 @@ jobs:
       - name: Deploy
         run: |
           if [ -z "$FLY_API_TOKEN" ]; then
-            echo "::warning::FLY_API_TOKEN secret not set; skipping deploy"
-            exit 0
+            echo "::error::FLY_API_TOKEN secret not set; deployment cannot proceed"
+            exit 1
           fi
           flyctl deploy --remote-only
+      - name: Verify public production health
+        run: |
+          for path in /healthz /readyz /; do
+            curl --fail --silent --show-error --max-time 15 --retry 5 --retry-all-errors --retry-delay 5 --output /dev/null "https://aumkeeper.com$path"
+          done
