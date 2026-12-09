@@ -102,3 +102,21 @@ func (r *OwnerDecisionRepository) List(ctx context.Context, ws, actor int) ([]Ow
 	}
 	return out, rows.Err()
 }
+
+// WorkspaceIDs enumerates workspaces for the trusted background worker.
+func (r *OwnerDecisionRepository) WorkspaceIDs(ctx context.Context) ([]int, error) {
+	rows, err := r.repos.DB.Query(ctx, "SELECT id FROM workspaces ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
