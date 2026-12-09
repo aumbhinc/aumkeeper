@@ -2,9 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // OwnerDecisionRepository stores recommendations and their terminal decisions.
@@ -16,56 +20,100 @@ func NewOwnerDecisionRepository(r *Repositories) *OwnerDecisionRepository {
 	return &OwnerDecisionRepository{repos: r}
 }
 
-// Create is for trusted server-side recommendation generation only.
-func (r *OwnerDecisionRepository) Create(ctx context.Context, d domain.OwnerDecision) error {
-	_, err := r.repos.DB.Exec(ctx, `
-		INSERT INTO owner_decisions (workspace_id, id, kind, summary, expires_at)
-		VALUES ($1, $2, $3, $4, NOW() + interval '24 hours')
-		ON CONFLICT (workspace_id, id) DO NOTHING
-	`, d.WorkspaceID, d.ID, d.Kind, d.Summary)
+var ErrStaleOwnerDecision = errors.New("recommendation is no longer current")
+
+// Refresh publishes and expires recommendations in the same transaction as
+// the source snapshot. A failed read leaves the last successful snapshot intact.
+func (r *OwnerDecisionRepository) Refresh(ctx context.Context, ws int) error {
+	return r.serializable(ctx, func(tx pgx.Tx) error {
+		recommendations, expires, err := readOwnerRecommendations(ctx, tx, ws)
+		if err != nil {
+			return err
+		}
+		active := make([]string, 0, len(recommendations))
+		for _, d := range recommendations {
+			active = append(active, d.ID)
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO owner_decisions (workspace_id, id, kind, summary, expires_at)
+				VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (workspace_id, id) DO UPDATE SET expires_at = EXCLUDED.expires_at
+				WHERE owner_decisions.status = 'pending'
+				  AND owner_decisions.expires_at IS DISTINCT FROM EXCLUDED.expires_at
+			`, ws, d.ID, d.Kind, d.Summary, expires); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE owner_decisions SET expires_at = NOW()
+			WHERE workspace_id = $1 AND status = 'pending'
+			  AND (expires_at IS NULL OR expires_at > NOW()) AND NOT (id = ANY($2::text[]))
+		`, ws, active)
+		return err
+	})
+}
+
+func (r *OwnerDecisionRepository) serializable(ctx context.Context, f func(pgx.Tx) error) error {
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		err = pgx.BeginTxFunc(ctx, r.repos.DB, pgx.TxOptions{IsoLevel: pgx.Serializable}, f)
+		var state interface{ SQLState() string }
+		if !errors.As(err, &state) || state.SQLState() != "40001" || ctx.Err() != nil {
+			return err
+		}
+	}
 	return err
 }
 
 // Decide requires actor and workspace IDs from authenticated server context.
 // Membership and decision rows are locked until the audit and state commit.
 func (r *OwnerDecisionRepository) Decide(ctx context.Context, ws, actor int, id, status, reason string) error {
-	tx, err := r.repos.DB.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	var role string
-	if err := tx.QueryRow(ctx, `
-		SELECT role FROM workspace_members
-		WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE
-	`, ws, actor).Scan(&role); err != nil {
-		return err
-	}
-	var d domain.OwnerDecision
-	if err := tx.QueryRow(ctx, `
-		SELECT workspace_id, id, kind, summary, status FROM owner_decisions
-		WHERE workspace_id = $1 AND id = $2 AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE
-	`, ws, id).Scan(&d.WorkspaceID, &d.ID, &d.Kind, &d.Summary, &d.Status); err != nil {
-		return err
-	}
-	next, audit, err := d.Decide(ws, actor, role == "owner", status, reason, time.Now())
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE owner_decisions SET status = $3 WHERE workspace_id = $1 AND id = $2
-	`, ws, id, next.Status); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO owner_decision_audit
-		(workspace_id, decision_id, actor_id, from_status, to_status, reason, decided_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`, audit.WorkspaceID, audit.DecisionID, audit.ActorID, audit.From, audit.To, audit.Reason, audit.At); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return r.serializable(ctx, func(tx pgx.Tx) error {
+		var role string
+		if err := tx.QueryRow(ctx, `
+			SELECT role FROM workspace_members
+			WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE
+		`, ws, actor).Scan(&role); err != nil {
+			return err
+		}
+		var d domain.OwnerDecision
+		if err := tx.QueryRow(ctx, `
+			SELECT workspace_id, id, kind, summary, status FROM owner_decisions
+			WHERE workspace_id = $1 AND id = $2 AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR UPDATE
+		`, ws, id).Scan(&d.WorkspaceID, &d.ID, &d.Kind, &d.Summary, &d.Status); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrStaleOwnerDecision
+			}
+			return err
+		}
+		next, audit, err := d.Decide(ws, actor, role == "owner", status, reason, time.Now())
+		if err != nil {
+			return err
+		}
+		if status == "approved" {
+			recommendations, expires, err := readOwnerRecommendations(ctx, tx, ws)
+			if err != nil {
+				return err
+			}
+			if !time.Now().Before(expires) || !slices.ContainsFunc(recommendations, func(current domain.OwnerDecision) bool {
+				return current.ID == d.ID && current.Summary == d.Summary
+			}) {
+				return ErrStaleOwnerDecision
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE owner_decisions SET status = $3 WHERE workspace_id = $1 AND id = $2
+		`, ws, id, next.Status); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO owner_decision_audit
+			(workspace_id, decision_id, actor_id, from_status, to_status, reason, decided_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`, audit.WorkspaceID, audit.DecisionID, audit.ActorID, audit.From, audit.To, audit.Reason, audit.At); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 type OwnerDecisionRow struct {
@@ -85,7 +133,11 @@ func (r *OwnerDecisionRepository) List(ctx context.Context, ws, actor int) ([]Ow
 		    AND m.user_id = $2 AND m.role = 'owner'
 		LEFT JOIN owner_decision_audit a ON a.workspace_id = d.workspace_id AND a.decision_id = d.id
 		WHERE d.workspace_id = $1 AND (d.status <> 'pending' OR d.expires_at IS NULL OR d.expires_at > NOW())
-		ORDER BY (d.status = 'pending') DESC, a.decided_at DESC NULLS LAST, d.id
+		ORDER BY (d.status = 'pending') DESC,
+		         CASE WHEN d.status = 'pending' THEN CASE d.kind
+		           WHEN 'workforce-shifts' THEN 1 WHEN 'receivables' THEN 2 WHEN 'inventory' THEN 3
+		           WHEN 'workforce-tasks' THEN 4 WHEN 'gross-loss' THEN 5 WHEN 'cost-coverage' THEN 6 END END,
+		         a.decided_at DESC NULLS LAST, d.id
 		LIMIT 100
 	`, ws, actor)
 	if err != nil {
@@ -119,18 +171,4 @@ func (r *OwnerDecisionRepository) WorkspaceIDs(ctx context.Context) ([]int, erro
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
-}
-
-// ExpireMissing expires pending recommendations absent from a successful snapshot.
-// The caller must not invoke this when any source failed.
-func (r *OwnerDecisionRepository) ExpireMissing(ctx context.Context, ws int, active []string) error {
-	if active == nil {
-		active = []string{}
-	}
-	_, err := r.repos.DB.Exec(ctx, `
-		UPDATE owner_decisions SET expires_at = NOW()
-		WHERE workspace_id = $1 AND status = 'pending'
-		  AND expires_at > NOW() AND NOT (id = ANY($2::text[]))
-	`, ws, active)
-	return err
 }

@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 type OwnerDecisionStore interface {
@@ -34,6 +36,10 @@ func NewOwnerDecisionHandler(store OwnerDecisionStore) http.Handler {
 			return
 		}
 		if err := store.Decide(r.Context(), acct.Workspace.ID, acct.User.ID, r.PathValue("id"), status, r.PostForm.Get("reason")); err != nil {
+			if errors.Is(err, repository.ErrStaleOwnerDecision) {
+				http.Error(w, "This recommendation has changed or expired. Refresh the dashboard and review the latest information.", http.StatusConflict)
+				return
+			}
 			http.Error(w, "Decision could not be recorded", http.StatusConflict)
 			return
 		}

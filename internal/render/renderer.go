@@ -418,8 +418,8 @@ type InvoiceRow struct {
 
 // DashboardView is everything the dashboard renders.
 type DashboardDecision struct {
-	ID, Kind, Summary, Status, Reason, Date string
-	ActorID                                 int
+	ID, Title, URL, Summary, Status, Reason, Date string
+	ActorID                                       int
 }
 
 type DashboardView struct {

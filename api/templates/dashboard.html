@@ -384,8 +384,9 @@ a.row:active{background:var(--fill-2)}
     <p class="note">Review business exceptions. Approval records your decision; no action is executed automatically.</p>
     {{ if .Dashboard.DecisionFailed }}<p role="alert">Some decisions could not be loaded or generated.</p>{{ end }}
     {{ range .Dashboard.Decisions }}
+    {{ $decision := . }}
     <article style="border-top:1px solid var(--sep);padding:12px 0">
-      <strong>{{ .Kind }}</strong><p class="note">{{ .Summary }}</p>
+      <strong>{{ with .URL }}<a href="{{ . }}">{{ $decision.Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>
       {{ if eq .Status "pending" }}
       <form method="post" action="/owner-decisions/{{ .ID }}">
         <label>Decision reason <input name="reason" required maxlength="500" style="max-width:100%"></label>
@@ -395,7 +396,7 @@ a.row:active{background:var(--fill-2)}
         </div>
       </form>
       {{ else }}
-      <p>{{ .Status }} · Owner #{{ .ActorID }} · {{ .Date }}</p><p class="note">{{ .Reason }}</p>
+      <p>{{ if eq .Status "approved" }}Approved for follow-up{{ else }}Rejected{{ end }} · Owner #{{ .ActorID }} · {{ .Date }}</p><p class="note">{{ .Reason }}</p>
       {{ end }}
     </article>
     {{ else }}<p class="note">No decisions recorded.</p>{{ end }}
@@ -456,14 +457,14 @@ a.row:active{background:var(--fill-2)}
 
       <div class="tiles">
         <a class="tile" href="/invoices">
-          <div class="label">Invoice payments today</div>
+          <div class="label">Collections today</div>
           <div class="value num">{{ $d.CollectedToday }}</div>
-          <div class="sub">Recorded, all payment methods</div>
+          <div class="sub">Net payments recorded, after refunds</div>
         </a>
         <a class="tile" href="/invoices">
-          <div class="label">Invoice payments this month</div>
+          <div class="label">Collections this month</div>
           <div class="value num">{{ $d.CollectedMonth }}</div>
-          <div class="sub">Recorded, all payment methods</div>
+          <div class="sub">Net payments recorded, after refunds</div>
         </a>
         <a class="tile" href="/orders">
           <div class="label">Sales this month</div>

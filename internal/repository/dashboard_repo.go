@@ -86,8 +86,12 @@ func NewDashboardRepository(r *Repositories) DashboardRepository {
 }
 
 func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today time.Time) (DashboardCounts, error) {
+	return readDashboardCounts(ctx, r.repos.DB, workspaceID, today)
+}
+
+func readDashboardCounts(ctx context.Context, db db, workspaceID int, today time.Time) (DashboardCounts, error) {
 	var c DashboardCounts
-	err := r.repos.DB.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT
 			(SELECT count(*) FROM staff WHERE workspace_id = $1),
 			(SELECT count(*) FROM staff WHERE workspace_id = $1 AND status = 'active'),
@@ -134,7 +138,10 @@ func (r *dashboardRepository) DismissFirstRun(ctx context.Context, workspaceID i
 }
 
 func (r *dashboardRepository) Business(ctx context.Context, ws int, today, monthStart, prevStart, prevEnd time.Time) (DashboardBusiness, error) {
-	db := r.repos.DB
+	return readDashboardBusiness(ctx, r.repos.DB, ws, today, monthStart, prevStart, prevEnd)
+}
+
+func readDashboardBusiness(ctx context.Context, db db, ws int, today, monthStart, prevStart, prevEnd time.Time) (DashboardBusiness, error) {
 	var b DashboardBusiness
 	day := func(t time.Time) string { return t.Format("2006-01-02") }
 
