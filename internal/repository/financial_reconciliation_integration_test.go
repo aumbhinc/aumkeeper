@@ -47,6 +47,16 @@ func TestFinancialReconciliationFulfilledSales(t *testing.T) {
 			if _, err := pool.Exec(ctx, "INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price,discount,line_total,unit_cost_snapshot,pack_units) VALUES ($1,$2,'FIX','Fixture',2,15,6,24,4,1)", id, product.ID); err != nil {
 				t.Fatal(err)
 			}
+			if status == domain.OrderStatusFulfilled {
+				invoices := NewInvoiceRepository(repos)
+				invoice, err := invoices.Create(ctx, ws, id, day, day)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := invoices.AddPayment(ctx, ws, invoice.ID, domain.InvoicePayment{PaidOn: day, Method: domain.PayCash, Amount: 7}, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
 	r := &dashboardRepository{repos: repos}
@@ -62,9 +72,18 @@ func TestFinancialReconciliationFulfilledSales(t *testing.T) {
 	if len(business.Last7) != 7 || business.Last7[6].Amount != 20 {
 		t.Fatalf("daily sales: %+v", business.Last7)
 	}
-	if business.SalesToday != 20 || business.SalesMonth != 20 || business.OrdersToday != 1 || business.OpenOrders != 1 || profit.RevenueCents != 2000 || gross != 1200 || !ok {
+	if business.SalesToday != 20 || business.SalesMonth != 20 || business.OrdersToday != 1 || business.OpenOrders != 1 || business.CollectedToday != 7 || business.Owed != 15 || profit.RevenueCents != 2000 || gross != 1200 || !ok {
 		t.Fatalf("business=%+v profit=%+v gross=%d known=%v", business, profit, gross, ok)
 	}
+	report, err := NewReportRepository(repos).Executive(ctx, a.ID, day, day, day, day, day.AddDate(0, 0, 1))
+	if err != nil || report.Sales != 20 || report.Collected != 7 || report.Invoiced != 22 || report.Outstanding != 15 {
+		t.Fatalf("partial collections report %+v: %v", report, err)
+	}
+	entries, err := NewLedgerRepository(repos).List(ctx, a.ID, day, day)
+	if err != nil || len(entries) != 1 || entries[0].Amount != 7 || entries[0].Kind != domain.LedgerIncome {
+		t.Fatalf("partial collections ledger %+v: %v", entries, err)
+	}
+
 }
 
 func TestFinancialReconciliationDiscountTaxSplitTenderAndReturn(t *testing.T) {
