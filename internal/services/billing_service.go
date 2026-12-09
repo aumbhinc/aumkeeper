@@ -96,12 +96,17 @@ func (s *BillingService) WithMailer(m mailer.Mailer) *BillingService {
 
 // Enabled reports whether card checkout can be used (for Standard).
 func (s *BillingService) Enabled() bool {
-	return s != nil && s.stripe != nil && s.cfg.PriceID != "" && s.cfg.BaseURL != ""
+	return s.CardEnabled(domain.PlanStandard)
 }
 
 // CardEnabled reports whether a plan can be paid by card online.
 func (s *BillingService) CardEnabled(plan string) bool {
-	return s != nil && s.stripe != nil && s.cfg.BaseURL != "" && s.priceFor(plan) != ""
+	return s.checkoutConfigured() && s.priceFor(plan) != ""
+}
+
+// checkoutConfigured prevents accepting payments without a webhook receiver configured.
+func (s *BillingService) checkoutConfigured() bool {
+	return s != nil && s.stripe != nil && strings.TrimSpace(s.cfg.BaseURL) != "" && strings.TrimSpace(s.cfg.WebhookSecret) != ""
 }
 
 func (s *BillingService) priceFor(plan string) string {
@@ -155,7 +160,7 @@ func (s *BillingService) Subscription(ctx context.Context, workspaceID int) (dom
 // workspace subscribes to plan for locations (Specialist only), creating
 // its Stripe customer first if needed.
 func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, planKey string, locations int) (string, error) {
-	if s == nil || s.stripe == nil || s.cfg.BaseURL == "" {
+	if !s.checkoutConfigured() {
 		return "", ErrBillingDisabled
 	}
 	plan, ok := domain.PlanByKey(planKey)
