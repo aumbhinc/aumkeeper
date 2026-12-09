@@ -129,6 +129,10 @@ func main() {
 			log.Println("✅ Postgres connected, schema up to date")
 			app.set(buildRoutes(renderer, pool, ssnCipher))
 			log.Println("✅ Services initialized (DB mode)")
+			decisionRepos := repository.New(pool)
+			decisionClock := services.NewTimeClockService(repository.NewStaffRepository(decisionRepos), repository.NewTimeEntryRepository(decisionRepos))
+			decisionDashboard := services.NewDashboardService(repository.NewDashboardRepository(decisionRepos), decisionClock, config.Location())
+			go services.RunOwnerRecommendations(ctx, decisionDashboard, repository.NewOwnerDecisionRepository(decisionRepos))
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
