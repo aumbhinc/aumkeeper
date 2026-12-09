@@ -20,6 +20,7 @@ import (
 type DashboardHandler struct {
 	Renderer *render.Renderer
 	Service  *services.DashboardService // nil when no database is configured
+	Decisions *repository.OwnerDecisionRepository
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -67,8 +68,40 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Dashboard.Unavailable = true
 	} else {
 		fillDashboard(&data.Dashboard, o)
+		if acct.Role == domain.RoleOwner && acct.Workspace != nil && h.Decisions != nil {
+			h.loadDecisions(r, &data.Dashboard, acct, o)
+		}
 	}
 	h.Renderer.OK(w, "dashboard", data)
+}
+
+func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardView, acct domain.Account, o services.Overview) {
+	v.OwnerDecisions = true
+	ws := acct.Workspace.ID
+	// Daily snapshots are deduplicated by tenant, exception kind and date.
+	// Approval records intent only; it never executes a business mutation.
+	for _, a := range v.Attention {
+		if o.MoneyFailed && a.Href != "/tasks" && a.Href != "/timeclock" {
+			continue
+		}
+		d := domain.OwnerDecision{WorkspaceID: ws, ID: strings.TrimPrefix(strings.Split(a.Href, "?")[0], "/") + "-" + o.Now.Format("2006-01-02"), Kind: a.Title, Summary: a.Detail}
+		if err := h.Decisions.Create(r.Context(), d); err != nil {
+			v.DecisionFailed = true
+			break
+		}
+	}
+	rows, err := h.Decisions.List(r.Context(), ws, acct.User.ID)
+	if err != nil {
+		v.DecisionFailed = true
+		return
+	}
+	for _, d := range rows {
+		item := render.DashboardDecision{ID: d.ID, Kind: d.Kind, Summary: d.Summary, Status: d.Status, Reason: d.Reason, ActorID: d.ActorID}
+		if d.DecidedAt != nil {
+			item.Date = d.DecidedAt.Format(time.RFC3339)
+		}
+		v.Decisions = append(v.Decisions, item)
+	}
 }
 
 func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Request) {
