@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const storefrontStylesheet = "/static/css/commerce.css"
+
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type storefrontHosts struct {
@@ -80,7 +82,7 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case path, path + "/cart", path + "/cart/checkout":
+	case storefrontStylesheet, path, path + "/cart", path + "/cart/checkout":
 	default:
 		storefrontNotFound(w, r)
 		return

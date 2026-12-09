@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Online store | AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page">
+    {{ template "merchant_nav" .Account }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Online store</h1>
+            <p>Choose how customers see your business.</p>
+        </div>
+        <a class="commerce-button commerce-secondary" href="/online-store/products">Manage online products</a>
+    </header>
+
+    <div class="commerce-columns">
+        <form class="commerce-card commerce-stack" method="post">
+            {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+            <label class="commerce-field">
+                Store name
+                <input name="name" required maxlength="120" value="{{ .DisplayName }}">
+            </label>
+            <label class="commerce-field">
+                Store URL identifier
+                <input name="slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
+                    autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint" value="{{ .Slug }}">
+                <span class="commerce-muted" id="store-url-hint">Use lowercase letters, numbers, and hyphens. Start and end with a letter or number.</span>
+            </label>
+            <label class="commerce-field">
+                Public description
+                <textarea name="description" maxlength="2000" rows="4">{{ .Description }}</textarea>
+            </label>
+            <label class="commerce-field">
+                Public contact email
+                <input type="email" name="email" maxlength="254" value="{{ .ContactEmail }}">
+            </label>
+            <label class="commerce-check">
+                <input type="checkbox" name="enabled" value="yes" {{ if .Enabled }}checked{{ end }}>
+                Enable public catalog
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save settings</button></div>
+        </form>
+
+        <section class="commerce-card commerce-stack" aria-labelledby="customer-experience">
+            <h2 id="customer-experience">Customer experience</h2>
+            {{ if .StoreURL }}
+            <div class="commerce-stack commerce-links">
+                <a href="{{ .StoreURL }}">Open online storefront</a>
+                <a href="{{ .StoreURL }}/cart">View shopping cart</a>
+                <a href="{{ .StoreURL }}/cart/checkout">Preview pickup checkout</a>
+            </div>
+            <p>Add products to your cart before previewing checkout.</p>
+            {{ else if .Error }}
+            <p>Save your changes to see the storefront links.</p>
+            {{ else }}
+            <p>Save and enable your public catalog to preview the customer experience.</p>
+            {{ end }}
+            <p class="commerce-muted">The public catalog supports browsing and previewing pickup totals.</p>
+        </section>
+    </div>
+</main>
+</body>
+</html>

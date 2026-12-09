@@ -1,0 +1,13 @@
+{{ define "commerce_head" }}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/css/commerce.css">
+{{ end }}
+
+{{ define "merchant_nav" }}
+<nav class="commerce-nav" aria-label="Workspace">
+    <a href="/dashboard">{{ .WorkspaceName }}</a>
+    <a href="/products">Products</a>
+    <span class="commerce-muted">{{ .Email }}</span>
+</nav>
+{{ end }}

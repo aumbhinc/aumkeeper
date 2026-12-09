@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Online publishing | AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page">
+    {{ template "merchant_nav" .Account }}
+    <a class="commerce-link" href="/online-store">Back to online store</a>
+    <header class="commerce-heading">
+        <div>
+            <h1>Online publishing</h1>
+            <p>Choose which products customers can see in your public catalog. Enter prices in cents (699 = $6.99) and select at least one fulfillment option before publishing.</p>
+        </div>
+    </header>
+
+    <div class="commerce-grid">
+        {{ range .Rows }}
+        <form class="commerce-card commerce-stack" method="post" aria-labelledby="product-{{ .ID }}">
+            <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
+            <input type="hidden" name="id" value="{{ .ID }}">
+            <label class="commerce-field">
+                Price (cents)
+                <input name="price" type="number" min="0" max="999999999999" required value="{{ .PriceCents }}">
+            </label>
+            <fieldset class="commerce-options">
+                <legend>Fulfillment</legend>
+                <label class="commerce-check"><input type="checkbox" name="pickup" {{ if .Pickup }}checked{{ end }}> Pickup</label>
+                <label class="commerce-check"><input type="checkbox" name="delivery" {{ if .Delivery }}checked{{ end }}> Delivery</label>
+                <label class="commerce-check"><input type="checkbox" name="shipping" {{ if .Shipping }}checked{{ end }}> Shipping</label>
+            </fieldset>
+            <label class="commerce-check">
+                <input type="checkbox" name="published" {{ if .Published }}checked{{ end }}> Publish
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save<span class="commerce-sr-only"> {{ .Name }}</span></button></div>
+        </form>
+        {{ else }}
+        <section class="commerce-card commerce-stack">
+            <p>No active products on this page.</p>
+            <a class="commerce-link" href="/products">View products</a>
+        </section>
+        {{ end }}
+    </div>
+    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
+</main>
+</body>
+</html>

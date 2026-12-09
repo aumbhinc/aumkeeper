@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <title>{{ .Store.DisplayName }} | Online store</title>
+</head>
+<body>
+<main class="commerce-page">
+    <header class="commerce-heading">
+        <div>
+            <h1>{{ .Store.DisplayName }}</h1>
+            {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        </div>
+        <a class="commerce-button commerce-secondary" href="/shop/{{ .Store.Slug }}/cart">View cart</a>
+    </header>
+
+    <form class="commerce-stack" method="post" action="/shop/{{ .Store.Slug }}/cart" aria-labelledby="products-heading">
+        <div>
+            <h2 id="products-heading">Shop our products</h2>
+            <p class="commerce-muted">Choose quantities to preview your pickup total.</p>
+        </div>
+        <div class="commerce-grid">
+            {{ range .Products }}
+            <article class="commerce-card commerce-stack">
+                <header>
+                    {{ with .Category }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
+                    <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                </header>
+                {{ with .Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+                <strong class="commerce-price">{{ money .PriceCents }}</strong>
+                {{ if or .Pickup .Delivery .Shipping }}
+                <ul class="commerce-tags" aria-label="Fulfillment">
+                    {{ if .Pickup }}<li>Pickup</li>{{ end }}
+                    {{ if .Delivery }}<li>Local delivery</li>{{ end }}
+                    {{ if .Shipping }}<li>Shipping</li>{{ end }}
+                </ul>
+                {{ end }}
+                <label class="commerce-field commerce-quantity">
+                    <span id="quantity-{{ .ID }}">Quantity</span>
+                    <input type="number" name="qty_{{ .ID }}" min="0" max="100" value="0"
+                        aria-labelledby="product-{{ .ID }} quantity-{{ .ID }}">
+                </label>
+            </article>
+            {{ else }}
+            <p class="commerce-card">No products are currently published.</p>
+            {{ end }}
+        </div>
+        {{ if .Products }}
+        <div class="commerce-actions"><button class="commerce-button">Review cart</button></div>
+        {{ end }}
+    </form>
+    {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
+
+    <footer class="commerce-footer">
+        {{ with .Store.ContactEmail }}<p>Contact: {{ . }}</p>{{ end }}
+        <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
+    </footer>
+</main>
+</body>
+</html>

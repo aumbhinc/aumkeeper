@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <title>Pickup checkout</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <a class="commerce-link" href="/shop/{{ .Slug }}/cart">Back to cart</a>
+    <header class="commerce-heading">
+        <div>
+            <h1>Pickup checkout</h1>
+            <p>Pickup from {{ .StoreName }}</p>
+        </div>
+    </header>
+
+    <p class="commerce-notice" id="preview-note">Checkout is in preview. No contact information is collected and no order can be placed yet.</p>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
+        <h2 id="order-summary">Order summary</h2>
+        <ul class="commerce-lines">
+            {{ range .Lines }}
+            <li>
+                <span>{{ .Name }} × {{ .Quantity }}</span>
+                <strong class="commerce-price">{{ money .Total }}</strong>
+            </li>
+            {{ end }}
+        </ul>
+        <dl class="commerce-totals">
+            <div><dt>Merchandise subtotal</dt><dd>{{ money .Subtotal }}</dd></div>
+            <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
+            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
+        </dl>
+        {{ if .Quote }}<input type="hidden" name="quote" value="{{ .Quote }}">{{ end }}
+    </section>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="contact-heading">
+        <h2 id="contact-heading">Contact information</h2>
+        <fieldset class="commerce-stack" disabled aria-describedby="preview-note">
+            <label class="commerce-field">Full name <input autocomplete="name"></label>
+            <label class="commerce-field">Email <input type="email" autocomplete="email"></label>
+            <label class="commerce-field">Phone <input type="tel" autocomplete="tel"></label>
+        </fieldset>
+        <div class="commerce-actions"><button class="commerce-button" disabled aria-describedby="preview-note">Place pickup order</button></div>
+    </section>
+</main>
+</body>
+</html>
