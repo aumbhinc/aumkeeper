@@ -27,8 +27,7 @@ type DashboardCounts struct {
 	FirstRunDismissed bool // the owner hid the guide
 }
 
-// DashboardBusiness is the money side of the dashboard. Sales are orders
-// that are not cancelled, by order date.
+// DashboardBusiness is the money side of the dashboard. Sales are fulfilled orders net of tax, by order date.
 type DashboardBusiness struct {
 	SalesToday     float64
 	OrdersToday    int
@@ -149,7 +148,7 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 				COUNT(*) FILTER (WHERE order_date >= $3::date) AS month_n,
 				COALESCE(SUM(total - tax) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
 			FROM orders
-			WHERE workspace_id = $1 AND status <> 'cancelled'
+			WHERE workspace_id = $1 AND status = 'fulfilled'
 			  AND order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
 		), i AS (
 			SELECT COALESCE(SUM(amount - amount_paid), 0)::float8 AS owed,
