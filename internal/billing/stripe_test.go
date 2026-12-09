@@ -96,3 +96,19 @@ func TestVerifyEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyEventRejectsInvalidEnvelope(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	for _, payload := range []string{`{"type":"customer.subscription.updated"}`, `{"id":"evt_1"}`} {
+		if _, err := VerifyEvent([]byte(payload), Sign([]byte(payload), "secret", now), "secret", now); !errors.Is(err, ErrBadSignature) {
+			t.Fatalf("invalid envelope accepted: %v", err)
+		}
+	}
+	payload := []byte(`{"id":"evt_1","type":"customer.subscription.updated"}`)
+	if _, err := VerifyEvent(payload, Sign(payload, "", now), "", now); !errors.Is(err, ErrBadSignature) {
+		t.Fatal("empty secret accepted")
+	}
+	if _, err := VerifyEvent(payload, "t=1800000000,"+Sign(payload, "secret", now), "secret", now); !errors.Is(err, ErrBadSignature) {
+		t.Fatal("duplicate timestamp accepted")
+	}
+}
