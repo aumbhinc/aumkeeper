@@ -56,6 +56,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	v.Error = errMsg
 	if h.Payroll == nil {
 		v.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.RenderStatus(w, status, "payroll", data)
 		return
 	}
@@ -75,6 +76,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	if err != nil {
 		log.Println("❌ Payroll runs error:", err)
 		v.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.RenderStatus(w, status, "payroll", data)
 		return
 	}
@@ -133,6 +135,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 		}
 	}
 
+	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "payroll", data)
 }
 
