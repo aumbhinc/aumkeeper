@@ -97,6 +97,8 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// YourData is the export and delete page.
+	YourData DataView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.

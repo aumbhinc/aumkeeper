@@ -493,6 +493,15 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		digestPrefs = repository.NewDigestStore(repository.New(pool))
 	}
 	mux.Handle("/notifications", protect(handlers.NewNotificationsHandler(renderer, digestPrefs, !mailOff)))
+	// Export everything, or delete the business (#62). Export and delete
+	// stay reachable after a trial ends, so nobody is locked in.
+	var workspaceData handlers.WorkspaceData
+	if pool != nil {
+		workspaceData = repository.NewWorkspaceDataStore(repository.New(pool))
+	}
+	dataHandler := handlers.RequireWorkspace(onboardingService, handlers.NewDataHandler(renderer, workspaceData, config.Location()))
+	mux.Handle("/data", dataHandler)
+	mux.Handle("/data/", dataHandler)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
