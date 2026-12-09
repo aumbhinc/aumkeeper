@@ -127,6 +127,9 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	// No order opens unless asked for: on a phone the card is a sheet
 	// over the list. Wide screens show the first one from script.
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.OK(w, "orders", data)
 }
 
@@ -318,6 +321,9 @@ func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.InvoiceID != 0 {
 		rc.PDFURL = fmt.Sprintf("/invoices/%d.pdf", o.InvoiceID)
+	}
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
 	}
 	h.Renderer.OK(w, "receipt", data)
 }
@@ -528,6 +534,9 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 		sort.Strings(view.Categories)
 	}
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.RenderStatus(w, status, "addorder", data)
 }
 
