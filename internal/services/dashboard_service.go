@@ -53,6 +53,14 @@ type Overview struct {
 	ClockFailed bool
 }
 
+// DismissFirstRun hides the first-run guide for the workspace.
+func (s *DashboardService) DismissFirstRun(ctx context.Context, workspaceID int) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	return s.repo.DismissFirstRun(ctx, workspaceID)
+}
+
 // Overview loads the dashboard. withMoney adds sales, invoices and recent
 // orders. Only the counts are required: if they fail, so does the call.
 func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMoney bool) (Overview, error) {

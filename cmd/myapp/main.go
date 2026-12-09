@@ -376,7 +376,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
-	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
+	dashboardHandler := protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService))
+	mux.Handle("/dashboard", dashboardHandler)
+	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
 		mux.Handle("GET /online-store", merchantStore)

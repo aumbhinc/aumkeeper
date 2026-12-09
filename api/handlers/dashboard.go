@@ -12,6 +12,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -31,7 +32,14 @@ func (h *DashboardHandler) WithService(svc *services.DashboardService) *Dashboar
 	return h
 }
 
+// DismissFirstRunPath hides the first-run guide (POST, owners and admins).
+const DismissFirstRunPath = "/dashboard/first-run/dismiss"
+
 func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == DismissFirstRunPath {
+		h.dismissFirstRun(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -61,6 +69,48 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fillDashboard(&data.Dashboard, o)
 	}
 	h.Renderer.OK(w, "dashboard", data)
+}
+
+func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	acct, signedIn := AccountFrom(r.Context())
+	if !signedIn || !acct.CanManageTeam() {
+		http.Error(w, "Only owners and admins can change the dashboard guide.", http.StatusForbidden)
+		return
+	}
+	if h.Service == nil {
+		http.Error(w, "The dashboard is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := h.Service.DismissFirstRun(r.Context(), workspaceID(r)); err != nil {
+		log.Println("❌ dismiss first run:", err)
+		http.Error(w, "Could not hide the guide. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+}
+
+// firstRunSteps is the shortest path to a new owner's first staff
+// scorecard: add someone, give them a task, rate it once it's done.
+func firstRunSteps(c repository.DashboardCounts) []render.SetupStep {
+	rate := render.SetupStep{Label: "Rate the finished task", Href: "/tasks", Done: c.Reviews > 0,
+		Hint: "Mark the task done (or wait for them to), then rate it."}
+	if c.TaskToRate > 0 {
+		// After rating, land on their scorecard: the moment it pays off.
+		rate.Href = fmt.Sprintf("/performance/tasks/%d/review?next=%%2Fperformance%%2Fstaff%%2F%d", c.TaskToRate, c.TaskToRateStaff)
+		rate.Hint = "It's done. Rate how it went to start their scorecard."
+	}
+	return []render.SetupStep{
+		{Label: "Add a staff member", Href: "/addstaff", Done: c.Staff > 0,
+			Hint: "Just a name, role and email to start."},
+		{Label: "Assign them a task", Href: "/addtask?next=%2Fdashboard", Done: c.AssignedTasks > 0,
+			Hint: "Something small for today, like opening the store."},
+		rate,
+	}
 }
 
 // fillDashboard turns the overview into display strings.
@@ -151,6 +201,23 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		}
 	}
 	v.SetupPercent = 100 * v.SetupDone / len(v.Setup)
+
+	if v.CanManage {
+		v.FirstRun = firstRunSteps(c)
+		var next render.SetupStep
+		for _, s := range v.FirstRun {
+			if s.Done {
+				v.FirstRunDone++
+			} else if next.Href == "" {
+				next = s
+			}
+		}
+		v.FirstRunPercent = 100 * v.FirstRunDone / len(v.FirstRun)
+		v.ShowFirstRun = !c.FirstRunDismissed && v.FirstRunDone < len(v.FirstRun)
+		if v.ShowFirstRun {
+			v.NextStep = next // the welcome banner points at the guide
+		}
+	}
 }
 
 func fillMoney(v *render.DashboardView, o services.Overview) {
