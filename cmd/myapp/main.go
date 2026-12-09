@@ -414,6 +414,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/dashboard", dashboardHandler)
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
+		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
