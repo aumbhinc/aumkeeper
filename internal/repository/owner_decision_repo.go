@@ -19,8 +19,8 @@ func NewOwnerDecisionRepository(r *Repositories) *OwnerDecisionRepository {
 // Create is for trusted server-side recommendation generation only.
 func (r *OwnerDecisionRepository) Create(ctx context.Context, d domain.OwnerDecision) error {
 	_, err := r.repos.DB.Exec(ctx, `
-		INSERT INTO owner_decisions (workspace_id, id, kind, summary)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO owner_decisions (workspace_id, id, kind, summary, expires_at)
+		VALUES ($1, $2, $3, $4, NOW() + interval '24 hours')
 		ON CONFLICT (workspace_id, id) DO NOTHING
 	`, d.WorkspaceID, d.ID, d.Kind, d.Summary)
 	return err
@@ -45,7 +45,7 @@ func (r *OwnerDecisionRepository) Decide(ctx context.Context, ws, actor int, id,
 	var d domain.OwnerDecision
 	if err := tx.QueryRow(ctx, `
 		SELECT workspace_id, id, kind, summary, status FROM owner_decisions
-		WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+		WHERE workspace_id = $1 AND id = $2 AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE
 	`, ws, id).Scan(&d.WorkspaceID, &d.ID, &d.Kind, &d.Summary, &d.Status); err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (r *OwnerDecisionRepository) List(ctx context.Context, ws, actor int) ([]Ow
 		JOIN workspace_members m ON m.workspace_id = d.workspace_id
 		    AND m.user_id = $2 AND m.role = 'owner'
 		LEFT JOIN owner_decision_audit a ON a.workspace_id = d.workspace_id AND a.decision_id = d.id
-		WHERE d.workspace_id = $1
+		WHERE d.workspace_id = $1 AND (d.status <> 'pending' OR d.expires_at IS NULL OR d.expires_at > NOW())
 		ORDER BY (d.status = 'pending') DESC, a.decided_at DESC NULLS LAST, d.id
 		LIMIT 100
 	`, ws, actor)
