@@ -128,7 +128,7 @@ func TestEmailInvoices(t *testing.T) {
 	}
 
 	// Two days overdue: one automatic reminder, then none on the next run.
-	if _, err := pool.Exec(ctx, `UPDATE invoices SET due_date = CURRENT_DATE - 2 WHERE id = $1`, inv.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE invoices SET issue_date = CURRENT_DATE - 32, due_date = CURRENT_DATE - 2 WHERE id = $1`, inv.ID); err != nil {
 		t.Fatal(err)
 	}
 	mailer.Now = func() time.Time { return time.Now() }
