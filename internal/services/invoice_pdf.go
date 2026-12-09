@@ -65,13 +65,20 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.SetProducer("AumKeeper", false)
 	pdf.SetMargins(margin, margin, margin)
 	pdf.SetAutoPageBreak(true, 22)
-	pdf.SetFooterFunc(func() {
+	pdf.SetFooterFuncLpi(func(lastPage bool) {
 		pdf.SetY(-16)
+		y := pdf.GetY()
+		pdf.SetDrawColor(226, 232, 240)
+		pdf.Line(margin, y, pageW-margin, y)
 		pdf.SetFont("Helvetica", "", 8)
-		pdf.SetTextColor(148, 163, 184)
+		pdf.SetTextColor(71, 85, 105)
+		pdf.SetXY(margin, y+2)
 		pdf.CellFormat(contentW/3, 6, tr(inv.Code()+" - order "+inv.Order.Code()), "", 0, "L", false, 0, "")
-		pdf.CellFormat(contentW/3, 6, "Powered by AumKeeper", "", 0, "C", false, 0, "https://aumkeeper.com")
+		pdf.SetXY(pageW-margin-contentW/3, y+2)
 		pdf.CellFormat(contentW/3, 6, fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), "", 0, "R", false, 0, "")
+		if lastPage {
+			drawInvoiceCredit(pdf, pageW/2, y+2)
+		}
 	})
 	pdf.AliasNbPages("{nb}")
 	pdf.AddPage()
@@ -217,27 +224,9 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.Ln(-1)
 	}
 
-	// Total, with AumKeeper's seal in the empty space to its left. They
-	// stay together: if the total would sit at the very bottom of a page,
-	// both move to the next one.
 	pdf.Ln(2)
-	if pdf.GetY()+sealSize+2 > pageH-22 {
+	if pdf.GetY()+9 > pageH-22 {
 		pdf.AddPage()
-	}
-	sealTop, sealPage := pdf.GetY(), pdf.PageNo()
-	r, g, b := 19, 45, 76
-	if inv.Status == domain.InvoiceStatusVoid {
-		r, g, b = 148, 163, 184
-	}
-	drawSeal(pdf, tr, margin+sealSize/2, sealTop+sealSize/2, "POWERED BY AUMKEEPER  •  ASSET MANAGEMENT  •  ", r, g, b)
-	pdf.LinkString(margin, sealTop, sealSize, sealSize, "https://aumkeeper.com")
-	sealBottom := sealTop + sealSize + 3
-	// besideSeal moves text right while it's next to the seal.
-	besideSeal := func() float64 {
-		if pdf.PageNo() == sealPage && pdf.GetY() < sealBottom {
-			return sealSize + 6
-		}
-		return 0
 	}
 	// Subtotal, discount and sales tax, when the order had any.
 	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || o.Tax > 0 {
@@ -328,43 +317,14 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	// Notes.
 	if notes := strings.TrimSpace(inv.Order.Notes); notes != "" {
 		pdf.Ln(6)
-		indent := besideSeal()
-		pdf.SetLeftMargin(margin + indent)
-		pdf.SetX(margin + indent)
+		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "B", 8)
 		pdf.SetTextColor(100, 116, 139)
-		pdf.CellFormat(contentW-indent, 5, "NOTES", "", 1, "L", false, 0, "")
+		pdf.CellFormat(contentW, 5, "NOTES", "", 1, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "", 10)
 		pdf.SetTextColor(51, 65, 85)
-		pdf.MultiCell(contentW-indent, 5.5, tr(notes), "", "L", false)
-		pdf.SetLeftMargin(margin)
+		pdf.MultiCell(contentW, 5.5, tr(notes), "", "L", false)
 	}
-
-	// Keep the marketing block together and clear of the seal.
-	pdf.Ln(3)
-	if pdf.PageNo() == sealPage && pdf.GetY() < sealBottom {
-		pdf.SetY(sealBottom)
-	}
-	if pdf.GetY()+27 > pageH-22 {
-		pdf.AddPage()
-	}
-	pdf.SetX(margin)
-	pdf.SetFont("Helvetica", "", 9)
-	pdf.SetTextColor(100, 116, 139)
-	pdf.CellFormat(contentW, 5, "Thank you for your business.", "", 1, "C", false, 0, "")
-	pdf.Ln(2)
-	pdf.SetDrawColor(226, 232, 240)
-	pdf.Line(margin, pdf.GetY(), pageW-margin, pdf.GetY())
-	pdf.SetFont("Helvetica", "B", 15)
-	pdf.SetTextColor(10, 82, 214)
-	pdf.CellFormat(contentW, 6, "Powered by AumKeeper", "", 1, "C", false, 0, "https://aumkeeper.com")
-	pdf.SetFont("Helvetica", "", 9)
-	pdf.SetTextColor(51, 65, 85)
-	pdf.CellFormat(contentW, 5, "Own your business. Don't let it own you.", "", 1, "C", false, 0, "")
-	pdf.CellFormat(contentW, 5, "Automate operations. Protect assets. Grow your bottom line.", "", 1, "C", false, 0, "")
-	pdf.SetFont("Helvetica", "BU", 9)
-	pdf.SetTextColor(10, 82, 214)
-	pdf.CellFormat(contentW, 4, "Start your free trial at aumkeeper.com", "", 1, "C", false, 0, "https://aumkeeper.com")
 
 	if err := pdf.Error(); err != nil {
 		return nil, err
@@ -379,76 +339,28 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	return out.Bytes(), nil
 }
 
-// sealSize is the seal's diameter in mm.
-const sealSize = 30.0
-
-// drawSeal stamps AumKeeper's round seal centered at (cx, cy): a double
-// outer ring, ring text running clockwise from the top, an inner ring,
-// and the "A" mark in the middle. Tilted a little, like a real stamp.
-func drawSeal(pdf *fpdf.Fpdf, tr func(string) string, cx, cy float64, ring string, r, g, b int) {
-	const (
-		outer = sealSize / 2
-		inner = 10.4
-		textR = 11.6 // baseline of the ring text
-	)
-	pdf.SetAlpha(0.9, "Normal")
-	pdf.TransformBegin()
-	pdf.TransformRotate(0, cx, cy)
-	pdf.SetDrawColor(r, g, b)
-	pdf.SetLineWidth(0.45)
-	pdf.Circle(cx, cy, outer, "D")
+// drawInvoiceCredit keeps the brand mark and its single link clear of the
+// invoice details, even when the invoice runs to several pages.
+func drawInvoiceCredit(pdf *fpdf.Fpdf, center, top float64) {
+	const label = "Powered by AumKeeper"
+	const badge, gap = 5.0, 2.0
+	pdf.SetFont("Helvetica", "", 8)
+	textWidth := pdf.GetStringWidth(label) + 2
+	width := badge + gap + textWidth
+	x := center - width/2
+	cx, cy := x+badge/2, top+3
+	pdf.SetDrawColor(37, 70, 108)
 	pdf.SetLineWidth(0.25)
-	pdf.Circle(cx, cy, outer-1.3, "D")
-	pdf.Circle(cx, cy, inner, "D")
-	pdf.SetDrawColor(197, 164, 107)
-	pdf.Circle(cx, cy, inner-0.7, "D")
-
-	// Fit the ring text around the circle, shrinking it if it's long.
-	chars := []rune(ring)
-	circ := 2 * math.Pi * textR
-	size := 7.6
-	width := func() float64 {
-		w := 0.0
-		for _, ch := range chars {
-			w += pdf.GetStringWidth(tr(string(ch)))
-		}
-		return w
-	}
-	pdf.SetFont("Helvetica", "B", size)
-	for width() > circ*0.86 && size > 3.5 {
-		size -= 0.2
-		pdf.SetFont("Helvetica", "B", size)
-	}
-	gap := (circ - width()) / float64(len(chars))
-	pdf.SetTextColor(r, g, b)
-	pos := 0.0
-	for _, ch := range chars {
-		c := tr(string(ch))
-		w := pdf.GetStringWidth(c)
-		angle := (pos + w/2) / circ * 360
-		pdf.TransformBegin()
-		pdf.TransformRotate(-angle, cx, cy)
-		pdf.Text(cx-w/2, cy-textR, c)
-		pdf.TransformEnd()
-		pos += w + gap
-	}
-
-	// The mark.
-	pdf.SetFillColor(r, g, b)
-	pdf.Circle(cx, cy, 8.2, "F")
-	pdf.SetTextColor(255, 255, 255)
-	pdf.SetDrawColor(255, 255, 255)
-	pdf.SetLineWidth(0.85)
-	pdf.Line(cx-3.6, cy+3.3, cx, cy-4.2)
-	pdf.Line(cx, cy-4.2, cx+3.6, cy+3.3)
-	pdf.Line(cx-2.2, cy+0.4, cx+2.2, cy+0.4)
-	pdf.SetDrawColor(197, 164, 107)
+	pdf.Circle(cx, cy, badge/2, "D")
 	pdf.SetLineWidth(0.35)
-	pdf.Line(cx-1.5, cy+4.8, cx+1.5, cy+4.8)
-
-	pdf.TransformEnd()
-	pdf.SetAlpha(1, "Normal")
+	pdf.Line(cx-1.05, cy+1.05, cx, cy-1.15)
+	pdf.Line(cx, cy-1.15, cx+1.05, cy+1.05)
+	pdf.Line(cx-0.6, cy+0.2, cx+0.6, cy+0.2)
 	pdf.SetLineWidth(0.2)
+	pdf.SetTextColor(37, 70, 108)
+	pdf.SetXY(x+badge+gap, top)
+	pdf.CellFormat(textWidth, 6, label, "", 0, "L", false, 0, "")
+	pdf.LinkString(x, top, width, 6, "https://aumkeeper.com")
 }
 
 // customerOutstanding excludes the current invoice and other customers or workspaces.

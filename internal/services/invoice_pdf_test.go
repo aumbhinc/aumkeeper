@@ -19,7 +19,7 @@ func TestRenderInvoicePDF(t *testing.T) {
 			City: "Austin", State: "Texas", ZipCode: "78701", Email: "zoe@example.com"},
 		Order: domain.Order{Number: 12, Notes: "Leave at the back door.\nThanks!"},
 	}
-	// Enough lines to exercise pagination, including the branded closing block.
+	// Enough lines to exercise pagination, including the final-page credit.
 	for i := 0; i < 40; i++ {
 		inv.Order.Items = append(inv.Order.Items, domain.OrderItem{SKU: "BEAN-1", Name: "Arabica beans, 1 lb bag", Quantity: 2, UnitPrice: 16, LineTotal: 32})
 	}
@@ -39,11 +39,11 @@ func TestRenderInvoicePDF(t *testing.T) {
 		}
 		pages, err := strconv.Atoi(string(match[1]))
 		if err != nil || pages < 2 || pages > 3 {
-			t.Errorf("%s: expected 2–3 pages for 40 items and branding, got %d", status, pages)
+			t.Errorf("%s: expected 2–3 pages for 40 items, got %d", status, pages)
 		}
 		// The branding includes an external website link.
-		if !bytes.Contains(data, []byte("https://aumkeeper.com")) {
-			t.Errorf("%s: missing AumKeeper website link", status)
+		if got := bytes.Count(data, []byte("/URI (https://aumkeeper.com)")); got != 1 {
+			t.Errorf("%s: want one AumKeeper website link, got %d", status, got)
 		}
 		// Preserve PDF producer metadata.
 		if !bytes.Contains(data, []byte("/Producer (AumKeeper)")) {
