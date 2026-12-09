@@ -66,6 +66,12 @@ func FromEnv() Mailer {
 		if from == "" {
 			from = "AumKeeper <no-reply@aumkeeper.com>"
 		}
+		addr, err := netmail.ParseAddress(from)
+		if err != nil || strings.ContainsAny(from, "\r\n") {
+			return Disabled{}
+		}
+		addr.Name = "AumKeeper"
+		from = addr.String()
 		return &SMTPMailer{
 			Addr:     net.JoinHostPort(host, port),
 			Host:     host,
