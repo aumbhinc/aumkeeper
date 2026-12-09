@@ -99,7 +99,8 @@ type RenderData struct {
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
 	// YourData is the export and delete page.
-	YourData DataView
+	YourData   DataView
+	CashDrawer CashDrawerView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
@@ -950,6 +951,7 @@ type TeamInvite struct {
 
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
+	CanManageCash bool
 	Email         string
 	FirstName     string
 	WorkspaceName string

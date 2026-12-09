@@ -274,6 +274,7 @@ a.fact span{color:var(--tint)}
 
 {{ $v := .Orders }}
 <main class="page">
+  {{ if .Account.CanManageCash }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a></div>{{ end }}
   <div class="head">
     <div>
       <h1 id="title">Orders</h1>

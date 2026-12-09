@@ -263,6 +263,9 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", placed.OrderID), http.StatusSeeOther)
 		}
 		return
+	case errors.Is(err, repository.ErrDrawerClosed):
+		h.renderForm(w, r, http.StatusConflict, form, map[string]string{"form": "Today's cash drawer is closed. See the recorded close in Cash drawer."})
+		return
 	case errors.As(err, &fe):
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{fe.Field: fe.Msg})
 		return
@@ -423,6 +426,8 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrReversalRole):
 		http.Error(w, "An owner or administrator must record the reversal.", http.StatusForbidden)
+	case errors.Is(err, repository.ErrDrawerClosed):
+		h.receiptWithReversal(w, r, nil, "Today's cash drawer is closed. Record the reversal on the next business day.")
 	case errors.Is(err, repository.ErrInvalidReversal):
 		h.receiptWithReversal(w, r, nil, "The reversal could not be recorded. Check the remaining quantities and review it again.")
 	case err != nil:

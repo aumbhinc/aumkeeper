@@ -219,6 +219,9 @@ func cents(v float64) int64 { return int64(math.Round(v * 100)) }
 // insertPayment adds a payment and updates the invoice's total paid and
 // status, inside tx. balance is what was owed before it.
 func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
+	if err := checkDrawerDay(ctx, tx, workspaceID, p.PaidOn); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method, reference, note, recorded_by, recorded_by_email)
 		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9)`,
@@ -243,6 +246,9 @@ func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceI
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 	cur, amount, paid, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
 	if err != nil {
 		return err
@@ -284,6 +290,9 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 		return domain.Invoice{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+		return domain.Invoice{}, err
+	}
 	status, amount, paid, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -318,6 +327,9 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 	status, _, _, err := lockInvoice(ctx, tx, workspaceID, invoiceID)
 	if err != nil {
 		return err
@@ -333,6 +345,19 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 	}
 	if reversed {
 		return ErrStatusChange
+	}
+	var paidOn time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT paid_on FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3`,
+		paymentID, invoiceID, workspaceID).Scan(&paidOn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkDrawerDay(ctx, tx, workspaceID, paidOn); err != nil {
+		return err
 	}
 	var amount float64
 	err = tx.QueryRow(ctx, `
