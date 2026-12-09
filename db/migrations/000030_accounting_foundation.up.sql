@@ -1,5 +1,5 @@
 -- Additive foundation; legacy ledger remains authoritative until reconciled.
-CREATE TABLE accounting_accounts (
+CREATE TABLE IF NOT EXISTS accounting_accounts (
  id BIGSERIAL PRIMARY KEY,
  workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
  code TEXT NOT NULL CHECK (length(trim(code)) > 0),
@@ -9,7 +9,7 @@ CREATE TABLE accounting_accounts (
  active BOOLEAN NOT NULL DEFAULT TRUE,
  UNIQUE (workspace_id, code), UNIQUE (workspace_id,id)
 );
-CREATE TABLE accounting_journals (
+CREATE TABLE IF NOT EXISTS accounting_journals (
  id BIGSERIAL PRIMARY KEY,
  workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
  entry_date DATE NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE accounting_journals (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  UNIQUE (workspace_id,source_key), UNIQUE (workspace_id,id)
 );
-CREATE TABLE accounting_lines (
+CREATE TABLE IF NOT EXISTS accounting_lines (
  id BIGSERIAL PRIMARY KEY,
  workspace_id BIGINT NOT NULL,
  journal_id BIGINT NOT NULL,
@@ -30,8 +30,8 @@ CREATE TABLE accounting_lines (
  FOREIGN KEY (workspace_id,journal_id) REFERENCES accounting_journals(workspace_id,id),
  FOREIGN KEY (workspace_id,account_id) REFERENCES accounting_accounts(workspace_id,id)
 );
-CREATE INDEX accounting_lines_journal_idx ON accounting_lines(workspace_id,journal_id);
-CREATE FUNCTION accounting_guard_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE INDEX IF NOT EXISTS accounting_lines_journal_idx ON accounting_lines(workspace_id,journal_id);
+CREATE OR REPLACE FUNCTION accounting_guard_journal() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE d NUMERIC; c NUMERIC; n BIGINT;
 BEGIN
  IF TG_OP = 'INSERT' THEN
@@ -47,8 +47,9 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS accounting_journal_guard ON accounting_journals;
 CREATE TRIGGER accounting_journal_guard BEFORE INSERT OR UPDATE OR DELETE ON accounting_journals FOR EACH ROW EXECUTE FUNCTION accounting_guard_journal();
-CREATE FUNCTION accounting_guard_line() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION accounting_guard_line() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE p BOOLEAN;
 BEGIN
  IF TG_OP <> 'INSERT' THEN
@@ -62,4 +63,5 @@ BEGIN
  END IF;
  RETURN OLD;
 END $$;
+DROP TRIGGER IF EXISTS accounting_line_guard ON accounting_lines;
 CREATE TRIGGER accounting_line_guard BEFORE INSERT OR UPDATE OR DELETE ON accounting_lines FOR EACH ROW EXECUTE FUNCTION accounting_guard_line();
