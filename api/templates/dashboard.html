@@ -369,6 +369,29 @@ a.row:active{background:var(--fill-2)}
     <p class="note">Please refresh in a few seconds.</p>
   </div>
   {{ else }}
+  {{ if .Dashboard.OwnerDecisions }}
+  <section class="card" aria-labelledby="decision-center" style="margin-bottom:16px">
+    <div class="card-head"><h2 id="decision-center">Owner Decision Center</h2></div>
+    <p class="note">Review business exceptions. Approval records your decision; no action is executed automatically.</p>
+    {{ if .Dashboard.DecisionFailed }}<p role="alert">Some decisions could not be loaded or generated.</p>{{ end }}
+    {{ range .Dashboard.Decisions }}
+    <article style="border-top:1px solid var(--sep);padding:12px 0">
+      <strong>{{ .Kind }}</strong><p class="note">{{ .Summary }}</p>
+      {{ if eq .Status "pending" }}
+      <form method="post" action="/owner-decisions/{{ .ID }}">
+        <label>Decision reason <input name="reason" required maxlength="500" style="max-width:100%"></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn" name="status" value="rejected">Reject</button>
+          <button class="btn primary" name="status" value="approved">Approve</button>
+        </div>
+      </form>
+      {{ else }}
+      <p>{{ .Status }} · Owner #{{ .ActorID }} · {{ .Date }}</p><p class="note">{{ .Reason }}</p>
+      {{ end }}
+    </article>
+    {{ else }}<p class="note">No decisions recorded.</p>{{ end }}
+  </section>
+  {{ end }}
   <div class="grid">
     <div class="col">
 
