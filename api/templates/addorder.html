@@ -286,6 +286,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .classic .err{color:var(--red);font-size:14px;margin:-4px 0 10px}
 @media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body class="no-js">
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account "Tabs" false) }}

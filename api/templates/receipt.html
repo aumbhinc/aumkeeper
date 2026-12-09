@@ -63,6 +63,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   .r .off{color:#000}
 }
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account "Tabs" false) }}

@@ -292,6 +292,7 @@ a.fact span{color:var(--tint)}
 .stats.money .stat{background:var(--card)}
 .stat.late b{color:var(--red)}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "invoices" "Account" $.Account) }}

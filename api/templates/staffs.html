@@ -211,6 +211,7 @@ a.fact span{color:var(--tint)}
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}

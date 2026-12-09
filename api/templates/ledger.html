@@ -90,6 +90,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .range form{flex-wrap:wrap;min-width:0;max-width:100%}
 @media(max-width:480px){.entry-form{grid-template-columns:minmax(0,1fr)}.range form{margin-left:0}.panel{overflow-x:auto}}
 </style>
+{{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "ledger" "Account" $.Account) }}

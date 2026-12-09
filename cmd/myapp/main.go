@@ -387,6 +387,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	mux.Handle("GET /features/{module}", handlers.NewFeaturesHandler(renderer))
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	// Add to home screen (#65): the app manifest and service worker.
+	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
+	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)
 	if pool != nil {
 		// The public shop takes anonymous traffic, so each visitor (by IP)
 		// gets a generous browsing allowance and a tighter one for changing
