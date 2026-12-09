@@ -1,0 +1,38 @@
+# AumKeeper 100 — commercial playbook (#150)
+
+Mission: protect business assets, automate business operations, maximize profitability. These are objectives, not guaranteed financial outcomes.
+
+## Target and offers
+
+100 active, verified paid Standard business subscriptions at $69/month = $6,900 MRR ($82,800 annualized run rate). Exclude trials, unpaid, canceled and Specialist subscriptions from this target.
+
+Standard: $69/month, self-service operating software; demonstrate only verified available workflows. Specialist: proposed $2,000/location/month, separately scoped implementation and operational assistance; agree deliverables, capacity, exclusions and service terms before selling. Do not promise unlimited consulting or unverified integrations. Validate both offers through interviews and actual paid commitments.
+
+Initial segment: owner-operated independent convenience and specialty retail businesses with recurring inventory, sales and staff workflows. Expand after pilot evidence. Picayune G Mart is a potential pilot, not a platform dependency.
+
+## Repeatable acquisition
+
+1. Identify qualified businesses through local visits, referrals and permission-based outreach.
+2. Ask how owners currently reconcile sales, count inventory and delegate work; quantify the cost of their current workflow.
+3. Demonstrate one relevant workflow in a synthetic demo workspace: product, sale, stock change, invoice and owner dashboard; optionally staff assignment and review. Verify each step before the demo. Never expose another tenant's data.
+4. Invite to the 14-day trial only after production sign-in and billing readiness are verified. Guide the first meaningful workflow within 48 hours.
+5. Check in on days 2, 7 and 12 with consent. Resolve blockers, discuss measured value, offer paid Standard. Respect opt-outs.
+6. Review retention and verified paid status weekly. Request referrals and separate testimonial consent after demonstrated value.
+
+## Planning model (assumptions, not observed conversion)
+
+500 qualified conversations x 40% trial start x 50% trial-to-paid = 100 gross paid acquisitions before churn. At 25 qualified conversations/week this is 20 weeks, excluding ramp and conversion lag. Replace assumptions with measured cohort rates. Track net active paid businesses, not cumulative signups.
+
+Weekly metrics: qualified conversations, demos, trials, activated workspaces, verified paid Standard, cancellations, net paid growth, MRR, support time, acquisition spend and conversion by cohort. Existing admin activation dashboard supports some of these; record outreach and cost metrics separately until integrated.
+
+## Unit economics
+
+Standard contribution = $69 minus actual payment fees, allocated hosting/storage/email and variable support cost. Illustrative variable cost $14/month gives $55 contribution (79.7% margin before fixed costs); illustrative CAC $110 gives two-month contribution payback. Neither cost is verified. Include founder sales time at a reasonable hourly rate in CAC. Specialist contribution = $2,000 minus direct delivery labor, travel, infrastructure and payment costs per location. Validate capacity and scope before quoting.
+
+## Demo and onboarding script
+
+Ask: "What takes the most time to keep your business under control?" Show one end-to-end workflow and its resulting record. Ask what would make that workflow valuable enough to pay $69 monthly. Set the next action together. Never guarantee profit improvement or claim live checkout, accounting accuracy, payment processing or automation beyond verified capabilities.
+
+## Release gate
+
+Owner approves offer scope, pricing and claims; verify billing, security, recovery, support and onboarding before paid launch. Attach pilot outcomes (#149), actual cost model, demo rehearsal and paid conversion evidence. Close #150 only after acceptance criteria and relevant CI pass. No unsolicited bulk messaging or fabricated testimonials.
