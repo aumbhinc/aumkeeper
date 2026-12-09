@@ -11,6 +11,7 @@
   --in:#27ae60;
   --out:#e74c3c;
   --bg:#f4f6f8;
+  --surface:#fff;
   --text:#2c3e50;
   --muted:#7f8c8d;
   --border:#dfe4ea;
@@ -19,8 +20,8 @@
 body{font-family:Inter,Arial,sans-serif;background:var(--bg);color:var(--text)}
 a{color:var(--primary);text-decoration:none}
 
-header{
-  background:#fff;padding:12px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);
+.clock-header{
+  background:var(--surface);padding:12px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);
   display:flex;flex-direction:column;align-items:center;gap:8px;
 }
 nav.back{width:100%;max-width:900px;font-size:.85rem}
@@ -29,20 +30,20 @@ h2{font-weight:600}
 .weeknav{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .weeknav a, .weeknav button{
   padding:6px 12px;border-radius:6px;border:1px solid var(--border);
-  background:#fff;color:var(--text);font:inherit;font-size:.85rem;cursor:pointer;
+  background:var(--surface);color:var(--text);font:inherit;font-size:.85rem;cursor:pointer;
 }
 .weeknav a.primary{background:var(--primary);border-color:var(--primary);color:#fff}
 .weeknav input{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:.85rem}
 
 #summary{
-  background:#fff;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 20px;
+  background:var(--surface);padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 20px;
   justify-content:space-between;box-shadow:0 1px 3px rgba(0,0,0,.08);font-size:.9rem;
 }
 #summary strong{font-variant-numeric:tabular-nums}
 .ot{color:var(--out)}
 
 main{padding:14px}
-.card{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);overflow-x:auto}
+.card{background:var(--surface);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:.9rem;min-width:720px}
 th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
@@ -59,6 +60,22 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
 .weeknav a,.weeknav button{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
 .weeknav input{min-height:44px;font-size:16px;max-width:100%}
 .card{max-width:100%;min-width:0}
+.clock-header :is(input,button,a), .clock-buttons button, .staff-item {
+  min-width:44px;min-height:44px;
+}
+.clock-header input{min-width:0;background:var(--surface);color:var(--text);font-size:16px}
+.staff-item{gap:8px;align-items:center;overflow-wrap:anywhere}
+@media(prefers-color-scheme:dark){
+  :root{color-scheme:dark;--bg:#121214;--surface:#1c1c1e;--text:#f5f5f7;
+    --muted:#b2b2ba;--border:#45454a;--primary:#93c5fd;--in:#86efac;--out:#fca5a5}
+  .weeknav a.primary{background:#1d4ed8;border-color:#1d4ed8}
+  .staff-item .status,.empty,#log .dur,td.zero{color:#b2b2ba}
+  .staff-item .status{background:#34343c}
+  .staff-item .status.in,.badge{background:#14322a;color:#a7f3d0}
+  #clock-in{background:#166534}
+  #clock-out{background:#991b1b}
+  tfoot td{background:#26262a}
+}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -66,7 +83,7 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
 {{ $ts := .Timesheet }}
 {{ template "staff_tabs" "timesheet" }}
-<header>
+<header class="clock-header">
   <h2>Timesheet — <span class="range">{{ $ts.Range }}</span></h2>
   <form class="weeknav" method="get" action="/timesheet">
     <a href="/timesheet?week={{ $ts.PrevWeek }}" aria-label="Previous week">&larr; Prev</a>

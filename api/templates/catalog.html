@@ -48,6 +48,16 @@ textarea{min-height:96px;resize:vertical}
 .btn,.check{min-height:44px}
 select,textarea{min-height:44px;font-size:16px;min-width:0}
 @media(max-width:768px){.grid{grid-template-columns:minmax(0,1fr)}.card{min-width:0;overflow-wrap:anywhere}}
+@media(prefers-color-scheme:dark){
+  :root{color-scheme:dark;--bg:#121214;--surface:#1c1c1e;--surface-2:#26262a;
+    --text:#f5f5f7;--muted:#b2b2ba;--faint:#b2b2ba;--line:#45454a;
+    --green:#a7f3d0;--red:#fca5a5}
+  select:focus,textarea:focus{background:var(--surface-2)}
+  .notice{background:#14322a}
+  .notice.error{background:#3a1d20}
+  .num{background:#233756;color:#bfdbfe}
+  .small a{color:#93c5fd}
+}
 </style>
 {{ template "app_meta" . }}
 </head>

@@ -1,0 +1,56 @@
+{{ define "workspace_form_theme" }}
+<style>
+header.nav .brand, header.nav .link-button, main.page .link-button,
+main.page .back-link, main.page .btn { min-width:44px; min-height:44px }
+header.nav { flex-wrap:wrap; gap:8px }
+main.page .card { min-width:0; overflow-wrap:anywhere }
+main.page :is(input,select,textarea) { min-width:0; max-width:100%; min-height:44px }
+main.page :is(.form-grid,.invite-row) > * { min-width:0 }
+main.page .people td { overflow-wrap:anywhere }
+main.page .people { table-layout:fixed }
+main.page .people th:last-child:empty { width:64px }
+@media (prefers-color-scheme:dark) {
+  :root { color-scheme:dark; --bg:#121214; --card:#1c1c1e; --text:#f5f5f7;
+    --muted:#b2b2ba; --border:#45454a; --primary:#2563eb;
+    --primary-dark:#93c5fd; --danger:#fca5a5 }
+  header.nav { background:var(--card) }
+  main.page :is(input,select,textarea) { background:#242428; color:var(--text); border-color:var(--border) }
+  main.page label,main.page .lead { color:var(--muted) }
+  main.page .btn-primary:hover { background:#1d4ed8 }
+  main.page .badge.owner { color:#075985 }
+  main.page .alert-error { background:#3a1d20; border-color:#74383c }
+  main.page .alert-notice { background:#14322a; color:#a7f3d0; border-color:#315c4d }
+}
+</style>
+{{ end }}
+
+{{ define "finance_page_theme" }}
+<style>
+.range :is(a,button), .range input, .action-btn,
+.new-run button, .btn-sm, .btn-go, .entry-form button,
+.runs a, .del, .rank > summary { min-width:44px; min-height:44px }
+.runs a { overflow-wrap:anywhere }
+.rank .row { gap:8px; overflow-wrap:anywhere }
+.rank .row > :first-child { min-width:0 }
+a.tag { display:inline-flex;align-items:center;min-height:44px;min-width:44px }
+.rank > summary { padding-block:12px; cursor:pointer }
+.topbar { flex-wrap:wrap }
+.range form { min-width:0; flex-wrap:wrap }
+.range input { color:var(--text); background:var(--surface) }
+.panel { min-width:0 }
+@media (prefers-color-scheme:dark) {
+  :root { color-scheme:dark; --bg:#121214; --surface:#1c1c1e; --surface-2:#26262a;
+    --text:#f5f5f7; --muted:#b2b2ba; --line:#45454a;
+    --green:#86efac; --orange:#fdba74; --red:#fca5a5 }
+  .page-sub,.note { color:var(--muted) }
+  .range a.on,.runs a.on { background:#233756; color:#bfdbfe; border-color:#476799 }
+  .new-run select,.entry-form input,.entry-form select { background:var(--surface-2); color:var(--text) }
+  .badge.active,.badge.paid { background:#14322a; color:#a7f3d0 }
+  .badge.low { background:#3e2916 }
+  .badge.inactive { background:var(--surface-2) }
+  .btn-sm.go { background:#166534; border-color:#166534 }
+  .notice { background:#14322a; color:#a7f3d0 }
+  .notice.error,.alert { background:#3a1d20; color:var(--red) }
+}
+</style>
+{{ end }}
