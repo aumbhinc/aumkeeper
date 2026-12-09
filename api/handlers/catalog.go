@@ -234,5 +234,6 @@ func (h *CatalogHandler) render(w http.ResponseWriter, r *http.Request, status i
 	}
 
 	data.Catalog = view
+	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "catalog", data)
 }
