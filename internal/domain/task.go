@@ -6,7 +6,10 @@ import "time"
 const (
 	TaskTodo       = "todo"
 	TaskInProgress = "in_progress"
-	TaskDone       = "done"
+	// TaskSubmitted is work the person says is done, waiting for an owner
+	// or admin to check it (only tasks that need checking).
+	TaskSubmitted = "submitted"
+	TaskDone      = "done"
 	// TaskCancelled is work that was legitimately called off. Cancelled
 	// tasks never count for or against anyone's performance.
 	TaskCancelled = "cancelled"
@@ -46,7 +49,19 @@ type Task struct {
 	CreatedBy   int
 	CreatedAt   time.Time
 	CompletedAt *time.Time
+
+	// NeedsCheck means "done" goes to an owner or admin first. CheckNote
+	// says why work was sent back (kept until the next check).
+	NeedsCheck  bool
+	SubmittedAt *time.Time
+	CheckNote   string
 }
+
+// Waiting reports whether the task is done but waiting to be checked.
+func (t Task) Waiting() bool { return t.Status == TaskSubmitted }
+
+// SentBack reports whether checked work was returned to be redone.
+func (t Task) SentBack() bool { return t.Status == TaskInProgress && t.CheckNote != "" }
 
 // Open reports whether the task still needs doing.
 func (t Task) Open() bool {

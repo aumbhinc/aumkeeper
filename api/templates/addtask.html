@@ -127,6 +127,11 @@
                     {{ with index $e "notes" }}<div class="field-error" id="notes-error">{{ . }}</div>{{ end }}
                 </div>
 
+                <div class="field full">
+                    <label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" name="needsCheck" value="1"{{ if $f.NeedsCheck }} checked{{ end }} style="width:20px;height:20px"> Check the work before it counts as done</label>
+                    <div class="muted" style="font-size:14px;margin-top:4px">When they finish, it waits for an owner or admin to approve it or send it back.</div>
+                </div>
+
                 <fieldset class="field full show-how{{ if index $e "media" }} has-error{{ end }}"{{ with index $e "media" }} aria-invalid="true" aria-describedby="media-error"{{ end }}>
                     <legend>Show how <span class="muted">(optional)</span></legend>
                     <p class="how-hint">Add a photo of how it should look, a short video, or a link to a video or guide.</p>

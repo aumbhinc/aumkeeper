@@ -1,0 +1,123 @@
+package handlers
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// MyDayHandler serves /myday: what one team member needs today (their
+// clock, their tasks, work sent back), and for owners and admins, work
+// waiting to be checked. POST /myday/clock clocks the person in or out.
+type MyDayHandler struct {
+	Renderer *render.Renderer
+	Service  *services.MyDayService // nil without a database
+	Tasks    *services.TaskService
+	Location *time.Location
+}
+
+func NewMyDayHandler(r *render.Renderer, svc *services.MyDayService, tasks *services.TaskService, loc *time.Location) *MyDayHandler {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return &MyDayHandler{Renderer: r, Service: svc, Tasks: tasks, Location: loc}
+}
+
+var myDayNotices = map[string]string{
+	"in":  "You're clocked in.",
+	"out": "You're clocked out. Thanks!",
+}
+
+var myDayErrors = map[string]string{
+	"norecord": "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
+	"already":  "You were already clocked in.",
+	"notin":    "You weren't clocked in.",
+	"failed":   "That didn't work. Please try again.",
+}
+
+func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/myday" && r.Method == http.MethodGet:
+		h.show(w, r)
+	case r.URL.Path == "/myday/clock" && r.Method == http.MethodPost:
+		h.clock(w, r)
+	default:
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
+	data := &render.RenderData{Title: "My day", Description: "Your shift and tasks today", Page: "myday"}
+	v := &data.MyDay
+	q := r.URL.Query()
+	v.Notice, v.Error, v.Next = myDayNotices[q.Get("msg")], myDayErrors[q.Get("err")], "/myday"
+	if e := TaskErrors[q.Get("err")]; e != "" {
+		v.Error = e
+	}
+	if n := TaskNotices[q.Get("msg")]; n != "" {
+		v.Notice = n
+	}
+	now := time.Now().In(h.Location)
+	v.Date = now.Format("Monday, January 2")
+	acct, ok := AccountFrom(r.Context())
+	if h.Service == nil || !ok {
+		v.Unavailable = true
+		h.Renderer.OK(w, "myday", data)
+		return
+	}
+	v.CanManage = acct.CanManageTeam()
+	d, err := h.Service.Day(r.Context(), acct)
+	if err != nil {
+		log.Println("❌ MyDay error:", err)
+		v.Unavailable = true
+		h.Renderer.OK(w, "myday", data)
+		return
+	}
+	v.HasRecord, v.Name, v.Role, v.OnClock = d.HasRecord, d.Name, d.Role, d.OnClock
+	if d.OnClock {
+		v.Since, v.SinceISO = d.Since.In(h.Location).Format("3:04 PM"), iso(d.Since)
+	}
+	v.Tasks = TaskRows(d.Tasks, now, h.Location)
+	for _, t := range d.Tasks {
+		if t.Overdue(d.Today) {
+			v.Overdue++
+		}
+		if t.SentBack() {
+			v.SentBack++
+		}
+	}
+	v.ToCheck = TaskRows(d.ToCheck, now, h.Location)
+	if h.Tasks != nil {
+		AttachTaskMedia(r, h.Tasks, v.Tasks)
+	}
+	h.Renderer.OK(w, "myday", data)
+}
+
+func (h *MyDayHandler) clock(w http.ResponseWriter, r *http.Request) {
+	if h.Service == nil {
+		http.Error(w, "Unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	acct, _ := AccountFrom(r.Context())
+	in := r.PostFormValue("action") == "in"
+	err := h.Service.Clock(r.Context(), acct, in)
+	switch {
+	case errors.Is(err, services.ErrNoStaffRecord):
+		http.Redirect(w, r, "/myday?err=norecord", http.StatusSeeOther)
+	case errors.Is(err, services.ErrAlreadyClockedIn):
+		http.Redirect(w, r, "/myday?err=already", http.StatusSeeOther)
+	case errors.Is(err, services.ErrNotClockedIn):
+		http.Redirect(w, r, "/myday?err=notin", http.StatusSeeOther)
+	case err != nil:
+		log.Println("❌ MyDay clock error:", err)
+		http.Redirect(w, r, "/myday?err=failed", http.StatusSeeOther)
+	case in:
+		http.Redirect(w, r, "/myday?msg=in", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/myday?msg=out", http.StatusSeeOther)
+	}
+}
