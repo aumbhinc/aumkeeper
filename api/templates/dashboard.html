@@ -244,6 +244,7 @@ a.row:active{background:var(--fill-2)}
     <div class="nav-h" id="nav-business">Business</div>
     <div role="group" aria-labelledby="nav-business">
       <a href="/products">{{ icon "box" }}Products</a>
+      {{ if $manage }}<a href="/online-store">{{ icon "cart" }}Online Store</a>{{ end }}
       <a href="/customers">{{ icon "customers" }}Customers</a>
       <a href="/staffs">{{ icon "staff" }}Staffs</a>
       <a href="/orders">{{ icon "cart" }}Orders</a>
@@ -489,6 +490,7 @@ a.row:active{background:var(--fill-2)}
 <nav class="m-tabs" aria-label="Tabs">
   <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
   <a href="/products">{{ icon "box" }}Products</a>
+      {{ if $manage }}<a href="/online-store">{{ icon "cart" }}Online Store</a>{{ end }}
   <a href="/customers">{{ icon "customers" }}Customers</a>
   <a href="/staffs">{{ icon "staff" }}Staffs</a>
   <a href="/orders">{{ icon "cart" }}Orders</a>
