@@ -14,7 +14,7 @@ type AdminOverview struct {
 	PayingInPerson int // active, paid in person
 	PastDue        int
 	Canceled       int
-	// MonthlyCents is what active plans bring in each month.
+	// MonthlyCents is normalized monthly recurring revenue from active plans.
 	MonthlyCents int
 
 	OpenOrders  int // "pay in person" orders waiting for payment

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -78,8 +79,13 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if plan == "" {
 			plan = domain.PlanStandard
 		}
-		url, err := h.Service.CheckoutURL(r.Context(), acct, plan, locations)
-		h.redirect(w, r, url, err)
+		checkoutURL, err := h.Service.CheckoutURL(r.Context(), acct, plan, locations, r.PostFormValue("quote"))
+		if errors.Is(err, services.ErrCheckoutReview) {
+			query := url.Values{"review": {plan}, "locations": {strconv.Itoa(locations)}}
+			http.Redirect(w, r, "/billing?"+query.Encode()+"#checkout-review", http.StatusSeeOther)
+			return
+		}
+		h.redirect(w, r, checkoutURL, err)
 
 	case r.URL.Path == "/billing/order" && r.Method == http.MethodPost:
 		if !acct.CanManageTeam() {
@@ -154,14 +160,8 @@ func (h *BillingHandler) placeOrder(w http.ResponseWriter, r *http.Request, acct
 		ContactName: r.PostFormValue("contact_name"), ContactPhone: r.PostFormValue("contact_phone"),
 		Notes: r.PostFormValue("notes"),
 	}
-	locations, err := strconv.Atoi(form.Locations)
-	if err != nil {
-		locations = 0
-		if form.Locations == "" {
-			locations = 1
-		}
-	}
-	_, err = h.Service.PlaceOrder(r.Context(), acct, services.OrderInput{
+	locations, _ := strconv.Atoi(form.Locations)
+	_, err := h.Service.PlaceOrder(r.Context(), acct, services.OrderInput{
 		Plan: form.Plan, Locations: locations, ContactName: form.ContactName,
 		ContactPhone: form.ContactPhone, Notes: form.Notes,
 	})
@@ -183,12 +183,15 @@ func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domai
 	h.render(w, r, acct, http.StatusOK, render.BillingOrderForm{Plan: domain.PlanStandard, Locations: "1"}, nil)
 }
 
-// money formats cents as dollars: 200000 → "$2,000.00".
 func money(cents int) string { return render.USD(float64(cents) / 100) }
 
 // wholeDollars formats cents without cents when whole: 6900 → "$69".
 func wholeDollars(cents int) string {
 	return strings.TrimSuffix(money(cents), ".00")
+}
+
+func recurringTotal(rate domain.BillingRate, quantity int) string {
+	return money(rate.TotalCents(quantity)) + "/" + string(rate.Interval)
 }
 
 func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct domain.Account, status int, form render.BillingOrderForm, errs map[string]string) {
@@ -232,7 +235,9 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		if plan, ok := domain.PlanByKey(sub.Plan); ok {
 			view.CurrentPlan = plan.Name
 			view.Locations = max(1, sub.Locations)
-			view.MonthlyTotal = money(plan.MonthlyTotalCents(view.Locations))
+			if sub.Rate.UnitCents > 0 {
+				view.CurrentTotal = recurringTotal(sub.Rate, view.Locations)
+			}
 		}
 		if sub.PaymentMethod == domain.PayInPerson {
 			view.PayInPerson = true
@@ -243,10 +248,34 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	for _, p := range domain.Plans {
 		view.Plans = append(view.Plans, render.BillingPlan{
-			Key: p.Key, Name: p.Name, Price: wholeDollars(p.MonthlyCents), PerLocation: p.PerLocation,
+			Key: p.Key, Name: p.Name, Price: wholeDollars(p.Rate.UnitCents), Interval: string(p.Rate.Interval), PerLocation: p.PerLocation,
 			Summary: p.Summary, Includes: p.Includes, CardEnabled: h.Service.CardEnabled(p.Key),
 			Current: view.Paid && sub.Plan == p.Key,
 		})
+	}
+	q := r.URL.Query()
+	if key := q.Get("review"); key != "" {
+		switch {
+		case !view.CanManage:
+			view.Error = billingErrors["forbidden"]
+		case !view.Paid:
+			locations, _ := strconv.Atoi(q.Get("locations"))
+			quote, err := h.Service.CheckoutQuote(key, locations)
+			var invalid services.OrderErrors
+			switch {
+			case err == nil:
+				plan := quote.Plan
+				view.Quote = &render.BillingQuote{Plan: plan.Key, Name: plan.Name, Locations: quote.Locations,
+					Total:       money(plan.TotalCents(quote.Locations)) + "/" + string(plan.Rate.Interval),
+					PerLocation: plan.PerLocation, Confirmation: quote.Confirmation()}
+			case errors.As(err, &invalid):
+				view.Error = invalid["locations"]
+			case errors.Is(err, services.ErrBillingDisabled):
+				view.Error = billingErrors["disabled"]
+			default:
+				view.Error = billingErrors["plan"]
+			}
+		}
 	}
 	if acct.Workspace != nil {
 		if o, err := h.Service.PendingOrder(r.Context(), acct.Workspace.ID); err != nil {
@@ -272,12 +301,12 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 	row := &render.BillingOrder{
 		ID: o.ID, Business: o.WorkspaceName, Plan: o.Plan, Locations: o.Locations,
 		Contact: o.ContactName, Phone: o.ContactPhone, Notes: o.Notes, PlacedBy: o.CreatedByEmail,
-		Placed: o.CreatedAt.Format("Jan 2, 2006"), Status: o.Status, MonthsPaid: o.MonthsPaid,
+		Placed: o.CreatedAt.Format("Jan 2, 2006"), Status: o.Status, PeriodsPaid: o.PeriodsPaid,
+		Interval: string(o.Rate.Interval), Total: recurringTotal(o.Rate, o.Locations),
 		ActivatedBy: o.ActivatedBy,
 	}
 	if plan, ok := domain.PlanByKey(o.Plan); ok {
 		row.Plan = plan.Name
-		row.Monthly = money(plan.MonthlyTotalCents(o.Locations))
 	}
 	if o.ActivatedAt != nil {
 		row.Activated = o.ActivatedAt.Format("Jan 2, 2006")
@@ -290,7 +319,7 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 // activates them once paid. Everyone else gets 404.
 //
 //	GET  /admin/billing                        orders, open first
-//	POST /admin/billing/orders/{id}/activate   months → plan on, paid through
+//	POST /admin/billing/orders/{id}/activate   activate paid billing periods
 //
 // Mount it behind RequireWorkspace (a signed-in user).
 type AdminBillingHandler struct {
@@ -314,8 +343,8 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		if msg := r.URL.Query().Get("activated"); msg != "" {
 			view.Notice = "Order activated. Paid through " + msg + "."
 		}
-		if r.URL.Query().Get("err") == "months" {
-			view.Error = "Enter 1 to 24 months."
+		if r.URL.Query().Get("err") == "periods" {
+			view.Error = "Enter 1 to 24 billing periods."
 		} else if r.URL.Query().Get("err") == "noorder" {
 			view.Error = "That order is no longer open."
 		}
@@ -334,11 +363,16 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/admin/billing/orders/") &&
 		strings.HasSuffix(r.URL.Path, "/activate"):
 		id, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/admin/billing/orders/"), "/activate"))
-		months, _ := strconv.Atoi(r.PostFormValue("months"))
-		_, through, err := h.Service.ActivateOrder(r.Context(), acct.User, id, months)
+		rawPeriods, interval := r.PostFormValue("periods"), domain.BillingInterval(r.PostFormValue("interval"))
+		if rawPeriods == "" && interval == "" {
+			// A form opened before the upgrade described monthly terms.
+			rawPeriods, interval = r.PostFormValue("months"), domain.BillingMonth
+		}
+		periods, _ := strconv.Atoi(rawPeriods)
+		_, through, err := h.Service.ActivateOrder(r.Context(), acct.User, id, periods, interval)
 		switch {
 		case errors.As(err, new(services.OrderErrors)):
-			http.Redirect(w, r, "/admin/billing?err=months", http.StatusSeeOther)
+			http.Redirect(w, r, "/admin/billing?err=periods", http.StatusSeeOther)
 		case errors.Is(err, services.ErrOrderNotFound):
 			http.Redirect(w, r, "/admin/billing?err=noorder", http.StatusSeeOther)
 		case err != nil:

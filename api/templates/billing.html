@@ -38,7 +38,7 @@
         <p class="plan-now">
             <strong>{{ with .CurrentPlan }}{{ . }} plan{{ else }}Paid plan{{ end }}</strong>
             {{ if gt .Locations 1 }} · {{ .Locations }} locations{{ end }}
-            {{ with .MonthlyTotal }} · {{ . }}/month{{ end }}
+            {{ with .CurrentTotal }} · {{ . }}{{ end }}
             {{ if .PayInPerson }} · paid in person{{ with .PaidThrough }} through {{ . }}{{ end }}{{ end }}
         </p>
         {{ end }}
@@ -64,7 +64,7 @@
     {{ with .Pending }}
     <section class="card">
         <h2>Your order is waiting for payment</h2>
-        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Monthly }}/month · placed {{ .Placed }}.
+        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Total }} · placed {{ .Placed }}.
            We'll contact {{ .Contact }}{{ with .Phone }} at {{ . }}{{ end }} to take payment in person, then switch your plan on.</p>
         {{ if $.Billing.CanManage }}
         <form method="POST" action="/billing/order/cancel">
@@ -75,21 +75,35 @@
     </section>
     {{ end }}
 
+    {{ with .Quote }}
+    <section class="card" id="checkout-review">
+        <h2>Review card checkout</h2>
+        <p>{{ .Name }}{{ if .PerLocation }} · {{ .Locations }} location{{ if ne .Locations 1 }}s{{ end }}{{ end }} · <strong>{{ .Total }}</strong></p>
+        <form method="POST" action="/billing/checkout">
+            <input type="hidden" name="plan" value="{{ .Plan }}">
+            <input type="hidden" name="locations" value="{{ .Locations }}">
+            <input type="hidden" name="quote" value="{{ .Confirmation }}">
+            <button class="btn btn-primary" type="submit">Continue to payment</button>
+            <a class="link-button" href="/billing">Choose another option</a>
+        </form>
+    </section>
+    {{ end }}
+
     <section class="plans">
         {{ $b := . }}
         {{ range .Plans }}
         <div class="card plan-card{{ if .Current }} current{{ end }}">
             <h2>{{ .Name }}</h2>
-            <div class="price">{{ .Price }}<span>/month{{ if .PerLocation }} per location{{ end }}</span></div>
+            <div class="price">{{ .Price }}<span>/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</span></div>
             <p class="lead">{{ .Summary }}</p>
             <ul>{{ range .Includes }}<li>{{ . }}</li>{{ end }}</ul>
             {{ if .Current }}
             <p class="badge">Your plan</p>
             {{ else if and $b.CanManage .CardEnabled (not $b.Paid) }}
-            <form method="POST" action="/billing/checkout" class="plan-form">
-                <input type="hidden" name="plan" value="{{ .Key }}">
+            <form method="GET" action="/billing#checkout-review" class="plan-form">
+                <input type="hidden" name="review" value="{{ .Key }}">
                 {{ if .PerLocation }}<label>Locations <input type="number" name="locations" min="1" max="500" value="1" required></label>{{ end }}
-                <button class="btn btn-primary btn-block" type="submit">Pay by card</button>
+                <button class="btn btn-primary btn-block" type="submit">Review card checkout</button>
             </form>
             {{ end }}
         </div>
@@ -106,7 +120,7 @@
                 <div class="field{{ if index $e "plan" }} has-error{{ end }}">
                     <label for="o-plan">Plan</label>
                     <select id="o-plan" name="plan">
-                        {{ range .Plans }}<option value="{{ .Key }}"{{ if eq .Key $f.Plan }} selected{{ end }}>{{ .Name }} · {{ .Price }}/month{{ if .PerLocation }} per location{{ end }}</option>{{ end }}
+                        {{ range .Plans }}<option value="{{ .Key }}"{{ if eq .Key $f.Plan }} selected{{ end }}>{{ .Name }} · {{ .Price }}/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</option>{{ end }}
                     </select>
                     {{ with index $e "plan" }}<div class="field-error">{{ . }}</div>{{ end }}
                 </div>

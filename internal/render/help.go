@@ -24,7 +24,7 @@ func Help() HelpView {
 	trialDays := int(domain.TrialLength.Hours() / 24)
 	price := func(key string) string {
 		p, _ := domain.PlanByKey(key)
-		return USD(float64(p.MonthlyCents) / 100)
+		return fmt.Sprintf("%s a %s", USD(domain.Dollars(int64(p.Rate.UnitCents))), p.Rate.Interval)
 	}
 	return HelpView{FAQs: []HelpFAQ{
 		{ID: "sign-in", Question: "How do I sign in?",
@@ -33,7 +33,7 @@ func Help() HelpView {
 			Answer:    fmt.Sprintf("You get %d days with every feature, and no card is needed to start. When the trial ends nothing is deleted: you can still view everything, and saving pauses until you choose a plan.", trialDays),
 			LinkLabel: "See plans", LinkHref: "/billing"},
 		{ID: "price", Question: "What does it cost?",
-			Answer:    fmt.Sprintf("Standard is %s a month and includes every feature, now and in the future. Specialist is %s a month per location and adds a dedicated product specialist who trains your staff on site and helps run daily operations.", price(domain.PlanStandard), price(domain.PlanSpecialist)),
+			Answer:    fmt.Sprintf("Standard is %s and includes every feature, now and in the future. Specialist is %s per location and adds a dedicated product specialist who trains your staff on site and helps run daily operations.", price(domain.PlanStandard), price(domain.PlanSpecialist)),
 			LinkLabel: "Pricing", LinkHref: "/#pricing"},
 		{ID: "pay-in-person", Question: "Can I pay in person instead of by card?",
 			Answer:    "Yes. On the Billing page, choose to pay in person and leave your contact details. We'll get in touch, and your plan starts as soon as the payment is recorded.",

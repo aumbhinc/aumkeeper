@@ -23,6 +23,7 @@ type StripeAPI interface {
 	CreateCustomer(ctx context.Context, workspaceID int, email, name string) (string, error)
 	CreateCheckoutSession(ctx context.Context, p billing.CheckoutParams) (string, error)
 	CreatePortalSession(ctx context.Context, customerID, returnURL string) (string, error)
+	GetPrice(ctx context.Context, id string) (billing.Price, error)
 	GetSubscription(ctx context.Context, id string) (billing.Subscription, error)
 }
 
@@ -55,6 +56,8 @@ var (
 	// ErrPlanUnavailable is returned for card checkout of a plan whose
 	// Stripe price is not configured.
 	ErrPlanUnavailable = errors.New("this plan can't be paid online yet")
+	// ErrCheckoutReview means the checkout form didn't confirm these terms.
+	ErrCheckoutReview = errors.New("review the current checkout total")
 	// ErrOrderPending is returned when a workspace already has an open
 	// in-person order.
 	ErrOrderPending = errors.New("you already have an order waiting")
@@ -119,12 +122,18 @@ func (s *BillingService) priceFor(plan string) string {
 	return ""
 }
 
-// planForPrice is the plan a Stripe price belongs to.
-func (s *BillingService) planForPrice(priceID string) string {
-	if priceID != "" && priceID == s.cfg.SpecialistPriceID {
-		return domain.PlanSpecialist
+// recurringRate accepts flat USD prices for one week or month. Archived
+// prices still describe existing subscriptions, but cannot take new orders.
+func recurringRate(p billing.Price) (domain.BillingRate, bool) {
+	if p.Currency != "usd" || p.BillingScheme != "per_unit" || p.TransformQuantity != nil ||
+		p.UnitAmount <= 0 || p.Recurring == nil || p.Recurring.IntervalCount != 1 || p.Recurring.UsageType != "licensed" {
+		return domain.BillingRate{}, false
 	}
-	return domain.PlanStandard
+	interval := domain.BillingInterval(p.Recurring.Interval)
+	if interval != domain.BillingMonth && interval != domain.BillingWeek {
+		return domain.BillingRate{}, false
+	}
+	return domain.BillingRate{UnitCents: p.UnitAmount, Interval: interval}, true
 }
 
 // IsAdmin reports whether email belongs to AumKeeper staff who may
@@ -156,23 +165,39 @@ func (s *BillingService) Subscription(ctx context.Context, workspaceID int) (dom
 	return s.repo.Get(ctx, workspaceID)
 }
 
-// CheckoutURL returns a Stripe checkout page where the account's
-// workspace subscribes to plan for locations (Specialist only), creating
-// its Stripe customer first if needed.
-func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, planKey string, locations int) (string, error) {
+type CheckoutQuote struct {
+	Plan      domain.PlanOption
+	Locations int
+}
+
+// Confirmation ties the review to the price and quantity that were displayed.
+func (q CheckoutQuote) Confirmation() string {
+	return fmt.Sprintf("%s:%d:%d:%s", q.Plan.Key, q.Locations, q.Plan.Rate.UnitCents, q.Plan.Rate.Interval)
+}
+
+// CheckoutQuote validates the plan and quantity for both review and checkout.
+func (s *BillingService) CheckoutQuote(planKey string, locations int) (CheckoutQuote, error) {
 	if !s.checkoutConfigured() {
-		return "", ErrBillingDisabled
+		return CheckoutQuote{}, ErrBillingDisabled
 	}
 	plan, ok := domain.PlanByKey(planKey)
 	if !ok {
-		return "", ErrInvalidInput
+		return CheckoutQuote{}, ErrInvalidInput
 	}
 	if locations, ok = checkLocations(plan, locations); !ok {
-		return "", OrderErrors{"locations": fmt.Sprintf("Enter 1 to %d locations.", domain.MaxLocations)}
+		return CheckoutQuote{}, OrderErrors{"locations": fmt.Sprintf("Enter 1 to %d locations.", domain.MaxLocations)}
 	}
-	price := s.priceFor(plan.Key)
-	if price == "" {
-		return "", ErrPlanUnavailable
+	if s.priceFor(plan.Key) == "" {
+		return CheckoutQuote{}, ErrPlanUnavailable
+	}
+	return CheckoutQuote{Plan: plan, Locations: locations}, nil
+}
+
+// CheckoutURL returns a Stripe checkout page for the account's workspace.
+func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, planKey string, locations int, confirmation string) (string, error) {
+	quote, err := s.CheckoutQuote(planKey, locations)
+	if err != nil {
+		return "", err
 	}
 	if acct.Workspace == nil {
 		return "", ErrNoWorkspace
@@ -184,6 +209,19 @@ func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, p
 	}
 	if sub.Status == domain.SubActive || sub.Status == domain.SubPastDue {
 		return "", ErrAlreadySubscribed
+	}
+	if confirmation != quote.Confirmation() {
+		return "", ErrCheckoutReview
+	}
+
+	plan := quote.Plan
+	priceID := s.priceFor(plan.Key)
+	price, err := s.stripe.GetPrice(ctx, priceID)
+	if err != nil {
+		return "", fmt.Errorf("get stripe price: %w", err)
+	}
+	if rate, ok := recurringRate(price); !ok || !price.Active || price.ID != priceID || rate != plan.Rate {
+		return "", ErrPlanUnavailable
 	}
 
 	customer := sub.StripeCustomerID
@@ -199,8 +237,8 @@ func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, p
 
 	return s.stripe.CreateCheckoutSession(ctx, billing.CheckoutParams{
 		CustomerID:  customer,
-		PriceID:     price,
-		Quantity:    locations,
+		PriceID:     priceID,
+		Quantity:    quote.Locations,
 		WorkspaceID: ws.ID,
 		SuccessURL:  s.cfg.BaseURL + "/billing?msg=thanks",
 		CancelURL:   s.cfg.BaseURL + "/billing",
@@ -287,17 +325,27 @@ func (s *BillingService) applyEvent(ctx context.Context, ev billing.Event) error
 		return nil // first payment still in progress; a later event follows
 	}
 	plan, locations := PaidPlan, 1
+	option, _ := domain.PlanByKey(plan)
+	rate := option.Rate
 	if len(sub.Items.Data) > 0 {
 		item := sub.Items.Data[0]
-		plan = s.planForPrice(item.Price.ID)
-		if plan == domain.PlanSpecialist && item.Quantity > 0 {
-			locations = item.Quantity
+		stripeRate, known := recurringRate(item.Price)
+		if (item.Price.ID != "" && item.Price.ID == s.cfg.SpecialistPriceID) ||
+			(known && stripeRate == domain.LegacySpecialistRate()) {
+			plan = domain.PlanSpecialist
+			locations = max(1, item.Quantity)
+			option, _ = domain.PlanByKey(plan)
+			rate = option.Rate
+		}
+		if known {
+			rate = stripeRate
 		}
 	}
 	if status == domain.SubCanceled {
 		plan = "none"
+		rate = domain.BillingRate{Interval: domain.BillingMonth}
 	}
-	ws, err := s.repo.ApplyStripe(ctx, sub.Customer, sub.ID, status, plan, locations)
+	ws, err := s.repo.ApplyStripe(ctx, sub.Customer, sub.ID, status, plan, locations, rate)
 	if errors.Is(err, repository.ErrNotFound) {
 		// Not one of our customers, or an old subscription replaced by a
 		// newer one. Nothing to change; retrying would not help.
@@ -370,7 +418,7 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 	}
 
 	o, err := s.repo.CreateOrder(ctx, domain.PlanOrder{
-		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations,
+		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations, Rate: plan.Rate,
 		ContactName: name, ContactPhone: phone, Notes: notes,
 		CreatedBy: acct.User.ID, CreatedByEmail: acct.User.Email,
 	})
@@ -397,7 +445,7 @@ func (s *BillingService) notifySales(ctx context.Context, o domain.PlanOrder, pl
 Business:   %s (workspace %d)
 Plan:       %s
 Locations:  %d
-Monthly:    %s
+Recurring:  %s/%s
 Contact:    %s
 Phone:      %s
 Signed in:  %s
@@ -407,7 +455,7 @@ Notes:
 
 Activate it once paid: %s/admin/billing
 `, o.WorkspaceName, o.WorkspaceID, plan.Name, o.Locations,
-		render.USD(float64(plan.MonthlyTotalCents(o.Locations))/100),
+		render.USD(domain.Dollars(int64(o.Rate.TotalCents(o.Locations)))), o.Rate.Interval,
 		o.ContactName, o.ContactPhone, o.CreatedByEmail, o.Notes, s.cfg.BaseURL)
 	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
@@ -446,16 +494,16 @@ func (s *BillingService) AdminOrders(ctx context.Context) ([]domain.PlanOrder, e
 	return s.repo.Orders(ctx, false, 200)
 }
 
-// ActivateOrder records that an order was paid in person for months and
+// ActivateOrder records that an order was paid in person for its billing periods and
 // puts the workspace on its plan until the paid-through day it returns.
 // Only admins may call it (the caller checks IsAdmin).
-func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, orderID, months int) (domain.PlanOrder, time.Time, error) {
-	if months < 1 || months > 24 {
-		return domain.PlanOrder{}, time.Time{}, OrderErrors{"months": "Enter 1 to 24 months."}
+func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, orderID, periods int, interval domain.BillingInterval) (domain.PlanOrder, time.Time, error) {
+	if periods < 1 || periods > 24 || (interval != domain.BillingMonth && interval != domain.BillingWeek) {
+		return domain.PlanOrder{}, time.Time{}, OrderErrors{"periods": "Enter 1 to 24 billing periods."}
 	}
 	t := s.now().UTC()
 	today := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	o, through, err := s.repo.ActivateOrder(ctx, orderID, months, admin.Email, today)
+	o, through, err := s.repo.ActivateOrder(ctx, orderID, periods, interval, admin.Email, today)
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain.PlanOrder{}, time.Time{}, ErrOrderNotFound
 	}

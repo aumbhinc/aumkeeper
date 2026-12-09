@@ -97,24 +97,15 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 		return o, fmt.Errorf("admin counts: %w", err)
 	}
 
-	// Monthly revenue from active plans, priced like the billing page.
-	rows, err := db.Query(ctx, `SELECT plan, locations FROM subscriptions WHERE status = 'active'`)
+	// Normalize weekly terms across 52 weeks and round the aggregate to cents.
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(ROUND(SUM(unit_price_cents::numeric
+		       * CASE WHEN plan = 'specialist' THEN locations ELSE 1 END
+		       * CASE WHEN billing_interval = 'week' THEN 52.0 / 12 ELSE 1 END)), 0)::bigint
+		FROM subscriptions s
+		WHERE `+effectiveStatus("s", "$1::timestamptz")+` = 'active' AND plan IN ('standard', 'specialist')`,
+		now).Scan(&o.MonthlyCents)
 	if err != nil {
-		return o, fmt.Errorf("admin revenue: %w", err)
-	}
-	for rows.Next() {
-		var plan string
-		var locations int
-		if err := rows.Scan(&plan, &locations); err != nil {
-			rows.Close()
-			return o, fmt.Errorf("admin revenue: %w", err)
-		}
-		if p, ok := domain.PlanByKey(plan); ok {
-			o.MonthlyCents += p.MonthlyTotalCents(locations)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return o, fmt.Errorf("admin revenue: %w", err)
 	}
 
@@ -128,7 +119,7 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 		return o, fmt.Errorf("admin funnel: %w", err)
 	}
 
-	rows, err = db.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		SELECT (created_at AT TIME ZONE $2)::date, count(*)
 		FROM workspaces WHERE created_at >= $1
 		GROUP BY 1 ORDER BY 1`, since, tz)

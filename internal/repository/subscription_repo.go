@@ -23,7 +23,7 @@ type SubscriptionRepository interface {
 	// plan. It returns ErrNotFound if no workspace has that customer, or if
 	// a subscription other than the workspace's current one was canceled
 	// (an old one).
-	ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int) (int, error)
+	ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int, rate domain.BillingRate) (int, error)
 
 	// CreateOrder saves an order for a plan paid in person. It returns
 	// ErrOrderPending if the workspace already has an open order.
@@ -35,11 +35,11 @@ type SubscriptionRepository interface {
 	// Orders lists orders from every workspace, newest first, with the
 	// workspace's name: open ones only when pendingOnly.
 	Orders(ctx context.Context, pendingOnly bool, limit int) ([]domain.PlanOrder, error)
-	// ActivateOrder marks an open order paid for months and puts its
-	// workspace on that plan, paid in person, through a day months later
+	// ActivateOrder marks an open order paid for the given periods and puts its
+	// workspace on that plan through the end of the purchased periods
 	// (counted on from the current paid-through day, if later than
 	// today). It returns ErrNotFound if the order is not open.
-	ActivateOrder(ctx context.Context, orderID, months int, by string, today time.Time) (domain.PlanOrder, time.Time, error)
+	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
 	// RecordEvent stores a Stripe event ID. It returns false if the event
 	// was already recorded, so it is applied once.
 	RecordEvent(ctx context.Context, id, eventType string) (bool, error)
@@ -74,10 +74,10 @@ func (r *subscriptionRepository) Get(ctx context.Context, workspaceID int) (doma
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT `+effectiveStatus("sub", "NOW()")+`, plan, trial_ends_at,
 		       COALESCE(stripe_customer_id, ''), COALESCE(stripe_subscription_id, ''),
-		       locations, payment_method, paid_through
+		       locations, payment_method, paid_through, billing_interval, unit_price_cents
 		FROM subscriptions sub WHERE workspace_id = $1`, workspaceID,
 	).Scan(&s.Status, &s.Plan, &trialEnds, &s.StripeCustomerID, &s.StripeSubscriptionID,
-		&s.Locations, &s.PaymentMethod, &s.PaidThrough)
+		&s.Locations, &s.PaymentMethod, &s.PaidThrough, &s.Rate.Interval, &s.Rate.UnitCents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Subscription{}, ErrNotFound
 	}
@@ -103,7 +103,7 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	return nil
 }
 
-func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int) (int, error) {
+func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int, rate domain.BillingRate) (int, error) {
 	if locations < 1 {
 		locations = 1
 	}
@@ -111,14 +111,17 @@ func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, su
 	err := r.repos.DB.QueryRow(ctx, `
 		UPDATE subscriptions
 		SET status = $2, plan = $3, stripe_subscription_id = $4, locations = $5,
+		    billing_interval = $6, unit_price_cents = $7,
 		    payment_method = 'card', paid_through = NULL, updated_at = NOW()
 		WHERE stripe_customer_id = $1
 		  -- An old subscription ending must not cancel a newer one.
 		  AND (stripe_subscription_id IS NULL OR stripe_subscription_id = $4 OR $2 <> 'canceled')
-		  -- Nor end a plan that is now paid in person.
-		  AND NOT ($2 = 'canceled' AND payment_method = 'in_person')
+		  -- Honor in-person terms until they end and a new card subscription starts.
+		  AND (payment_method <> 'in_person' OR
+		       ($2 <> 'canceled' AND stripe_subscription_id IS DISTINCT FROM $4 AND
+		        `+effectiveStatus("subscriptions", "NOW()")+` = 'canceled'))
 		RETURNING workspace_id`,
-		customerID, status, plan, subscriptionID, locations).Scan(&ws)
+		customerID, status, plan, subscriptionID, locations, rate.Interval, rate.UnitCents).Scan(&ws)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -144,25 +147,27 @@ func (r *subscriptionRepository) ForgetEvent(ctx context.Context, id string) err
 
 const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
 	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
-	o.created_by_email, o.created_at, COALESCE(o.months_paid, 0), o.activated_at, o.activated_by_email`
+	o.created_by_email, o.created_at, COALESCE(o.weeks_paid, o.months_paid, 0), o.activated_at, o.activated_by_email,
+	o.billing_interval, o.unit_price_cents`
 
 func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 	var o domain.PlanOrder
 	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
 		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
-		&o.CreatedByEmail, &o.CreatedAt, &o.MonthsPaid, &o.ActivatedAt, &o.ActivatedBy)
+		&o.CreatedByEmail, &o.CreatedAt, &o.PeriodsPaid, &o.ActivatedAt, &o.ActivatedBy,
+		&o.Rate.Interval, &o.Rate.UnitCents)
 	return o, err
 }
 
 func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanOrder) (domain.PlanOrder, error) {
 	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO plan_orders (workspace_id, plan, locations, contact_name, contact_phone, notes,
-		                         created_by, created_by_email)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8
+		                         created_by, created_by_email, billing_interval, unit_price_cents)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 		WHERE NOT EXISTS (SELECT 1 FROM plan_orders WHERE workspace_id = $1 AND status = 'pending')
 		RETURNING id, status, created_at
 	`, o.WorkspaceID, o.Plan, o.Locations, o.ContactName, o.ContactPhone, o.Notes,
-		nullIfZero(o.CreatedBy), o.CreatedByEmail).Scan(&o.ID, &o.Status, &o.CreatedAt)
+		nullIfZero(o.CreatedBy), o.CreatedByEmail, o.Rate.Interval, o.Rate.UnitCents).Scan(&o.ID, &o.Status, &o.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, ErrOrderPending
 	}
@@ -221,19 +226,22 @@ func (r *subscriptionRepository) Orders(ctx context.Context, pendingOnly bool, l
 	return out, rows.Err()
 }
 
-func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, months int, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var ws int
+	var months, weeks int
 	err = tx.QueryRow(ctx, `
 		UPDATE plan_orders
-		SET status = 'activated', months_paid = $2, activated_at = NOW(), activated_by_email = $3
-		WHERE id = $1 AND status = 'pending'
-		RETURNING workspace_id`, orderID, months, by).Scan(&ws)
+		SET status = 'activated',
+		    months_paid = CASE WHEN billing_interval = 'month' THEN $2::int END,
+		    weeks_paid = CASE WHEN billing_interval = 'week' THEN $2::int END,
+		    activated_at = NOW(), activated_by_email = $3
+		WHERE id = $1 AND status = 'pending' AND billing_interval = $4
+		RETURNING COALESCE(months_paid, 0), COALESCE(weeks_paid, 0)`, orderID, periods, by, interval).Scan(&months, &weeks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, time.Time{}, ErrNotFound
 	}
@@ -243,19 +251,21 @@ func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, mon
 
 	var paidThrough time.Time
 	err = tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (workspace_id, status, plan, locations, payment_method, paid_through)
+		INSERT INTO subscriptions (workspace_id, status, plan, locations, payment_method, paid_through, billing_interval, unit_price_cents)
 		SELECT o.workspace_id, 'active', o.plan, o.locations, 'in_person',
-		       ($3::date - 1 + make_interval(months => $2))::date
+		       ($4::date - 1 + make_interval(months => $2, weeks => $3))::date,
+		       o.billing_interval, o.unit_price_cents
 		FROM plan_orders o WHERE o.id = $1
 		ON CONFLICT (workspace_id) DO UPDATE
 		SET status = 'active', plan = EXCLUDED.plan, locations = EXCLUDED.locations,
-		    payment_method = 'in_person',
+		    payment_method = 'in_person', billing_interval = EXCLUDED.billing_interval,
+		    unit_price_cents = EXCLUDED.unit_price_cents,
 		    -- Renewals add on to the days already paid for.
 		    paid_through = (GREATEST(
 		        CASE WHEN subscriptions.payment_method = 'in_person' THEN subscriptions.paid_through END,
-		        $3::date - 1) + make_interval(months => $2))::date,
+		        $4::date - 1) + make_interval(months => $2, weeks => $3))::date,
 		    updated_at = NOW()
-		RETURNING paid_through`, orderID, months, today.Format("2006-01-02")).Scan(&paidThrough)
+		RETURNING paid_through`, orderID, months, weeks, today.Format("2006-01-02")).Scan(&paidThrough)
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan: %w", err)
 	}

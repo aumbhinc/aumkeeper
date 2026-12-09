@@ -24,6 +24,7 @@ import (
 type fakeStripe struct {
 	customers int
 	checkout  []billing.CheckoutParams
+	prices    map[string]billing.Price
 	subs      map[string]billing.Subscription
 	failGet   bool
 }
@@ -39,6 +40,19 @@ func (f *fakeStripe) CreateCheckoutSession(_ context.Context, p billing.Checkout
 func (f *fakeStripe) CreatePortalSession(_ context.Context, customer, returnURL string) (string, error) {
 	return "https://billing.stripe.test/portal?c=" + customer, nil
 }
+func (f *fakeStripe) GetPrice(_ context.Context, id string) (billing.Price, error) {
+	p, ok := f.prices[id]
+	if !ok {
+		return billing.Price{}, &billing.Error{Status: 404, Message: "no such price"}
+	}
+	return p, nil
+}
+
+func stripePrice(id string, cents int, interval string) billing.Price {
+	return billing.Price{ID: id, Active: true, Currency: "usd", UnitAmount: cents, BillingScheme: "per_unit",
+		Recurring: &billing.PriceRecurrence{Interval: interval, IntervalCount: 1, UsageType: "licensed"}}
+}
+
 func (f *fakeStripe) GetSubscription(_ context.Context, id string) (billing.Subscription, error) {
 	if f.failGet {
 		return billing.Subscription{}, errors.New("stripe down")
@@ -66,7 +80,9 @@ func TestStripeBillingFlow(t *testing.T) {
 	}
 
 	repos := repository.New(pool)
-	stripe := &fakeStripe{subs: map[string]billing.Subscription{}}
+	stripe := &fakeStripe{subs: map[string]billing.Subscription{}, prices: map[string]billing.Price{
+		"price_test": stripePrice("price_test", 6900, "month"),
+	}}
 	billingSvc := services.NewBillingService(repository.NewSubscriptionRepository(repos), stripe, services.BillingConfig{
 		PriceID: "price_test", WebhookSecret: testWebhookSecret, BaseURL: "https://app.test/",
 	})
@@ -97,8 +113,13 @@ func TestStripeBillingFlow(t *testing.T) {
 
 	do := func(acct domain.Account, method, target string) *httptest.ResponseRecorder {
 		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		if method == http.MethodPost && target == "/billing/checkout" {
+			req = httptest.NewRequest(method, target, strings.NewReader("quote=standard%3A1%3A6900%3Amonth"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
 		rec := httptest.NewRecorder()
-		asAccount(withSub(acct), mux).ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		asAccount(withSub(acct), mux).ServeHTTP(rec, req)
 		return rec
 	}
 	webhook := func(id, typ string, object map[string]string, sig string) int {
@@ -121,10 +142,10 @@ func TestStripeBillingFlow(t *testing.T) {
 
 	// Trial: the page offers Subscribe to the owner only.
 	page := do(owner, http.MethodGet, "/billing").Body.String()
-	if !strings.Contains(page, "Free trial") || !strings.Contains(page, `action="/billing/checkout"`) {
+	if !strings.Contains(page, "Free trial") || !strings.Contains(page, `name="review" value="standard"`) {
 		t.Fatal("trial page should offer checkout")
 	}
-	if strings.Contains(do(member, http.MethodGet, "/billing").Body.String(), `action="/billing/checkout"`) {
+	if strings.Contains(do(member, http.MethodGet, "/billing").Body.String(), `name="review" value="standard"`) {
 		t.Error("members must not see Subscribe")
 	}
 	if loc := do(member, http.MethodPost, "/billing/checkout").Header().Get("Location"); loc != "/billing?err=forbidden" {
@@ -207,7 +228,7 @@ func TestStripeBillingFlow(t *testing.T) {
 	if st, _, _ := status(); st != "canceled" {
 		t.Fatalf("after cancel: %s", st)
 	}
-	if !strings.Contains(do(owner, http.MethodGet, "/billing").Body.String(), `action="/billing/checkout"`) {
+	if !strings.Contains(do(owner, http.MethodGet, "/billing").Body.String(), `name="review" value="standard"`) {
 		t.Error("ended plan should offer Subscribe again")
 	}
 
