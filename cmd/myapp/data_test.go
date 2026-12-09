@@ -215,6 +215,7 @@ func TestBusinessTimeZoneSettingsPersistForTheOwnerWorkspace(t *testing.T) {
 	}
 	repos := repository.New(pool)
 	owner := newAccount(t, ctx, pool, "zone-owner@example.test")
+	owner.Role = domain.RoleOwner
 	neighbor := newAccount(t, ctx, pool, "zone-neighbor@example.test")
 	member := owner
 	member.Role = domain.RoleMember

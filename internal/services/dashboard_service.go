@@ -1,12 +1,12 @@
 package services
 
 import (
-	"aumkeeper/internal/config"
 	"context"
 	"log"
 	"sync"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/repository"
 )
 

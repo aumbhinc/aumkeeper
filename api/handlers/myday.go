@@ -1,12 +1,12 @@
 package handlers
 
 import (
-	"aumkeeper/internal/config"
 	"errors"
 	"log"
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )

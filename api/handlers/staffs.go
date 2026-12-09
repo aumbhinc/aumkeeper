@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"aumkeeper/internal/config"
 	"html/template"
 	"log"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"

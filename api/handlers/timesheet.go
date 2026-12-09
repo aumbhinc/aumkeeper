@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"aumkeeper/internal/config"
 	"encoding/csv"
 	"fmt"
 	"log"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -77,7 +77,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		CSVURL:      "/timesheet?week=" + start.Format(dateParam) + "&format=csv",
 	}
 	for i := range view.Days {
-		view.Days[i] = start.AddDate(0, 0, i).Format("Mon 2")
+		view.Days[i] = config.BusinessDate(start, loc).AddDate(0, 0, i).Format("Mon 2")
 	}
 	if !unavailable {
 		for _, row := range ts.Rows {
