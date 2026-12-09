@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -84,9 +85,25 @@ func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardVie
 		return
 	}
 	for _, d := range rows {
-		item := render.DashboardDecision{ID: d.ID, Kind: d.Kind, Summary: d.Summary, Status: d.Status, Reason: d.Reason, ActorID: d.ActorID}
+		item := render.DashboardDecision{ID: d.ID, Summary: d.Summary, Status: d.Status, Reason: d.Reason, ActorID: d.ActorID}
+		switch d.Kind {
+		case "workforce-shifts":
+			item.Title, item.URL = "Long shifts", "/timeclock"
+		case "receivables":
+			item.Title, item.URL = "Overdue invoices", "/invoices"
+		case "inventory":
+			item.Title, item.URL = "Low stock", "/products"
+		case "workforce-tasks":
+			item.Title, item.URL = "Overdue tasks", "/tasks"
+		case "gross-loss":
+			item.Title, item.URL = "Gross loss", "/executive"
+		case "cost-coverage":
+			item.Title, item.URL = "Missing costs", "/executive"
+		default:
+			item.Title = "Business exception"
+		}
 		if d.DecidedAt != nil {
-			item.Date = d.DecidedAt.Format(time.RFC3339)
+			item.Date = d.DecidedAt.In(config.BusinessLocation(r.Context(), config.Location())).Format("Jan 2, 2006 · 3:04 PM MST")
 		}
 		v.Decisions = append(v.Decisions, item)
 	}

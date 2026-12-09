@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const LongShift = 12 * time.Hour
+
 // OwnerDecision is a recommendation, never an instruction to execute.
 type OwnerDecision struct {
 	WorkspaceID int

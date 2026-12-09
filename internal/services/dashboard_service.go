@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
 
@@ -15,7 +16,7 @@ const (
 	DashboardRecentOrders = 5
 	// LongShift is how long a shift can stay open before the dashboard
 	// asks whether someone forgot to clock out.
-	LongShift = 12 * time.Hour
+	LongShift = domain.LongShift
 )
 
 // DashboardService gathers a workspace's overview from the sales, staff,

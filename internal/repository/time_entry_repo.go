@@ -92,7 +92,11 @@ func (r *timeEntryRepository) ClockOut(ctx context.Context, workspaceID, staffID
 }
 
 func (r *timeEntryRepository) OpenShifts(ctx context.Context, workspaceID int) (map[int]domain.TimeEntry, error) {
-	rows, err := r.repos.DB.Query(ctx, `
+	return readOpenShifts(ctx, r.repos.DB, workspaceID)
+}
+
+func readOpenShifts(ctx context.Context, db db, workspaceID int) (map[int]domain.TimeEntry, error) {
+	rows, err := db.Query(ctx, `
 		SELECT t.id, t.staff_id, t.clock_in
 		FROM time_entries t
 		JOIN staff s ON s.id = t.staff_id
