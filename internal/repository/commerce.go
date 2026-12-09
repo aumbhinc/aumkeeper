@@ -67,15 +67,15 @@ type PublicProduct struct {
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
-func PublicCatalog(ctx context.Context, db CommerceDB, slug string, afterID int) ([]PublicProduct, error) {
+func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID int) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
-		WHERE s.slug=$1 AND s.enabled AND p.online_published AND p.status='active'
+		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
 		AND p.online_price IS NOT NULL AND p.id>$2
 		ORDER BY p.id LIMIT 100
-	`, slug, afterID)
+	`, store.Slug, afterID, store.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -21,6 +23,25 @@ import (
 type InvoicesHandler struct {
 	Renderer *render.Renderer
 	Invoices *services.InvoiceService // nil when no database is configured
+
+	// Mail emails invoices to customers and EmailLog remembers sends and
+	// the automatic-reminder setting (#64). Both nil without a database.
+	Mail     *invoicemail.Mailer
+	EmailLog InvoiceEmailLog
+}
+
+// InvoiceEmailLog is what the invoices page reads and changes about
+// invoice emails (repository.InvoiceEmailStore).
+type InvoiceEmailLog interface {
+	LastSent(ctx context.Context, workspaceID int) (map[int]invoicemail.Sent, error)
+	RemindersOn(ctx context.Context, workspaceID int) (bool, error)
+	SetReminders(ctx context.Context, workspaceID int, on bool) error
+}
+
+// WithEmail turns on emailing invoices from the page.
+func (h *InvoicesHandler) WithEmail(m *invoicemail.Mailer, log InvoiceEmailLog) *InvoicesHandler {
+	h.Mail, h.EmailLog = m, log
+	return h
 }
 
 func NewInvoicesHandler(r *render.Renderer, svc *services.InvoiceService) *InvoicesHandler {
@@ -40,6 +61,10 @@ func (h *InvoicesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setStatus(w, r)
 	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.Contains(r.URL.Path, "/payments") && r.Method == http.MethodPost:
 		h.payments(w, r)
+	case strings.HasPrefix(r.URL.Path, "/invoices/") && strings.HasSuffix(r.URL.Path, "/email") && r.Method == http.MethodPost:
+		h.email(w, r)
+	case r.URL.Path == "/invoices/reminders" && r.Method == http.MethodPost:
+		h.setReminders(w, r)
 	case r.URL.Path == "/invoices" || strings.HasSuffix(r.URL.Path, "/status"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -61,8 +86,17 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Unavailable = true
 	} else {
 		today := h.Invoices.Today()
+		var sent map[int]invoicemail.Sent
+		if h.EmailLog != nil {
+			if sent, err = h.EmailLog.LastSent(r.Context(), workspaceID(r)); err != nil {
+				log.Println("❌ invoice emails:", err) // the list still shows
+			}
+		}
 		for _, inv := range invoices {
 			row := invoiceRow(inv, today)
+			if e, ok := sent[inv.ID]; ok {
+				row.LastEmailed = lastEmailed(e, h.Invoices.Location())
+			}
 			view.Rows = append(view.Rows, row)
 			switch row.Status {
 			case "overdue":
@@ -102,6 +136,10 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 					}
 				case "payment_removed":
 					view.Notice = "Payment removed from " + row.Code + "."
+				case "emailed":
+					view.Notice = row.Code + " was emailed to " + row.CustomerEmail + "."
+				case "reminded":
+					view.Notice = "Payment reminder for " + row.Code + " was emailed to " + row.CustomerEmail + "."
 				}
 			}
 		}
@@ -114,6 +152,15 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Invoices != nil {
 		view.Today = h.Invoices.Today().Format("2006-01-02")
+	}
+	view.MailOn = h.Mail.Enabled()
+	if acct, ok := AccountFrom(r.Context()); ok {
+		view.CanManage = acct.CanManageTeam()
+	}
+	if view.MailOn && h.EmailLog != nil {
+		if on, err := h.EmailLog.RemindersOn(r.Context(), workspaceID(r)); err == nil {
+			view.AutoReminders = on
+		}
 	}
 	// No invoice opens unless asked for (see the orders list).
 
@@ -244,6 +291,8 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	row.StatusLabel = invoiceStatusLabel(row.Status)
 	row.AmountPaid, row.Balance, row.PartlyPaid = inv.AmountPaid, inv.Balance(), inv.PartlyPaid()
 	row.Voidable = row.Open && inv.AmountPaid == 0
+	row.CustomerEmail = strings.TrimSpace(c.Email)
+	row.CanRemind = row.Open && row.Balance > 0
 	if row.PartlyPaid && row.Status == domain.InvoiceStatusUnpaid {
 		row.Status, row.StatusLabel = "partial", "Partly paid"
 	}
@@ -292,6 +341,13 @@ var invoiceErrors = map[string]string{
 	"reference":    "Keep the reference under 100 characters.",
 	"note":         "Keep the note under 500 characters.",
 	"no_payment":   "That payment was already removed.",
+	"no_email":     "This customer has no email address. Add one on their customer page, then try again.",
+	"not_open":     "Only unpaid invoices can get a payment reminder.",
+	"void_email":   "Void invoices can't be emailed.",
+	"mail_off":     "Email isn't set up on this server yet, so invoices can't be emailed. Download the PDF instead.",
+	"mail_limit":   "Too many invoice emails in the last hour. Please try again later.",
+	"mail_note":    "Keep the note under 1,000 characters.",
+	"mail_failed":  "The email could not be sent. Please try again in a moment.",
 }
 
 // payments handles POST /invoices/{id}/payments (record a payment) and
@@ -387,6 +443,97 @@ func invoiceStatusLabel(s string) string {
 		return "Paid"
 	case domain.InvoiceStatusVoid:
 		return "Void"
+	}
+	return s
+}
+
+// email sends one invoice to its customer: POST /invoices/{id}/email with
+// kind=reminder for a payment reminder and an optional note.
+func (h *InvoicesHandler) email(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/invoices/"), "/email"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	back := func(q string) { http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&%s", id, q), http.StatusSeeOther) }
+	if h.Mail == nil || h.Invoices == nil {
+		back("error=mail_off")
+		return
+	}
+	req := invoicemail.Request{
+		WorkspaceID: workspaceID(r),
+		InvoiceID:   id,
+		Reminder:    r.PostFormValue("kind") == "reminder",
+		Message:     r.PostFormValue("message"),
+	}
+	if acct, ok := AccountFrom(r.Context()); ok {
+		req.SentBy = acct.User.Email
+		if acct.Workspace != nil {
+			req.Business = acct.Workspace.Name
+		}
+	}
+	_, err = h.Mail.Send(r.Context(), req)
+	switch {
+	case errors.Is(err, invoicemail.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, invoicemail.ErrNoEmail):
+		back("error=no_email")
+	case errors.Is(err, invoicemail.ErrNotOpen):
+		back("error=not_open")
+	case errors.Is(err, invoicemail.ErrVoid):
+		back("error=void_email")
+	case errors.Is(err, invoicemail.ErrMailOff):
+		back("error=mail_off")
+	case errors.Is(err, invoicemail.ErrRateLimit):
+		back("error=mail_limit")
+	case errors.Is(err, invoicemail.ErrMessageTooLong):
+		back("error=mail_note")
+	case err != nil:
+		log.Printf("❌ email invoice %d: %v", id, err)
+		back("error=mail_failed")
+	case req.Reminder:
+		back("done=reminded")
+	default:
+		back("done=emailed")
+	}
+}
+
+// setReminders turns automatic overdue reminders on or off (owners and
+// admins): POST /invoices/reminders with on=1 or on=0.
+func (h *InvoicesHandler) setReminders(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || !acct.CanManageTeam() {
+		http.Error(w, "Only owners and admins can change invoice reminders.", http.StatusForbidden)
+		return
+	}
+	if h.EmailLog == nil {
+		http.Error(w, "Invoices are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	on := r.PostFormValue("on") == "1"
+	if err := h.EmailLog.SetReminders(r.Context(), workspaceID(r), on); err != nil {
+		log.Println("❌ set invoice reminders:", err)
+		http.Error(w, "The setting could not be saved. Please try again.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/invoices", http.StatusSeeOther)
+}
+
+// lastEmailed describes an invoice's newest email for the detail card.
+func lastEmailed(e invoicemail.Sent, loc *time.Location) string {
+	what := "Emailed"
+	switch e.Kind {
+	case invoicemail.KindReminder:
+		what = "Reminder emailed"
+	case invoicemail.KindAuto1, invoicemail.KindAuto7:
+		what = "Automatic reminder emailed"
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	s := what + " " + e.SentAt.In(loc).Format("Jan 2")
+	if e.To != "" {
+		s += " to " + e.To
 	}
 	return s
 }

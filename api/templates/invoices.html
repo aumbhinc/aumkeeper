@@ -269,6 +269,14 @@ a.fact span{color:var(--tint)}
 .acts form{display:grid}
 .acts .btn{width:100%;min-height:50px;font-size:17px}
 .btn.go{background:var(--green);color:#fff}
+.mailform .last{margin:-4px 0 10px;font-size:13px;color:var(--label-2)}
+.mailform details{margin-bottom:10px}
+.mailform summary{cursor:pointer;color:var(--tint);font-weight:600;font-size:15px;min-height:44px;display:flex;align-items:center}
+.mailform textarea{font:inherit;font-size:16px;width:100%;box-sizing:border-box;padding:10px 12px;border:.5px solid var(--sep);border-radius:10px;background:var(--card);color:var(--label)}
+.mailform .btn + .btn{margin-top:8px}
+.mailform .to{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reminders{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--fill-2);font-size:14px;color:var(--label-2)}
+.reminders strong{color:var(--label)}
 .btn.danger{background:none;color:var(--red)}
 
 @media print{
@@ -313,6 +321,14 @@ a.fact span{color:var(--tint)}
     <div class="stat{{ if $v.Outstanding }} owe{{ end }}"><small>Outstanding</small><b class="num">{{ currency $v.Outstanding }}</b><span>{{ $v.Unpaid }} unpaid</span></div>
     <div class="stat{{ if $v.Overdue }} late{{ end }}"><small>Overdue</small><b class="num">{{ currency $v.Overdue }}</b><span>{{ $v.OverdueCount }} past due</span></div>
   </div>
+
+  {{ if and $v.MailOn $v.CanManage }}
+  <form class="reminders" method="POST" action="/invoices/reminders">
+    <input type="hidden" name="on" value="{{ if $v.AutoReminders }}0{{ else }}1{{ end }}">
+    <span>{{ if $v.AutoReminders }}<strong>Automatic reminders are on.</strong> Customers get an email with the invoice 1 and 7 days after it's due.{{ else }}<strong>Automatic reminders are off.</strong> Turn them on to email customers 1 and 7 days after an invoice is due.{{ end }}</span>
+    <button class="btn" type="submit">{{ if $v.AutoReminders }}Turn off{{ else }}Turn on{{ end }}</button>
+  </form>
+  {{ end }}
 
   <label class="search">{{ icon "search" }}<input type="search" id="q" placeholder="Search" aria-label="Search invoices" autocomplete="off" enterkeyhint="search"></label>
 
@@ -427,6 +443,22 @@ a.fact span{color:var(--tint)}
           {{ end }}
 
           {{ with .Notes }}<div class="facts"><div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div></div>{{ end }}
+
+          {{ if and $v.MailOn (ne .Status "void") }}
+          <div class="payform mailform">
+            <h3>Email to customer</h3>
+            {{ if .CustomerEmail }}
+            <p class="last">{{ with .LastEmailed }}{{ . }}{{ else }}Not emailed yet.{{ end }}</p>
+            <form method="POST" action="/invoices/{{ .ID }}/email">
+              <details><summary>Add a note</summary><textarea name="message" maxlength="1000" rows="3" placeholder="Optional message to {{ .Customer }}"></textarea></details>
+              <button class="btn" type="submit" name="kind" value="invoice">{{ icon "mail" }}<span class="to">Email invoice to {{ .CustomerEmail }}</span></button>
+              {{ if .CanRemind }}<button class="btn" type="submit" name="kind" value="reminder">Send payment reminder</button>{{ end }}
+            </form>
+            {{ else }}
+            <p class="last">{{ .Customer }} has no email address yet. <a href="/customers">Add one on the Customers page</a> to email this invoice.</p>
+            {{ end }}
+          </div>
+          {{ end }}
 
           <div class="acts">
             {{ if .Open }}

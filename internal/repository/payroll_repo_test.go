@@ -70,6 +70,15 @@ func TestPayrollRepositoryIntegration(t *testing.T) {
 	if err := repo.MarkPaid(ctx, other.ID, saved.ID, d(14)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other workspace mark paid: %v", err)
 	}
+	if err := repo.DeleteDraft(ctx, other.ID, saved.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign draft deletion: %v", err)
+	}
+	if foreign, err := repo.StaffPay(ctx, other.ID); err != nil || len(foreign) != 1 || foreign[0].ID == annID {
+		t.Fatal("foreign payroll staff list is not isolated")
+	}
+	if own, err := repo.List(ctx, ws.ID, 10); err != nil || len(own) != 1 || own[0].Status != "draft" || own[0].TotalGross != 795.5 {
+		t.Fatal("foreign mutation changed owner payroll")
+	}
 	if err := repo.MarkPaid(ctx, ws.ID, saved.ID, d(14)); err != nil {
 		t.Fatal(err)
 	}

@@ -83,6 +83,18 @@ func TestInvoicePartialPayments(t *testing.T) {
 		t.Errorf("payments: %+v", p)
 	}
 
+	// Foreign payment deletion must not reopen the owner's paid invoice.
+	if err := repo.DeletePayment(ctx, other.ID, inv.ID, list[0].Payments[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign payment deletion: %v", err)
+	}
+	ownerInvoices, err := repo.List(ctx, ws.ID, 10)
+	if err != nil || len(ownerInvoices) != 1 || len(ownerInvoices[0].Payments) != 2 || ownerInvoices[0].Balance() != 0 || ownerInvoices[0].Status != domain.InvoiceStatusPaid {
+		t.Fatalf("owner invoice changed: %+v %v", ownerInvoices, err)
+	}
+	if foreign, err := repo.List(ctx, other.ID, 10); err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign invoice/payment list: %+v %v", foreign, err)
+	}
+
 	// Each payment is income on its own day in the ledger.
 	entries, err := NewLedgerRepository(New(pool)).List(ctx, ws.ID, day, day.AddDate(0, 0, 5))
 	if err != nil {

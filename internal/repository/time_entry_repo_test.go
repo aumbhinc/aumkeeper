@@ -85,6 +85,48 @@ func TestTimeEntryRepositoryIntegration(t *testing.T) {
 		t.Fatalf("other workspace sees shifts: %+v", other)
 	}
 
+	if foreign, err := repo.Overlapping(ctx, otherWS, in.Add(-time.Hour), in.Add(time.Hour)); err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign attendance report: %v, count %d", err, len(foreign))
+	}
+	if own, err := repo.OpenShifts(ctx, ws); err != nil || own[staff.ID].ID != e.ID {
+		t.Fatal("foreign clock-out changed owner shift")
+	}
+
+	// Task and review boundaries use the same two isolated workspaces.
+	tasks := NewTaskRepository(New(pool))
+	task := domain.Task{WorkspaceID: ws, StaffID: staff.ID, Title: "Test assignment", Priority: "medium", Status: "submitted", NeedsCheck: true}
+	foreignTask := task
+	foreignTask.WorkspaceID = otherWS
+	if _, err := tasks.Create(ctx, foreignTask); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign assignment: %v", err)
+	}
+	saved, err := tasks.Create(ctx, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Get(ctx, otherWS, saved.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign task detail: %v", err)
+	}
+	if err := tasks.Check(ctx, otherWS, saved.ID, true, "", 0, in); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign task approval: %v", err)
+	}
+	if err := tasks.Delete(ctx, otherWS, saved.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign task deletion: %v", err)
+	}
+	if own, err := tasks.Get(ctx, ws, saved.ID); err != nil || own.Status != "submitted" {
+		t.Fatal("foreign mutation changed task")
+	}
+	if foreign, err := tasks.List(ctx, otherWS, TaskFilter{}); err != nil || len(foreign) != 0 {
+		t.Fatal("foreign task list not isolated")
+	}
+	performance := NewPerformanceRepository(New(pool))
+	if _, err := performance.SaveReview(ctx, domain.TaskReview{WorkspaceID: otherWS, TaskID: saved.ID}, "UTC"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign review: %v", err)
+	}
+	if foreign, err := performance.Reviews(ctx, otherWS, staff.ID, 10); err != nil || len(foreign) != 0 {
+		t.Fatal("foreign review list not isolated")
+	}
+
 	out := in.Add(8 * time.Hour)
 	closed, err := repo.ClockOut(ctx, ws, staff.ID, out)
 	if err != nil {

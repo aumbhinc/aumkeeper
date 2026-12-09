@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
@@ -127,6 +128,11 @@ func main() {
 			log.Println("✅ Postgres connected, schema up to date")
 			app.set(buildRoutes(renderer, pool, ssnCipher))
 			log.Println("✅ Services initialized (DB mode)")
+
+			// Automatic overdue invoice reminders for businesses that turn
+			// them on (#64), checked hourly; each goes out once.
+			go newInvoiceMailer(pool, services.NewInvoiceService(
+				repository.NewInvoiceRepository(repository.New(pool)), config.Location())).Run(ctx, 2*time.Minute, time.Hour)
 
 			// Trial reminder and follow-up emails (#205), checked hourly.
 			// Every machine runs this; each email still goes out once.
@@ -438,7 +444,15 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/orders/", ordersHandler)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
-	invoicesHandler := protect(handlers.NewInvoicesHandler(renderer, invoiceService))
+	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
+	if pool != nil {
+		// Email invoices from the page; at most 60 per business an hour.
+		invoiceEmails := repository.NewInvoiceEmailStore(repository.New(pool))
+		mailer := newInvoiceMailer(pool, invoiceService)
+		mailer.Limit = handlers.NewRateLimiter(60, time.Hour).WithStore(rateStore, "invoice-email")
+		invoices.WithEmail(mailer, invoiceEmails)
+	}
+	invoicesHandler := protect(invoices)
 	mux.Handle("/invoices", invoicesHandler)
 	mux.Handle("/invoices/", invoicesHandler)
 	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService)))
@@ -489,6 +503,16 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	}
 
 	return mux
+}
+
+// newInvoiceMailer emails invoices to customers through SMTP (#64).
+func newInvoiceMailer(pool *pgxpool.Pool, invoices *services.InvoiceService) *invoicemail.Mailer {
+	return &invoicemail.Mailer{
+		Store:    repository.NewInvoiceEmailStore(repository.New(pool)),
+		Invoices: services.InvoiceMailSource{InvoiceService: invoices},
+		Mail:     mail.FromEnv(),
+		Loc:      config.Location(),
+	}
 }
 
 // newBillingService sets up Stripe billing from STRIPE_SECRET_KEY,
