@@ -33,11 +33,6 @@ type Staff struct {
 
 	// Compliance / Payroll
 	//
-	// SSN is the plain value on the way in (from the form) and the
-	// encrypted value on the way to the database. It is never read back
-	// out for pages: they show SSNLast4 instead.
-	SSN              string
-	SSNLast4         string
 	TaxFileStatus    string
 	DependentClaims  int
 	Wage             float64

@@ -53,6 +53,6 @@ func Help() HelpView {
 			Answer:    "If you pay by card, open Billing and choose Manage billing to update your card or cancel. In-person plans simply run until the end of the period you paid for. To switch plans, write to us and we'll take care of it.",
 			LinkLabel: "Billing", LinkHref: "/billing"},
 		{ID: "data", Question: "Who can see my business's data?",
-			Answer: "Only the people you invite to your business. Every connection to AumKeeper is encrypted, and staff Social Security numbers are stored encrypted. If you'd like a copy of your data, write to us."},
+			Answer: "Only the people you invite to your business. Connections to AumKeeper are encrypted. The staff form omits Social Security numbers. If you'd like a copy of your data, write to us."},
 	}}
 }

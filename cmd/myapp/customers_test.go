@@ -49,7 +49,7 @@ func TestCustomersWithoutDB(t *testing.T) {
 func TestAddStaffTemplateIsStaffForm(t *testing.T) {
 	rec := httptest.NewRecorder()
 	render.NewRenderer(loadTemplates(t), false).OK(rec, "addstaff", &render.RenderData{})
-	if body := rec.Body.String(); !strings.Contains(body, `action="/addstaff"`) || !strings.Contains(body, `name="ssn"`) {
+	if body := rec.Body.String(); !strings.Contains(body, `action="/addstaff"`) || strings.Contains(body, `name="ssn"`) {
 		t.Error("addstaff template is not the staff form")
 	}
 }

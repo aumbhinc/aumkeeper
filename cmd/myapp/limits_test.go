@@ -13,7 +13,7 @@ import (
 // The server refuses oversized form posts before any handler reads them,
 // and every response carries a request ID.
 func TestServerLimitsAndRequestID(t *testing.T) {
-	h := httpsec.RequestID(httpsec.AccessLog(secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil), true)))
+	h := httpsec.RequestID(httpsec.AccessLog(secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), nil), true)))
 
 	req := httptest.NewRequest(http.MethodPost, "/addcustomer", bytes.NewReader(make([]byte, httpsec.MaxFormBody+1)))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

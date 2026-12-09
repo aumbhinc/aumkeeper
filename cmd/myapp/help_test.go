@@ -14,7 +14,7 @@ import (
 func TestHelpPage(t *testing.T) {
 	get := func() string {
 		t.Helper()
-		mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil)
+		mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/help", nil))
 		if rec.Code != http.StatusOK {
