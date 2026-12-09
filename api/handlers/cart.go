@@ -1,0 +1,85 @@
+package handlers
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"strconv"
+
+	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The first cart is a bounded, stateless review of customer-selected quantities.
+// No stock is reserved and no order is created here.
+var cartPage = template.Must(template.New("cart").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shopping cart</title></head><body><main style="max-width:680px;margin:auto;padding:20px;font:16px system-ui"><h1>Your cart</h1><a href="/shop/{{.Slug}}">Back to shop</a><form method="post">{{range .Lines}}<p>{{.Name}} — {{.Price}} cents each <label>Quantity <input type="number" name="qty_{{.ID}}" min="0" max="100" value="{{.Quantity}}"></label> · {{.Total}} cents</p>{{else}}<p>Your cart is empty.</p>{{end}}<button>Update cart</button></form><h2>Subtotal: {{.Subtotal}} cents</h2><p>Taxes and fulfillment fees are not included. Availability is checked again at checkout. Online checkout is not yet enabled.</p></main></body></html>`))
+
+type cartLine struct {
+	ID       int
+	Name     string
+	Price    int64
+	Quantity int
+	Total    int64
+}
+
+func NewCartHandler(db repository.CommerceDB) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		slug := r.PathValue("slug")
+		store, err := repository.PublicStorefront(r.Context(), db, slug)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Invalid cart", http.StatusBadRequest)
+			return
+		}
+		if len(r.PostForm) > 50 {
+			http.Error(w, "Too many cart items", http.StatusBadRequest)
+			return
+		}
+		view := struct {
+			Slug     string
+			Lines    []cartLine
+			Subtotal int64
+		}{Slug: store.Slug}
+		for key, values := range r.PostForm {
+			if len(key) < 5 || key[:4] != "qty_" || len(values) != 1 {
+				http.Error(w, "Invalid cart item", http.StatusBadRequest)
+				return
+			}
+			id, e1 := strconv.Atoi(key[4:])
+			qty, e2 := strconv.Atoi(values[0])
+			if e1 != nil || e2 != nil || id <= 0 || qty < 0 || qty > 100 || key != "qty_"+strconv.Itoa(id) {
+				http.Error(w, "Invalid quantity", http.StatusBadRequest)
+				return
+			}
+			if qty == 0 {
+				continue
+			}
+			line := cartLine{ID: id, Quantity: qty}
+			var stock int
+			err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, slug, store.WorkspaceID, id).Scan(&line.Name, &line.Price, &stock)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < qty) {
+				http.Error(w, "An item is unavailable in the requested quantity. Return to the shop and try again.", http.StatusConflict)
+				return
+			}
+			if err != nil {
+				http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			line.Total = line.Price * int64(qty)
+			view.Subtotal += line.Total
+			view.Lines = append(view.Lines, line)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = cartPage.Execute(w, view)
+	})
+}
