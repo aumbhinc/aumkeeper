@@ -19,6 +19,7 @@ import (
 	"aumkeeper/db"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -125,7 +126,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           app,
+		Handler:           secureHandler(app, os.Getenv("APP_ENV") == "development"),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -175,6 +176,14 @@ func gracefulShutdown(server *http.Server, timeout time.Duration) {
 	}
 
 	log.Println("✅ Server gracefully stopped")
+}
+
+// secureHandler adds site-wide security headers and blocks cross-site
+// form posts (CSRF). The Stripe webhook is called by Stripe's servers, not
+// a browser page, and checks Stripe's signature instead.
+func secureHandler(next http.Handler, devMode bool) http.Handler {
+	exempt := func(r *http.Request) bool { return r.URL.Path == "/stripe/webhook" }
+	return httpsec.Headers(httpsec.SameOrigin(next, exempt), httpsec.HeaderOptions{HSTS: !devMode})
 }
 
 func cacheControlMiddleware(next http.Handler) http.Handler {
@@ -300,10 +309,17 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	mux.Handle("GET /features/{module}", handlers.NewFeaturesHandler(renderer))
 	if pool != nil {
-		mux.Handle("GET /shop/{slug}", handlers.NewPublicStorefrontHandler(pool))
-		mux.Handle("POST /shop/{slug}/cart", handlers.NewCartHandler(pool))
-		mux.Handle("GET /shop/{slug}/cart", handlers.NewCartHandler(pool))
-		mux.Handle("GET /shop/{slug}/cart/checkout", handlers.NewGuestCheckoutHandler(pool, []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))))
+		// The public shop takes anonymous traffic, so each visitor (by IP)
+		// gets a generous browsing allowance and a tighter one for changing
+		// the cart and pricing checkout.
+		shopBrowse := handlers.NewRateLimiter(120, time.Minute)
+		shopWrite := handlers.NewRateLimiter(30, time.Minute)
+		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
+		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
+		mux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
+		mux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
+		mux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
+		mux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandler(pool, []byte(os.Getenv("CHECKOUT_SIGNING_KEY")))))
 	} else {
 		mux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
