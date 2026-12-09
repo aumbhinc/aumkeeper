@@ -18,8 +18,8 @@ import (
 
 // DashboardHandler serves GET /dashboard: the workspace overview.
 type DashboardHandler struct {
-	Renderer *render.Renderer
-	Service  *services.DashboardService // nil when no database is configured
+	Renderer  *render.Renderer
+	Service   *services.DashboardService // nil when no database is configured
 	Decisions *repository.OwnerDecisionRepository
 }
 

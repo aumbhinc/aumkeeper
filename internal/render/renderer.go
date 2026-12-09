@@ -415,13 +415,13 @@ type InvoiceRow struct {
 // DashboardView is everything the dashboard renders.
 type DashboardDecision struct {
 	ID, Kind, Summary, Status, Reason, Date string
-	ActorID int
+	ActorID                                int
 }
 
 type DashboardView struct {
 	OwnerDecisions bool
 	DecisionFailed bool
-	Decisions []DashboardDecision
+	Decisions      []DashboardDecision
 
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
