@@ -85,8 +85,10 @@ func TestRateLimiterSharedStore(t *testing.T) {
 func TestRateLimiterStoreFailureFallsBack(t *testing.T) {
 	store := &fakeRateStore{counts: map[string]int{}, err: errors.New("db down")}
 	l := NewRateLimiter(2, time.Minute).WithStore(store, "feedback")
-	if !l.Allow("u1") || !l.Allow("u1") {
-		t.Fatal("first two requests should be allowed")
+	for i := 1; i <= 2; i++ {
+		if !l.Allow("u1") {
+			t.Fatalf("request %d should be allowed", i)
+		}
 	}
 	if l.Allow("u1") {
 		t.Fatal("local fallback should block the 3rd request")

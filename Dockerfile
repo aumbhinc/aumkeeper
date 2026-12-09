@@ -1,5 +1,5 @@
 # Stage 1: Build the Go app
-FROM golang:1.24.6-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 
 # Set working directory inside container
 WORKDIR /usr/src/app
