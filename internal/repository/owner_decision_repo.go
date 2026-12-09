@@ -120,3 +120,17 @@ func (r *OwnerDecisionRepository) WorkspaceIDs(ctx context.Context) ([]int, erro
 	}
 	return ids, rows.Err()
 }
+
+// ExpireMissing expires pending recommendations absent from a successful snapshot.
+// The caller must not invoke this when any source failed.
+func (r *OwnerDecisionRepository) ExpireMissing(ctx context.Context, ws int, active []string) error {
+	if active == nil {
+		active = []string{}
+	}
+	_, err := r.repos.DB.Exec(ctx, `
+		UPDATE owner_decisions SET expires_at = NOW()
+		WHERE workspace_id = $1 AND status = 'pending'
+		  AND expires_at > NOW() AND NOT (id = ANY($2::text[]))
+	`, ws, active)
+	return err
+}
