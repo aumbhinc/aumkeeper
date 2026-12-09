@@ -21,7 +21,8 @@ const (
 type Subscription struct {
 	Status      string
 	Plan        string
-	TrialEndsAt time.Time // zero unless the workspace has had a trial
+	TrialEndsAt time.Time   // zero unless the workspace has had a trial
+	Rate        BillingRate // terms of the existing subscription
 
 	// Locations is how many locations the plan covers (Specialist is
 	// priced per location); 1 for Standard.
@@ -98,21 +99,42 @@ const (
 // MaxLocations is the most locations one plan can cover.
 const MaxLocations = 500
 
+type BillingInterval string
+
+const (
+	BillingMonth BillingInterval = "month"
+	BillingWeek  BillingInterval = "week"
+)
+
+// BillingRate is the recurring price in USD cents for one billable unit.
+type BillingRate struct {
+	UnitCents int
+	Interval  BillingInterval
+}
+
+func (r BillingRate) TotalCents(quantity int) int {
+	return r.UnitCents * max(1, quantity)
+}
+
+// LegacySpecialistRate applies to Specialist plans sold before weekly pricing.
+func LegacySpecialistRate() BillingRate {
+	return BillingRate{UnitCents: 200000, Interval: BillingMonth}
+}
+
 // PlanOption is a plan a workspace can choose.
 type PlanOption struct {
-	Key  string
-	Name string
-	// MonthlyCents is the price per month, per location when PerLocation.
-	MonthlyCents int
-	PerLocation  bool
-	Summary      string
-	Includes     []string
+	Key         string
+	Name        string
+	Rate        BillingRate
+	PerLocation bool
+	Summary     string
+	Includes    []string
 }
 
 // Plans lists the plans, cheapest first.
 var Plans = []PlanOption{
 	{
-		Key: PlanStandard, Name: "Standard", MonthlyCents: 6900,
+		Key: PlanStandard, Name: "Standard", Rate: BillingRate{UnitCents: 6900, Interval: BillingMonth},
 		Summary: "Run AumKeeper yourself.",
 		Includes: []string{
 			"Every feature, now and in the future",
@@ -121,7 +143,7 @@ var Plans = []PlanOption{
 		},
 	},
 	{
-		Key: PlanSpecialist, Name: "Specialist", MonthlyCents: 200000, PerLocation: true,
+		Key: PlanSpecialist, Name: "Specialist", Rate: BillingRate{UnitCents: 50000, Interval: BillingWeek}, PerLocation: true,
 		Summary: "A dedicated product specialist on site at each location.",
 		Includes: []string{
 			"Everything in Standard",
@@ -142,12 +164,12 @@ func PlanByKey(key string) (PlanOption, bool) {
 	return PlanOption{}, false
 }
 
-// MonthlyTotalCents is what the plan costs per month for locations.
-func (p PlanOption) MonthlyTotalCents(locations int) int {
-	if !p.PerLocation || locations < 1 {
-		return p.MonthlyCents
+// TotalCents is what the plan costs each billing period for locations.
+func (p PlanOption) TotalCents(locations int) int {
+	if !p.PerLocation {
+		return p.Rate.UnitCents
 	}
-	return p.MonthlyCents * locations
+	return p.Rate.TotalCents(locations)
 }
 
 // Plan order statuses.
@@ -165,6 +187,7 @@ type PlanOrder struct {
 	WorkspaceName  string // filled by list queries
 	Plan           string
 	Locations      int
+	Rate           BillingRate // terms quoted when the order was placed
 	ContactName    string
 	ContactPhone   string
 	Notes          string
@@ -172,7 +195,7 @@ type PlanOrder struct {
 	CreatedBy      int
 	CreatedByEmail string
 	CreatedAt      time.Time
-	MonthsPaid     int
+	PeriodsPaid    int
 	ActivatedAt    *time.Time
 	ActivatedBy    string
 }

@@ -158,7 +158,7 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 	}
 	price := "$69"
 	if p, ok := domain.PlanByKey(domain.PlanStandard); ok {
-		price = fmt.Sprintf("$%d", p.MonthlyCents/100)
+		price = fmt.Sprintf("$%d", p.Rate.UnitCents/100)
 	}
 	end := c.TrialEndsAt.In(m.loc()).Format("Monday, January 2")
 

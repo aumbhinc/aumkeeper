@@ -173,12 +173,34 @@ type Subscription struct {
 	} `json:"items"`
 }
 
+// Price is the part of a Stripe price used to check the recurring charge.
+type Price struct {
+	ID                string           `json:"id"`
+	Active            bool             `json:"active"`
+	Currency          string           `json:"currency"`
+	UnitAmount        int              `json:"unit_amount"`
+	BillingScheme     string           `json:"billing_scheme"`
+	TransformQuantity *struct{}        `json:"transform_quantity"`
+	Recurring         *PriceRecurrence `json:"recurring"`
+}
+
+type PriceRecurrence struct {
+	Interval      string `json:"interval"`
+	IntervalCount int    `json:"interval_count"`
+	UsageType     string `json:"usage_type"`
+}
+
+// GetPrice loads the configured price from Stripe before starting checkout.
+func (c *Client) GetPrice(ctx context.Context, id string) (Price, error) {
+	var out Price
+	err := c.do(ctx, http.MethodGet, "/v1/prices/"+url.PathEscape(id), nil, "", &out)
+	return out, err
+}
+
 // SubscriptionItem is one price on a subscription.
 type SubscriptionItem struct {
-	Quantity int `json:"quantity"`
-	Price    struct {
-		ID string `json:"id"`
-	} `json:"price"`
+	Quantity int   `json:"quantity"`
+	Price    Price `json:"price"`
 }
 
 // GetSubscription fetches a subscription's current state.

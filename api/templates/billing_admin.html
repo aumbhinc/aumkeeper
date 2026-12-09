@@ -23,24 +23,25 @@
     {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     <section class="card">
         <h1>Plan orders</h1>
-        <p class="lead">Orders paid in person. Once you have the payment, enter the months paid and activate.</p>
+        <p class="lead">Orders paid in person. Enter the number of billing periods paid to activate a plan.</p>
         <table class="orders">
             <thead><tr><th>Business</th><th>Plan</th><th>Contact</th><th>Placed</th><th>Status</th></tr></thead>
             <tbody>
             {{ range .Orders }}
             <tr>
                 <td><strong>{{ .Business }}</strong><div class="muted">{{ .PlacedBy }}</div>{{ with .Notes }}<div class="muted">{{ . }}</div>{{ end }}</td>
-                <td>{{ .Plan }}{{ if gt .Locations 1 }} × {{ .Locations }}{{ end }}<div class="muted">{{ .Monthly }}/month</div></td>
+                <td>{{ .Plan }}{{ if gt .Locations 1 }} × {{ .Locations }}{{ end }}<div class="muted">{{ .Total }}</div></td>
                 <td>{{ .Contact }}{{ with .Phone }}<div class="muted">{{ . }}</div>{{ end }}</td>
                 <td>{{ .Placed }}</td>
                 <td>
                     {{ if eq .Status "pending" }}
                     <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
-                        <label class="sr-only" for="m-{{ .ID }}">Months paid</label>
-                        <input id="m-{{ .ID }}" name="months" type="number" min="1" max="24" value="1"> months
+                        <label class="sr-only" for="periods-{{ .ID }}">Number of {{ .Interval }}s paid</label>
+                        <input type="hidden" name="interval" value="{{ .Interval }}">
+                        <input id="periods-{{ .ID }}" name="periods" type="number" min="1" max="24" value="1" required> {{ .Interval }}s
                         <button class="btn btn-primary" type="submit">Activate</button>
                     </form>
-                    {{ else if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .MonthsPaid }} month{{ if ne .MonthsPaid 1 }}s{{ end }} · {{ .ActivatedBy }}</div>
+                    {{ else if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }} · {{ .ActivatedBy }}</div>
                     {{ else }}<span class="muted">Cancelled</span>{{ end }}
                 </td>
             </tr>

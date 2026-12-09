@@ -35,7 +35,8 @@ func TestAdminOverview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE subscriptions SET status = 'active', plan = 'specialist', locations = 2, payment_method = 'in_person' WHERE workspace_id = $1`, paying.ID)
+	exec(`UPDATE subscriptions SET status = 'active', plan = 'specialist', locations = 2, payment_method = 'in_person',
+	      billing_interval = 'week', unit_price_cents = 50000 WHERE workspace_id = $1`, paying.ID)
 	exec(`UPDATE subscriptions SET trial_ends_at = NOW() - INTERVAL '1 day' WHERE workspace_id = $1`, ended.ID)
 	exec(`INSERT INTO products (workspace_id, sku, name, price, stock_quantity) VALUES ($1, 'A', 'A', 1, 1)`, trial.ID)
 	exec(`INSERT INTO plan_orders (workspace_id, plan, contact_name) VALUES ($1, 'standard', 'Ann')`, trial.ID)
@@ -63,8 +64,8 @@ func TestAdminOverview(t *testing.T) {
 	if o.Businesses != 3 || o.Trialing != 1 || o.TrialEnded != 1 || o.PayingInPerson != 1 || o.PayingCard != 0 {
 		t.Errorf("counts %+v", o)
 	}
-	if o.MonthlyCents != 400000 {
-		t.Errorf("monthly %d, want 400000 (Specialist × 2)", o.MonthlyCents)
+	if o.MonthlyCents != 433333 {
+		t.Errorf("monthly %d, want 433333 (Specialist × 2 × 52 / 12)", o.MonthlyCents)
 	}
 	if o.OpenOrders != 1 {
 		t.Errorf("open orders %d", o.OpenOrders)

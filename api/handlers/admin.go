@@ -92,7 +92,7 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 		{Label: "New businesses", Value: strconv.Itoa(week), Note: fmt.Sprintf("last 7 days · %d in %d days", v.ChartTotal, domain.FunnelDays)},
 		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying"},
 		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person", o.PayingCard, o.PayingInPerson)},
-		{Label: "Monthly revenue", Value: money(o.MonthlyCents), Note: "from active plans"},
+		{Label: "Normalized MRR", Value: money(o.MonthlyCents), Note: "from active plans"},
 		{Label: "Open plan orders", Value: strconv.Itoa(o.OpenOrders), Note: "waiting for payment", Href: "/admin/billing", Alert: o.OpenOrders > 0},
 		{Label: "New feedback", Value: strconv.Itoa(o.NewFeedback), Note: "not triaged yet", Href: "/admin/feedback?status=new", Alert: o.NewFeedback > 0},
 	}

@@ -22,7 +22,7 @@ func TestCheckoutRequiresWebhookConfiguration(t *testing.T) {
 	if svc.Enabled() || svc.CardEnabled(domain.PlanSpecialist) {
 		t.Fatal("checkout enabled without webhook secret")
 	}
-	if _, err := svc.CheckoutURL(context.Background(), domain.Account{}, domain.PlanStandard, 1); !errors.Is(err, ErrBillingDisabled) {
+	if _, err := svc.CheckoutURL(context.Background(), domain.Account{}, domain.PlanStandard, 1, ""); !errors.Is(err, ErrBillingDisabled) {
 		t.Fatalf("checkout without webhook secret: %v", err)
 	}
 	cfg.WebhookSecret = "whsec_test"

@@ -560,9 +560,10 @@ type BillingView struct {
 	// The current paid plan (empty on a trial or after it ended).
 	CurrentPlan  string // "Specialist"
 	Locations    int
-	MonthlyTotal string // "$4,000.00"
+	CurrentTotal string // "$1,000.00/week"
 	PayInPerson  bool
 	PaidThrough  string // "Jan 6, 2027", in-person plans
+	Quote        *BillingQuote
 	// Pending is the open "pay in person" order, if any.
 	Pending *BillingOrder
 	// Order form values and problems after a failed submit.
@@ -576,12 +577,23 @@ type BillingView struct {
 type BillingPlan struct {
 	Key         string
 	Name        string
-	Price       string // "$69" or "$2,000"
+	Price       string
+	Interval    string
 	PerLocation bool
 	Summary     string
 	Includes    []string
 	CardEnabled bool
 	Current     bool
+}
+
+// BillingQuote shows the recurring total before redirecting to Stripe.
+type BillingQuote struct {
+	Plan         string
+	Name         string
+	Total        string
+	Locations    int
+	PerLocation  bool
+	Confirmation string
 }
 
 // BillingOrder is an in-person order.
@@ -590,14 +602,15 @@ type BillingOrder struct {
 	Business    string
 	Plan        string
 	Locations   int
-	Monthly     string
+	Total       string
+	Interval    string
 	Contact     string
 	Phone       string
 	Notes       string
 	PlacedBy    string
 	Placed      string
 	Status      string
-	MonthsPaid  int
+	PeriodsPaid int
 	Activated   string
 	ActivatedBy string
 }
