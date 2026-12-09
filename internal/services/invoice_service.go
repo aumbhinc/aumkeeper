@@ -88,3 +88,20 @@ func (s *InvoiceService) SetInvoiceStatus(ctx context.Context, workspaceID, invo
 	}
 	return err
 }
+
+// Location is the time zone invoice dates are read in.
+func (s *InvoiceService) Location() *time.Location {
+	if s == nil || s.loc == nil {
+		return time.UTC
+	}
+	return s.loc
+}
+
+// InvoiceMailSource adapts InvoiceService for invoicemail.Mailer.
+type InvoiceMailSource struct{ *InvoiceService }
+
+// PDF renders one invoice for an email attachment.
+func (s InvoiceMailSource) PDF(ctx context.Context, workspaceID, invoiceID int, business string) (string, []byte, error) {
+	doc, err := s.InvoicePDF(ctx, workspaceID, invoiceID, business)
+	return doc.FileName, doc.PDF, err
+}

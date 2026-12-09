@@ -337,6 +337,13 @@ type InvoicesView struct {
 	// Methods and Today fill the record-payment form.
 	Methods []PaymentMethodOption
 	Today   string // YYYY-MM-DD
+
+	// MailOn is set when invoices can be emailed from this server;
+	// AutoReminders when this business has automatic overdue reminders on.
+	MailOn        bool
+	AutoReminders bool
+	// CanManage: owners and admins, who can change the reminder setting.
+	CanManage bool
 }
 
 // PaymentMethodOption is a choice in the payment method list.
@@ -386,6 +393,13 @@ type InvoiceRow struct {
 	TaxRate       float64
 	Tax           float64
 	Breakdown     bool
+
+	// CustomerEmail is where "Email invoice" sends it ("" if none);
+	// LastEmailed describes the newest send, e.g. "Reminder emailed Dec 8".
+	CustomerEmail string
+	LastEmailed   string
+	// CanRemind: unpaid with a balance, so a payment reminder makes sense.
+	CanRemind bool
 
 	// Payments received, what they add up to, and what's still owed.
 	Payments   []InvoicePaymentRow
