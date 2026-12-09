@@ -1,0 +1,203 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// Owners and admins can download everything; only the owner can delete,
+// after typing the business name; a paid plan must be cancelled first;
+// deleting removes every record (posted accounting included) and leaves
+// other businesses and the person's sign-in alone.
+func TestExportAndDeleteBusiness(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_data")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(sql string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	repos := repository.New(pool)
+	customers := services.NewCustomerService(repository.NewCustomerRepository(repos))
+	products := services.NewProductService(repository.NewProductRepository(repos))
+	orders := services.NewOrderService(repository.NewOrderRepository(repos), nil)
+	invoices := services.NewInvoiceService(repository.NewInvoiceRepository(repos), nil)
+	staffSvc := services.NewStaffService(repository.NewStaffRepository(repos))
+
+	fill := func(ws int, tag string) {
+		t.Helper()
+		c, err := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, FirstName: "Carl", LastName: tag, Email: tag + "@client.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "R" + tag, Name: "Rice " + tag, Price: 10, StockQuantity: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := orders.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: c.ID, Items: []domain.OrderItem{{ProductID: p.ID, Quantity: 2}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv, err := invoices.CreateInvoice(ctx, ws, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method) VALUES ($1, $2, CURRENT_DATE, 5, 'cash')`, ws, inv.ID)
+		st, err := staffSvc.CreateStaff(ctx, domain.Staff{WorkspaceID: ws, FirstName: "Jane", LastName: tag, Role: "Cashier", Email: "jane" + tag + "@x.test", PhoneNumber: "555-123-4567"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`UPDATE staff SET ssn = '123-45-6789', ssn_last4 = '6789' WHERE id = $1`, st.ID)
+		exec(`INSERT INTO tasks (workspace_id, staff_id, title) VALUES ($1, $2, 'Open up')`, ws, st.ID)
+		// A posted journal, which is otherwise immutable.
+		var a1, a2, j int
+		if err := pool.QueryRow(ctx, `INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, '9001', 'Cash test', 1, 'debit') RETURNING id`, ws).Scan(&a1); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, '9002', 'Sales test', 4, 'credit') RETURNING id`, ws).Scan(&a2); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO accounting_journals (workspace_id, entry_date, source_key) VALUES ($1, CURRENT_DATE, 'test-'||$2::text) RETURNING id`, ws, tag).Scan(&j); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents) VALUES ($1, $2, $3, 2000, 0), ($1, $2, $4, 0, 2000)`, ws, j, a1, a2)
+		exec(`UPDATE accounting_journals SET posted = true WHERE id = $1`, j)
+	}
+
+	owner := newAccount(t, ctx, pool, "owner@example.com")
+	owner.Role = domain.RoleOwner
+	ws := owner.Workspace.ID
+	other := newAccount(t, ctx, pool, "other@example.com")
+	fill(ws, "a")
+	fill(other.Workspace.ID, "b")
+
+	// Without the deletion flag, posted journals stay immutable.
+	if _, err := pool.Exec(ctx, `DELETE FROM accounting_journals WHERE workspace_id = $1 AND posted`, ws); err == nil {
+		t.Fatal("posted journals must stay immutable outside workspace deletion")
+	}
+
+	store := repository.NewWorkspaceDataStore(repos)
+	renderer := render.NewRenderer(loadTemplates(t), false)
+	do := func(acct domain.Account, method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var body io.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		}
+		req := httptest.NewRequest(method, path, body)
+		if form != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		rec := httptest.NewRecorder()
+		asAccount(acct, handlers.NewDataHandler(renderer, store, nil)).ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Export: a ZIP with every table, this business's records only, no SSN.
+	rec := do(owner, http.MethodGet, "/data/export.zip", nil)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		all += string(b)
+	}
+	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "ratings.csv", "README.txt"} {
+		if !names[n] {
+			t.Errorf("export missing %s", n)
+		}
+	}
+	if !strings.Contains(all, "a@client.test") || strings.Contains(all, "b@client.test") {
+		t.Error("export must hold this business's records and no other's")
+	}
+	if strings.Contains(all, "123-45-6789") || strings.Contains(all, "6789,") {
+		t.Error("export must never include SSNs")
+	}
+
+	member := owner
+	member.Role = domain.RoleMember
+	admin := owner
+	admin.Role = domain.RoleAdmin
+	if rec := do(member, http.MethodGet, "/data/export.zip", nil); rec.Code != http.StatusForbidden {
+		t.Errorf("member export: %d", rec.Code)
+	}
+	if rec := do(admin, http.MethodPost, "/data/delete", url.Values{"confirm": {owner.Workspace.Name}}); rec.Code != http.StatusForbidden {
+		t.Errorf("admin delete: %d", rec.Code)
+	}
+
+	// Wrong name: nothing happens.
+	if rec := do(owner, http.MethodPost, "/data/delete", url.Values{"confirm": {"nope"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("wrong confirmation: %d", rec.Code)
+	}
+	// A running paid plan must be cancelled first.
+	exec(`UPDATE subscriptions SET status = 'active' WHERE workspace_id = $1`, ws)
+	if rec := do(owner, http.MethodPost, "/data/delete", url.Values{"confirm": {owner.Workspace.Name}}); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "Cancel the paid plan") {
+		t.Errorf("active plan: %d", rec.Code)
+	}
+	if n := count(`SELECT count(*) FROM workspaces WHERE id = $1`, ws); n != 1 {
+		t.Fatal("refused deletes must not remove anything")
+	}
+	exec(`UPDATE subscriptions SET status = 'canceled' WHERE workspace_id = $1`, ws)
+
+	rec = do(owner, http.MethodPost, "/data/delete", url.Values{"confirm": {"  " + strings.ToUpper(owner.Workspace.Name) + " "}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/onboarding?deleted=1" {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
+		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
+		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
+			t.Errorf("%s: %d rows left", table, n)
+		}
+	}
+	if n := count(`SELECT count(*) FROM users WHERE email = 'owner@example.com'`); n != 1 {
+		t.Error("the person's sign-in is kept")
+	}
+	if n := count(`SELECT count(*) FROM workspace_deletions WHERE workspace_id = $1 AND deleted_by = 'owner@example.com'`, ws); n != 1 {
+		t.Error("deletion should be recorded")
+	}
+	ows := other.Workspace.ID
+	if count(`SELECT count(*) FROM orders WHERE workspace_id = $1`, ows) != 1 || count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, ows) != 2 {
+		t.Error("another business must be untouched")
+	}
+}

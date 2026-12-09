@@ -273,7 +273,11 @@ func (h *OnboardingHandler) showSetup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 		return
 	}
-	h.renderSetup(w, http.StatusOK, acct, render.WorkspaceForm{FullName: acct.User.FullName}, nil, "")
+	notice := ""
+	if r.URL.Query().Get("deleted") == "1" {
+		notice = "Your business was deleted. You can set up a new one below, or simply close this page."
+	}
+	h.renderSetup(w, http.StatusOK, acct, render.WorkspaceForm{FullName: acct.User.FullName}, nil, "", notice)
 }
 
 func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +316,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct domain.Account, form render.WorkspaceForm, errs map[string]string, msg string) {
+func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct domain.Account, form render.WorkspaceForm, errs map[string]string, msg string, notice ...string) {
 	w.Header().Set("Cache-Control", "no-store")
 	h.Renderer.RenderStatus(w, status, "onboarding", &render.RenderData{
 		Title:  "Set up your workspace",
@@ -320,6 +324,7 @@ func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct 
 		Errors: errs,
 		Auth: render.AuthView{
 			Error:      msg,
+			Notice:     strings.Join(notice, " "),
 			UserEmail:  acct.User.Email,
 			Workspace:  form,
 			Industries: services.Industries,
