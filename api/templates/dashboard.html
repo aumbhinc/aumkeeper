@@ -371,6 +371,27 @@ a.row:active{background:var(--fill-2)}
   <div class="grid">
     <div class="col">
 
+      <section class="card" aria-labelledby="attention">
+        <div class="card-head"><h2 id="attention">Needs attention</h2></div>
+        {{ if or $d.MoneyFailed $d.ClockFailed }}
+        <p class="note" role="status">Some checks are unavailable. Review the available alerts below and refresh to check again.</p>
+        {{ end }}
+        {{ if $d.Attention }}
+        <p class="note">Review the highest-priority items first. No changes are made automatically.</p>
+        <div class="list">
+          {{ range $d.Attention }}
+          <a class="row" href="{{ .Href }}">
+            <span class="lead {{ .Tone }}">{{ icon .Icon }}</span>
+            <span class="body"><span class="t">{{ .Title }}</span><span class="d">{{ .Detail }}</span></span>
+            <span class="chev">{{ icon "chevron" }}</span>
+          </a>
+          {{ end }}
+        </div>
+        {{ else if not (or $d.MoneyFailed $d.ClockFailed) }}
+        <div class="caught"><span class="lead green">{{ icon "check" }}</span>No outstanding alerts from the checks shown here.</div>
+        {{ end }}
+      </section>
+
       {{ if $manage }}
       {{ if $d.MoneyFailed }}
       <div class="card" role="status">
@@ -430,25 +451,7 @@ a.row:active{background:var(--fill-2)}
       {{ end }}
       {{ end }}
 
-      <section class="card" aria-labelledby="attention">
-        <div class="card-head"><h2 id="attention">Needs attention</h2></div>
-        {{ if or $d.MoneyFailed $d.ClockFailed }}
-        <p class="note" role="status">Some checks are unavailable. Review the available alerts below and refresh to check again.</p>
-        {{ end }}
-        {{ if $d.Attention }}
-        <div class="list">
-          {{ range $d.Attention }}
-          <a class="row" href="{{ .Href }}">
-            <span class="lead {{ .Tone }}">{{ icon .Icon }}</span>
-            <span class="body"><span class="t">{{ .Title }}</span><span class="d">{{ .Detail }}</span></span>
-            <span class="chev">{{ icon "chevron" }}</span>
-          </a>
-          {{ end }}
-        </div>
-        {{ else if not (or $d.MoneyFailed $d.ClockFailed) }}
-        <div class="caught"><span class="lead green">{{ icon "check" }}</span>No outstanding alerts from the checks shown here.</div>
-        {{ end }}
-      </section>
+
 
       {{ if and $manage (not $d.MoneyFailed) }}
       <section class="card" aria-labelledby="recent-orders">

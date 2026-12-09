@@ -147,21 +147,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			v.Attention = append(v.Attention, render.AttentionItem{
 				Icon: "receipt", Tone: "red", Href: "/invoices",
 				Title:  plural(b.OverdueCount, "invoice") + " overdue",
-				Detail: render.USD(b.Overdue) + " past due",
-			})
-		}
-		if b.OpenOrders > 0 {
-			v.Attention = append(v.Attention, render.AttentionItem{
-				Icon: "bag", Tone: "blue", Href: "/orders",
-				Title:  plural(b.OpenOrders, "order") + " to fulfill",
-				Detail: "Placed and waiting",
-			})
-		}
-		if b.Restock > 0 {
-			v.Attention = append(v.Attention, render.AttentionItem{
-				Icon: "box", Tone: "orange", Href: "/products?show=restock",
-				Title:  plural(b.Restock, "product") + " to restock",
-				Detail: "Out of stock or at reorder level",
+				Detail: render.USD(b.Overdue) + " past due. Review balances and follow up.",
 			})
 		}
 	}
@@ -169,7 +155,30 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		v.Attention = append(v.Attention, render.AttentionItem{
 			Icon: "tasks", Tone: "red", Href: "/tasks",
 			Title:  plural(c.OverdueTasks, "task") + " overdue",
-			Detail: plural(c.OpenTasks, "open task") + " in all",
+			Detail: plural(c.OpenTasks, "open task") + " in all. Review assignments and due dates.",
+		})
+	}
+	if o.Money && !o.MoneyFailed {
+		if b.OpenOrders > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "bag", Tone: "blue", Href: "/orders",
+				Title:  plural(b.OpenOrders, "order") + " to fulfill",
+				Detail: "Review waiting orders and confirm fulfillment.",
+			})
+		}
+		if b.Restock > 0 {
+			v.Attention = append(v.Attention, render.AttentionItem{
+				Icon: "box", Tone: "orange", Href: "/products?show=restock",
+				Title:  plural(b.Restock, "product") + " to restock",
+				Detail: "Review stock and approve replenishment if needed.",
+			})
+		}
+	}
+	if o.Money && !o.MoneyFailed && o.Profit != nil && o.Profit.MissingOrders > 0 {
+		v.Attention = append(v.Attention, render.AttentionItem{
+			Icon: "receipt", Tone: "orange", Href: "/executive",
+			Title:  "Gross profit needs cost data",
+			Detail: "Review fulfilled orders with missing captured costs before relying on profit.",
 		})
 	}
 	if o.LongShifts > 0 {
@@ -231,9 +240,9 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	if o.Profit != nil {
 		if cents, ok := o.Profit.GrossProfit(); ok {
 			v.GrossProfit = render.USD(float64(cents) / 100)
-			v.ProfitNote = "Fulfilled orders, captured product costs; before operating expenses."
+			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
 		} else {
-			v.ProfitNote = fmt.Sprintf("%d fulfilled orders have missing costs. Profit cannot be calculated.", o.Profit.MissingOrders)
+			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs. %d missing; profit cannot be calculated.", o.Profit.TotalOrders-o.Profit.MissingOrders, o.Profit.TotalOrders, o.Profit.MissingOrders)
 		}
 	}
 	if b.Overdue > 0 {

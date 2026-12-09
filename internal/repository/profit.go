@@ -12,6 +12,7 @@ type ProfitSnapshot struct {
 	RevenueCents   int64
 	KnownCostCents int64
 	MissingOrders  int64
+	TotalOrders    int64
 }
 
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
@@ -41,9 +42,9 @@ func (r *dashboardRepository) Profit(ctx context.Context, ws int, from, to time.
 		)
 		SELECT (COALESCE(SUM(revenue), 0) * 100)::bigint,
 		       (COALESCE(SUM(known_cost), 0) * 100)::bigint,
-		       COUNT(*) FILTER (WHERE incomplete)
+		       COUNT(*) FILTER (WHERE incomplete), COUNT(*)
 		FROM per_order`, ws, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(
-		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders)
+		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders, &p.TotalOrders)
 	if err != nil {
 		return ProfitSnapshot{}, fmt.Errorf("profit snapshot: %w", err)
 	}

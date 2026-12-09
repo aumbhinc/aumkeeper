@@ -3,6 +3,10 @@ package handlers
 import (
 	"testing"
 	"time"
+
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 func TestDashboardTrend(t *testing.T) {
@@ -59,5 +63,31 @@ func TestDashboardWords(t *testing.T) {
 		if got := greeting(time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC)); got != want {
 			t.Errorf("greeting at %d:00 = %q", h, got)
 		}
+	}
+}
+
+func TestDashboardActionPriorityAndProfitCoverage(t *testing.T) {
+	o := services.Overview{
+		Now: time.Now(), Money: true,
+		Counts:   repository.DashboardCounts{OverdueTasks: 1},
+		Business: repository.DashboardBusiness{OverdueCount: 1, OpenOrders: 1, Restock: 1},
+		Profit:   &repository.ProfitSnapshot{TotalOrders: 3, MissingOrders: 1},
+	}
+	var v render.DashboardView
+	fillDashboard(&v, o)
+	if len(v.Attention) != 5 {
+		t.Fatalf("expected five alerts, got %d", len(v.Attention))
+	}
+	if v.Attention[0].Href != "/invoices" || v.Attention[1].Href != "/tasks" {
+		t.Fatal("overdue items must precede routine fulfillment and restocking")
+	}
+	if v.GrossProfit != "Unavailable" || v.ProfitNote != "2 of 3 fulfilled orders have captured costs. 1 missing; profit cannot be calculated." {
+		t.Fatalf("unexpected profit display: %q, %q", v.GrossProfit, v.ProfitNote)
+	}
+	o.Money = false
+	v = render.DashboardView{}
+	fillDashboard(&v, o)
+	if len(v.Attention) != 1 || v.Attention[0].Href != "/tasks" || v.GrossProfit != "" {
+		t.Fatal("financial alerts must not appear without money access")
 	}
 }
