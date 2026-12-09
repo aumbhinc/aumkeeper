@@ -225,11 +225,12 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.AddPage()
 	}
 	sealTop, sealPage := pdf.GetY(), pdf.PageNo()
-	r, g, b := 10, 102, 255
+	r, g, b := 19, 45, 76
 	if inv.Status == domain.InvoiceStatusVoid {
 		r, g, b = 148, 163, 184
 	}
-	drawSeal(pdf, tr, margin+sealSize/2, sealTop+sealSize/2, "POWERED BY AUMKEEPER  •  "+inv.Code()+"  •  ", r, g, b)
+	drawSeal(pdf, tr, margin+sealSize/2, sealTop+sealSize/2, "POWERED BY AUMKEEPER  •  ASSET MANAGEMENT  •  ", r, g, b)
+	pdf.Link(margin, sealTop, sealSize, sealSize, "https://aumkeeper.com")
 	sealBottom := sealTop + sealSize + 3
 	// besideSeal moves text right while it's next to the seal.
 	besideSeal := func() float64 {
@@ -319,11 +320,11 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.CellFormat(contentW, 6, "Powered by AumKeeper", "", 1, "C", false, 0, "https://aumkeeper.com")
 	pdf.SetFont("Helvetica", "", 9)
 	pdf.SetTextColor(51, 65, 85)
-	pdf.CellFormat(contentW, 5, "The Intelligent Business Operating System", "", 1, "C", false, 0, "")
-	pdf.CellFormat(contentW, 5, "Automate operations. Protect assets. Maximize profitability.", "", 1, "C", false, 0, "")
+	pdf.CellFormat(contentW, 5, "Own your business. Don't let it own you.", "", 1, "C", false, 0, "")
+	pdf.CellFormat(contentW, 5, "Automate operations. Protect assets. Grow your bottom line.", "", 1, "C", false, 0, "")
 	pdf.SetFont("Helvetica", "BU", 9)
 	pdf.SetTextColor(10, 82, 214)
-	pdf.CellFormat(contentW, 4, "aumkeeper.com", "", 1, "C", false, 0, "https://aumkeeper.com")
+	pdf.CellFormat(contentW, 4, "Start your free trial at aumkeeper.com", "", 1, "C", false, 0, "https://aumkeeper.com")
 
 	if err := pdf.Error(); err != nil {
 		return nil, err
@@ -352,13 +353,15 @@ func drawSeal(pdf *fpdf.Fpdf, tr func(string) string, cx, cy float64, ring strin
 	)
 	pdf.SetAlpha(0.9, "Normal")
 	pdf.TransformBegin()
-	pdf.TransformRotate(8, cx, cy)
+	pdf.TransformRotate(0, cx, cy)
 	pdf.SetDrawColor(r, g, b)
-	pdf.SetLineWidth(0.8)
+	pdf.SetLineWidth(0.45)
 	pdf.Circle(cx, cy, outer, "D")
 	pdf.SetLineWidth(0.25)
 	pdf.Circle(cx, cy, outer-1.3, "D")
 	pdf.Circle(cx, cy, inner, "D")
+	pdf.SetDrawColor(197, 164, 107)
+	pdf.Circle(cx, cy, inner-0.7, "D")
 
 	// Fit the ring text around the circle, shrinking it if it's long.
 	chars := []rune(ring)
@@ -392,11 +395,16 @@ func drawSeal(pdf *fpdf.Fpdf, tr func(string) string, cx, cy float64, ring strin
 
 	// The mark.
 	pdf.SetFillColor(r, g, b)
-	pdf.Circle(cx, cy, 6.8, "F")
+	pdf.Circle(cx, cy, 8.2, "F")
 	pdf.SetTextColor(255, 255, 255)
-	pdf.SetFont("Helvetica", "B", 17)
-	w := pdf.GetStringWidth("A")
-	pdf.Text(cx-w/2, cy+2.15, "A")
+	pdf.SetDrawColor(255, 255, 255)
+	pdf.SetLineWidth(0.85)
+	pdf.Line(cx-3.6, cy+3.3, cx, cy-4.2)
+	pdf.Line(cx, cy-4.2, cx+3.6, cy+3.3)
+	pdf.Line(cx-2.2, cy+0.4, cx+2.2, cy+0.4)
+	pdf.SetDrawColor(197, 164, 107)
+	pdf.SetLineWidth(0.35)
+	pdf.Line(cx-1.5, cy+4.8, cx+1.5, cy+4.8)
 
 	pdf.TransformEnd()
 	pdf.SetAlpha(1, "Normal")
