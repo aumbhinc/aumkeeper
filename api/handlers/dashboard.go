@@ -160,6 +160,15 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	v.Owed = render.USD(b.Owed)
 	v.CollectedToday = render.USD(b.CollectedToday)
 	v.CollectedMonth = render.USD(b.CollectedMonth)
+	v.GrossProfit, v.ProfitNote = "Unavailable", "Profit data could not be loaded."
+	if o.Profit != nil {
+		if cents, ok := o.Profit.GrossProfit(); ok {
+			v.GrossProfit = render.USD(float64(cents) / 100)
+			v.ProfitNote = "Fulfilled orders, captured product costs; before operating expenses."
+		} else {
+			v.ProfitNote = fmt.Sprintf("%d fulfilled orders have missing costs. Profit cannot be calculated.", o.Profit.MissingOrders)
+		}
+	}
 	if b.Overdue > 0 {
 		v.Overdue = render.USD(b.Overdue)
 	}
