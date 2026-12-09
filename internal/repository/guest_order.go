@@ -1,0 +1,100 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// GuestPickup is a trusted server-side command, not an HTTP request model.
+// The expected total must come from a confirmed checkout quote.
+type GuestPickup struct {
+	WorkspaceID   int
+	Slug          string
+	Name          string
+	Email         string
+	Phone         string
+	Token         string
+	ExpectedCents int64
+	Items         []domain.OrderItem
+}
+
+var ErrGuestPickup = errors.New("invalid guest pickup")
+var ErrQuoteChanged = errors.New("checkout total changed")
+
+func (g GuestPickup) validate() error {
+	addr, err := mail.ParseAddress(g.Email)
+	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
+		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
+		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
+		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
+		g.ExpectedCents < 0 || len(g.Items) == 0 || len(g.Items) > 50 {
+		return ErrGuestPickup
+	}
+	seen := map[int]bool{}
+	for _, item := range g.Items {
+		if item.ProductID <= 0 || item.Quantity < 1 || item.Quantity > 100 || item.PackID != 0 || seen[item.ProductID] {
+			return ErrGuestPickup
+		}
+		seen[item.ProductID] = true
+	}
+	return nil
+}
+
+// CreateGuestPickup creates a new guest customer and open unpaid order in
+// one transaction. Existing email identities are not silently linked or
+// modified; a conflicting customer email fails closed until verified.
+func CreateGuestPickup(ctx context.Context, db interface {
+	Begin(context.Context) (pgx.Tx, error)
+}, g GuestPickup) (domain.Order, error) {
+	g.Name = strings.TrimSpace(g.Name)
+	g.Email = strings.TrimSpace(g.Email)
+	g.Phone = strings.TrimSpace(g.Phone)
+	if err := g.validate(); err != nil {
+		return domain.Order{}, err
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	defer tx.Rollback(ctx)
+	var workspace int
+	if err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR UPDATE`, g.WorkspaceID).Scan(&workspace); err != nil {
+		return domain.Order{}, err
+	}
+	var existing int
+	err = tx.QueryRow(ctx, `SELECT id FROM orders WHERE workspace_id=$1 AND client_token=$2`, g.WorkspaceID, g.Token).Scan(&existing)
+	if err == nil {
+		return domain.Order{}, &ErrAlreadyPlaced{ID: existing}
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, err
+	}
+	var customer int
+	if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id,first_name,email,phone_number,status,price_level) VALUES ($1,$2,$3,$4,'active','retail') RETURNING id`, g.WorkspaceID, g.Name, g.Email, g.Phone).Scan(&customer); err != nil {
+		return domain.Order{}, err
+	}
+	now := time.Now().UTC()
+	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: "Online pickup — payment due at pickup"}
+	for _, item := range g.Items {
+		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity})
+	}
+	o, err = createOrderWithChannel(ctx, tx, o, g.Slug)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if domain.Cents(o.Total) != g.ExpectedCents {
+		return domain.Order{}, ErrQuoteChanged
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Order{}, err
+	}
+	return o, nil
+}
