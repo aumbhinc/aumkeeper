@@ -66,6 +66,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
 	if h.Service == nil || !ok {
 		v.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.OK(w, "myday", data)
 		return
 	}
@@ -74,6 +75,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Println("❌ MyDay error:", err)
 		v.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.OK(w, "myday", data)
 		return
 	}
@@ -94,6 +96,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
 	}
+	data.Account = accountFor(r)
 	h.Renderer.OK(w, "myday", data)
 }
 

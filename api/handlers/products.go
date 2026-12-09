@@ -113,6 +113,9 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.OK(w, "products", data)
 }
 

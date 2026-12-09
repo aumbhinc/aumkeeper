@@ -85,6 +85,7 @@ func (h *TimeClockHandler) show(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Renderer.OK(w, "timeclock", &render.RenderData{
+		Account:     accountFor(r),
 		Title:       "Timeclock",
 		Description: "Clock staff in and out",
 		Page:        "timeclock",

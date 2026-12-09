@@ -25,7 +25,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 
 	case http.MethodGet:
-		h.render(w, http.StatusOK, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, nil)
+		h.render(w, r, http.StatusOK, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, nil)
 
 	case http.MethodPost:
 		// The form is multipart (it can carry a picture); a plain form
@@ -37,16 +37,16 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case "":
 				imageData = data
 			case "image-large":
-				h.render(w, http.StatusRequestEntityTooLarge, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive},
+				h.render(w, r, http.StatusRequestEntityTooLarge, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive},
 					map[string]string{"form": "That picture is too large.", "image": "Pictures can be up to 5 MB. Choose a smaller one."})
 				return
 			}
 			if r.MultipartForm == nil {
-				h.render(w, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
+				h.render(w, r, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
 				return
 			}
 		} else if err := r.ParseForm(); err != nil {
-			h.render(w, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
+			h.render(w, r, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
 			return
 		}
 
@@ -74,7 +74,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(fieldErrs) > 0 {
 			fieldErrs["form"] = "Please fix the highlighted fields."
-			h.render(w, http.StatusUnprocessableEntity, form, fieldErrs)
+			h.render(w, r, http.StatusUnprocessableEntity, form, fieldErrs)
 			return
 		}
 
@@ -93,7 +93,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} else {
 				log.Println("❌ ProductService.CreateProduct error:", err)
 			}
-			h.render(w, status, form, map[string]string{"form": msg})
+			h.render(w, r, status, form, map[string]string{"form": msg})
 			return
 		}
 
@@ -153,8 +153,9 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 	return p, errs
 }
 
-func (h *AddProductHandler) render(w http.ResponseWriter, status int, form render.ProductFormData, errs map[string]string) {
+func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, status int, form render.ProductFormData, errs map[string]string) {
 	h.Renderer.RenderStatus(w, status, "addproduct", &render.RenderData{
+		Account:     accountFor(r),
 		Title:       "Add Product",
 		Description: "Create a catalog item",
 		Page:        "addproduct",

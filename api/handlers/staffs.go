@@ -128,6 +128,9 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.StaffError = e
 	}
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.OK(w, "staffs", data)
 }
 

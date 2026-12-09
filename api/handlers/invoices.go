@@ -117,6 +117,9 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	// No invoice opens unless asked for (see the orders list).
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.OK(w, "invoices", data)
 }
 

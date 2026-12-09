@@ -27,7 +27,7 @@ func NewAddStaffHandler(renderer *render.Renderer, staffService *services.StaffS
 func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		renderStaffForm(h.Renderer, w, http.StatusOK, staffFormPage{}, render.FormData{}, nil)
+		renderStaffForm(h.Renderer, w, r, http.StatusOK, staffFormPage{}, render.FormData{}, nil)
 
 	case http.MethodPost:
 		staff, form, errs := staffFromForm(r)
@@ -42,7 +42,7 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			errs = formErrors(err, "create")
 		}
-		renderStaffForm(h.Renderer, w, statusFor(errs), staffFormPage{}, form, errs)
+		renderStaffForm(h.Renderer, w, r, statusFor(errs), staffFormPage{}, form, errs)
 
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -92,7 +92,7 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "forbidden":
 			errs = map[string]string{"form": "Only the workspace owner or an admin can delete staff."}
 		}
-		renderStaffForm(h.Renderer, w, http.StatusOK, page, formDataFrom(saved), errs)
+		renderStaffForm(h.Renderer, w, r, http.StatusOK, page, formDataFrom(saved), errs)
 
 	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
 		staff, form, errs := staffFromForm(r)
@@ -106,7 +106,7 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			errs = formErrors(err, "update")
 		}
-		renderStaffForm(h.Renderer, w, statusFor(errs), page, form, errs)
+		renderStaffForm(h.Renderer, w, r, statusFor(errs), page, form, errs)
 
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -140,7 +140,7 @@ type staffFormPage struct {
 	canDelete bool
 }
 
-func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, status int, page staffFormPage, form render.FormData, errs map[string]string) {
+func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request, status int, page staffFormPage, form render.FormData, errs map[string]string) {
 	view := render.StaffFormView{
 		Action:      "/addstaff",
 		States:      services.USStates,
@@ -165,6 +165,7 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, status int, pag
 		errs["form"] = "Please fix the highlighted fields."
 	}
 	rd.RenderStatus(w, status, "addstaff", &render.RenderData{
+		Account:     accountFor(r),
 		Title:       title,
 		Description: desc,
 		Page:        "addstaff",

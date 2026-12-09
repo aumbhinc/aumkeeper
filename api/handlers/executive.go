@@ -34,6 +34,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if h.Reports == nil {
 		view.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.OK(w, "executive", data)
 		return
 	}
@@ -69,6 +70,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if view.Error != "" {
 		status = http.StatusBadRequest
 	}
+	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "executive", data)
 }
 
