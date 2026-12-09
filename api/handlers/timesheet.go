@@ -99,6 +99,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Renderer.OK(w, "timesheet", &render.RenderData{
+		Account:     accountFor(r),
 		Title:       "Timesheet",
 		Description: "Weekly hours by staff",
 		Page:        "timesheet",
