@@ -151,6 +151,9 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 	// No customer is opened unless asked for: on a phone the card is a
 	// sheet over the list. Wide screens show the first one from script.
 
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.OK(w, "customers", data)
 }
 
@@ -302,6 +305,9 @@ func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, st
 	}
 	data.Errors = errs
 	data.Customers = view
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.RenderStatus(w, status, "addcustomer", data)
 }
 
