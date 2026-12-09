@@ -314,6 +314,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
+		publishing := protect(handlers.NewPublishingHandler(pool))
+		mux.Handle("GET /online-store/products", publishing)
+		mux.Handle("POST /online-store/products", publishing)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)
