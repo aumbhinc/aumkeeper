@@ -29,7 +29,7 @@ func TestCheckoutQuoteSecurity(t *testing.T) {
 		{"wrong key", []byte(strings.Repeat("x", 32)), signed, 7, "test-store", now},
 		{"wrong tenant", key, signed, 8, "test-store", now},
 		{"wrong slug", key, signed, 7, "other-store", now},
-		{"expired", key, signed, 7, "test-store", now.Add(15*time.Minute)},
+		{"expired", key, signed, 7, "test-store", now.Add(15 * time.Minute)},
 		{"tampered", key, "!" + signed, 7, "test-store", now},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
