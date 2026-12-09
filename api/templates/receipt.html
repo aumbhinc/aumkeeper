@@ -53,10 +53,18 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .foot{text-align:center;font-size:13px;color:var(--label-3);margin-top:12px}
 .links{text-align:center;margin-top:16px}
 .links a{color:var(--tint);font-weight:600;padding:10px;display:inline-block}
+.reverse{margin-top:20px}
+.reverse h2{font-size:19px;margin:0 0 8px}
+.reverse p{margin:8px 0}
+.reverse form,.reverse fieldset,.reverse label{display:grid;gap:8px}
+.reverse fieldset{border:1px solid var(--sep);border-radius:12px;margin:0}
+.reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--label);background:var(--fill);border:1px solid var(--sep);border-radius:8px;padding:8px}
+.reverse label.check{display:flex;align-items:center;min-height:44px}
+.reverse .secondary{padding:0 10px}
 @media print{
   @page{margin:6mm}
   body{background:#fff;color:#000}
-  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.fb-fab{display:none !important}
+  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab{display:none !important}
   body{margin-left:0 !important}
   .wrap{max-width:80mm;padding:0}
   .paper{box-shadow:none;padding:0;border-radius:0}
@@ -115,9 +123,59 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ if gt $rc.Change 0.0 }}<div class="r"><span>Change</span><span class="num">{{ currency $rc.Change }}</span></div>{{ end }}
       {{ if gt $o.ItemDiscounts 0.0 }}<div class="r"><span>You saved on items</span><span class="num off">{{ currency $o.ItemDiscounts }}</span></div>{{ end }}
     </div>
+    {{ range $rc.Reversals }}
+    <div class="r"><span>{{ .Method }} · {{ .Date }}</span><span class="num">−{{ currency .Amount }}</span></div>
+    {{ end }}
     {{ with $o.Notes }}<p class="foot">{{ . }}</p>{{ end }}
     <p class="foot">Thank you!</p>
   </article>
+
+  {{ if $rc.ReversalRecorded }}<p class="again" role="status">Reversal recorded.</p>{{ end }}
+  {{ with $rc.ReversalError }}<p class="again" role="alert">{{ . }}</p>{{ end }}
+  {{ with $rc.Quote }}
+  <section class="paper reverse" aria-labelledby="return-title">
+    <h2 id="return-title">{{ if eq .Kind "void" }}Review sale void{{ else }}Review refund{{ end }}</h2>
+    {{ range $rc.QuotePayments }}
+    <div class="r"><span>{{ .Method }}</span><span class="num">{{ currency .Amount }}</span></div>
+    {{ else }}<p>No payment needs to be returned.</p>{{ end }}
+    <p>{{ .Reason }}</p>
+    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+      <input type="hidden" name="token" value="{{ .Token }}">
+      <input type="hidden" name="kind" value="{{ .Kind }}">
+      <input type="hidden" name="reason" value="{{ .Reason }}">
+      <input type="hidden" name="confirmation" value="{{ .Confirmation }}">
+      {{ range $id, $item := .Items }}
+      <input type="hidden" name="quantity-{{ $id }}" value="{{ $item.Quantity }}">
+      {{ if $item.Restock }}<input type="hidden" name="restock-{{ $id }}" value="1">{{ end }}
+      {{ end }}
+      {{ if $rc.QuotePayments }}
+      <p>Return the payment through the methods shown above. AumKeeper records the refund after you complete it.</p>
+      <label class="check"><input type="checkbox" required> I returned the payment.</label>
+      {{ end }}
+      <button class="secondary" type="submit">{{ if eq .Kind "void" }}Record void{{ else }}Record refund{{ end }}</button>
+      <a class="secondary" href="/orders/{{ $o.ID }}/receipt">Cancel</a>
+    </form>
+  </section>
+  {{ else }}{{ if $rc.ReturnToken }}
+  <details class="paper reverse">
+    <summary>Refund or void</summary>
+    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+      <input type="hidden" name="token" value="{{ $rc.ReturnToken }}">
+      {{ range $rc.ReturnItems }}
+      <fieldset>
+        <legend>{{ .Name }}</legend>
+        <label>Quantity to refund <input name="quantity-{{ .ID }}" type="number" min="0" max="{{ .Available }}" value="0"></label>
+        <label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>
+      </fieldset>
+      {{ end }}
+      <label>Reason <textarea name="reason" required maxlength="500" rows="2"></textarea></label>
+      <button name="kind" value="refund" class="secondary" type="submit">Review refund</button>
+      {{ if $rc.CanVoid }}
+      <button name="kind" value="void" class="secondary" type="submit">Review full void and restock</button>
+      {{ end }}
+    </form>
+  </details>
+  {{ end }}{{ end }}
 
   <div class="links"><a href="/orders?id={{ $o.ID }}">See it in Orders</a></div>
 </main>

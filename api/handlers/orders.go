@@ -68,6 +68,8 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setStatus(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodGet:
 		h.receipt(w, r)
+	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodPost:
+		h.reverseSale(w, r)
 	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" ||
 		strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/receipt"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -281,6 +283,10 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
 // where a sale lands once it is paid, ready to print or start the next.
 func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
+	h.receiptWithReversal(w, r, nil, "")
+}
+
+func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Request, quote *domain.SaleReversal, reversalError string) {
 	if h.Orders == nil {
 		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
 		return
@@ -309,6 +315,38 @@ func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 		rc.Business = acct.Workspace.Name
 	}
 	rc.Paid = o.Paid()
+	rc.ReversalRecorded = r.URL.Query().Get("reversed") == "1"
+	rc.ReversalError = reversalError
+	rc.Quote = quote
+	for _, reversal := range o.Reversals {
+		label := "Refund"
+		if reversal.Kind == domain.SaleVoid {
+			label = "Void"
+		}
+		rc.Reversals = append(rc.Reversals, render.InvoicePaymentRow{
+			Date: reversal.Date.Format(time.DateOnly), Method: label, Amount: domain.Dollars(reversal.NetCents + reversal.TaxCents),
+			Note: reversal.Reason,
+		})
+	}
+	if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() && o.Status == domain.OrderStatusFulfilled &&
+		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
+		for _, item := range o.Items {
+			if remaining := item.Quantity - item.Reversed; remaining > 0 {
+				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Available: remaining})
+			}
+		}
+		if len(rc.ReturnItems) != 0 {
+			rc.ReturnToken = newFormToken()
+			rc.CanVoid = len(o.Reversals) == 0 && o.OrderDate.Format(time.DateOnly) == time.Now().In(h.Location).Format(time.DateOnly)
+		}
+	}
+	if quote != nil {
+		for _, tender := range quote.Tenders {
+			rc.QuotePayments = append(rc.QuotePayments, render.InvoicePaymentRow{
+				Method: domain.PaymentMethodLabel(tender.Method), Amount: domain.Dollars(tender.Cents),
+			})
+		}
+	}
 	rc.Again = r.URL.Query().Get("again") != ""
 	for _, p := range o.Payments {
 		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
@@ -325,7 +363,75 @@ func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 	if acct, ok := AccountFrom(r.Context()); ok {
 		data.Account = accountBar(acct)
 	}
+	if reversalError != "" {
+		h.Renderer.RenderStatus(w, http.StatusUnprocessableEntity, "receipt", data)
+		return
+	}
 	h.Renderer.OK(w, "receipt", data)
+}
+
+func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
+	account, ok := AccountFrom(r.Context())
+	if !ok || !account.CanManageTeam() {
+		http.Error(w, "An owner or administrator must record the reversal.", http.StatusForbidden)
+		return
+	}
+	if h.Orders == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/orders/"), "/receipt"))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid reversal form.", http.StatusBadRequest)
+		return
+	}
+	request := domain.SaleReversal{
+		Token: r.PostForm.Get("token"), Kind: r.PostForm.Get("kind"),
+		Reason: strings.TrimSpace(r.PostForm.Get("reason")), Confirmation: r.PostForm.Get("confirmation"),
+		Items: make(map[int]domain.ReturnItem),
+	}
+	request.Quote = request.Confirmation == ""
+	if request.Kind == domain.SaleRefund {
+		for key, values := range r.PostForm {
+			itemKey, ok := strings.CutPrefix(key, "quantity-")
+			if !ok {
+				continue
+			}
+			if len(values) != 1 {
+				http.Error(w, "Invalid return quantity.", http.StatusBadRequest)
+				return
+			}
+			line, lineErr := strconv.Atoi(itemKey)
+			quantity, quantityErr := strconv.Atoi(values[0])
+			if lineErr != nil || line <= 0 || quantityErr != nil || quantity < 0 {
+				http.Error(w, "Invalid return quantity.", http.StatusBadRequest)
+				return
+			}
+			if quantity > 0 {
+				request.Items[line] = domain.ReturnItem{Quantity: quantity, Restock: r.PostForm.Get("restock-"+itemKey) == "1"}
+			}
+		}
+	}
+	result, err := h.Orders.ReverseSale(r.Context(), account.Workspace.ID, id, account.User, request)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrReversalRole):
+		http.Error(w, "An owner or administrator must record the reversal.", http.StatusForbidden)
+	case errors.Is(err, repository.ErrInvalidReversal):
+		h.receiptWithReversal(w, r, nil, "The reversal could not be recorded. Check the remaining quantities and review it again.")
+	case err != nil:
+		log.Printf("record sale reversal: %v", err)
+		http.Error(w, "The reversal could not be recorded. Try again.", http.StatusInternalServerError)
+	case request.Quote && result.ID == 0:
+		h.receiptWithReversal(w, r, &result, "")
+	default:
+		http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?reversed=1", id), http.StatusSeeOther)
+	}
 }
 
 // placed answers whether an order form's one-time key already placed an

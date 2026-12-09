@@ -352,6 +352,7 @@ a.fact span{color:var(--tint)}
             {{ end }}
             {{ if .InvoiceID }}
             <a class="btn" href="/invoices?id={{ .InvoiceID }}">{{ icon "receipt" }}View {{ .InvoiceCode }}</a>
+            {{ if eq .Status "fulfilled" }}<a class="btn" href="/orders/{{ .ID }}/receipt">View receipt</a>{{ end }}
             {{ else if ne .Status "cancelled" }}
             <form method="POST" action="/invoices"><input type="hidden" name="order" value="{{ .ID }}"><button class="btn" type="submit">{{ icon "receipt" }}Create invoice</button></form>
             {{ end }}

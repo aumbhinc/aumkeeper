@@ -24,7 +24,9 @@ func ownerRecommendations(ws int, o Overview) []domain.OwnerDecision {
 			add("inventory", fmt.Sprintf("Review replenishment for %d products.", b.Restock))
 		}
 		if p := o.Profit; p != nil {
-			if p.MissingOrders > 0 {
+			if p.MissingReversals > 0 {
+				add("cost-coverage", fmt.Sprintf("Review missing historical costs for %d sales and %d reversals before using gross profit.", p.MissingOrders, p.MissingReversals))
+			} else if p.MissingOrders > 0 {
 				add("cost-coverage", fmt.Sprintf("%d of %d fulfilled orders lack cost data; review before using gross profit.", p.MissingOrders, p.TotalOrders))
 			} else if gross, ok := p.GrossProfit(); ok && gross < 0 {
 				add("gross-loss", fmt.Sprintf("Month-to-date gross loss is $%.2f; review prices and costs.", -float64(gross)/100))

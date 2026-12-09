@@ -47,6 +47,8 @@ type ErrPaymentTotal struct{ Total float64 }
 func (e *ErrPaymentTotal) Error() string { return fmt.Sprintf("payments must add up to %.2f", e.Total) }
 
 type OrderRepository interface {
+	ReverseSale(context.Context, int, int, domain.User, domain.SaleReversal) (domain.SaleReversal, error)
+
 	// Create stores the order and its items and takes the quantities out
 	// of stock, all in one transaction. It assigns the next order number,
 	// prices the order (catalog prices, the items' and order's discounts,
@@ -409,8 +411,8 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
 		       COALESCE(i.id, 0), COALESCE(i.number, 0)
 		FROM orders o
-		JOIN customers c ON c.id = o.customer_id
-		LEFT JOIN invoices i ON i.order_id = o.id
+		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
+		LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id
 		WHERE o.id = $1 AND o.workspace_id = $2`, orderID, workspaceID,
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 		&o.OrderDate, &o.Status, &o.Notes, &o.Subtotal, &o.Discount, &o.TaxRate,
@@ -424,16 +426,17 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	}
 
 	items, err := r.repos.DB.Query(ctx, `
-		SELECT product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
-		       COALESCE(pack_id, 0), pack_units, price_note
-		FROM order_items WHERE order_id = $1 ORDER BY id`, o.ID)
+		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
+		       COALESCE(pack_id, 0), pack_units, price_note,
+		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int
+		FROM order_items oi WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
 	}
 	for items.Next() {
 		var it domain.OrderItem
-		if err := items.Scan(&it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote); err != nil {
+		if err := items.Scan(&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
+			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
@@ -461,7 +464,22 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		}
 		o.Payments = append(o.Payments, p)
 	}
-	return o, pays.Err()
+	pays.Close()
+	if err := pays.Err(); err != nil {
+		return domain.Order{}, err
+	}
+	reversals, err := r.repos.DB.Query(ctx, `
+		SELECT id, kind, reversal_date, reason, net_cents, tax_cents
+		FROM sale_reversals WHERE order_id = $1 ORDER BY id`, o.ID)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	o.Reversals, err = pgx.CollectRows(reversals, func(row pgx.CollectableRow) (domain.SaleReversal, error) {
+		var reversal domain.SaleReversal
+		err := row.Scan(&reversal.ID, &reversal.Kind, &reversal.Date, &reversal.Reason, &reversal.NetCents, &reversal.TaxCents)
+		return reversal, err
+	})
+	return o, err
 }
 
 func (r *orderRepository) PlacedWith(ctx context.Context, workspaceID int, token string) (int, error) {

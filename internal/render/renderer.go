@@ -1,6 +1,7 @@
 package render
 
 import (
+	"aumkeeper/internal/domain"
 	"bytes"
 	"fmt"
 	"html/template"
@@ -659,7 +660,21 @@ type OrderReceipt struct {
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
-	Again bool
+	Again            bool
+	ReturnToken      string
+	CanVoid          bool
+	ReturnItems      []ReceiptReturnItem
+	Quote            *domain.SaleReversal
+	QuotePayments    []InvoicePaymentRow
+	Reversals        []InvoicePaymentRow
+	ReversalRecorded bool
+	ReversalError    string
+}
+
+type ReceiptReturnItem struct {
+	ID        int
+	Name      string
+	Available int
 }
 
 // OrderRow is one order in the list and detail panel.
