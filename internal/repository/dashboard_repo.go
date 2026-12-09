@@ -107,11 +107,11 @@ func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today
 			(SELECT count(*) FROM task_reviews WHERE workspace_id = $1 AND kind = 'task'),
 			COALESCE((SELECT t.id FROM tasks t
 			  WHERE t.workspace_id = $1 AND t.staff_id IS NOT NULL AND t.status = 'done'
-			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id)
+			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id AND v.workspace_id = t.workspace_id)
 			  ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1), 0),
 			COALESCE((SELECT t.staff_id FROM tasks t
 			  WHERE t.workspace_id = $1 AND t.staff_id IS NOT NULL AND t.status = 'done'
-			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id)
+			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id AND v.workspace_id = t.workspace_id)
 			  ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1), 0),
 			COALESCE((SELECT first_run_dismissed_at IS NOT NULL FROM workspaces WHERE id = $1), false)
 	`, workspaceID, today.Format("2006-01-02")).Scan(
@@ -198,7 +198,7 @@ func (r *dashboardRepository) RecentOrders(ctx context.Context, ws, limit int) (
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.number, o.order_date, o.status, o.total::float8,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company)
-		FROM orders o JOIN customers c ON c.id = o.customer_id
+		FROM orders o JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		WHERE o.workspace_id = $1
 		ORDER BY o.created_at DESC, o.id DESC
 		LIMIT $2`, ws, limit)
