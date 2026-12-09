@@ -69,9 +69,9 @@ func TestDashboardWords(t *testing.T) {
 func TestDashboardActionPriorityAndProfitCoverage(t *testing.T) {
 	o := services.Overview{
 		Now: time.Now(), Money: true,
-		Counts: repository.DashboardCounts{OverdueTasks: 1},
+		Counts:   repository.DashboardCounts{OverdueTasks: 1},
 		Business: repository.DashboardBusiness{OverdueCount: 1, OpenOrders: 1, Restock: 1},
-		Profit: &repository.ProfitSnapshot{TotalOrders: 3, MissingOrders: 1},
+		Profit:   &repository.ProfitSnapshot{TotalOrders: 3, MissingOrders: 1},
 	}
 	var v render.DashboardView
 	fillDashboard(&v, o)
