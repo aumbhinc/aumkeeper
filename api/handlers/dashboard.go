@@ -177,7 +177,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	if o.Money && !o.MoneyFailed && o.Profit != nil && o.Profit.MissingOrders > 0 {
 		v.Attention = append(v.Attention, render.AttentionItem{
 			Icon: "receipt", Tone: "orange", Href: "/executive",
-			Title: "Gross profit needs cost data",
+			Title:  "Gross profit needs cost data",
 			Detail: "Review fulfilled orders with missing captured costs before relying on profit.",
 		})
 	}
