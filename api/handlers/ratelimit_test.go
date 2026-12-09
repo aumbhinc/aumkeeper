@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -39,5 +41,58 @@ func TestClientIP(t *testing.T) {
 	r.Header.Set("Fly-Client-IP", "203.0.113.7")
 	if got := clientIP(r); got != "203.0.113.7" {
 		t.Fatalf("want Fly-Client-IP, got %s", got)
+	}
+}
+
+type fakeRateStore struct {
+	counts map[string]int
+	keys   []string
+	err    error
+}
+
+func (f *fakeRateStore) Hit(_ context.Context, key string, _ time.Duration) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.keys = append(f.keys, key)
+	f.counts[key]++
+	return f.counts[key], nil
+}
+
+// Two app machines share one store, so together they allow only Limit.
+func TestRateLimiterSharedStore(t *testing.T) {
+	store := &fakeRateStore{counts: map[string]int{}}
+	a := NewRateLimiter(3, 15*time.Minute).WithStore(store, "signin")
+	b := NewRateLimiter(3, 15*time.Minute).WithStore(store, "signin")
+
+	for i, l := range []*RateLimiter{a, b, a} {
+		if !l.Allow("1.2.3.4") {
+			t.Fatalf("request %d should be allowed", i+1)
+		}
+	}
+	if b.Allow("1.2.3.4") || a.Allow("1.2.3.4") {
+		t.Fatal("4th and later requests across machines should be blocked")
+	}
+	if !a.Allow("5.6.7.8") {
+		t.Fatal("other IPs must not be affected")
+	}
+	if store.keys[0] != "signin:1.2.3.4" {
+		t.Fatalf("store key = %q, want the limiter name as prefix", store.keys[0])
+	}
+}
+
+// If the shared store fails, the limiter still limits on this machine.
+func TestRateLimiterStoreFailureFallsBack(t *testing.T) {
+	store := &fakeRateStore{counts: map[string]int{}, err: errors.New("db down")}
+	l := NewRateLimiter(2, time.Minute).WithStore(store, "feedback")
+	if !l.Allow("u1") || !l.Allow("u1") {
+		t.Fatal("first two requests should be allowed")
+	}
+	if l.Allow("u1") {
+		t.Fatal("local fallback should block the 3rd request")
+	}
+	var nilLimiter *RateLimiter
+	if nilLimiter.WithStore(store, "x") != nil || !nilLimiter.Allow("k") {
+		t.Fatal("a nil limiter allows everything")
 	}
 }
