@@ -18,6 +18,13 @@
 .contact strong{display:block;color:var(--text);font-size:18px;margin-bottom:2px}
 .faq details p a{color:var(--tint);text-decoration:none;font-weight:600;white-space:nowrap}
 .faq details p a:hover{text-decoration:underline}
+#whats-new{padding:48px 0;scroll-margin-top:112px}
+.release-notes{max-width:760px;margin:0 auto}
+.release-notes h2{font-size:clamp(28px,5vw,36px);line-height:1.15;letter-spacing:-.02em}
+.release-notes article{margin-top:16px;padding:clamp(16px,4vw,24px);border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.release-notes h3{font-size:18px;color:var(--muted)}
+.release-notes ul{margin-top:12px;padding-inline-start:22px}
+.release-notes li+li{margin-top:10px}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -44,6 +51,23 @@
       {{ range .Help.FAQs }}
       <details id="{{ .ID }}"><summary>{{ .Question }}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>{{ .Answer }}{{ if .LinkHref }} <a href="{{ .LinkHref }}">{{ .LinkLabel }} →</a>{{ end }}</p></details>
       {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="whats-new" aria-labelledby="whats-new-heading" tabindex="-1">
+  <div class="wrap">
+    <div class="release-notes">
+      <h2 id="whats-new-heading">What's new</h2>
+      <article>
+        <h3>Week of <time datetime="2026-12-07">December 7, 2026</time></h3>
+        <ul>
+          <li><strong>Clearer business totals.</strong> Reports show net sales, collections, sales tax, and gross profit separately. When a sale lacks a recorded product cost, Reports show that gross profit is unavailable.</li>
+          <li><strong>Review recommendations on your dashboard.</strong> Owners can review items that need attention, approve them for follow-up, or reject them. The dashboard records each decision.</li>
+          <li><strong>Easier navigation on phones.</strong> The menu shows which workspace you're in. Everyday controls have larger tap targets, and forms have clearer keyboard focus and dark-mode contrast.</li>
+          <li><strong>Simpler staff records.</strong> We removed the Social Security number field from staff forms.</li>
+        </ul>
+      </article>
     </div>
   </div>
 </section>

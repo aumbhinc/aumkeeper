@@ -39,3 +39,25 @@ func TestHelpPage(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseNotesFromAppNavigation(t *testing.T) {
+	router := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	for _, path := range []string{"/dashboard", "/customers"} {
+		if !strings.Contains(get(path), `href="/help#whats-new"`) {
+			t.Errorf("%s menu is missing the release notes link", path)
+		}
+	}
+	help := get("/help")
+	if !strings.Contains(help, `id="whats-new"`) || !strings.Contains(help, `<time datetime="`) {
+		t.Error("Help should render dated release notes at the linked section")
+	}
+}
