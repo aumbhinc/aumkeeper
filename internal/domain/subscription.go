@@ -98,12 +98,22 @@ const (
 // MaxLocations is the most locations one plan can cover.
 const MaxLocations = 500
 
+// Billing intervals for recurring offers.
+const (
+	BillingMonth = "month"
+	BillingWeek = "week"
+)
+
 // PlanOption is a plan a workspace can choose.
 type PlanOption struct {
 	Key  string
 	Name string
 	// MonthlyCents is the price per month, per location when PerLocation.
 	MonthlyCents int
+	// Interval and UnitCents describe the new recurring offer. MonthlyCents
+	// remains the legacy monthly price until callers migrate explicitly.
+	Interval string
+	UnitCents int
 	PerLocation  bool
 	Summary      string
 	Includes     []string
@@ -112,7 +122,7 @@ type PlanOption struct {
 // Plans lists the plans, cheapest first.
 var Plans = []PlanOption{
 	{
-		Key: PlanStandard, Name: "Standard", MonthlyCents: 6900,
+		Key: PlanStandard, Name: "Standard", MonthlyCents: 6900, Interval: BillingMonth, UnitCents: 6900,
 		Summary: "Run AumKeeper yourself.",
 		Includes: []string{
 			"Every feature, now and in the future",
@@ -121,7 +131,7 @@ var Plans = []PlanOption{
 		},
 	},
 	{
-		Key: PlanSpecialist, Name: "Specialist", MonthlyCents: 200000, PerLocation: true,
+		Key: PlanSpecialist, Name: "Specialist", MonthlyCents: 200000, Interval: BillingWeek, UnitCents: 50000, PerLocation: true,
 		Summary: "A dedicated product specialist on site at each location.",
 		Includes: []string{
 			"Everything in Standard",
@@ -148,6 +158,14 @@ func (p PlanOption) MonthlyTotalCents(locations int) int {
 		return p.MonthlyCents
 	}
 	return p.MonthlyCents * locations
+}
+
+// RecurringTotalCents returns the amount charged each billing interval.
+func (p PlanOption) RecurringTotalCents(locations int) int {
+	if !p.PerLocation || locations < 1 {
+		return p.UnitCents
+	}
+	return p.UnitCents * locations
 }
 
 // Plan order statuses.
