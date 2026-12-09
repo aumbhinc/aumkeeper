@@ -100,7 +100,6 @@ func TestBusyWorkspacePerformance(t *testing.T) {
 		path              string
 		status, bytes     int
 		cold, p50, p95, m time.Duration
-		leaked            bool
 	}
 	var results []result
 	failed := false
