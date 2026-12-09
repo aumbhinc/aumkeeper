@@ -1,0 +1,54 @@
+{{ define "help" }}{{ $email := supportEmail }}{{ $reply := supportReplyTime }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Help · AumKeeper</title>
+<meta name="description" content="Answers to the questions new AumKeeper businesses ask most, and how to reach us.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66ff'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
+{{ template "site_css" . }}
+<style>
+.help-hero{padding:56px 0 24px;text-align:center}
+.help-hero h1{font-size:clamp(32px,5vw,44px);margin:0 0 12px}
+.help-hero .lead{color:var(--muted);font-size:18px;max-width:620px;margin:0 auto}
+.contact{max-width:760px;margin:24px auto 8px;border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.contact p{margin:0;color:var(--muted)}
+.contact strong{display:block;color:var(--text);font-size:18px;margin-bottom:2px}
+.faq details p a{color:var(--tint);text-decoration:none;font-weight:600;white-space:nowrap}
+.faq details p a:hover{text-decoration:underline}
+</style>
+</head>
+<body class="no-js">
+{{ template "site_nav" . }}
+<main>
+<section class="help-hero">
+  <div class="wrap">
+    <span class="eyebrow">Help</span>
+    <h1>How can we help?</h1>
+    <p class="lead">Answers to the questions new businesses ask most. Still stuck? Write to us and a real person will answer.</p>
+  </div>
+</section>
+
+<section class="block" id="questions" style="padding-top:0">
+  <div class="wrap">
+    {{ if $email }}
+    <div class="contact" id="contact">
+      <div><strong>Email support</strong><p>{{ if $reply }}We reply within {{ $reply }}.{{ else }}Tell us what you were trying to do and what happened.{{ end }}</p></div>
+      <a class="btn primary" href="mailto:{{ $email }}?subject=AumKeeper%20help">{{ $email }}</a>
+    </div>
+    {{ end }}
+    <div class="faq">
+      {{ range .Help.FAQs }}
+      <details id="{{ .ID }}"><summary>{{ .Question }}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>{{ .Answer }}{{ if .LinkHref }} <a href="{{ .LinkHref }}">{{ .LinkLabel }} →</a>{{ end }}</p></details>
+      {{ end }}
+    </div>
+  </div>
+</section>
+</main>
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}

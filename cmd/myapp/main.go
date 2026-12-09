@@ -356,6 +356,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	// Routes
 	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	mux.Handle("GET /features/{module}", handlers.NewFeaturesHandler(renderer))
+	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
 	if pool != nil {
 		// The public shop takes anonymous traffic, so each visitor (by IP)
 		// gets a generous browsing allowance and a tighter one for changing

@@ -8,6 +8,7 @@ import (
 // icons are 24×24 line icons drawn with the current text colour. They
 // are served inline, so pages need no icon font from a third party.
 var icons = map[string]string{
+	"help":       `<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.8M12 17h.01"/>`,
 	"home":       `<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>`,
 	"staff":      `<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16.5c.6-1.6 1.8-2.4 3.2-2.4s2.6.8 3.2 2.4M14.5 10h4M14.5 13.5h3M9 5V3.5h6V5"/>`,
 	"tasks":      `<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7 5.8-5.7"/>`,
