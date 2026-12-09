@@ -410,7 +410,11 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
-	dashboardHandler := protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService))
+	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
+	if pool != nil {
+		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
+	}
+	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
