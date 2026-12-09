@@ -203,6 +203,7 @@ nav.back a{color:var(--primary);text-decoration:none}
   {{ else }}
   <li class="empty">No active staff yet. <a href="/addstaff">Add staff</a> to use the timeclock.</li>
   {{ end }}
+  <li class="empty" id="no-match" role="status" hidden>No staff match your search. <a href="/staffs">See all staff</a></li>
 </ul>
 
 <form method="post" action="/timeclock" id="clock-form">
@@ -299,9 +300,14 @@ document.getElementById("clock-form").addEventListener("submit", () => {
 // ===== SEARCH =====
 document.getElementById("search-input").addEventListener("input", e => {
   const q = e.target.value.toLowerCase();
+  let shown = 0;
   staffEls.forEach(el => {
-    el.style.display = el.dataset.name.toLowerCase().includes(q) ? "flex" : "none";
+    const hit = el.dataset.name.toLowerCase().includes(q);
+    el.style.display = hit ? "flex" : "none";
+    if (hit) shown++;
   });
+  const none = document.getElementById("no-match");
+  if (none) none.hidden = shown > 0 || staffEls.length === 0;
 });
 
 // Reselect after a clock action.
