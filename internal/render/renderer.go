@@ -407,6 +407,8 @@ type DashboardView struct {
 	// Money (owners and admins). MoneyFailed hides it with a short note.
 	CollectedToday string
 	CollectedMonth string
+	GrossProfit    string
+	ProfitNote     string
 	MoneyFailed    bool
 	SalesToday     string
 	OrdersToday    int
