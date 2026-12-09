@@ -23,6 +23,8 @@ type GuestPickup struct {
 	Phone         string
 	Token         string
 	ExpectedCents int64
+	ExpectedTax   int64
+	UnitPrices    []int64
 	Items         []domain.OrderItem
 }
 
@@ -35,15 +37,20 @@ func (g GuestPickup) validate() error {
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
-		g.ExpectedCents < 0 || len(g.Items) == 0 || len(g.Items) > 50 {
+		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {
 		return ErrGuestPickup
 	}
 	seen := map[int]bool{}
-	for _, item := range g.Items {
-		if item.ProductID <= 0 || item.Quantity < 1 || item.Quantity > 100 || item.PackID != 0 || seen[item.ProductID] {
+	var subtotal int64
+	for i, item := range g.Items {
+		if g.UnitPrices[i] < 0 || g.UnitPrices[i] > 999999999999 || item.ProductID <= 0 || item.Quantity < 1 || item.Quantity > 100 || item.PackID != 0 || seen[item.ProductID] {
 			return ErrGuestPickup
 		}
 		seen[item.ProductID] = true
+		subtotal += g.UnitPrices[i] * int64(item.Quantity)
+	}
+	if subtotal != g.ExpectedCents-g.ExpectedTax {
+		return ErrGuestPickup
 	}
 	return nil
 }
@@ -90,8 +97,13 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if err != nil {
 		return domain.Order{}, err
 	}
-	if domain.Cents(o.Total) != g.ExpectedCents {
+	if domain.Cents(o.Total) != g.ExpectedCents || domain.Cents(o.Tax) != g.ExpectedTax || len(o.Items) != len(g.Items) {
 		return domain.Order{}, ErrQuoteChanged
+	}
+	for i, item := range o.Items {
+		if item.ProductID != g.Items[i].ProductID || item.Quantity != g.Items[i].Quantity || domain.Cents(item.UnitPrice) != g.UnitPrices[i] {
+			return domain.Order{}, ErrQuoteChanged
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, err
