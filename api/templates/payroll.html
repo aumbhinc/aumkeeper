@@ -114,7 +114,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <div class="panel-sub" style="padding:12px 18px 6px">Saved pay runs</div>
     {{ range $v.Runs }}
     <a href="/payroll?id={{ .ID }}"{{ if .Active }} class="on"{{ end }}><span>{{ .Period }}</span><span>{{ currency .Total }} <span class="badge {{ .Status }}">{{ .Status }}</span></span></a>
-    {{ else }}<div class="empty">No pay runs yet.</div>{{ end }}
+    {{ else }}<div class="empty">No pay runs yet. Choose a pay period above to preview your team's pay before saving a run.</div>{{ end }}
   </div>
 </section>
 
