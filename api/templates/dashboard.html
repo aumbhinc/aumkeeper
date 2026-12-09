@@ -18,8 +18,8 @@
 ------------------------------------------------------------------- */
 :root{
   --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
-  --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
-  --tint:#0a66ff; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#5f6672; --sep:rgba(60,60,67,.14);
+  --tint:#0054cc; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
   --bar:rgba(246,247,249,.82); --radius:16px; --ease:cubic-bezier(.32,.72,0,1);
   --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
   --side:248px;
@@ -27,8 +27,8 @@
 @media (prefers-color-scheme: dark){
   :root{
     --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
-    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
-    --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#a1a1a6; --sep:rgba(84,84,88,.6);
+    --tint:#78adff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
     --bar:rgba(18,18,20,.78);
   }
 }
@@ -55,7 +55,10 @@ button{font:inherit;color:inherit}
 
 /* ---------- Sidebar (drawer on phones) ---------- */
 .sidebar{overscroll-behavior:contain;touch-action:pan-y;position:fixed;z-index:50;top:0;bottom:0;left:0;width:min(300px,84vw);background:var(--card);padding:calc(16px + var(--safe-t)) 12px calc(16px + var(--safe-b));display:flex;flex-direction:column;overflow-y:auto;transform:translateX(-102%);transition:transform .32s var(--ease);box-shadow:0 0 40px rgba(0,0,0,.18)}
+@media (max-width:1023px){body:not(.nav-open) .sidebar{visibility:hidden}}
 body.nav-open .sidebar{transform:none}
+#menu-close{align-self:flex-end}
+@media (min-width:1024px){#menu-close{display:none}}
 body.nav-open{overflow:hidden}
 .backdrop{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.32);animation:fade .25s ease}
 @keyframes fade{from{opacity:0}}
@@ -250,6 +253,7 @@ a.row:active{background:var(--fill-2)}
 <div class="backdrop" id="backdrop" hidden></div>
 
 <aside class="sidebar" id="sidebar" aria-label="Menu">
+  <button class="icon-btn" type="button" id="menu-close" aria-label="Close menu">{{ icon "close" }}</button>
   <div class="brand"><div class="logo" aria-hidden="true">A</div>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</div>
   <nav class="nav" aria-label="Main">
     <a href="/dashboard" aria-current="page">{{ icon "home" }}Dashboard</a>
@@ -570,15 +574,44 @@ a.row:active{background:var(--fill-2)}
   const backdrop = document.getElementById("backdrop");
   const sidebar = document.getElementById("sidebar");
   const toggles = [document.getElementById("menu-open"), document.getElementById("menu-more")];
+  const closeButton = document.getElementById("menu-close");
+  const background = document.querySelectorAll(".m-top, main.main, .m-tabs, .fb-fab");
+  let opener;
   const setOpen = (open) => {
+    if (body.classList.contains("nav-open") === open) return;
+    if (open) opener = document.activeElement;
     body.classList.toggle("nav-open", open);
     backdrop.hidden = !open;
-    toggles.forEach(t => t && t.setAttribute("aria-expanded", String(open)));
-    if (open) sidebar.querySelector("a")?.focus({ preventScroll: true });
+    background.forEach(el => { el.inert = open; });
+    toggles.forEach(t => t?.setAttribute("aria-expanded", String(open)));
+    if (open) {
+      sidebar.setAttribute("role", "dialog");
+      sidebar.setAttribute("aria-modal", "true");
+      closeButton.focus();
+    } else {
+      sidebar.removeAttribute("role");
+      sidebar.removeAttribute("aria-modal");
+      if (opener?.getClientRects().length) opener.focus();
+    }
   };
-  toggles.forEach(t => t?.addEventListener("click", () => setOpen(!body.classList.contains("nav-open"))));
+  toggles.forEach(t => t?.addEventListener("click", () => setOpen(true)));
+  closeButton.addEventListener("click", () => setOpen(false));
   backdrop.addEventListener("click", () => setOpen(false));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+  sidebar.addEventListener("keydown", e => {
+    if (!body.classList.contains("nav-open")) return;
+    if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      setOpen(false);
+    }
+    if (e.key === "Tab") {
+      const stops = [...sidebar.querySelectorAll("a[href],button")];
+      const boundary = e.shiftKey ? stops[0] : stops.at(-1);
+      if (document.activeElement === boundary) {
+        e.preventDefault();
+        (e.shiftKey ? stops.at(-1) : stops[0]).focus();
+      }
+    }
+  });
   matchMedia("(min-width: 1024px)").addEventListener("change", (e) => { if (e.matches) setOpen(false); });
 
   // Swipe the drawer to the left to close it.
