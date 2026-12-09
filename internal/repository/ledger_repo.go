@@ -66,6 +66,16 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $2 AND $3
 		UNION ALL
+		SELECT 0, r.reversal_date, 'expense', 'Sales reversals',
+		       INITCAP(r.kind) || ' for ORD-' || LPAD(o.number::text, 4, '0') || ' (' || t.method || ')',
+		       (t.amount_cents / 100.0)::float8, i.id, i.number, 0
+		FROM sale_reversal_tenders t
+		JOIN sale_reversals r ON r.id = t.reversal_id
+		JOIN orders o ON o.id = r.order_id
+		JOIN invoice_payments p ON p.id = t.payment_id AND p.workspace_id = o.workspace_id
+		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id AND i.order_id = o.id
+		WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2 AND $3
+		UNION ALL
 		SELECT 0, paid_on, 'expense', 'Payroll',
 		       'Pay run ' || to_char(period_start, 'Mon FMDD') || ' – ' || to_char(period_end, 'Mon FMDD, YYYY'),
 		       total_gross::float8, 0, 0, id

@@ -294,3 +294,10 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 	}
 	return err
 }
+
+// ReverseSale previews or records a reversal using the current business date.
+func (s *OrderService) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
+	now := time.Now().In(s.loc)
+	request.Date = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return s.repo.ReverseSale(ctx, workspaceID, orderID, actor, request)
+}

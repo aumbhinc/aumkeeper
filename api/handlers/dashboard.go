@@ -195,11 +195,11 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			})
 		}
 	}
-	if o.Money && !o.MoneyFailed && o.Profit != nil && o.Profit.MissingOrders > 0 {
+	if o.Money && !o.MoneyFailed && o.Profit != nil && (o.Profit.MissingOrders > 0 || o.Profit.MissingReversals > 0) {
 		v.Attention = append(v.Attention, render.AttentionItem{
 			Icon: "receipt", Tone: "orange", Href: "/executive",
 			Title:  "Gross profit needs cost data",
-			Detail: "Review fulfilled orders with missing captured costs before relying on profit.",
+			Detail: "Review sales and returns with missing historical costs before relying on profit.",
 		})
 	}
 	if o.LongShifts > 0 {
@@ -262,6 +262,8 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 		if cents, ok := o.Profit.GrossProfit(); ok {
 			v.GrossProfit = render.USD(float64(cents) / 100)
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs; before operating expenses.", o.Profit.TotalOrders, o.Profit.TotalOrders)
+		} else if o.Profit.MissingReversals > 0 {
+			v.ProfitNote = fmt.Sprintf("Historical costs are missing from %d sales and %d reversals. Profit cannot be calculated.", o.Profit.MissingOrders, o.Profit.MissingReversals)
 		} else {
 			v.ProfitNote = fmt.Sprintf("%d of %d fulfilled orders have captured costs. %d missing; profit cannot be calculated.", o.Profit.TotalOrders-o.Profit.MissingOrders, o.Profit.TotalOrders, o.Profit.MissingOrders)
 		}

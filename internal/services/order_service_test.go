@@ -281,3 +281,7 @@ func TestSetTaxRate(t *testing.T) {
 		t.Fatalf("set: %v %v", err, repo.setRates)
 	}
 }
+
+func (f *fakeOrderRepo) ReverseSale(context.Context, int, int, domain.User, domain.SaleReversal) (domain.SaleReversal, error) {
+	panic("unexpected ReverseSale call")
+}

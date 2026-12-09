@@ -325,6 +325,15 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 	if status == domain.InvoiceStatusVoid {
 		return ErrStatusChange
 	}
+	var reversed bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sale_reversals r JOIN invoices i ON i.order_id = r.order_id
+		WHERE i.workspace_id = $1 AND i.id = $2)`, workspaceID, invoiceID).Scan(&reversed); err != nil {
+		return err
+	}
+	if reversed {
+		return ErrStatusChange
+	}
 	var amount float64
 	err = tx.QueryRow(ctx, `
 		DELETE FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3

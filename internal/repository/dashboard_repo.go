@@ -139,17 +139,32 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 	day := func(t time.Time) string { return t.Format("2006-01-02") }
 
 	err := db.QueryRow(ctx, `
-		WITH o AS (
+		WITH sales_events AS (
+			SELECT order_date, total - tax AS net, true AS sale
+			FROM orders WHERE workspace_id = $1 AND status = 'fulfilled'
+			UNION ALL
+			SELECT r.reversal_date, -r.net_cents / 100.0, false
+			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
+			WHERE o.workspace_id = $1
+		), collections AS (
+			SELECT p.paid_on, p.amount FROM invoice_payments p
+			JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id
+			WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $3::date AND $2::date
+			UNION ALL
+			SELECT r.reversal_date, -t.amount_cents / 100.0
+			FROM sale_reversal_tenders t JOIN sale_reversals r ON r.id = t.reversal_id
+			JOIN orders o ON o.id = r.order_id
+			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $3::date AND $2::date
+		), o AS (
 			SELECT
-				COALESCE(SUM(total - tax) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
-				COUNT(*) FILTER (WHERE order_date = $2::date) AS today_n,
-				COALESCE(SUM(total - tax) FILTER (WHERE order_date = $2::date - 7), 0)::float8 AS week_ago,
-				COALESCE(SUM(total - tax) FILTER (WHERE order_date >= $3::date), 0)::float8 AS month,
-				COUNT(*) FILTER (WHERE order_date >= $3::date) AS month_n,
-				COALESCE(SUM(total - tax) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
-			FROM orders
-			WHERE workspace_id = $1 AND status = 'fulfilled'
-			  AND order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
+				COALESCE(SUM(net) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
+				COUNT(*) FILTER (WHERE sale AND order_date = $2::date) AS today_n,
+				COALESCE(SUM(net) FILTER (WHERE order_date = $2::date - 7), 0)::float8 AS week_ago,
+				COALESCE(SUM(net) FILTER (WHERE order_date >= $3::date), 0)::float8 AS month,
+				COUNT(*) FILTER (WHERE sale AND order_date >= $3::date) AS month_n,
+				COALESCE(SUM(net) FILTER (WHERE order_date BETWEEN $4::date AND $5::date), 0)::float8 AS prev
+			FROM sales_events
+			WHERE order_date BETWEEN LEAST($4::date, $2::date - 7) AND $2::date
 		), i AS (
 			SELECT COALESCE(SUM(amount - amount_paid), 0)::float8 AS owed,
 			       COALESCE(SUM(amount - amount_paid) FILTER (WHERE due_date < $2::date), 0)::float8 AS overdue,
@@ -158,8 +173,8 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 		)
 		SELECT o.today, o.today_n, o.week_ago, o.month, o.month_n, o.prev,
 		       i.owed, i.overdue, i.overdue_n,
-		       (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p JOIN invoices pi ON pi.id = p.invoice_id AND pi.workspace_id = p.workspace_id WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on = $2::date),
-		       (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p JOIN invoices pi ON pi.id = p.invoice_id AND pi.workspace_id = p.workspace_id WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on BETWEEN $3::date AND $2::date),
+		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on = $2::date),
+		       (SELECT COALESCE(SUM(amount), 0)::float8 FROM collections WHERE paid_on BETWEEN $3::date AND $2::date),
 		       (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'),
 		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'
 		          AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level)))
@@ -172,9 +187,17 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 	}
 
 	rows, err := db.Query(ctx, `
-		SELECT d::date, COALESCE(SUM(o.total - o.tax), 0)::float8
+		WITH sales_events AS (
+			SELECT order_date, total - tax AS net FROM orders
+			WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date - 6 AND $2::date
+			UNION ALL
+			SELECT r.reversal_date, -r.net_cents / 100.0
+			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
+			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2::date - 6 AND $2::date
+		)
+		SELECT d::date, COALESCE(SUM(e.net), 0)::float8
 		FROM generate_series($2::date - 6, $2::date, interval '1 day') d
-		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date = d::date
+		LEFT JOIN sales_events e ON e.order_date = d::date
 		GROUP BY d ORDER BY d`, ws, day(today))
 	if err != nil {
 		return DashboardBusiness{}, fmt.Errorf("dashboard daily sales: %w", err)

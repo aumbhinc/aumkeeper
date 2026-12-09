@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -465,4 +466,38 @@ func TestPOSSaleFlow(t *testing.T) {
 	if body := send(owner, http.MethodGet, rec.Header().Get("Location"), nil, "").Body.String(); !strings.Contains(body, "Sales tax (8.25%)") || !strings.Contains(body, "$14.06") {
 		t.Error("orders page should show the saved order's tax and total ($12.99 + $1.07)")
 	}
+
+	// The receipt previews a partial return without recording it.
+	publicOrder, err := orders.GetOrder(ctx, ws, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := itoa(publicOrder.Items[0].ID)
+	refund := url.Values{
+		"token": {"return-1"}, "kind": {domain.SaleRefund}, "reason": {"Customer return"},
+		"quantity-" + line: {"1"}, "restock-" + line: {"1"},
+	}
+	if denied := send(member, http.MethodPost, receipt, refund, ""); denied.Code != http.StatusForbidden {
+		t.Fatalf("member refund: %d", denied.Code)
+	}
+	preview := send(owner, http.MethodPost, receipt, refund, "")
+	match := regexp.MustCompile(`name="confirmation" value="([a-f0-9]{64})"`).FindStringSubmatch(preview.Body.String())
+	if preview.Code != http.StatusOK || len(match) != 2 || !strings.Contains(preview.Body.String(), "Review refund") {
+		t.Fatalf("refund preview: %d, confirmation present: %t", preview.Code, len(match) == 2)
+	}
+	refund.Set("confirmation", match[1])
+	for i := 0; i < 2; i++ {
+		recorded := send(owner, http.MethodPost, receipt, refund, "")
+		if recorded.Code != http.StatusSeeOther || recorded.Header().Get("Location") != receipt+"?reversed=1" {
+			t.Fatalf("record or replay refund: %d %s", recorded.Code, recorded.Header().Get("Location"))
+		}
+	}
+	reloaded, err := orders.GetOrder(ctx, ws, o.ID)
+	if err != nil || len(reloaded.Reversals) != 1 || reloaded.Items[0].Reversed != 1 {
+		t.Fatalf("reloaded reversal: %+v, %v", reloaded, err)
+	}
+	if p, _ := products.ListProducts(ctx, ws); p[0].StockQuantity != 8 {
+		t.Fatalf("stock after partial restock and replay: %d", p[0].StockQuantity)
+	}
+
 }

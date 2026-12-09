@@ -9,15 +9,16 @@ import (
 // ProfitSnapshot measures fulfilled orders using captured catalog costs.
 // It is an operational estimate, not inventory-ledger or GAAP profit.
 type ProfitSnapshot struct {
-	RevenueCents   int64
-	KnownCostCents int64
-	MissingOrders  int64
-	TotalOrders    int64
+	RevenueCents     int64
+	KnownCostCents   int64
+	MissingOrders    int64
+	TotalOrders      int64
+	MissingReversals int64
 }
 
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
 func (p ProfitSnapshot) GrossProfit() (int64, bool) {
-	if p.MissingOrders != 0 {
+	if p.MissingOrders != 0 || p.MissingReversals != 0 {
 		return 0, false
 	}
 	return p.RevenueCents - p.KnownCostCents, true
@@ -39,12 +40,20 @@ func (r *dashboardRepository) Profit(ctx context.Context, ws int, from, to time.
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			GROUP BY o.id, o.total, o.tax
+		), per_reversal AS (
+			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
+			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
+			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
+			JOIN sale_reversal_items i ON i.reversal_id = r.id
+			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2::date AND $3::date
+			GROUP BY r.id
 		)
-		SELECT (COALESCE(SUM(revenue), 0) * 100)::bigint,
-		       (COALESCE(SUM(known_cost), 0) * 100)::bigint,
-		       COUNT(*) FILTER (WHERE incomplete), COUNT(*)
+		SELECT (COALESCE(SUM(revenue), 0) * 100 - (SELECT COALESCE(SUM(net_cents), 0) FROM per_reversal))::bigint,
+		       (COALESCE(SUM(known_cost), 0) * 100 - (SELECT COALESCE(SUM(cost_cents), 0) FROM per_reversal))::bigint,
+		       COUNT(*) FILTER (WHERE incomplete), COUNT(*),
+		       (SELECT COUNT(*) FROM per_reversal WHERE incomplete)
 		FROM per_order`, ws, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(
-		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders, &p.TotalOrders)
+		&p.RevenueCents, &p.KnownCostCents, &p.MissingOrders, &p.TotalOrders, &p.MissingReversals)
 	if err != nil {
 		return ProfitSnapshot{}, fmt.Errorf("profit snapshot: %w", err)
 	}

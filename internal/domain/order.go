@@ -48,7 +48,8 @@ type Order struct {
 	// Payments are the payments on the order's invoice (filled in by Get).
 	Payments []InvoicePayment
 
-	Items []OrderItem
+	Items     []OrderItem
+	Reversals []SaleReversal
 
 	// InvoiceID / InvoiceNumber are set by List when the order has an
 	// invoice (0 otherwise).
@@ -62,6 +63,8 @@ type Order struct {
 // OrderItem is one product line. SKU, Name and UnitPrice are copied from
 // the product when the order is placed.
 type OrderItem struct {
+	ID        int
+	Reversed  int
 	ProductID int
 	SKU       string
 	Name      string
