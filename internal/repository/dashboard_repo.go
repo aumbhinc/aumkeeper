@@ -30,6 +30,9 @@ type DashboardBusiness struct {
 	OrdersMonth    int
 	SalesPrevMonth float64 // the same days of last month
 
+	CollectedToday float64 // recorded invoice payments, all methods
+	CollectedMonth float64
+
 	Owed         float64 // unpaid invoices
 	Overdue      float64 // unpaid and past due
 	OverdueCount int
@@ -126,13 +129,15 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 		)
 		SELECT o.today, o.today_n, o.week_ago, o.month, o.month_n, o.prev,
 		       i.owed, i.overdue, i.overdue_n,
+		       (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p JOIN invoices pi ON pi.id = p.invoice_id AND pi.workspace_id = p.workspace_id WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on = $2::date),
+		       (SELECT COALESCE(SUM(p.amount), 0)::float8 FROM invoice_payments p JOIN invoices pi ON pi.id = p.invoice_id AND pi.workspace_id = p.workspace_id WHERE p.workspace_id = $1 AND pi.status <> 'void' AND p.paid_on BETWEEN $3::date AND $2::date),
 		       (SELECT count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'),
 		       (SELECT count(*) FROM products WHERE workspace_id = $1 AND status = 'active'
 		          AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level)))
 		FROM o, i`,
 		ws, day(today), day(monthStart), day(prevStart), day(prevEnd)).Scan(
 		&b.SalesToday, &b.OrdersToday, &b.SalesWeekAgo, &b.SalesMonth, &b.OrdersMonth, &b.SalesPrevMonth,
-		&b.Owed, &b.Overdue, &b.OverdueCount, &b.OpenOrders, &b.Restock)
+		&b.Owed, &b.Overdue, &b.OverdueCount, &b.CollectedToday, &b.CollectedMonth, &b.OpenOrders, &b.Restock)
 	if err != nil {
 		return DashboardBusiness{}, fmt.Errorf("dashboard business: %w", err)
 	}
