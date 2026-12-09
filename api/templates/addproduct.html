@@ -42,6 +42,12 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:v
 .picture-buttons{display:flex;gap:8px;flex-wrap:wrap}
 .camera-only{display:none}
 @media (pointer:coarse){.camera-only{display:inline-block}}
+
+/* Touch-friendly controls and narrow layouts. */
+.btn,.picture-pick{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
+.buttons{flex-wrap:wrap}
+@media(max-width:400px){.wrap{padding-inline:12px}.card{padding:16px}}
 </style>
 </head>
 <body>
