@@ -19,6 +19,8 @@ type checkoutQuote struct {
 	Slug        string
 	Items       []cartQuantity
 	Total       int64
+	UnitPrices  []int64
+	Tax         int64
 	Expires     int64
 	Token       string
 }
@@ -27,6 +29,22 @@ var errCheckoutQuote = errors.New("invalid or expired checkout quote")
 
 func signCheckoutQuote(key []byte, q checkoutQuote, now time.Time) (string, error) {
 	if len(key) < 32 || q.WorkspaceID <= 0 || q.Slug == "" || len(q.Items) == 0 || len(q.Items) > 50 || q.Total < 0 {
+		return "", errCheckoutQuote
+	}
+	if len(q.UnitPrices) != len(q.Items) || q.Tax < 0 || q.Tax > q.Total {
+		return "", errCheckoutQuote
+	}
+	seen := make(map[int]bool)
+	var subtotal int64
+	for i, item := range q.Items {
+		price := q.UnitPrices[i]
+		if item.ID <= 0 || seen[item.ID] || item.Quantity < 1 || item.Quantity > 100 || price < 0 || price > 999999999999 {
+			return "", errCheckoutQuote
+		}
+		seen[item.ID] = true
+		subtotal += price * int64(item.Quantity)
+	}
+	if subtotal != q.Total-q.Tax || q.Total > 999999999999 {
 		return "", errCheckoutQuote
 	}
 	var nonce [24]byte

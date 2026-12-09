@@ -9,13 +9,13 @@ import (
 func TestCheckoutQuoteSecurity(t *testing.T) {
 	key := []byte(strings.Repeat("k", 32))
 	now := time.Unix(1800000000, 0)
-	q := checkoutQuote{WorkspaceID: 7, Slug: "test-store", Items: []cartQuantity{{ID: 1, Quantity: 2}}, Total: 1250}
+	q := checkoutQuote{WorkspaceID: 7, Slug: "test-store", Items: []cartQuantity{{ID: 1, Quantity: 2}}, Total: 1250, UnitPrices: []int64{600}, Tax: 50}
 	signed, err := signCheckoutQuote(key, q, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := verifyCheckoutQuote(key, signed, 7, "test-store", now)
-	if err != nil || got.Total != 1250 || len(got.Token) != 48 || len(got.Items) != 1 || got.Items[0].Quantity != 2 {
+	if err != nil || got.Total != 1250 || got.Tax != 50 || len(got.UnitPrices) != 1 || got.UnitPrices[0] != 600 || len(got.Token) != 48 || len(got.Items) != 1 || got.Items[0].Quantity != 2 {
 		t.Fatalf("unexpected quote: %+v, %v", got, err)
 	}
 	for _, tc := range []struct {
@@ -37,5 +37,13 @@ func TestCheckoutQuoteSecurity(t *testing.T) {
 				t.Fatal("invalid quote accepted")
 			}
 		})
+	}
+}
+
+func TestCheckoutQuoteRejectsInconsistentPrices(t *testing.T) {
+	key := []byte(strings.Repeat("k", 32))
+	q := checkoutQuote{WorkspaceID: 7, Slug: "test-store", Items: []cartQuantity{{ID: 1, Quantity: 2}}, Total: 1250, UnitPrices: []int64{599}, Tax: 50}
+	if _, err := signCheckoutQuote(key, q, time.Now()); err == nil {
+		t.Fatal("inconsistent quote accepted")
 	}
 }
