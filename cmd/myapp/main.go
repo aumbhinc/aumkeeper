@@ -310,6 +310,14 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(renderer).WithService(dashboardService)))
+	if pool != nil {
+		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
+		mux.Handle("GET /online-store", merchantStore)
+		mux.Handle("POST /online-store", merchantStore)
+	} else {
+		mux.HandleFunc("GET /online-store", dbUnavailable)
+		mux.HandleFunc("POST /online-store", dbUnavailable)
+	}
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()))
