@@ -129,7 +129,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       {{ range $v.TopProducts }}
       <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span>{{ currency .Amount }}</span></div>
       <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-      {{ else }}<div class="muted">No sales in this period.</div>{{ end }}
+      {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
     </div>
   </section>
   <section class="panel">
@@ -138,7 +138,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       {{ range $v.TopCustomers }}
       <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span>{{ currency .Amount }}</span></div>
       <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-      {{ else }}<div class="muted">No sales in this period.</div>{{ end }}
+      {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
     </div>
   </section>
   <section class="panel">
