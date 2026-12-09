@@ -1,0 +1,29 @@
+# Monitoring and alerts
+
+Tracking: #45.
+
+## What the app does itself
+
+- **Error emails.** Every panic and every 5xx response is logged and emailed to `ALERT_EMAILS` (comma-separated), or to `ADMIN_EMAILS` if that is unset. Email goes through the same SMTP settings as sign-in links (`SMTP_HOST`, etc.).
+  - Panics are recovered: the visitor gets a 500 page and the email includes the stack trace.
+  - `/healthz` and `/readyz` never send error emails; the uptime monitor alerts for those.
+  - Paths are grouped (`/orders/12` → `/orders/{n}`). The same problem is emailed at most once per 10 minutes, and the next email says how many repeats were skipped. At most 10 alert emails go out per hour per machine.
+- **Health endpoints.**
+  - `/healthz`: the process is up. Fly checks it every 30 seconds and restarts a machine that stops answering. It never touches the database.
+  - `/readyz`: the app is up **and** Postgres answers within 3 seconds. Returns 503 otherwise. Use this for the outside uptime monitor.
+
+## Setup (owner)
+
+1. Set alert recipients: `fly secrets set ALERT_EMAILS=you@example.com`
+2. Make sure SMTP is configured (it already is if sign-in emails work).
+3. Send a test alert after deploying:
+
+   ```sh
+   fly ssh console -C "/app/run-app alert-test"
+   ```
+
+   It prints `✅ Test alert sent` or the reason it failed. Check the inbox and spam folder.
+4. Add an outside uptime monitor, so you hear about outages even when the app cannot send email (for example Better Stack, UptimeRobot or Fly's own checks with notifications):
+   - `https://aumkeeper.com/readyz`, every 1 minute, alert after 2 failures, by email and SMS
+   - `https://aumkeeper.com/`, every 5 minutes
+5. Trigger one real alert on purpose to finish #45: stop the database briefly in a maintenance window, or point a staging app at a wrong `DATABASE_URL`, and confirm both the uptime monitor and the error email arrive.
