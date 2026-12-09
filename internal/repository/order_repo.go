@@ -196,11 +196,29 @@ func walkInCustomer(ctx context.Context, tx pgx.Tx, workspaceID int) (int, error
 
 // createOrder is Create inside tx.
 func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, error) {
+	return createOrderWithChannel(ctx, tx, o, "")
+}
+
+// createOrderWithChannel uses the same transaction for counter and online orders.
+// A nonempty pickup slug is supplied only by trusted server-side checkout code.
+func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pickupSlug string) (domain.Order, error) {
 	// Serialise order numbering within the workspace, and read its tax rate.
 	var taxRate float64
 	if err := tx.QueryRow(ctx,
 		`SELECT sales_tax_rate::float8 FROM workspaces WHERE id = $1 FOR UPDATE`, o.WorkspaceID).Scan(&taxRate); err != nil {
 		return domain.Order{}, fmt.Errorf("lock workspace: %w", err)
+	}
+
+	if pickupSlug != "" {
+		var enabled bool
+		if err := tx.QueryRow(ctx, `SELECT enabled FROM storefronts WHERE workspace_id=$1 AND slug=$2 FOR SHARE`, o.WorkspaceID, pickupSlug).Scan(&enabled); errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
+			return domain.Order{}, ErrNotFound
+		} else if err != nil {
+			return domain.Order{}, err
+		}
+		if o.ClientToken == "" || o.TaxExempt || o.WalkIn {
+			return domain.Order{}, errors.New("invalid pickup order")
+		}
 	}
 
 	if o.ClientToken != "" {
@@ -298,6 +316,20 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 			}
 		}
 		unit, note := domain.SellPrice(retail, wholesale, tiers, level, it.Quantity)
+		if pickupSlug != "" {
+			if it.PackID != 0 {
+				return domain.Order{}, ErrNotFound
+			}
+			// Product rows are already locked. Never accept a browser price.
+			err := tx.QueryRow(ctx, `SELECT (online_price*100)::bigint FROM products WHERE workspace_id=$1 AND id=$2 AND status='active' AND online_published AND online_pickup AND online_price IS NOT NULL`, o.WorkspaceID, it.ProductID).Scan(&unit)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.Order{}, ErrNotFound
+			}
+			if err != nil {
+				return domain.Order{}, err
+			}
+			note = "Online pickup"
+		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
 		need[it.ProductID] += o.Items[i].StockUnits()
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount}
