@@ -7,530 +7,39 @@
 
 <title>{{ .Title }} • AumKeeper ERP</title>
 
-<link
-    href="https://fonts.googleapis.com/icon?family=Material+Icons&display=block"
-    rel="stylesheet"
-/>
-
-<style>
-
-:root{
-    --primary:#0ea5e9;
-    --primary-dark:#0284c7;
-
-    --danger:#ef4444;
-    --success:#10b981;
-
-    --bg:#f4f7fb;
-    --card:#ffffff;
-    --border:#dbe4ee;
-
-    --text:#0f172a;
-    --muted:#64748b;
-
-    --shadow:
-        0 1px 2px rgba(15,23,42,.04),
-        0 10px 30px rgba(15,23,42,.06);
-
-    --radius:20px;
-}
-
-*{
-    margin:0;
-    padding:0;
-    box-sizing:border-box;
-}
-
-body{
-    font-family:
-        Inter,
-        -apple-system,
-        BlinkMacSystemFont,
-        "Segoe UI",
-        sans-serif;
-
-    background:var(--bg);
-    color:var(--text);
-
-    line-height:1.5;
-
-    padding:32px 18px 90px;
-}
-
-/* =======================================================
-LAYOUT
-======================================================= */
-
-.staff-editor{
-    width:100%;
-    max-width:1400px;
-    margin:auto;
-}
-
-.content{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) 340px;
-    gap:24px;
-
-    align-items:start;
-}
-
-.main-form{
-    display:flex;
-    flex-direction:column;
-    gap:24px;
-
-    min-width:0;
-}
-
-.sidebar{
-    position:sticky;
-    top:110px;
-
-    display:flex;
-    flex-direction:column;
-    gap:20px;
-}
-
-/* =======================================================
-TOP ACTION BAR
-======================================================= */
-
-.sticky-banner{
-    position:sticky;
-    top:14px;
-    z-index:20;
-
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    gap:20px;
-
-    margin-bottom:24px;
-
-    padding:16px 18px;
-
-    background:rgba(255,255,255,.82);
-
-    backdrop-filter:blur(18px);
-
-    border:1px solid rgba(255,255,255,.7);
-
-    border-radius:22px;
-
-    box-shadow:var(--shadow);
-}
-
-.banner-left{
-    display:flex;
-    align-items:center;
-    gap:14px;
-}
-
-.logo-badge{
-    width:54px;
-    height:54px;
-
-    border-radius:18px;
-
-    display:flex;
-    align-items:center;
-    justify-content:center;
-
-    background:
-        linear-gradient(
-            135deg,
-            #0ea5e9,
-            #2563eb
-        );
-
-    color:white;
-}
-
-.logo-badge .material-icons{
-    font-size:28px;
-}
-
-.banner-title h1{
-    font-size:22px;
-    font-weight:700;
-    letter-spacing:-0.02em;
-}
-
-.banner-title p{
-    margin-top:2px;
-
-    font-size:13px;
-    color:var(--muted);
-}
-
-.banner-actions{
-    display:flex;
-    align-items:center;
-    gap:12px;
-
-    flex-wrap:wrap;
-}
-
-/* =======================================================
-BUTTONS
-======================================================= */
-
-.btn{
-    border:none;
-
-    border-radius:14px;
-
-    padding:12px 18px;
-
-    cursor:pointer;
-    min-height:44px;
-
-    font-size:14px;
-    font-weight:600;
-
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    gap:8px;
-
-    transition:all .18s ease;
-}
-
-.btn:hover{
-    transform:translateY(-1px);
-}
-
-.btn-primary{
-    background:var(--primary);
-    color:white;
-}
-
-.btn-primary:hover{
-    background:var(--primary-dark);
-}
-
-.btn-secondary{
-    background:white;
-    border:1px solid var(--border);
-    color:var(--text);
-}
-
-.btn-danger{
-    background:#fff5f5;
-    color:var(--danger);
-    border:1px solid #fecaca;
-}
-
-/* =======================================================
-CARDS
-======================================================= */
-
-.card{
-    background:var(--card);
-
-    border-radius:var(--radius);
-
-    padding:30px;
-
-    box-shadow:var(--shadow);
-}
-
-.card-header{
-    margin-bottom:24px;
-}
-
-.card-title{
-    display:flex;
-    align-items:center;
-    gap:10px;
-
-    font-size:18px;
-    font-weight:700;
-
-    letter-spacing:-0.01em;
-}
-
-.card-title .material-icons{
-    color:var(--primary);
-}
-
-.card-subtitle{
-    margin-top:4px;
-
-    color:var(--muted);
-    font-size:14px;
-}
-
-/* =======================================================
-FORMS
-======================================================= */
-
-.form-grid{
-    display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:20px;
-}
-
-.form-row-full{
-    grid-column:1 / -1;
-}
-
-.form-group{
-    display:flex;
-    flex-direction:column;
-
-    min-width:0;
-}
-
-label{
-    margin-bottom:8px;
-
-    font-size:14px;
-    font-weight:600;
-
-    color:#334155;
-}
-
-input,
-select,
-textarea{
-    width:100%;
-
-    border:1px solid var(--border);
-
-    border-radius:14px;
-
-    background:white;
-
-    padding:14px 16px;
-
-    font-size:16px;
-    min-height:44px;
-
-    color:var(--text);
-
-    transition:all .18s ease;
-}
-
-input:focus,
-select:focus,
-textarea:focus{
-    outline:none;
-
-    border-color:var(--primary);
-
-    box-shadow:
-        0 0 0 4px rgba(14,165,233,.10);
-}
-
-textarea{
-    min-height:140px;
-    resize:vertical;
-}
-
-.error-msg{
-    margin-top:6px;
-
-    font-size:13px;
-    color:var(--danger);
-}
-
-.form-error{
-    margin:0 0 20px;
-    padding:12px 16px;
-    border-radius:14px;
-    background:#fef2f2;
-    font-size:14px;
-    font-weight:600;
-}
-
-.field-hint{
-    margin-top:6px;
-
-    font-size:13px;
-    color:var(--muted);
-}
-
-input[aria-invalid=true],
-select[aria-invalid=true],
-textarea[aria-invalid=true]{
-    border-color:var(--danger);
-}
-
-a.btn{
-    text-decoration:none;
-}
-
-/* =======================================================
-SIDEBAR
-======================================================= */
-
-.info-box{
-    background:white;
-
-    border-radius:var(--radius);
-
-    padding:24px;
-
-    box-shadow:var(--shadow);
-}
-
-.info-box h3{
-    margin-bottom:16px;
-
-    font-size:16px;
-    font-weight:700;
-}
-
-.info-list{
-    display:flex;
-    flex-direction:column;
-    gap:14px;
-}
-
-.info-item{
-    display:flex;
-    align-items:flex-start;
-    gap:12px;
-}
-
-.info-item .material-icons{
-    color:var(--primary);
-    font-size:20px;
-}
-
-.info-item p{
-    color:var(--muted);
-    font-size:14px;
-}
-
-/* =======================================================
-RESPONSIVE
-======================================================= */
-
-@media(max-width:1100px){
-
-    .content{
-        grid-template-columns:1fr;
-    }
-
-    .sidebar{
-        position:relative;
-        top:0;
-    }
-
-}
-
-@media(max-width:760px){
-
-    body{
-        padding:14px 10px 80px;
-    }
-
-    .sticky-banner{
-        flex-direction:column;
-        align-items:flex-start;
-    }
-
-    .banner-actions{
-        width:100%;
-    }
-
-    .banner-actions .btn{
-        flex:1 1 120px;
-    }
-
-    .sticky-banner{
-        position:static;
-    }
-
-    .form-grid{
-        grid-template-columns:1fr;
-    }
-
-    .card{
-        padding:22px 18px;
-    }
-
-}
-
-</style>
-<style>.material-icons,.material-icons-sharp{display:inline-block;width:1em;height:1em;overflow:hidden;line-height:1;white-space:nowrap;vertical-align:middle;color:transparent}.icons-ok .material-icons,.icons-ok .material-icons-sharp{color:inherit}</style>
-<script>(function(){if(!document.fonts)return;function c(){var ok=false;document.fonts.forEach(function(f){if(/Material Icons/.test(f.family)&&f.status==="loaded")ok=true});if(ok)document.documentElement.classList.add("icons-ok")}if(document.fonts.addEventListener)document.fonts.addEventListener("loadingdone",c);addEventListener("load",function(){document.fonts.ready.then(c)})})()</script>
+{{ template "record_form_styles" }}
 {{ template "app_meta" . }}
 </head>
 
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" .Account "Tabs" false) }}
 
-<div class="staff-editor">
+<main class="record-form">
 
     <!-- =======================================================
     HEADER
     ======================================================== -->
 
-    <div class="sticky-banner">
+    <header class="form-header">
 
-        <div class="banner-left">
-
-            <div class="logo-badge">
-                <span class="material-icons">badge</span>
-            </div>
-
-            <div class="banner-title">
-                {{ if .StaffForm.Editing }}
-                <h1>Edit Staff</h1>
-                <p>
-                    {{ .FormData.FirstName }} {{ .FormData.LastName }}{{ with .StaffForm.EmployeeCode }} · {{ . }}{{ end }}
-                </p>
-                {{ else }}
-                <h1>Add New Staff</h1>
-                <p>
-                    Create employee onboarding record for AumKeeper ERP
-                </p>
-                {{ end }}
-            </div>
-
-        </div>
-
-        <div class="banner-actions">
-
-            <a href="/staffs" class="btn btn-secondary">
-                <span class="material-icons">arrow_back</span>
-                Back
-            </a>
-
-            {{ if .StaffForm.CanDelete }}
-            <button
-                type="submit"
-                form="deleteStaffForm"
-                class="btn btn-danger"
-                id="deleteBtn">
-                <span class="material-icons">delete</span>
-                Delete
-            </button>
-            {{ else if not .StaffForm.Editing }}
-            <button
-                type="button"
-                class="btn btn-danger"
-                id="discardBtn">
-                <span class="material-icons">delete</span>
-                Discard
-            </button>
+        <div class="banner-title">
+            {{ if .StaffForm.Editing }}
+            <h1>Edit Staff</h1>
+            <p>
+                {{ .FormData.FirstName }} {{ .FormData.LastName }}{{ with .StaffForm.EmployeeCode }} · {{ . }}{{ end }}
+            </p>
+            {{ else }}
+            <h1>Add Staff</h1>
+            <p>
+                Add a staff member for scheduling and payroll
+            </p>
             {{ end }}
-
-            <button
-                type="submit"
-                form="newStaffForm"
-                class="btn btn-primary">
-                <span class="material-icons">save</span>
-                {{ if .StaffForm.Editing }}Save Changes{{ else }}Save Staff{{ end }}
-            </button>
-
         </div>
 
-    </div>
+        <a href="/staffs" class="btn">
+            Back
+        </a>
+    </header>
 
     {{ if .StaffForm.CanDelete }}
     <form id="deleteStaffForm" method="POST" action="/staffs/{{ .StaffForm.ID }}/delete" hidden></form>
@@ -548,7 +57,6 @@ RESPONSIVE
 
         <form
             id="newStaffForm"
-            class="main-form"
             action="{{ with .StaffForm.Action }}{{ . }}{{ else }}/addstaff{{ end }}"
             method="POST">
 
@@ -561,10 +69,7 @@ RESPONSIVE
             <div class="card">
 
                 <div class="card-header">
-                    <div class="card-title">
-                        <span class="material-icons">person</span>
-                        Personal Information
-                    </div>
+                    <h2 class="card-title">Personal Information</h2>
                     <div class="card-subtitle">
                         Basic employee identity and contact information
                     </div>
@@ -676,10 +181,7 @@ RESPONSIVE
             <div class="card">
 
                 <div class="card-header">
-                    <div class="card-title">
-                        <span class="material-icons">location_on</span>
-                        Address Information
-                    </div>
+                    <h2 class="card-title">Address Information</h2>
                     <div class="card-subtitle">
                         Residential and mailing address details
                     </div>
@@ -758,10 +260,7 @@ RESPONSIVE
             <div class="card">
 
                 <div class="card-header">
-                    <div class="card-title">
-                        <span class="material-icons">receipt_long</span>
-                        Payroll preparation
-                    </div>
+                    <h2 class="card-title">Payroll preparation</h2>
                     <div class="card-subtitle">
                         Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
                     </div>
@@ -846,26 +345,49 @@ RESPONSIVE
 
             </div>
 
+            <div class="form-actions">
+                {{ if .StaffForm.CanDelete }}
+                <button
+                    type="submit"
+                    form="deleteStaffForm"
+                    class="btn btn-danger"
+                    id="deleteBtn">
+                    Delete
+                </button>
+                {{ else if not .StaffForm.Editing }}
+                <button
+                    type="button"
+                    class="btn btn-danger"
+                    id="discardBtn">
+                    Discard
+                </button>
+                {{ end }}
+
+                <button
+                    type="submit"
+                    form="newStaffForm"
+                    class="btn btn-primary">
+                    {{ if .StaffForm.Editing }}Save Changes{{ else }}Save Staff{{ end }}
+                </button>
+
+            </div>
         </form>
 
         <!-- =======================================================
         SIDEBAR
         ======================================================== -->
 
-        <aside class="sidebar">
+        <aside>
 
             <div class="info-box">
 
-                <h3>
+                <h2>
                     Onboarding Checklist
-                </h3>
+                </h2>
 
                 <div class="info-list">
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
 
                         <p>
                             Verify government identification
@@ -873,9 +395,6 @@ RESPONSIVE
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
 
                         <p>
                             Collect W-4 payroll tax form
@@ -883,9 +402,6 @@ RESPONSIVE
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
 
                         <p>
                             Complete I-9 employment verification
@@ -893,9 +409,6 @@ RESPONSIVE
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
 
                         <p>
                             Assign department and permissions
@@ -903,9 +416,6 @@ RESPONSIVE
                     </div>
 
                     <div class="info-item">
-                        <span class="material-icons">
-                            check_circle
-                        </span>
 
                         <p>
                             Configure timeclock access
@@ -916,37 +426,12 @@ RESPONSIVE
 
             </div>
 
-            <div class="info-box">
-
-                <h3>
-                    AumKeeper ERP
-                </h3>
-
-                <div class="info-list">
-
-                    <div class="info-item">
-
-                        <span class="material-icons">
-                            security
-                        </span>
-
-                        <p>
-                            Staff records are securely managed and
-                            ready for payroll, scheduling, and ERP
-                            integration.
-                        </p>
-
-                    </div>
-
-                </div>
-
-            </div>
 
         </aside>
 
     </div>
 
-</div>
+</main>
 
 <script>
 
