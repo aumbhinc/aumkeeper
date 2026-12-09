@@ -158,6 +158,8 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	v.SalesToday, v.OrdersToday = render.USD(b.SalesToday), b.OrdersToday
 	v.SalesMonth, v.OrdersMonth = render.USD(b.SalesMonth), b.OrdersMonth
 	v.Owed = render.USD(b.Owed)
+	v.CollectedToday = render.USD(b.CollectedToday)
+	v.CollectedMonth = render.USD(b.CollectedMonth)
 	if b.Overdue > 0 {
 		v.Overdue = render.USD(b.Overdue)
 	}

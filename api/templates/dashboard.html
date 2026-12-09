@@ -369,6 +369,16 @@ a.row:active{background:var(--fill-2)}
       </section>
 
       <div class="tiles">
+        <a class="tile" href="/invoices">
+          <div class="label">Invoice payments today</div>
+          <div class="value num">{{ $d.CollectedToday }}</div>
+          <div class="sub">Recorded, all payment methods</div>
+        </a>
+        <a class="tile" href="/invoices">
+          <div class="label">Invoice payments this month</div>
+          <div class="value num">{{ $d.CollectedMonth }}</div>
+          <div class="sub">Recorded, all payment methods</div>
+        </a>
         <a class="tile" href="/orders">
           <div class="label">Sales this month</div>
           <div class="value num">{{ $d.SalesMonth }}</div>
