@@ -34,7 +34,11 @@ func TestRenderInvoicePDF(t *testing.T) {
 		if !bytes.Contains(data, []byte("/Count 2")) {
 			t.Errorf("%s: 40 items should span two pages", status)
 		}
-		// The seal sits beside the total, so it never adds a page.
+		// The branding includes an external website link.
+		if !bytes.Contains(data, []byte("https://aumkeeper.com")) {
+			t.Errorf("%s: missing AumKeeper website link", status)
+		}
+		// Preserve PDF producer metadata.
 		if !bytes.Contains(data, []byte("/Producer (AumKeeper)")) {
 			t.Errorf("%s: PDF should say it was produced by AumKeeper", status)
 		}
