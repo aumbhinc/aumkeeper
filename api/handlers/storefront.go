@@ -52,7 +52,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 		}
-		products, err := repository.PublicCatalog(r.Context(), db, slug, after)
+		products, err := repository.PublicCatalog(r.Context(), db, store, after)
 		if err != nil {
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
