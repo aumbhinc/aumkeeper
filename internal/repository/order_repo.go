@@ -114,7 +114,7 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 }
 
 func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, payments []domain.InvoicePayment, recordedBy int, issue time.Time) (domain.Order, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("begin: %w", err)
 	}

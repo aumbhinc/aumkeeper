@@ -280,7 +280,8 @@ func (s *BillingService) HandleWebhook(ctx context.Context, payload []byte, sign
 	if !fresh {
 		return nil // already applied
 	}
-	if err := s.applyEvent(ctx, ev); err != nil {
+	auditCtx := domain.WithAuditActor(ctx, domain.AuditActor{Source: "stripe"})
+	if err := s.applyEvent(auditCtx, ev); err != nil {
 		// Let Stripe's retry apply it.
 		if ferr := s.repo.ForgetEvent(ctx, ev.ID); ferr != nil {
 			log.Printf("❌ forget stripe event %s: %v", ev.ID, ferr)

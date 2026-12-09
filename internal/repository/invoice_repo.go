@@ -59,7 +59,7 @@ func NewInvoiceRepository(r *Repositories) InvoiceRepository {
 }
 
 func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int, issue, due time.Time) (domain.Invoice, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("begin: %w", err)
 	}
@@ -241,7 +241,7 @@ func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p
 }
 
 func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -285,7 +285,7 @@ func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceI
 }
 
 func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int) (domain.Invoice, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("begin: %w", err)
 	}
@@ -322,7 +322,7 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 }
 
 func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invoiceID, paymentID int) error {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}

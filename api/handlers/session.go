@@ -20,6 +20,7 @@ func WithAccount(ctx context.Context, acct domain.Account) context.Context {
 	if acct.Workspace != nil {
 		zone = acct.Workspace.TimeZone
 	}
+	ctx = domain.WithAuditActor(ctx, domain.AuditActor{UserID: acct.User.ID})
 	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }
 
