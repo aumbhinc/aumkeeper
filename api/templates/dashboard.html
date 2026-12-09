@@ -385,6 +385,11 @@ a.row:active{background:var(--fill-2)}
           <div class="value num">{{ $d.SalesMonth }}</div>
           <div class="sub">{{ with $d.MonthTrend.Text }}<span class="{{ if $d.MonthTrend.Up }}up{{ else if $d.MonthTrend.Down }}down{{ end }}">{{ . }}</span>{{ else }}{{ $d.OrdersMonth }} order{{ if ne $d.OrdersMonth 1 }}s{{ end }}{{ end }}</div>
         </a>
+        <div class="tile">
+          <div class="label">Estimated gross profit this month</div>
+          <div class="value num">{{ $d.GrossProfit }}</div>
+          <div class="sub">{{ $d.ProfitNote }}</div>
+        </div>
         <a class="tile" href="/invoices">
           <div class="label">Owed to you</div>
           <div class="value num">{{ $d.Owed }}</div>
