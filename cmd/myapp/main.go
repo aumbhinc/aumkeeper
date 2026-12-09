@@ -23,6 +23,7 @@ import (
 	"aumkeeper/internal/digest"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
+	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -144,6 +145,17 @@ func main() {
 				Loc:     config.Location(),
 			}
 			go digests.Run(ctx, 3*time.Minute, time.Hour)
+
+			// Trial reminder and follow-up emails (#205), checked hourly.
+			// Every machine runs this; each email still goes out once.
+			trials := &lifecycle.TrialMailer{
+				Store:   repository.NewTrialEmailStore(repository.New(pool)),
+				Mail:    mail.FromEnv(),
+				BaseURL: os.Getenv("BASE_URL"),
+				ReplyTo: api.SupportEmail(),
+				Loc:     config.Location(),
+			}
+			go trials.Run(ctx, time.Minute, time.Hour)
 		}()
 
 	} else {

@@ -1,0 +1,183 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
+)
+
+type fakeStore struct {
+	due      []TrialCandidate
+	claimed  map[string]bool
+	released []string
+}
+
+func key(ws int, kind string) string { return kind + ":" + string(rune('0'+ws)) }
+
+func (f *fakeStore) DueTrialEmails(context.Context, time.Time) ([]TrialCandidate, error) {
+	return f.due, nil
+}
+
+func (f *fakeStore) ClaimTrialEmail(_ context.Context, ws int, kind string) (bool, error) {
+	k := key(ws, kind)
+	if f.claimed[k] {
+		return false, nil
+	}
+	f.claimed[k] = true
+	return true, nil
+}
+
+func (f *fakeStore) ReleaseTrialEmail(_ context.Context, ws int, kind string) error {
+	k := key(ws, kind)
+	delete(f.claimed, k)
+	f.released = append(f.released, k)
+	return nil
+}
+
+type fakeMail struct {
+	sent []mail.Message
+	fail map[string]bool // by recipient
+}
+
+func (f *fakeMail) Send(_ context.Context, m mail.Message) error {
+	if f.fail[m.To] {
+		return errors.New("smtp down")
+	}
+	f.sent = append(f.sent, m)
+	return nil
+}
+
+var la, _ = time.LoadLocation("America/Los_Angeles")
+
+func newMailer(store TrialStore, m mail.Mailer, now time.Time) *TrialMailer {
+	return &TrialMailer{Store: store, Mail: m, BaseURL: "https://aumkeeper.test/", ReplyTo: "help@aumkeeper.test",
+		Loc: la, Now: func() time.Time { return now }}
+}
+
+func TestRunOnceSendsEachEmailOnce(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 1, BusinessName: "Rivera Coffee", OwnerEmail: "ana@rivera.test", Kind: KindTrialEnding,
+			TrialEndsAt: time.Date(2026, 12, 11, 9, 0, 0, 0, la), Activation: domain.Activation{true, true}},
+		{WorkspaceID: 2, BusinessName: "Kim Tools", OwnerEmail: "kim@tools.test", Kind: KindTrialEnded,
+			TrialEndsAt: time.Date(2026, 12, 7, 9, 0, 0, 0, la)},
+	}}
+	m := &fakeMail{}
+	tm := newMailer(store, m, now)
+
+	n, err := tm.RunOnce(context.Background())
+	if err != nil || n != 2 || len(m.sent) != 2 {
+		t.Fatalf("first run: sent %d, err %v", n, err)
+	}
+	ending, ended := m.sent[0], m.sent[1]
+	if ending.To != "ana@rivera.test" || ending.Subject != "Your AumKeeper trial ends in 3 days" || ending.ReplyTo != "help@aumkeeper.test" {
+		t.Errorf("reminder header %+v", ending)
+	}
+	for _, want := range []string{"Rivera Coffee ends on Friday, December 11", "$69 a month", "https://aumkeeper.test/billing",
+		"pay in person", "rate a finished task", "https://aumkeeper.test/performance", "Just reply to this email"} {
+		if !strings.Contains(ending.Body, want) {
+			t.Errorf("reminder body missing %q:\n%s", want, ending.Body)
+		}
+	}
+	if ended.Subject != "Your AumKeeper trial has ended. Nothing was deleted" || !strings.Contains(ended.Body, "ended on Monday, December 7") ||
+		!strings.Contains(ended.Body, "Everything you added is still there") {
+		t.Errorf("follow-up %q:\n%s", ended.Subject, ended.Body)
+	}
+
+	// The store still lists them (another machine's view), but the claims
+	// stop a second send.
+	if n, _ := tm.RunOnce(context.Background()); n != 0 || len(m.sent) != 2 {
+		t.Fatalf("second run sent %d more", n)
+	}
+}
+
+func TestRunOnceRetriesFailedSends(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, la)
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{
+		{WorkspaceID: 3, OwnerEmail: "x@shop.test", Kind: KindTrialEnding, TrialEndsAt: now.Add(30 * time.Hour)},
+	}}
+	m := &fakeMail{fail: map[string]bool{"x@shop.test": true}}
+	tm := newMailer(store, m, now)
+	if n, err := tm.RunOnce(context.Background()); n != 0 || err != nil || len(store.released) != 1 {
+		t.Fatalf("failed send: n %d err %v released %v", n, err, store.released)
+	}
+	m.fail = nil
+	if n, _ := tm.RunOnce(context.Background()); n != 1 {
+		t.Fatalf("retry sent %d, want 1", n)
+	}
+	if got := m.sent[0].Subject; got != "Your AumKeeper trial ends tomorrow" {
+		t.Errorf("subject %q", got)
+	}
+	if !strings.Contains(m.sent[0].Body, "for your business ends") {
+		t.Errorf("blank business name should read naturally:\n%s", m.sent[0].Body)
+	}
+}
+
+func TestNotReadyDoesNothing(t *testing.T) {
+	store := &fakeStore{claimed: map[string]bool{}, due: []TrialCandidate{{WorkspaceID: 1, OwnerEmail: "a@b.test", Kind: KindTrialEnded}}}
+	for name, tm := range map[string]*TrialMailer{
+		"nil":             nil,
+		"mail not set up": {Store: store, Mail: mail.Disabled{}, BaseURL: "https://x.test"},
+		"no base url":     {Store: store, Mail: &fakeMail{}},
+	} {
+		if tm.Ready() {
+			t.Errorf("%s: Ready", name)
+		}
+		if n, err := tm.RunOnce(context.Background()); n != 0 || err != nil {
+			t.Errorf("%s: sent %d, err %v", name, n, err)
+		}
+	}
+	if len(store.claimed) != 0 {
+		t.Error("nothing should be claimed when emails can't go out")
+	}
+}
+
+func TestComposeWithoutReplyTo(t *testing.T) {
+	tm := &TrialMailer{BaseURL: "https://aumkeeper.test", Loc: la}
+	msg := tm.Compose(TrialCandidate{OwnerEmail: "a@b.test", Kind: KindTrialEnding,
+		TrialEndsAt: time.Date(2026, 12, 9, 9, 0, 0, 0, la),
+		Activation:  domain.Activation{true, true, true, true, true}}, time.Date(2026, 12, 8, 23, 0, 0, 0, la))
+	if strings.Contains(msg.Body, "reply to this email") || !strings.Contains(msg.Body, "https://aumkeeper.test/help") {
+		t.Errorf("without a reply-to, point to help:\n%s", msg.Body)
+	}
+	if strings.Contains(msg.Body, "one thing worth trying") {
+		t.Errorf("only payment left: no extra step to suggest:\n%s", msg.Body)
+	}
+	if msg.Subject != "Your AumKeeper trial ends tomorrow" {
+		t.Errorf("subject %q", msg.Subject)
+	}
+}
+
+func TestWhenLeft(t *testing.T) {
+	now := time.Date(2026, 3, 7, 22, 0, 0, 0, la) // DST starts Mar 8
+	for end, want := range map[time.Time]string{
+		time.Date(2026, 3, 7, 23, 0, 0, 0, la):  "today",
+		time.Date(2026, 3, 8, 9, 0, 0, 0, la):   "tomorrow",
+		time.Date(2026, 3, 10, 1, 0, 0, 0, la):  "in 3 days",
+		time.Date(2026, 3, 9, 23, 59, 0, 0, la): "in 2 days",
+	} {
+		if got := whenLeft(end, now, la); got != want {
+			t.Errorf("whenLeft(%v) = %q, want %q", end, got, want)
+		}
+	}
+}
+
+func TestRunStopsWithContext(t *testing.T) {
+	store := &fakeStore{claimed: map[string]bool{}}
+	tm := newMailer(store, &fakeMail{}, time.Now())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { tm.Run(ctx, time.Millisecond, time.Millisecond); close(done) }()
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run did not stop when its context ended")
+	}
+}
