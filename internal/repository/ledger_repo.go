@@ -61,9 +61,9 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 		         ELSE '' END,
 		       p.amount::float8, i.id, i.number, 0
 		FROM invoice_payments p
-		JOIN invoices i ON i.id = p.invoice_id
-		JOIN orders o ON o.id = i.order_id
-		JOIN customers c ON c.id = o.customer_id
+		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id
+		JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
+		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $2 AND $3
 		UNION ALL
 		SELECT 0, paid_on, 'expense', 'Payroll',
