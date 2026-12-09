@@ -84,18 +84,24 @@ jobs:
         # One package at a time: the database tests share one database.
         run: |
           set -o pipefail
-          go test -p 1 -count=1 -covermode=atomic -coverprofile=coverage.out ./... | tee test.out
+          # -coverpkg counts code exercised by any package's tests (most
+          # handlers are tested end to end from cmd/myapp).
+          go test -p 1 -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./... | tee test.out
       - name: Summary
         if: always()
         run: |
           {
-            echo "### Test coverage"
+            echo "### Test coverage (all app code, any test)"
             echo
             echo "Total: \`$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')\`"
             echo
-            echo "| Package | Coverage |"
-            echo "|---|---|"
-            grep -E '^(ok|FAIL)' test.out | awk '{pct="—"; for(i=1;i<=NF;i++) if($i=="coverage:") pct=$(i+1); print "| " $2 " | " pct " |"}'
+            echo "<details><summary>Least-covered files</summary>"
+            echo
+            echo '| File | Coverage |'
+            echo '|---|---|'
+            # Average function coverage per file, lowest first.
+            go tool cover -func=coverage.out | grep -v '^total:' | awk '{split($1,a,":"); f=a[1]; sub(/%/,"",$NF); s[f]+=$NF; n[f]++} END {for (f in s) printf "%.1f %s\n", s[f]/n[f], f}' | sort -n | head -25 | awk '{print "| " $2 " | " $1 "% |"}'
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
