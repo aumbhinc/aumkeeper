@@ -72,8 +72,14 @@ func NewGuestCheckoutHandler(db repository.CommerceDB, signingKeys ...[]byte) ht
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if view.Subtotal > 999999999999 {
+			http.Error(w, "Order exceeds checkout limit", http.StatusBadRequest)
+			return
+		}
+		unitPrices := make([]int64, 0, len(view.Lines))
 		prices := make([]domain.PriceLine, 0, len(view.Lines))
 		for _, line := range view.Lines {
+			unitPrices = append(unitPrices, line.Price)
 			prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
 		}
 		_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
@@ -83,7 +89,7 @@ func NewGuestCheckoutHandler(db repository.CommerceDB, signingKeys ...[]byte) ht
 		}
 		view.Tax, view.Total = totals.Tax, totals.Total
 		if len(key) >= 32 {
-			view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total}, time.Now())
+			view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
 			if err != nil {
 				http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 				return
