@@ -384,9 +384,14 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
+		publishing := protect(handlers.NewPublishingHandler(pool))
+		mux.Handle("GET /online-store/products", publishing)
+		mux.Handle("POST /online-store/products", publishing)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)
+		mux.HandleFunc("GET /online-store/products", dbUnavailable)
+		mux.HandleFunc("POST /online-store/products", dbUnavailable)
 	}
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
