@@ -25,14 +25,15 @@ var (
 		"cancelled": "Order cancelled.",
 	}
 	billingErrors = map[string]string{
-		"forbidden": "Only the workspace owner or an admin can manage billing.",
-		"disabled":  "Online payment isn't set up yet. Please contact support to subscribe.",
-		"stripe":    "We couldn't reach our payment provider. Please try again in a minute.",
-		"noaccount": "There is no billing account yet. Subscribe first.",
-		"plan":      "That plan can't be paid online yet. Place an order and pay in person instead.",
-		"pending":   "You already have an order waiting. Cancel it first to change it.",
-		"noorder":   "That order is no longer open.",
-		"locations": "Enter how many locations the plan should cover.",
+		"forbidden":        "Only the workspace owner or an admin can manage billing.",
+		"disabled":         "Online payment isn't set up yet. Please contact support to subscribe.",
+		"stripe":           "We couldn't reach our payment provider. Please try again in a minute.",
+		"noaccount":        "There is no billing account yet. Subscribe first.",
+		"plan":             "That plan can't be paid online yet. Place an order and pay in person instead.",
+		"pending":          "You already have an order waiting. Cancel it first to change it.",
+		"checkout_pending": "A card checkout is already open. Return to it or wait up to an hour to choose different terms.",
+		"noorder":          "That order is no longer open.",
+		"locations":        "Enter how many locations the plan should cover.",
 	}
 )
 
@@ -144,6 +145,8 @@ func (h *BillingHandler) redirect(w http.ResponseWriter, r *http.Request, url st
 		http.Redirect(w, r, "/billing?err=disabled", http.StatusSeeOther)
 	case errors.Is(err, services.ErrNoBillingAccount):
 		http.Redirect(w, r, "/billing?err=noaccount", http.StatusSeeOther)
+	case errors.Is(err, services.ErrCheckoutPending):
+		http.Redirect(w, r, "/billing?err=checkout_pending", http.StatusSeeOther)
 	case errors.Is(err, services.ErrPlanUnavailable), errors.Is(err, services.ErrInvalidInput):
 		http.Redirect(w, r, "/billing?err=plan", http.StatusSeeOther)
 	case errors.As(err, new(services.OrderErrors)):
@@ -231,6 +234,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		}
 	}
 	view.HasPortal = sub.StripeCustomerID != ""
+	view.CardSubscriptionOpen = sub.CardSubscriptionOpen()
 	if view.Paid {
 		if plan, ok := domain.PlanByKey(sub.Plan); ok {
 			view.CurrentPlan = plan.Name
@@ -258,7 +262,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		switch {
 		case !view.CanManage:
 			view.Error = billingErrors["forbidden"]
-		case !view.Paid:
+		case !view.Paid && !view.CardSubscriptionOpen:
 			locations, _ := strconv.Atoi(q.Get("locations"))
 			quote, err := h.Service.CheckoutQuote(key, locations)
 			var invalid services.OrderErrors
@@ -402,8 +406,13 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	payload, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "webhook too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "read error", http.StatusBadRequest)
 		return
 	}

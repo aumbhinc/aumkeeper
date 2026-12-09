@@ -37,9 +37,9 @@ func TestRecurringRate(t *testing.T) {
 
 func TestStatusFromStripe(t *testing.T) {
 	for stripe, want := range map[string]string{
-		"active": "active", "trialing": "active", "past_due": "past_due",
+		"active": "active", "trialing": "trialing", "past_due": "past_due",
 		"canceled": "canceled", "unpaid": "canceled", "incomplete_expired": "canceled",
-		"paused": "canceled", "incomplete": "", "something_new": "canceled",
+		"paused": "canceled", "incomplete": "", "something_new": "",
 	} {
 		if got := StatusFromStripe(stripe); got != want {
 			t.Errorf("%s -> %q, want %q", stripe, got, want)

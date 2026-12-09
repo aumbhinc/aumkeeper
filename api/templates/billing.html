@@ -24,7 +24,7 @@
 
         {{ with .Billing }}
         {{ if .PlanEnded }}
-        <p>Your plan has ended. Everything you entered is safe and you can still view it. Choose a plan below to start saving changes again.</p>
+        <p>Your plan has ended. Everything you entered is safe and you can still view it. {{ if .CardSubscriptionOpen }}Manage your subscription to restore access.{{ else }}Choose a plan below to start saving changes again.{{ end }}</p>
         {{ else if and .PaymentDue .PayInPerson }}
         <p>Your paid period has ended. Everything still works for up to 14 more days: place an order below to renew.</p>
         {{ else if .PaymentDue }}
@@ -32,7 +32,7 @@
         {{ else if .Paid }}
         <p>Your subscription is active. Thank you for using AumKeeper.</p>
         {{ else }}
-        <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}). Subscribe any time; you won't lose anything you've entered.</p>
+        <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}).{{ if not .CardSubscriptionOpen }} Subscribe any time; you won't lose anything you've entered.{{ end }}</p>
         {{ end }}
 
         {{ if .Paid }}
@@ -46,7 +46,7 @@
 
         <div class="billing-actions">
         {{ if .CanManage }}
-            {{ if and .Paid (not .PayInPerson) }}
+            {{ if .CardSubscriptionOpen }}
             <form method="POST" action="/billing/portal">
                 <button class="btn btn-primary" type="submit">{{ if .PaymentDue }}Update payment method{{ else }}Manage billing{{ end }}</button>
             </form>
@@ -100,7 +100,7 @@
             <ul>{{ range .Includes }}<li>{{ . }}</li>{{ end }}</ul>
             {{ if .Current }}
             <p class="badge">Your plan</p>
-            {{ else if and $b.CanManage .CardEnabled (not $b.Paid) }}
+            {{ else if and $b.CanManage .CardEnabled (not $b.Paid) (not $b.CardSubscriptionOpen) }}
             <form method="GET" action="/billing#checkout-review" class="plan-form">
                 <input type="hidden" name="review" value="{{ .Key }}">
                 {{ if .PerLocation }}<label>Locations <input type="number" name="locations" min="1" max="500" value="1" required></label>{{ end }}

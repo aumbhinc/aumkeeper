@@ -139,28 +139,26 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if p := stripe.checkout[len(stripe.checkout)-1]; p.PriceID != "price_spec" || p.Quantity != 3 {
 		t.Errorf("checkout params: %+v", p)
 	}
-	if loc := do(card, http.MethodPost, "/billing/checkout", url.Values{"plan": {"standard"}, "locations": {"9"}, "quote": {"standard:1:6900:month"}}).Header().Get("Location"); loc != "https://checkout.stripe.test/session" {
-		t.Fatalf("standard checkout: %q", loc)
-	}
-	if p := stripe.checkout[len(stripe.checkout)-1]; p.PriceID != "price_std" || p.Quantity != 1 {
-		t.Errorf("standard is always one location: %+v", p)
+	if loc := do(card, http.MethodPost, "/billing/checkout", url.Values{"plan": {"standard"}, "locations": {"9"}, "quote": {"standard:1:6900:month"}}).Header().Get("Location"); loc != "/billing?err=checkout_pending" {
+		t.Fatalf("second plan before checkout expires: %q", loc)
 	}
 	// Stripe's subscription decides the plan and locations.
 	sub := billing.Subscription{ID: "sub_spec", Customer: "cus_test", Status: "active"}
+	sub.Metadata.WorkspaceID = strconv.Itoa(card.Workspace.ID)
 	sub.Items.Data = []billing.SubscriptionItem{{Quantity: 3}}
 	sub.Items.Data[0].Price = stripe.prices["price_spec"]
 	stripe.subs["sub_spec"] = sub
-	deliver := func(eventID, subscriptionID string) int {
+	deliver := func(eventID, eventType, subscriptionID string) int {
 		t.Helper()
-		obj, _ := json.Marshal(map[string]string{"subscription": subscriptionID})
-		payload, _ := json.Marshal(map[string]any{"id": eventID, "type": "checkout.session.completed", "data": map[string]json.RawMessage{"object": obj}})
+		obj, _ := json.Marshal(map[string]string{"id": subscriptionID, "subscription": subscriptionID})
+		payload, _ := json.Marshal(map[string]any{"id": eventID, "type": eventType, "data": map[string]json.RawMessage{"object": obj}})
 		req := httptest.NewRequest(http.MethodPost, "/stripe/webhook", strings.NewReader(string(payload)))
 		req.Header.Set("Stripe-Signature", billing.Sign(payload, testWebhookSecret, time.Now()))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	if code := deliver("evt_spec", "sub_spec"); code != http.StatusOK {
+	if code := deliver("evt_spec", "checkout.session.completed", "sub_spec"); code != http.StatusOK {
 		t.Fatalf("specialist webhook: %d", code)
 	}
 	if s := subOf(card); s.Status != domain.SubActive || s.Plan != domain.PlanSpecialist || s.Locations != 3 ||
@@ -169,6 +167,24 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	}
 	if page := do(card, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "Specialist plan") || !strings.Contains(page, "$1,500.00/week") {
 		t.Error("paid page should show the plan, locations and total")
+	}
+	for _, step := range []struct {
+		status    string
+		eventType string
+		access    domain.Access
+	}{
+		{domain.SubPastDue, "customer.subscription.updated", domain.AccessGrace},
+		{domain.SubActive, "customer.subscription.updated", domain.AccessFull},
+		{domain.SubCanceled, "customer.subscription.deleted", domain.AccessReadOnly},
+	} {
+		sub.Status = step.status
+		stripe.subs["sub_spec"] = sub
+		if code := deliver("evt_spec_"+step.status, step.eventType, sub.ID); code != http.StatusOK {
+			t.Fatalf("specialist %s: %d", step.status, code)
+		}
+		if saved := subOf(card); saved.Access(time.Now()) != step.access || saved.Status != step.status || saved.Rate.Interval != domain.BillingWeek {
+			t.Fatalf("specialist %s: %+v", step.status, saved)
+		}
 	}
 
 	legacy := newAccount(t, ctx, pool, "legacy@example.com")
@@ -181,7 +197,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	legacySub.Items.Data = []billing.SubscriptionItem{{Quantity: 2, Price: stripePrice("price_archived", 200000, "month")}}
 	legacySub.Items.Data[0].Price.Active = false
 	stripe.subs["sub_legacy"] = legacySub
-	if code := deliver("evt_legacy", "sub_legacy"); code != http.StatusOK {
+	if code := deliver("evt_legacy", "customer.subscription.updated", "sub_legacy"); code != http.StatusOK {
 		t.Fatalf("legacy specialist webhook: %d", code)
 	}
 	if s := subOf(legacy); s.Plan != domain.PlanSpecialist || s.Rate != domain.LegacySpecialistRate() {
@@ -249,6 +265,19 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	}
 	if page := do(shop, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "paid in person through") {
 		t.Error("billing page should show the paid-through day")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET stripe_customer_id = 'cus_old_shop',
+		stripe_subscription_id = 'sub_old_shop' WHERE workspace_id = $1`, shop.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	oldShop := billing.Subscription{ID: "sub_old_shop", Customer: "cus_old_shop", Status: "active"}
+	oldShop.Items.Data = []billing.SubscriptionItem{{Quantity: 1, Price: stripe.prices["price_std"]}}
+	stripe.subs[oldShop.ID] = oldShop
+	if code := deliver("evt_old_shop", "customer.subscription.updated", oldShop.ID); code != http.StatusOK {
+		t.Fatalf("late card event: %d", code)
+	}
+	if current := subOf(shop); current.PaymentMethod != domain.PayInPerson || current.PaidThrough == nil || !current.PaidThrough.Equal(want) {
+		t.Fatalf("late card event changed paid-through terms: %+v", current)
 	}
 
 	// A renewal adds on to the days already paid for.

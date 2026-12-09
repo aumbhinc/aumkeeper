@@ -20,15 +20,20 @@ func fakeStripe(t *testing.T, h http.HandlerFunc) *Client {
 }
 
 func TestCheckoutSendsTheRightRequest(t *testing.T) {
+	expiration := time.Unix(1_800_000_000, 0)
 	c := fakeStripe(t, func(w http.ResponseWriter, r *http.Request) {
 		if user, _, _ := r.BasicAuth(); user != "sk_test_123" {
 			t.Errorf("auth user %q", user)
+		}
+		if got := r.Header.Get("Idempotency-Key"); got != "checkout-42" {
+			t.Errorf("idempotency key %q", got)
 		}
 		r.ParseForm()
 		for k, want := range map[string]string{
 			"mode": "subscription", "customer": "cus_1", "line_items[0][price]": "price_1",
 			"client_reference_id": "42", "subscription_data[metadata][workspace_id]": "42",
 			"success_url": "https://app/ok", "cancel_url": "https://app/no",
+			"expires_at": "1800000000", "line_items[0][quantity]": "3",
 		} {
 			if got := r.PostForm.Get(k); got != want {
 				t.Errorf("%s = %q, want %q", k, got, want)
@@ -37,11 +42,33 @@ func TestCheckoutSendsTheRightRequest(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]string{"url": "https://checkout.stripe.com/x"})
 	})
 	u, err := c.CreateCheckoutSession(context.Background(), CheckoutParams{
-		CustomerID: "cus_1", PriceID: "price_1", WorkspaceID: 42,
+		CustomerID: "cus_1", PriceID: "price_1", WorkspaceID: 42, Quantity: 3,
 		SuccessURL: "https://app/ok", CancelURL: "https://app/no",
+		ExpiresAt: expiration, IdempotencyKey: "checkout-42",
 	})
 	if err != nil || u != "https://checkout.stripe.com/x" {
 		t.Fatalf("%q %v", u, err)
+	}
+}
+
+func TestHasOpenSubscriptionChecksAllPages(t *testing.T) {
+	c := fakeStripe(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/subscriptions" || q.Get("customer") != "cus_1" || q.Get("status") != "all" {
+			t.Errorf("unexpected subscription list request: %s %s", r.Method, r.URL)
+		}
+		switch q.Get("starting_after") {
+		case "":
+			_, _ = w.Write([]byte(`{"data":[{"id":"sub_old","status":"canceled"}],"has_more":true}`))
+		case "sub_old":
+			_, _ = w.Write([]byte(`{"data":[{"id":"sub_new","status":"incomplete"}],"has_more":false}`))
+		default:
+			t.Errorf("bad cursor: %s", q.Get("starting_after"))
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	if open, err := c.HasOpenSubscription(context.Background(), "cus_1"); err != nil || !open {
+		t.Fatalf("listed subscriptions: open=%v err=%v", open, err)
 	}
 }
 

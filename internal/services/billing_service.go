@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,7 @@ type StripeAPI interface {
 	CreatePortalSession(ctx context.Context, customerID, returnURL string) (string, error)
 	GetPrice(ctx context.Context, id string) (billing.Price, error)
 	GetSubscription(ctx context.Context, id string) (billing.Subscription, error)
+	HasOpenSubscription(ctx context.Context, customerID string) (bool, error)
 }
 
 // BillingConfig is the Stripe setup, from the environment.
@@ -41,10 +43,6 @@ type BillingConfig struct {
 	AdminEmails []string
 }
 
-// PaidPlan is the plan name stored for a paying workspace with an
-// unknown price.
-const PaidPlan = domain.PlanStandard
-
 var (
 	// ErrBillingDisabled is returned when Stripe is not configured.
 	ErrBillingDisabled = errors.New("billing is not set up")
@@ -57,7 +55,8 @@ var (
 	// Stripe price is not configured.
 	ErrPlanUnavailable = errors.New("this plan can't be paid online yet")
 	// ErrCheckoutReview means the checkout form didn't confirm these terms.
-	ErrCheckoutReview = errors.New("review the current checkout total")
+	ErrCheckoutReview  = errors.New("review the current checkout total")
+	ErrCheckoutPending = errors.New("a different card checkout is already open")
 	// ErrOrderPending is returned when a workspace already has an open
 	// in-person order.
 	ErrOrderPending = errors.New("you already have an order waiting")
@@ -207,7 +206,7 @@ func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, p
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return "", err
 	}
-	if sub.Status == domain.SubActive || sub.Status == domain.SubPastDue {
+	if sub.Status == domain.SubActive || sub.Status == domain.SubPastDue || sub.CardSubscriptionOpen() {
 		return "", ErrAlreadySubscribed
 	}
 	if confirmation != quote.Confirmation() {
@@ -234,14 +233,32 @@ func (s *BillingService) CheckoutURL(ctx context.Context, acct domain.Account, p
 			return "", err
 		}
 	}
+	open, err := s.stripe.HasOpenSubscription(ctx, customer)
+	if err != nil {
+		return "", fmt.Errorf("check stripe subscriptions: %w", err)
+	}
+	if open {
+		return "", ErrAlreadySubscribed
+	}
+	attempt, err := s.repo.ReserveStripeCheckout(ctx, ws.ID, priceID, quote.Locations, s.now())
+	switch {
+	case errors.Is(err, repository.ErrStripeSubscriptionOpen):
+		return "", ErrAlreadySubscribed
+	case errors.Is(err, repository.ErrStripeCheckoutPending):
+		return "", ErrCheckoutPending
+	case err != nil:
+		return "", err
+	}
 
 	return s.stripe.CreateCheckoutSession(ctx, billing.CheckoutParams{
-		CustomerID:  customer,
-		PriceID:     priceID,
-		Quantity:    quote.Locations,
-		WorkspaceID: ws.ID,
-		SuccessURL:  s.cfg.BaseURL + "/billing?msg=thanks",
-		CancelURL:   s.cfg.BaseURL + "/billing",
+		CustomerID:     customer,
+		PriceID:        priceID,
+		Quantity:       quote.Locations,
+		WorkspaceID:    ws.ID,
+		SuccessURL:     s.cfg.BaseURL + "/billing?msg=thanks",
+		CancelURL:      s.cfg.BaseURL + "/billing",
+		ExpiresAt:      attempt.ExpiresAt,
+		IdempotencyKey: "aumkeeper-checkout-" + customer + "-" + strconv.FormatInt(attempt.ID, 10),
 	})
 }
 
@@ -273,105 +290,132 @@ func (s *BillingService) HandleWebhook(ctx context.Context, payload []byte, sign
 		return err
 	}
 
-	fresh, err := s.repo.RecordEvent(ctx, ev.ID, ev.Type)
-	if err != nil {
-		return err
-	}
-	if !fresh {
-		return nil // already applied
-	}
-	auditCtx := domain.WithAuditActor(ctx, domain.AuditActor{Source: "stripe"})
-	if err := s.applyEvent(auditCtx, ev); err != nil {
-		// Let Stripe's retry apply it.
-		if ferr := s.repo.ForgetEvent(ctx, ev.ID); ferr != nil {
-			log.Printf("❌ forget stripe event %s: %v", ev.ID, ferr)
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *BillingService) applyEvent(ctx context.Context, ev billing.Event) error {
 	var obj struct {
 		ID           string `json:"id"`
 		Subscription string `json:"subscription"`
+		Customer     string `json:"customer"`
+		Mode         string `json:"mode"`
+	}
+	switch ev.Type {
+	case "checkout.session.completed", "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
+	default:
+		return nil // not an event we use
 	}
 	if err := json.Unmarshal(ev.Data.Object, &obj); err != nil {
 		return fmt.Errorf("decode %s: %w", ev.Type, err)
 	}
-
-	var subID string
-	switch ev.Type {
-	case "checkout.session.completed":
+	subID := obj.ID
+	if ev.Type == "checkout.session.completed" {
+		if obj.Mode != "" && obj.Mode != "subscription" {
+			return nil // merchant checkout never provisions a SaaS subscription
+		}
 		subID = obj.Subscription
-	case "customer.subscription.created",
-		"customer.subscription.updated",
-		"customer.subscription.deleted":
-		subID = obj.ID
-	default:
-		return nil // not an event we use
 	}
 	if subID == "" {
 		return nil
 	}
 
+	ctx = domain.WithAuditActor(ctx, domain.AuditActor{Source: "stripe"})
+	return s.repo.ProcessStripeEvent(ctx, ev.ID, ev.Type, subID, func(store repository.StripeEventStore) error {
+		return s.refreshStripeSubscription(ctx, store, subID, obj.Customer)
+	})
+}
+
+func (s *BillingService) refreshStripeSubscription(ctx context.Context, store repository.StripeEventStore, subID, eventCustomer string) error {
 	// Events can arrive late or out of order, so read the subscription's
 	// current state from Stripe instead of trusting the event's copy.
 	sub, err := s.stripe.GetSubscription(ctx, subID)
 	if err != nil {
 		return fmt.Errorf("get stripe subscription %s: %w", subID, err)
 	}
+	if sub.ID != subID || sub.Customer == "" || (eventCustomer != "" && sub.Customer != eventCustomer) {
+		return errors.New("stripe returned an inconsistent subscription identity")
+	}
 	status := StatusFromStripe(sub.Status)
 	if status == "" {
-		return nil // first payment still in progress; a later event follows
+		return nil
 	}
-	plan, locations := PaidPlan, 1
-	option, _ := domain.PlanByKey(plan)
-	rate := option.Rate
-	if len(sub.Items.Data) > 0 {
-		item := sub.Items.Data[0]
-		stripeRate, known := recurringRate(item.Price)
-		if (item.Price.ID != "" && item.Price.ID == s.cfg.SpecialistPriceID) ||
-			(known && stripeRate == domain.LegacySpecialistRate()) {
-			plan = domain.PlanSpecialist
-			locations = max(1, item.Quantity)
-			option, _ = domain.PlanByKey(plan)
-			rate = option.Rate
-		}
-		if known {
-			rate = stripeRate
-		}
-	}
-	if status == domain.SubCanceled {
-		plan = "none"
-		rate = domain.BillingRate{Interval: domain.BillingMonth}
-	}
-	ws, err := s.repo.ApplyStripe(ctx, sub.Customer, sub.ID, status, plan, locations, rate)
+	workspaceID, current, err := store.LockCustomer(ctx, sub.Customer)
 	if errors.Is(err, repository.ErrNotFound) {
-		// Not one of our customers, or an old subscription replaced by a
-		// newer one. Nothing to change; retrying would not help.
-		log.Printf("⚠️ stripe %s: no workspace changed for customer %s subscription %s", ev.Type, sub.Customer, sub.ID)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	log.Printf("💳 workspace %d subscription is now %s (%s)", ws, status, ev.Type)
-	return nil
+
+	sameSubscription := current.StripeSubscriptionID == sub.ID
+	metadataWorkspace := sub.Metadata.WorkspaceID
+	if metadataWorkspace != strconv.Itoa(workspaceID) && (metadataWorkspace != "" || !sameSubscription) {
+		log.Printf("Stripe subscription ignored: workspace metadata did not match")
+		return nil
+	}
+	if current.PaymentMethod == domain.PayInPerson &&
+		(current.Status != domain.SubCanceled || sameSubscription || status == domain.SubCanceled) {
+		return nil
+	}
+	if !sameSubscription && (current.CardSubscriptionOpen() || status == domain.SubCanceled || status == domain.SubPastDue) {
+		return nil
+	}
+
+	update := domain.Subscription{Status: status, StripeSubscriptionID: sub.ID, Plan: current.Plan,
+		Locations: current.Locations, Rate: current.Rate}
+	if status == domain.SubCanceled {
+		// Terminal events still take effect when an existing price was archived.
+		update.Plan = "none"
+	} else {
+		plan, quantity, rate, ok := s.subscriptionTerms(sub, current, sameSubscription)
+		if !ok {
+			log.Printf("Stripe subscription ignored: unrecognized price, interval, or quantity for workspace %d", workspaceID)
+			return nil
+		}
+		update.Plan, update.Locations, update.Rate = plan, quantity, rate
+	}
+	if status == domain.SubTrialing {
+		if sub.TrialEnd <= 0 {
+			return errors.New("stripe trial is missing its end date")
+		}
+		update.TrialEndsAt = time.Unix(sub.TrialEnd, 0)
+	}
+	return store.SaveSubscription(ctx, workspaceID, update)
+}
+
+func (s *BillingService) subscriptionTerms(sub billing.Subscription, current domain.Subscription, sameSubscription bool) (string, int, domain.BillingRate, bool) {
+	if len(sub.Items.Data) != 1 || sub.Items.HasMore {
+		return "", 0, domain.BillingRate{}, false
+	}
+	item := sub.Items.Data[0]
+	rate, ok := recurringRate(item.Price)
+	if !ok || item.Price.ID == "" {
+		return "", 0, domain.BillingRate{}, false
+	}
+	for _, plan := range domain.Plans {
+		configured := item.Price.ID == s.priceFor(plan.Key) && rate == plan.Rate
+		// A previously linked subscription can keep its existing terms, even
+		// when its price was archived or a new price ID was configured.
+		existing := sameSubscription && current.Plan == plan.Key && current.Rate == rate
+		if !configured && !existing {
+			continue
+		}
+		quantity, valid := checkLocations(plan, item.Quantity)
+		return plan.Key, quantity, rate, valid && quantity == item.Quantity
+	}
+	return "", 0, domain.BillingRate{}, false
 }
 
 // StatusFromStripe maps a Stripe subscription status to the app's. It
 // returns "" for "incomplete": the first payment is still in progress.
 func StatusFromStripe(stripeStatus string) string {
 	switch stripeStatus {
-	case "active", "trialing":
+	case "active":
 		return domain.SubActive
+	case "trialing":
+		return domain.SubTrialing
 	case "past_due":
 		return domain.SubPastDue
-	case "incomplete":
-		return ""
-	default: // canceled, unpaid, incomplete_expired, paused
+	case "canceled", "unpaid", "incomplete_expired", "paused":
 		return domain.SubCanceled
+	default: // incomplete or a status the app does not yet recognize
+		return ""
 	}
 }
 

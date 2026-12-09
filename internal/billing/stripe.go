@@ -108,12 +108,14 @@ func (c *Client) CreateCustomer(ctx context.Context, workspaceID int, email, nam
 
 // CheckoutParams describe a subscription checkout page.
 type CheckoutParams struct {
-	CustomerID  string
-	PriceID     string
-	Quantity    int // units of the price, e.g. locations; 0 means 1
-	WorkspaceID int
-	SuccessURL  string
-	CancelURL   string
+	CustomerID     string
+	PriceID        string
+	Quantity       int // units of the price, e.g. locations; 0 means 1
+	WorkspaceID    int
+	SuccessURL     string
+	CancelURL      string
+	ExpiresAt      time.Time
+	IdempotencyKey string
 }
 
 // CreateCheckoutSession returns the URL of a Stripe-hosted page where the
@@ -132,10 +134,13 @@ func (c *Client) CreateCheckoutSession(ctx context.Context, p CheckoutParams) (s
 		"cancel_url":            {p.CancelURL},
 		"allow_promotion_codes": {"true"},
 	}
+	if !p.ExpiresAt.IsZero() {
+		form.Set("expires_at", strconv.FormatInt(p.ExpiresAt.Unix(), 10))
+	}
 	var out struct {
 		URL string `json:"url"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/v1/checkout/sessions", form, "", &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/checkout/sessions", form, p.IdempotencyKey, &out); err != nil {
 		return "", err
 	}
 	if out.URL == "" {
@@ -165,11 +170,13 @@ type Subscription struct {
 	ID       string `json:"id"`
 	Customer string `json:"customer"`
 	Status   string `json:"status"`
+	TrialEnd int64  `json:"trial_end"`
 	Metadata struct {
 		WorkspaceID string `json:"workspace_id"`
 	} `json:"metadata"`
 	Items struct {
-		Data []SubscriptionItem `json:"data"`
+		Data    []SubscriptionItem `json:"data"`
+		HasMore bool               `json:"has_more"`
 	} `json:"items"`
 }
 
@@ -208,6 +215,32 @@ func (c *Client) GetSubscription(ctx context.Context, id string) (Subscription, 
 	var out Subscription
 	err := c.do(ctx, http.MethodGet, "/v1/subscriptions/"+url.PathEscape(id), nil, "", &out)
 	return out, err
+}
+
+// HasOpenSubscription also checks Stripe when the local webhook is delayed.
+func (c *Client) HasOpenSubscription(ctx context.Context, customerID string) (bool, error) {
+	query := url.Values{"customer": {customerID}, "status": {"all"}, "limit": {"100"}}
+	for {
+		var page struct {
+			Data    []Subscription `json:"data"`
+			HasMore bool           `json:"has_more"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/v1/subscriptions?"+query.Encode(), nil, "", &page); err != nil {
+			return false, err
+		}
+		for _, sub := range page.Data {
+			if sub.Status != "canceled" && sub.Status != "incomplete_expired" {
+				return true, nil
+			}
+		}
+		if !page.HasMore {
+			return false, nil
+		}
+		if len(page.Data) == 0 || page.Data[len(page.Data)-1].ID == "" || page.Data[len(page.Data)-1].ID == query.Get("starting_after") {
+			return false, errors.New("stripe subscriptions: invalid page cursor")
+		}
+		query.Set("starting_after", page.Data[len(page.Data)-1].ID)
+	}
 }
 
 // Event is a webhook event from Stripe.
