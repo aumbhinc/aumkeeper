@@ -119,6 +119,18 @@ func TestOrderRepositoryIntegration(t *testing.T) {
 		t.Fatalf("other workspace list: %v %d", err, len(l))
 	}
 
+	// A foreign workspace cannot read or cancel an open order.
+	if _, err := repo.Get(ctx, other.ID, o1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other workspace order detail: got %v", err)
+	}
+	if err := repo.SetStatus(ctx, other.ID, o1.ID, "cancelled"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other workspace open order cancellation: got %v", err)
+	}
+	unchanged, err := repo.Get(ctx, ws.ID, o1.ID)
+	if err != nil || unchanged.Status != "open" || stock(rice.ID) != 5 || stock(oil.ID) != 2 {
+		t.Fatalf("foreign cancellation changed owner order or stock: %+v, err %v", unchanged, err)
+	}
+
 	// Cancel puts stock back; closed orders cannot change again.
 	if err := repo.SetStatus(ctx, ws.ID, o1.ID, "cancelled"); err != nil {
 		t.Fatal(err)

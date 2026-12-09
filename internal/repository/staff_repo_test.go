@@ -144,6 +144,14 @@ func TestStaffRepositoryEditDelete(t *testing.T) {
 	if err := repo.Delete(ctx, other.ID, jane.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-workspace delete: %v", err)
 	}
+	// Failed foreign mutations must leave compensation and sealed identifiers intact.
+	ownerStaff, err := repo.Get(ctx, ws.ID, jane.ID)
+	if err != nil || ownerStaff.Wage != 22 || ownerStaff.SSN != "" || ownerStaff.SSNLast4 != "1111" {
+		t.Fatal("foreign mutation changed owner staff or exposed sensitive data")
+	}
+	if err := pool.QueryRow(ctx, "SELECT ssn FROM staff WHERE id = $1 AND workspace_id = $2", jane.ID, ws.ID).Scan(&storedSSN); err != nil || storedSSN != "v1:sealed-new" {
+		t.Fatal("foreign mutation changed stored identifier")
+	}
 	if _, err := pool.Exec(ctx, "INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, NOW())", jane.ID); err != nil {
 		t.Fatal(err)
 	}
