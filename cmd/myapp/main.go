@@ -20,6 +20,7 @@ import (
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/digest"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/mail"
@@ -132,6 +133,17 @@ func main() {
 			// them on (#64), checked hourly; each goes out once.
 			go newInvoiceMailer(pool, services.NewInvoiceService(
 				repository.NewInvoiceRepository(repository.New(pool)), config.Location())).Run(ctx, 2*time.Minute, time.Hour)
+
+			// Daily digest of overdue tasks, low stock and overdue invoices
+			// to owners and admins (#63): checked hourly, sent from 7am,
+			// once per person per day.
+			digests := &digest.Sender{
+				Store:   repository.NewDigestStore(repository.New(pool)),
+				Mail:    mail.FromEnv(),
+				BaseURL: os.Getenv("BASE_URL"),
+				Loc:     config.Location(),
+			}
+			go digests.Run(ctx, 3*time.Minute, time.Hour)
 		}()
 
 	} else {
@@ -450,6 +462,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
 	mux.Handle("/payroll", payrollHandler)
 	mux.Handle("/payroll/", payrollHandler)
+	// Daily digest settings (#63).
+	_, mailOff := mail.FromEnv().(mail.Disabled)
+	var digestPrefs handlers.DigestPrefs
+	if pool != nil {
+		digestPrefs = repository.NewDigestStore(repository.New(pool))
+	}
+	mux.Handle("/notifications", protect(handlers.NewNotificationsHandler(renderer, digestPrefs, !mailOff)))
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
