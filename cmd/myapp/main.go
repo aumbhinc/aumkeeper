@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/httpsec"
+	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -126,6 +127,17 @@ func main() {
 			log.Println("✅ Postgres connected, schema up to date")
 			app.set(buildRoutes(renderer, pool, ssnCipher))
 			log.Println("✅ Services initialized (DB mode)")
+
+			// Trial reminder and follow-up emails (#205), checked hourly.
+			// Every machine runs this; each email still goes out once.
+			trials := &lifecycle.TrialMailer{
+				Store:   repository.NewTrialEmailStore(repository.New(pool)),
+				Mail:    mail.FromEnv(),
+				BaseURL: os.Getenv("BASE_URL"),
+				ReplyTo: api.SupportEmail(),
+				Loc:     config.Location(),
+			}
+			go trials.Run(ctx, time.Minute, time.Hour)
 		}()
 
 	} else {
