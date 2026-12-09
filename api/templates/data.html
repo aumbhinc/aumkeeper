@@ -1,0 +1,60 @@
+{{ define "data" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.danger-zone{border:1px solid #f3c6c6}
+.danger-zone h2{color:#b42318}
+.confirm-row{display:grid;gap:8px;margin:12px 0}
+.confirm-row input{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid #d0d5dd;border-radius:10px}
+.btn-danger{background:#b42318;color:#fff;border:0}
+.facts{margin:8px 0 14px;padding-left:20px;color:#475467}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "data" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .YourData }}
+<main class="page wide">
+    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+    {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <h1>Your data</h1>
+        <p class="lead">Everything you put into AumKeeper belongs to {{ $v.Business }}. You can take a full copy with you at any time.</p>
+        {{ if $v.Unavailable }}
+        <p>Your data can't be reached right now. Please try again in a moment.</p>
+        {{ else if $v.CanExport }}
+        <ul class="facts">
+            <li>Customers, products, orders and their items, invoices and payments</li>
+            <li>Staff, hours clocked, tasks and ratings</li>
+            <li>One CSV file each, in a ZIP, ready for Excel, Google Sheets or another system. Staff Social Security numbers are left out.</li>
+        </ul>
+        <a class="btn btn-primary" href="/data/export.zip" download>Download all data (ZIP)</a>
+        {{ else }}
+        <p>Ask an owner or admin of {{ $v.Business }} for a copy of the business's data.</p>
+        {{ end }}
+    </section>
+
+    {{ if and $v.CanDelete (not $v.Unavailable) }}
+    <section class="card danger-zone">
+        <h2>Delete {{ $v.Business }}</h2>
+        <p class="lead">This permanently deletes the business and everything in it for everyone on your team. It can't be undone, so download your data first.</p>
+        {{ if $v.PlanActive }}
+        <p>You have a paid plan. <a href="/billing">Cancel it on the Billing page</a> first, so you aren't charged for a deleted business.</p>
+        {{ else }}
+        <form method="POST" action="/data/delete">
+            <div class="confirm-row">
+                <label for="confirm">Type <strong>{{ $v.Business }}</strong> to confirm</label>
+                <input id="confirm" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            </div>
+            <button class="btn btn-danger" type="submit">Delete this business forever</button>
+        </form>
+        {{ end }}
+    </section>
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

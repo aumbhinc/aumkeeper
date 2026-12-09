@@ -105,7 +105,11 @@ func main() {
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 
 		// pgxpool.New does not connect yet; it only fails on a bad URL.
-		pool, err := pgxpool.New(ctx, dbURL)
+		poolCfg, err := db.PoolConfig(dbURL, os.Getenv)
+		if err != nil {
+			log.Fatalf("❌ DATABASE_URL / pool settings: %v", err)
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 		if err != nil {
 			log.Fatalf("❌ invalid DATABASE_URL: %v", err)
 		}
@@ -177,8 +181,11 @@ func main() {
 	port := getPort()
 
 	server := &http.Server{
-		Addr:              ":" + port,
-		Handler:           alerts.Middleware(alerter, secureHandler(app, os.Getenv("APP_ENV") == "development")),
+		Addr: ":" + port,
+		// Outermost first: request ID, access log, error alerts, then
+		// security headers, cross-site checks and size limits.
+		Handler: httpsec.RequestID(httpsec.AccessLog(
+			alerts.Middleware(alerter, secureHandler(app, os.Getenv("APP_ENV") == "development")))),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -239,12 +246,12 @@ func gracefulShutdown(server *http.Server, timeout time.Duration) {
 	log.Println("✅ Server gracefully stopped")
 }
 
-// secureHandler adds site-wide security headers and blocks cross-site
-// form posts (CSRF). The Stripe webhook is called by Stripe's servers, not
+// secureHandler adds site-wide security headers, blocks cross-site form
+// posts (CSRF) and caps request sizes (1 MB forms, 110 MB uploads). The Stripe webhook is called by Stripe's servers, not
 // a browser page, and checks Stripe's signature instead.
 func secureHandler(next http.Handler, devMode bool) http.Handler {
 	exempt := func(r *http.Request) bool { return r.URL.Path == "/stripe/webhook" }
-	return httpsec.Headers(httpsec.SameOrigin(next, exempt), httpsec.HeaderOptions{HSTS: !devMode})
+	return httpsec.Headers(httpsec.SameOrigin(httpsec.BodyLimit(next), exempt), httpsec.HeaderOptions{HSTS: !devMode})
 }
 
 func cacheControlMiddleware(next http.Handler) http.Handler {
@@ -493,6 +500,15 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		digestPrefs = repository.NewDigestStore(repository.New(pool))
 	}
 	mux.Handle("/notifications", protect(handlers.NewNotificationsHandler(renderer, digestPrefs, !mailOff)))
+	// Export everything, or delete the business (#62). Export and delete
+	// stay reachable after a trial ends, so nobody is locked in.
+	var workspaceData handlers.WorkspaceData
+	if pool != nil {
+		workspaceData = repository.NewWorkspaceDataStore(repository.New(pool))
+	}
+	dataHandler := handlers.RequireWorkspace(onboardingService, handlers.NewDataHandler(renderer, workspaceData, config.Location()))
+	mux.Handle("/data", dataHandler)
+	mux.Handle("/data/", dataHandler)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)

@@ -1,0 +1,161 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"aumkeeper/internal/export"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ExportTable is one CSV file in a business's data export (#62).
+type ExportTable = export.Table
+
+// exportQuery reads one table for one workspace ($1). Every column is
+// cast to text so the CSV shows exactly what's stored. Staff SSNs are
+// never exported, not even the last four digits.
+type exportQuery struct {
+	name    string
+	columns []string
+	from    string // FROM ... WHERE ..., using $1 for the workspace
+	order   string
+}
+
+var exportQueries = []exportQuery{
+	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "status", "notes", "created_at"},
+		"FROM customers WHERE workspace_id = $1", "id"},
+	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at"},
+		"FROM products WHERE workspace_id = $1", "id"},
+	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "created_at"},
+		"FROM orders WHERE workspace_id = $1", "id"},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note"},
+		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id"},
+	{"invoices", []string{"id", "number", "order_id", "issue_date", "due_date", "amount", "amount_paid", "status", "paid_on", "created_at"},
+		"FROM invoices WHERE workspace_id = $1", "id"},
+	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
+		"FROM invoice_payments WHERE workspace_id = $1", "id"},
+	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "wage", "payment_frequency", "status", "notes", "created_at"},
+		"FROM staff WHERE workspace_id = $1", "id"},
+	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out"},
+		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id"},
+	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason"},
+		"FROM tasks WHERE workspace_id = $1", "id"},
+	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
+		"FROM task_reviews WHERE workspace_id = $1", "id"},
+}
+
+// ExportWorkspace reads every table in exportQueries for one workspace.
+func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]ExportTable, error) {
+	var out []ExportTable
+	for _, q := range exportQueries {
+		cols := make([]string, len(q.columns))
+		header := make([]string, len(q.columns))
+		for i, c := range q.columns {
+			cols[i] = c + "::text"
+			header[i] = c[strings.LastIndex(c, ".")+1:]
+		}
+		sql := "SELECT " + strings.Join(cols, ", ") + " " + q.from + " ORDER BY " + q.order
+		rows, err := r.DB.Query(ctx, sql, workspaceID)
+		if err != nil {
+			return nil, fmt.Errorf("export %s: %w", q.name, err)
+		}
+		t := ExportTable{Name: q.name, Header: header}
+		for rows.Next() {
+			vals := make([]*string, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("export %s: %w", q.name, err)
+			}
+			row := make([]string, len(vals))
+			for i, v := range vals {
+				if v != nil {
+					row[i] = *v
+				}
+			}
+			t.Rows = append(t.Rows, row)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("export %s: %w", q.name, err)
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// ErrPlanActive: a business with a running paid plan can't be deleted
+// until the plan is cancelled, so nobody is charged for a deleted
+// business.
+var ErrPlanActive = errors.New("cancel the paid plan before deleting the business")
+
+// DeleteWorkspace removes a business and everything in it, in one
+// transaction. People's sign-ins are kept (they may belong to other
+// businesses); only their membership here goes. A row in
+// workspace_deletions records that it happened and who did it, with none
+// of the business's data.
+func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, deletedBy string) error {
+	tx, err := r.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("delete workspace: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var status string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(s.status, 'canceled')
+		FROM workspaces w LEFT JOIN subscriptions s ON s.workspace_id = w.id
+		WHERE w.id = $1 FOR UPDATE OF w`, workspaceID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("delete workspace: %w", err)
+	}
+	if status == "active" || status == "past_due" {
+		return ErrPlanActive
+	}
+
+	// Posted journals are immutable except while their own business is
+	// being deleted (migration 000042). SET LOCAL ends with the transaction.
+	if _, err := tx.Exec(ctx, `SELECT set_config('aumkeeper.delete_workspace', $1, true)`, strconv.Itoa(workspaceID)); err != nil {
+		return fmt.Errorf("delete workspace: %w", err)
+	}
+	// Tables that reference each other with RESTRICT or NO ACTION go first,
+	// in this order; everything else cascades from the workspace.
+	for _, q := range []string{
+		`DELETE FROM invoices WHERE workspace_id = $1`,
+		`DELETE FROM orders WHERE workspace_id = $1`,
+		`DELETE FROM accounting_lines WHERE workspace_id = $1`,
+		`DELETE FROM accounting_journals WHERE workspace_id = $1`,
+		`DELETE FROM workspaces WHERE id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, workspaceID); err != nil {
+			return fmt.Errorf("delete workspace: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO workspace_deletions (workspace_id, deleted_by) VALUES ($1, $2)`,
+		workspaceID, deletedBy); err != nil {
+		return fmt.Errorf("delete workspace: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// WorkspaceDataStore exports and deletes whole businesses.
+type WorkspaceDataStore struct{ repos *Repositories }
+
+func NewWorkspaceDataStore(r *Repositories) *WorkspaceDataStore { return &WorkspaceDataStore{repos: r} }
+
+func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int) ([]ExportTable, error) {
+	return ExportWorkspace(ctx, s.repos, workspaceID)
+}
+
+func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
+	return DeleteWorkspace(ctx, s.repos, workspaceID, deletedBy)
+}

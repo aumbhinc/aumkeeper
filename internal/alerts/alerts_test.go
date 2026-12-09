@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/mail"
 )
 
@@ -182,5 +183,19 @@ func TestRecipients(t *testing.T) {
 func TestRoute(t *testing.T) {
 	if got := Route("/orders/12/items/3"); got != "/orders/{n}/items/{n}" {
 		t.Errorf("Route = %q", got)
+	}
+}
+
+func TestAlertsIncludeRequestID(t *testing.T) {
+	m := &fakeMailer{}
+	r, _ := newTestReporter(m, "ops@a.test")
+	h := httpsec.RequestID(Middleware(r, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "db", http.StatusInternalServerError)
+	})))
+	req := httptest.NewRequest(http.MethodGet, "/orders/3", nil)
+	req.Header.Set("Fly-Request-Id", "abc123")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if len(m.sent) != 1 || !strings.Contains(m.sent[0].Body, "Request ID: abc123 (search the logs for id=abc123)") {
+		t.Fatalf("alert %+v", m.sent)
 	}
 }

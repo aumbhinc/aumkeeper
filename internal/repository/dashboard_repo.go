@@ -174,7 +174,7 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 	rows, err := db.Query(ctx, `
 		SELECT d::date, COALESCE(SUM(o.total - o.tax), 0)::float8
 		FROM generate_series($2::date - 6, $2::date, interval '1 day') d
-		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status <> 'cancelled' AND o.order_date = d::date
+		LEFT JOIN orders o ON o.workspace_id = $1 AND o.status = 'fulfilled' AND o.order_date = d::date
 		GROUP BY d ORDER BY d`, ws, day(today))
 	if err != nil {
 		return DashboardBusiness{}, fmt.Errorf("dashboard daily sales: %w", err)
