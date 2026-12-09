@@ -55,6 +55,15 @@ a.tile:hover{border-color:#0a66ff}
 .copy{min-height:44px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .two>.card{margin:0}
+.cohorts{overflow-x:auto}
+.cohorts table{border-collapse:collapse;width:100%;min-width:640px;font-size:13px}
+.cohorts th,.cohorts td{padding:8px 6px;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap}
+.cohorts th:first-child,.cohorts td:first-child{text-align:left}
+.cohorts th{font-weight:600;color:#475569;font-size:12px}
+.cohorts td small{display:block;color:#64748b;font-size:11px}
+.cohorts td.low small{color:#b45309}
+.cohorts tfoot td{font-weight:600;border-bottom:none}
+.biz .next{color:#0a66ff}
 @media(max-width:760px){.two{grid-template-columns:1fr}.chart{height:110px}.chart .b em{display:none}.tiles{grid-template-columns:1fr 1fr}.tile .v{font-size:22px}}
 </style>
 </head>
@@ -102,6 +111,24 @@ a.tile:hover{border-color:#0a66ff}
       {{ end }}
     </section>
   </div>
+  {{ end }}
+
+  {{ if .Activation }}
+  <section class="card cohorts">
+    <h2>Activation by sign-up week</h2>
+    <p class="sub">How many businesses that set up each week have reached each step so far. Counted from their own records; nothing is sent to other companies. Amber marks steps fewer than half reached.</p>
+    <table>
+      <thead><tr><th scope="col">Week of</th><th scope="col">Set up</th>{{ range .ActivationSteps }}<th scope="col">{{ . }}</th>{{ end }}</tr></thead>
+      <tbody>
+        {{ range .Activation }}
+        <tr><th scope="row">{{ .Week }}</th><td>{{ .SignedUp }}</td>{{ if .SignedUp }}{{ range .Steps }}<td{{ if .Low }} class="low"{{ end }}>{{ .Count }}<small>{{ .Pct }}%</small></td>{{ end }}{{ else }}{{ range .Steps }}<td>—</td>{{ end }}{{ end }}</tr>
+        {{ end }}
+      </tbody>
+      <tfoot>
+        {{ with .ActivationTotal }}<tr><td>{{ .Week }}</td><td>{{ .SignedUp }}</td>{{ range .Steps }}<td{{ if .Low }} class="low"{{ end }}>{{ .Count }}<small>{{ .Pct }}%</small></td>{{ end }}</tr>{{ end }}
+      </tfoot>
+    </table>
+  </section>
   {{ end }}
 
   {{ if .TrialsEnding }}
@@ -172,5 +199,6 @@ a.tile:hover{border-color:#0a66ff}
   </div>
   <div class="right"><span class="stage {{ .Stage }}">{{ .StageLabel }}</span><div>{{ .Plan }}</div><div>Joined {{ .SignedUp }}</div></div>
   <div class="usage">{{ if .Idle }}<span class="idle">Hasn't added anything yet</span>{{ else }}{{ .Usage }}{{ with .LastOrder }} · {{ . }}{{ end }}{{ end }}</div>
+  <div class="usage">{{ .Progress }}{{ with .NextStep }} · <span class="next">Next: {{ . }}</span>{{ end }}</div>
 </div>
 {{ end }}

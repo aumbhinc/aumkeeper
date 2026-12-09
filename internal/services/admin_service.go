@@ -37,7 +37,37 @@ func (s *AdminService) Overview(ctx context.Context) (domain.AdminOverview, erro
 		return o, err
 	}
 	o.SignupsByDay = fillDays(o.SignupsByDay, first, domain.FunnelDays, s.loc)
+
+	firstWeek := weekStart(today).AddDate(0, 0, -7*(domain.ActivationWeeks-1))
+	cohorts, err := s.repo.Activation(ctx, firstWeek, s.loc.String())
+	if err != nil {
+		return o, err
+	}
+	o.Activation = fillWeeks(cohorts, firstWeek, domain.ActivationWeeks, s.loc)
 	return o, nil
+}
+
+// weekStart is the Monday on or before day.
+func weekStart(day time.Time) time.Time {
+	back := (int(day.Weekday()) + 6) % 7 // Monday 0 … Sunday 6
+	return time.Date(day.Year(), day.Month(), day.Day()-back, 0, 0, 0, 0, day.Location())
+}
+
+// fillWeeks returns n weekly cohorts from first, using got's counts and
+// empty cohorts for weeks missing from it. got's weeks are dates.
+func fillWeeks(got []domain.ActivationCohort, first time.Time, n int, loc *time.Location) []domain.ActivationCohort {
+	byWeek := map[string]domain.ActivationCohort{}
+	for _, c := range got {
+		byWeek[c.WeekStart.Format("2006-01-02")] = c
+	}
+	out := make([]domain.ActivationCohort, n)
+	for i := range out {
+		wk := time.Date(first.Year(), first.Month(), first.Day()+7*i, 0, 0, 0, 0, loc)
+		c := byWeek[wk.Format("2006-01-02")]
+		c.WeekStart = wk
+		out[i] = c
+	}
+	return out
 }
 
 // fillDays returns n days from first with the counts in got and zero for

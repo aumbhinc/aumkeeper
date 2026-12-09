@@ -14,6 +14,13 @@ type AdminOverviewView struct {
 
 	Funnel []AdminFunnelStep
 
+	// Activation is weekly sign-up cohorts, newest first, with how many
+	// reached each step. ActivationSteps names the columns.
+	ActivationSteps []string
+	Activation      []AdminCohortRow
+	// ActivationTotal sums every cohort shown.
+	ActivationTotal AdminCohortRow
+
 	TrialsEnding []AdminBusinessRow
 	Filters      []AdminFilter
 	Businesses   []AdminBusinessRow
@@ -45,6 +52,20 @@ type AdminFunnelStep struct {
 	Count, Pct  int
 }
 
+// AdminCohortRow is one week of new businesses in the activation table.
+type AdminCohortRow struct {
+	Week     string // e.g. "Dec 7"
+	SignedUp int
+	Steps    []AdminCohortCell
+}
+
+// AdminCohortCell is how many of a cohort reached one step. Pct is of the
+// cohort's sign-ups; Low marks a step where most of the cohort stopped.
+type AdminCohortCell struct {
+	Count, Pct int
+	Low        bool
+}
+
 // AdminFilter is a chip above the business list (filtered in the page).
 type AdminFilter struct {
 	Key, Label string
@@ -60,6 +81,9 @@ type AdminBusinessRow struct {
 	Usage              string // e.g. "3 staff · 12 products · 9 orders"
 	LastOrder          string
 	Idle               bool // nothing added yet
+	// Progress is "4 of 6 steps"; NextStep what to nudge them toward
+	// ("" once every step is done).
+	Progress, NextStep string
 }
 
 // AdminStuckRow is someone who started signing up but didn't finish.
