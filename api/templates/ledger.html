@@ -103,6 +103,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <div class="page-title">Ledger{{ with $v.Label }} · {{ . }}{{ end }}</div>
   </div>
   <div class="actions">
+    {{ if .Account.CanManageCash }}<a class="action-btn" href="/cash-drawer">Cash drawer</a>{{ end }}
     <a class="action-btn" href="/dashboard">Dashboard</a>
     <a class="action-btn" href="/invoices">Invoices</a>
     {{ with $v.CSVURL }}<a class="action-btn" href="{{ . }}">Export CSV</a>{{ end }}

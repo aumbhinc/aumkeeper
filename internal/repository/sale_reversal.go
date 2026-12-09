@@ -52,6 +52,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return domain.SaleReversal{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockDrawerWorkspace(ctx, tx, workspaceID); err != nil {
+		return domain.SaleReversal{}, err
+	}
 
 	var email string
 	err = tx.QueryRow(ctx, `
@@ -93,6 +96,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return saved, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.SaleReversal{}, err
+	}
+	if err := checkDrawerDay(ctx, tx, workspaceID, request.Date); err != nil {
 		return domain.SaleReversal{}, err
 	}
 	date := request.Date.Format("2006-01-02")

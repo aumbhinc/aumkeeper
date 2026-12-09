@@ -123,6 +123,11 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		return domain.Order{}, err
 	}
 
+	// createOrder has serialized this sale with drawer closure.
+	if err := checkDrawerDay(ctx, tx, o.WorkspaceID, issue); err != nil {
+		return domain.Order{}, err
+	}
+
 	var paid int64
 	for _, p := range payments {
 		paid += domain.Cents(p.Amount)

@@ -490,6 +490,11 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
 	mux.Handle("/ledger", ledgerHandler)
 	mux.Handle("/ledger/", ledgerHandler)
+	var drawerStore handlers.CashDrawerStore
+	if pool != nil {
+		drawerStore = repository.NewCashDrawerStore(repository.New(pool))
+	}
+	mux.Handle("/cash-drawer", protect(handlers.NewCashDrawerHandler(renderer, drawerStore, config.Location())))
 	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
 	mux.Handle("/payroll", payrollHandler)
 	mux.Handle("/payroll/", payrollHandler)
