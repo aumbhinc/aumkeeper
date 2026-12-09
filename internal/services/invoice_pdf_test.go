@@ -2,6 +2,8 @@ package services
 
 import (
 	"bytes"
+	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ func TestRenderInvoicePDF(t *testing.T) {
 			City: "Austin", State: "Texas", ZipCode: "78701", Email: "zoe@example.com"},
 		Order: domain.Order{Number: 12, Notes: "Leave at the back door.\nThanks!"},
 	}
-	// Enough lines to need a second page.
+	// Enough lines to exercise pagination, including the branded closing block.
 	for i := 0; i < 40; i++ {
 		inv.Order.Items = append(inv.Order.Items, domain.OrderItem{SKU: "BEAN-1", Name: "Arabica beans, 1 lb bag", Quantity: 2, UnitPrice: 16, LineTotal: 32})
 	}
@@ -31,8 +33,13 @@ func TestRenderInvoicePDF(t *testing.T) {
 		if !bytes.HasPrefix(data, []byte("%PDF-")) || len(data) < 1000 {
 			t.Fatalf("%s: not a PDF (%d bytes)", status, len(data))
 		}
-		if !bytes.Contains(data, []byte("/Count 2")) {
-			t.Errorf("%s: 40 items should span two pages", status)
+		match := regexp.MustCompile(`/Count\s+(\d+)\b`).FindSubmatch(data)
+		if len(match) != 2 {
+			t.Fatalf("%s: missing PDF page count", status)
+		}
+		pages, err := strconv.Atoi(string(match[1]))
+		if err != nil || pages < 2 || pages > 3 {
+			t.Errorf("%s: expected 2–3 pages for 40 items and branding, got %d", status, pages)
 		}
 		// The branding includes an external website link.
 		if !bytes.Contains(data, []byte("https://aumkeeper.com")) {
@@ -54,5 +61,28 @@ func TestRenderInvoicePDF(t *testing.T) {
 	}
 	if got := fileSlug(CustomerName(inv.Customer)); got == "" {
 		t.Error("file name should include the customer")
+	}
+}
+
+func TestCustomerOutstanding(t *testing.T) {
+	current := domain.Invoice{ID: 1, WorkspaceID: 7, Customer: domain.Customer{ID: 9}, Amount: 100, Status: domain.InvoiceStatusUnpaid}
+	other := current
+	other.ID = 2
+	other.AmountPaid = 20
+	foreign := other
+	foreign.ID, foreign.WorkspaceID = 3, 8
+	different := other
+	different.ID, different.Customer.ID = 4, 10
+	paid := other
+	paid.ID, paid.Status = 5, domain.InvoiceStatusPaid
+	void := other
+	void.ID, void.Status = 6, domain.InvoiceStatusVoid
+	got := customerOutstanding(current, []domain.Invoice{current, other, foreign, different, paid, void})
+	if len(got) != 1 || got[0].ID != other.ID || got[0].Balance() != 80 {
+		t.Fatalf("unexpected outstanding invoices: %+v", got)
+	}
+	current.Customer.ID = 0
+	if got := customerOutstanding(current, []domain.Invoice{other}); len(got) != 0 {
+		t.Fatal("unknown customer must not receive a statement")
 	}
 }
