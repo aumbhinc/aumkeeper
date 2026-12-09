@@ -64,6 +64,10 @@ body {
     color: var(--muted);
 }
 
+.workspace-auth-nav, .workspace-auth-nav .nav-user { flex-wrap: wrap; }
+.workspace-auth-nav .brand, .workspace-auth-nav .nav-user > span { overflow-wrap: anywhere; }
+.workspace-auth-nav .brand-icon { flex: none; }
+
 .link-button {
     background: none;
     border: none;
@@ -394,7 +398,7 @@ h2 {
 }
 
 @media (max-width: 480px) {
-    .nav-user > span {
+    .nav:not(.workspace-auth-nav) .nav-user > span {
         display: none;
     }
 }

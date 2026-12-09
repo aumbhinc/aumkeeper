@@ -17,13 +17,13 @@ never clash with a page's own styles.
 {{ $a := .Active }}
 {{ $tabs := true }}{{ if eq (printf "%v" .Tabs) "false" }}{{ $tabs = false }}{{ end }}
 <style>
-.appnav-side,.appnav-tabs{
+.appnav-side,.appnav-tabs,.appnav-account{
   --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#5f6672;--an-tint:#0054cc;
   --an-hover:#f3f4f6;--an-sep:rgba(60,60,67,.14);--an-bar:rgba(246,247,249,.86);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;
 }
 @media (prefers-color-scheme:dark){
-  .appnav-side,.appnav-tabs{--an-card:#1c1c1e;--an-text:#f5f5f7;--an-muted:#a1a1a6;--an-faint:#a1a1a6;--an-tint:#78adff;--an-hover:#2c2c2e;--an-sep:rgba(84,84,88,.6);--an-bar:rgba(18,18,20,.86)}
+  .appnav-side,.appnav-tabs,.appnav-account{--an-card:#1c1c1e;--an-text:#f5f5f7;--an-muted:#a1a1a6;--an-faint:#a1a1a6;--an-tint:#78adff;--an-hover:#2c2c2e;--an-sep:rgba(84,84,88,.6);--an-bar:rgba(18,18,20,.86)}
 }
 .appnav-side a,.appnav-tabs a,.appnav-side button{text-decoration:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .appnav-side a:focus-visible,.appnav-tabs a:focus-visible,.appnav-side button:focus-visible{outline:2px solid var(--an-tint);outline-offset:-3px;border-radius:8px}
@@ -31,7 +31,18 @@ never clash with a page's own styles.
 
 /* Side menu: wide screens only. */
 .appnav-side{display:none}
+.appnav-account{
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;
+  padding:8px 16px;background:var(--an-card);color:var(--an-muted);
+  border-bottom:1px solid var(--an-sep);font-size:14px;overflow-wrap:anywhere;
+}
+.appnav-account a{
+  display:flex;align-items:center;min-height:44px;
+  color:var(--an-text);font-weight:600;text-decoration:none;
+}
+body:has(.workspace-auth-nav) .appnav-account{display:none}
 @media (min-width:1024px){
+  .appnav-account,body:has(.appnav-side) .workspace-auth-nav{display:none}
   .appnav-side{position:fixed;z-index:40;top:0;bottom:0;left:0;width:248px;box-sizing:border-box;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;
     background:var(--an-card);border-right:.5px solid var(--an-sep);padding:16px 12px}
   body:has(.appnav-side){margin-left:248px !important}
@@ -42,7 +53,7 @@ never clash with a page's own styles.
   .appnav-side{width:216px}
   body:has(.appnav-side){margin-left:216px !important}
 }
-.appnav-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;color:var(--an-text);padding:6px 10px 18px;min-height:44px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.appnav-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;color:var(--an-text);padding:6px 10px 18px;min-height:44px;flex-shrink:0;overflow-wrap:anywhere}
 .appnav-logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#2f7bff,#0a52d6);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
 .appnav-side nav a{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:10px;font-size:16px;color:var(--an-text);font-weight:400}
 .appnav-side nav a .ic{color:var(--an-muted)}
@@ -51,7 +62,7 @@ never clash with a page's own styles.
 .appnav-side nav a[aria-current=page] .ic{color:var(--an-tint)}
 .appnav-h{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--an-faint);padding:18px 12px 6px}
 .appnav-foot{margin-top:auto;padding:16px 12px 0;border-top:.5px solid var(--an-sep)}
-.appnav-who{font-size:14px;color:var(--an-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
+.appnav-who{font-size:14px;color:var(--an-muted);overflow-wrap:anywhere;margin-bottom:6px}
 .appnav-foot form{margin:0}
 .appnav-out{display:inline-flex;align-items:center;gap:8px;border:0;background:none;color:var(--an-tint);font:inherit;font-size:16px;padding:8px 0;cursor:pointer;min-height:44px}
 
@@ -73,9 +84,15 @@ never clash with a page's own styles.
 /* Feedback button: lower without a tab bar, higher over a page toolbar. */
 body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 @media (max-width:767px){ body:has(.appnav-tabs):has(.toolbar) .fb-fab{bottom:calc(138px + env(safe-area-inset-bottom,0px))} }
-@media print{.appnav-side,.appnav-tabs{display:none !important}body:has(.appnav-side){margin-left:0 !important}}
+@media print{.appnav-side,.appnav-tabs,.appnav-account{display:none !important}body:has(.appnav-side){margin-left:0 !important}}
 </style>
 
+{{ if .Account.WorkspaceName }}
+<header class="appnav-account">
+  <a href="/dashboard">{{ .Account.WorkspaceName }}</a>
+  {{ with .Account.Email }}<span>{{ . }}</span>{{ end }}
+</header>
+{{ end }}
 <aside class="appnav-side" aria-label="Menu">
   <a class="appnav-brand" href="/dashboard"><span class="appnav-logo" aria-hidden="true">A</span>{{ with .Account.WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</a>
   <nav aria-label="Main">
