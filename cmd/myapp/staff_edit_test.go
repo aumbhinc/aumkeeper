@@ -105,7 +105,11 @@ func TestStaffAddEditDelete(t *testing.T) {
 	if storedIdentifier {
 		t.Fatal("an obsolete SSN field was stored")
 	}
-	if _, err := pool.Exec(ctx, "UPDATE staff SET ssn = 'v1:legacy-test-marker', ssn_last4 = '9876' WHERE id = $1", id); err != nil {
+	// The generated employee code can contain the same four digits as the
+	// legacy fixture. Keep the displayed code deterministic for this check.
+	if _, err := pool.Exec(ctx, `UPDATE staff
+		SET employee_code = 'EMP-PRIVACY-TEST', ssn = 'v1:legacy-test-marker', ssn_last4 = '9876'
+		WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,7 +126,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 
 	// The edit page contains supported fields and no legacy identifier.
 	page := do(owner, http.MethodGet, editURL, nil).Body.String()
-	for _, want := range []string{"Edit Staff", `value="Jane"`, `value="18.50"`, `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
+	for _, want := range []string{"Edit Staff", "EMP-PRIVACY-TEST", `value="Jane"`, `value="18.50"`, `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("edit page missing %q", want)
 		}
