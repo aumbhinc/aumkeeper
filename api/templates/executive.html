@@ -68,6 +68,12 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .rank .fill{height:6px;background:var(--blue);border-radius:999px}
 .rank .muted{color:var(--muted);font-size:12px}
 @media (max-width:900px){ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} .grid2{grid-template-columns:1fr} }
+
+/* Touch-friendly controls and narrow layouts. */
+.range a,.range button,.action-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.range input{min-height:44px;font-size:16px;min-width:0;max-width:100%}
+.range form{flex-wrap:wrap;min-width:0;max-width:100%}
+@media(max-width:480px){.range form{margin-left:0}.panel{overflow-x:auto}}
 </style>
 </head>
 <body>
