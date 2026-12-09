@@ -329,13 +329,13 @@ func createOrder(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, 
 		// the line total must match what was priced.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
-			                         pack_id, pack_units, price_note)
+			                         pack_id, pack_units, price_note, unit_cost_snapshot)
 			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
-			        NULLIF($8, 0), $9, $10)
+			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11))
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
-			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote,
+			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}
