@@ -93,6 +93,7 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
     <div class="appnav-h">Settings</div>
     <a href="/team"{{ if eq $a "team" }} aria-current="page"{{ end }}>{{ icon "team" }}Team</a>
     <a href="/billing"{{ if eq $a "billing" }} aria-current="page"{{ end }}>{{ icon "card" }}Billing</a>
+    <a href="/notifications"{{ if eq $a "notifications" }} aria-current="page"{{ end }}>{{ icon "mail" }}Daily email</a>
     <a href="/help">{{ icon "help" }}Help</a>
   </nav>
   <div class="appnav-foot">

@@ -1,0 +1,48 @@
+{{ define "notifications" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.prefs{display:grid;gap:4px;margin:8px 0 18px}
+.pref{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line, #e5e7eb);cursor:pointer;min-height:44px}
+.pref:first-child{border-top:0}
+.pref input{width:22px;height:22px;margin-top:2px;flex:none;accent-color:#0a66ff}
+.pref strong{display:block}
+.pref span{color:var(--muted, #5f6672);font-size:14px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "notifications" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .Notifications }}
+<main class="page wide">
+    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+
+    {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <h1>Daily email</h1>
+        {{ if $v.Unavailable }}
+        <p class="lead">Your email settings can't be loaded right now. Please try again in a moment.</p>
+        {{ else if not $v.CanManage }}
+        <p class="lead">The daily email goes to owners and admins of {{ .Account.WorkspaceName }}. Ask an owner if you'd like to get it.</p>
+        {{ else }}
+        <p class="lead">Each morning we email you what needs attention at {{ .Account.WorkspaceName }}. If nothing does, we don't send anything.</p>
+        {{ if not $v.MailOn }}<div class="alert alert-error" role="status">Email isn't set up on this server yet, so nothing is sent for now. Your choices are saved for when it is.</div>{{ end }}
+        <form method="POST" action="/notifications">
+            <div class="prefs">
+                <label class="pref"><input type="checkbox" name="tasks" value="1"{{ if $v.Tasks }} checked{{ end }}><div><strong>Overdue tasks</strong><span>Tasks past their due date that aren't done yet.</span></div></label>
+                <label class="pref"><input type="checkbox" name="stock" value="1"{{ if $v.Stock }} checked{{ end }}><div><strong>Products to restock</strong><span>Products out of stock or at their reorder level.</span></div></label>
+                <label class="pref"><input type="checkbox" name="invoices" value="1"{{ if $v.Invoices }} checked{{ end }}><div><strong>Overdue invoices</strong><span>Unpaid invoices past their due date, with what's owed.</span></div></label>
+            </div>
+            <button class="btn btn-primary" type="submit">Save</button>
+        </form>
+        <p class="lead" style="margin-top:14px;font-size:14px">Uncheck everything to stop the daily email.</p>
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}
