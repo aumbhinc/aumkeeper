@@ -127,12 +127,16 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 
 	body = view(alice)
 	expect("owner", body,
-		"$20.00", "2 orders", "▲ 100% vs last "+now.Format("Monday"),
+		// Sales count fulfilled orders only (#143); both orders are open.
+		"$20.00", "No sales yet today",
 		"1 invoice overdue", "$10.00 past due",
 		"2 orders to fulfill", "1 product to restock", `href="/products?show=restock"`,
 		"1 shift open over 12 hours", "Jane Doe", "JD",
 		"Carl Client", "ORD-0002", "Today",
 		"See your first staff scorecard", "1 of 3", "Assign them a task")
+	expect("owner sales tile", body, `id="sales-today">Sales today</div>
+        <p class="note">Sales are not the same as cash collected or profit.</p>
+        <div class="amount num">$0.00</div>`)
 	refuse("owner", body, "No outstanding alerts from the checks shown here.")
 
 	// A member of the same workspace sees the team side, not the money.

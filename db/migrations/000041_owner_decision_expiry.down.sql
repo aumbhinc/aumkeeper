@@ -1,1 +1,1 @@
-ALTER TABLE owner_decisions DROP COLUMN expires_at;
+ALTER TABLE owner_decisions DROP COLUMN IF EXISTS expires_at;

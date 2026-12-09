@@ -40,11 +40,11 @@ func TestFinancialReconciliationFulfilledSales(t *testing.T) {
 		}
 		for i, status := range []string{"fulfilled", "open", "cancelled"} {
 			var id int
-			err := pool.QueryRow(ctx, "INSERT INTO orders (workspace_id,number,customer_id,order_date,status,total,tax) VALUES ($1,$2,$3,$4,$5,22,2) RETURNING id", ws, i+1, customer.ID, day, status).Scan(&id)
+			err := pool.QueryRow(ctx, "INSERT INTO orders (workspace_id,number,customer_id,order_date,status,subtotal,discount,total,tax) VALUES ($1,$2,$3,$4,$5,24,4,22,2) RETURNING id", ws, i+1, customer.ID, day, status).Scan(&id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, "INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price,line_total,unit_cost_snapshot,pack_units) VALUES ($1,$2,'FIX','Fixture',2,10,20,4,1)", id, product.ID); err != nil {
+			if _, err := pool.Exec(ctx, "INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price,discount,line_total,unit_cost_snapshot,pack_units) VALUES ($1,$2,'FIX','Fixture',2,15,6,24,4,1)", id, product.ID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -59,6 +59,9 @@ func TestFinancialReconciliationFulfilledSales(t *testing.T) {
 		t.Fatal(err)
 	}
 	gross, ok := profit.GrossProfit()
+	if len(business.Last7) != 7 || business.Last7[6].Amount != 20 {
+		t.Fatalf("daily sales: %+v", business.Last7)
+	}
 	if business.SalesToday != 20 || business.SalesMonth != 20 || business.OrdersToday != 1 || business.OpenOrders != 1 || profit.RevenueCents != 2000 || gross != 1200 || !ok {
 		t.Fatalf("business=%+v profit=%+v gross=%d known=%v", business, profit, gross, ok)
 	}

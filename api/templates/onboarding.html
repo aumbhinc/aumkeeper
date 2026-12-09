@@ -30,6 +30,7 @@
         <p class="lead">Two quick answers and you're in. You can change everything later.</p>
         {{ with .Auth.UserEmail }}<p class="who">Signed in as {{ . }}</p>{{ end }}
 
+        {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
         {{ $errs := .Errors }}
