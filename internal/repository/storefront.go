@@ -8,7 +8,7 @@ import (
 
 // Storefront contains merchant-approved public identity only.
 type Storefront struct {
-	WorkspaceID int
+	WorkspaceID  int
 	Slug         string
 	DisplayName  string
 	Description  string
