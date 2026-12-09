@@ -90,23 +90,102 @@ func TestStorefrontHostRouting(t *testing.T) {
 		})
 	}
 
-	form := url.Values{"qty_" + strconv.Itoa(productA): {"1"}}
-	post := httptest.NewRequest(http.MethodPost, "https://"+shopA+"/shop/shop-a/cart", strings.NewReader(form.Encode()))
-	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	post.Header.Set("Origin", "https://"+shopA)
-	cart := httptest.NewRecorder()
-	app.ServeHTTP(cart, post)
+	cartPost := func(host, path string, productID int) *http.Request {
+		form := url.Values{"qty_" + strconv.Itoa(productID): {"1"}}
+		req := httptest.NewRequest(http.MethodPost, "https://"+host+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://"+host)
+		return req
+	}
+	serve := func(req *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	const cartA, cartB = "/shop/shop-a/cart", "/shop/shop-b/cart"
+	cart := serve(cartPost(shopA, cartA, productA))
 	cookies := cart.Result().Cookies()
 	if cart.Code != http.StatusOK || len(cookies) != 1 || cookies[0].Domain != "" {
 		t.Fatalf("expected a cart cookie scoped to its host, got status %d", cart.Code)
 	}
-	checkout := httptest.NewRequest(http.MethodGet, "https://"+shopA+"/shop/shop-a/cart/checkout", nil)
+	checkout := httptest.NewRequest(http.MethodGet, "https://"+shopA+cartA+"/checkout", nil)
 	checkout.AddCookie(cookies[0])
-	preview := httptest.NewRecorder()
-	app.ServeHTTP(preview, checkout)
+	preview := serve(checkout)
 	if preview.Code != http.StatusOK || !strings.Contains(preview.Body.String(), "Apples") {
 		t.Fatalf("checkout preview status = %d, expected Shop A's cart", preview.Code)
 	}
+
+	t.Run("cart and checkout isolation", func(t *testing.T) {
+		foreignCart := httptest.NewRequest(http.MethodGet, "https://"+shopB+cartB, nil)
+		foreignCart.AddCookie(cookies[0])
+		cart := serve(foreignCart)
+		if cart.Code != http.StatusOK || !strings.Contains(cart.Body.String(), "Your cart is empty.") {
+			t.Fatalf("expected empty cart in the second shop, got %d", cart.Code)
+		}
+
+		foreignCheckout := httptest.NewRequest(http.MethodGet, "https://"+shopB+cartB+"/checkout", nil)
+		foreignCheckout.AddCookie(cookies[0])
+		preview := serve(foreignCheckout)
+		if preview.Code != http.StatusSeeOther || preview.Header().Get("Location") != cartB {
+			t.Fatalf("expected checkout to redirect to its empty cart, got %d %q", preview.Code, preview.Header().Get("Location"))
+		}
+
+		foreignProduct := serve(cartPost(shopB, cartB, productA))
+		if foreignProduct.Code != http.StatusConflict || foreignProduct.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("expected the second shop to reject the unavailable product, got %d", foreignProduct.Code)
+		}
+	})
+
+	t.Run("preview write restrictions", func(t *testing.T) {
+		crossOrigin := cartPost(shopA, cartA, productA)
+		crossOrigin.Header.Set("Origin", "https://elsewhere.example.test")
+		cart := serve(crossOrigin)
+		if cart.Code != http.StatusForbidden || cart.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("expected cross-origin cart update to be rejected, got %d", cart.Code)
+		}
+
+		post := httptest.NewRequest(http.MethodPost, "https://"+shopA+cartA+"/checkout", nil)
+		post.Header.Set("Origin", "https://"+shopA)
+		post.AddCookie(cookies[0])
+		checkout := serve(post)
+		if checkout.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("expected checkout to be read-only, got %d", checkout.Code)
+		}
+	})
+
+	t.Run("shared cart and checkout rate limit", func(t *testing.T) {
+		const visitor = "192.0.2.42"
+		// Seed a spent budget in both windows so a minute rollover cannot
+		// reset the fixture while the two routes are being checked.
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO rate_limit_hits (key, window_start, hits)
+			SELECT $1, date_trunc('minute', now()) + offset_by, 30
+			FROM (VALUES (interval '0 seconds'), (interval '1 minute')) AS windows(offset_by)
+		`, "shop-write:"+visitor); err != nil {
+			t.Fatal(err)
+		}
+		preview := httptest.NewRequest(http.MethodGet, "https://"+shopA+cartA+"/checkout", nil)
+		preview.AddCookie(cookies[0])
+		for _, req := range []*http.Request{cartPost(shopA, cartA, productA), preview} {
+			req.RemoteAddr = visitor + ":1234"
+			rec := serve(req)
+			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "60" || rec.Header().Get("Set-Cookie") != "" {
+				t.Errorf("%s %s returned %d, want 429 with Retry-After and no cart change", req.Method, req.URL.Path, rec.Code)
+			}
+		}
+
+		browse := httptest.NewRequest(http.MethodGet, "https://"+shopA+cartA, nil)
+		browse.RemoteAddr = visitor + ":1234"
+		if rec := serve(browse); rec.Code != http.StatusOK {
+			t.Fatalf("expected exhausted visitor to retain its browsing budget, got %d", rec.Code)
+		}
+
+		anotherCart := cartPost(shopA, cartA, productA)
+		anotherCart.RemoteAddr = "192.0.2.43:1234"
+		if rec := serve(anotherCart); rec.Code != http.StatusOK {
+			t.Fatalf("expected another visitor to retain its cart budget, got %d", rec.Code)
+		}
+	})
 
 	storeA.Slug = "renamed-a"
 	if err := repository.SaveStorefront(ctx, pool, storeA.WorkspaceID, storeA); err != nil {

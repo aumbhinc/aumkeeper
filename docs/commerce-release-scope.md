@@ -7,7 +7,7 @@ One inventory. One business. Every sales channel.
 - GET/POST /online-store: merchant settings, manager access required.
 - GET /shop/{slug}: public catalog; GET/POST cart routes registered.
 - GET /shop/{slug}/cart/checkout: pickup preview with disabled contact fields and submit button. No POST checkout route registered.
-- /online-store/products publishing route absent from main; restore and test before enabling merchant publishing (#109).
+- GET/POST /online-store/products: merchant product publishing, manager access required.
 - Merchant settings explicitly disclose that order submission, online payments and custom domains are unavailable.
 
 ## Release decision proposed
@@ -24,6 +24,10 @@ Launch core SaaS separately from commerce if core commercial gates pass. Treat c
 6. Release evidence: two isolated tenants, concurrent last-unit checkout, tampered/expired quote, retry, cancellation, end-to-end pickup and financial reconciliation; CI and production smoke test.
 
 Delivery, shipping and online card payments remain separate gates. Picayune G Mart may pilot the workflow but must never be hard-coded. Close #151 only after owner scope approval and verified acceptance evidence. No live order submission enabled by this document.
+
+## Preview regression checks (#117)
+
+`TestStorefrontHostRouting` uses two PostgreSQL-backed shops to verify storefront host routing, cart and checkout isolation, same-origin cart updates, read-only checkout and the shared cart/checkout rate limit. The release gate still requires staging smoke tests and a rollback plan. Order submission requires additional checks for retries and concurrent stock changes.
 
 ## Default storefront domains
 
