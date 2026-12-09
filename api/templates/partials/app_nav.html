@@ -18,14 +18,15 @@ never clash with a page's own styles.
 {{ $tabs := true }}{{ if eq (printf "%v" .Tabs) "false" }}{{ $tabs = false }}{{ end }}
 <style>
 .appnav-side,.appnav-tabs{
-  --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#9aa1ab;--an-tint:#0a66ff;
+  --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#5f6672;--an-tint:#0054cc;
   --an-hover:#f3f4f6;--an-sep:rgba(60,60,67,.14);--an-bar:rgba(246,247,249,.86);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;
 }
 @media (prefers-color-scheme:dark){
-  .appnav-side,.appnav-tabs{--an-card:#1c1c1e;--an-text:#f5f5f7;--an-muted:#a1a1a6;--an-faint:#6e6e73;--an-tint:#3d8bff;--an-hover:#2c2c2e;--an-sep:rgba(84,84,88,.6);--an-bar:rgba(18,18,20,.86)}
+  .appnav-side,.appnav-tabs{--an-card:#1c1c1e;--an-text:#f5f5f7;--an-muted:#a1a1a6;--an-faint:#a1a1a6;--an-tint:#78adff;--an-hover:#2c2c2e;--an-sep:rgba(84,84,88,.6);--an-bar:rgba(18,18,20,.86)}
 }
 .appnav-side a,.appnav-tabs a,.appnav-side button{text-decoration:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.appnav-side a:focus-visible,.appnav-tabs a:focus-visible,.appnav-side button:focus-visible{outline:2px solid var(--an-tint);outline-offset:-3px;border-radius:8px}
 .appnav-side .ic,.appnav-tabs .ic{width:22px;height:22px;flex:none;display:block}
 
 /* Side menu: wide screens only. */
@@ -62,7 +63,7 @@ never clash with a page's own styles.
 .appnav-tabs a .ic{width:24px;height:24px}
 .appnav-tabs a[aria-current=page]{color:var(--an-tint)}
 .appnav-tabs a:active{opacity:.6}
-@media (max-height:480px) and (orientation:landscape){.appnav-tabs a{min-height:42px;font-size:0;gap:0}}
+@media (max-height:480px) and (orientation:landscape){.appnav-tabs a{min-height:44px;font-size:10.5px;gap:0}}
 @media (min-width:1024px){.appnav-tabs{display:none}}
 @media (max-width:1023px){
   /* Room for the tab bar, and lift a page's own bottom toolbar above it. */
