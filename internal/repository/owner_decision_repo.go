@@ -67,3 +67,38 @@ func (r *OwnerDecisionRepository) Decide(ctx context.Context, ws, actor int, id,
 	}
 	return tx.Commit(ctx)
 }
+
+type OwnerDecisionRow struct {
+	domain.OwnerDecision
+	ActorID   int
+	Reason    string
+	DecidedAt *time.Time
+}
+
+// List returns only decisions in a workspace where the actor is an owner.
+func (r *OwnerDecisionRepository) List(ctx context.Context, ws, actor int) ([]OwnerDecisionRow, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT d.workspace_id, d.id, d.kind, d.summary, d.status,
+		       COALESCE(a.actor_id, 0), COALESCE(a.reason, ''), a.decided_at
+		FROM owner_decisions d
+		JOIN workspace_members m ON m.workspace_id = d.workspace_id
+		    AND m.user_id = $2 AND m.role = 'owner'
+		LEFT JOIN owner_decision_audit a ON a.workspace_id = d.workspace_id AND a.decision_id = d.id
+		WHERE d.workspace_id = $1
+		ORDER BY (d.status = 'pending') DESC, a.decided_at DESC NULLS LAST, d.id
+		LIMIT 100
+	`, ws, actor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OwnerDecisionRow
+	for rows.Next() {
+		var d OwnerDecisionRow
+		if err := rows.Scan(&d.WorkspaceID, &d.ID, &d.Kind, &d.Summary, &d.Status, &d.ActorID, &d.Reason, &d.DecidedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
