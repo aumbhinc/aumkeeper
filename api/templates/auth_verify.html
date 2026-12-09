@@ -22,10 +22,11 @@
         {{ else }}
         <div class="card-icon"><span class="material-icons" aria-hidden="true">link_off</span></div>
 
-        <h1>Link not valid</h1>
+        <h1>Unable to sign in</h1>
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
-        <p class="lead">Sign-in links work once and expire after 20 minutes. If you asked for more than one, only the newest works. Get a new one and you'll be in within a minute.</p>
+        <p class="lead">Sign-in links work once and expire after 20 minutes. Try an unused, unexpired link in your inbox or spam folder. If you have already signed in on this device, open your dashboard.</p>
         <a class="btn btn-primary btn-block" href="/#start">Get a new link</a>
+        <p><a href="/dashboard">Open my dashboard</a></p>
         {{ end }}
     </div>
 </main>
