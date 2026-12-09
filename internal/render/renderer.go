@@ -405,18 +405,20 @@ type DashboardView struct {
 	Date     string // "Tuesday, December 8"
 
 	// Money (owners and admins). MoneyFailed hides it with a short note.
-	MoneyFailed  bool
-	SalesToday   string
-	OrdersToday  int
-	TodayTrend   Trend
-	Week         []DashboardBar // the last 7 days, ending today
-	WeekTotal    string
-	SalesMonth   string
-	OrdersMonth  int
-	MonthTrend   Trend
-	Owed         string
-	Overdue      string // "" when nothing is past due
-	RecentOrders []DashboardOrder
+	CollectedToday string
+	CollectedMonth string
+	MoneyFailed    bool
+	SalesToday     string
+	OrdersToday    int
+	TodayTrend     Trend
+	Week           []DashboardBar // the last 7 days, ending today
+	WeekTotal      string
+	SalesMonth     string
+	OrdersMonth    int
+	MonthTrend     Trend
+	Owed           string
+	Overdue        string // "" when nothing is past due
+	RecentOrders   []DashboardOrder
 
 	// Attention lists what needs someone today; empty means all caught up.
 	Attention []AttentionItem
