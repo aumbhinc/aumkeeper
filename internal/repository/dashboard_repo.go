@@ -18,6 +18,13 @@ type DashboardCounts struct {
 	HasShifts      bool // at least one shift was ever clocked
 	OpenTasks      int
 	OverdueTasks   int // unfinished and due before today
+
+	// First-run guide (#50): add staff, assign a task, rate it.
+	AssignedTasks     int  // tasks ever given to a staff member
+	Reviews           int  // task ratings ever saved
+	TaskToRate        int  // newest finished, assigned, unrated task; 0 if none
+	TaskToRateStaff   int  // who did TaskToRate
+	FirstRunDismissed bool // the owner hid the guide
 }
 
 // DashboardBusiness is the money side of the dashboard. Sales are orders
@@ -62,6 +69,8 @@ type DashboardOrder struct {
 // DashboardRepository reads the dashboard's numbers.
 type DashboardRepository interface {
 	Counts(ctx context.Context, workspaceID int, today time.Time) (DashboardCounts, error)
+	// DismissFirstRun hides the first-run guide for the whole workspace.
+	DismissFirstRun(ctx context.Context, workspaceID int) error
 	// Business reads sales and money owed. today and monthStart are
 	// dates in the workspace's time zone; prevStart and prevEnd bound the
 	// same days of the previous month.
@@ -93,15 +102,36 @@ func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today
 			  WHERE s.workspace_id = $1),
 			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress')),
 			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress')
-			  AND due_date < $2::date)
+			  AND due_date < $2::date),
+			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND staff_id IS NOT NULL),
+			(SELECT count(*) FROM task_reviews WHERE workspace_id = $1 AND kind = 'task'),
+			COALESCE((SELECT t.id FROM tasks t
+			  WHERE t.workspace_id = $1 AND t.staff_id IS NOT NULL AND t.status = 'done'
+			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id)
+			  ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1), 0),
+			COALESCE((SELECT t.staff_id FROM tasks t
+			  WHERE t.workspace_id = $1 AND t.staff_id IS NOT NULL AND t.status = 'done'
+			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id)
+			  ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1), 0),
+			COALESCE((SELECT first_run_dismissed_at IS NOT NULL FROM workspaces WHERE id = $1), false)
 	`, workspaceID, today.Format("2006-01-02")).Scan(
 		&c.Staff, &c.ActiveStaff, &c.Customers, &c.Products, &c.Orders,
 		&c.Members, &c.PendingInvites, &c.HasShifts, &c.OpenTasks, &c.OverdueTasks,
+		&c.AssignedTasks, &c.Reviews, &c.TaskToRate, &c.TaskToRateStaff, &c.FirstRunDismissed,
 	)
 	if err != nil {
 		return DashboardCounts{}, fmt.Errorf("dashboard counts: %w", err)
 	}
 	return c, nil
+}
+
+func (r *dashboardRepository) DismissFirstRun(ctx context.Context, workspaceID int) error {
+	_, err := r.repos.DB.Exec(ctx,
+		`UPDATE workspaces SET first_run_dismissed_at = COALESCE(first_run_dismissed_at, NOW()) WHERE id = $1`, workspaceID)
+	if err != nil {
+		return fmt.Errorf("dismiss first run: %w", err)
+	}
+	return nil
 }
 
 func (r *dashboardRepository) Business(ctx context.Context, ws int, today, monthStart, prevStart, prevEnd time.Time) (DashboardBusiness, error) {

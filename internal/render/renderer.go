@@ -441,6 +441,13 @@ type DashboardView struct {
 	SetupPercent int
 	// NextStep is the first unfinished setup step (zero when all done).
 	NextStep SetupStep
+
+	// FirstRun is the 3-step guide to a first staff scorecard (#50):
+	// shown to owners and admins until every step is done or it is hidden.
+	FirstRun        []SetupStep
+	FirstRunDone    int
+	FirstRunPercent int
+	ShowFirstRun    bool
 }
 
 // MailApp is a webmail link: "Open Gmail".
@@ -490,11 +497,12 @@ type DashboardOrder struct {
 	StatusLabel string
 }
 
-// SetupStep is one getting-started task.
+// SetupStep is one getting-started task. Hint, if set, says how to do it.
 type SetupStep struct {
 	Label string
 	Href  string
 	Done  bool
+	Hint  string
 }
 
 // BillingView is everything the billing page renders.

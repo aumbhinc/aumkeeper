@@ -74,10 +74,12 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	bob.Role = domain.RoleOwner
 	ws := alice.Workspace.ID
 
-	// A new workspace: zeros, all caught up, the full checklist.
+	// A new workspace: zeros, all caught up, and the first-run guide to a
+	// staff scorecard in place of the general checklist.
 	body := view(alice)
 	expect("new", body, "Sales today", "$0.00", "No sales yet today", "No outstanding alerts from the checks shown here.",
-		"Nobody is clocked in.", "No orders yet.", "Getting started", "0 of 5")
+		"Nobody is clocked in.", "No orders yet.", "See your first staff scorecard", "0 of 3", `href="/addstaff"`)
+	refuse("new", body, "Getting started")
 	refuse("new", body, "$2.1M", "Net Worth", "fonts.googleapis.com")
 
 	// Some business: two open orders (today and a week ago), the older one
@@ -130,7 +132,7 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 		"2 orders to fulfill", "1 product to restock", `href="/products?show=restock"`,
 		"1 shift open over 12 hours", "Jane Doe", "JD",
 		"Carl Client", "ORD-0002", "Today",
-		"4 of 5")
+		"See your first staff scorecard", "1 of 3", "Assign them a task")
 	refuse("owner", body, "No outstanding alerts from the checks shown here.")
 
 	// A member of the same workspace sees the team side, not the money.
@@ -140,8 +142,27 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	expect("member", body, "Jane Doe", "1 shift open over 12 hours", "Clock In")
 	refuse("member", body, "Sales today", "Owed to you", "Recent orders", "Carl Client", "past due", "New Order")
 
-	// Bob's workspace sees none of Alice's data.
+	// Members can't hide the owner's guide; owners can, for good, and the
+	// general checklist comes back.
+	dismiss := func(acct domain.Account) int {
+		t.Helper()
+		h := asAccount(acct, handlers.NewDashboardHandler(renderer).WithService(dash))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, handlers.DismissFirstRunPath, nil))
+		return rec.Code
+	}
+	if code := dismiss(member); code != http.StatusForbidden {
+		t.Errorf("member dismiss: %d, want 403", code)
+	}
+	if code := dismiss(alice); code != http.StatusSeeOther {
+		t.Fatalf("owner dismiss: %d, want 303", code)
+	}
+	body = view(alice)
+	expect("after dismiss", body, "Getting started", "4 of 5")
+	refuse("after dismiss", body, "See your first staff scorecard")
+
+	// Bob's workspace sees none of Alice's data, and still has its guide.
 	body = view(bob)
 	refuse("other workspace", body, "Jane Doe", "Carl Client", "$20.00", "past due")
-	expect("other workspace", body, "0 of 5")
+	expect("other workspace", body, "See your first staff scorecard", "0 of 3")
 }

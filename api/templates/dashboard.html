@@ -212,6 +212,14 @@ a.row:active{background:var(--fill-2)}
 .step.done .circle{border-color:var(--green);background:var(--green);color:#fff}
 .step .circle .ic{width:14px;height:14px;stroke-width:2.6}
 .list.steps .row + .row::before{left:54px}
+.first-run{margin-bottom:16px}
+.first-run .lead{margin:-4px 0 8px;color:var(--label-2);font-size:15px}
+.first-run .step.next .t{font-weight:700}
+.first-run .step .hint{display:block;color:var(--label-2);font-size:13px;margin-top:2px}
+.first-run .step.next .circle{border-color:var(--tint)}
+.first-run .foot{display:flex;justify-content:flex-end;margin-top:6px}
+.first-run .foot button{background:none;border:0;color:var(--label-2);font:inherit;font-size:14px;min-height:44px;padding:0 10px;border-radius:10px;cursor:pointer}
+.first-run .foot button:hover{color:var(--label)}
 
 /* Phone tab bar */
 .m-tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 4px var(--safe-b);background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
@@ -330,6 +338,27 @@ a.row:active{background:var(--fill-2)}
     <a class="action" href="/timesheet"><span class="dot">{{ icon "calendar" }}</span>Timesheet</a>
     {{ end }}
   </nav>
+
+  {{ if $d.ShowFirstRun }}
+  <section class="card first-run" aria-labelledby="first-run">
+    <div class="card-head"><h2 id="first-run">See your first staff scorecard</h2><span class="count">{{ $d.FirstRunDone }} of {{ len $d.FirstRun }}</span></div>
+    <p class="lead">Three steps, about 5 minutes. Then you'll see how your team is doing at a glance.</p>
+    <div class="progress" role="progressbar" aria-label="First scorecard · {{ $d.FirstRunDone }} of {{ len $d.FirstRun }}" aria-valuemin="0" aria-valuemax="{{ len $d.FirstRun }}" aria-valuenow="{{ $d.FirstRunDone }}"><span style="width:{{ $d.FirstRunPercent }}%"></span></div>
+    <div class="list steps flush">
+      {{ $nextShown := false }}
+      {{ range $d.FirstRun }}
+      {{ if .Done }}
+      <div class="row step done"><span class="circle">{{ icon "check" }}</span><span class="body"><span class="t">{{ .Label }}</span></span></div>
+      {{ else if not $nextShown }}{{ $nextShown = true }}
+      <a class="row step next" href="{{ .Href }}"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span>{{ with .Hint }}<span class="hint">{{ . }}</span>{{ end }}</span><span class="chev">{{ icon "chevron" }}</span></a>
+      {{ else }}
+      <div class="row step"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span></span></div>
+      {{ end }}
+      {{ end }}
+    </div>
+    <form class="foot" method="POST" action="/dashboard/first-run/dismiss"><button type="submit">Hide this guide</button></form>
+  </section>
+  {{ end }}
 
   {{ if $d.Unavailable }}
   <div class="card" role="status">
@@ -458,7 +487,7 @@ a.row:active{background:var(--fill-2)}
         {{ end }}
       </section>
 
-      {{ if lt $d.SetupDone (len $d.Setup) }}
+      {{ if and (lt $d.SetupDone (len $d.Setup)) (not $d.ShowFirstRun) }}
       <section class="card" aria-labelledby="setup">
         <div class="card-head"><h2 id="setup">Getting started</h2><span class="count">{{ $d.SetupDone }} of {{ len $d.Setup }}</span></div>
         <div class="progress" role="progressbar" aria-label="Getting started · {{ $d.SetupDone }} of {{ len $d.Setup }}" aria-valuemin="0" aria-valuemax="{{ len $d.Setup }}" aria-valuenow="{{ $d.SetupDone }}"><span style="width:{{ $d.SetupPercent }}%"></span></div>
