@@ -4,9 +4,9 @@ Mission: protect business assets, automate business operations, maximize profita
 
 ## Target and offers
 
-100 active, verified paid Standard business subscriptions at $69/month = $6,900 MRR ($82,800 annualized run rate). Exclude trials, unpaid, canceled and Specialist subscriptions from this target.
+$6,900 in **verified normalized monthly recurring revenue (MRR)** is the commercial target (#139/#232). Standard: $69/month; Specialist: $500/location/week, normalized at 52/12 weeks per month. Count only active, paid subscriptions, excluding trials, unpaid and canceled accounts. Report collected cash separately from MRR. For illustration only, 3 Specialist locations plus 6 Standard workspaces = $6,914 normalized MRR, before churn or discounts.
 
-Standard: $69/month, self-service operating software; demonstrate only verified available workflows. Specialist: proposed $2,000/location/month, separately scoped implementation and operational assistance; agree deliverables, capacity, exclusions and service terms before selling. Do not promise unlimited consulting or unverified integrations. Validate both offers through interviews and actual paid commitments.
+Standard: $69/month, self-service operating software; demonstrate only verified available workflows. Specialist: $500/location/week, separately scoped implementation and operational assistance; agree deliverables, capacity, exclusions and service terms before selling. One Specialist location contributes about $2,166.67 normalized monthly recurring revenue (52 weeks / 12 months). Pricing displayed to customers must say **per week per location**, never per month. Production purchase is gated on #234, #141 and #38. Do not promise unlimited consulting or unverified integrations. Validate both offers through interviews and actual paid commitments.
 
 Initial segment: owner-operated independent convenience and specialty retail businesses with recurring inventory, sales and staff workflows. Expand after pilot evidence. Picayune G Mart is a potential pilot, not a platform dependency.
 
@@ -21,13 +21,13 @@ Initial segment: owner-operated independent convenience and specialty retail bus
 
 ## Planning model (assumptions, not observed conversion)
 
-500 qualified conversations x 40% trial start x 50% trial-to-paid = 100 gross paid acquisitions before churn. At 25 qualified conversations/week this is 20 weeks, excluding ramp and conversion lag. Replace assumptions with measured cohort rates. Track net active paid businesses, not cumulative signups.
+500 qualified conversations x 40% trial start x 50% trial-to-paid = 100 gross Standard paid acquisitions before churn (an illustrative all-Standard route to the same MRR target). At 25 qualified conversations/week this is 20 weeks, excluding ramp and conversion lag. Replace assumptions with measured cohort rates. Track net active paid businesses, not cumulative signups.
 
-Weekly metrics: qualified conversations, demos, trials, activated workspaces, verified paid Standard, cancellations, net paid growth, MRR, support time, acquisition spend and conversion by cohort. Existing admin activation dashboard supports some of these; record outreach and cost metrics separately until integrated.
+Weekly metrics: qualified conversations, demos, trials, activated workspaces, verified paid Standard and Specialist locations, cancellations, net paid growth, normalized MRR, support time, acquisition spend and conversion by cohort. Existing admin activation dashboard supports some of these; record outreach and cost metrics separately until integrated.
 
 ## Unit economics
 
-Standard contribution = $69 minus actual payment fees, allocated hosting/storage/email and variable support cost. Illustrative variable cost $14/month gives $55 contribution (79.7% margin before fixed costs); illustrative CAC $110 gives two-month contribution payback. Neither cost is verified. Include founder sales time at a reasonable hourly rate in CAC. Specialist contribution = $2,000 minus direct delivery labor, travel, infrastructure and payment costs per location. Validate capacity and scope before quoting.
+Standard contribution = $69 minus actual payment fees, allocated hosting/storage/email and variable support cost. Illustrative variable cost $14/month gives $55 contribution (79.7% margin before fixed costs); illustrative CAC $110 gives two-month contribution payback. Neither cost is verified. Include founder sales time at a reasonable hourly rate in CAC. Specialist contribution = $500 per location per week minus direct delivery labor, travel, infrastructure and payment costs attributable to that week. Account for collection frequency and delivery capacity. Validate capacity and scope before quoting.
 
 ## Demo and onboarding script
 
