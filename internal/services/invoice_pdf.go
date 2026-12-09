@@ -33,7 +33,7 @@ func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID 
 		if inv.ID != invoiceID {
 			continue
 		}
-		data, err := renderInvoice(business, inv, s.Today())
+		data, err := renderInvoice(business, inv, s.Today(), customerOutstanding(inv, invoices)...)
 		if err != nil {
 			return InvoicePDF{}, fmt.Errorf("render invoice: %w", err)
 		}
@@ -46,7 +46,7 @@ func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID 
 	return InvoicePDF{}, repository.ErrNotFound
 }
 
-func renderInvoice(business string, inv domain.Invoice, today interface{ Format(string) string }) ([]byte, error) {
+func renderInvoice(business string, inv domain.Invoice, today interface{ Format(string) string }, outstanding ...domain.Invoice) ([]byte, error) {
 	pdf := fpdf.New("P", "mm", "Letter", "")
 	tr := pdf.UnicodeTranslatorFromDescriptor("")
 	const (
@@ -284,6 +284,46 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.CellFormat(40, 9, money(inv.Balance()), "T", 1, "R", false, 0, "")
 	}
 
+	// Account balances are current recorded balances, not reconstructed history.
+	if len(outstanding) > 0 && inv.Status != domain.InvoiceStatusVoid {
+		pdf.AddPage()
+		pdf.SetFont("Helvetica", "B", 16)
+		pdf.SetTextColor(15, 23, 42)
+		pdf.CellFormat(contentW, 9, "Customer account statement", "", 1, "L", false, 0, "")
+		pdf.SetFont("Helvetica", "", 10)
+		pdf.CellFormat(contentW, 6, tr(CustomerName(inv.Customer)), "", 1, "L", false, 0, "")
+		pdf.CellFormat(contentW, 6, "Current recorded balances as of "+today.Format(day), "", 1, "L", false, 0, "")
+		header := func() {
+			pdf.SetFont("Helvetica", "B", 10)
+			pdf.CellFormat(contentW-90, 7, "Invoice", "B", 0, "L", false, 0, "")
+			pdf.CellFormat(45, 7, "Due date", "B", 0, "L", false, 0, "")
+			pdf.CellFormat(45, 7, "Balance due", "B", 1, "R", false, 0, "")
+		}
+		header()
+		var previous int64
+		for _, other := range outstanding {
+			if pdf.GetY()+20 > pageH-22 {
+				pdf.AddPage()
+				header()
+			}
+			pdf.SetFont("Helvetica", "", 10)
+			pdf.CellFormat(contentW-90, 7, other.Code(), "", 0, "L", false, 0, "")
+			pdf.CellFormat(45, 7, other.DueDate.Format(day), "", 0, "L", false, 0, "")
+			pdf.CellFormat(45, 7, money(other.Balance()), "", 1, "R", false, 0, "")
+			previous += int64(math.Round(other.Balance() * 100))
+		}
+		if pdf.GetY()+28 > pageH-22 {
+			pdf.AddPage()
+		}
+		pdf.SetFont("Helvetica", "B", 10)
+		pdf.CellFormat(contentW-45, 7, "Other outstanding invoices", "", 0, "L", false, 0, "")
+		pdf.CellFormat(45, 7, money(float64(previous)/100), "", 1, "R", false, 0, "")
+		pdf.CellFormat(contentW-45, 7, "This invoice balance", "", 0, "L", false, 0, "")
+		pdf.CellFormat(45, 7, money(inv.Balance()), "", 1, "R", false, 0, "")
+		pdf.CellFormat(contentW-45, 9, "Total account balance due", "T", 0, "L", false, 0, "")
+		pdf.CellFormat(45, 9, money(float64(previous+int64(math.Round(inv.Balance()*100)))/100), "T", 1, "R", false, 0, "")
+	}
+
 	// Notes.
 	if notes := strings.TrimSpace(inv.Order.Notes); notes != "" {
 		pdf.Ln(6)
@@ -401,4 +441,18 @@ func drawSeal(pdf *fpdf.Fpdf, tr func(string) string, cx, cy float64, ring strin
 	pdf.TransformEnd()
 	pdf.SetAlpha(1, "Normal")
 	pdf.SetLineWidth(0.2)
+}
+
+// customerOutstanding excludes the current invoice and other customers or workspaces.
+func customerOutstanding(current domain.Invoice, invoices []domain.Invoice) []domain.Invoice {
+	var out []domain.Invoice
+	if current.Customer.ID <= 0 || current.WorkspaceID <= 0 {
+		return out
+	}
+	for _, inv := range invoices {
+		if inv.ID != current.ID && inv.WorkspaceID == current.WorkspaceID && inv.Customer.ID == current.Customer.ID && inv.Balance() > 0 {
+			out = append(out, inv)
+		}
+	}
+	return out
 }
