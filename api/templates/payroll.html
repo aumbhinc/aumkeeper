@@ -114,7 +114,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <div class="panel-sub" style="padding:12px 18px 6px">Saved pay runs</div>
     {{ range $v.Runs }}
     <a href="/payroll?id={{ .ID }}"{{ if .Active }} class="on"{{ end }}><span>{{ .Period }}</span><span>{{ currency .Total }} <span class="badge {{ .Status }}">{{ .Status }}</span></span></a>
-    {{ else }}<div class="empty">No pay runs yet.</div>{{ end }}
+    {{ else }}<div class="empty">No pay runs yet. Choose a week above and Calculate to preview your first one.</div>{{ end }}
   </div>
 </section>
 
@@ -147,7 +147,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       {{ end }}
     </tbody>
   </table>
-  {{ else }}<div class="empty">No active staff to pay.</div>{{ end }}
+  {{ else }}<div class="empty">No active staff to pay. <a href="/addstaff">Add staff</a> with their pay rate, then calculate again.</div>{{ end }}
   <div class="actions-row">
     {{ if .Preview }}
       {{ if .CanSave }}
