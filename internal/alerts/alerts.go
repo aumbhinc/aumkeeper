@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/mail"
 )
 
@@ -150,15 +151,15 @@ func Middleware(r *Reporter, next http.Handler) http.Handler {
 				}
 				route := req.Method + " " + Route(req.URL.Path)
 				r.Report("panic "+route, "Panic on "+route,
-					fmt.Sprintf("%s %s\n\npanic: %v\n\n%s", req.Method, req.URL.Path, p, stack))
+					fmt.Sprintf("%s %s%s\n\npanic: %v\n\n%s", req.Method, req.URL.Path, idLine(req), p, stack))
 				return
 			}
 			if sw.status >= 500 && !quietPaths[req.URL.Path] {
 				route := req.Method + " " + Route(req.URL.Path)
 				r.Report(fmt.Sprintf("%d %s", sw.status, route),
 					fmt.Sprintf("%d on %s", sw.status, route),
-					fmt.Sprintf("%s %s answered %d %s.\n\nCheck the app logs (fly logs) around this time for the cause.",
-						req.Method, req.URL.Path, sw.status, http.StatusText(sw.status)))
+					fmt.Sprintf("%s %s answered %d %s.%s\n\nCheck the app logs (fly logs) around this time for the cause.",
+						req.Method, req.URL.Path, sw.status, http.StatusText(sw.status), idLine(req)))
 			}
 		}()
 		next.ServeHTTP(sw, req)
@@ -168,6 +169,15 @@ func Middleware(r *Reporter, next http.Handler) http.Handler {
 // quietPaths answer 5xx on purpose for monitors (the uptime monitor does
 // the alerting for those), so they never send error emails.
 var quietPaths = map[string]bool{"/healthz": true, "/readyz": true}
+
+// idLine is "\nRequest ID: …" when the request has one, so the alert can
+// be matched to its log lines.
+func idLine(req *http.Request) string {
+	if id := httpsec.RequestIDFrom(req.Context()); id != "" {
+		return "\nRequest ID: " + id + " (search the logs for id=" + id + ")"
+	}
+	return ""
+}
 
 var numbers = regexp.MustCompile(`/\d+`)
 

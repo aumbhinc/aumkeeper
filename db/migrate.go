@@ -35,6 +35,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	defer conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", migrateLockID)
 
+	// Migrations may legitimately take longer than the per-query limit
+	// the app uses (DB_STATEMENT_TIMEOUT), for example building an index on
+	// a big table. Lift it on this connection and restore it afterwards.
+	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil {
+		return fmt.Errorf("lift statement timeout: %w", err)
+	}
+	defer conn.Exec(context.Background(), "RESET statement_timeout")
+
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,
 		applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
