@@ -257,6 +257,10 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 // buildRoutes wires services, handlers and routes. pool may be nil: every
 // page then renders its "unavailable" state and writes return 503.
 func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
+	return buildRoutesWithMailer(renderer, pool, mail.FromEnv())
+}
+
+func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer mail.Mailer) http.Handler {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
@@ -305,7 +309,6 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 			timeClockService,
 			config.Location(),
 		)
-		mailer := mail.FromEnv()
 		onboardingService = services.NewOnboardingService(
 			repository.NewAccountRepository(repos),
 			mailer,

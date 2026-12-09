@@ -1,0 +1,240 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/render"
+)
+
+func TestNewOwnerFirstCashSale(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	const origin = "https://app.test"
+	t.Setenv("BASE_URL", origin)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("STOREFRONT_BASE_DOMAIN", "")
+	t.Setenv("ADMIN_EMAILS", "")
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_first_cash_sale")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	mailer := &captureMailer{}
+	renderer := render.NewRenderer(loadTemplates(t), false)
+	newApp := func() http.Handler {
+		return secureHandler(buildRoutesWithMailer(renderer, pool, mailer), false)
+	}
+	app := newApp()
+	browser := func(h http.Handler, addr, method, path string, form url.Values, cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, origin+path, strings.NewReader(form.Encode()))
+		req.RemoteAddr = addr
+		if path == "/addorder/tax" {
+			req.Header.Set("Accept", "application/json")
+		}
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	get := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		return browser(app, "192.0.2.1:1234", http.MethodGet, path, nil, cookie)
+	}
+	post := func(path string, form url.Values, cookie *http.Cookie) *httptest.ResponseRecorder {
+		return browser(app, "192.0.2.1:1234", http.MethodPost, path, form, cookie)
+	}
+	redirect := func(step string, rec *httptest.ResponseRecorder, want string) string {
+		t.Helper()
+		path := rec.Header().Get("Location")
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(path, want) {
+			t.Fatalf("%s: status %d, redirect %q, want 303 to %q", step, rec.Code, path, want)
+		}
+		return path
+	}
+	page := func(step, path string, cookie *http.Cookie, want ...string) string {
+		t.Helper()
+		rec := get(path, cookie)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, want 200", step, rec.Code)
+		}
+		for _, text := range want {
+			if !strings.Contains(body, text) {
+				t.Fatalf("%s: page missing %q", step, text)
+			}
+		}
+		return body
+	}
+	latestLink := func(recipient, path string) *url.URL {
+		t.Helper()
+		if len(mailer.sent) == 0 {
+			t.Fatal("no email captured")
+		}
+		m := mailer.sent[len(mailer.sent)-1]
+		for _, word := range strings.Fields(m.Body) {
+			if m.To == recipient && strings.HasPrefix(word, origin+path+"?token=") {
+				u, err := url.Parse(word)
+				if err != nil || u.Query().Get("token") == "" {
+					t.Fatal("malformed verification or invitation URL")
+				}
+				return u
+			}
+		}
+		t.Fatalf("expected %s link addressed to %s", path, recipient)
+		return nil
+	}
+	session := func(rec *httptest.ResponseRecorder) *http.Cookie {
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.Name == handlers.SessionCookie {
+				return cookie
+			}
+		}
+		return nil
+	}
+
+	const email = "new-owner@example.test"
+	started := time.Now()
+	page("signed-out home", "/", nil, "/auth/start")
+	check := redirect("request link", post("/auth/start", url.Values{"email": {email}}, nil), "/auth/check-email")
+	page("check email", check, nil, email)
+	link := latestLink(email, "/auth/verify")
+	if rec := get(link.RequestURI(), nil); rec.Code != 200 || session(rec) != nil {
+		t.Fatal("opening a verification link must show confirmation without creating a session")
+	}
+
+	// Concurrent confirmations use separate responses and no prior session.
+	// Exactly one can consume the link and issue an authenticated cookie.
+	verify := url.Values{"token": {link.Query().Get("token")}}
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { results <- post("/auth/verify", verify, nil) }()
+	}
+	var owner *http.Cookie
+	rejected := 0
+	for range 2 {
+		rec := <-results
+		if rec.Code == http.StatusBadRequest && session(rec) == nil {
+			rejected++
+			continue
+		}
+		redirect("confirm email", rec, "/onboarding")
+		owner = session(rec)
+	}
+	if rejected != 1 || owner == nil || !owner.Secure || !owner.HttpOnly || owner.SameSite != http.SameSiteLaxMode {
+		t.Fatal("expected one rejected replay and one secure owner session")
+	}
+	var sessions int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&sessions); err != nil || sessions != 1 {
+		t.Fatalf("confirmed link created %d sessions, want 1 (error %v)", sessions, err)
+	}
+
+	page("workspace setup", "/onboarding", owner, "Set up your workspace")
+	setup := url.Values{"fullName": {"Jane Owner"}, "businessName": {"First Sale Shop"}, "state": {"Texas"}}
+	welcome := redirect("create workspace", post("/onboarding", setup, owner), "/dashboard?welcome=1")
+	page("owner dashboard", welcome, owner, "First Sale Shop")
+	page("product form", "/addproduct", owner, "Product name")
+	product := url.Values{"name": {"Breakfast Tea"}, "sku": {"START-TEA"}, "price": {"10.00"}, "cost": {"4.00"}, "stockQuantity": {"5"}}
+	productList := redirect("add product", post("/addproduct", product, owner), "/products?msg=added")
+	page("product list", productList, owner, "Breakfast Tea", "START-TEA")
+	invalidTax := post("/addorder/tax", url.Values{"rate": {"31"}}, owner)
+	if invalidTax.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid tax rate: got %d", invalidTax.Code)
+	}
+	if rec := post("/addorder/tax", url.Values{"rate": {"8.25"}}, owner); rec.Code != http.StatusOK {
+		t.Fatalf("set sales tax: got %d", rec.Code)
+	}
+	pos := page("new sale", "/addorder", owner, "Breakfast Tea", "Walk-in customer")
+	tile := regexp.MustCompile(`class="tile" data-id="([0-9]+)" data-name="Breakfast Tea"`).FindStringSubmatch(pos)
+	saleToken := regexp.MustCompile(`name="token" id="token" value="([^"]+)"`).FindStringSubmatch(pos)
+	if len(tile) != 2 || len(saleToken) != 2 {
+		t.Fatal("sale page did not provide the product ID and submission token")
+	}
+	sale := url.Values{
+		"token": {saleToken[1]}, "customer": {"walkin"}, "action": {"charge"},
+		"product": {tile[1]}, "quantity": {"1"}, "payMethod": {"cash"},
+		"payAmount": {"10.83"}, "tendered": {"11.00"},
+	}
+	receipt := redirect("complete cash sale", post("/addorder", sale, owner), "/orders/")
+	page("receipt", receipt, owner, "Sale complete", "Breakfast Tea", "$10.83", "$0.17")
+	t.Logf("first-sale route verification took %s with captured email and no human entry", time.Since(started).Round(time.Millisecond))
+	if repeated := redirect("repeat sale", post("/addorder", sale, owner), receipt); repeated != receipt+"?again=1" {
+		t.Fatalf("repeat sale did not return the original receipt: %q", repeated)
+	}
+	page("remaining stock", "/products/"+tile[1], owner, `<small>On hand</small><b class="num">4</b>`)
+	page("sale on dashboard", "/dashboard", owner, "Sales today", "$10.00", "$10.83", "$6.00")
+
+	const staffEmail = "first-member@example.test"
+	redirect("invite staff", post("/team/invite", url.Values{"email": {staffEmail}, "role": {"member"}}, owner), "/team?msg=sent")
+	invite := latestLink(staffEmail, "/invite")
+	page("invitation confirmation", invite.RequestURI(), nil, "First Sale Shop", staffEmail)
+	accepted := post("/invite", url.Values{"token": {invite.Query().Get("token")}}, nil)
+	redirect("join workspace", accepted, "/dashboard?joined=1")
+	member := session(accepted)
+	if member == nil {
+		t.Fatal("accepting invitation did not start a member session")
+	}
+	page("member dashboard", "/dashboard", member, "First Sale Shop")
+	page("owner team roster", "/team", owner, staffEmail)
+
+	// Expire a fresh link through the database clock, then recover by
+	// requesting another link for the same recipient.
+	const recoveryEmail = "recovery@example.test"
+	redirect("request recovery link", post("/auth/start", url.Values{"email": {recoveryEmail}}, nil), "/auth/check-email")
+	expired := latestLink(recoveryEmail, "/auth/verify")
+	if _, err := pool.Exec(ctx, `
+		UPDATE login_tokens SET expires_at = NOW() - interval '1 minute', created_at = NOW() - interval '30 minutes'
+		WHERE user_id = (SELECT id FROM users WHERE email = $1)`, recoveryEmail); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post("/auth/verify", url.Values{"token": {expired.Query().Get("token")}}, nil); rec.Code != http.StatusBadRequest || session(rec) != nil {
+		t.Fatal("expired link issued a session or did not show a recoverable error")
+	}
+	redirect("replace expired link", post("/auth/start", url.Values{"email": {recoveryEmail}}, nil), "/auth/check-email")
+	replaced := latestLink(recoveryEmail, "/auth/verify")
+	recovered := post("/auth/verify", url.Values{"token": {replaced.Query().Get("token")}}, nil)
+	redirect("sign in after replacement", recovered, "/onboarding")
+	otherOwner := session(recovered)
+	if otherOwner == nil {
+		t.Fatal("replacement link did not restore access")
+	}
+	otherSetup := url.Values{"fullName": {"Other Owner"}, "businessName": {"Second Shop"}}
+	redirect("create second workspace", post("/onboarding", otherSetup, otherOwner), "/dashboard?welcome=1")
+	if rec := get(receipt, otherOwner); rec.Code != http.StatusNotFound {
+		t.Fatalf("other workspace receipt: got %d, want 404", rec.Code)
+	}
+	if body := get("/products", otherOwner).Body.String(); strings.Contains(body, "START-TEA") {
+		t.Fatal("the first workspace's product appeared in the second workspace")
+	}
+
+	// The sign-in IP limit uses a shared store and survives a rebuilt router.
+	for n := range 5 {
+		form := url.Values{"email": {fmt.Sprintf("rate-%d@example.test", n)}}
+		redirect("sign-in request within limit", browser(app, "192.0.2.2:1234", http.MethodPost, "/auth/start", form, nil), "/auth/check-email")
+	}
+	mailCount := len(mailer.sent)
+	limited := browser(newApp(), "192.0.2.2:8765", http.MethodPost, "/auth/start", url.Values{"email": {"rate-extra@example.test"}}, nil)
+	redirect("shared IP rate limit", limited, "/?err=busy")
+	if len(mailer.sent) != mailCount {
+		t.Fatal("rate-limited request sent an email")
+	}
+}
