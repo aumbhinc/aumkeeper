@@ -58,7 +58,7 @@
 
 <section class="block alt" id="details">
   <div class="wrap">
-    <div class="head reveal"><h2>The details.</h2><p>Everything in {{ $f.Name }}, today.</p></div>
+    <div class="head reveal"><h2>What you can do today.</h2><p>Practical tools for your daily operations.</p></div>
     <div class="details">
       {{ range $f.Details }}<div class="detail reveal"><h3>{{ .Title }}</h3><p>{{ .Body }}</p></div>
       {{ end }}
@@ -68,7 +68,7 @@
 
 <section class="block" id="together">
   <div class="wrap">
-    <div class="head reveal"><h2>Works with the rest of AumKeeper.</h2><p>One app, one login, one set of numbers. No exporting from one tool to another.</p></div>
+    <div class="head reveal"><h2>Works with the rest of AumKeeper.</h2><p>Connect the daily work that drives your business.</p></div>
     <div class="others">
       {{ range $f.Others }}<a class="other reveal" href="/features/{{ .Slug }}"><span class="badge" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{{ .Icon }}</svg></span><span><h3>{{ .Name }}</h3><p>{{ .Line }}</p></span></a>
       {{ end }}
