@@ -312,7 +312,7 @@ a.row:active{background:var(--fill-2)}
   {{ if .Welcome }}
   <div class="banner welcome" role="status">
     <span class="badge-ic">{{ icon "check" }}</span>
-    <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong> <span>Getting started takes about 10 minutes.{{ with .Dashboard.NextStep.Label }} First up: {{ . }}.{{ end }}</span></div>
+    <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong> <span>Start with one useful action.{{ with .Dashboard.NextStep.Label }} First up: {{ . }}.{{ end }}</span></div>
     {{ with .Dashboard.NextStep.Href }}<a class="btn" href="{{ . }}">{{ $.Dashboard.NextStep.Label }}</a>{{ end }}
   </div>
   {{ end }}
