@@ -20,7 +20,7 @@ const SessionCookie = "aumkeeper_session"
 // echoes arbitrary query text.
 var (
 	homeErrors = map[string]string{
-		"toomany":     "We've already sent several sign-in links to this address. Use the newest one in your inbox (check spam too), or try again in an hour.",
+		"toomany":     "We've already sent several sign-in links to this address. Check your inbox and spam for an unused link. Hourly limits reset as requests age out; the daily limit may take up to 24 hours.",
 		"email":       "Enter a valid email address.",
 		"mail":        "We could not send the sign-in email. Please try again in a few minutes.",
 		"busy":        "Too many sign-in requests. Please wait 15 minutes and try again.",
@@ -231,13 +231,17 @@ func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
 
 	session, acct, err := h.Service.CompleteSignIn(r.Context(), r.PostFormValue("token"))
 	if err != nil {
+		status := http.StatusBadRequest
+		message := "This sign-in link is invalid, expired or already used."
 		if !errors.Is(err, services.ErrLinkInvalid) {
 			log.Println("❌ sign-in verify error:", err)
+			status = http.StatusServiceUnavailable
+			message = "We could not complete sign-in because of a temporary server problem. Check whether you are already signed in, or request a new link later."
 		}
-		h.Renderer.RenderStatus(w, http.StatusBadRequest, "auth_verify", &render.RenderData{
+		h.Renderer.RenderStatus(w, status, "auth_verify", &render.RenderData{
 			Title: "Sign in",
 			Page:  "auth",
-			Auth:  render.AuthView{Error: "This sign-in link is invalid, expired or already used."},
+			Auth:  render.AuthView{Error: message},
 		})
 		return
 	}
