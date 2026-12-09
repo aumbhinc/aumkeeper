@@ -136,6 +136,8 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 			{Label: "Add a customer", Href: "/addcustomer", Done: c.Customers > 0},
 			{Label: "Create your first order", Href: "/addorder", Done: c.Orders > 0},
 			{Label: "Add a staff member", Href: "/addstaff", Done: c.Staff > 0},
+			{Label: "Assign a task", Href: "/addtask", Done: c.HasAssignedTask},
+			{Label: "Complete and rate a task", Href: "/tasks", Done: c.HasTaskReview},
 			{Label: "Invite a manager or partner", Href: "/team", Done: c.Members > 1 || c.PendingInvites > 0},
 		}
 	} else {
