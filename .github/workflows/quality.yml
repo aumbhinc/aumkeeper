@@ -1,0 +1,109 @@
+name: Quality gates
+
+# Runs beside "CI / Deploy" on every PR and on main. Kept in its own file
+# so release and deploy changes don't collide with these checks (#190).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # New vulnerabilities are published every week; catch them even when
+    # nobody is pushing.
+    - cron: "17 14 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  vulncheck:
+    name: Known vulnerabilities (govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        # Fails only for vulnerable code the app actually calls.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  staticcheck:
+    name: Static analysis (staticcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+  modules:
+    name: Modules verified and tidy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify checksums
+        run: go mod verify
+      - name: go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "Run 'go mod tidy' and commit the result:"; git diff -- go.mod go.sum; exit 1
+          fi
+
+  coverage:
+    name: Test coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Apply migrations
+        run: |
+          for f in db/migrations/*.up.sql; do
+            psql "$TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Test with coverage
+        # One package at a time: the database tests share one database.
+        run: |
+          set -o pipefail
+          # -coverpkg counts code exercised by any package's tests (most
+          # handlers are tested end to end from cmd/myapp).
+          go test -p 1 -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./... | tee test.out
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Test coverage (all app code, any test)"
+            echo
+            echo "Total: \`$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')\`"
+            echo
+            echo "<details><summary>Least-covered files</summary>"
+            echo
+            echo '| File | Coverage |'
+            echo '|---|---|'
+            # Average function coverage per file, lowest first.
+            go tool cover -func=coverage.out | grep -v '^total:' | awk '{split($1,a,":"); f=a[1]; sub(/%/,"",$NF); s[f]+=$NF; n[f]++} END {for (f in s) printf "%.1f %s\n", s[f]/n[f], f}' | sort -n | head -25 | awk '{print "| " $2 " | " $1 "% |"}'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out

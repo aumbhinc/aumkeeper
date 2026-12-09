@@ -7,7 +7,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -430,6 +429,3 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=stock#stock", id), http.StatusSeeOther)
 }
-
-// productURL is the product page, for links from elsewhere.
-func productURL(id int) string { return "/products/" + url.PathEscape(strconv.Itoa(id)) }

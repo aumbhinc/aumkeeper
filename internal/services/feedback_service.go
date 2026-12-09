@@ -22,6 +22,7 @@ const FeedbackMessageMax = 4000
 var (
 	// ErrFeedbackInvalid is returned for empty, too long or unknown-kind
 	// feedback. Its message is safe to show.
+	//lint:ignore ST1005 shown to the user as written
 	ErrFeedbackInvalid = errors.New("Write a short message and choose problem, idea or praise.")
 	// ErrFeedbackNotFound is returned for an unknown feedback item.
 	ErrFeedbackNotFound = errors.New("feedback not found")
@@ -143,6 +144,7 @@ func (s *FeedbackService) Update(ctx context.Context, id int, status, issueURL, 
 	if issueURL != "" {
 		u, err := url.Parse(issueURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" || len(issueURL) > 500 {
+			//lint:ignore ST1005 shown to the user as written
 			return errors.New("The issue link must start with https://")
 		}
 	}
