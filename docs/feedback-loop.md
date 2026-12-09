@@ -51,7 +51,8 @@ When a `feedback` issue ships:
 
 1. Set the feedback item to *Done* and add a note ("Shipped Dec 15, emailed Ann").
 2. Email the person: what changed and thanks. People who see their idea ship become your best references.
-3. Add it to a short monthly "What's new" email to all customers.
+3. Add customer-visible changes that shipped to the weekly **What's new** section in Help (`/help#whats-new`). Add the newest dated entry to `api/templates/help.html` and keep previous weeks below it. The owner reviews the notes before the merge deploys them.
+4. Include relevant changes in a short monthly "What's new" email to all customers.
 
 ## 5. Measure: is it working?
 
