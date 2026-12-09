@@ -57,10 +57,15 @@ func RunOwnerRecommendations(ctx context.Context, svc *DashboardService, store *
 			runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			o, err := svc.Overview(runCtx, ws, true)
 			if err == nil {
+				var active []string
 				for _, d := range ownerRecommendations(ws, o) {
+					active = append(active, d.ID)
 					if err = store.Create(runCtx, d); err != nil {
 						break
 					}
+				}
+				if err == nil && !o.MoneyFailed && !o.ClockFailed && o.Profit != nil {
+					err = store.ExpireMissing(runCtx, ws, active)
 				}
 			}
 			cancel()
