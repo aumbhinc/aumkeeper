@@ -1,13 +1,13 @@
 /* Sign-in and onboarding pages. Matches the home page's look. */
 
 :root {
-    --primary: #0ea5e9;
-    --primary-dark: #0284c7;
+    --primary: #0369a1;
+    --primary-dark: #075985;
     --bg: #f5f7fb;
     --card: #ffffff;
     --border: #e5eaf1;
     --text: #0f172a;
-    --muted: #64748b;
+    --muted: #475569;
     --danger: #b91c1c;
     --shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(15, 23, 42, 0.06);
     --radius: 18px;

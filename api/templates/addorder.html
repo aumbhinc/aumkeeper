@@ -24,15 +24,15 @@
 ------------------------------------------------------------------- */
 :root{
   --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
-  --label:#0b0c0e; --label-2:#5f6672; --label-3:#8b929c; --sep:rgba(60,60,67,.14);
-  --tint:#0a66ff; --tint-press:#0050d6; --tint-soft:#e8f0ff; --green:#11845b; --green-soft:#e6f4ee; --orange:#b54e00; --red:#d70015;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#5f6672; --sep:rgba(60,60,67,.14);
+  --tint:#0054cc; --tint-press:#0050d6; --tint-soft:#e8f0ff; --green:#11845b; --green-soft:#e6f4ee; --orange:#b54e00; --red:#d70015;
   --bar:rgba(246,247,249,.9); --radius:16px; --ease:cubic-bezier(.32,.72,0,1);
   --safe-b:env(safe-area-inset-bottom,0px);
 }
 @media (prefers-color-scheme: dark){
   :root{
     --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#242426;
-    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#7c7c82; --sep:rgba(84,84,88,.6);
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#a1a1a6; --sep:rgba(84,84,88,.6);
     --tint:#3d8bff; --tint-press:#2a74e6; --tint-soft:#14243f; --green:#30d158; --green-soft:#0f2a1c; --orange:#ff9f0a; --red:#ff453a;
     --bar:rgba(18,18,20,.9);
   }
@@ -82,6 +82,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .search>.ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--label-3);pointer-events:none}
 .search input{width:100%;height:52px;border:1px solid var(--sep);border-radius:14px;background:var(--card);font-size:17px;padding:0 84px 0 44px;outline:none;-webkit-appearance:none;appearance:none}
 .search input::placeholder{color:var(--label-3)}
+.search input:focus-visible,.field:focus-visible{outline:2px solid var(--keyboard-focus);outline-offset:2px}
 .search input:focus{border-color:var(--tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 22%,transparent)}
 .search .hint{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}
 .search .clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:none;color:var(--label-3);display:grid;place-items:center;border-radius:50%}
@@ -174,7 +175,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .disc-btn:hover{background:var(--fill-2)}
 .disc-in{display:flex;align-items:center;gap:6px;grid-column:1/-1;margin-top:6px}
 .field{height:44px;border:1px solid var(--sep);background:var(--card);border-radius:10px;padding:0 10px;font-size:16px;min-width:0}
-.field:focus{outline:none;border-color:var(--tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 22%,transparent)}
+.field:focus{border-color:var(--tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 22%,transparent)}
 .disc-in .field{width:110px}
 .line .warn,.line .err{grid-column:1/-1;font-size:13px;color:var(--red);font-weight:600}
 
@@ -392,10 +393,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                   <input id="custSearch" type="search" placeholder="Search name, company, phone" autocomplete="off" enterkeyhint="search">
                   <button type="button" class="clear" hidden aria-label="Clear search">{{ icon "close" }}</button>
                 </label>
-                <div class="cust-list" id="custList" role="listbox" aria-label="Customers">
-                  <button type="button" class="opt" role="option" id="optWalkIn" data-walkin="1"><span class="av walk" aria-hidden="true">{{ icon "bag" }}</span><span class="body"><span class="t">Walk-in customer</span><span class="d">No details needed</span></span></button>
+                <div class="cust-list" id="custList" role="group" aria-label="Customers">
+                  <button type="button" class="opt" id="optWalkIn" data-walkin="1"><span class="av walk" aria-hidden="true">{{ icon "bag" }}</span><span class="body"><span class="t">Walk-in customer</span><span class="d">No details needed</span></span></button>
                   {{ range $v.Customers }}
-                  <button type="button" class="opt cust" role="option" data-id="{{ .ID }}" data-name="{{ .Name }}" data-sub="{{ .Sub }}" data-search="{{ .Search }}" data-level="{{ .Level }}"><span class="av" aria-hidden="true"></span><span class="body"><span class="t">{{ .Name }}</span>{{ with .Sub }}<span class="d">{{ . }}</span>{{ end }}</span></button>
+                  <button type="button" class="opt cust" data-id="{{ .ID }}" data-name="{{ .Name }}" data-sub="{{ .Sub }}" data-search="{{ .Search }}" data-level="{{ .Level }}"><span class="av" aria-hidden="true"></span><span class="body"><span class="t">{{ .Name }}</span>{{ with .Sub }}<span class="d">{{ . }}</span>{{ end }}</span></button>
                   {{ end }}
                   <div class="none" id="custNone" hidden>No customer matches.</div>
                   <a class="opt new" href="/addcustomer?next=order"><span class="av" aria-hidden="true">{{ icon "person-add" }}</span><span class="body"><span class="t">New customer</span></span></a>
@@ -923,7 +924,28 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("noteInput").addEventListener("input", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
-  const sheet = open => { document.body.classList.toggle("sheet", open); if (!open) prodSearch.blur(); };
+  const sheetBackground = document.querySelectorAll(".catalog, .bar, .appnav-account, .fb-fab");
+  let sheetOpener;
+  const sheet = open => {
+    if (open && !phone.matches) return;
+    const wasOpen = document.body.classList.contains("sheet");
+    if (wasOpen === open) return;
+    if (open) sheetOpener = document.activeElement;
+    document.body.classList.toggle("sheet", open);
+    sheetBackground.forEach(el => { el.inert = open; });
+    const ticket = $("ticket");
+    if (open) {
+      ticket.setAttribute("role", "dialog");
+      ticket.setAttribute("aria-modal", "true");
+      $("closeSheet").focus();
+    } else {
+      ticket.removeAttribute("role");
+      ticket.removeAttribute("aria-modal");
+      if (sheetOpener && sheetOpener.getClientRects().length) sheetOpener.focus();
+      else prodSearch.focus();
+    }
+  };
+  phone.addEventListener("change", e => { if (!e.matches) sheet(false); });
   $("barInfo").addEventListener("click", () => sheet(true));
   $("closeSheet").addEventListener("click", () => sheet(false));
 
@@ -1087,9 +1109,19 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       if (S.view === "pay") $("complete").click(); else openPay();
       return;
     }
+    if (e.key === "Tab" && document.body.classList.contains("sheet")) {
+      const stops = [...ticket.querySelectorAll('a[href], button, input, select, textarea, summary')]
+        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+      const boundary = e.shiftKey ? stops[0] : stops.at(-1);
+      if (t === boundary || !ticket.contains(t)) {
+        e.preventDefault();
+        (e.shiftKey ? stops.at(-1) : stops[0])?.focus();
+      }
+      return;
+    }
     if (e.key === "Escape") {
       if (S.view === "pay") { e.preventDefault(); closePay(); return; }
-      if (!$("custPick").hidden) { openPicker(false); return; }
+      if (!$("custPick").hidden) { openPicker(false); $("custNow").focus(); return; }
       if (document.body.classList.contains("sheet")) { sheet(false); return; }
       if (typing && t !== prodSearch) { t.blur(); prodSearch.focus(); }
       return;

@@ -10,7 +10,7 @@ POST /feedback with the page it came from.
 {{ define "feedback_widget" }}
 <style>
 .fb-fab{position:fixed;z-index:31;right:14px;bottom:calc(68px + env(safe-area-inset-bottom,0px));width:48px;height:48px;border-radius:24px;border:0;
-  background:#0a66ff;color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(10,102,255,.35);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s}
+  background:#0054cc;color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(10,102,255,.35);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s}
 .fb-fab:active{transform:scale(.92)}
 .fb-fab svg{width:24px;height:24px}
 @media (min-width:1024px){.fb-fab{display:none}}
@@ -27,10 +27,10 @@ POST /feedback with the page it came from.
 .fb-kind{display:flex;gap:8px;margin:0 0 12px;padding:0;border:0}
 .fb-kind label{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;background:#f3f4f6;font-size:15px;font-weight:600;cursor:pointer}
 .fb-kind input{position:absolute;opacity:0;pointer-events:none}
-.fb-kind label:has(input:checked){background:#0a66ff;color:#fff}
+.fb-kind label:has(input:checked){background:#0054cc;color:#fff}
 .fb-kind label:has(input:focus-visible){outline:3px solid rgba(10,102,255,.45)}
 .fb-dialog textarea{width:100%;box-sizing:border-box;min-height:120px;resize:vertical;font:inherit;font-size:16px;padding:12px;border:1px solid #d6dee8;border-radius:12px}
-.fb-send{margin-top:12px;width:100%;min-height:48px;border:0;border-radius:14px;background:#0a66ff;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer}
+.fb-send{margin-top:12px;width:100%;min-height:48px;border:0;border-radius:14px;background:#0054cc;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer}
 .fb-send[disabled]{opacity:.6}
 .fb-msg{font-size:14px;margin:10px 0 0;min-height:1em}
 .fb-msg.err{color:#d70015}
