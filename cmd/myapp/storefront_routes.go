@@ -1,0 +1,133 @@
+package main
+
+import (
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+type storefrontHosts struct {
+	app         string
+	shopDomain  string
+	devLoopback bool
+}
+
+func newStorefrontHosts(baseURL, shopDomain string, devMode bool) storefrontHosts {
+	hosts := storefrontHosts{devLoopback: devMode && baseURL == ""}
+	if u, err := url.Parse(baseURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.User == nil {
+		hosts.app = requestHostname(u.Host)
+	}
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(shopDomain), "."))
+	if domain == "" {
+		return hosts
+	}
+	// Leave room for a dot and a maximum-length storefront slug. The app
+	// host must be outside the storefront-only namespace.
+	if hosts.app == "" || len(domain) > 189 || !strings.Contains(domain, ".") ||
+		!validDNSName(domain) || inStorefrontDomain(hosts.app, domain) {
+		log.Println("Invalid STOREFRONT_BASE_DOMAIN or BASE_URL; storefront subdomains are disabled")
+		return hosts
+	}
+	hosts.shopDomain = domain
+	return hosts
+}
+
+func inStorefrontDomain(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
+func (hosts storefrontHosts) route(app, shops http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The edge preserves Host. Forwarded host headers cannot select a shop.
+		host := requestHostname(r.Host)
+		if hosts.shopDomain != "" && inStorefrontDomain(host, hosts.shopDomain) {
+			hosts.serveSubdomain(w, r, shops, host)
+			return
+		}
+		if r.URL.Path == "/shop" || strings.HasPrefix(r.URL.Path, "/shop/") {
+			if host == "" || (host != hosts.app && !(hosts.devLoopback && isLoopbackHost(host))) {
+				storefrontNotFound(w, r)
+				return
+			}
+			shops.ServeHTTP(w, r)
+			return
+		}
+		app.ServeHTTP(w, r)
+	})
+}
+
+func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Request, shops http.Handler, host string) {
+	slug, ok := strings.CutSuffix(host, "."+hosts.shopDomain)
+	if !ok || !dnsLabel.MatchString(slug) {
+		storefrontNotFound(w, r)
+		return
+	}
+	path := "/shop/" + slug
+	switch r.URL.EscapedPath() {
+	case "/":
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			storefrontNotFound(w, r)
+			return
+		}
+		// Reuse the catalog route and its rate limit, keeping the original
+		// request host and query string.
+		r = r.Clone(r.Context())
+		r.URL.Path, r.URL.RawPath = path, ""
+	case path, path + "/cart", path + "/cart/checkout":
+	default:
+		storefrontNotFound(w, r)
+		return
+	}
+	shops.ServeHTTP(w, r)
+}
+
+func storefrontNotFound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.NotFound(w, r)
+}
+
+func requestHostname(authority string) string {
+	host := authority
+	bracketed := strings.HasPrefix(authority, "[")
+	if h, port, err := net.SplitHostPort(authority); err == nil {
+		if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
+			return ""
+		}
+		host = h
+	} else if bracketed && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	if bracketed {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Zone() != "" {
+			return ""
+		}
+		return ip.String()
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if len(host) > 253 || !validDNSName(host) {
+		return ""
+	}
+	return host
+}
+
+func validDNSName(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if !dnsLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLoopbackHost(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || (err == nil && ip.IsLoopback())
+}
