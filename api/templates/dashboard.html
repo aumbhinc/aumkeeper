@@ -348,6 +348,7 @@ a.row:active{background:var(--fill-2)}
       {{ else }}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
+        <p class="note">Sales are not the same as cash collected or profit.</p>
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
@@ -369,7 +370,7 @@ a.row:active{background:var(--fill-2)}
 
       <div class="tiles">
         <a class="tile" href="/orders">
-          <div class="label">This month</div>
+          <div class="label">Sales this month</div>
           <div class="value num">{{ $d.SalesMonth }}</div>
           <div class="sub">{{ with $d.MonthTrend.Text }}<span class="{{ if $d.MonthTrend.Up }}up{{ else if $d.MonthTrend.Down }}down{{ end }}">{{ . }}</span>{{ else }}{{ $d.OrdersMonth }} order{{ if ne $d.OrdersMonth 1 }}s{{ end }}{{ end }}</div>
         </a>
@@ -384,6 +385,9 @@ a.row:active{background:var(--fill-2)}
 
       <section class="card" aria-labelledby="attention">
         <div class="card-head"><h2 id="attention">Needs attention</h2></div>
+        {{ if or $d.MoneyFailed $d.ClockFailed }}
+        <p class="note" role="status">Some checks are unavailable. Review the available alerts below and refresh to check again.</p>
+        {{ end }}
         {{ if $d.Attention }}
         <div class="list">
           {{ range $d.Attention }}
@@ -394,8 +398,8 @@ a.row:active{background:var(--fill-2)}
           </a>
           {{ end }}
         </div>
-        {{ else }}
-        <div class="caught"><span class="lead green">{{ icon "check" }}</span>All caught up. Nothing needs you right now.</div>
+        {{ else if not (or $d.MoneyFailed $d.ClockFailed) }}
+        <div class="caught"><span class="lead green">{{ icon "check" }}</span>No outstanding alerts from the checks shown here.</div>
         {{ end }}
       </section>
 
