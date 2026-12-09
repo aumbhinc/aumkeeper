@@ -82,3 +82,26 @@ func TestTimeclockPageWithoutDB(t *testing.T) {
 		t.Errorf("POST without DB: want 503, got %d", rec.Code)
 	}
 }
+
+func TestWorkspaceIdentityInNavigation(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+	account := render.AccountBar{
+		WorkspaceName: "Hill & Valley",
+		Email:         "operator@example.test",
+	}
+	for _, page := range []string{"dashboard", "addcustomer", "tasks", "performance", "admin"} {
+		t.Run(page, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			r.OK(rec, page, &render.RenderData{Account: account})
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(body, "Hill &amp; Valley") || !strings.Contains(body, account.Email) {
+				t.Fatalf("workspace identity did not render on %s (status %d)", page, rec.Code)
+			}
+		})
+	}
+	rec := httptest.NewRecorder()
+	r.OK(rec, "onboarding", &render.RenderData{Auth: render.AuthView{UserEmail: account.Email}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), account.Email) || strings.Contains(rec.Body.String(), "workspace-auth-nav") {
+		t.Fatal("pre-workspace navigation should keep the onboarding account email")
+	}
+}

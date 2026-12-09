@@ -5,10 +5,11 @@ import (
 	"net/http"
 	"strconv"
 
+	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
 
-var publishingPage = template.Must(template.New("publishing").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Online publishing</title></head><body><nav><a href="/dashboard">Dashboard</a> · <a href="/online-store">Online Store</a> · <a href="/products">Products</a></nav><h1>Online publishing</h1><p>Manage products from your existing catalog. Prices are in cents (699 = $6.99). Publishing displays products in your public catalog; checkout is preview only.</p>{{range .Rows}}<form method="post" style="padding:16px;border-bottom:1px solid #ddd"><h2>{{.Name}}</h2><input type="hidden" name="id" value="{{.ID}}"><label>Price (cents) <input name="price" type="number" min="0" required value="{{.PriceCents}}"></label><label><input type="checkbox" name="published" {{if .Published}}checked{{end}}> Publish</label><label><input type="checkbox" name="pickup" {{if .Pickup}}checked{{end}}> Pickup</label><label><input type="checkbox" name="delivery" {{if .Delivery}}checked{{end}}> Delivery</label><label><input type="checkbox" name="shipping" {{if .Shipping}}checked{{end}}> Shipping</label><button>Save</button></form>{{else}}<p>No active products on this page.</p>{{end}}{{if .Next}}<a href="?after={{.Next}}">More products</a>{{end}}</body></html>`))
+var publishingPage = template.Must(template.New("publishing").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Online publishing</title></head><body><nav><a href="/dashboard">{{.Account.WorkspaceName}}</a> · <span style="overflow-wrap:anywhere">{{.Account.Email}}</span> · <a href="/online-store">Online Store</a> · <a href="/products">Products</a></nav><h1>Online publishing</h1><p>Manage products from your existing catalog. Prices are in cents (699 = $6.99). Publishing displays products in your public catalog; checkout is preview only.</p>{{range .Rows}}<form method="post" style="padding:16px;border-bottom:1px solid #ddd"><h2>{{.Name}}</h2><input type="hidden" name="id" value="{{.ID}}"><label>Price (cents) <input name="price" type="number" min="0" required value="{{.PriceCents}}"></label><label><input type="checkbox" name="published" {{if .Published}}checked{{end}}> Publish</label><label><input type="checkbox" name="pickup" {{if .Pickup}}checked{{end}}> Pickup</label><label><input type="checkbox" name="delivery" {{if .Delivery}}checked{{end}}> Delivery</label><label><input type="checkbox" name="shipping" {{if .Shipping}}checked{{end}}> Shipping</label><button>Save</button></form>{{else}}<p>No active products on this page.</p>{{end}}{{if .Next}}<a href="?after={{.Next}}">More products</a>{{end}}</body></html>`))
 
 func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,9 +65,11 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			repository.OnlinePublishing
 		}
 		var view struct {
-			Rows []row
-			Next int
+			Account render.AccountBar
+			Rows    []row
+			Next    int
 		}
+		view.Account = accountBar(acct)
 		for rows.Next() {
 			var p row
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping); err != nil {

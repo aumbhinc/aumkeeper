@@ -11,12 +11,12 @@
 {{ end }}
 
 {{ define "auth_nav" }}
-<header class="nav">
-    <a class="brand" href="/">
+<header class="nav{{ if .Account.WorkspaceName }} workspace-auth-nav{{ end }}">
+    <a class="brand" href="{{ if .Account.WorkspaceName }}/dashboard{{ else }}/{{ end }}">
         <span class="brand-icon">A</span>
-        AumKeeper
+        {{ or .Account.WorkspaceName "AumKeeper" }}
     </a>
-    {{ with .Auth.UserEmail }}
+    {{ with or .Account.Email .Auth.UserEmail }}
     <div class="nav-user">
         <span>{{ . }}</span>
         <form method="POST" action="/auth/logout">
