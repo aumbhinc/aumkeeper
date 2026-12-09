@@ -129,7 +129,7 @@ func TestRecordPaymentValidation(t *testing.T) {
 	svc := fixedInvoiceService(repo)
 	ctx := context.Background()
 	by := domain.User{ID: 3, Email: "ann@shop.test"}
-	today := svc.Today()
+	today := svc.Today(context.Background())
 
 	_, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 25.555, Method: domain.PayCheck, Reference: "  #1042  "})
 	if err != nil {

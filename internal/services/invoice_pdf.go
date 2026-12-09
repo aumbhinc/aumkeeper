@@ -33,7 +33,7 @@ func (s *InvoiceService) InvoicePDF(ctx context.Context, workspaceID, invoiceID 
 		if inv.ID != invoiceID {
 			continue
 		}
-		data, err := renderInvoice(business, inv, s.Today(), customerOutstanding(inv, invoices)...)
+		data, err := renderInvoice(business, inv, s.Today(ctx), customerOutstanding(inv, invoices)...)
 		if err != nil {
 			return InvoicePDF{}, fmt.Errorf("render invoice: %w", err)
 		}

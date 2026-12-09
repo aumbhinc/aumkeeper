@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/config"
 	"html/template"
 	"log"
 	"net/http"
@@ -86,7 +87,7 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if shift, ok := open[s.ID]; ok {
 				d := shift.Duration(now)
 				row.OnClock = true
-				row.OnSince = shift.ClockIn.In(h.Location).Format("3:04 PM")
+				row.OnSince = shift.ClockIn.In(config.BusinessLocation(r.Context(), h.Location)).Format("3:04 PM")
 				row.OnFor = formatDuration(d)
 				row.Long = d >= services.LongShift
 				data.StaffSummary.OnClock++
@@ -185,7 +186,7 @@ func (h *StaffsHandler) tasksByStaff(r *http.Request, data *render.RenderData) m
 		return nil
 	}
 	out := map[int][]render.TaskRow{}
-	rows := TaskRows(tasks, time.Now(), h.Location)
+	rows := TaskRows(tasks, time.Now(), config.BusinessLocation(r.Context(), h.Location))
 	AttachTaskMedia(r, h.Tasks, rows)
 	for _, row := range rows {
 		if row.StaffID > 0 {

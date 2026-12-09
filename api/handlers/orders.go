@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/config"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -48,7 +49,7 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/orders" && r.Method == http.MethodGet:
 		h.list(w, r)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodGet:
-		form := render.OrderForm{OrderDate: time.Now().In(h.Location).Format(time.DateOnly)}
+		form := render.OrderForm{OrderDate: time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)}
 		// ?customer=<id> comes from a customer's "New order" button; a new
 		// sale is otherwise to a walk-in customer.
 		form.CustomerID, _ = strconv.Atoi(r.URL.Query().Get("customer"))
@@ -310,7 +311,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	data := &render.RenderData{Title: "Receipt " + o.Code(), Description: "Sale receipt", Page: "receipt"}
 	rc := &data.Orders.Receipt
 	rc.Order = orderRow(o)
-	rc.Placed = o.CreatedAt.In(h.Location).Format("Jan 2, 2006, 3:04 PM")
+	rc.Placed = o.CreatedAt.In(config.BusinessLocation(r.Context(), h.Location)).Format("Jan 2, 2006, 3:04 PM")
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
 		rc.Business = acct.Workspace.Name
 	}
@@ -337,7 +338,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		}
 		if len(rc.ReturnItems) != 0 {
 			rc.ReturnToken = newFormToken()
-			rc.CanVoid = len(o.Reversals) == 0 && o.OrderDate.Format(time.DateOnly) == time.Now().In(h.Location).Format(time.DateOnly)
+			rc.CanVoid = len(o.Reversals) == 0 && o.OrderDate.Format(time.DateOnly) == time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
 		}
 	}
 	if quote != nil {

@@ -51,7 +51,7 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, workspaceID, invoice
 		return domain.Invoice{}, ErrNoWorkspace
 	}
 	errs := PaymentErrors{}
-	today := s.Today()
+	today := s.Today(ctx)
 	amount := math.Round(in.Amount*100) / 100
 	if amount <= 0 || math.IsNaN(amount) || amount > 1e9 {
 		errs["amount"] = "Enter the amount received."

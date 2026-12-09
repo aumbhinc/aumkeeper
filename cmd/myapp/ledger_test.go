@@ -73,7 +73,7 @@ func TestLedgerFlow(t *testing.T) {
 	h := handlers.NewLedgerHandler(render.NewRenderer(loadTemplates(t), false), svc)
 	owner := newAccount(t, ctx, pool, "owner@example.com")
 	other := newAccount(t, ctx, pool, "other@example.com")
-	today := svc.Today().Format("2006-01-02")
+	today := svc.Today(context.Background()).Format("2006-01-02")
 
 	do := func(acct domain.Account, method, target string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()

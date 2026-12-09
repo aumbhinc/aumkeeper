@@ -133,3 +133,33 @@ func TestWeeklyTimesheetUsesRepository(t *testing.T) {
 		t.Fatalf("next week should be empty: %+v", other.Rows)
 	}
 }
+
+func TestTimesheetFullDSTDaysAndRepeatedHour(t *testing.T) {
+	loc := chicago(t)
+	for _, tc := range []struct {
+		month time.Month
+		day   int
+		hours time.Duration
+	}{
+		{time.March, 8, 23},
+		{time.November, 1, 25},
+	} {
+		in := time.Date(2026, tc.month, tc.day, 0, 0, 0, 0, loc)
+		out := in.AddDate(0, 0, 1)
+		ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out)
+		if ts.Rows[0].Daily[6] != tc.hours*time.Hour || ts.Total != tc.hours*time.Hour {
+			t.Fatalf("%s: daily %s, total %s", in, ts.Rows[0].Daily[6], ts.Total)
+		}
+	}
+
+	// 01:30 occurs twice in Chicago when clocks go back.
+	in := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)
+	out := in.Add(time.Hour)
+	if in.In(loc).Format("15:04") != out.In(loc).Format("15:04") {
+		t.Fatal("fixture must span the repeated local hour")
+	}
+	ts := buildTimesheet([]domain.TimeEntry{shift(1, "Jane", in, out)}, WeekStart(in, loc), loc, out)
+	if ts.Total != time.Hour {
+		t.Fatalf("repeated hour duration %s", ts.Total)
+	}
+}

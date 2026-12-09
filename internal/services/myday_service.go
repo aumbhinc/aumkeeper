@@ -1,6 +1,7 @@
 package services
 
 import (
+	"aumkeeper/internal/config"
 	"context"
 	"errors"
 	"sort"
@@ -51,8 +52,7 @@ func (s *MyDayService) Day(ctx context.Context, acct domain.Account) (MyDay, err
 		return d, ErrNoWorkspace
 	}
 	ws := acct.Workspace.ID
-	y, m, dd := time.Now().In(s.loc).Date()
-	d.Today = time.Date(y, m, dd, 0, 0, 0, 0, time.UTC)
+	d.Today = config.BusinessDate(time.Now(), config.BusinessLocation(ctx, s.loc))
 
 	id, name, role, err := s.repo.StaffForUser(ctx, ws, acct.User.ID, acct.User.Email)
 	switch {

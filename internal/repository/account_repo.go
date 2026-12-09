@@ -197,16 +197,16 @@ func (r *accountRepository) CreateSession(ctx context.Context, userID int, hash 
 
 func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, now time.Time) (domain.Account, error) {
 	var (
-		a                           domain.Account
-		wsID, wsBy                  *int
-		wsName, wsInd, wsSize, wsSt *string
-		wsAt                        *time.Time
-		subStatus, subPlan          *string
-		subTrialEnds                *time.Time
+		a                                   domain.Account
+		wsID, wsBy                          *int
+		wsName, wsInd, wsSize, wsSt, wsZone *string
+		wsAt                                *time.Time
+		subStatus, subPlan                  *string
+		subTrialEnds                        *time.Time
 	)
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
-		       w.id, w.name, w.industry, w.team_size, w.state, w.created_by, w.created_at,
+		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.created_by, w.created_at,
 		       COALESCE(w.role, ''),
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
@@ -225,7 +225,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		WHERE s.token_hash = $1 AND s.expires_at > $2
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
-		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsBy, &wsAt,
+		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsBy, &wsAt,
 		&a.Role,
 		&subStatus, &subPlan, &subTrialEnds,
 	)
@@ -238,7 +238,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	if wsID != nil {
 		ws := domain.Workspace{
 			ID: *wsID, Name: *wsName, Industry: *wsInd, TeamSize: *wsSize,
-			State: *wsSt, CreatedAt: *wsAt,
+			State: *wsSt, TimeZone: *wsZone, CreatedAt: *wsAt,
 		}
 		if wsBy != nil {
 			ws.CreatedBy = *wsBy

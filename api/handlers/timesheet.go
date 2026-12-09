@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"aumkeeper/internal/config"
 	"encoding/csv"
 	"fmt"
 	"log"
@@ -34,10 +35,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loc := h.Location
-	if loc == nil {
-		loc = time.UTC
-	}
+	loc := config.BusinessLocation(r.Context(), h.Location)
 	day := h.Now().In(loc)
 	if q := r.URL.Query().Get("week"); q != "" {
 		d, err := time.ParseInLocation(dateParam, q, loc)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -248,7 +249,7 @@ func TestCreateSalePayments(t *testing.T) {
 	if pays[1].Note != "Cash handed over $40.00, change $27.00" {
 		t.Fatalf("change note: %q", pays[1].Note)
 	}
-	if got.Status != domain.OrderStatusFulfilled || repo.saleDay != svc.today() {
+	if got.Status != domain.OrderStatusFulfilled || repo.saleDay != svc.today(context.Background()) {
 		t.Fatalf("sale: %+v on %v", got, repo.saleDay)
 	}
 
@@ -284,4 +285,29 @@ func TestSetTaxRate(t *testing.T) {
 
 func (f *fakeOrderRepo) ReverseSale(context.Context, int, int, domain.User, domain.SaleReversal) (domain.SaleReversal, error) {
 	panic("unexpected ReverseSale call")
+}
+
+func TestPOSUsesEachBusinessDateAtTheSameInstant(t *testing.T) {
+	repo := &fakeOrderRepo{}
+	svc := NewOrderService(repo, time.UTC)
+	svc.now = func() time.Time { return time.Date(2026, 3, 8, 6, 15, 0, 0, time.UTC) }
+	for _, tc := range []struct {
+		zone, date string
+	}{
+		{"America/Chicago", "2026-03-08"},
+		{"America/Los_Angeles", "2026-03-07"},
+	} {
+		ctx := config.WithBusinessLocation(context.Background(), tc.zone)
+		order := validOrder()
+		order.OrderDate = time.Time{}
+		o, err := svc.CreateSale(ctx, order, SaleInput{
+			Payments: []PaymentInput{{Method: domain.PayCash, Amount: 10}},
+		}, domain.User{ID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.OrderDate.Format(time.DateOnly) != tc.date || repo.saleDay.Format(time.DateOnly) != tc.date {
+			t.Fatalf("%s: order %v, payment %v, want %s", tc.zone, o.OrderDate, repo.saleDay, tc.date)
+		}
+	}
 }

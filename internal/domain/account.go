@@ -19,6 +19,7 @@ type Workspace struct {
 	Industry  string
 	TeamSize  string
 	State     string
+	TimeZone  string
 	CreatedBy int
 	CreatedAt time.Time
 

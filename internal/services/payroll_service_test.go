@@ -83,7 +83,7 @@ func lineFor(t *testing.T, run domain.PayrollRun, name string) domain.PayrollLin
 
 func TestPayrollPreviewOneWeek(t *testing.T) {
 	svc, _, _, _ := payrollFixture(t)
-	if got := svc.LastFullWeek(); !got.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
+	if got := svc.LastFullWeek(context.Background()); !got.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("last full week: %v", got)
 	}
 	p, err := svc.Preview(context.Background(), 1, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), 1)

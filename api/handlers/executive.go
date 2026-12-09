@@ -39,7 +39,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	from, to := h.Reports.MonthToDate()
+	from, to := h.Reports.MonthToDate(r.Context())
 	q := r.URL.Query()
 	if q.Get("from") != "" || q.Get("to") != "" {
 		f, err1 := time.Parse(time.DateOnly, q.Get("from"))
@@ -51,7 +51,7 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	view.From, view.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
-	view.Presets = rangePresets("/executive", h.Reports.Today(), from, to)
+	view.Presets = rangePresets("/executive", h.Reports.Today(r.Context()), from, to)
 
 	if view.Error == "" {
 		summary, err := h.Reports.Executive(r.Context(), workspaceID(r), from, to)

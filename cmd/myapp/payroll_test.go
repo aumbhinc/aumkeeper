@@ -80,7 +80,7 @@ func TestPayrollFlow(t *testing.T) {
 	owner := newAccount(t, ctx, pool, "owner@example.com")
 	h := asAccount(owner, mux)
 
-	start := svc.LastFullWeek()
+	start := svc.LastFullWeek(context.Background())
 	var staffID int
 	if err := pool.QueryRow(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, wage, payment_frequency, status)
 		VALUES ($1, 'Ann', 'Lee', 'Cashier', 'ann@x.co', 20, 'hourly', 'active') RETURNING id`, owner.Workspace.ID).Scan(&staffID); err != nil {

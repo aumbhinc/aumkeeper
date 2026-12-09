@@ -22,7 +22,7 @@ func TestExecutiveRange(t *testing.T) {
 	svc := NewReportService(repo, loc)
 	svc.now = func() time.Time { return time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC) } // Dec 6 in Chicago
 
-	from, to := svc.MonthToDate()
+	from, to := svc.MonthToDate(context.Background())
 	if !from.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("month to date: %v – %v", from, to)
 	}

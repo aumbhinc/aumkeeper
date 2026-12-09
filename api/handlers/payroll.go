@@ -89,7 +89,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	}
 
 	// New pay run form: the last 12 Mondays whose week has ended.
-	start := h.Payroll.LastFullWeek()
+	start := h.Payroll.LastFullWeek(r.Context())
 	if s, err := time.Parse(time.DateOnly, q.Get("start")); err == nil {
 		start = s
 	}
@@ -97,7 +97,7 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	if q.Get("weeks") == "2" {
 		v.Weeks = 2
 	}
-	last := h.Payroll.LastFullWeek()
+	last := h.Payroll.LastFullWeek(r.Context())
 	for i := 0; i < 12; i++ {
 		m := last.AddDate(0, 0, -7*i)
 		v.Starts = append(v.Starts, render.PayStartOption{
