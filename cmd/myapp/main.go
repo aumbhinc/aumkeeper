@@ -238,9 +238,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	var payrollService *services.PayrollService
 	var performanceService *services.PerformanceService
 	var myDayService *services.MyDayService
+	// Rate-limit counts shared by every app machine; nil without a database.
+	var rateStore handlers.RateLimitStore
 
 	if pool != nil {
 		repos := repository.New(pool)
+		rateStore = repository.NewRateLimitStore(repos)
 		staffRepo := repository.NewStaffRepository(repos)
 		staffService = services.NewStaffService(staffRepo).WithSSNCipher(ssnCipher)
 		customerService = services.NewCustomerService(repository.NewCustomerRepository(repos))
@@ -288,6 +291,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
+	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
@@ -312,8 +316,8 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 		// The public shop takes anonymous traffic, so each visitor (by IP)
 		// gets a generous browsing allowance and a tighter one for changing
 		// the cart and pricing checkout.
-		shopBrowse := handlers.NewRateLimiter(120, time.Minute)
-		shopWrite := handlers.NewRateLimiter(30, time.Minute)
+		shopBrowse := handlers.NewRateLimiter(120, time.Minute).WithStore(rateStore, "shop-browse")
+		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
 		mux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
@@ -390,7 +394,9 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
 	// In-app feedback (any signed-in user, even read-only) and the team's
 	// inbox (ADMIN_EMAILS only).
-	feedbackHandler := handlers.RequireWorkspace(onboardingService, handlers.NewFeedbackHandler(renderer, feedbackService))
+	feedback := handlers.NewFeedbackHandler(renderer, feedbackService)
+	feedback.Limit.WithStore(rateStore, "feedback")
+	feedbackHandler := handlers.RequireWorkspace(onboardingService, feedback)
 	mux.Handle("POST /feedback", feedbackHandler)
 	mux.Handle("/admin/feedback", feedbackHandler)
 	mux.Handle("/admin/feedback/", feedbackHandler)
