@@ -1,0 +1,92 @@
+package repository
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type CommerceDB interface {
+	StorefrontQueryer
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// SaveStorefront requires a workspace ID from an authorized owner session,
+// never from a public request. Authorization is the caller's responsibility.
+func SaveStorefront(ctx context.Context, db CommerceDB, workspaceID int, s Storefront) error {
+	if workspaceID <= 0 || s.WorkspaceID != workspaceID {
+		return errors.New("invalid storefront workspace")
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (workspace_id) DO UPDATE SET slug=EXCLUDED.slug,
+		display_name=EXCLUDED.display_name, description=EXCLUDED.description,
+		contact_email=EXCLUDED.contact_email, enabled=EXCLUDED.enabled, updated_at=now()
+	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail, s.Enabled)
+	return err
+}
+
+type OnlinePublishing struct {
+	Published  bool
+	PriceCents int64
+	Pickup     bool
+	Delivery   bool
+	Shipping   bool
+}
+
+// SaveOnlinePublishing requires prior owner authorization.
+func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, productID int, p OnlinePublishing) error {
+	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Pickup && !p.Delivery && !p.Shipping) {
+		return errors.New("invalid publishing settings")
+	}
+	tag, err := db.Exec(ctx, `
+		UPDATE products SET online_published=$3, online_price=$4::numeric/100,
+		online_pickup=$5, online_delivery=$6, online_shipping=$7, updated_at=now()
+		WHERE workspace_id=$1 AND id=$2
+	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping)
+	if err == nil && tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return err
+}
+
+// PublicProduct deliberately excludes costs, stock counts and internal notes.
+type PublicProduct struct {
+	ID          int
+	Name        string
+	Description string
+	Category    string
+	PriceCents  int64
+	Pickup      bool
+	Delivery    bool
+	Shipping    bool
+}
+
+// PublicCatalog returns a bounded page of published products for an enabled slug.
+func PublicCatalog(ctx context.Context, db CommerceDB, slug string, afterID int) ([]PublicProduct, error) {
+	rows, err := db.Query(ctx, `
+		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
+		p.online_pickup,p.online_delivery,p.online_shipping
+		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.enabled AND p.online_published AND p.status='active'
+		AND p.online_price IS NOT NULL AND p.id>$2
+		ORDER BY p.id LIMIT 100
+	`, slug, afterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PublicProduct, 0)
+	for rows.Next() {
+		var p PublicProduct
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
