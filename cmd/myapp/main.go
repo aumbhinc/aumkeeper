@@ -302,6 +302,8 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	if pool != nil {
 		mux.Handle("GET /shop/{slug}", handlers.NewPublicStorefrontHandler(pool))
 		mux.Handle("POST /shop/{slug}/cart", handlers.NewCartHandler(pool))
+		mux.Handle("GET /shop/{slug}/cart", handlers.NewCartHandler(pool))
+		mux.Handle("GET /shop/{slug}/cart/checkout", handlers.NewGuestCheckoutHandler(pool))
 	} else {
 		mux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
