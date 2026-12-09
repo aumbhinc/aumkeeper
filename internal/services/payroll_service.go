@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -44,14 +45,13 @@ func NewPayrollService(repo repository.PayrollRepository, entries repository.Tim
 }
 
 // Today is the current date in the service's time zone (midnight UTC).
-func (s *PayrollService) Today() time.Time {
-	y, m, d := s.now().In(s.loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+func (s *PayrollService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), config.BusinessLocation(ctx, s.loc))
 }
 
 // LastFullWeek is the Monday starting the most recent week that has ended.
-func (s *PayrollService) LastFullWeek() time.Time {
-	today := s.Today()
+func (s *PayrollService) LastFullWeek(ctx context.Context) time.Time {
+	today := s.Today(ctx)
 	offset := (int(today.Weekday()) + 6) % 7 // days since Monday
 	return today.AddDate(0, 0, -offset-7)
 }
@@ -75,7 +75,7 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 	end := start.AddDate(0, 0, 7*weeks-1)
 	p := PayPreview{
 		Run:   domain.PayrollRun{WorkspaceID: workspaceID, PeriodStart: start, PeriodEnd: end, Status: domain.PayrollDraft},
-		Ended: s.Today().After(end),
+		Ended: s.Today(ctx).After(end),
 	}
 
 	staff, err := s.repo.StaffPay(ctx, workspaceID)
@@ -89,13 +89,14 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 	open := map[string]bool{}
 	for w := 0; w < weeks; w++ {
 		day := start.AddDate(0, 0, 7*w)
-		wkStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, s.loc)
-		wkEnd := time.Date(day.Year(), day.Month(), day.Day()+7, 0, 0, 0, 0, s.loc)
+		loc := config.BusinessLocation(ctx, s.loc)
+		wkStart := config.BusinessDayStart(day, loc)
+		wkEnd := config.BusinessDayStart(day.AddDate(0, 0, 7), loc)
 		entries, err := s.entries.Overlapping(ctx, workspaceID, wkStart, wkEnd)
 		if err != nil {
 			return PayPreview{}, err
 		}
-		for _, row := range buildTimesheet(entries, wkStart, s.loc, s.now()).Rows {
+		for _, row := range buildTimesheet(entries, wkStart, loc, s.now()).Rows {
 			t := hours[row.StaffID]
 			if t == nil {
 				t = &payTally{}
@@ -222,7 +223,7 @@ func (s *PayrollService) MarkPaid(ctx context.Context, workspaceID, runID int) e
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
-	err := s.repo.MarkPaid(ctx, workspaceID, runID, s.Today())
+	err := s.repo.MarkPaid(ctx, workspaceID, runID, s.Today(ctx))
 	if errors.Is(err, repository.ErrStatusChange) {
 		return ErrPayRunPaid
 	}

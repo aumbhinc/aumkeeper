@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -17,11 +18,12 @@ import (
 // (form fields: staff_id, action=in|out).
 type TimeClockHandler struct {
 	Renderer *render.Renderer
+	location *time.Location
 	Service  *services.TimeClockService // nil when no database is configured
 }
 
 func NewTimeClockHandler(r *render.Renderer, svc *services.TimeClockService) *TimeClockHandler {
-	return &TimeClockHandler{Renderer: r, Service: svc}
+	return &TimeClockHandler{Renderer: r, Service: svc, location: config.Location()}
 }
 
 // Result codes passed through the redirect, mapped to fixed messages so the
@@ -55,8 +57,9 @@ func (h *TimeClockHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *TimeClockHandler) show(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	view := render.TimeClockView{
-		Notice: timeclockNotices[q.Get("msg")],
-		Error:  timeclockErrors[q.Get("err")],
+		TimeZone: config.BusinessLocation(r.Context(), h.location).String(),
+		Notice:   timeclockNotices[q.Get("msg")],
+		Error:    timeclockErrors[q.Get("err")],
 	}
 	view.SelectedID, _ = strconv.Atoi(q.Get("staff"))
 

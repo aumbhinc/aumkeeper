@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/export"
 	"aumkeeper/internal/render"
@@ -21,6 +22,7 @@ import (
 type WorkspaceData interface {
 	Export(ctx context.Context, workspaceID int) ([]export.Table, error)
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
+	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
 }
 
 // DataHandler is the "Your data" page (#62):
@@ -52,6 +54,8 @@ func (h *DataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, acct, "")
 	case r.URL.Path == "/data/export.zip" && r.Method == http.MethodGet:
 		h.export(w, r, acct)
+	case r.URL.Path == "/data/time-zone" && r.Method == http.MethodPost:
+		h.setTimeZone(w, r, acct)
 	case r.URL.Path == "/data/delete" && r.Method == http.MethodPost:
 		h.delete(w, r, acct)
 	default:
@@ -64,6 +68,11 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 		Account: accountBar(acct)}
 	v := &data.YourData
 	v.Error = errMsg
+	v.TimeZone = acct.Workspace.TimeZone
+	v.EffectiveTimeZone = config.BusinessLocation(r.Context(), h.Loc).String()
+	if r.URL.Query().Get("saved") == "time-zone" {
+		v.Notice = "Business time zone saved."
+	}
 	v.Business = acct.Workspace.Name
 	v.CanExport = acct.CanManageTeam()
 	v.CanDelete = acct.Role == domain.RoleOwner
@@ -93,7 +102,7 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)
 		return
 	}
-	now := time.Now().In(h.Loc)
+	now := time.Now().In(config.BusinessLocation(r.Context(), h.Loc))
 	zipped, err := export.Zip(tables, acct.Workspace.Name, now)
 	if err != nil {
 		log.Println("❌ export zip:", err)
@@ -145,4 +154,31 @@ func (h *DataHandler) delete(w http.ResponseWriter, r *http.Request, acct domain
 	}
 	log.Printf("🗑️ workspace %d deleted by %s", acct.Workspace.ID, acct.User.Email)
 	http.Redirect(w, r, "/onboarding?deleted=1", http.StatusSeeOther)
+}
+
+func (h *DataHandler) setTimeZone(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	if acct.Role != domain.RoleOwner {
+		http.Error(w, "Only the owner can change the business time zone.", http.StatusForbidden)
+		return
+	}
+	if h.Data == nil {
+		http.Error(w, "Business settings are unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid time zone form.", http.StatusBadRequest)
+		return
+	}
+	zone := strings.TrimSpace(r.PostForm.Get("time_zone"))
+	switch err := h.Data.SetTimeZone(r.Context(), acct.Workspace.ID, acct.User.ID, zone); {
+	case errors.Is(err, config.ErrTimeZone):
+		h.page(w, r, acct, "Enter an IANA time zone such as America/Chicago or UTC.")
+	case errors.Is(err, repository.ErrNotFound):
+		http.Error(w, "Only the owner can change the business time zone.", http.StatusForbidden)
+	case err != nil:
+		log.Printf("save business time zone: %v", err)
+		http.Error(w, "The time zone could not be saved. Try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/data?saved=time-zone", http.StatusSeeOther)
+	}
 }

@@ -85,7 +85,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ ListInvoices error:", err)
 		view.Unavailable = true
 	} else {
-		today := h.Invoices.Today()
+		today := h.Invoices.Today(r.Context())
 		var sent map[int]invoicemail.Sent
 		if h.EmailLog != nil {
 			if sent, err = h.EmailLog.LastSent(r.Context(), workspaceID(r)); err != nil {
@@ -151,7 +151,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Methods = append(view.Methods, render.PaymentMethodOption{Key: m.Key, Label: m.Label, RefLabel: m.RefLabel})
 	}
 	if h.Invoices != nil {
-		view.Today = h.Invoices.Today().Format("2006-01-02")
+		view.Today = h.Invoices.Today(r.Context()).Format("2006-01-02")
 	}
 	view.MailOn = h.Mail.Enabled()
 	if acct, ok := AccountFrom(r.Context()); ok {

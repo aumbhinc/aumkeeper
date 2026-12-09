@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -31,9 +32,8 @@ func NewLedgerService(repo repository.LedgerRepository, loc *time.Location) *Led
 }
 
 // Today is the current date in the service's time zone (midnight UTC).
-func (s *LedgerService) Today() time.Time {
-	y, m, d := s.now().In(s.loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+func (s *LedgerService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), config.BusinessLocation(ctx, s.loc))
 }
 
 // AddEntry validates and stores a manual entry. Problems are *FieldError.
@@ -48,7 +48,7 @@ func (s *LedgerService) AddEntry(ctx context.Context, e domain.LedgerEntry, crea
 		return domain.LedgerEntry{}, &FieldError{"kind", "Choose income or expense."}
 	case e.Date.IsZero():
 		return domain.LedgerEntry{}, &FieldError{"date", "Enter a date."}
-	case e.Date.After(s.Today().AddDate(1, 0, 0)):
+	case e.Date.After(s.Today(ctx).AddDate(1, 0, 0)):
 		return domain.LedgerEntry{}, &FieldError{"date", "Enter a date within the next year."}
 	case e.Category == "":
 		return domain.LedgerEntry{}, &FieldError{"category", "Choose or type a category."}

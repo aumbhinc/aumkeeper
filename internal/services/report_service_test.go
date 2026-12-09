@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
@@ -22,7 +23,7 @@ func TestExecutiveRange(t *testing.T) {
 	svc := NewReportService(repo, loc)
 	svc.now = func() time.Time { return time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC) } // Dec 6 in Chicago
 
-	from, to := svc.MonthToDate()
+	from, to := svc.MonthToDate(context.Background())
 	if !from.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("month to date: %v – %v", from, to)
 	}
@@ -49,5 +50,26 @@ func TestExecutiveRange(t *testing.T) {
 	}
 	if _, err := svc.Executive(context.Background(), 0, from, to); !errors.Is(err, ErrNoWorkspace) {
 		t.Errorf("no workspace: %v", err)
+	}
+}
+
+func TestExecutiveUsesWorkspaceDayForShiftWindow(t *testing.T) {
+	repo := &fakeReportRepo{}
+	svc := NewReportService(repo, time.UTC)
+	for _, tc := range []struct {
+		zone string
+		want time.Duration
+	}{
+		{"America/Chicago", 25 * time.Hour},
+		{"Asia/Tokyo", 24 * time.Hour},
+	} {
+		ctx := config.WithBusinessLocation(context.Background(), tc.zone)
+		date := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+		if _, err := svc.Executive(ctx, 1, date, date); err != nil {
+			t.Fatal(err)
+		}
+		if !repo.from.Equal(date) || !repo.to.Equal(date) || repo.end.Sub(repo.start) != tc.want {
+			t.Fatalf("%s: labels %s–%s, window %s–%s", tc.zone, repo.from, repo.to, repo.start, repo.end)
+		}
 	}
 }

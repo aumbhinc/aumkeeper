@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -15,7 +16,11 @@ type accountKey struct{}
 
 // WithAccount returns a context carrying the signed-in account.
 func WithAccount(ctx context.Context, acct domain.Account) context.Context {
-	return context.WithValue(ctx, accountKey{}, acct)
+	zone := ""
+	if acct.Workspace != nil {
+		zone = acct.Workspace.TimeZone
+	}
+	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }
 
 // AccountFrom returns the signed-in account set by RequireWorkspace.

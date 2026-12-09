@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -34,10 +35,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loc := h.Location
-	if loc == nil {
-		loc = time.UTC
-	}
+	loc := config.BusinessLocation(r.Context(), h.Location)
 	day := h.Now().In(loc)
 	if q := r.URL.Query().Get("week"); q != "" {
 		d, err := time.ParseInLocation(dateParam, q, loc)
@@ -79,7 +77,7 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		CSVURL:      "/timesheet?week=" + start.Format(dateParam) + "&format=csv",
 	}
 	for i := range view.Days {
-		view.Days[i] = start.AddDate(0, 0, i).Format("Mon 2")
+		view.Days[i] = config.BusinessDate(start, loc).AddDate(0, 0, i).Format("Mon 2")
 	}
 	if !unavailable {
 		for _, row := range ts.Rows {

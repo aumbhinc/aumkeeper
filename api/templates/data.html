@@ -18,6 +18,7 @@
 {{ $v := .YourData }}
 <main class="page wide">
     <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+    {{ with $v.Notice }}<div class="alert" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
     <section class="card">
@@ -34,6 +35,21 @@
         <a class="btn btn-primary" href="/data/export.zip" download>Download all data (ZIP)</a>
         {{ else }}
         <p>Ask an owner or admin of {{ $v.Business }} for a copy of the business's data.</p>
+        {{ end }}
+    </section>
+
+    <section class="card">
+        <h2>Business time zone</h2>
+        <p>Sales and shift reports use {{ $v.EffectiveTimeZone }}.</p>
+        {{ if and $v.CanDelete (not $v.Unavailable) }}
+        <form method="post" action="/data/time-zone">
+            <div class="confirm-row">
+                <label for="business-zone">IANA time zone</label>
+                <input id="business-zone" name="time_zone" value="{{ $v.TimeZone }}" placeholder="America/Chicago" maxlength="100" spellcheck="false" aria-describedby="time-zone-help">
+                <small id="time-zone-help">Enter a name such as America/New_York, or leave it blank to use your current deployment default. A change can move past shifts between report days.</small>
+            </div>
+            <button class="btn btn-primary" type="submit">Save time zone</button>
+        </form>
         {{ end }}
     </section>
 

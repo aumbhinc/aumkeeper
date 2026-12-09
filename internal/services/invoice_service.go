@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -40,9 +41,8 @@ func NewInvoiceService(repo repository.InvoiceRepository, loc *time.Location) *I
 
 // Today is the current date in the service's time zone, as a date-only
 // value (midnight UTC), comparable with invoice dates.
-func (s *InvoiceService) Today() time.Time {
-	y, m, d := s.now().In(s.loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+func (s *InvoiceService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), config.BusinessLocation(ctx, s.loc))
 }
 
 // CreateInvoice issues an invoice for an order today, due in
@@ -51,7 +51,7 @@ func (s *InvoiceService) CreateInvoice(ctx context.Context, workspaceID, orderID
 	if workspaceID <= 0 {
 		return domain.Invoice{}, ErrNoWorkspace
 	}
-	today := s.Today()
+	today := s.Today(ctx)
 	inv, err := s.repo.Create(ctx, workspaceID, orderID, today, today.AddDate(0, 0, InvoiceTermsDays))
 	switch {
 	case errors.Is(err, repository.ErrOrderCancelled):
@@ -79,7 +79,7 @@ func (s *InvoiceService) SetInvoiceStatus(ctx context.Context, workspaceID, invo
 	if status != domain.InvoiceStatusPaid && status != domain.InvoiceStatusVoid {
 		return ErrInvoiceStatus
 	}
-	err := s.repo.SetStatus(ctx, workspaceID, invoiceID, status, s.Today())
+	err := s.repo.SetStatus(ctx, workspaceID, invoiceID, status, s.Today(ctx))
 	switch {
 	case errors.Is(err, repository.ErrStatusChange):
 		return ErrInvoiceStatus

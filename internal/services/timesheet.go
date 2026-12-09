@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
@@ -16,7 +17,7 @@ const OvertimeThreshold = 40 * time.Hour
 // split at midnight in Location.
 type Timesheet struct {
 	WeekStart time.Time    // Monday 00:00 in Location
-	Days      [7]time.Time // midnight of each day
+	Days      [7]time.Time // local date labels carried at midnight UTC
 	Location  *time.Location
 	Rows      []TimesheetRow
 	DayTotals [7]time.Duration
@@ -41,7 +42,7 @@ type TimesheetRow struct {
 func WeekStart(t time.Time, loc *time.Location) time.Time {
 	t = t.In(loc)
 	offset := (int(t.Weekday()) + 6) % 7 // Monday=0 … Sunday=6
-	return time.Date(t.Year(), t.Month(), t.Day()-offset, 0, 0, 0, 0, loc)
+	return config.BusinessDayStart(config.BusinessDate(t, loc).AddDate(0, 0, -offset), loc)
 }
 
 // WeeklyTimesheet builds a workspace's timesheet for the week containing
@@ -51,7 +52,7 @@ func (s *TimeClockService) WeeklyTimesheet(ctx context.Context, workspaceID int,
 		return Timesheet{}, ErrNoWorkspace
 	}
 	start := WeekStart(day, loc)
-	end := time.Date(start.Year(), start.Month(), start.Day()+7, 0, 0, 0, 0, loc)
+	end := config.BusinessDayStart(config.BusinessDate(start, loc).AddDate(0, 0, 7), loc)
 	entries, err := s.entries.Overlapping(ctx, workspaceID, start, end)
 	if err != nil {
 		return Timesheet{}, err
@@ -65,10 +66,14 @@ func buildTimesheet(entries []domain.TimeEntry, start time.Time, loc *time.Locat
 	ts := Timesheet{WeekStart: start, Location: loc}
 	// Day boundaries via time.Date so DST days are 23 or 25 hours long.
 	var bounds [8]time.Time
+	first := config.BusinessDate(start, loc)
 	for i := range bounds {
-		bounds[i] = time.Date(start.Year(), start.Month(), start.Day()+i, 0, 0, 0, 0, loc)
+		date := first.AddDate(0, 0, i)
+		bounds[i] = config.BusinessDayStart(date, loc)
+		if i < len(ts.Days) {
+			ts.Days[i] = date
+		}
 	}
-	copy(ts.Days[:], bounds[:7])
 
 	rows := map[int]*TimesheetRow{}
 	for _, e := range entries {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -61,7 +62,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	if n := TaskNotices[q.Get("msg")]; n != "" {
 		v.Notice = n
 	}
-	now := time.Now().In(h.Location)
+	now := time.Now().In(config.BusinessLocation(r.Context(), h.Location))
 	v.Date = now.Format("Monday, January 2")
 	acct, ok := AccountFrom(r.Context())
 	if h.Service == nil || !ok {
@@ -81,9 +82,9 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	}
 	v.HasRecord, v.Name, v.Role, v.OnClock = d.HasRecord, d.Name, d.Role, d.OnClock
 	if d.OnClock {
-		v.Since, v.SinceISO = d.Since.In(h.Location).Format("3:04 PM"), iso(d.Since)
+		v.Since, v.SinceISO = d.Since.In(config.BusinessLocation(r.Context(), h.Location)).Format("3:04 PM"), iso(d.Since)
 	}
-	v.Tasks = TaskRows(d.Tasks, now, h.Location)
+	v.Tasks = TaskRows(d.Tasks, now, config.BusinessLocation(r.Context(), h.Location))
 	for _, t := range d.Tasks {
 		if t.Overdue(d.Today) {
 			v.Overdue++
@@ -92,7 +93,7 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 			v.SentBack++
 		}
 	}
-	v.ToCheck = TaskRows(d.ToCheck, now, h.Location)
+	v.ToCheck = TaskRows(d.ToCheck, now, config.BusinessLocation(r.Context(), h.Location))
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
 	}

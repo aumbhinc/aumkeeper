@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -20,13 +21,14 @@ const MaxOrderQuantity = 100000
 type OrderService struct {
 	repo repository.OrderRepository
 	loc  *time.Location // for "today" when no order date is given
+	now  func() time.Time
 }
 
 func NewOrderService(repo repository.OrderRepository, loc *time.Location) *OrderService {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &OrderService{repo: repo, loc: loc}
+	return &OrderService{repo: repo, loc: loc, now: time.Now}
 }
 
 // FieldError is a problem with one form field ("customer", "items",
@@ -50,7 +52,7 @@ func (e *AlreadyPlacedError) Error() string { return "this order was already pla
 
 // prepareOrder validates o and fills in its defaults: lines for the same
 // product are combined, and the date defaults to today.
-func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
+func (s *OrderService) prepareOrder(o domain.Order, today time.Time) (domain.Order, error) {
 	if o.WorkspaceID <= 0 {
 		return domain.Order{}, ErrNoWorkspace
 	}
@@ -102,7 +104,7 @@ func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
 		o.ClientToken = o.ClientToken[:MaxClientToken]
 	}
 	if o.OrderDate.IsZero() {
-		o.OrderDate = s.today()
+		o.OrderDate = today
 	}
 	o.Notes = strings.TrimSpace(o.Notes)
 	o.Status = domain.OrderStatusOpen
@@ -110,9 +112,8 @@ func (s *OrderService) prepareOrder(o domain.Order) (domain.Order, error) {
 }
 
 // today is the current date in the service's time zone (midnight UTC).
-func (s *OrderService) today() time.Time {
-	y, m, d := time.Now().In(s.loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+func (s *OrderService) today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), config.BusinessLocation(ctx, s.loc))
 }
 
 // orderError turns repository errors from placing an order into form
@@ -142,7 +143,7 @@ func orderError(err error) error {
 // and sales tax are applied, and stock is taken out. Validation problems
 // are returned as *FieldError; a repeated submit as *AlreadyPlacedError.
 func (s *OrderService) CreateOrder(ctx context.Context, o domain.Order) (domain.Order, error) {
-	o, err := s.prepareOrder(o)
+	o, err := s.prepareOrder(o, s.today(ctx))
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -167,7 +168,8 @@ type SaleInput struct {
 // otherwise nothing is saved and a *FieldError for "payment" says the new
 // total. Change given for cash is noted on the cash payment.
 func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleInput, by domain.User) (domain.Order, error) {
-	o, err := s.prepareOrder(o)
+	today := s.today(ctx)
+	o, err := s.prepareOrder(o, today)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -206,7 +208,7 @@ func (s *OrderService) CreateSale(ctx context.Context, o domain.Order, in SaleIn
 		}
 	}
 
-	created, err := s.repo.CreateSale(ctx, o, pays, by.ID, s.today())
+	created, err := s.repo.CreateSale(ctx, o, pays, by.ID, today)
 	if err != nil {
 		return domain.Order{}, orderError(err)
 	}
@@ -297,7 +299,6 @@ func (s *OrderService) SetOrderStatus(ctx context.Context, workspaceID, orderID 
 
 // ReverseSale previews or records a reversal using the current business date.
 func (s *OrderService) ReverseSale(ctx context.Context, workspaceID, orderID int, actor domain.User, request domain.SaleReversal) (domain.SaleReversal, error) {
-	now := time.Now().In(s.loc)
-	request.Date = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	request.Date = s.today(ctx)
 	return s.repo.ReverseSale(ctx, workspaceID, orderID, actor, request)
 }

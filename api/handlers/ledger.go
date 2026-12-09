@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -31,7 +32,7 @@ func NewLedgerHandler(r *render.Renderer, svc *services.LedgerService) *LedgerHa
 func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/ledger" && r.Method == http.MethodGet:
-		from, to, errMsg := h.dateRange(r.URL.Query())
+		from, to, errMsg := h.dateRange(r.Context(), r.URL.Query())
 		if r.URL.Query().Get("format") == "csv" && errMsg == "" && h.Ledger != nil {
 			h.csv(w, r, from, to)
 			return
@@ -42,7 +43,7 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		form := render.LedgerForm{Kind: domain.LedgerExpense}
 		if h.Ledger != nil {
-			form.Date = h.Ledger.Today().Format(time.DateOnly)
+			form.Date = h.Ledger.Today(r.Context()).Format(time.DateOnly)
 		}
 		h.page(w, r, status, from, to, errMsg, form, nil)
 	case r.URL.Path == "/ledger" && r.Method == http.MethodPost:
@@ -57,10 +58,10 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // dateRange reads from/to (YYYY-MM-DD), defaulting to month to date.
-func (h *LedgerHandler) dateRange(q url.Values) (from, to time.Time, errMsg string) {
+func (h *LedgerHandler) dateRange(ctx context.Context, q url.Values) (from, to time.Time, errMsg string) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	if h.Ledger != nil {
-		today = h.Ledger.Today()
+		today = h.Ledger.Today(ctx)
 	}
 	from, to = today.AddDate(0, 0, 1-today.Day()), today
 	if q.Get("from") == "" && q.Get("to") == "" {
@@ -87,7 +88,7 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	ws := workspaceID(r)
-	v.Presets = rangePresets("/ledger", h.Ledger.Today(), from, to)
+	v.Presets = rangePresets("/ledger", h.Ledger.Today(r.Context()), from, to)
 	v.CSVURL = "/ledger?" + url.Values{"from": {v.From}, "to": {v.To}, "format": {"csv"}}.Encode()
 	switch r.URL.Query().Get("done") {
 	case "added":
@@ -156,7 +157,7 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		Amount:      strings.TrimSpace(r.PostFormValue("amount")),
 	}
 	// Keep the range the user was looking at.
-	from, to, _ := h.dateRange(url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 
 	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description}
 	errs := map[string]string{}
@@ -211,7 +212,7 @@ func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {
 		log.Println("❌ DeleteEntry error:", err)
 		http.Error(w, "The entry could not be deleted. Please try again.", http.StatusInternalServerError)
 	default:
-		from, to, _ := h.dateRange(url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+		from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 		http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {"deleted"}}.Encode(), http.StatusSeeOther)
 	}
 }

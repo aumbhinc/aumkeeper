@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/export"
 
 	"github.com/jackc/pgx/v5"
@@ -164,4 +165,24 @@ func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int) ([]Exp
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
 	return DeleteWorkspace(ctx, s.repos, workspaceID, deletedBy)
+}
+
+// SetTimeZone updates the business calendar for its current owner.
+func (s *WorkspaceDataStore) SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error {
+	if name != "" {
+		if _, err := config.ParseBusinessLocation(name); err != nil {
+			return err
+		}
+	}
+	tag, err := s.repos.DB.Exec(ctx, `
+		UPDATE workspaces SET time_zone = $3 WHERE id = $1 AND EXISTS (
+			SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
+		)`, workspaceID, userID, name)
+	if err != nil {
+		return fmt.Errorf("update workspace time zone: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

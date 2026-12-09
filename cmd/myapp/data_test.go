@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -200,4 +201,59 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	if count(`SELECT count(*) FROM orders WHERE workspace_id = $1`, ows) != 1 || count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, ows) != 2 {
 		t.Error("another business must be untouched")
 	}
+}
+
+func TestBusinessTimeZoneSettingsPersistForTheOwnerWorkspace(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_workspace_timezone")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	owner := newAccount(t, ctx, pool, "zone-owner@example.test")
+	owner.Role = domain.RoleOwner
+	neighbor := newAccount(t, ctx, pool, "zone-neighbor@example.test")
+	member := owner
+	member.Role = domain.RoleMember
+	h := handlers.NewDataHandler(render.NewRenderer(loadTemplates(t), false), repository.NewWorkspaceDataStore(repos), time.UTC)
+	save := func(acct domain.Account, zone string) int {
+		form := url.Values{"time_zone": {zone}, "workspace_id": {itoa(neighbor.Workspace.ID)}}
+		req := httptest.NewRequest(http.MethodPost, "/data/time-zone", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res := httptest.NewRecorder()
+		asAccount(acct, h).ServeHTTP(res, req)
+		return res.Code
+	}
+	if got := save(member, "America/New_York"); got != http.StatusForbidden {
+		t.Fatalf("member status: %d", got)
+	}
+	if got := save(owner, "Local"); got != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid zone status: %d", got)
+	}
+	if got := save(owner, "America/Los_Angeles"); got != http.StatusSeeOther {
+		t.Fatalf("owner status: %d", got)
+	}
+
+	accounts := repository.NewAccountRepository(repos)
+	checkSessionZone := func(acct domain.Account, want string) {
+		t.Helper()
+		hash := []byte(acct.User.Email)
+		now := time.Now()
+		if err := accounts.CreateSession(ctx, acct.User.ID, hash, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := accounts.AccountBySession(ctx, hash, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Workspace.ID != acct.Workspace.ID || loaded.Workspace.TimeZone != want {
+			t.Fatalf("loaded workspace %+v, want zone %q", loaded.Workspace, want)
+		}
+	}
+	checkSessionZone(owner, "America/Los_Angeles")
+	checkSessionZone(neighbor, "")
 }

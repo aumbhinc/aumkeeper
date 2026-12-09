@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -125,7 +126,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ ListTasks error:", err)
 			view.Unavailable = true
 		}
-		view.Rows = TaskRows(tasks, h.Now(), h.Location)
+		view.Rows = TaskRows(tasks, h.Now(), config.BusinessLocation(r.Context(), h.Location))
 		AttachTaskMedia(r, h.Tasks, view.Rows)
 	}
 

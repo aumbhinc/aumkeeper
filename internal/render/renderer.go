@@ -1024,8 +1024,9 @@ type TimesheetRowView struct {
 
 // TimeClockView is everything the time clock page renders.
 type TimeClockView struct {
-	Staff  []TimeClockRow
-	Recent []TimeClockLog
+	TimeZone string
+	Staff    []TimeClockRow
+	Recent   []TimeClockLog
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID preselects a staff member (after a clock action).

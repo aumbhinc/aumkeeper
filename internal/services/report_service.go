@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
@@ -29,14 +30,13 @@ func NewReportService(repo repository.ReportRepository, loc *time.Location) *Rep
 }
 
 // Today is the current date in the service's time zone (midnight UTC).
-func (s *ReportService) Today() time.Time {
-	y, m, d := s.now().In(s.loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+func (s *ReportService) Today(ctx context.Context) time.Time {
+	return config.BusinessDate(s.now(), config.BusinessLocation(ctx, s.loc))
 }
 
 // MonthToDate is the default range: the 1st of this month through today.
-func (s *ReportService) MonthToDate() (from, to time.Time) {
-	today := s.Today()
+func (s *ReportService) MonthToDate(ctx context.Context) (from, to time.Time) {
+	today := s.Today(ctx)
 	return today.AddDate(0, 0, 1-today.Day()), today
 }
 
@@ -49,7 +49,8 @@ func (s *ReportService) Executive(ctx context.Context, workspaceID int, from, to
 		return domain.ExecutiveSummary{}, ErrReportRange
 	}
 	// Staff hours: from midnight on `from` to midnight after `to`, local.
-	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, s.loc)
-	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, s.loc)
-	return s.repo.Executive(ctx, workspaceID, from, to, s.Today(), start, end)
+	loc := config.BusinessLocation(ctx, s.loc)
+	start := config.BusinessDayStart(from, loc)
+	end := config.BusinessDayStart(to.AddDate(0, 0, 1), loc)
+	return s.repo.Executive(ctx, workspaceID, from, to, s.Today(ctx), start, end)
 }

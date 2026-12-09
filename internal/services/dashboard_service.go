@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/repository"
 )
 
@@ -68,8 +69,9 @@ func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMo
 	if workspaceID <= 0 {
 		return Overview{}, ErrNoWorkspace
 	}
-	now := s.now().In(s.loc)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, s.loc)
+	loc := config.BusinessLocation(ctx, s.loc)
+	now := s.now().In(loc)
+	today := config.BusinessDate(now, loc)
 	monthStart := today.AddDate(0, 0, 1-today.Day())
 	prevStart := monthStart.AddDate(0, -1, 0)
 	prevEnd := prevStart.AddDate(0, 0, today.Day()-1)
@@ -77,7 +79,7 @@ func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMo
 		prevEnd = last // e.g. March 31 compares with February 28
 	}
 
-	o := Overview{Now: now, Location: s.loc, Money: withMoney}
+	o := Overview{Now: now, Location: loc, Money: withMoney}
 	var (
 		wg        sync.WaitGroup
 		countsErr error
