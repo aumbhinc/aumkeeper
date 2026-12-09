@@ -81,7 +81,7 @@ var featurePages = map[string]featureContent{
 			Icon:            iconCart,
 			MetaTitle:       "Orders & invoices · AumKeeper",
 			MetaDescription: "Take orders in a few taps, invoice in one, and record payments in full or in parts by cash, card, check, bank transfer, Zelle and more. Always know who owes you what.",
-			Headline:        "Take the order. Send the invoice. Get paid.",
+			Headline:        "Turn sales into cash you can account for.",
 			Lead:            "Orders in a few taps, invoices in one, and every payment tracked, whether it comes in full or in parts, in cash or by Zelle. Always know who owes you what.",
 			Mock: render.FeatureMock{Title: "Invoice INV-0007 · Rivera Wholesale", Rows: []row{
 				{Label: "Total", Value: "$1,284.50"},
@@ -107,7 +107,7 @@ var featurePages = map[string]featureContent{
 				{Title: "Items from your catalog", Body: "Pick products with their SKU and price, and the total adds itself up."},
 				{Title: "Stock that follows orders", Body: "Items come out of stock when you sell and go back if an order is cancelled."},
 				{Title: "Fulfil or cancel", Body: "Mark an order fulfilled when it goes out. An invoiced order can't be cancelled by accident."},
-				{Title: "Invoice PDF", Body: "Your business, the customer, the items, payments received and the balance due, on one clean page."},
+				{Title: "Invoice PDF", Body: "Your business, the customer, the items, payments received and the balance due, in a professional PDF."},
 				{Title: "Payment history", Body: "Each payment keeps its date, method, a reference such as a check number, and a note. Remove one recorded by mistake and the balance corrects itself."},
 				{Title: "Overdue at a glance", Body: "Unpaid invoices past their due date are flagged, so you know who to call."},
 				{Title: "Reports and ledger", Body: "Sales, money collected, top products and top customers for any dates, and a ledger you can export to CSV for your accountant."},
@@ -118,7 +118,7 @@ var featurePages = map[string]featureContent{
 				{Title: "Does AumKeeper process card payments?", Body: "No. Take payment however you already do, at your card reader, by Zelle or in cash, and record it in AumKeeper. We charge no processing fees."},
 				{Title: "What if I record a payment by mistake?", Body: "Remove it. The balance goes back up and the invoice reopens if it was marked paid."},
 			},
-			Closing: "Get paid faster, starting this week.",
+			Closing: "Take control of your sales and collections.",
 		},
 	},
 	"products": {
@@ -128,7 +128,7 @@ var featurePages = map[string]featureContent{
 			Icon:            iconBox,
 			MetaTitle:       "Products & stock · AumKeeper",
 			MetaDescription: "Your catalog with prices, costs, margins and photos, stock that updates with every order, low-stock alerts, and a PDF catalog to share with customers.",
-			Headline:        "Know what you have, what it costs and what it earns.",
+			Headline:        "Protect your inventory. Make better pricing decisions.",
 			Lead:            "Your whole catalog with prices, costs, margins and photos, and stock counts that keep themselves up to date with every order.",
 			Mock: render.FeatureMock{Title: "Products", Rows: []row{
 				{Label: "Oat milk · 1 L", Value: "$4.50", Tag: "3 left", TagKind: "late"},
@@ -143,7 +143,7 @@ var featurePages = map[string]featureContent{
 			},
 			BenefitsTitle: "What changes with AumKeeper.",
 			Benefits: []pt{
-				{Title: "Stock that keeps itself right", Body: "Every order takes items out of stock and a cancelled order puts them back. No end-of-day counting just to stay current."},
+				{Title: "Stock that updates with sales", Body: "Every order takes items out of stock and a cancelled order puts them back. No end-of-day counting just to stay current."},
 				{Title: "Reorder before you run out", Body: "Set a reorder level for each product, and your dashboard warns you when stock falls to it."},
 				{Title: "See your margins", Body: "Enter what you pay and what you charge, and AumKeeper shows the margin on every product."},
 				{Title: "A catalog you can share in a minute", Body: "Download your catalog as a PDF with photos and prices, or email it to a customer from the app. Your costs stay private."},
@@ -163,7 +163,7 @@ var featurePages = map[string]featureContent{
 				{Title: "Can customers see my costs?", Body: "No. Only your team sees costs and margins. The catalog you share shows products, photos and prices."},
 				{Title: "How many products can I add?", Body: "As many as you like. Every plan includes unlimited products."},
 			},
-			Closing: "Know your stock and your margins, from today.",
+			Closing: "Put your inventory to work for your bottom line.",
 		},
 	},
 	"customers": {
@@ -173,7 +173,7 @@ var featurePages = map[string]featureContent{
 			Icon:            iconUsers,
 			MetaTitle:       "Customers · AumKeeper",
 			MetaDescription: "Every customer on one page: contact details, notes, orders, total sales and unpaid balance. Search in seconds, and call or email in one tap.",
-			Headline:        "Every customer, and their whole story, in one tap.",
+			Headline:        "Build stronger customer relationships. Keep track of what you are owed.",
 			Lead:            "Contact details, notes, orders, sales and what they still owe, together on one page. Call or email them right from your phone.",
 			Mock: render.FeatureMock{Title: "Rivera Wholesale", Rows: []row{
 				{Label: "Orders", Value: "24"},
@@ -209,7 +209,7 @@ var featurePages = map[string]featureContent{
 				{Title: "What happens to a customer I stop working with?", Body: "Mark them inactive. Their orders, invoices and history stay, and they're out of your way."},
 				{Title: "How many customers can I add?", Body: "As many as you like. Every plan includes unlimited customers."},
 			},
-			Closing: "Know every customer, starting today.",
+			Closing: "Make every customer relationship count.",
 		},
 	},
 	"staff": {
@@ -219,7 +219,7 @@ var featurePages = map[string]featureContent{
 			Icon:            iconStar,
 			MetaTitle:       "Staff · AumKeeper",
 			MetaDescription: "Assign tasks, track time, rate finished work and coach your team, with fair scorecards for everyone and payroll hours ready for your accountant.",
-			Headline:        "Know your team is doing the work.",
+			Headline:        "Build a team you can trust, even when you are away.",
 			Lead:            "Assign tasks, track time, rate finished work and coach people up. Fair scorecards for everyone, and payroll hours ready for your accountant.",
 			Mock: render.FeatureMock{Title: "Leaderboard · this month", Rows: []row{
 				{Label: "1 · Jane Doe", Value: "4.6 ★", Tag: "92% on time", TagKind: "ok"},
