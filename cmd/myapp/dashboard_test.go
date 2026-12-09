@@ -77,7 +77,7 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	// A new workspace: zeros, all caught up, and the first-run guide to a
 	// staff scorecard in place of the general checklist.
 	body := view(alice)
-	expect("new", body, "Sales today", "$0.00", "No sales yet today", "No outstanding alerts from the checks shown here.",
+	expect("new", body, "Sales today", "$0.00", "Net sales are zero today", "No outstanding alerts from the checks shown here.",
 		"Nobody is clocked in.", "No orders yet.", "See your first staff scorecard", "0 of 3", `href="/addstaff"`)
 	refuse("new", body, "Getting started")
 	refuse("new", body, "$2.1M", "Net Worth", "fonts.googleapis.com")
@@ -128,14 +128,14 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	body = view(alice)
 	expect("owner", body,
 		// Sales count fulfilled orders only (#143); both orders are open.
-		"$20.00", "No sales yet today",
+		"$20.00", "Net sales are zero today",
 		"1 invoice overdue", "$10.00 past due",
 		"2 orders to fulfill", "1 product to restock", `href="/products?show=restock"`,
 		"1 shift open over 12 hours", "Jane Doe", "JD",
 		"Carl Client", "ORD-0002", "Today",
 		"See your first staff scorecard", "1 of 3", "Assign them a task")
 	expect("owner sales tile", body, `id="sales-today">Sales today</div>
-        <p class="note">Sales are not the same as cash collected or profit.</p>
+        <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
         <div class="amount num">$0.00</div>`)
 	refuse("owner", body, "No outstanding alerts from the checks shown here.")
 

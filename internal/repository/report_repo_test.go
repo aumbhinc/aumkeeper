@@ -51,12 +51,18 @@ func TestExecutiveReportIntegration(t *testing.T) {
 		return o
 	}
 	o1 := place(ws.ID, acme.ID, 2, domain.OrderItem{ProductID: rice.ID, Quantity: 3}) // 30.00
-	place(ws.ID, bob.ID, 4, domain.OrderItem{ProductID: oil.ID, Quantity: 4})         // 10.00
+	o2 := place(ws.ID, bob.ID, 4, domain.OrderItem{ProductID: oil.ID, Quantity: 4})   // 10.00
 	o3 := place(ws.ID, acme.ID, 4, domain.OrderItem{ProductID: oil.ID, Quantity: 2})  // 5.00, cancelled below
 	place(ws.ID, bob.ID, 9, domain.OrderItem{ProductID: rice.ID, Quantity: 1})        // outside range
 	place(other.ID, otherCust.ID, 3, domain.OrderItem{ProductID: otherProd.ID, Quantity: 1})
 	if err := orders.SetStatus(ctx, ws.ID, o3.ID, "cancelled"); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, id := range []int{o1.ID, o2.ID} {
+		if err := orders.SetStatus(ctx, ws.ID, id, domain.OrderStatusFulfilled); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	invoices := NewInvoiceRepository(New(pool))

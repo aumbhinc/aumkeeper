@@ -164,8 +164,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       </form>
       {{ end }}
     {{ else if .Draft }}
-      <form method="POST" action="/payroll/{{ .ID }}/paid" onsubmit="return confirm('Mark this pay run paid? It will be added to the ledger and can no longer change.')">
-        <button class="btn-sm go" type="submit">Mark paid</button>
+      <form method="POST" action="/payroll/{{ .ID }}/paid" onsubmit="return confirm('Record this completed payment? The gross amount will appear in the cash ledger.')">
+        <button class="btn-sm go" type="submit">Record as paid</button>
       </form>
       <form method="POST" action="/payroll/{{ .ID }}/delete" onsubmit="return confirm('Delete this draft pay run?')">
         <button class="btn-sm" type="submit">Delete draft</button>

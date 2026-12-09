@@ -140,21 +140,12 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 
 	err := db.QueryRow(ctx, `
 		WITH sales_events AS (
-			SELECT order_date, total - tax AS net, true AS sale
-			FROM orders WHERE workspace_id = $1 AND status = 'fulfilled'
-			UNION ALL
-			SELECT r.reversal_date, -r.net_cents / 100.0, false
-			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
-			WHERE o.workspace_id = $1
+			SELECT business_date AS order_date, net_cents / 100.0 AS net, sale_count = 1 AS sale
+			FROM financial_sales_events WHERE workspace_id = $1
 		), collections AS (
-			SELECT p.paid_on, p.amount FROM invoice_payments p
-			JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id
-			WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $3::date AND $2::date
-			UNION ALL
-			SELECT r.reversal_date, -t.amount_cents / 100.0
-			FROM sale_reversal_tenders t JOIN sale_reversals r ON r.id = t.reversal_id
-			JOIN orders o ON o.id = r.order_id
-			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $3::date AND $2::date
+			SELECT business_date AS paid_on, cents / 100.0 AS amount
+			FROM financial_tender_events
+			WHERE workspace_id = $1 AND business_date BETWEEN $3::date AND $2::date
 		), o AS (
 			SELECT
 				COALESCE(SUM(net) FILTER (WHERE order_date = $2::date), 0)::float8 AS today,
@@ -188,12 +179,9 @@ func (r *dashboardRepository) Business(ctx context.Context, ws int, today, month
 
 	rows, err := db.Query(ctx, `
 		WITH sales_events AS (
-			SELECT order_date, total - tax AS net FROM orders
-			WHERE workspace_id = $1 AND status = 'fulfilled' AND order_date BETWEEN $2::date - 6 AND $2::date
-			UNION ALL
-			SELECT r.reversal_date, -r.net_cents / 100.0
-			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
-			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2::date - 6 AND $2::date
+			SELECT business_date AS order_date, net_cents / 100.0 AS net
+			FROM financial_sales_events
+			WHERE workspace_id = $1 AND business_date BETWEEN $2::date - 6 AND $2::date
 		)
 		SELECT d::date, COALESCE(SUM(e.net), 0)::float8
 		FROM generate_series($2::date - 6, $2::date, interval '1 day') d

@@ -26,11 +26,15 @@ func (p ProfitSnapshot) GrossProfit() (int64, bool) {
 
 // Profit reads one workspace's fulfilled orders in an inclusive date range.
 func (r *dashboardRepository) Profit(ctx context.Context, ws int, from, to time.Time) (ProfitSnapshot, error) {
+	return readProfit(ctx, r.repos.DB, ws, from, to)
+}
+
+func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (ProfitSnapshot, error) {
 	var p ProfitSnapshot
 	if ws <= 0 || from.After(to) {
 		return p, fmt.Errorf("invalid profit scope or date range")
 	}
-	err := r.repos.DB.QueryRow(ctx, `
+	err := conn.QueryRow(ctx, `
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
 			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) AS known_cost,
@@ -45,7 +49,7 @@ func (r *dashboardRepository) Profit(ctx context.Context, ws int, from, to time.
 			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
 			JOIN sale_reversal_items i ON i.reversal_id = r.id
-			WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2::date AND $3::date
+			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
 			GROUP BY r.id
 		)
 		SELECT (COALESCE(SUM(revenue), 0) * 100 - (SELECT COALESCE(SUM(net_cents), 0) FROM per_reversal))::bigint,

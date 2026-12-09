@@ -50,31 +50,23 @@ func (r *ledgerRepository) List(ctx context.Context, workspaceID int, from, to t
 		FROM ledger_entries
 		WHERE workspace_id = $1 AND entry_date BETWEEN $2 AND $3
 		UNION ALL
-		SELECT 0, p.paid_on, 'income', 'Sales',
-		       'Payment for ' || 'INV-' || LPAD(i.number::text, 4, '0') || ' · ' ||
-		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company) ||
-		       CASE p.method
-		         WHEN 'other' THEN ''
-		         WHEN 'cash' THEN ' (cash)' WHEN 'card' THEN ' (card)' WHEN 'check' THEN ' (check)'
-		         WHEN 'bank_transfer' THEN ' (bank transfer)' WHEN 'zelle' THEN ' (Zelle)'
-		         WHEN 'venmo' THEN ' (Venmo)' WHEN 'cashapp' THEN ' (Cash App)' WHEN 'paypal' THEN ' (PayPal)'
-		         ELSE '' END,
-		       p.amount::float8, i.id, i.number, 0
-		FROM invoice_payments p
-		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id
-		JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
-		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
-		WHERE p.workspace_id = $1 AND i.status <> 'void' AND p.paid_on BETWEEN $2 AND $3
-		UNION ALL
-		SELECT 0, r.reversal_date, 'expense', 'Sales reversals',
-		       INITCAP(r.kind) || ' for ORD-' || LPAD(o.number::text, 4, '0') || ' (' || t.method || ')',
-		       (t.amount_cents / 100.0)::float8, i.id, i.number, 0
-		FROM sale_reversal_tenders t
-		JOIN sale_reversals r ON r.id = t.reversal_id
-		JOIN orders o ON o.id = r.order_id
-		JOIN invoice_payments p ON p.id = t.payment_id AND p.workspace_id = o.workspace_id
-		JOIN invoices i ON i.id = p.invoice_id AND i.workspace_id = p.workspace_id AND i.order_id = o.id
-		WHERE o.workspace_id = $1 AND r.reversal_date BETWEEN $2 AND $3
+		SELECT 0, e.business_date,
+		       CASE WHEN e.reversal_id IS NULL THEN 'income' ELSE 'expense' END,
+		       CASE WHEN e.reversal_id IS NULL THEN 'Sales' ELSE 'Sales reversals' END,
+		       CASE WHEN e.reversal_id IS NULL THEN
+		           'Payment for INV-' || LPAD(e.invoice_number::text, 4, '0') || ' · ' ||
+		           COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company)
+		       ELSE INITCAP(e.reversal_kind) || ' for ORD-' || LPAD(e.order_number::text, 4, '0') END ||
+		       CASE WHEN e.reversal_id IS NOT NULL THEN ' (' || e.method || ')'
+		         WHEN e.method = 'other' THEN ''
+		         WHEN e.method = 'bank_transfer' THEN ' (bank transfer)'
+		         WHEN e.method = 'zelle' THEN ' (Zelle)' WHEN e.method = 'venmo' THEN ' (Venmo)'
+		         WHEN e.method = 'cashapp' THEN ' (Cash App)' WHEN e.method = 'paypal' THEN ' (PayPal)'
+		         ELSE ' (' || e.method || ')' END,
+		       (ABS(e.cents) / 100.0)::float8, e.invoice_id, e.invoice_number, 0
+		FROM financial_tender_events e
+		JOIN customers c ON c.id = e.customer_id AND c.workspace_id = e.workspace_id
+		WHERE e.workspace_id = $1 AND e.business_date BETWEEN $2 AND $3
 		UNION ALL
 		SELECT 0, paid_on, 'expense', 'Payroll',
 		       'Pay run ' || to_char(period_start, 'Mon FMDD') || ' – ' || to_char(period_end, 'Mon FMDD, YYYY'),
