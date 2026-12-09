@@ -232,6 +232,9 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Stock updated."
 	}
 	v.Error, v.Section = msg, section
+	if acct, ok := AccountFrom(r.Context()); ok {
+		data.Account = accountBar(acct)
+	}
 	h.Renderer.RenderStatus(w, status, "product", data)
 }
 
