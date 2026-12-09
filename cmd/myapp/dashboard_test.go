@@ -127,7 +127,8 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 
 	body = view(alice)
 	expect("owner", body,
-		"$20.00", "2 orders", "▲ 100% vs last "+now.Format("Monday"),
+		// Sales count fulfilled orders only (#143); both orders are open.
+		"$20.00", "No sales yet today",
 		"1 invoice overdue", "$10.00 past due",
 		"2 orders to fulfill", "1 product to restock", `href="/products?show=restock"`,
 		"1 shift open over 12 hours", "Jane Doe", "JD",
