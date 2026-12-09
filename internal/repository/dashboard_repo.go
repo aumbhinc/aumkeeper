@@ -8,16 +8,18 @@ import (
 
 // DashboardCounts are a workspace's headline numbers.
 type DashboardCounts struct {
-	Staff          int
-	ActiveStaff    int
-	Customers      int
-	Products       int
-	Orders         int // every order ever placed, any status
-	Members        int // people who can sign in to the workspace
-	PendingInvites int
-	HasShifts      bool // at least one shift was ever clocked
-	OpenTasks      int
-	OverdueTasks   int // unfinished and due before today
+	Staff           int
+	ActiveStaff     int
+	Customers       int
+	Products        int
+	Orders          int // every order ever placed, any status
+	Members         int // people who can sign in to the workspace
+	PendingInvites  int
+	HasAssignedTask bool
+	HasTaskReview   bool
+	HasShifts       bool // at least one shift was ever clocked
+	OpenTasks       int
+	OverdueTasks    int // unfinished and due before today
 }
 
 // DashboardBusiness is the money side of the dashboard. Sales are orders
@@ -89,6 +91,8 @@ func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today
 			(SELECT count(*) FROM workspace_members WHERE workspace_id = $1),
 			(SELECT count(*) FROM invitations
 			  WHERE workspace_id = $1 AND accepted_at IS NULL AND expires_at > NOW()),
+			EXISTS (SELECT 1 FROM tasks t JOIN staff s ON s.id = t.staff_id AND s.workspace_id = t.workspace_id WHERE t.workspace_id = $1),
+			EXISTS (SELECT 1 FROM task_reviews rv WHERE rv.workspace_id = $1 AND rv.task_id IS NOT NULL),
 			EXISTS (SELECT 1 FROM time_entries t JOIN staff s ON s.id = t.staff_id
 			  WHERE s.workspace_id = $1),
 			(SELECT count(*) FROM tasks WHERE workspace_id = $1 AND status IN ('todo', 'in_progress')),
@@ -96,7 +100,7 @@ func (r *dashboardRepository) Counts(ctx context.Context, workspaceID int, today
 			  AND due_date < $2::date)
 	`, workspaceID, today.Format("2006-01-02")).Scan(
 		&c.Staff, &c.ActiveStaff, &c.Customers, &c.Products, &c.Orders,
-		&c.Members, &c.PendingInvites, &c.HasShifts, &c.OpenTasks, &c.OverdueTasks,
+		&c.Members, &c.PendingInvites, &c.HasAssignedTask, &c.HasTaskReview, &c.HasShifts, &c.OpenTasks, &c.OverdueTasks,
 	)
 	if err != nil {
 		return DashboardCounts{}, fmt.Errorf("dashboard counts: %w", err)
