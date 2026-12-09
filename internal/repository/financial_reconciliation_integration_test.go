@@ -59,6 +59,9 @@ func TestFinancialReconciliationFulfilledSales(t *testing.T) {
 		t.Fatal(err)
 	}
 	gross, ok := profit.GrossProfit()
+	if len(business.Last7) != 7 || business.Last7[6].Amount != 20 {
+		t.Fatalf("daily sales: %+v", business.Last7)
+	}
 	if business.SalesToday != 20 || business.SalesMonth != 20 || business.OrdersToday != 1 || business.OpenOrders != 1 || profit.RevenueCents != 2000 || gross != 1200 || !ok {
 		t.Fatalf("business=%+v profit=%+v gross=%d known=%v", business, profit, gross, ok)
 	}
