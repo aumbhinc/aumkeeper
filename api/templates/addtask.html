@@ -11,14 +11,14 @@
 .add-task textarea{font-size:16px;min-height:88px;overflow:hidden}
 .add-task fieldset{border:0;padding:0;margin:0;min-width:0}
 .add-task legend{font-size:14px;font-weight:600;color:#334155;margin-bottom:8px;padding:0}
-.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .seg input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .seg label{-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 6px;border:1px solid #d6dee8;border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .15s,border-color .15s,color .15s}
 .seg label .dot{width:8px;height:8px;border-radius:50%;flex:none}
 .seg .p-low .dot{background:#94a3b8}.seg .p-medium .dot{background:#0ea5e9}.seg .p-high .dot{background:#f59e0b}.seg .p-critical .dot{background:#ef4444}
 .seg input:checked+label{border-color:#0284c7;background:#e0f2fe;color:#075985}
 .seg input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
-.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
 .quick button{-webkit-tap-highlight-color:transparent;min-height:44px;padding:0 4px;white-space:nowrap;border-radius:999px;border:1px solid #d6dee8;background:#fff;font:inherit;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation}
 .quick button[aria-pressed="true"]{border-color:#0284c7;background:#e0f2fe;color:#075985}
 .field-error{margin-top:6px}
@@ -38,8 +38,8 @@
 .how-item .tag{position:absolute;left:6px;bottom:6px;font-size:11px;font-weight:700;background:rgba(15,23,42,.72);color:#fff;border-radius:6px;padding:2px 6px}
 .how-item.bad{outline:2px solid #ef4444}
 .how-item .bad-msg{position:absolute;inset:auto 0 0 0;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:600;padding:4px 6px}
-.how-x{position:absolute;top:4px;right:4px;width:32px;height:32px;border:0;border-radius:16px;background:rgba(15,23,42,.72);color:#fff;font-size:18px;line-height:1;cursor:pointer}
-.how-links .link-row{display:grid;grid-template-columns:1fr 34%;gap:6px;margin-top:8px;position:relative;padding-right:40px}
+.how-x{position:absolute;top:4px;right:4px;width:44px;height:44px;border:0;border-radius:16px;background:rgba(15,23,42,.72);color:#fff;font-size:18px;line-height:1;cursor:pointer}
+.how-links .link-row{display:grid;grid-template-columns:1fr 34%;gap:6px;margin-top:8px;position:relative;padding-right:50px}
 .how-links .link-row .how-x{top:6px;right:0;background:#e2e8f0;color:#334155}
 .how-limit{font-size:12px;color:#94a3b8;margin:8px 0 0}
 .upload-bar{height:4px;border-radius:2px;background:#e2e8f0;overflow:hidden;margin-top:8px}
@@ -50,8 +50,16 @@
   .seg label{font-size:14px;padding:0 4px}
   .quick button{font-size:14px}
 }
-@media (max-width:360px){.seg{grid-template-columns:1fr 1fr}}
+@media (max-width:360px){.seg,.quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-color-scheme:dark){
+  .add-task legend,.show-how .how-hint,.how-limit{color:#b2b2ba}
+  .seg label,.quick button,.how-btn{background:#26262a;color:#f5f5f7;border-color:#45454a}
+  .seg input:checked+label,.quick button[aria-pressed="true"]{background:#233756;color:#bfdbfe}
+  .how-btn .how-ic{color:#93c5fd}
+  .save-bar{background:#1c1c1e;border-color:#45454a}
+}
 </style>
+{{ template "workspace_form_theme" }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account "Tabs" false) }}

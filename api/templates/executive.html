@@ -80,6 +80,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:480px){.range form{margin-left:0}.panel{overflow-x:auto}}
 </style>
 {{ template "app_meta" . }}
+{{ template "finance_page_theme" }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}

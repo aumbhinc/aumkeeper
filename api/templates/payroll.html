@@ -78,6 +78,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:480px){.layout{grid-template-columns:minmax(0,1fr);margin-inline:12px}}
 </style>
 {{ template "app_meta" . }}
+{{ template "finance_page_theme" }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
