@@ -487,6 +487,11 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	dataHandler := handlers.RequireWorkspace(onboardingService, handlers.NewDataHandler(renderer, workspaceData, config.Location()))
 	mux.Handle("/data", dataHandler)
 	mux.Handle("/data/", dataHandler)
+	var auditStore handlers.AuditReader
+	if pool != nil {
+		auditStore = repository.NewAuditStore(repository.New(pool))
+	}
+	mux.Handle("/data/audit", handlers.RequireWorkspace(onboardingService, handlers.NewAuditHandler(renderer, auditStore, config.Location())))
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)

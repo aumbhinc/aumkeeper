@@ -237,6 +237,9 @@ func (r *teamRepository) AcceptInvite(ctx context.Context, hash []byte, now time
 		return 0, ErrAlreadyMember
 	}
 
+	if err := bindAuditActor(ctx, tx, domain.AuditActor{UserID: userID}); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
 	`, workspaceID, userID, role); err != nil {

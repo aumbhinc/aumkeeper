@@ -263,7 +263,8 @@ func (r *accountRepository) DeleteSession(ctx context.Context, hash []byte) erro
 }
 
 func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, fullName string, ws domain.Workspace) (domain.Workspace, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	ctx = domain.WithAuditActor(ctx, domain.AuditActor{UserID: userID})
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Workspace{}, err
 	}

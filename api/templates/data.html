@@ -42,6 +42,14 @@
         <h2>Business time zone</h2>
         <p>Sales and shift reports use {{ $v.EffectiveTimeZone }}.</p>
         {{ if and $v.CanDelete (not $v.Unavailable) }}
+    <section class="card">
+        <h2>Audit history</h2>
+        <p>See who changed wages, invoices, ratings, roles, or billing.</p>
+        <a class="btn" href="/data/audit">View audit history</a>
+    </section>
+    {{ end }}
+
+    {{ if and $v.CanDelete (not $v.Unavailable) }}
         <form method="post" action="/data/time-zone">
             <div class="confirm-row">
                 <label for="business-zone">IANA time zone</label>

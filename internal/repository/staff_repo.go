@@ -80,7 +80,12 @@ func (r *staffRepository) Create(
 		RETURNING id, created_at, updated_at;
 	`
 
-	err := r.repos.DB.QueryRow(
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.Staff{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(
 		ctx,
 		query,
 
@@ -124,6 +129,9 @@ func (r *staffRepository) Create(
 		return domain.Staff{}, fmt.Errorf("create staff: %w", err)
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Staff{}, err
+	}
 	return staff, nil
 }
 
@@ -197,7 +205,12 @@ func (r *staffRepository) Get(ctx context.Context, workspaceID, id int) (domain.
 }
 
 func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.Staff, error) {
-	row := r.repos.DB.QueryRow(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.Staff{}, err
+	}
+	defer tx.Rollback(ctx)
+	row := tx.QueryRow(ctx, `
 		UPDATE staff SET
 			first_name = $3, middle_name = $4, last_name = $5, job_role = $6,
 			email = $7, phone_number = $8, street_address = $9, city = $10,
@@ -223,13 +236,21 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 		}
 		return domain.Staff{}, fmt.Errorf("update staff: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Staff{}, err
+	}
 	return updated, nil
 }
 
 func (r *staffRepository) Delete(ctx context.Context, workspaceID, id int) error {
 	// One statement, so a shift clocked in at the same moment cannot slip
 	// between the check and the delete and be removed by the cascade.
-	tag, err := r.repos.DB.Exec(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM staff
 		WHERE workspace_id = $1 AND id = $2
 		  AND NOT EXISTS (SELECT 1 FROM time_entries WHERE staff_id = $2)`,
@@ -238,10 +259,10 @@ func (r *staffRepository) Delete(ctx context.Context, workspaceID, id int) error
 		return fmt.Errorf("delete staff: %w", err)
 	}
 	if tag.RowsAffected() == 1 {
-		return nil
+		return tx.Commit(ctx)
 	}
 	var exists bool
-	if err := r.repos.DB.QueryRow(ctx,
+	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM staff WHERE workspace_id = $1 AND id = $2)`,
 		workspaceID, id).Scan(&exists); err != nil {
 		return fmt.Errorf("delete staff: %w", err)

@@ -38,3 +38,7 @@ PGSERVICE=approved-aumkeeper-instance psql -X \
 Record only aggregate evidence. Verify that both columns are absent, the rewrite completed, existing payroll and time records are intact, and staff add, edit, and export still work. If the rewrite fails after the column drop commits, the columns remain absent. Retry the script during the maintenance window to finish the rewrite.
 
 Treat retained backups, recovery snapshots, and archived WAL as potentially containing legacy identifiers. Keep the key under its existing controls until those copies have expired or been removed under the approved retention policy. Any recovery from an older snapshot must use an application release compatible with both schemas and repeat the approved purge before the restored database returns to service.
+
+## Audit history retention (#61)
+
+Owners can view their workspace's history under Your Data. Audit events include the actor, record ID, changed fields, and timestamp. The history is append-only and has no age-based deletion, so events remain available for at least one year while the workspace exists. The existing authorized workspace deletion removes that workspace's audit history with its other data.

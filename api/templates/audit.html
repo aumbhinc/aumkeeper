@@ -1,0 +1,43 @@
+{{ define "audit" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.audit-list{list-style:none;padding:0;margin:1rem 0}
+.audit-list li{padding:14px 0;border-bottom:1px solid #9898a44d;overflow-wrap:anywhere}
+.audit-list li p{margin:.25rem 0}
+.audit-list time{display:block;font-size:.88rem}
+.audit-actions{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "data" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+    <a class="back-link" href="/data">Your data</a>
+    <section class="card">
+        <h1>Audit history</h1>
+        {{ with .Audit.Rows }}
+        <ol class="audit-list">
+            {{ range . }}
+            <li>
+                <strong>{{ .Action }} {{ .Subject }} #{{ .ID }}</strong>
+                <p>{{ .Fields }}</p>
+                <time>{{ .At }}</time>
+                <p>{{ .Actor }}</p>
+            </li>
+            {{ end }}
+        </ol>
+        {{ else }}
+        <p>There are no changes on this page.</p>
+        {{ end }}
+        <nav class="audit-actions" aria-label="Audit history pages">
+            {{ if .Audit.Older }}<a class="btn" href="/data/audit">Most recent changes</a>{{ end }}
+            {{ with .Audit.Next }}<a class="btn" href="{{ . }}">Older changes</a>{{ end }}
+        </nav>
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

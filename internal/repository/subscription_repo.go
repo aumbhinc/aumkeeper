@@ -91,7 +91,12 @@ func (r *subscriptionRepository) Get(ctx context.Context, workspaceID int) (doma
 }
 
 func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspaceID int, customerID string) error {
-	_, err := r.repos.DB.Exec(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `
 		INSERT INTO subscriptions (workspace_id, status, plan, trial_ends_at, stripe_customer_id)
 		SELECT id, 'trialing', 'trial', created_at + $3::interval, $2 FROM workspaces WHERE id = $1
 		ON CONFLICT (workspace_id) DO UPDATE
@@ -100,7 +105,7 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	if err != nil {
 		return fmt.Errorf("set stripe customer: %w", err)
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, subscriptionID, status, plan string, locations int, rate domain.BillingRate) (int, error) {
@@ -108,7 +113,12 @@ func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, su
 		locations = 1
 	}
 	var ws int
-	err := r.repos.DB.QueryRow(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		UPDATE subscriptions
 		SET status = $2, plan = $3, stripe_subscription_id = $4, locations = $5,
 		    billing_interval = $6, unit_price_cents = $7,
@@ -127,6 +137,9 @@ func (r *subscriptionRepository) ApplyStripe(ctx context.Context, customerID, su
 	}
 	if err != nil {
 		return 0, fmt.Errorf("apply stripe status: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
 	}
 	return ws, nil
 }
@@ -160,7 +173,12 @@ func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 }
 
 func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanOrder) (domain.PlanOrder, error) {
-	err := r.repos.DB.QueryRow(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.PlanOrder{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		INSERT INTO plan_orders (workspace_id, plan, locations, contact_name, contact_phone, notes,
 		                         created_by, created_by_email, billing_interval, unit_price_cents)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
@@ -173,6 +191,9 @@ func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanO
 	}
 	if err != nil {
 		return domain.PlanOrder{}, fmt.Errorf("create plan order: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.PlanOrder{}, err
 	}
 	return o, nil
 }
@@ -192,7 +213,12 @@ func (r *subscriptionRepository) PendingOrder(ctx context.Context, workspaceID i
 }
 
 func (r *subscriptionRepository) CancelOrder(ctx context.Context, workspaceID, orderID int) error {
-	tag, err := r.repos.DB.Exec(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		UPDATE plan_orders SET status = 'cancelled'
 		WHERE id = $1 AND workspace_id = $2 AND status = 'pending'`, orderID, workspaceID)
 	if err != nil {
@@ -201,7 +227,7 @@ func (r *subscriptionRepository) CancelOrder(ctx context.Context, workspaceID, o
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *subscriptionRepository) Orders(ctx context.Context, pendingOnly bool, limit int) ([]domain.PlanOrder, error) {
@@ -227,7 +253,7 @@ func (r *subscriptionRepository) Orders(ctx context.Context, pendingOnly bool, l
 }
 
 func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}

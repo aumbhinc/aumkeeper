@@ -47,7 +47,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		strings.TrimSpace(request.Reason) == "" || utf8.RuneCountInString(request.Reason) > 500 {
 		return domain.SaleReversal{}, ErrInvalidReversal
 	}
-	tx, err := r.repos.DB.Begin(ctx)
+	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.SaleReversal{}, err
 	}

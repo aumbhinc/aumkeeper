@@ -94,6 +94,7 @@ type RenderData struct {
 	Notifications NotificationsView
 	// YourData is the export and delete page.
 	YourData   DataView
+	Audit      AuditView
 	CashDrawer CashDrawerView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView

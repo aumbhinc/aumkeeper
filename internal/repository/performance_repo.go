@@ -333,7 +333,12 @@ func (r *performanceRepository) ReviewForTask(ctx context.Context, workspaceID, 
 
 func (r *performanceRepository) SaveReview(ctx context.Context, rv domain.TaskReview, tz string) (domain.TaskReview, error) {
 	var id int
-	err := r.repos.DB.QueryRow(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.TaskReview{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		INSERT INTO task_reviews (
 			workspace_id, task_id, staff_id, staff_name, job_role, task_title, task_kind,
 			due_date, completed_at, on_time,
@@ -365,6 +370,9 @@ func (r *performanceRepository) SaveReview(ctx context.Context, rv domain.TaskRe
 	}
 	if err != nil {
 		return domain.TaskReview{}, fmt.Errorf("save review: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.TaskReview{}, err
 	}
 	return r.reviewByID(ctx, rv.WorkspaceID, id)
 }
@@ -400,7 +408,12 @@ func (r *performanceRepository) TeammateRating(ctx context.Context, workspaceID,
 
 func (r *performanceRepository) SaveTeammateRating(ctx context.Context, rv domain.TaskReview, day time.Time) (domain.TaskReview, error) {
 	var id int
-	err := r.repos.DB.QueryRow(ctx, `
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.TaskReview{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		INSERT INTO task_reviews (
 			workspace_id, task_id, staff_id, staff_name, job_role, task_title, task_kind,
 			completion, quality, timeliness, consistency, training, overall, comment,
@@ -429,6 +442,9 @@ func (r *performanceRepository) SaveTeammateRating(ctx context.Context, rv domai
 	}
 	if err != nil {
 		return domain.TaskReview{}, fmt.Errorf("save teammate rating: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.TaskReview{}, err
 	}
 	return r.reviewByID(ctx, rv.WorkspaceID, id)
 }
