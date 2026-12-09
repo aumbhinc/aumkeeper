@@ -17,6 +17,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/httpsec"
@@ -35,6 +36,23 @@ func main() {
 	log.Println("🔄 Starting AumKeeper server...")
 
 	_ = godotenv.Load()
+
+	// Error alerts go to ALERT_EMAILS (or ADMIN_EMAILS) through SMTP.
+	alerter := alerts.New(mail.FromEnv(),
+		alerts.Recipients(os.Getenv("ALERT_EMAILS"), os.Getenv("ADMIN_EMAILS")), alertAppName())
+	if len(os.Args) > 1 && os.Args[1] == "alert-test" {
+		// fly ssh console -C "/app/run-app alert-test"
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := alerter.SendTest(ctx); err != nil {
+			log.Fatalf("❌ test alert: %v", err)
+		}
+		log.Println("✅ Test alert sent")
+		return
+	}
+	if !alerter.Enabled() {
+		log.Println("⚠️ Error alerts are log-only: set ALERT_EMAILS (or ADMIN_EMAILS) and SMTP_HOST")
+	}
 
 	// --------------------------------------------------
 	// Root context + graceful shutdown
@@ -126,7 +144,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           secureHandler(app, os.Getenv("APP_ENV") == "development"),
+		Handler:           alerts.Middleware(alerter, secureHandler(app, os.Getenv("APP_ENV") == "development")),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -151,6 +169,15 @@ func main() {
 // --------------------------------------------------
 // Helpers
 // --------------------------------------------------
+
+// alertAppName labels alert emails with the site's host.
+func alertAppName() string {
+	if u := os.Getenv("BASE_URL"); u != "" {
+		u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+		return strings.TrimSuffix(u, "/")
+	}
+	return "AumKeeper"
+}
 
 func getPort() string {
 	if p := os.Getenv("PORT"); p != "" {
@@ -306,6 +333,23 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool, ssnCipher *secur
 	// Health check: the process is up. It does not depend on the database,
 	// so a database outage does not make Fly restart the app.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok"))
+	})
+	// Readiness for an outside uptime monitor: the app is up AND can reach
+	// Postgres. Not used by Fly, so a database outage alerts without
+	// restarting machines.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if pool == nil {
+			http.Error(w, "database not connected", http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+			return
+		}
 		w.Write([]byte("ok"))
 	})
 

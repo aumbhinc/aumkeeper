@@ -14,6 +14,15 @@ primary_region = "dfw"
   min_machines_running = 1   # 🔥 prevents dashboard cold start
   processes = ["app"]
 
+  # Fly restarts a machine whose process stops answering. /healthz does not
+  # touch the database, so a database outage does not cause restart loops.
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
 [[vm]]
   memory = "1gb"
   cpu_kind = "shared"
