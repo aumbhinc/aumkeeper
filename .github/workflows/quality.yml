@@ -107,3 +107,30 @@ jobs:
         with:
           name: coverage
           path: coverage.out
+
+  performance:
+    name: Performance (busy workspace)
+    # Measures every main page with a busy business seeded (#67) and
+    # writes a table to the job summary. Separate from "Build & test" so a
+    # slow page is visible without blocking deploys.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+      PERF: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Measure busy workspace pages
+        run: go test -count=1 -run '^TestBusyWorkspacePerformance$' -v ./cmd/myapp
