@@ -26,4 +26,8 @@ Tracking: #45.
 4. Add an outside uptime monitor, so you hear about outages even when the app cannot send email (for example Better Stack, UptimeRobot or Fly's own checks with notifications):
    - `https://aumkeeper.com/readyz`, every 1 minute, alert after 2 failures, by email and SMS
    - `https://aumkeeper.com/`, every 5 minutes
-5. Trigger one real alert on purpose to finish #45: stop the database briefly in a maintenance window, or point a staging app at a wrong `DATABASE_URL`, and confirm both the uptime monitor and the error email arrive.
+5. Trigger one real alert on purpose to finish #45: use an isolated staging app with an invalid database connection for the readiness alert, and separately test the application alert email. Health endpoints intentionally suppress application error emails. Do not stop the production database for this test.
+
+## Independent GitHub probe
+
+The Production uptime workflow checks the homepage, liveness and readiness every ten minutes on a best-effort schedule and can be dispatched manually. Failed probes fail the workflow. Configure and verify GitHub failure notifications; this is a supplemental check, not a guaranteed alerting SLA or replacement for a dedicated one-minute monitor. Record a successful manual run and a controlled staging alert test before closing #45.
