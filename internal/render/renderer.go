@@ -20,7 +20,6 @@ type FormData struct {
 	City             string
 	State            string
 	ZipCode          string
-	SSN              string
 	DependentClaims  string
 	Wage             string
 	PaymentFrequency string
@@ -36,11 +35,6 @@ type StaffFormView struct {
 	EmployeeCode string
 	// Action is where the form posts.
 	Action string
-	// SSNLast4 is the saved SSN's last four digits ("" if none saved).
-	SSNLast4 string
-	// SSNCleared is set after an error: the typed SSN is never sent back
-	// to the browser, so it must be entered again.
-	SSNCleared bool
 	// CanDelete is set for owners and admins on the edit page.
 	CanDelete bool
 	// Choices for the selects.

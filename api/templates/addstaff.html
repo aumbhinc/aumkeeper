@@ -760,40 +760,14 @@ RESPONSIVE
                 <div class="card-header">
                     <div class="card-title">
                         <span class="material-icons">receipt_long</span>
-                        Tax &amp; Payroll Information
+                        Payroll preparation
                     </div>
                     <div class="card-subtitle">
-                        IRS and payroll processing details
+                        Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
                     </div>
                 </div>
 
                 <div class="form-grid">
-
-                    <div class="form-group">
-                        <label for="ssn">SSN</label>
-                        <input
-                            type="password"
-                            id="ssn"
-                            name="ssn"
-                            value=""
-                            placeholder="{{ if .StaffForm.SSNLast4 }}•••-••-{{ .StaffForm.SSNLast4 }}{{ else }}XXX-XX-XXXX{{ end }}"
-                            inputmode="numeric"
-                            maxlength="11"
-                            autocomplete="off"
-                            spellcheck="false"
-                            aria-describedby="ssn-hint{{ with index .Errors "ssn" }} ssn-error{{ end }}"
-                            {{ with index .Errors "ssn" }}aria-invalid="true"{{ end }}
-                        />
-                        <div class="field-hint" id="ssn-hint">
-                            {{ if .StaffForm.SSNCleared }}For security, the SSN was not kept. Please enter it again.
-                            {{ else if .StaffForm.SSNLast4 }}Saved SSN ends in {{ .StaffForm.SSNLast4 }}. Leave blank to keep it.
-                            {{ else }}Optional. Stored encrypted; only the last 4 digits are ever shown.{{ end }}
-                        </div>
-                        {{ with index .Errors "ssn" }}
-                        <div class="error-msg" id="ssn-error">{{ . }}</div>
-                        {{ end }}
-                    </div>
-
 
                     <div class="form-group">
                         <label for="dependentClaims">Dependents Claimed</label>

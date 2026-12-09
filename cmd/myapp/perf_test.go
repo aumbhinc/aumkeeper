@@ -84,7 +84,7 @@ func TestBusyWorkspacePerformance(t *testing.T) {
 	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, owner.User.ID, sum[:], time.Now().Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool, nil), true)
+	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), true)
 	get := func(path string) (int, int, time.Duration) {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: handlers.SessionCookie, Value: token})

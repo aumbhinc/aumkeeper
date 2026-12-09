@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"aumkeeper/internal/domain"
 
@@ -19,16 +18,14 @@ type StaffRepository interface {
 	) (domain.Staff, error)
 
 	// List returns a workspace's staff for directory views. It
-	// deliberately does not select SSN or other payroll fields.
+	// deliberately does not select payroll fields.
 	List(ctx context.Context, workspaceID int) ([]domain.Staff, error)
 
-	// Get returns one staff member of a workspace, with payroll fields
-	// but without the encrypted SSN (SSNLast4 is set instead). It returns
-	// ErrNotFound if the ID is not in that workspace.
+	// Get returns a staff member with payroll fields. The ID must belong
+	// to the supplied workspace.
 	Get(ctx context.Context, workspaceID, id int) (domain.Staff, error)
 
-	// Update saves staff's editable fields. The SSN is replaced only when
-	// staff.SSN is set; otherwise the stored one is kept.
+	// Update saves staff's editable fields.
 	Update(ctx context.Context, staff domain.Staff) (domain.Staff, error)
 
 	// Delete removes a staff member. It returns ErrHasTimeEntries rather
@@ -68,8 +65,6 @@ func (r *staffRepository) Create(
 			city,
 			state,
 			zip_code,
-			ssn,
-			ssn_last4,
 			tax_file_status,
 			dependents_claimed,
 			wage,
@@ -80,7 +75,7 @@ func (r *staffRepository) Create(
 		VALUES (
 			$1,$2,$3,$4,$5,$6,$7,$8,$9,
 			$10,$11,$12,$13,$14,$15,$16,
-			$17,$18,$19,$20
+			$17,$18
 		)
 		RETURNING id, created_at, updated_at;
 	`
@@ -106,8 +101,6 @@ func (r *staffRepository) Create(
 		staff.State,
 		staff.ZipCode,
 
-		nullIfEmpty(staff.SSN),
-		nullIfEmpty(staff.SSNLast4),
 		staff.TaxFileStatus,
 		staff.DependentClaims,
 
@@ -172,7 +165,7 @@ const staffColumns = `
 	COALESCE(middle_name, ''), last_name, job_role, email,
 	COALESCE(phone_number, ''), COALESCE(street_address, ''),
 	COALESCE(city, ''), COALESCE(state, ''), COALESCE(zip_code, ''),
-	COALESCE(ssn_last4, ''), tax_file_status, COALESCE(dependents_claimed, 0),
+	tax_file_status, COALESCE(dependents_claimed, 0),
 	COALESCE(wage, 0)::float8, COALESCE(payment_frequency, ''),
 	COALESCE(notes, ''), status, created_at, updated_at`
 
@@ -183,7 +176,7 @@ func scanStaff(row interface{ Scan(...any) error }) (domain.Staff, error) {
 		&s.MiddleName, &s.LastName, &s.Role, &s.Email,
 		&s.PhoneNumber, &s.Street,
 		&s.City, &s.State, &s.ZipCode,
-		&s.SSNLast4, &s.TaxFileStatus, &s.DependentClaims,
+		&s.TaxFileStatus, &s.DependentClaims,
 		&s.Wage, &s.PaymentFrequency,
 		&s.Comments, &s.Status, &s.CreatedAt, &s.UpdatedAt,
 	)
@@ -204,15 +197,12 @@ func (r *staffRepository) Get(ctx context.Context, workspaceID, id int) (domain.
 }
 
 func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.Staff, error) {
-	// $19 = false keeps the stored SSN and last four digits.
 	row := r.repos.DB.QueryRow(ctx, `
 		UPDATE staff SET
 			first_name = $3, middle_name = $4, last_name = $5, job_role = $6,
 			email = $7, phone_number = $8, street_address = $9, city = $10,
 			state = $11, zip_code = $12, dependents_claimed = $13, wage = $14,
 			payment_frequency = $15, notes = $16, status = $17,
-			ssn = CASE WHEN $19 THEN $18 ELSE ssn END,
-			ssn_last4 = CASE WHEN $19 THEN $20 ELSE ssn_last4 END,
 			updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2
 		RETURNING `+staffColumns,
@@ -221,7 +211,6 @@ func (r *staffRepository) Update(ctx context.Context, s domain.Staff) (domain.St
 		s.Email, nullIfEmpty(s.PhoneNumber), nullIfEmpty(s.Street), nullIfEmpty(s.City),
 		nullIfEmpty(s.State), nullIfEmpty(s.ZipCode), s.DependentClaims, s.Wage,
 		nullIfEmpty(s.PaymentFrequency), nullIfEmpty(s.Comments), s.Status,
-		nullIfEmpty(s.SSN), s.SSN != "", nullIfEmpty(s.SSNLast4),
 	)
 	updated, err := scanStaff(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -261,59 +250,6 @@ func (r *staffRepository) Delete(ctx context.Context, workspaceID, id int) error
 		return ErrHasTimeEntries
 	}
 	return ErrNotFound
-}
-
-// EncryptPlainSSNs encrypts SSNs saved before encryption existed, using
-// seal, and fills in their last four digits. It returns how many rows it
-// changed. Safe to run on every start: encrypted rows are skipped.
-func EncryptPlainSSNs(
-	ctx context.Context,
-	r *Repositories,
-	isSealed func(string) bool,
-	seal func(string) (string, error),
-	last4 func(string) string,
-) (int, error) {
-	rows, err := r.DB.Query(ctx, `SELECT id, ssn FROM staff WHERE ssn IS NOT NULL`)
-	if err != nil {
-		return 0, fmt.Errorf("find plain SSNs: %w", err)
-	}
-	type plain struct {
-		id  int
-		ssn string
-	}
-	var todo []plain
-	for rows.Next() {
-		var p plain
-		if err := rows.Scan(&p.id, &p.ssn); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		if !isSealed(p.ssn) {
-			todo = append(todo, p)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-
-	for _, p := range todo {
-		var sealed, l4 any // NULL for a blank SSN
-		if strings.TrimSpace(p.ssn) != "" {
-			s, err := seal(p.ssn)
-			if err != nil {
-				return 0, err
-			}
-			sealed, l4 = s, last4(p.ssn)
-		}
-		// "AND ssn = $4" skips a row changed since it was read.
-		if _, err := r.DB.Exec(ctx,
-			`UPDATE staff SET ssn = $2, ssn_last4 = $3 WHERE id = $1 AND ssn = $4`,
-			p.id, sealed, l4, p.ssn); err != nil {
-			return 0, fmt.Errorf("encrypt SSN of staff %d: %w", p.id, err)
-		}
-	}
-	return len(todo), nil
 }
 
 // nullIfEmpty stores "" as NULL.

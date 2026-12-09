@@ -26,7 +26,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 // With no database the site must still serve: /healthz answers (so Fly
 // does not restart the app), pages render, and writes return 503.
 func TestRoutesWithoutDB(t *testing.T) {
-	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil)
+	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
 
 	if rec := get(mux, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok" {
 		t.Errorf("/healthz: %d %q", rec.Code, rec.Body.String())

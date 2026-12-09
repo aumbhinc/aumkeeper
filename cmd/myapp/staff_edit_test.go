@@ -14,13 +14,11 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
-	"aumkeeper/internal/secure"
 	"aumkeeper/internal/services"
 )
 
-// Add, edit and delete staff through the real handlers and database: the
-// SSN is stored encrypted and never sent back to the browser, every field
-// is checked, and other workspaces cannot reach the record.
+// Staff forms ignore obsolete SSN inputs and support workspaces with
+// legacy rows, including after the old columns are removed.
 func TestStaffAddEditDelete(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -32,11 +30,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cipher, err := secure.NewCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
-	if err != nil {
-		t.Fatal(err)
-	}
-	staffSvc := services.NewStaffService(repository.NewStaffRepository(repository.New(pool))).WithSSNCipher(cipher)
+	staffSvc := services.NewStaffService(repository.NewStaffRepository(repository.New(pool)))
 	r := render.NewRenderer(loadTemplates(t), false)
 
 	owner := newAccount(t, ctx, pool, "owner@example.com")
@@ -74,7 +68,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 			"firstName": {"Jane"}, "lastName": {"Doe"}, "role": {"Cashier"},
 			"email": {"Jane@Example.com"}, "phoneNumber": {"(555) 123-4567"},
 			"street": {"1 Main St"}, "city": {"Austin"}, "state": {"Texas"}, "zipCode": {"78701"},
-			"ssn": {"123-45-6789"}, "dependentClaims": {"2"}, "wage": {"18.50"},
+			"ssn": {"000-00-0000"}, "dependentClaims": {"2"}, "wage": {"18.50"},
 			"paymentFrequency": {"weekly"},
 		}
 	}
@@ -89,30 +83,32 @@ func TestStaffAddEditDelete(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("bad add: %d", rec.Code)
 	}
-	for _, want := range []string{"name@example.com", "5-digit ZIP", "18.50", "not kept", `value="Austin"`, `value="weekly" selected`} {
+	for _, want := range []string{"name@example.com", "5-digit ZIP", "18.50", `value="Austin"`, `value="weekly" selected`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("bad add page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "6789") {
+	if strings.Contains(body, "000-00-0000") || strings.Contains(body, `name="ssn"`) {
 		t.Fatal("typed SSN was sent back to the browser")
 	}
 
-	// Good input is saved, normalized, with the SSN encrypted.
+	// A previously cached form still saves supported fields and ignores the obsolete input.
 	if loc := do(owner, http.MethodPost, "/addstaff", good()).Header().Get("Location"); loc != "/staffs?msg=added" {
 		t.Fatalf("add: %q", loc)
 	}
 	var id int
-	var ssn, last4, email, phone string
-	if err := pool.QueryRow(ctx, "SELECT id, ssn, ssn_last4, email, phone_number FROM staff").Scan(&id, &ssn, &last4, &email, &phone); err != nil {
+	var email, phone string
+	var storedIdentifier bool
+	if err := pool.QueryRow(ctx, "SELECT id, ssn IS NOT NULL OR ssn_last4 IS NOT NULL, email, phone_number FROM staff").Scan(&id, &storedIdentifier, &email, &phone); err != nil {
 		t.Fatal(err)
 	}
-	if !secure.IsSealed(ssn) || strings.Contains(ssn, "6789") || last4 != "6789" {
-		t.Fatalf("SSN not encrypted: %q / %q", ssn, last4)
+	if storedIdentifier {
+		t.Fatal("an obsolete SSN field was stored")
 	}
-	if plain, _ := cipher.Open(ssn); plain != "123-45-6789" {
-		t.Fatalf("SSN decrypts to %q", plain)
+	if _, err := pool.Exec(ctx, "UPDATE staff SET ssn = 'v1:legacy-test-marker', ssn_last4 = '9876' WHERE id = $1", id); err != nil {
+		t.Fatal(err)
 	}
+
 	if email != "jane@example.com" || phone != "555-123-4567" {
 		t.Fatalf("not normalized: %q %q", email, phone)
 	}
@@ -124,33 +120,38 @@ func TestStaffAddEditDelete(t *testing.T) {
 		t.Error("staff list missing notice or edit link")
 	}
 
-	// The edit page shows saved values and only the SSN's last 4 digits.
+	// The edit page contains supported fields and no legacy identifier.
 	page := do(owner, http.MethodGet, editURL, nil).Body.String()
-	for _, want := range []string{"Edit Staff", `value="Jane"`, `value="18.50"`, "ends in 6789", `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
+	for _, want := range []string{"Edit Staff", `value="Jane"`, `value="18.50"`, `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("edit page missing %q", want)
 		}
 	}
-	if strings.Contains(page, "45-6789") || strings.Contains(page, "v1:") {
+	if strings.Contains(page, `name="ssn"`) || strings.Contains(page, "9876") || strings.Contains(page, "legacy-test-marker") {
 		t.Fatal("edit page leaks the SSN")
 	}
 	if strings.Contains(do(member, http.MethodGet, editURL, nil).Body.String(), deleteURL) {
 		t.Error("members should not see Delete")
 	}
 
-	// Editing without an SSN keeps the saved one.
+	// A legacy form submission cannot change saved identifiers.
 	changes := good()
-	changes.Del("ssn")
 	changes.Set("role", "Manager")
 	changes.Set("status", "inactive")
 	if loc := do(owner, http.MethodPost, editURL, changes).Header().Get("Location"); loc != "/staffs?msg=updated" {
 		t.Fatalf("edit: %q", loc)
 	}
-	var role, status, ssnAfter string
-	pool.QueryRow(ctx, "SELECT job_role, status, ssn FROM staff WHERE id = $1", id).Scan(&role, &status, &ssnAfter)
-	if role != "Manager" || status != "inactive" || ssnAfter != ssn {
-		t.Fatalf("after edit: %q %q, SSN changed=%v", role, status, ssnAfter != ssn)
+	var role, status string
+	var legacyIntact bool
+	if err := pool.QueryRow(ctx, `
+		SELECT job_role, status, ssn = 'v1:legacy-test-marker' AND ssn_last4 = '9876'
+		FROM staff WHERE id = $1`, id).Scan(&role, &status, &legacyIntact); err != nil {
+		t.Fatal(err)
 	}
+	if role != "Manager" || status != "inactive" || !legacyIntact {
+		t.Fatalf("after edit: role %q, status %q, legacy data preserved %v", role, status, legacyIntact)
+	}
+
 	changes.Set("phoneNumber", "12")
 	if rec := do(owner, http.MethodPost, editURL, changes); rec.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(rec.Body.String(), "10-digit") {
@@ -186,4 +187,24 @@ func TestStaffAddEditDelete(t *testing.T) {
 	if rec := do(owner, http.MethodGet, editURL, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("after delete: %d", rec.Code)
 	}
+
+	// Simulate the future purge in this disposable schema. Staff workflows
+	// must already work on a database with neither legacy column.
+	if _, err := pool.Exec(ctx, "ALTER TABLE staff DROP COLUMN ssn, DROP COLUMN ssn_last4"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(owner, http.MethodPost, "/addstaff", good()); rec.Header().Get("Location") != "/staffs?msg=added" {
+		t.Fatalf("add after removing columns: %d", rec.Code)
+	}
+	if err := pool.QueryRow(ctx, "SELECT id FROM staff").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	newEdit := "/staffs/" + itoa(id) + "/edit"
+	if rec := do(owner, http.MethodGet, newEdit, nil); rec.Code != http.StatusOK {
+		t.Fatalf("view after removing columns: %d", rec.Code)
+	}
+	if rec := do(owner, http.MethodPost, newEdit, good()); rec.Header().Get("Location") != "/staffs?msg=updated" {
+		t.Fatalf("edit after removing columns: %d", rec.Code)
+	}
+
 }

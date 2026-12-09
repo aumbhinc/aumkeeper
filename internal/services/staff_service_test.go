@@ -8,7 +8,6 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
-	"aumkeeper/internal/secure"
 )
 
 type fakeRepo struct {
@@ -47,17 +46,6 @@ func (f *fakeRepo) Update(_ context.Context, s domain.Staff) (domain.Staff, erro
 
 func (f *fakeRepo) Delete(context.Context, int, int) error { return f.err }
 
-const testKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-
-func testCipher(t *testing.T) *secure.Cipher {
-	t.Helper()
-	c, err := secure.NewCipher(testKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
-
 func valid() domain.Staff {
 	return domain.Staff{WorkspaceID: 1, FirstName: "Jane", LastName: "Doe", Role: "Cashier", Email: "jane@example.com", PhoneNumber: "555-123-4567"}
 }
@@ -80,10 +68,6 @@ func TestCreateStaffValidation(t *testing.T) {
 		"phone area 0":  {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "055-123-4567" }},
 		"state":         {"state", func(s *domain.Staff) { s.State = "Texass" }},
 		"zip":           {"zipCode", func(s *domain.Staff) { s.ZipCode = "7870" }},
-		"ssn short":     {"ssn", func(s *domain.Staff) { s.SSN = "123-45-678" }},
-		"ssn area 000":  {"ssn", func(s *domain.Staff) { s.SSN = "000-12-3456" }},
-		"ssn area 9xx":  {"ssn", func(s *domain.Staff) { s.SSN = "912-34-5678" }},
-		"ssn letters":   {"ssn", func(s *domain.Staff) { s.SSN = "123-45-678x" }},
 		"dependents":    {"dependentClaims", func(s *domain.Staff) { s.DependentClaims = -1 }},
 		"too many deps": {"dependentClaims", func(s *domain.Staff) { s.DependentClaims = 51 }},
 		"negative wage": {"wage", func(s *domain.Staff) { s.Wage = -1 }},
@@ -98,7 +82,7 @@ func TestCreateStaffValidation(t *testing.T) {
 			s := valid()
 			c.mutate(&s)
 			repo := &fakeRepo{}
-			_, err := NewStaffService(repo).WithSSNCipher(testCipher(t)).CreateStaff(context.Background(), s)
+			_, err := NewStaffService(repo).CreateStaff(context.Background(), s)
 			var errs StaffErrors
 			if !errors.As(err, &errs) || errs[c.field] == "" {
 				t.Fatalf("want an error on %s, got %v", c.field, err)
@@ -167,46 +151,9 @@ func TestCreateStaffDuplicateEmail(t *testing.T) {
 	}
 }
 
-// The SSN reaches the repository only encrypted, with its last four digits.
-func TestCreateStaffEncryptsSSN(t *testing.T) {
-	c := testCipher(t)
-	s := valid()
-	s.SSN = "123456789"
-	repo := &fakeRepo{}
-	if _, err := NewStaffService(repo).WithSSNCipher(c).CreateStaff(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	saved := repo.created[0]
-	if strings.Contains(saved.SSN, "6789") || !secure.IsSealed(saved.SSN) {
-		t.Fatalf("SSN saved in the clear: %q", saved.SSN)
-	}
-	if plain, err := c.Open(saved.SSN); err != nil || plain != "123-45-6789" {
-		t.Fatalf("decrypts to %q, %v", plain, err)
-	}
-	if saved.SSNLast4 != "6789" {
-		t.Fatalf("last4 = %q", saved.SSNLast4)
-	}
-}
-
-// Without an encryption key an SSN is refused, never stored in the clear.
-func TestCreateStaffWithoutCipherRefusesSSN(t *testing.T) {
-	s := valid()
-	s.SSN = "123-45-6789"
-	repo := &fakeRepo{}
-	_, err := NewStaffService(repo).CreateStaff(context.Background(), s)
-	var errs StaffErrors
-	if !errors.As(err, &errs) || errs["ssn"] == "" || len(repo.created) != 0 {
-		t.Fatalf("want SSN refused, got %v (saved %d)", err, len(repo.created))
-	}
-	// Without an SSN the record saves fine.
-	if _, err := NewStaffService(repo).CreateStaff(context.Background(), valid()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestUpdateStaff(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := NewStaffService(repo).WithSSNCipher(testCipher(t))
+	svc := NewStaffService(repo)
 
 	s := valid()
 	s.ID = 7
@@ -214,15 +161,8 @@ func TestUpdateStaff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Blank SSN on an edit keeps the saved one: nothing is sent.
-	if got.SSN != "" || got.SSNLast4 != "" || got.Status != "active" {
-		t.Fatalf("blank SSN should stay blank, status default active: %+v", got)
-	}
-
-	s.SSN = "123-45-6789"
-	got, _ = svc.UpdateStaff(context.Background(), s)
-	if !secure.IsSealed(got.SSN) || got.SSNLast4 != "6789" {
-		t.Fatalf("new SSN not encrypted: %+v", got)
+	if got.ID != 7 || got.Status != "active" {
+		t.Fatalf("updated staff defaults: %+v", got)
 	}
 
 	s.Email = "bad"
@@ -247,25 +187,13 @@ func TestDeleteStaffErrors(t *testing.T) {
 	}
 }
 
-func TestNormalizePhoneAndSSN(t *testing.T) {
+func TestNormalizePhone(t *testing.T) {
 	for in, want := range map[string]string{
 		"5551234567": "555-123-4567", "(555) 123-4567": "555-123-4567",
 		"1-555-123-4567": "555-123-4567", "555.123.4567": "555-123-4567",
 	} {
 		if got, ok := normalizePhone(in); !ok || got != want {
 			t.Errorf("phone %q = %q, %v", in, got, ok)
-		}
-	}
-	for in, want := range map[string]string{
-		"123456789": "123-45-6789", "123-45-6789": "123-45-6789", "123 45 6789": "123-45-6789",
-	} {
-		if got, ok := normalizeSSN(in); !ok || got != want {
-			t.Errorf("ssn %q = %q, %v", in, got, ok)
-		}
-	}
-	for _, bad := range []string{"666-12-3456", "123-00-4567", "123-45-0000", "1234567890"} {
-		if _, ok := normalizeSSN(bad); ok {
-			t.Errorf("ssn %q accepted", bad)
 		}
 	}
 }

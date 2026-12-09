@@ -11,7 +11,7 @@ import (
 // The server wraps every route with security headers and cross-site
 // request blocking; the Stripe webhook stays reachable from Stripe.
 func TestSecureHandlerWrapsRoutes(t *testing.T) {
-	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil)
+	mux := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
 	h := secureHandler(mux, false)
 
 	req := httptest.NewRequest(http.MethodGet, "https://app.test/healthz", nil)

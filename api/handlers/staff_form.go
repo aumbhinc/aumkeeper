@@ -35,7 +35,7 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errs == nil {
 			created, err := h.StaffService.CreateStaff(r.Context(), staff)
 			if err == nil {
-				// Never log the full record: it contains SSN and other PII.
+				// Never log the full record: it contains personal information.
 				log.Printf("✅ Staff created: id=%d code=%s", created.ID, created.EmployeeCode)
 				http.Redirect(w, r, "/staffs?msg=added", http.StatusSeeOther)
 				return
@@ -152,14 +152,8 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 		view.ID = page.staff.ID
 		view.EmployeeCode = page.staff.EmployeeCode
 		view.Action = fmt.Sprintf("/staffs/%d/edit", page.staff.ID)
-		view.SSNLast4 = page.staff.SSNLast4
 		view.CanDelete = page.canDelete
 		title, desc = "Edit Staff", "Update "+strings.TrimSpace(page.staff.FirstName+" "+page.staff.LastName)+"'s record"
-	}
-	// The SSN typed into the form is never sent back to the browser.
-	if form.SSN != "" {
-		view.SSNCleared = true
-		form.SSN = ""
 	}
 	if len(errs) > 0 && errs["form"] == "" {
 		errs["form"] = "Please fix the highlighted fields."
@@ -192,7 +186,6 @@ func staffFromForm(r *http.Request) (domain.Staff, render.FormData, map[string]s
 		City:             r.PostFormValue("city"),
 		State:            r.PostFormValue("state"),
 		ZipCode:          r.PostFormValue("zipCode"),
-		SSN:              r.PostFormValue("ssn"),
 		DependentClaims:  strings.TrimSpace(r.PostFormValue("dependentClaims")),
 		Wage:             strings.TrimSpace(r.PostFormValue("wage")),
 		PaymentFrequency: r.PostFormValue("paymentFrequency"),
@@ -210,7 +203,6 @@ func staffFromForm(r *http.Request) (domain.Staff, render.FormData, map[string]s
 		City:             form.City,
 		State:            form.State,
 		ZipCode:          form.ZipCode,
-		SSN:              form.SSN,
 		PaymentFrequency: form.PaymentFrequency,
 		Comments:         form.Comments,
 		Status:           form.Status,

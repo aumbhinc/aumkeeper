@@ -15,7 +15,7 @@ import (
 // The manifest and service worker are served from the site root with the
 // right types, every icon they name exists, and pages link them.
 func TestInstallableApp(t *testing.T) {
-	mux := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), nil, nil), true)
+	mux := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), nil), true)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

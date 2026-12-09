@@ -32,7 +32,7 @@ func (e StaffErrors) Error() string {
 // the first problem in this order.
 var staffFieldOrder = []string{
 	"firstName", "middleName", "lastName", "role", "email", "phoneNumber",
-	"street", "city", "state", "zipCode", "ssn", "dependentClaims", "wage",
+	"street", "city", "state", "zipCode", "dependentClaims", "wage",
 	"paymentFrequency", "status", "comments",
 }
 
@@ -69,12 +69,12 @@ var (
 	emailRe = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 )
 
-// normalizeStaff trims every text field and puts email, phone and SSN in
+// normalizeStaff trims every text field and puts email and phone in
 // one standard format, so the same person is not saved two ways.
 func normalizeStaff(s *domain.Staff) {
 	for _, f := range []*string{
 		&s.FirstName, &s.MiddleName, &s.LastName, &s.Role, &s.Email,
-		&s.PhoneNumber, &s.Street, &s.City, &s.State, &s.ZipCode, &s.SSN,
+		&s.PhoneNumber, &s.Street, &s.City, &s.State, &s.ZipCode,
 		&s.PaymentFrequency, &s.Comments, &s.Status,
 	} {
 		*f = strings.TrimSpace(*f)
@@ -89,14 +89,10 @@ func normalizeStaff(s *domain.Staff) {
 	if p, ok := normalizePhone(s.PhoneNumber); ok {
 		s.PhoneNumber = p
 	}
-	if n, ok := normalizeSSN(s.SSN); ok {
-		s.SSN = n
-	}
 	s.Wage = math.Round(s.Wage*100) / 100
 }
 
-// validateStaff checks a normalized staff record. The SSN is optional; on
-// an edit a blank SSN means "keep the saved one".
+// validateStaff checks a normalized staff record.
 func validateStaff(s domain.Staff) StaffErrors {
 	errs := StaffErrors{}
 
@@ -142,11 +138,6 @@ func validateStaff(s domain.Staff) StaffErrors {
 	}
 	if s.ZipCode != "" && !zipRe.MatchString(s.ZipCode) {
 		errs["zipCode"] = "Enter a 5-digit ZIP code, such as 78701."
-	}
-	if s.SSN != "" {
-		if _, ok := normalizeSSN(s.SSN); !ok {
-			errs["ssn"] = "Enter a valid 9-digit SSN, such as 123-45-6789."
-		}
 	}
 	if s.DependentClaims < 0 || s.DependentClaims > maxDependents {
 		errs["dependentClaims"] = "Enter a whole number from 0 to " + itoa(maxDependents) + "."
@@ -198,30 +189,6 @@ func normalizePhone(s string) (string, bool) {
 		return "", false
 	}
 	return d[:3] + "-" + d[3:6] + "-" + d[6:], true
-}
-
-// normalizeSSN accepts "123-45-6789" or "123456789" and returns the
-// dashed form. It rejects numbers the SSA never issues (area 000, 666 or
-// 900-999, group 00, serial 0000).
-func normalizeSSN(s string) (string, bool) {
-	d := digits(s)
-	if len(d) != 9 || len(d) != len(strings.ReplaceAll(strings.ReplaceAll(s, "-", ""), " ", "")) {
-		return "", false
-	}
-	area, group, serial := d[:3], d[3:5], d[5:]
-	if area == "000" || area == "666" || area[0] == '9' || group == "00" || serial == "0000" {
-		return "", false
-	}
-	return area + "-" + group + "-" + serial, true
-}
-
-// SSNLast4 returns the last four digits of an SSN, or "" if it has fewer.
-func SSNLast4(ssn string) string {
-	d := digits(ssn)
-	if len(d) < 4 {
-		return ""
-	}
-	return d[len(d)-4:]
 }
 
 func digits(s string) string {
