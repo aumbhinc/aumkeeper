@@ -19,12 +19,12 @@ func TestCheckoutQuoteSecurity(t *testing.T) {
 		t.Fatalf("unexpected quote: %+v, %v", got, err)
 	}
 	for _, tc := range []struct {
-		name string
-		key []byte
-		value string
+		name      string
+		key       []byte
+		value     string
 		workspace int
-		slug string
-		at time.Time
+		slug      string
+		at        time.Time
 	}{
 		{"wrong key", []byte(strings.Repeat("x", 32)), signed, 7, "test-store", now},
 		{"wrong tenant", key, signed, 8, "test-store", now},
