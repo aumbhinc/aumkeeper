@@ -193,7 +193,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	}
 	header()
 	for _, it := range inv.Order.Items {
-		if pdf.GetY() > pageH-40 {
+		if pdf.GetY() > pageH-48 {
 			pdf.AddPage()
 			header()
 		}
@@ -300,11 +300,11 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	}
 
 	// Keep the marketing block together and clear of the seal.
-	pdf.Ln(8)
+	pdf.Ln(3)
 	if pdf.PageNo() == sealPage && pdf.GetY() < sealBottom {
 		pdf.SetY(sealBottom)
 	}
-	if pdf.GetY()+32 > pageH-22 {
+	if pdf.GetY()+27 > pageH-22 {
 		pdf.AddPage()
 	}
 	pdf.SetX(margin)
@@ -316,14 +316,14 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.Line(margin, pdf.GetY(), pageW-margin, pdf.GetY())
 	pdf.SetFont("Helvetica", "B", 15)
 	pdf.SetTextColor(10, 82, 214)
-	pdf.CellFormat(contentW, 8, "Powered by AumKeeper", "", 1, "C", false, 0, "https://aumkeeper.com")
+	pdf.CellFormat(contentW, 6, "Powered by AumKeeper", "", 1, "C", false, 0, "https://aumkeeper.com")
 	pdf.SetFont("Helvetica", "", 9)
 	pdf.SetTextColor(51, 65, 85)
 	pdf.CellFormat(contentW, 5, "The Intelligent Business Operating System", "", 1, "C", false, 0, "")
 	pdf.CellFormat(contentW, 5, "Automate operations. Protect assets. Maximize profitability.", "", 1, "C", false, 0, "")
 	pdf.SetFont("Helvetica", "BU", 9)
 	pdf.SetTextColor(10, 82, 214)
-	pdf.CellFormat(contentW, 6, "aumkeeper.com", "", 1, "C", false, 0, "https://aumkeeper.com")
+	pdf.CellFormat(contentW, 4, "aumkeeper.com", "", 1, "C", false, 0, "https://aumkeeper.com")
 
 	if err := pdf.Error(); err != nil {
 		return nil, err

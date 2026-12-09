@@ -76,7 +76,7 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 
 	// A new workspace: zeros, all caught up, the full checklist.
 	body := view(alice)
-	expect("new", body, "Sales today", "$0.00", "No sales yet today", "All caught up",
+	expect("new", body, "Sales today", "$0.00", "No sales yet today", "No outstanding alerts from the checks shown here.",
 		"Nobody is clocked in.", "No orders yet.", "Getting started", "0 of 5")
 	refuse("new", body, "$2.1M", "Net Worth", "fonts.googleapis.com")
 
@@ -131,7 +131,7 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 		"1 shift open over 12 hours", "Jane Doe", "JD",
 		"Carl Client", "ORD-0002", "Today",
 		"4 of 5")
-	refuse("owner", body, "All caught up")
+	refuse("owner", body, "No outstanding alerts from the checks shown here.")
 
 	// A member of the same workspace sees the team side, not the money.
 	member := alice
