@@ -82,6 +82,7 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 
 	if h.Ledger == nil {
 		v.Unavailable = true
+		data.Account = accountFor(r)
 		h.Renderer.RenderStatus(w, status, "ledger", data)
 		return
 	}
@@ -126,6 +127,7 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 			}
 		}
 	}
+	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "ledger", data)
 }
 
