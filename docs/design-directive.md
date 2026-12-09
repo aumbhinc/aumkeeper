@@ -41,3 +41,15 @@ Don't build pages that only display database fields.
 
 Every page must answer: *does this make the user's work meaningfully easier
 while helping the business reach its goal?* If not, redesign it.
+
+## Commerce and public experiences
+
+Merchant settings, publishing, storefront, cart, checkout and confirmation
+must use shared AumKeeper design tokens and reusable components. Public
+pages may use merchant branding and omit authenticated navigation, but
+must retain consistent typography, spacing, controls, accessibility and
+feedback. Never expose internal merchant data or controls on public pages.
+Preserve entered values on recoverable errors and explain the next action.
+Review desktop and mobile layouts, keyboard navigation, focus, contrast,
+empty states and error recovery before release. Standalone prototype styles
+are not a production design standard.
