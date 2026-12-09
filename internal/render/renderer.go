@@ -83,6 +83,8 @@ type RenderData struct {
 
 	// Feature is the content of a public feature page (/features/{module}).
 	Feature FeaturePage
+	// Help is the public help page (/help).
+	Help HelpView
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar

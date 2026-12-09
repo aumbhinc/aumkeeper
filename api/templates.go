@@ -1,14 +1,23 @@
 package api
 
 import (
-	"aumkeeper/internal/render"
 	"html/template"
 	"log"
+	"os"
+	"strings"
+
+	"aumkeeper/internal/render"
 )
 
 // FuncMap returns reusable template helpers for all templates.
 func FuncMap() template.FuncMap {
 	return template.FuncMap{
+		// supportEmail is where customers write for help: SUPPORT_EMAIL,
+		// or SALES_EMAIL until a separate inbox exists. "" hides it.
+		"supportEmail": SupportEmail,
+		// supportReplyTime is the promised reply time, e.g. "one business
+		// day" (SUPPORT_REPLY_TIME). "" leaves the promise out.
+		"supportReplyTime": func() string { return strings.TrimSpace(os.Getenv("SUPPORT_REPLY_TIME")) },
 		// dict helper: create a map for template usage
 		// Usage: {{ $m := dict "key1" val1 "key2" val2 }}
 		"dict": func(values ...any) map[string]any {
@@ -65,3 +74,12 @@ func FuncMap() template.FuncMap {
 // formatUSD formats v as dollars with thousands separators:
 // 1234.5 → "$1,234.50", -12 → "-$12.00".
 func formatUSD(v float64) string { return render.USD(v) }
+
+// SupportEmail is the address customers write to for help: SUPPORT_EMAIL,
+// falling back to SALES_EMAIL.
+func SupportEmail() string {
+	if e := strings.TrimSpace(os.Getenv("SUPPORT_EMAIL")); e != "" {
+		return e
+	}
+	return strings.TrimSpace(os.Getenv("SALES_EMAIL"))
+}
