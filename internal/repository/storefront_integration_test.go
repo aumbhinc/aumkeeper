@@ -93,19 +93,28 @@ func TestStorefrontSettingsIntegration(t *testing.T) {
 	if err != nil || len(before) != 1 {
 		t.Fatalf("original catalog: %v %v", before, err)
 	}
+	wrongWorkspace := got
+	wrongWorkspace.WorkspaceID = b.ID
+	if foreign, err := PublicCatalog(ctx, pool, wrongWorkspace, 0); err != nil || len(foreign) != 0 {
+		t.Fatalf("mismatched workspace returned a catalog: %v %v", foreign, err)
+	}
 	s.Slug = "store-renamed"
 	if err := SaveStorefront(ctx, pool, a.ID, s); err != nil {
 		t.Fatal(err)
 	}
 	replacement := Storefront{WorkspaceID: b.ID, Slug: got.Slug, DisplayName: "Store B", Enabled: true}
-	if err := SaveStorefront(ctx, pool, b.ID, replacement); err != nil {
-		t.Fatal(err)
+	checkCode(replacement, "23505")
+	if _, err := PublicStorefront(ctx, pool, got.Slug); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("old address should be offline: %v", err)
 	}
 	if stale, err := PublicCatalog(ctx, pool, got, 0); err != nil || len(stale) != 0 {
-		t.Fatalf("stale identity leaked replacement catalog: %v %v", stale, err)
+		t.Fatalf("stale identity returned a catalog: %v %v", stale, err)
 	}
-	fresh, err := PublicCatalog(ctx, pool, replacement, 0)
-	if err != nil || len(fresh) != 1 || fresh[0].ID == before[0].ID {
-		t.Fatalf("replacement catalog: %v %v", fresh, err)
+	if err := SaveStorefront(ctx, pool, a.ID, got); err != nil {
+		t.Fatalf("workspace could not restore its old address: %v", err)
 	}
+	if err := DeleteWorkspace(ctx, New(pool), a.ID, "store-a@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	checkCode(replacement, "23505")
 }

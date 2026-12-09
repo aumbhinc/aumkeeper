@@ -256,7 +256,7 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 
 // buildRoutes wires services, handlers and routes. pool may be nil: every
 // page then renders its "unavailable" state and writes return 503.
-func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
+func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
@@ -328,11 +328,13 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
+	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
+	shopMux := http.NewServeMux()
 
 	// Static files
 	static := http.StripPrefix(
@@ -379,12 +381,12 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		mux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
-		mux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
-		mux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
-		mux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandler(pool, []byte(os.Getenv("CHECKOUT_SIGNING_KEY")))))
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
+		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
+		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
+		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandler(pool, []byte(os.Getenv("CHECKOUT_SIGNING_KEY")))))
 	} else {
-		mux.HandleFunc("GET /shop/{slug}", dbUnavailable)
+		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
 	// App pages need a signed-in user with a workspace (in DB mode), and
 	// saving needs a trial or paid plan that has not ended.
@@ -400,7 +402,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
-		merchantStore := protect(handlers.NewMerchantStoreHandler(pool))
+		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
 		publishing := protect(handlers.NewPublishingHandler(pool))
@@ -529,7 +531,7 @@ func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) *http.ServeMux {
 		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}
 
-	return mux
+	return shopHosts.route(mux, shopMux)
 }
 
 // newInvoiceMailer emails invoices to customers through SMTP (#64).
@@ -578,13 +580,13 @@ func dbUnavailable(w http.ResponseWriter, r *http.Request) {
 
 // swapHandler serves whichever router was set last; safe for concurrent use.
 type swapHandler struct {
-	current atomic.Pointer[http.ServeMux]
+	current atomic.Pointer[http.Handler]
 }
 
-func (s *swapHandler) set(m *http.ServeMux) { s.current.Store(m) }
+func (s *swapHandler) set(h http.Handler) { s.current.Store(&h) }
 
 func (s *swapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.current.Load().ServeHTTP(w, r)
+	(*s.current.Load()).ServeHTTP(w, r)
 }
 
 // retryUntil calls fn until it succeeds, waiting first, 2*first, ... up to
