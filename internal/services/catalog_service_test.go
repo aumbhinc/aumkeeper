@@ -62,6 +62,9 @@ func TestBuildCatalog(t *testing.T) {
 	if cat.FileName != "rivera-coffee-catalog-2026-12-08.pdf" {
 		t.Errorf("file name %q", cat.FileName)
 	}
+	if got := bytes.Count(cat.PDF, []byte("/URI (https://aumkeeper.com/#start)")); got != 1 {
+		t.Errorf("want one AumKeeper trial link, got %d", got)
+	}
 
 	// Out-of-stock products are left out unless asked for; category filters.
 	if cat, _ := svc.Build(ctx, 1, "R", CatalogOptions{}); cat.Products != 1 {
@@ -75,6 +78,23 @@ func TestBuildCatalog(t *testing.T) {
 	}
 	if _, err := svc.Build(ctx, 2, "R", CatalogOptions{}); !errors.Is(err, ErrCatalogEmpty) {
 		t.Errorf("other workspace must get none of workspace 1's products: %v", err)
+	}
+}
+
+func TestRenderCatalogTrialFooter(t *testing.T) {
+	items := make([]domain.Product, 7)
+	for i := range items {
+		items[i] = domain.Product{Name: "Coffee", Price: 12}
+	}
+	data, err := renderCatalog("Rivera Coffee", CatalogOptions{}, items, nil, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("/Count 2")) {
+		t.Fatal("expected a two-page catalog")
+	}
+	if got := bytes.Count(data, []byte("/URI (https://aumkeeper.com/#start)")); got != 1 {
+		t.Errorf("want one trial link across both pages, got %d", got)
 	}
 }
 
@@ -101,6 +121,8 @@ func TestSendCatalog(t *testing.T) {
 	}
 	if len(msg.Attachments) != 1 || msg.Attachments[0].Name != cat.FileName || !bytes.HasPrefix(msg.Attachments[0].Data, []byte("%PDF")) {
 		t.Error("PDF not attached")
+	} else if !bytes.Equal(msg.Attachments[0].Data, cat.PDF) {
+		t.Error("attachment must be the same branded PDF returned by Send")
 	}
 
 	for name, tc := range map[string]struct {
