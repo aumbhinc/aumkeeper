@@ -1,0 +1,61 @@
+{{/* checklist_cards: today's daily checklists as tappable lists.
+     Pass (dict "Cards" []render.ChecklistCard "Next" "/myday").
+     Each item is a form, so ticking works without JavaScript. */}}
+{{ define "checklist_styles" }}
+<style>
+.cl-grid{display:grid;gap:12px}
+@media(min-width:900px){.cl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cl{border:1px solid var(--border,#e2e8f0);border-radius:14px;padding:14px 14px 6px;background:var(--surface,#fff)}
+.cl-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.cl-head h3{margin:0;font-size:17px}
+.cl-count{font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted,#475569);white-space:nowrap}
+.cl.done .cl-count{color:#11845b;font-weight:600}
+.cl-bar{height:6px;border-radius:3px;background:var(--surface-2,#eef2f6);margin:10px 0 4px;overflow:hidden}
+.cl-bar span{display:block;height:100%;border-radius:3px;background:#0a66ff;transition:width .2s}
+.cl.done .cl-bar span{background:#11845b}
+.cl-items{list-style:none;margin:0;padding:0}
+.cl-items li+li{border-top:1px solid var(--border,#eef2f6)}
+.cl-items form{margin:0}
+.cl-tick{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 2px;border:0;background:none;font:inherit;text-align:left;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cl-box{flex:none;width:26px;height:26px;border-radius:8px;border:2px solid #94a3b8;display:grid;place-items:center;transition:background .15s,border-color .15s}
+.cl-box svg{width:16px;height:16px;opacity:0}
+.cl-tick[aria-pressed="true"] .cl-box{background:#11845b;border-color:#11845b}
+.cl-tick[aria-pressed="true"] .cl-box svg{opacity:1}
+.cl-text{flex:1;min-width:0;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.cl-tick[aria-pressed="true"] .cl-text b{font-weight:400;color:var(--muted,#475569);text-decoration:line-through;text-decoration-color:#94a3b8}
+.cl-who{display:block;font-size:13px;color:var(--muted,#475569);margin-top:2px}
+.cl-tick:focus-visible{outline:2px solid var(--keyboard-focus,#0054cc);outline-offset:2px;border-radius:8px}
+@media (prefers-color-scheme:dark){.cl{background:#1c1c1e;border-color:#3a3a3c}.cl-items li+li{border-color:#3a3a3c}.cl-bar{background:#2c2c2e}}
+@media (prefers-reduced-motion:reduce){.cl-bar span,.cl-box{transition:none}}
+</style>
+{{ end }}
+
+{{ define "checklist_cards" }}
+{{ $next := .Next }}
+<div class="cl-grid">
+  {{ range .Cards }}
+  <article class="cl{{ if .Complete }} done{{ end }}" id="cl-{{ .ID }}" aria-labelledby="cl-h-{{ .ID }}">
+    <div class="cl-head">
+      <h3 id="cl-h-{{ .ID }}">{{ .Name }}</h3>
+      <span class="cl-count">{{ if .Complete }}All done{{ else }}{{ .Done }} of {{ .Total }}{{ end }}</span>
+    </div>
+    <div class="cl-bar" role="progressbar" aria-label="{{ .Name }} progress" aria-valuemin="0" aria-valuemax="{{ .Total }}" aria-valuenow="{{ .Done }}"><span style="width:{{ .Percent }}%"></span></div>
+    <ul class="cl-items">
+      {{ range .Items }}
+      <li id="item-{{ .ID }}">
+        <form method="POST" action="/checklists/tick">
+          <input type="hidden" name="item" value="{{ .ID }}">
+          <input type="hidden" name="done" value="{{ if .Done }}0{{ else }}1{{ end }}">
+          <input type="hidden" name="next" value="{{ $next }}">
+          <button class="cl-tick" type="submit" aria-pressed="{{ if .Done }}true{{ else }}false{{ end }}">
+            <span class="cl-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg></span>
+            <span class="cl-text"><b>{{ .Title }}</b>{{ if .Done }}<span class="cl-who">{{ .DoneBy }} · {{ .DoneAt }}</span>{{ end }}</span>
+          </button>
+        </form>
+      </li>
+      {{ end }}
+    </ul>
+  </article>
+  {{ end }}
+</div>
+{{ end }}
