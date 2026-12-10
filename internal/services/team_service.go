@@ -21,6 +21,8 @@ var (
 	ErrTooManyInvites = errors.New("too many pending invitations")
 	ErrInviteInvalid  = errors.New("this invitation is invalid, expired or already used")
 	ErrInviteNotFound = errors.New("invitation not found")
+	ErrMemberNotFound = errors.New("that person is not on this team")
+	ErrMemberChange   = errors.New("you cannot change this person")
 )
 
 const (
@@ -157,6 +159,36 @@ func (s *TeamService) Revoke(ctx context.Context, acct domain.Account, inviteID 
 			return ErrOwnerOnly
 		}
 		return ErrInviteNotFound
+	}
+	return err
+}
+
+// RemoveMember takes someone off acct's team. Owners can remove admins and
+// members, admins only members.
+func (s *TeamService) RemoveMember(ctx context.Context, acct domain.Account, userID int) error {
+	if !acct.CanManageTeam() {
+		return ErrForbidden
+	}
+	return memberErr(s.team.RemoveMember(ctx, acct.Workspace.ID, acct.User.ID, userID))
+}
+
+// SetMemberRole makes someone an admin or a member. Only the owner may.
+func (s *TeamService) SetMemberRole(ctx context.Context, acct domain.Account, userID int, role string) error {
+	if !acct.CanManageTeam() {
+		return ErrForbidden
+	}
+	if !contains(InviteRoles, role) {
+		return ErrInvalidRole
+	}
+	return memberErr(s.team.SetMemberRole(ctx, acct.Workspace.ID, acct.User.ID, userID, role))
+}
+
+func memberErr(err error) error {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		return ErrMemberNotFound
+	case errors.Is(err, repository.ErrNotAllowed):
+		return ErrMemberChange
 	}
 	return err
 }
