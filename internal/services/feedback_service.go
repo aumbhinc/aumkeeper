@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -112,7 +111,7 @@ func (s *FeedbackService) notify(ctx context.Context, f domain.Feedback) {
 	kind := map[string]string{domain.FeedbackProblem: "Problem", domain.FeedbackIdea: "Idea", domain.FeedbackPraise: "Praise"}[f.Kind]
 	body := fmt.Sprintf("%s from %s (%s)\nPage: %s\n\n%s\n\nReview and triage: %s/admin/feedback\n",
 		kind, f.UserEmail, f.WorkspaceName, f.Page, f.Message, s.base)
-	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyTimeout)
 	defer cancel()
 	subject := fmt.Sprintf("Feedback: %s from %s", strings.ToLower(kind), f.WorkspaceName)
 	if err := s.mail.Send(mctx, mailer.Message{To: s.to, Subject: subject, Body: body, ReplyTo: f.UserEmail}); err != nil {

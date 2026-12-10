@@ -479,6 +479,7 @@ func (h *InvoicesHandler) email(w http.ResponseWriter, r *http.Request) {
 			req.Business = acct.Workspace.Name
 		}
 	}
+	allowSlowSend(w)
 	_, err = h.Mail.Send(r.Context(), req)
 	switch {
 	case errors.Is(err, invoicemail.ErrNotFound):
