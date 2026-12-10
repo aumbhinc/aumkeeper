@@ -55,12 +55,21 @@ var exportQueries = []exportQuery{
 		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id"},
 	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason"},
 		"FROM tasks WHERE workspace_id = $1", "id"},
+	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
+		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id"},
 	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }
 
 // ExportWorkspace reads every table in exportQueries for one workspace.
 func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]ExportTable, error) {
+	// Read parent and child records from the same snapshot while staff keep working.
+	tx, err := r.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("start workspace export: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	var out []ExportTable
 	for _, q := range exportQueries {
 		cols := make([]string, len(q.columns))
@@ -70,7 +79,7 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 			header[i] = c[strings.LastIndex(c, ".")+1:]
 		}
 		sql := "SELECT " + strings.Join(cols, ", ") + " " + q.from + " ORDER BY " + q.order
-		rows, err := r.DB.Query(ctx, sql, workspaceID)
+		rows, err := tx.Query(ctx, sql, workspaceID)
 		if err != nil {
 			return nil, fmt.Errorf("export %s: %w", q.name, err)
 		}
@@ -98,6 +107,9 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 			return nil, fmt.Errorf("export %s: %w", q.name, err)
 		}
 		out = append(out, t)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("finish workspace export: %w", err)
 	}
 	return out, nil
 }
