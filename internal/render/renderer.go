@@ -574,6 +574,15 @@ type BillingView struct {
 	OrderErrors map[string]string
 	// IsAdmin is set for AumKeeper staff (link to the orders page).
 	IsAdmin bool
+	// LaunchOffer is set while this workspace can claim the launch offer.
+	LaunchOffer *BillingLaunchOffer
+}
+
+// BillingLaunchOffer is the launch offer as the billing page shows it.
+type BillingLaunchOffer struct {
+	Fee       string // "$69"
+	Months    int    // 12
+	SpotsLeft int
 }
 
 // BillingPlan is one plan card on the billing page.
@@ -616,6 +625,9 @@ type BillingOrder struct {
 	PeriodsPaid int
 	Activated   string
 	ActivatedBy string
+	// LaunchOffer: a one-time start fee (Total) for LaunchMonths.
+	LaunchOffer  bool
+	LaunchMonths int
 }
 
 // BillingOrderForm keeps the order form's values.

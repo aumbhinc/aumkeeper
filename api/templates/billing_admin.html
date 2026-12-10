@@ -35,14 +35,21 @@
                 <td>{{ .Contact }}{{ with .Phone }}<div class="muted">{{ . }}</div>{{ end }}</td>
                 <td>{{ .Placed }}</td>
                 <td>
-                    {{ if eq .Status "pending" }}
+                    {{ if and (eq .Status "pending") .LaunchOffer }}
+                    <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
+                        <input type="hidden" name="interval" value="month">
+                        <input type="hidden" name="periods" value="{{ .LaunchMonths }}">
+                        <div class="muted">Launch offer: collect {{ .Total }}, covers {{ .LaunchMonths }} months</div>
+                        <button class="btn btn-primary" type="submit">Activate {{ .LaunchMonths }} months</button>
+                    </form>
+                    {{ else if eq .Status "pending" }}
                     <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
                         <label class="sr-only" for="periods-{{ .ID }}">Number of {{ .Interval }}s paid</label>
                         <input type="hidden" name="interval" value="{{ .Interval }}">
                         <input id="periods-{{ .ID }}" name="periods" type="number" min="1" max="24" value="1" required> {{ .Interval }}s
                         <button class="btn btn-primary" type="submit">Activate</button>
                     </form>
-                    {{ else if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }} · {{ .ActivatedBy }}</div>
+                    {{ else if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }}{{ if .LaunchOffer }} (launch offer){{ end }} · {{ .ActivatedBy }}</div>
                     {{ else }}<span class="muted">Cancelled</span>{{ end }}
                 </td>
             </tr>

@@ -211,7 +211,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
 		       -- is treated as on a trial from when it was created.
-		       COALESCE(sub.trial_ends_at, `+trialEndSQL("w.created_at", "$3", "$4")+`)
+		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval)
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
@@ -223,7 +223,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		) w ON TRUE
 		LEFT JOIN subscriptions sub ON sub.workspace_id = w.id
 		WHERE s.token_hash = $1 AND s.expires_at > $2
-	`, hash, now, domain.TrialLength, launchFreeUntilArg()).Scan(
+	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsBy, &wsAt,
 		&a.Role,
@@ -305,7 +305,7 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 	// Every new workspace starts on a free trial.
 	ws.Subscription = domain.Subscription{
 		Status: domain.SubTrialing, Plan: "trial",
-		TrialEndsAt: domain.TrialEndFor(ws.CreatedAt),
+		TrialEndsAt: ws.CreatedAt.Add(domain.TrialLength),
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO subscriptions (workspace_id, status, plan, trial_ends_at) VALUES ($1, $2, $3, $4)`,

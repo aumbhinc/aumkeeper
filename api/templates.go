@@ -5,20 +5,9 @@ import (
 	"log"
 	"os"
 	"strings"
-	"time"
 
-	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
-
-// LaunchFreeUntilLabel is the free launch special's last day, such as
-// "March 31, 2027", or "" when no special is open now.
-func LaunchFreeUntilLabel() string {
-	if !domain.LaunchSpecialActive(time.Now()) {
-		return ""
-	}
-	return domain.LaunchFreeUntil.AddDate(0, 0, -1).Format("January 2, 2006")
-}
 
 // CardPaymentsEnabled reports whether online card checkout is set up, so
 // public pages only offer card payment when customers can actually use it.
@@ -37,9 +26,6 @@ func FuncMap() template.FuncMap {
 		// supportEmail is where customers write for help: SUPPORT_EMAIL,
 		// or SALES_EMAIL until a separate inbox exists. "" hides it.
 		"supportEmail": SupportEmail,
-		// launchFreeUntil is the free launch special's last day ("March
-		// 31, 2027"), or "" when none is running (LAUNCH_FREE_UNTIL).
-		"launchFreeUntil": LaunchFreeUntilLabel,
 		// cardPayments: online card checkout (Stripe) is configured.
 		"cardPayments": CardPaymentsEnabled,
 		// supportReplyTime is the promised reply time, e.g. "one business

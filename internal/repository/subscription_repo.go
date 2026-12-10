@@ -37,7 +37,12 @@ type SubscriptionRepository interface {
 	// workspace on that plan through the end of the purchased periods
 	// (counted on from the current paid-through day, if later than
 	// today). It returns ErrNotFound if the order is not open.
+	// A launch offer order always activates LaunchOfferMonths.
 	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
+	// LaunchOffer reports the launch offer's spots left and whether the
+	// workspace may claim one. CreateOrder claims it for an order with
+	// LaunchOffer set, or places a normal order if it is no longer open.
+	LaunchOffer(ctx context.Context, workspaceID int) (domain.LaunchOffer, error)
 }
 
 // StripeEventStore reads and updates a customer inside the webhook transaction.
@@ -96,10 +101,10 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO subscriptions (workspace_id, status, plan, trial_ends_at, stripe_customer_id)
-		SELECT id, 'trialing', 'trial', `+trialEndSQL("created_at", "$3", "$4")+`, $2 FROM workspaces WHERE id = $1
+		SELECT id, 'trialing', 'trial', created_at + $3::interval, $2 FROM workspaces WHERE id = $1
 		ON CONFLICT (workspace_id) DO UPDATE
 		SET stripe_customer_id = EXCLUDED.stripe_customer_id, updated_at = NOW()`,
-		workspaceID, customerID, domain.TrialLength, launchFreeUntilArg())
+		workspaceID, customerID, domain.TrialLength)
 	if err != nil {
 		return fmt.Errorf("set stripe customer: %w", err)
 	}
@@ -173,14 +178,14 @@ func (t stripeEventTx) SaveSubscription(ctx context.Context, workspaceID int, su
 const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
 	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
 	o.created_by_email, o.created_at, COALESCE(o.weeks_paid, o.months_paid, 0), o.activated_at, o.activated_by_email,
-	o.billing_interval, o.unit_price_cents`
+	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents`
 
 func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 	var o domain.PlanOrder
 	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
 		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
 		&o.CreatedByEmail, &o.CreatedAt, &o.PeriodsPaid, &o.ActivatedAt, &o.ActivatedBy,
-		&o.Rate.Interval, &o.Rate.UnitCents)
+		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents)
 	return o, err
 }
 
@@ -190,14 +195,33 @@ func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanO
 		return domain.PlanOrder{}, err
 	}
 	defer tx.Rollback(ctx)
+	if o.LaunchOffer {
+		// Claims are serialized so two orders can't take the last spot.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, launchOfferLock); err != nil {
+			return domain.PlanOrder{}, fmt.Errorf("lock launch offer: %w", err)
+		}
+		offer, err := launchOffer(ctx, tx, o.WorkspaceID)
+		if err != nil {
+			return domain.PlanOrder{}, err
+		}
+		if !offer.Eligible {
+			o.LaunchOffer = false
+		}
+	}
+	o.StartFeeCents = 0
+	if o.LaunchOffer {
+		o.StartFeeCents = domain.LaunchOfferFeeCents
+	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO plan_orders (workspace_id, plan, locations, contact_name, contact_phone, notes,
-		                         created_by, created_by_email, billing_interval, unit_price_cents)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+		                         created_by, created_by_email, billing_interval, unit_price_cents,
+		                         launch_offer, start_fee_cents)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 		WHERE NOT EXISTS (SELECT 1 FROM plan_orders WHERE workspace_id = $1 AND status = 'pending')
 		RETURNING id, status, created_at
 	`, o.WorkspaceID, o.Plan, o.Locations, o.ContactName, o.ContactPhone, o.Notes,
-		nullIfZero(o.CreatedBy), o.CreatedByEmail, o.Rate.Interval, o.Rate.UnitCents).Scan(&o.ID, &o.Status, &o.CreatedAt)
+		nullIfZero(o.CreatedBy), o.CreatedByEmail, o.Rate.Interval, o.Rate.UnitCents,
+		o.LaunchOffer, o.StartFeeCents).Scan(&o.ID, &o.Status, &o.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, ErrOrderPending
 	}
@@ -275,11 +299,12 @@ func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, per
 	err = tx.QueryRow(ctx, `
 		UPDATE plan_orders
 		SET status = 'activated',
-		    months_paid = CASE WHEN billing_interval = 'month' THEN $2::int END,
+		    -- A launch offer order always covers its fixed months.
+		    months_paid = CASE WHEN launch_offer THEN $5::int WHEN billing_interval = 'month' THEN $2::int END,
 		    weeks_paid = CASE WHEN billing_interval = 'week' THEN $2::int END,
 		    activated_at = NOW(), activated_by_email = $3
 		WHERE id = $1 AND status = 'pending' AND billing_interval = $4
-		RETURNING COALESCE(months_paid, 0), COALESCE(weeks_paid, 0)`, orderID, periods, by, interval).Scan(&months, &weeks)
+		RETURNING COALESCE(months_paid, 0), COALESCE(weeks_paid, 0)`, orderID, periods, by, interval, domain.LaunchOfferMonths).Scan(&months, &weeks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, time.Time{}, ErrNotFound
 	}
