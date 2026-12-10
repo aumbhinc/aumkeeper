@@ -2,6 +2,8 @@
 
 Refs #146, #41, #55, #62, #42. Internal review checklist, not published terms or legal advice.
 
+The [privacy and terms draft](legal-review-draft.md) uses the owner-provided entity and jurisdiction, Aumkeeper Inc. of Louisiana. The Help page lists `support@aumkeeper.com`. Confirm the mailing address and verify receipt at the support mailbox during signoff.
+
 ## Owner and counsel approval required
 
 - Confirm legal entity, jurisdiction, mailing address and monitored support mailbox.
