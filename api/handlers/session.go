@@ -53,11 +53,16 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			return
 		}
 		acct, err := svc.Account(r.Context(), c.Value)
-		if err != nil {
-			if !errors.Is(err, services.ErrNotSignedIn) {
-				log.Println("❌ session lookup error:", err)
-			}
+		if errors.Is(err, services.ErrNotSignedIn) {
 			homeWith(w, r, "signin")
+			return
+		}
+		if err != nil {
+			// The database is down or slow, not the session. Sending the
+			// user to sign in would fail too and look like they were
+			// logged out; say what happened and keep the session.
+			log.Println("❌ session lookup error:", err)
+			serviceUnavailable(w)
 			return
 		}
 		if acct.Workspace == nil {
@@ -99,3 +104,26 @@ func RequireWritable(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// serviceUnavailable answers 503 with a short page asking the user to retry.
+// It needs no database or templates, so it works during an outage.
+func serviceUnavailable(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Retry-After", "30")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(unavailablePage))
+}
+
+const unavailablePage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AumKeeper is briefly unavailable</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#1f2933}a{color:#0b6bcb}</style>
+</head><body>
+<h1>We'll be right back</h1>
+<p>AumKeeper can't reach your business data right now. Everything you already saved is safe, and you are still signed in.</p>
+<p>Please try again in a minute. <a href="">Reload this page</a></p>
+</body></html>
+`
