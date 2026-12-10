@@ -139,6 +139,7 @@ func (h *CatalogHandler) send(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name, email := business(r)
+	allowSlowSend(w)
 	c, _, err := h.Catalog.Send(r.Context(), services.SendRequest{
 		WorkspaceID: workspaceID(r), Business: name, ReplyTo: email,
 		CustomerID: view.CustomerID, Message: view.Message, Options: opts,

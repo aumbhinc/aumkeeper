@@ -19,6 +19,8 @@ var (
 	teamNotices = map[string]string{
 		"sent":    "Invitation sent.",
 		"revoked": "Invitation cancelled.",
+		"removed": "Person removed. They no longer have access.",
+		"changed": "Role updated.",
 	}
 	teamErrors = map[string]string{
 		"email":     "Enter a valid email address.",
@@ -30,6 +32,8 @@ var (
 		"mail":      "We could not send the invitation email. Please try again in a few minutes.",
 		"notfound":  "That invitation no longer exists.",
 		"failed":    "Something went wrong. Please try again.",
+		"nomember":  "That person is no longer on your team.",
+		"nochange":  "You don't have permission to change that person.",
 	}
 )
 
@@ -38,6 +42,8 @@ var (
 //	GET  /team         members and pending invitations (signed in)
 //	POST /team/invite  email, role → send an invitation (owners, admins)
 //	POST /team/revoke  id → cancel a pending invitation (owners, admins)
+//	POST /team/remove  user → remove someone (owners; admins for members)
+//	POST /team/role    user, role → make admin or member (owner)
 //	GET  /invite       invitation confirm page (public; does not use it)
 //	POST /invite       accept: join the workspace and sign in (public)
 //
@@ -63,6 +69,8 @@ func (h *TeamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		{http.MethodGet, "/team"}:         h.show,
 		{http.MethodPost, "/team/invite"}: h.invite,
 		{http.MethodPost, "/team/revoke"}: h.revoke,
+		{http.MethodPost, "/team/remove"}: h.remove,
+		{http.MethodPost, "/team/role"}:   h.role,
 		{http.MethodGet, "/invite"}:       h.confirm,
 		{http.MethodPost, "/invite"}:      h.accept,
 	}
@@ -111,8 +119,12 @@ func (h *TeamHandler) show(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = m.Email
 		}
+		you := m.UserID == acct.User.ID
+		other := !you && m.Role != domain.RoleOwner
 		view.Members = append(view.Members, render.TeamMember{
-			Name: name, Email: m.Email, Role: m.Role, You: m.UserID == acct.User.ID,
+			ID: m.UserID, Name: name, Email: m.Email, Role: m.Role, You: you,
+			CanRemove:     other && (view.IsOwner || (view.CanManage && m.Role == domain.RoleMember)),
+			CanChangeRole: other && view.IsOwner,
 		})
 	}
 	for _, i := range invites {
@@ -194,6 +206,46 @@ func (h *TeamHandler) revoke(w http.ResponseWriter, r *http.Request) {
 		h.back(w, r, "", "notfound", "", "")
 	default:
 		log.Println("❌ revoke invite error:", err)
+		h.back(w, r, "", "failed", "", "")
+	}
+}
+
+func (h *TeamHandler) remove(w http.ResponseWriter, r *http.Request) {
+	h.changeMember(w, r, "removed", func(acct domain.Account, userID int) error {
+		return h.Service.RemoveMember(r.Context(), acct, userID)
+	})
+}
+
+func (h *TeamHandler) role(w http.ResponseWriter, r *http.Request) {
+	h.changeMember(w, r, "changed", func(acct domain.Account, userID int) error {
+		return h.Service.SetMemberRole(r.Context(), acct, userID, r.PostFormValue("role"))
+	})
+}
+
+func (h *TeamHandler) changeMember(w http.ResponseWriter, r *http.Request, done string, change func(domain.Account, int) error) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok {
+		homeWith(w, r, "signin")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+	_ = r.ParseForm()
+	userID, _ := strconv.Atoi(r.PostFormValue("user"))
+
+	switch err := change(acct, userID); {
+	case err == nil:
+		log.Printf("👥 user id=%d %s member id=%d in workspace id=%d", acct.User.ID, done, userID, acct.Workspace.ID)
+		h.back(w, r, done, "", "", "")
+	case errors.Is(err, services.ErrForbidden):
+		h.back(w, r, "", "forbidden", "", "")
+	case errors.Is(err, services.ErrInvalidRole):
+		h.back(w, r, "", "role", "", "")
+	case errors.Is(err, services.ErrMemberNotFound):
+		h.back(w, r, "", "nomember", "", "")
+	case errors.Is(err, services.ErrMemberChange):
+		h.back(w, r, "", "nochange", "", "")
+	default:
+		log.Println("❌ change member error:", err)
 		h.back(w, r, "", "failed", "", "")
 	}
 }

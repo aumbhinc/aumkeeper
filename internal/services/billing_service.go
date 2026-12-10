@@ -520,7 +520,7 @@ Notes:
 Activate it once paid: %s/admin/billing
 `, o.WorkspaceName, o.WorkspaceID, plan.Name, o.Locations, OrderCharge(o),
 		o.ContactName, o.ContactPhone, o.CreatedByEmail, o.Notes, s.cfg.BaseURL)
-	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyTimeout)
 	defer cancel()
 	if err := s.mail.Send(mctx, mailer.Message{
 		To: s.cfg.SalesEmail, Subject: fmt.Sprintf("New order: %s plan for %s", plan.Name, o.WorkspaceName),

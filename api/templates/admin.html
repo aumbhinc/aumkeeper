@@ -131,6 +131,24 @@ a.tile:hover{border-color:#0a66ff}
   </section>
   {{ end }}
 
+  {{ if .Retention }}
+  <section class="card cohorts">
+    <h2>Paid retention by first payment month</h2>
+    <p class="sub">Businesses grouped by the month of their first in-person payment, and where their plans stand today. Card payments aren't included yet.</p>
+    <table>
+      <thead><tr><th scope="col">First paid</th><th scope="col">Paid</th><th scope="col">Still paying</th><th scope="col">Overdue</th><th scope="col">Ended</th></tr></thead>
+      <tbody>
+        {{ range .Retention }}
+        <tr><th scope="row">{{ .Month }}</th><td>{{ .Started }}</td><td>{{ .Active }}<small>{{ .Pct }}%</small></td><td{{ if .PastDue }} class="low"{{ end }}>{{ .PastDue }}</td><td>{{ .Ended }}</td></tr>
+        {{ end }}
+      </tbody>
+      <tfoot>
+        {{ with .RetentionTotal }}<tr><td>{{ .Month }}</td><td>{{ .Started }}</td><td>{{ .Active }}<small>{{ .Pct }}%</small></td><td>{{ .PastDue }}</td><td>{{ .Ended }}</td></tr>{{ end }}
+      </tfoot>
+    </table>
+  </section>
+  {{ end }}
+
   {{ if .TrialsEnding }}
   <section class="card">
     <h2>Trials ending this week</h2>
