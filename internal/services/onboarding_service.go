@@ -165,7 +165,7 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 			link + "\n\n" +
 			"Open it on the phone or computer where you want to use AumKeeper. " +
 			fmt.Sprintf("It works once, within %d minutes, and keeps you signed in on that device.\n\n", int(LoginLinkTTL.Minutes())) +
-			"New to AumKeeper? After the link you'll name your business, and your 14-day free trial starts. No card needed.\n\n" +
+			"New to AumKeeper? After the link you'll name your business, and your free month starts. No card needed.\n\n" +
 			"Didn't ask for this? You can ignore this email; nobody can sign in without the link.\n\n" +
 			"— AumKeeper\n",
 	})

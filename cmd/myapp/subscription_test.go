@@ -16,7 +16,7 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// A new workspace gets a 14-day trial. When the trial ends (or the plan is
+// A new workspace gets a one-month (30-day) trial. When the trial ends (or the plan is
 // canceled) pages still load but nothing can be saved; active and past-due
 // plans can save.
 func TestTrialAndReadOnly(t *testing.T) {
@@ -92,7 +92,7 @@ func TestTrialAndReadOnly(t *testing.T) {
 	if status != "trialing" || days < 13.9 || days > 14.01 {
 		t.Fatalf("new workspace: status %q, %.2f trial days", status, days)
 	}
-	if !strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Free trial: 14 days left.") {
+	if !strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Free trial: 30 days left.") {
 		t.Error("dashboard should show the trial")
 	}
 

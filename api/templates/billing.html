@@ -65,7 +65,7 @@
     {{ with .Pending }}
     <section class="card">
         <h2>Your order is waiting for payment</h2>
-        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Total }}{{ if .LaunchOffer }} for your first {{ .LaunchMonths }} months (launch offer){{ end }} · placed {{ .Placed }}.
+        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Total }}{{ if .LaunchOffer }} for your first {{ .LaunchMonths }} months{{ end }} · placed {{ .Placed }}.
            We'll contact {{ .Contact }}{{ with .Phone }} at {{ . }}{{ end }} to take payment in person, then switch your plan on.</p>
         {{ if $.Billing.CanManage }}
         <form method="POST" action="/billing/order/cancel">
@@ -92,9 +92,9 @@
 
     {{ with .LaunchOffer }}
     <section class="card launch-offer">
-        <h2>Launch offer: your first year for {{ .Fee }}</h2>
-        <p>Pay a one-time {{ .Fee }} start fee for the Standard plan and your first {{ .Months }} months are included. After that, Standard is the normal monthly price. Open to the first 100 businesses: {{ .SpotsLeft }} spot{{ if ne .SpotsLeft 1 }}s{{ end }} left.</p>
-        {{ if $.Billing.CanManage }}{{ if not $.Billing.Pending }}<a class="btn btn-primary" href="#order">Claim the launch offer</a>{{ end }}{{ end }}
+        <h2>Your first year of Standard for {{ .Fee }}</h2>
+        <p>Pay {{ .Fee }} once and your first {{ .Months }} months of Standard are included. After that it's {{ .Monthly }} a month.{{ with .SignupEnds }} This sign-up price is yours if you order by {{ . }}; after that the first year is {{ $.Billing.LaunchOffer.Regular }}.{{ end }}</p>
+        {{ if $.Billing.CanManage }}{{ if not $.Billing.Pending }}<a class="btn btn-primary" href="#order">Order your first year</a>{{ end }}{{ end }}
     </section>
     {{ end }}
 
@@ -103,11 +103,12 @@
         {{ range .Plans }}
         <div class="card plan-card{{ if .Current }} current{{ end }}">
             <h2>{{ .Name }}</h2>
-            <div class="price">{{ .Price }}<span>/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</span></div>
+            {{ if .ComingSoon }}<div class="price">Coming soon</div>{{ else }}<div class="price">{{ .Price }}<span>/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</span></div>{{ end }}
             <p class="lead">{{ .Summary }}</p>
             <ul>{{ range .Includes }}<li>{{ . }}</li>{{ end }}</ul>
             {{ if .Current }}
             <p class="badge">Your plan</p>
+            {{ else if .ComingSoon }}
             {{ else if and $b.CanManage .CardEnabled (not $b.Paid) (not $b.CardSubscriptionOpen) }}
             <form method="GET" action="/billing#checkout-review" class="plan-form">
                 <input type="hidden" name="review" value="{{ .Key }}">
@@ -122,22 +123,24 @@
     {{ if and .CanManage (not .Pending) }}
     <section class="card" id="order">
         <h2>Prefer to pay in person?</h2>
-        <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}{{ with .LaunchOffer }} Choose Standard to claim the launch offer: {{ .Fee }} once for your first {{ .Months }} months.{{ end }}</p>
+        <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}{{ with .LaunchOffer }} Standard's first {{ .Months }} months are {{ .Fee }}, paid once.{{ end }}</p>
         {{ $e := .OrderErrors }}{{ $f := .OrderForm }}
         <form method="POST" action="/billing/order" novalidate>
             <div class="form-grid">
                 <div class="field{{ if index $e "plan" }} has-error{{ end }}">
                     <label for="o-plan">Plan</label>
                     <select id="o-plan" name="plan">
-                        {{ range .Plans }}<option value="{{ .Key }}"{{ if eq .Key $f.Plan }} selected{{ end }}>{{ .Name }} · {{ .Price }}/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</option>{{ end }}
+                        {{ range .Plans }}{{ if not .ComingSoon }}<option value="{{ .Key }}"{{ if eq .Key $f.Plan }} selected{{ end }}>{{ .Name }} · {{ .Price }}/{{ .Interval }}{{ if .PerLocation }} per location{{ end }}</option>{{ end }}{{ end }}
                     </select>
                     {{ with index $e "plan" }}<div class="field-error">{{ . }}</div>{{ end }}
                 </div>
+                {{ range .Plans }}{{ if and .PerLocation (not .ComingSoon) }}
                 <div class="field{{ if index $e "locations" }} has-error{{ end }}">
-                    <label for="o-loc">Locations <span class="muted">(Specialist plan)</span></label>
+                    <label for="o-loc">Locations <span class="muted">({{ .Name }} plan)</span></label>
                     <input id="o-loc" name="locations" type="number" min="1" max="500" value="{{ $f.Locations }}">
                     {{ with index $e "locations" }}<div class="field-error">{{ . }}</div>{{ end }}
                 </div>
+                {{ end }}{{ end }}
                 <div class="field{{ if index $e "contact_name" }} has-error{{ end }}">
                     <label for="o-name">Contact name</label>
                     <input id="o-name" name="contact_name" maxlength="120" value="{{ $f.ContactName }}">
