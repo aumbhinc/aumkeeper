@@ -186,7 +186,7 @@ func (s *ProductService) CreateProductAs(ctx context.Context, p domain.Product, 
 		p.SKU = generateSKU()
 	}
 	if errs := validateProduct(p); errs != nil {
-		return domain.Product{}, fmt.Errorf("%w: %s", ErrInvalidInput, errs.Error())
+		return domain.Product{}, fmt.Errorf("%w: %w", ErrInvalidInput, errs)
 	}
 	created, err := s.repo.Create(ctx, p, by)
 	if err != nil {

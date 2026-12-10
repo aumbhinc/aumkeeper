@@ -33,14 +33,15 @@
   </header>
 
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
-    {{ with index .Errors "form" }}<div class="error-msg form-error" id="product-form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
+    {{ template "record_form_error" .Errors }}
 
     <div class="card">
       <div class="card-header"><h2 class="card-title">Details</h2></div>
       <div class="form-grid">
         <div class="form-group form-row-full">
           <label for="name">Product name</label>
-          <input id="name" name="name"{{ if and .ProductFromSale (not .Errors) }} autofocus="autofocus"{{ end }} required maxlength="200" value="{{ .ProductForm.Name }}">
+          <input id="name" name="name"{{ if and .ProductFromSale (not .Errors) }} autofocus="autofocus"{{ end }} required maxlength="200" value="{{ .ProductForm.Name }}"{{ if index .Errors "name" }} aria-invalid="true" aria-describedby="name-error"{{ end }}>
+          {{ with index .Errors "name" }}<div class="error-msg" id="name-error">{{ . }}</div>{{ end }}
         </div>
         <div class="form-group">
           <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
@@ -49,15 +50,18 @@
         </div>
         <div class="form-group">
           <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
-          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code>
+          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code{{ if index .Errors "sku" }} aria-invalid="true" aria-describedby="sku-error"{{ end }}>
+          {{ with index .Errors "sku" }}<div class="error-msg" id="sku-error">{{ . }}</div>{{ end }}
         </div>
         <div class="form-group">
           <label for="brand">Brand</label>
-          <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}">
+          <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}"{{ if index .Errors "brand" }} aria-invalid="true" aria-describedby="brand-error"{{ end }}>
+          {{ with index .Errors "brand" }}<div class="error-msg" id="brand-error">{{ . }}</div>{{ end }}
         </div>
         <div class="form-group">
           <label for="category">Category</label>
-          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}">
+          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}"{{ if index .Errors "category" }} aria-invalid="true" aria-describedby="category-error"{{ end }}>
+          {{ with index .Errors "category" }}<div class="error-msg" id="category-error">{{ . }}</div>{{ end }}
         </div>
         <div class="form-group form-row-full">
           <label for="description">Description</label>
@@ -124,11 +128,12 @@
         <div class="form-group">
           <label for="status">Status</label>
           {{ $st := .ProductForm.Status }}
-          <select id="status" name="status">
+          <select id="status" name="status"{{ if index .Errors "status" }} aria-invalid="true" aria-describedby="status-error"{{ end }}>
             <option value="active"{{ if or (eq $st "active") (eq $st "") }} selected{{ end }}>Active (for sale)</option>
             <option value="draft"{{ if eq $st "draft" }} selected{{ end }}>Draft (still setting it up)</option>
             <option value="inactive"{{ if eq $st "inactive" }} selected{{ end }}>Inactive</option>
           </select>
+          {{ with index .Errors "status" }}<div class="error-msg" id="status-error">{{ . }}</div>{{ end }}
         </div>
         {{ end }}
       </div>
@@ -141,11 +146,9 @@
   </form>
 </main>
 {{ template "image_upload_script" }}
+{{ template "record_form_focus" }}
 <script>
 (function () {
-  var error = document.getElementById("product-form-error");
-  if (error) error.focus();
-
   // Stop duplicates early: say at once if a barcode or SKU is already used.
   document.querySelectorAll("[data-check-code]").forEach(function (el) {
     var out = document.createElement("div"); out.className = "error-msg"; out.setAttribute("role", "status"); out.hidden = true;

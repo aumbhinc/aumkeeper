@@ -174,9 +174,23 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	for _, want := range []string{
 		"Enter at least 1 in stock", "Enter the selling price", `value="Breakfast Tea"`,
 		`action="/addproduct?next=order"`, `aria-invalid="true" aria-describedby="price-error"`,
-		`aria-invalid="true" aria-describedby="stockQuantity-error"`, `id="product-form-error" role="alert"`,
+		`aria-invalid="true" aria-describedby="stockQuantity-error"`, `class="error-msg form-error" role="alert" tabindex="-1"`,
 	} {
 		if !strings.Contains(invalidPage, want) {
+			t.Fatalf("sale product validation page missing %q", want)
+		}
+	}
+	invalidDetails := post("/addproduct?next=order", url.Values{
+		"name": {"Breakfast Tea"}, "sku": {"BREAKFAST TEA"}, "price": {"10.00"}, "cost": {"-1"}, "stockQuantity": {"5"},
+	}, owner)
+	if invalidDetails.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("sale product form with invalid SKU and cost: got status %d", invalidDetails.Code)
+	}
+	for _, want := range []string{
+		`value="BREAKFAST TEA"`, `value="-1"`, `aria-invalid="true" aria-describedby="sku-error"`,
+		`aria-invalid="true" aria-describedby="cost-error"`, "contain spaces.", "Enter a cost of zero or more.",
+	} {
+		if !strings.Contains(invalidDetails.Body.String(), want) {
 			t.Fatalf("sale product validation page missing %q", want)
 		}
 	}

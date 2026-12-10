@@ -1,0 +1,13 @@
+{{ define "record_form_error" }}
+{{ with index . "form" }}<div class="error-msg form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
+{{ end }}
+
+{{ define "record_form_focus" }}
+<script>
+{
+  const record = document.querySelector(".record-form");
+  const target = record.querySelector('[aria-invalid="true"]') || record.querySelector(".form-error");
+  target?.focus();
+}
+</script>
+{{ end }}
