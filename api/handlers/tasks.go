@@ -134,7 +134,9 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ ListTasks error:", err)
 			view.Unavailable = true
 		}
-		view.Rows = TaskRows(tasks, h.Now(), config.BusinessLocation(r.Context(), h.Location))
+		loc := config.BusinessLocation(r.Context(), h.Location)
+		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
+		view.Rows = TaskRows(tasks, h.Now(), loc)
 		AttachTaskMedia(r, h.Tasks, view.Rows)
 		if err := h.attachTaskIssues(r, view.Rows); err != nil {
 			log.Println("❌ list task issues:", err)

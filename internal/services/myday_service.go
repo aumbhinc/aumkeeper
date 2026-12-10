@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"sort"
 	"time"
 
 	"aumkeeper/internal/config"
@@ -73,18 +72,7 @@ func (s *MyDayService) Day(ctx context.Context, acct domain.Account) (MyDay, err
 		if d.Tasks, err = s.tasks.ListTasks(ctx, ws, repository.TaskFilter{StaffID: id, Status: "open"}); err != nil {
 			return d, err
 		}
-		rank := func(t domain.Task) int {
-			switch {
-			case t.SentBack():
-				return 0
-			case t.Overdue(d.Today):
-				return 1
-			case t.Waiting():
-				return 3
-			}
-			return 2
-		}
-		sort.SliceStable(d.Tasks, func(i, j int) bool { return rank(d.Tasks[i]) < rank(d.Tasks[j]) })
+		domain.SortByUrgency(d.Tasks, d.Today)
 	}
 	if acct.CanManageTeam() {
 		if d.ToCheck, err = s.tasks.ListTasks(ctx, ws, repository.TaskFilter{Status: domain.TaskSubmitted}); err != nil {
