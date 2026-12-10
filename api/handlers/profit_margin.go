@@ -44,6 +44,10 @@ var marginPage = template.Must(template.New("margin").Parse(`<!doctype html>
 <title>Free Retail Profit Margin Calculator | AumKeeper</title>
 <meta name="description" content="Calculate retail gross profit margin, markup, revenue and gross profit with a free calculator. No account required.">
 <link rel="canonical" href="https://aumkeeper.com/tools/profit-margin-calculator">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Free Retail Profit Margin Calculator | AumKeeper">
+<meta property="og:description" content="Calculate gross profit, markup and revenue without an account.">
+<meta property="og:url" content="https://aumkeeper.com/tools/profit-margin-calculator">
 <style>body{font:17px system-ui,sans-serif;color:#172033;background:#fff;margin:0}main,header{max-width:680px;margin:auto;padding:24px}a{color:#0759bd}label{display:block;margin:16px 0 4px}input{box-sizing:border-box;width:100%;padding:12px;font:inherit;border:1px solid #777;border-radius:6px}button,.cta{display:inline-block;padding:14px 20px;background:#0759bd;color:white;border:0;border-radius:6px;font:inherit;margin-top:16px}dt{margin-top:12px}dd{margin:4px 0;font-weight:bold;font-size:1.3rem}section{border-top:1px solid #ddd;margin-top:24px;padding-top:16px}</style></head>
 <body><header><a href="/">AumKeeper</a> / Free business tools · <a href="/dashboard">Dashboard</a></header><main>
 <h1>Free Retail Profit Margin Calculator</h1><p>Understand how much you earn on every sale. No account required.</p>
@@ -60,7 +64,7 @@ var marginPage = template.Must(template.New("margin").Parse(`<!doctype html>
 <dt>Monthly revenue</dt><dd>${{printf "%.2f" .Revenue}}</dd>
 <dt>Monthly gross profit</dt><dd>${{printf "%.2f" .Total}}</dd></dl></section>{{end}}
 <section><h2>How to calculate gross profit margin</h2><p>Subtract unit cost from selling price, divide by selling price and multiply by 100. Markup instead divides profit by cost. Gross profit excludes operating expenses and taxes.</p>
-<h2>Manage your business with AumKeeper</h2><p>Explore tools for inventory, sales and business performance.</p><a class="cta" href="/">Start for Free</a></section></main></body></html>`))
+<h2>Margin vs. markup: a worked example</h2><p>If a product costs $6 and sells for $10, gross profit is $4 per unit. Gross margin is 40% of the selling price, while markup is 66.67% of cost. Selling 100 units generates $1,000 in revenue and $400 in gross profit before operating expenses.</p><h2>Manage your business with AumKeeper</h2><p>Explore tools for inventory, sales and business performance.</p><a class="cta" href="/">Start for Free</a></section></main></body></html>`))
 
 func ProfitMarginCalculator(w http.ResponseWriter, r *http.Request) {
 	d := calculateMargin("6", "10", "100")
