@@ -24,7 +24,7 @@
 
         <h1>Unable to sign in</h1>
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
-        <p class="lead">Sign-in links work once and expire after 20 minutes. Try an unused, unexpired link in your inbox or spam folder. If you have already signed in on this device, open your dashboard.</p>
+        <p class="lead">Sign-in links work once and expire after 30 minutes. Try an unused, unexpired link in your inbox or spam folder. If you have already signed in on this device, open your dashboard.</p>
         <a class="btn btn-primary btn-block" href="/#start">Get a new link</a>
         <p><a href="/dashboard">Open my dashboard</a></p>
         {{ end }}
