@@ -89,7 +89,7 @@ func TestTrialAndReadOnly(t *testing.T) {
 	).Scan(&status, &days); err != nil {
 		t.Fatal(err)
 	}
-	if status != "trialing" || days < 13.9 || days > 14.01 {
+	if status != "trialing" || days < 29.9 || days > 30.01 {
 		t.Fatalf("new workspace: status %q, %.2f trial days", status, days)
 	}
 	if !strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Free trial: 30 days left.") {
