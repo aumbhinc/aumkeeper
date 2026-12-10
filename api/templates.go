@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"aumkeeper/internal/render"
+
+	"aumkeeper/internal/domain"
 )
 
 // FuncMap returns reusable template helpers for all templates.
@@ -15,6 +17,8 @@ func FuncMap() template.FuncMap {
 		// supportEmail is where customers write for help: SUPPORT_EMAIL,
 		// or SALES_EMAIL until a separate inbox exists. "" hides it.
 		"supportEmail": SupportEmail,
+		// earlyAccess hides trial and pricing text while AumKeeper is free.
+		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// supportReplyTime is the promised reply time, e.g. "one business
 		// day" (SUPPORT_REPLY_TIME). "" leaves the promise out.
 		"supportReplyTime": func() string { return strings.TrimSpace(os.Getenv("SUPPORT_REPLY_TIME")) },

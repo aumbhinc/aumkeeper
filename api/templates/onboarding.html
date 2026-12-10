@@ -89,7 +89,7 @@
                 </div>
             </div>
 
-            <div class="trial"><span class="material-icons" aria-hidden="true">verified</span><span>Your 14-day free trial starts now: every feature, no card needed.</span></div>
+            <div class="trial"><span class="material-icons" aria-hidden="true">verified</span><span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}Your 14-day free trial starts now: every feature, no card needed.{{ end }}</span></div>
             <button class="btn btn-primary btn-block" type="submit">Start using AumKeeper</button>
         </form>
     </div>

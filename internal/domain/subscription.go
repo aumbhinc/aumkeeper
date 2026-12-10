@@ -63,6 +63,9 @@ func (s Subscription) Access(now time.Time) Access {
 			return AccessFull
 		}
 	}
+	if EarlyAccess {
+		return AccessFull
+	}
 	return AccessReadOnly
 }
 
@@ -80,7 +83,7 @@ func (s Subscription) CardSubscriptionOpen() bool {
 // TrialDaysLeft is the whole days left in a trial, rounded up (so the last
 // few hours still count as 1), or 0 if the trial is over or not a trial.
 func (s Subscription) TrialDaysLeft(now time.Time) int {
-	if s.Status != SubTrialing || !now.Before(s.TrialEndsAt) {
+	if EarlyAccess || s.Status != SubTrialing || !now.Before(s.TrialEndsAt) {
 		return 0
 	}
 	return int(math.Ceil(s.TrialEndsAt.Sub(now).Hours() / 24))
