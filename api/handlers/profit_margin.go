@@ -8,9 +8,9 @@ import (
 )
 
 type marginResult struct {
-	Cost, Price, Units string
-	Error string
-	Ready, HasMarkup bool
+	Cost, Price, Units                     string
+	Error                                  string
+	Ready, HasMarkup                       bool
 	Margin, Markup, Profit, Revenue, Total float64
 }
 
