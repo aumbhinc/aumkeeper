@@ -75,6 +75,14 @@ func (t Task) Overdue(today time.Time) bool {
 	return t.Open() && t.DueDate != nil && t.DueDate.Before(today)
 }
 
+// TaskIssue is a piece of work tracked under a task.
+type TaskIssue struct {
+	ID       int
+	TaskID   int
+	Title    string
+	Resolved bool
+}
+
 // TaskMedia is a photo, video or link that shows how to do a task.
 type TaskMedia struct {
 	ID          int

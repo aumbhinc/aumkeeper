@@ -43,6 +43,10 @@ type TaskRepository interface {
 	// Check approves submitted work (done) or sends it back (in progress,
 	// with note). ErrNotFound; ErrTaskClosed if it isn't waiting.
 	Check(ctx context.Context, workspaceID, id int, approve bool, note string, by int, at time.Time) error
+	// IssuesFor groups the requested tasks' issues by parent task ID.
+	IssuesFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskIssue, error)
+	AddIssue(ctx context.Context, workspaceID, taskID int, title string) error
+	SetIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error
 }
 
 // ErrTaskClosed means the task is done or cancelled, so the change does

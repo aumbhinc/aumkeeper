@@ -1102,9 +1102,10 @@ type StaffRow struct {
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
-	Unavailable bool
-	Notice      string
-	Error       string
+	Unavailable       bool
+	IssuesUnavailable bool
+	Notice            string
+	Error             string
 
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
@@ -1146,8 +1147,12 @@ type TaskRow struct {
 	CheckNote  string
 	// Media are photos, videos and links that show how to do the task;
 	// CanAddMedia shows the "add" control.
-	Media       []TaskMediaRow
-	CanAddMedia bool
+	Media          []TaskMediaRow
+	CanAddMedia    bool
+	Issues         []domain.TaskIssue
+	IssuesResolved int
+	IssueProgress  int
+	CanEditIssues  bool
 }
 
 // TaskMediaRow is one photo, video or link on a task. URL is the file's

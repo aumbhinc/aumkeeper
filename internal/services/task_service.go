@@ -119,6 +119,31 @@ func (s *TaskService) ListTasks(ctx context.Context, workspaceID int, f reposito
 	return s.repo.List(ctx, workspaceID, f)
 }
 
+func (s *TaskService) TaskIssues(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskIssue, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.IssuesFor(ctx, workspaceID, taskIDs)
+}
+
+func (s *TaskService) AddTaskIssue(ctx context.Context, workspaceID, taskID int, title string) error {
+	if workspaceID <= 0 || taskID <= 0 {
+		return ErrTaskNotFound
+	}
+	title = strings.Join(strings.Fields(title), " ")
+	if title == "" || utf8.RuneCountInString(title) > TaskTitleMax {
+		return ErrInvalidInput
+	}
+	return translateTaskErr(s.repo.AddIssue(ctx, workspaceID, taskID, title))
+}
+
+func (s *TaskService) SetTaskIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error {
+	if workspaceID <= 0 || taskID <= 0 || issueID <= 0 {
+		return ErrTaskNotFound
+	}
+	return translateTaskErr(s.repo.SetIssueResolved(ctx, workspaceID, taskID, issueID, resolved))
+}
+
 // RecentTasks returns unfinished tasks plus those finished in the last
 // TaskDoneWindow, for the staff page.
 func (s *TaskService) RecentTasks(ctx context.Context, workspaceID int) ([]domain.Task, error) {

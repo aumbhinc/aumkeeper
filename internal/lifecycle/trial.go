@@ -168,7 +168,7 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 	case KindTrialEnding:
 		subject = "Your AumKeeper trial ends " + whenLeft(c.TrialEndsAt, now, m.loc())
 		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ends on %s. After that you can still see everything, but saving pauses until you choose a plan.\n\n", name, end)
-		fmt.Fprintf(&b, "Keep going for %s a month with every feature, now and in the future:\n%s/billing\n\n", price, base)
+		fmt.Fprintf(&b, "Keep managing products, orders, customers, and staff for %s a month:\n%s/billing\n\n", price, base)
 		b.WriteString("You can pay by card, or choose \"pay in person\" on the same page and we'll get in touch.\n")
 		if i, ok := c.Activation.Next(); ok && i != domain.StepPaid {
 			fmt.Fprintf(&b, "\nBefore then, one thing worth trying: %s.\n%s%s\n", strings.ToLower(domain.ActivationNext[i][:1])+domain.ActivationNext[i][1:], base, nextStepPaths[i])
