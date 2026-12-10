@@ -160,6 +160,22 @@ var Plans = []PlanOption{
 	},
 }
 
+// Launch offer: the first LaunchOfferSpots businesses pay a one-time
+// LaunchOfferFeeCents start fee, in person, for their first
+// LaunchOfferMonths of Standard. After that they renew at Standard's
+// normal monthly price.
+const (
+	LaunchOfferSpots    = 100
+	LaunchOfferFeeCents = 6900
+	LaunchOfferMonths   = 12
+)
+
+// LaunchOffer is whether a workspace can claim the launch offer now.
+type LaunchOffer struct {
+	SpotsLeft int  // of LaunchOfferSpots, for everyone
+	Eligible  bool // this workspace may claim one (spots left, never paid, not claimed)
+}
+
 // PlanByKey returns a plan by its key.
 func PlanByKey(key string) (PlanOption, bool) {
 	for _, p := range Plans {
@@ -204,4 +220,9 @@ type PlanOrder struct {
 	PeriodsPaid    int
 	ActivatedAt    *time.Time
 	ActivatedBy    string
+
+	// LaunchOffer orders cost StartFeeCents once and, when activated,
+	// cover LaunchOfferMonths whatever periods the admin enters.
+	LaunchOffer   bool
+	StartFeeCents int
 }
