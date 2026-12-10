@@ -4,6 +4,7 @@ package mail
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -130,17 +131,85 @@ func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
 		auth = smtp.PlainAuth("", s.Username, s.Password, s.Host)
 	}
 
-	done := make(chan error, 1)
-	go func() { done <- smtp.SendMail(s.Addr, auth, fromAddr, []string{m.To}, raw) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("smtp send: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	// Every send has a deadline, so a mail server that is down, blackholed
+	// or stalls mid-conversation fails the send instead of leaving a
+	// connection and goroutine stuck behind it.
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultSendTimeout)
+		defer cancel()
 	}
+	deadline, _ := ctx.Deadline()
+
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", s.Addr)
+	if err != nil {
+		return fmt.Errorf("smtp dial: %w", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(deadline)
+	// Cancelling ctx early unblocks any read or write in progress.
+	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	if err := sendOn(conn, s.Host, auth, fromAddr, m.To, raw); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("smtp send: %w", ctx.Err())
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			// The connection deadline is ctx's deadline; it can fire a
+			// moment before ctx itself reports it.
+			return fmt.Errorf("smtp send: %w", context.DeadlineExceeded)
+		}
+		return fmt.Errorf("smtp send: %w", err)
+	}
+	return nil
+}
+
+// DefaultSendTimeout bounds a send whose context has no deadline.
+const DefaultSendTimeout = 30 * time.Second
+
+// sendOn runs one SMTP conversation on conn, as smtp.SendMail does:
+// STARTTLS when offered, then AUTH when credentials are set.
+func sendOn(conn net.Conn, host string, auth smtp.Auth, from, to string, raw []byte) error {
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("smtp: server doesn't support AUTH")
+		}
+		if err := c.Auth(auth); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(raw); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 // Build renders m as a MIME message from the given From header. Header
