@@ -40,7 +40,19 @@ type TeamRepository interface {
 	// workspace. ErrNotFound for an unknown, used or expired invitation;
 	// ErrAlreadyMember if that user already belongs to a workspace.
 	AcceptInvite(ctx context.Context, hash []byte, now time.Time) (userID int, err error)
+	// RemoveMember takes someone out of the workspace, signs them out and
+	// cancels the open invitations they sent. SetMemberRole changes their
+	// role, cancelling those invitations if they stop being an admin.
+	// Both check actorID's current role: owners manage admins and members,
+	// admins only remove members. ErrNotFound if userID is not a member;
+	// ErrNotAllowed if actorID may not make the change.
+	RemoveMember(ctx context.Context, workspaceID, actorID, userID int) error
+	SetMemberRole(ctx context.Context, workspaceID, actorID, userID int, role string) error
 }
+
+// ErrNotAllowed is returned when someone's role does not permit changing
+// another member.
+var ErrNotAllowed = errors.New("not allowed to change this member")
 
 type teamRepository struct {
 	repos *Repositories
@@ -257,4 +269,106 @@ func (r *teamRepository) AcceptInvite(ctx context.Context, hash []byte, now time
 		return 0, fmt.Errorf("commit accept: %w", err)
 	}
 	return userID, nil
+}
+
+// lockMembers locks the actor's and target's memberships and returns their
+// roles, so a change cannot rest on a role that is being taken away.
+func lockMembers(ctx context.Context, tx pgx.Tx, workspaceID, actorID, userID int) (actor, target string, err error) {
+	rows, err := tx.Query(ctx, `
+		SELECT user_id, role FROM workspace_members
+		WHERE workspace_id = $1 AND user_id IN ($2, $3)
+		ORDER BY user_id
+		FOR UPDATE
+	`, workspaceID, actorID, userID)
+	if err != nil {
+		return "", "", fmt.Errorf("lock members: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var role string
+		if err := rows.Scan(&id, &role); err != nil {
+			return "", "", fmt.Errorf("scan member: %w", err)
+		}
+		if id == actorID {
+			actor = role
+		}
+		if id == userID {
+			target = role
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", "", fmt.Errorf("lock members: %w", err)
+	}
+	if target == "" {
+		return "", "", ErrNotFound
+	}
+	return actor, target, nil
+}
+
+func cancelInvitesFrom(ctx context.Context, tx pgx.Tx, workspaceID, userID int) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM invitations
+		WHERE workspace_id = $1 AND invited_by = $2 AND accepted_at IS NULL
+	`, workspaceID, userID); err != nil {
+		return fmt.Errorf("cancel member's invites: %w", err)
+	}
+	return nil
+}
+
+func (r *teamRepository) RemoveMember(ctx context.Context, workspaceID, actorID, userID int) error {
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	actor, target, err := lockMembers(ctx, tx, workspaceID, actorID, userID)
+	if err != nil {
+		return err
+	}
+	allowed := actorID != userID && target != domain.RoleOwner &&
+		(actor == domain.RoleOwner || (actor == domain.RoleAdmin && target == domain.RoleMember))
+	if !allowed {
+		return ErrNotAllowed
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	if err := cancelInvitesFrom(ctx, tx, workspaceID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("sign out removed member: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *teamRepository) SetMemberRole(ctx context.Context, workspaceID, actorID, userID int, role string) error {
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	actor, target, err := lockMembers(ctx, tx, workspaceID, actorID, userID)
+	if err != nil {
+		return err
+	}
+	if actor != domain.RoleOwner || target == domain.RoleOwner {
+		return ErrNotAllowed
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE workspace_members SET role = $3 WHERE workspace_id = $1 AND user_id = $2
+	`, workspaceID, userID, role); err != nil {
+		return fmt.Errorf("set member role: %w", err)
+	}
+	if role != domain.RoleAdmin {
+		if err := cancelInvitesFrom(ctx, tx, workspaceID, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
