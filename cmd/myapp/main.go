@@ -375,6 +375,23 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	mux.Handle("GET /features/{module}", handlers.NewFeaturesHandler(renderer))
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /auth/\nSitemap: https://aumkeeper.com/sitemap.xml\n"))
+	})
+	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://aumkeeper.com/</loc></url>
+  <url><loc>https://aumkeeper.com/features/orders</loc></url>
+  <url><loc>https://aumkeeper.com/features/products</loc></url>
+  <url><loc>https://aumkeeper.com/features/customers</loc></url>
+  <url><loc>https://aumkeeper.com/features/staff</loc></url>
+  <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
+</urlset>
+`))
+	})
 	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	mux.HandleFunc("POST /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	// Add to home screen (#65): the app manifest and service worker.
