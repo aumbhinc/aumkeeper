@@ -5,6 +5,8 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+
+	"aumkeeper/internal/adtag"
 )
 
 type marginResult struct {
@@ -39,7 +41,7 @@ func calculateMargin(cost, price, units string) marginResult {
 	return d
 }
 
-var marginPage = template.Must(template.New("margin").Parse(`<!doctype html>
+var marginPage = template.Must(template.New("margin").Funcs(template.FuncMap{"adsTag": adtag.Tag}).Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Free Retail Profit Margin Calculator | AumKeeper</title>
 <meta name="description" content="Calculate retail gross profit margin, markup, revenue and gross profit with a free calculator. No account required.">
@@ -48,7 +50,7 @@ var marginPage = template.Must(template.New("margin").Parse(`<!doctype html>
 <meta property="og:title" content="Free Retail Profit Margin Calculator | AumKeeper">
 <meta property="og:description" content="Calculate gross profit, markup and revenue without an account.">
 <meta property="og:url" content="https://aumkeeper.com/tools/profit-margin-calculator">
-<style>body{font:17px system-ui,sans-serif;color:#172033;background:#fff;margin:0}main,header{max-width:680px;margin:auto;padding:24px}a{color:#0759bd}label{display:block;margin:16px 0 4px}input{box-sizing:border-box;width:100%;padding:12px;font:inherit;border:1px solid #777;border-radius:6px}button,.cta{display:inline-block;padding:14px 20px;background:#0759bd;color:white;border:0;border-radius:6px;font:inherit;margin-top:16px}dt{margin-top:12px}dd{margin:4px 0;font-weight:bold;font-size:1.3rem}section{border-top:1px solid #ddd;margin-top:24px;padding-top:16px}</style></head>
+<style>body{font:17px system-ui,sans-serif;color:#172033;background:#fff;margin:0}main,header{max-width:680px;margin:auto;padding:24px}a{color:#0759bd}label{display:block;margin:16px 0 4px}input{box-sizing:border-box;width:100%;padding:12px;font:inherit;border:1px solid #777;border-radius:6px}button,.cta{display:inline-block;padding:14px 20px;background:#0759bd;color:white;border:0;border-radius:6px;font:inherit;margin-top:16px}dt{margin-top:12px}dd{margin:4px 0;font-weight:bold;font-size:1.3rem}section{border-top:1px solid #ddd;margin-top:24px;padding-top:16px}</style>{{ adsTag }}</head>
 <body><header><a href="/">AumKeeper</a> / Free business tools · <a href="/dashboard">Dashboard</a></header><main>
 <h1>Free Retail Profit Margin Calculator</h1><p>Understand how much you earn on every sale. No account required.</p>
 <form method="post" action="/tools/profit-margin-calculator">
