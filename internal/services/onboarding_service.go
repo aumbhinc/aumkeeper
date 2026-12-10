@@ -31,7 +31,7 @@ var (
 )
 
 const (
-	LoginLinkTTL = 20 * time.Minute
+	LoginLinkTTL = 30 * time.Minute
 	// SessionTTL is how long a session lasts without use. Each use in its
 	// last SessionRenewWithin pushes it back out to SessionTTL, so people
 	// who use AumKeeper regularly stay signed in.
