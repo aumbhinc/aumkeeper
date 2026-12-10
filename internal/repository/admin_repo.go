@@ -18,6 +18,9 @@ type AdminRepository interface {
 	// Monday in tz), and how many of each week have reached each
 	// activation step. Weeks with no sign-ups are left out.
 	Activation(ctx context.Context, since time.Time, tz string) ([]domain.ActivationCohort, error)
+	// Users lists people, newest first, whose email, name or business
+	// contains search (any case; "" lists everyone).
+	Users(ctx context.Context, now time.Time, search string, limit, offset int) ([]domain.AdminUser, error)
 }
 
 type adminRepository struct{ repos *Repositories }

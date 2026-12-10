@@ -115,6 +115,8 @@ type RenderData struct {
 
 	// AdminOverview is AumKeeper staff's view of every business (/admin).
 	AdminOverview AdminOverviewView
+	// AdminUsers is AumKeeper staff's list of everyone (/admin/users).
+	AdminUsers AdminUsersView
 
 	// ProductForm holds submitted values for the add product page.
 	ProductForm     ProductFormData

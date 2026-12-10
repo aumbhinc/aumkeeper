@@ -21,7 +21,7 @@ func TestTenantRolesCannotAccessPlatformAdmin(t *testing.T) {
 				Workspace: &domain.Workspace{ID: 1},
 				Role:      role,
 			}
-			for _, path := range []string{"/admin", "/admin/businesses.csv"} {
+			for _, path := range []string{"/admin", "/admin/businesses.csv", "/admin/users"} {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
 				req = req.WithContext(WithAccount(req.Context(), acct))
 				w := httptest.NewRecorder()
