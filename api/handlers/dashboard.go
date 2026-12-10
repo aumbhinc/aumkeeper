@@ -216,7 +216,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		v.Attention = append(v.Attention, render.AttentionItem{
 			Icon: "receipt", Tone: "orange", Href: "/executive#gross-profit",
 			Title:  "Gross profit needs cost data",
-			Detail: fmt.Sprintf("Historical costs are missing for %s and %s.", plural(o.Profit.MissingOrders, "sale"), plural(o.Profit.MissingReversals, "return")),
+			Detail: fmt.Sprintf("Sales missing historical costs: %d. Returns missing historical costs: %d.", o.Profit.MissingOrders, o.Profit.MissingReversals),
 		})
 	}
 	if o.LongShifts > 0 {
