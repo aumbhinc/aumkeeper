@@ -80,7 +80,12 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 			t.Fatal(err)
 		}
 		exec(`UPDATE staff SET ssn = '123-45-6789', ssn_last4 = '6789' WHERE id = $1`, st.ID)
-		exec(`INSERT INTO tasks (workspace_id, staff_id, title) VALUES ($1, $2, 'Open up')`, ws, st.ID)
+		var taskID int
+		if err := pool.QueryRow(ctx, `INSERT INTO tasks (workspace_id, staff_id, title) VALUES ($1, $2, 'Open up') RETURNING id`, ws, st.ID).Scan(&taskID); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO task_issues (task_id, title, resolved) VALUES ($1, $2, true), ($1, $3, false)`,
+			taskID, "Check register "+tag, "Check window "+tag)
 		// A posted journal, which is otherwise immutable.
 		var a1, a2, j int
 		if err := pool.QueryRow(ctx, `INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, '9001', 'Cash test', 1, 'debit') RETURNING id`, ws).Scan(&a1); err != nil {
@@ -135,18 +140,26 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := ""
-	names := map[string]bool{}
+	files := map[string]string{}
 	for _, f := range zr.File {
-		names[f.Name] = true
 		rc, _ := f.Open()
 		b, _ := io.ReadAll(rc)
 		rc.Close()
-		all += string(b)
+		content := string(b)
+		files[f.Name] = content
+		all += content
 	}
-	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "ratings.csv", "README.txt"} {
-		if !names[n] {
+	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt"} {
+		if _, ok := files[n]; !ok {
 			t.Errorf("export missing %s", n)
 		}
+	}
+	issues := files["task_issues.csv"]
+	if !strings.HasPrefix(issues, "id,task_id,title,resolved\n") ||
+		!strings.Contains(issues, ",Check register a,true\n") ||
+		!strings.Contains(issues, ",Check window a,false\n") ||
+		strings.Contains(issues, ",Check register b,") || strings.Contains(issues, ",Check window b,") {
+		t.Errorf("task issues export must contain this business's issues with their resolution status: %q", issues)
 	}
 	if !strings.Contains(all, "a@client.test") || strings.Contains(all, "b@client.test") {
 		t.Error("export must hold this business's records and no other's")
@@ -200,6 +213,10 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	ows := other.Workspace.ID
 	if count(`SELECT count(*) FROM orders WHERE workspace_id = $1`, ows) != 1 || count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, ows) != 2 {
 		t.Error("another business must be untouched")
+	}
+	if count(`SELECT count(*) FROM task_issues WHERE title IN ('Check register a', 'Check window a')`) != 0 ||
+		count(`SELECT count(*) FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1`, ows) != 2 {
+		t.Error("deletion must remove only this business's task issues")
 	}
 }
 
