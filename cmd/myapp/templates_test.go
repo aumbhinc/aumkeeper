@@ -69,7 +69,7 @@ func TestTimeclockPageWithoutDB(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timeclock", nil))
 	body := rec.Body.String()
-	if !strings.Contains(body, "Timeclock is unavailable") {
+	if !strings.Contains(body, "The time clock is unavailable") {
 		t.Error("timeclock page should explain it is unavailable without a DB")
 	}
 	if strings.Contains(body, "John Doe") || strings.Contains(body, "Rachel Ying") {

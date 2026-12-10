@@ -3,6 +3,7 @@
      (orders, invoices). Pass the current page's key. */}}
 
 {{ define "section_tabs_style" }}
+<script>addEventListener("DOMContentLoaded",function(){document.querySelectorAll(".stabs-list [aria-current=page]").forEach(function(a){var l=a.closest(".stabs-list");if(l&&l.scrollWidth>l.clientWidth)l.scrollLeft=a.offsetLeft-l.offsetLeft-48})})</script>
 <style>
 .stabs{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 20px;background:#fff;border-bottom:1px solid #e6ebf2;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;font-size:14px;line-height:1.2}
 .stabs a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;text-decoration:none}
@@ -13,7 +14,17 @@
 .stabs-list a{padding:7px 14px;border-radius:999px;color:#475569}
 .stabs-list a:hover{background:#f1f5f9;color:#0f172a}
 .stabs-list a[aria-current="page"]{background:#e6f4ff;color:#0369a1;font-weight:600}
-@media(max-width:600px){.stabs{gap:10px;padding:10px 12px}.stabs .stabs-title{display:none}.stabs-list a{padding:6px 10px}}
+@media(max-width:600px){
+  .stabs{gap:4px;padding:6px 0 6px 4px;flex-wrap:nowrap}
+  .stabs .stabs-title{display:none}
+  .stabs .stabs-home{flex:none;justify-content:center;padding:0 6px}
+  .stabs .stabs-home-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  /* One row the thumb can swipe, instead of tabs wrapping onto two lines. */
+  .stabs-list{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;padding-right:12px;mask-image:linear-gradient(90deg,#000 calc(100% - 24px),transparent)}
+  .stabs-list::-webkit-scrollbar{display:none}
+  .stabs-list li{flex:none;scroll-snap-align:start}
+  .stabs-list a{padding:6px 12px;white-space:nowrap}
+}
 @media(prefers-color-scheme:dark){
   .stabs{background:#1c1c1e;border-color:#45454a}
   .stabs .stabs-home,.stabs-list a{color:#c6c6ce}
@@ -30,13 +41,13 @@
 {{ define "staff_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Staff">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
-    <span class="stabs-title">Staffs</span>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
+    <span class="stabs-title">Staff</span>
     <ul class="stabs-list">
         <li><a href="/staffs"{{ if eq . "staff" }} aria-current="page"{{ end }}>Directory</a></li>
         <li><a href="/tasks"{{ if eq . "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
         <li><a href="/performance"{{ if eq . "performance" }} aria-current="page"{{ end }}>Performance</a></li>
-        <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Timeclock</a></li>
+        <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Time clock</a></li>
         <li><a href="/timesheet"{{ if eq . "timesheet" }} aria-current="page"{{ end }}>Timesheet</a></li>
         <li><a href="/payroll"{{ if eq . "payroll" }} aria-current="page"{{ end }}>Payroll prep</a></li>
     </ul>
@@ -47,7 +58,7 @@
 {{ define "orders_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Orders">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
     <span class="stabs-title">Orders</span>
     <ul class="stabs-list">
         <li><a href="/orders"{{ if eq . "orders" }} aria-current="page"{{ end }}>Orders</a></li>
@@ -60,7 +71,7 @@
 {{ define "customers_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Customers">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
     <span class="stabs-title">Customers</span>
     <ul class="stabs-list">
         <li><a href="/customers"{{ if eq . "customers" }} aria-current="page"{{ end }}>Directory</a></li>
@@ -74,7 +85,7 @@
 {{ define "products_tabs" }}
 {{ template "section_tabs_style" }}
 <nav class="stabs" aria-label="Products">
-    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> Dashboard</a>
+    <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
     <span class="stabs-title">Products</span>
     <ul class="stabs-list">
         <li><a href="/products"{{ if eq . "products" }} aria-current="page"{{ end }}>All Products</a></li>
