@@ -249,6 +249,13 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     </div>
   </div>
 
+  {{ if .Account.CanManageCash }}
+  <section class="summary" aria-labelledby="online-store-title">
+    <h2 class="summary-value" id="online-store-title">Online Store</h2>
+    <span class="badge inactive">Coming soon</span>
+  </section>
+  {{ end }}
+
   {{ $s := .ProductsSummary }}
   {{ if .Products }}
   <section class="summary" aria-label="Inventory">
