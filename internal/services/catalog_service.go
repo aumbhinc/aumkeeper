@@ -257,12 +257,12 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		cols   = 2
 		rows   = 3
 		header = 24.0
-		footer = 18.0
 	)
 	pageW, pageH := pdf.GetPageSize()
 	cardW := (pageW - 2*margin - gap*(cols-1)) / cols
-	cardH := (pageH - margin - header - footer - gap*(rows-1)) / rows
-	picH := cardH * 0.52
+	cardH := (pageH - margin - header - documentContentMargin - gap*(rows-1)) / rows
+	// Allow room for the product name, SKU, three description lines and price.
+	picH := cardH - 44
 
 	title := oneLine(business, 80)
 	if title == "" {
@@ -277,12 +277,10 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 	pdf.SetTitle(title+" product catalog", true)
 	pdf.SetCreator("AumKeeper", true)
 	pdf.SetAutoPageBreak(false, 0)
-	pdf.SetFooterFunc(func() {
-		pdf.SetY(-footer + 6)
-		pdf.SetFont("Helvetica", "", 8)
-		pdf.SetTextColor(148, 163, 184)
-		pdf.CellFormat(0, 6, tr("Prices as of "+today.Format("Jan 2, 2006")+" and subject to change."), "", 0, "L", false, 0, "")
-		pdf.CellFormat(0, 6, fmt.Sprintf("Page %d", pdf.PageNo()), "", 0, "R", false, 0, "")
+	pdf.AliasNbPages("{nb}")
+	pdf.SetFooterFuncLpi(func(lastPage bool) {
+		priceNote := "Prices as of " + today.Format("Jan 2, 2006") + " and subject to change."
+		drawDocumentFooter(pdf, margin, priceNote, fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), lastPage)
 	})
 
 	newPage := func() {

@@ -41,9 +41,8 @@ func TestRenderInvoicePDF(t *testing.T) {
 		if err != nil || pages < 2 || pages > 3 {
 			t.Errorf("%s: expected 2–3 pages for 40 items, got %d", status, pages)
 		}
-		// The branding includes an external website link.
-		if got := bytes.Count(data, []byte("/URI (https://aumkeeper.com)")); got != 1 {
-			t.Errorf("%s: want one AumKeeper website link, got %d", status, got)
+		if got := bytes.Count(data, []byte("/URI (https://aumkeeper.com/#start)")); got != 1 {
+			t.Errorf("%s: want one AumKeeper trial link, got %d", status, got)
 		}
 		// Preserve PDF producer metadata.
 		if !bytes.Contains(data, []byte("/Producer (AumKeeper)")) {

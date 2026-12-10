@@ -55,6 +55,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	)
 	pageW, pageH := pdf.GetPageSize()
 	contentW := pageW - 2*margin
+	contentBottom := pageH - documentContentMargin
 	from := oneLine(business, 80)
 	if from == "" {
 		from = "Invoice"
@@ -64,21 +65,9 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.SetCreator("AumKeeper", true)
 	pdf.SetProducer("AumKeeper", false)
 	pdf.SetMargins(margin, margin, margin)
-	pdf.SetAutoPageBreak(true, 22)
+	pdf.SetAutoPageBreak(true, documentContentMargin)
 	pdf.SetFooterFuncLpi(func(lastPage bool) {
-		pdf.SetY(-16)
-		y := pdf.GetY()
-		pdf.SetDrawColor(226, 232, 240)
-		pdf.Line(margin, y, pageW-margin, y)
-		pdf.SetFont("Helvetica", "", 8)
-		pdf.SetTextColor(71, 85, 105)
-		pdf.SetXY(margin, y+2)
-		pdf.CellFormat(contentW/3, 6, tr(inv.Code()+" - order "+inv.Order.Code()), "", 0, "L", false, 0, "")
-		pdf.SetXY(pageW-margin-contentW/3, y+2)
-		pdf.CellFormat(contentW/3, 6, fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), "", 0, "R", false, 0, "")
-		if lastPage {
-			drawInvoiceCredit(pdf, pageW/2, y+2)
-		}
+		drawDocumentFooter(pdf, margin, inv.Code()+" - order "+inv.Order.Code(), fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), lastPage)
 	})
 	pdf.AliasNbPages("{nb}")
 	pdf.AddPage()
@@ -225,7 +214,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	}
 
 	pdf.Ln(2)
-	if pdf.GetY()+9 > pageH-22 {
+	if pdf.GetY()+9 > contentBottom {
 		pdf.AddPage()
 	}
 	// Subtotal, discount and sales tax, when the order had any.
@@ -256,7 +245,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.SetFont("Helvetica", "", 10)
 		pdf.SetTextColor(51, 65, 85)
 		for _, p := range inv.Payments {
-			if pdf.GetY() > pageH-40 {
+			if pdf.GetY()+16 > contentBottom {
 				pdf.AddPage()
 			}
 			label := "Paid " + p.PaidOn.Format(day) + " - " + domain.PaymentMethodLabel(p.Method)
@@ -292,7 +281,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		header()
 		var previous int64
 		for _, other := range outstanding {
-			if pdf.GetY()+20 > pageH-22 {
+			if pdf.GetY()+20 > contentBottom {
 				pdf.AddPage()
 				header()
 			}
@@ -302,7 +291,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 			pdf.CellFormat(45, 7, money(other.Balance()), "", 1, "R", false, 0, "")
 			previous += int64(math.Round(other.Balance() * 100))
 		}
-		if pdf.GetY()+28 > pageH-22 {
+		if pdf.GetY()+28 > contentBottom {
 			pdf.AddPage()
 		}
 		pdf.SetFont("Helvetica", "B", 10)
@@ -337,30 +326,6 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		return nil, errors.New("empty pdf")
 	}
 	return out.Bytes(), nil
-}
-
-// drawInvoiceCredit keeps the brand mark and its single link clear of the
-// invoice details, even when the invoice runs to several pages.
-func drawInvoiceCredit(pdf *fpdf.Fpdf, center, top float64) {
-	const label = "Powered by AumKeeper"
-	const badge, gap = 5.0, 2.0
-	pdf.SetFont("Helvetica", "", 8)
-	textWidth := pdf.GetStringWidth(label) + 2
-	width := badge + gap + textWidth
-	x := center - width/2
-	cx, cy := x+badge/2, top+3
-	pdf.SetDrawColor(37, 70, 108)
-	pdf.SetLineWidth(0.25)
-	pdf.Circle(cx, cy, badge/2, "D")
-	pdf.SetLineWidth(0.35)
-	pdf.Line(cx-1.05, cy+1.05, cx, cy-1.15)
-	pdf.Line(cx, cy-1.15, cx+1.05, cy+1.05)
-	pdf.Line(cx-0.6, cy+0.2, cx+0.6, cy+0.2)
-	pdf.SetLineWidth(0.2)
-	pdf.SetTextColor(37, 70, 108)
-	pdf.SetXY(x+badge+gap, top)
-	pdf.CellFormat(textWidth, 6, label, "", 0, "L", false, 0, "")
-	pdf.LinkString(x, top, width, 6, "https://aumkeeper.com")
 }
 
 // customerOutstanding excludes the current invoice and other customers or workspaces.
