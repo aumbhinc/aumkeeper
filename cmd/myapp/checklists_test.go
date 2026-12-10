@@ -110,7 +110,7 @@ func TestChecklistsFlow(t *testing.T) {
 	}
 
 	// The owner adds the Opening starter, edited.
-	rec = send(owner, http.MethodPost, "/checklists", url.Values{"id": {"0"}, "name": {"Opening"}, "items": {"Lights on\nCount the cash drawer\nFlip the sign to Open"}})
+	rec = send(owner, http.MethodPost, "/checklists", url.Values{"id": {"0"}, "name": {"Opening"}, "items": {"Lights on\nCount the cash drawer\nCheck the espresso grinder"}})
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/checklists?msg=saved#list-") {
 		t.Fatalf("save: %d %s", rec.Code, loc)
 	}
@@ -139,7 +139,7 @@ func TestChecklistsFlow(t *testing.T) {
 	if body := page(owner, "/myday"); !strings.Contains(body, "1 of 3") {
 		t.Fatal("stranger changed another business's checklist")
 	}
-	if body := page(stranger, "/checklists"); strings.Contains(body, "Flip the sign to Open") {
+	if body := page(stranger, "/checklists"); strings.Contains(body, "Check the espresso grinder") {
 		t.Fatal("stranger sees another business's checklist")
 	}
 	// An off-site next is ignored.
