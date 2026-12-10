@@ -95,6 +95,12 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		product.WorkspaceID = workspaceID(r)
 		created, err := h.ProductService.CreateProductAs(r.Context(), product, actor(r))
 		if err != nil {
+			var invalid services.ProductErrors
+			if errors.As(err, &invalid) {
+				invalid["form"] = "Please fix the highlighted fields."
+				h.render(w, r, http.StatusUnprocessableEntity, form, invalid)
+				return
+			}
 			status := http.StatusInternalServerError
 			msg := "Could not save the product. Please try again."
 			if errors.Is(err, services.ErrInvalidInput) {

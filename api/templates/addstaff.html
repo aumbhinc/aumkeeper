@@ -60,9 +60,7 @@
             action="{{ with .StaffForm.Action }}{{ . }}{{ else }}/addstaff{{ end }}"
             method="POST">
 
-            {{ with index .Errors "form" }}
-            <div class="error-msg form-error" role="alert">{{ . }}</div>
-            {{ end }}
+            {{ template "record_form_error" .Errors }}
 
             <!-- PERSONAL -->
 
@@ -451,10 +449,8 @@ document
     }
 });
 
-// Move focus to the first field with a problem.
-document.querySelector("[aria-invalid=true]")?.focus();
-
 </script>
+{{ template "record_form_focus" }}
 
 </body>
 </html>

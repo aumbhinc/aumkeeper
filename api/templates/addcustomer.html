@@ -44,9 +44,7 @@
             method="POST"
             novalidate>
 
-            {{ with index .Errors "form" }}
-            <div class="error-msg form-error" role="alert">{{ . }}</div>
-            {{ end }}
+            {{ template "record_form_error" .Errors }}
 
             <!-- CUSTOMER -->
 
@@ -307,8 +305,8 @@ document.getElementById("discardBtn")?.addEventListener("click", () => {
 document.getElementById("deleteCustomerForm")?.addEventListener("submit", (e) => {
     if (!confirm("Delete this customer? This can't be undone.")) e.preventDefault();
 });
-document.querySelector("[aria-invalid=true]")?.focus();
 </script>
+{{ template "record_form_focus" }}
 
 </body>
 </html>
