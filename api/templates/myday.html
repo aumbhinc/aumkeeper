@@ -44,7 +44,7 @@
     {{ if .Unavailable }}
     <p class="empty">Your day can't be loaded right now. Please refresh in a few seconds.</p>
     {{ else if not .HasRecord }}
-    <p class="empty">Your login isn't linked to a staff record yet, so there's no shift or tasks to show. {{ if .CanManage }}Add yourself on the <a href="/staffs">Staff page</a> with the email you sign in with.{{ else }}Ask an owner to add you on the Staff page with the email you sign in with.{{ end }}</p>
+    <p class="empty">You're signed in{{ with .Account.Email }} as <strong>{{ . }}</strong>{{ end }}. {{ if .CanManage }}Add or update your record in the <a href="/staffs">Staff Directory</a> with this email to see your shifts and tasks.{{ else }}Ask your manager to use this email on your staff record so your shifts and tasks appear here.{{ end }}</p>
     {{ else }}
     <form method="POST" action="/myday/clock" class="clock{{ if .OnClock }} on{{ end }}">
       <div class="state">
