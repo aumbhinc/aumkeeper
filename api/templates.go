@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"aumkeeper/internal/adtag"
 	"aumkeeper/internal/render"
 )
 
@@ -25,7 +26,11 @@ func FuncMap() template.FuncMap {
 	return template.FuncMap{
 		// supportEmail is where customers write for help: SUPPORT_EMAIL,
 		// or SALES_EMAIL until a separate inbox exists. "" hides it.
-		"supportEmail": SupportEmail,
+		// adsTag and adsSignupConversion render the Google Ads tag (see
+		// internal/adtag); both are empty until GOOGLE_ADS_TAG_ID is set.
+		"adsTag":              adtag.Tag,
+		"adsSignupConversion": adtag.SignupConversion,
+		"supportEmail":        SupportEmail,
 		// cardPayments: online card checkout (Stripe) is configured.
 		"cardPayments": CardPaymentsEnabled,
 		// supportReplyTime is the promised reply time, e.g. "one business
