@@ -42,7 +42,7 @@ func Help() HelpView {
 			Answer:    "Add each person on the Staff page with their role and pay rate. They clock in and out on the Timeclock, and their hours add up on the Timesheet and in Payroll prep.",
 			LinkLabel: "Add staff", LinkHref: "/addstaff"},
 		{ID: "team", Question: "How do I give a manager or partner their own sign-in?",
-			Answer:    "Invite them by email on the Team page. Owners and admins can manage everything; members see the team side but not sales or money.",
+			Answer:    "Invite them by email on the Team page. Owners and admins can manage everything; members see the team side but not sales or money. You can also remove someone there when they leave.",
 			LinkLabel: "Team", LinkHref: "/team"},
 		{ID: "orders", Question: "How do I take an order and send an invoice?",
 			Answer:    "Tap New Order, pick the customer and products, and place it. Stock comes off right away. Open the order and choose Create invoice to get a PDF you can send. Invoices can be paid in parts, by any method.",
