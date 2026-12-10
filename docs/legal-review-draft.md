@@ -27,7 +27,7 @@ Businesses control the information they enter about their customers and staff. I
 
 Workspace owners and admins can download a ZIP export from **Your Data**. Owners can permanently delete their workspace from **Your Data** after resolving any active or past-due paid plan. Deleting a workspace removes its records and memberships from the live application, including workspace audit history. It leaves individual sign-ins available for other workspaces and records that the deletion occurred.
 
-Ending a trial or subscription does not itself delete a workspace. Workspace audit history stays available while the workspace exists. Backup copies and records subject to legal or financial retention requirements may have different retention periods. We will specify those periods and how they apply to legacy staff information in the approved policy.
+Ending early access or a subscription does not itself delete a workspace. Workspace audit history stays available while the workspace exists. Backup copies and records subject to legal or financial retention requirements may have different retention periods. We will specify those periods and how they apply to legacy staff information in the approved policy.
 
 ### Service providers
 
@@ -72,9 +72,9 @@ Use an email address you control and protect your sign-in links. Workspace owner
 
 ### Plans and billing
 
-Standard costs USD 69 per month and includes product, order, customer, and staff management. AumKeeper offers a 14-day trial without requiring a payment card to start. After the trial, you can continue viewing your workspace, and saving pauses until you activate a paid plan. Starting a paid plan requires a separate purchase.
+AumKeeper is free during early access. No payment card is needed, and no new plans are sold. We will email workspace owners at least [30] days before any pricing starts. You will not be charged unless you choose a paid plan and accept its price and terms.
 
-Review the price and billing interval when you purchase. Card subscriptions renew according to the terms shown at checkout. You can manage or cancel them through **Billing → Manage billing**. In-person plans expire at the end of the paid period. Any separately purchased Specialist services are subject to the scope and charges agreed when you buy them.
+If you already have a card subscription, it renews according to the terms shown at checkout. You can manage or cancel it through **Billing → Manage billing**.
 
 ### Your records and responsibilities
 
@@ -119,7 +119,7 @@ Louisiana law governs these terms, without regard to conflict-of-law rules. Disp
 ## Checks before publication
 
 - Confirm the registered spelling and mailing address of Aumkeeper Inc., the monitored support address shown on [Help](https://aumkeeper.com/help), and the support and privacy request process.
-- Approve cancellation timing, renewal notices, refunds and exceptions. Confirm the Specialist agreement and checkout disclosures against the plan actually offered.
+- Approve cancellation timing, renewal notices, refunds and exceptions. Specialist is not offered during early access. Add paid plan terms before selling any plan.
 - Verify the production service-provider inventory, cookies and any analytics, and retention periods for live data, logs, backups, billing, and support records. Confirm how legacy staff identifiers are handled under #42 and #156 and how applicable privacy requests are verified and fulfilled. Replace the retention draft language with the approved periods and procedures.
 - Have counsel confirm the governing law and venue, service commitments, legal remedies, privacy notices and rights, and any supplementary business data-processing terms. Record the approved versions and effective date in the [commercial policy signoff](commercial-policy-signoff.md).
 - Publish approved versions and link them from signup, the landing page footer, and the account menu. Test public access to the policies and Help, then verify workspace export, deletion, and support escalation as required by #146.
