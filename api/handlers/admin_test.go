@@ -106,3 +106,31 @@ func TestAdminViewActivation(t *testing.T) {
 		t.Errorf("done business %+v", v.Businesses[1])
 	}
 }
+
+// Paid retention lists months newest first, keeps at most RetentionMonths
+// rows but totals every month, and an overdue plan shows its revenue at
+// risk.
+func TestAdminViewRetention(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	var cohorts []domain.PaidCohort
+	for i := range RetentionMonths + 2 {
+		cohorts = append(cohorts, domain.PaidCohort{Month: time.Date(2025, time.Month(i+1), 1, 0, 0, 0, 0, time.UTC), Started: 2, Active: 1, Ended: 1})
+	}
+	cohorts[len(cohorts)-1] = domain.PaidCohort{Month: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), Started: 4, Active: 3, PastDue: 1}
+	o := domain.AdminOverview{PastDue: 1, AtRiskCents: 433333, PaidLocations: 3, PaidCohorts: cohorts}
+	v := adminView(o, now, time.UTC)
+
+	if len(v.Retention) != RetentionMonths || v.Retention[0].Month != "Feb 2026" || v.Retention[0].Pct != 75 || v.Retention[0].PastDue != 1 {
+		t.Errorf("retention %+v", v.Retention)
+	}
+	if tot := v.RetentionTotal; tot.Started != 30 || tot.Active != 16 || tot.PastDue != 1 || tot.Ended != 13 || tot.Pct != 53 {
+		t.Errorf("total %+v", v.RetentionTotal)
+	}
+	overdue := v.Tiles[len(v.Tiles)-1]
+	if overdue.Label != "Payment overdue" || overdue.Note != "$4,333.33 MRR at risk" || !overdue.Alert {
+		t.Errorf("overdue tile %+v", overdue)
+	}
+	if !strings.HasSuffix(v.Tiles[2].Note, "3 locations") {
+		t.Errorf("paying note %q", v.Tiles[2].Note)
+	}
+}

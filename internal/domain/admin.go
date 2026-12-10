@@ -7,15 +7,23 @@ import "time"
 // follow-up. Only AumKeeper staff (ADMIN_EMAILS) see it.
 type AdminOverview struct {
 	// Subscription counts across all workspaces.
-	Businesses     int
-	Trialing       int // trial still running
-	TrialEnded     int // trial over, never paid (read-only)
+	Businesses int
+	Trialing   int // trial still running
+	TrialEnded int // trial over, never paid (read-only)
+	// Statuses are effective ones: an in-person plan whose paid days are
+	// over counts as past due, then canceled, as it does for access.
 	PayingCard     int // active, by card (Stripe)
 	PayingInPerson int // active, paid in person
 	PastDue        int
 	Canceled       int
-	// MonthlyCents is normalized monthly recurring revenue from active plans.
+	// MonthlyCents is normalized monthly recurring revenue from active
+	// plans; weekly terms count as 52 / 12 weeks a month.
 	MonthlyCents int
+	// AtRiskCents is normalized monthly revenue from past-due plans: it is
+	// not in MonthlyCents and is lost if they don't pay.
+	AtRiskCents int
+	// PaidLocations is the locations covered by active plans.
+	PaidLocations int
 
 	OpenOrders  int // "pay in person" orders waiting for payment
 	NewFeedback int
@@ -31,6 +39,10 @@ type AdminOverview struct {
 	// Activation is weekly sign-up cohorts, oldest first, with every week
 	// present.
 	Activation []ActivationCohort
+	// PaidCohorts groups businesses by the month of their first in-person
+	// payment, oldest first, with where each stands now. Months with no
+	// first payments are left out.
+	PaidCohorts []PaidCohort
 	// Stuck lists people who asked for a sign-in link in the funnel window
 	// but haven't set up a business: they never clicked the link, or
 	// clicked it and stopped at setup. Newest first.
@@ -150,4 +162,15 @@ type ActivationCohort struct {
 	WeekStart time.Time
 	SignedUp  int
 	Reached   [ActivationStepCount]int
+}
+
+// PaidCohort is the businesses whose first in-person payment (an activated
+// plan order) fell in one month, and where their plans stand now.
+// Started = Active + PastDue + Ended.
+type PaidCohort struct {
+	Month   time.Time // first day of the month
+	Started int
+	Active  int // paying now (in person, or since moved to card)
+	PastDue int // paid days over, within the grace period
+	Ended   int // plan has ended
 }

@@ -80,33 +80,47 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 	db := r.repos.DB
 	var o domain.AdminOverview
 
+	// Counts use the effective status, so an in-person plan whose paid
+	// days are over is past due, then canceled, never still paying.
 	err := db.QueryRow(ctx, `
+		WITH x AS (
+			SELECT `+effectiveStatus("s", "$1::timestamptz")+` AS status, s.trial_ends_at, s.payment_method
+			FROM workspaces w LEFT JOIN subscriptions s ON s.workspace_id = w.id)
 		SELECT count(*),
-		       count(*) FILTER (WHERE s.status = 'trialing' AND s.trial_ends_at > $1),
-		       count(*) FILTER (WHERE s.status = 'trialing' AND s.trial_ends_at <= $1),
-		       count(*) FILTER (WHERE s.status = 'active' AND s.payment_method = 'card'),
-		       count(*) FILTER (WHERE s.status = 'active' AND s.payment_method = 'in_person'),
-		       count(*) FILTER (WHERE s.status = 'past_due'),
-		       count(*) FILTER (WHERE s.status = 'canceled' OR s.status IS NULL),
+		       count(*) FILTER (WHERE status = 'trialing' AND trial_ends_at > $1),
+		       count(*) FILTER (WHERE status = 'trialing' AND trial_ends_at <= $1),
+		       count(*) FILTER (WHERE status = 'active' AND payment_method = 'card'),
+		       count(*) FILTER (WHERE status = 'active' AND payment_method = 'in_person'),
+		       count(*) FILTER (WHERE status = 'past_due'),
+		       count(*) FILTER (WHERE status = 'canceled' OR status IS NULL),
 		       (SELECT count(*) FROM plan_orders WHERE status = 'pending'),
 		       (SELECT count(*) FROM feedback WHERE status = 'new')
-		FROM workspaces w LEFT JOIN subscriptions s ON s.workspace_id = w.id`, now,
+		FROM x`, now,
 	).Scan(&o.Businesses, &o.Trialing, &o.TrialEnded, &o.PayingCard, &o.PayingInPerson,
 		&o.PastDue, &o.Canceled, &o.OpenOrders, &o.NewFeedback)
 	if err != nil {
 		return o, fmt.Errorf("admin counts: %w", err)
 	}
 
-	// Normalize weekly terms across 52 weeks and round the aggregate to cents.
+	// Normalize weekly terms across 52 weeks and round each aggregate to cents.
 	err = db.QueryRow(ctx, `
-		SELECT COALESCE(ROUND(SUM(unit_price_cents::numeric
-		       * CASE WHEN plan = 'specialist' THEN locations ELSE 1 END
-		       * CASE WHEN billing_interval = 'week' THEN 52.0 / 12 ELSE 1 END)), 0)::bigint
-		FROM subscriptions s
-		WHERE `+effectiveStatus("s", "$1::timestamptz")+` = 'active' AND plan IN ('standard', 'specialist')`,
-		now).Scan(&o.MonthlyCents)
+		WITH x AS (
+			SELECT `+effectiveStatus("s", "$1::timestamptz")+` AS status, s.locations,
+			       s.unit_price_cents::numeric
+			       * CASE WHEN s.plan = 'specialist' THEN s.locations ELSE 1 END
+			       * CASE WHEN s.billing_interval = 'week' THEN 52.0 / 12 ELSE 1 END AS monthly
+			FROM subscriptions s WHERE s.plan IN ('standard', 'specialist'))
+		SELECT COALESCE(ROUND(SUM(monthly) FILTER (WHERE status = 'active')), 0)::bigint,
+		       COALESCE(ROUND(SUM(monthly) FILTER (WHERE status = 'past_due')), 0)::bigint,
+		       COALESCE(SUM(locations) FILTER (WHERE status = 'active'), 0)
+		FROM x`, now).Scan(&o.MonthlyCents, &o.AtRiskCents, &o.PaidLocations)
 	if err != nil {
 		return o, fmt.Errorf("admin revenue: %w", err)
+	}
+
+	o.PaidCohorts, err = r.paidCohorts(ctx, now, tz)
+	if err != nil {
+		return o, err
 	}
 
 	err = db.QueryRow(ctx, `
@@ -163,7 +177,7 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 
 	rows, err = db.Query(ctx, `
 		SELECT w.id, w.name, w.industry, w.team_size, w.state, COALESCE(u.email, ''), w.created_at,
-		       COALESCE(s.status, 'canceled'), COALESCE(s.plan, ''), s.trial_ends_at,
+		       COALESCE(`+effectiveStatus("s", "$2::timestamptz")+`, 'canceled'), COALESCE(s.plan, ''), s.trial_ends_at,
 		       COALESCE(s.locations, 1), COALESCE(s.payment_method, 'card'), s.paid_through,
 		       (SELECT count(*) FROM workspace_members x WHERE x.workspace_id = w.id),
 		       (SELECT count(*) FROM staff x WHERE x.workspace_id = w.id),
@@ -175,7 +189,7 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 		LEFT JOIN users u ON u.id = w.created_by
 		LEFT JOIN subscriptions s ON s.workspace_id = w.id
 		ORDER BY w.created_at DESC, w.id DESC
-		LIMIT $1`, limit)
+		LIMIT $1`, limit, now)
 	if err != nil {
 		return o, fmt.Errorf("admin businesses: %w", err)
 	}
@@ -198,4 +212,40 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 		return o, fmt.Errorf("admin businesses: %w", err)
 	}
 	return o, nil
+}
+
+// paidCohorts groups businesses by the month (in tz) of their first
+// activated in-person plan order and says where each plan stands at now.
+// Card payments aren't included: Stripe keeps no first-payment date here.
+func (r *adminRepository) paidCohorts(ctx context.Context, now time.Time, tz string) ([]domain.PaidCohort, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		WITH first AS (
+			SELECT workspace_id, min(activated_at) AS paid_at
+			FROM plan_orders WHERE status = 'activated' AND activated_at IS NOT NULL
+			GROUP BY workspace_id),
+		x AS (
+			SELECT date_trunc('month', f.paid_at AT TIME ZONE $2)::date AS month,
+			       COALESCE(`+effectiveStatus("s", "$1::timestamptz")+`, 'canceled') AS status
+			FROM first f LEFT JOIN subscriptions s ON s.workspace_id = f.workspace_id)
+		SELECT month, count(*),
+		       count(*) FILTER (WHERE status = 'active'),
+		       count(*) FILTER (WHERE status = 'past_due')
+		FROM x GROUP BY month ORDER BY month`, now, tz)
+	if err != nil {
+		return nil, fmt.Errorf("admin paid cohorts: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.PaidCohort
+	for rows.Next() {
+		var c domain.PaidCohort
+		if err := rows.Scan(&c.Month, &c.Started, &c.Active, &c.PastDue); err != nil {
+			return nil, fmt.Errorf("admin paid cohorts: %w", err)
+		}
+		c.Ended = c.Started - c.Active - c.PastDue
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("admin paid cohorts: %w", err)
+	}
+	return out, nil
 }

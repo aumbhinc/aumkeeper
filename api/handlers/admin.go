@@ -91,14 +91,17 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 	v.Tiles = []render.AdminTile{
 		{Label: "New businesses", Value: strconv.Itoa(week), Note: fmt.Sprintf("last 7 days · %d in %d days", v.ChartTotal, domain.FunnelDays)},
 		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying"},
-		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person", o.PayingCard, o.PayingInPerson)},
+		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person · %s", o.PayingCard, o.PayingInPerson, plural(o.PaidLocations, "location"))},
 		{Label: "Normalized MRR", Value: money(o.MonthlyCents), Note: "from active plans"},
 		{Label: "Open plan orders", Value: strconv.Itoa(o.OpenOrders), Note: "waiting for payment", Href: "/admin/billing", Alert: o.OpenOrders > 0},
 		{Label: "New feedback", Value: strconv.Itoa(o.NewFeedback), Note: "not triaged yet", Href: "/admin/feedback?status=new", Alert: o.NewFeedback > 0},
 	}
 	if o.PastDue > 0 {
-		v.Tiles = append(v.Tiles, render.AdminTile{Label: "Card payment failed", Value: strconv.Itoa(o.PastDue), Note: "Stripe is retrying", Alert: true})
+		v.Tiles = append(v.Tiles, render.AdminTile{Label: "Payment overdue", Value: strconv.Itoa(o.PastDue),
+			Note: money(o.AtRiskCents) + " MRR at risk", Href: "/admin/billing", Alert: true})
 	}
+
+	v.Retention, v.RetentionTotal = retentionRows(o.PaidCohorts)
 
 	f := o.Funnel
 	pct := func(n int) int {
@@ -162,6 +165,34 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 	}
 	v.StuckEmails = strings.Join(emails, ", ")
 	return v
+}
+
+// RetentionMonths is how many monthly paid cohorts the admin page lists.
+const RetentionMonths = 12
+
+// retentionRows lists the newest RetentionMonths paid cohorts, newest
+// first, and a total over every cohort.
+func retentionRows(cohorts []domain.PaidCohort) ([]render.AdminRetentionRow, render.AdminRetentionRow) {
+	row := func(month string, c domain.PaidCohort) render.AdminRetentionRow {
+		r := render.AdminRetentionRow{Month: month, Started: c.Started, Active: c.Active, PastDue: c.PastDue, Ended: c.Ended}
+		if c.Started > 0 {
+			r.Pct = c.Active * 100 / c.Started
+		}
+		return r
+	}
+	var rows []render.AdminRetentionRow
+	var total domain.PaidCohort
+	for i := len(cohorts) - 1; i >= 0; i-- {
+		c := cohorts[i]
+		if len(rows) < RetentionMonths {
+			rows = append(rows, row(c.Month.Format("Jan 2006"), c))
+		}
+		total.Started += c.Started
+		total.Active += c.Active
+		total.PastDue += c.PastDue
+		total.Ended += c.Ended
+	}
+	return rows, row("All months", total)
 }
 
 // cohortRow shows how many of a week's sign-ups reached each step.
