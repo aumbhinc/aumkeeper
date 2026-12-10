@@ -45,18 +45,21 @@ func NewTasksHandler(r *render.Renderer, tasks *services.TaskService, staff *ser
 // TaskNotices are the messages after a task change, keyed by the msg
 // parameter (shared with the staff page).
 var TaskNotices = map[string]string{
-	"task_added":         "Task added.",
-	"task_start":         "Task started.",
-	"task_done":          "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
-	"task_approve":       "Checked and approved. The task is done.",
-	"task_sendback":      "Sent back with your note.",
-	"task_reopen":        "Task reopened.",
-	"task_cancel":        "Task cancelled. It won't count for or against anyone.",
-	"task_deleted":       "Task deleted.",
-	"reviewed":           "Rating saved.",
-	"media_added":        "Added to the task.",
-	"media_removed":      "Removed from the task.",
-	"task_added_nomedia": "Task added, but its photos and videos couldn't be saved. Add them again from the task.",
+	"task_added":          "Task added.",
+	"task_start":          "Task started.",
+	"task_done":           "Task marked done. If it needs checking, it's now waiting for an owner or admin.",
+	"task_approve":        "Checked and approved. The task is done.",
+	"task_sendback":       "Sent back with your note.",
+	"task_reopen":         "Task reopened.",
+	"task_cancel":         "Task cancelled. It won't count for or against anyone.",
+	"task_deleted":        "Task deleted.",
+	"reviewed":            "Rating saved.",
+	"media_added":         "Added to the task.",
+	"media_removed":       "Removed from the task.",
+	"task_added_nomedia":  "Task added, but its photos and videos couldn't be saved. Add them again from the task.",
+	"task_issue_added":    "Issue added.",
+	"task_issue_resolved": "Issue resolved.",
+	"task_issue_reopened": "Issue reopened.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
@@ -74,6 +77,9 @@ var TaskErrors = map[string]string{
 	"media_none":            "Choose a photo or video, or paste a link.",
 	"media_full":            "A task can have up to 6 photos, videos and links. Remove one first.",
 	"media_forbidden":       "You can only remove what you added.",
+	"task_issue_title":      "Enter an issue title of 1 to 200 characters.",
+	"task_issue_missing":    "That task or issue no longer exists.",
+	"task_issue_closed":     "Issues can be changed while a task is assigned or in progress.",
 }
 
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +96,8 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.postMedia(w, r)
 	case r.Pattern == "POST /tasks/{id}/media/{mid}/delete" && h.Tasks != nil:
 		h.deleteMedia(w, r)
+	case r.Pattern == "POST /tasks/{id}/issues" || r.Pattern == "POST /tasks/{id}/issues/{issue}/status":
+		h.changeIssue(w, r)
 	case r.Method == http.MethodPost && r.PathValue("id") != "":
 		h.act(w, r)
 	default:
@@ -128,6 +136,10 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		view.Rows = TaskRows(tasks, h.Now(), config.BusinessLocation(r.Context(), h.Location))
 		AttachTaskMedia(r, h.Tasks, view.Rows)
+		if err := h.attachTaskIssues(r, view.Rows); err != nil {
+			log.Println("❌ list task issues:", err)
+			view.IssuesUnavailable = true
+		}
 	}
 
 	h.Renderer.OK(w, "tasks", &render.RenderData{

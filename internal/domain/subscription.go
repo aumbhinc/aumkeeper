@@ -143,8 +143,8 @@ var Plans = []PlanOption{
 		Key: PlanStandard, Name: "Standard", Rate: BillingRate{UnitCents: 6900, Interval: BillingMonth},
 		Summary: "Run AumKeeper yourself.",
 		Includes: []string{
-			"Every feature, now and in the future",
 			"Unlimited staff, products, customers and orders",
+			"Staff tasks with issue tracking and progress",
 			"Help by email",
 		},
 	},
