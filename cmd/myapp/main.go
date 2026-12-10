@@ -180,7 +180,7 @@ func main() {
 		Handler: httpsec.RequestID(httpsec.AccessLog(
 			alerts.Middleware(alerter, secureHandler(app, os.Getenv("APP_ENV") == "development")))),
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       120 * time.Second,
 	}
 
@@ -523,7 +523,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Billing is reachable even when saving is paused, so an ended trial
 	// can subscribe. The Stripe webhook is public and checks Stripe's
 	// signature instead of a session.
-	billingHandler := handlers.NewBillingHandler(renderer, billingService)
+	billingHandler := withDeadline(stripeBudget, handlers.NewBillingHandler(renderer, billingService))
 	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
 	// In-app feedback (any signed-in user, even read-only) and the team's
 	// inbox (ADMIN_EMAILS only).
@@ -534,7 +534,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/admin/feedback", feedbackHandler)
 	mux.Handle("/admin/feedback/", feedbackHandler)
 	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
-	mux.Handle("/stripe/webhook", handlers.NewStripeWebhookHandler(billingService))
+	mux.Handle("/stripe/webhook", withDeadline(stripeBudget, handlers.NewStripeWebhookHandler(billingService)))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
 	adminBilling := handlers.RequireWorkspace(onboardingService, handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
