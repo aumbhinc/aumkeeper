@@ -248,4 +248,90 @@ func TestTeamInvitations(t *testing.T) {
 	if members != 3 {
 		t.Errorf("Alice Bakery should have 3 members (alice, carol, gina), got %d", members)
 	}
+
+	// Removing people and changing roles.
+	userID := func(email string) string {
+		t.Helper()
+		var id int
+		if err := pool.QueryRow(ctx, "SELECT id FROM users WHERE email = $1", email).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return strconv.Itoa(id)
+	}
+	change := func(c *http.Cookie, action, email, role string) string {
+		t.Helper()
+		return do(c, http.MethodPost, "/team/"+action, url.Values{"user": {userID(email)}, "role": {role}}).Header().Get("Location")
+	}
+	roleOf := func(email string) (role string) {
+		t.Helper()
+		pool.QueryRow(ctx, "SELECT m.role FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE u.email = $1", email).Scan(&role)
+		return role
+	}
+	refused := func(who string, c *http.Cookie, action, email, role, code string) {
+		t.Helper()
+		before := roleOf(email)
+		if loc := change(c, action, email, role); loc != "/team?err="+code {
+			t.Errorf("%s: %q, want err=%s", who, loc, code)
+		}
+		if after := roleOf(email); after != before {
+			t.Errorf("%s: role changed from %q to %q", who, before, after)
+		}
+	}
+	refused("member removes admin", carol, "remove", "gina@example.com", "", "forbidden")
+	refused("member promotes self", carol, "role", "carol@example.com", "admin", "forbidden")
+	refused("admin removes owner", gina, "remove", "alice@example.com", "", "nochange")
+	refused("admin removes self", gina, "remove", "gina@example.com", "", "nochange")
+	refused("admin promotes member", gina, "role", "carol@example.com", "admin", "nochange")
+	refused("owner removes self", alice, "remove", "alice@example.com", "", "nochange")
+	refused("owner demotes self", alice, "role", "alice@example.com", "member", "nochange")
+	refused("owner grants owner", alice, "role", "carol@example.com", "owner", "role")
+	refused("other business removes", bob, "remove", "carol@example.com", "", "nomember")
+	refused("other business promotes", bob, "role", "carol@example.com", "admin", "nomember")
+
+	if page := do(carol, http.MethodGet, "/team", nil).Body.String(); strings.Contains(page, `action="/team/remove"`) {
+		t.Error("member should not see Remove")
+	}
+	ginaPage = do(gina, http.MethodGet, "/team", nil).Body.String()
+	if strings.Count(ginaPage, `action="/team/remove"`) != 1 || strings.Contains(ginaPage, `action="/team/role"`) {
+		t.Error("admin should be able to remove only carol, and change no roles")
+	}
+
+	// Demoting an admin cancels the invitations they sent.
+	invite(gina, "jan@example.com", "member")
+	janToken := lastToken("/invite")
+	if loc := change(alice, "role", "gina@example.com", "member"); loc != "/team?msg=changed" || roleOf("gina@example.com") != "member" {
+		t.Errorf("demote: %q", loc)
+	}
+	if rec := do(nil, http.MethodGet, "/invite?token="+janToken, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("demoted admin's invite: %d", rec.Code)
+	}
+	if loc := change(alice, "role", "gina@example.com", "admin"); loc != "/team?msg=changed" || roleOf("gina@example.com") != "admin" {
+		t.Errorf("promote: %q", loc)
+	}
+
+	// Removing someone signs them out and cancels their invitations.
+	invite(gina, "kim@example.com", "member")
+	kimToken := lastToken("/invite")
+	if loc := change(alice, "remove", "gina@example.com", ""); loc != "/team?msg=removed" || roleOf("gina@example.com") != "" {
+		t.Fatalf("remove: %q", loc)
+	}
+	if rec := do(gina, http.MethodGet, "/team", nil); rec.Code != http.StatusSeeOther {
+		t.Errorf("removed member's session still works: %d", rec.Code)
+	}
+	if rec := do(nil, http.MethodGet, "/invite?token="+kimToken, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("removed member's invite: %d", rec.Code)
+	}
+	var audited int
+	pool.QueryRow(ctx, `SELECT count(*) FROM audit_events
+		WHERE subject = 'role' AND action = 'delete' AND actor_label = 'alice@example.com'`).Scan(&audited)
+	if audited != 1 {
+		t.Errorf("removal should be in the audit history once, got %d", audited)
+	}
+	// They can be invited back.
+	if loc := invite(alice, "gina@example.com", "member"); loc != "/team?msg=sent" {
+		t.Errorf("re-invite: %q", loc)
+	}
+	if rec := do(nil, http.MethodPost, "/invite", url.Values{"token": {lastToken("/invite")}}); rec.Code != http.StatusSeeOther {
+		t.Errorf("rejoin: %d", rec.Code)
+	}
 }

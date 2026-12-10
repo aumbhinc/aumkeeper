@@ -50,7 +50,7 @@
         <div class="table-scroll" role="region" aria-label="Team members" tabindex="0">
         <table class="people">
             <thead>
-                <tr><th>Name</th><th class="hide-sm">Email</th><th>Role</th></tr>
+                <tr><th>Name</th><th class="hide-sm">Email</th><th>Role</th>{{ if .Team.CanManage }}<th>Manage</th>{{ end }}</tr>
             </thead>
             <tbody>
                 {{ range .Team.Members }}
@@ -58,6 +58,27 @@
                     <td>{{ .Name }}{{ if .You }} <span class="muted">(you)</span>{{ end }}</td>
                     <td class="hide-sm muted">{{ .Email }}</td>
                     <td><span class="badge {{ .Role }}">{{ .Role }}</span></td>
+                    {{ if $.Team.CanManage }}
+                    <td>
+                        {{ if .CanChangeRole }}
+                        <form method="POST" action="/team/role">
+                            <input type="hidden" name="user" value="{{ .ID }}">
+                            <input type="hidden" name="role" value="{{ if eq .Role "admin" }}member{{ else }}admin{{ end }}">
+                            <button class="link-button" type="submit">{{ if eq .Role "admin" }}Make member{{ else }}Make admin{{ end }}</button>
+                        </form>
+                        {{ end }}
+                        {{ if .CanRemove }}
+                        <details>
+                            <summary class="link-button">Remove</summary>
+                            <form method="POST" action="/team/remove">
+                                <input type="hidden" name="user" value="{{ .ID }}">
+                                <p class="muted">{{ .Name }} will lose access right away.</p>
+                                <button class="btn" type="submit">Yes, remove</button>
+                            </form>
+                        </details>
+                        {{ end }}
+                    </td>
+                    {{ end }}
                 </tr>
                 {{ end }}
             </tbody>

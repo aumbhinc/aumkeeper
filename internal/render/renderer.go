@@ -956,10 +956,14 @@ type TeamView struct {
 }
 
 type TeamMember struct {
+	ID    int
 	Name  string
 	Email string
 	Role  string
 	You   bool
+
+	CanRemove     bool
+	CanChangeRole bool
 }
 
 type TeamInvite struct {

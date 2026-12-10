@@ -28,13 +28,19 @@ func NewHomeHandler(renderer *render.Renderer) *HomeHandler {
 
 func (h *HomeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
+	// Mounted at "/", this also receives every path no other route claims.
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
 
 	q := r.URL.Query()
-	if h.Sessions != nil && r.URL.Path == "/" && q.Get("err") == "" && q.Get("msg") == "" {
+	if h.Sessions != nil && q.Get("err") == "" && q.Get("msg") == "" {
 		if c, err := r.Cookie(SessionCookie); err == nil {
 			if acct, err := h.Sessions.Account(r.Context(), c.Value); err == nil {
 				http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
