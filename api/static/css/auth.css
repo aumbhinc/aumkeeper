@@ -402,3 +402,34 @@ h2 {
         display: none;
     }
 }
+
+/* Keep wide records within their card and reachable by keyboard or touch. */
+.table-scroll {
+    max-inline-size: 100%;
+    overflow-x: auto;
+}
+
+.table-scroll th,
+.table-scroll td {
+    overflow-wrap: anywhere;
+}
+
+.table-scroll input {
+    max-inline-size: 100%;
+}
+
+@media (max-width: 600px) {
+    .workspace-auth-nav {
+        gap: 8px 16px;
+    }
+
+    .workspace-auth-nav .brand,
+    .workspace-auth-nav .nav-user {
+        min-inline-size: 0;
+        max-inline-size: 100%;
+    }
+
+    .workspace-auth-nav .nav-user .link-button {
+        min-block-size: 44px;
+    }
+}

@@ -89,8 +89,8 @@ func TestMyDayFlow(t *testing.T) {
 	}
 
 	// No staff record yet: a clear message.
-	if !strings.Contains(page(member), "isn't linked to a staff record") {
-		t.Fatal("unlinked member should be told what to do")
+	if body := page(member); !strings.Contains(body, "Ask your manager to use this email") || !strings.Contains(body, u.Email) {
+		t.Fatal("unlinked member should see which email to share with their manager")
 	}
 	sam, err := staffSvc.CreateStaff(ctx, domain.Staff{WorkspaceID: ws, FirstName: "Sam", LastName: "Lee", Role: "Cashier", Email: "sam@example.com", PhoneNumber: "555-123-4567"})
 	if err != nil {

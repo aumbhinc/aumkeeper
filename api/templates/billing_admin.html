@@ -24,6 +24,7 @@
     <section class="card">
         <h1>Plan orders</h1>
         <p class="lead">Orders paid in person. Enter the number of billing periods paid to activate a plan.</p>
+        <div class="table-scroll" role="region" aria-label="Subscription orders" tabindex="0">
         <table class="orders">
             <thead><tr><th>Business</th><th>Plan</th><th>Contact</th><th>Placed</th><th>Status</th></tr></thead>
             <tbody>
@@ -50,6 +51,7 @@
             {{ end }}
             </tbody>
         </table>
+        </div>
     </section>
     {{ end }}
 </main>

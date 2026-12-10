@@ -4,7 +4,7 @@
 <head>
 {{ template "auth_head" . }}
 <style>
-.drawer-grid{display:grid;gap:16px}
+.drawer-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .drawer-actions,.drawer-fields{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 .drawer-fields label{display:grid;gap:5px;min-width:0}
 .drawer-fields input,.drawer-note{box-sizing:border-box;max-width:100%;min-height:44px;padding:8px;font:inherit}

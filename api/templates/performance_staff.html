@@ -101,6 +101,7 @@
     <p class="muted small">Every rating is kept as it was given, with the name and position at the time.</p>
     {{ if .Reviews }}
     <div class="table-wrap">
+    <div class="table-scroll" role="region" aria-label="Task performance" tabindex="0">
     <table class="board">
         <thead><tr><th>Task</th><th>Completed</th><th>Overall</th>{{ range (index .Reviews 0).Scores }}<th class="num hide-sm">{{ .Label }}</th>{{ end }}<th class="hide-sm">Reviewer</th><th></th></tr></thead>
         <tbody>
@@ -118,6 +119,7 @@
         {{ end }}
         </tbody>
     </table>
+    </div>
     </div>
     {{ if ge (len .Reviews) .ReviewsMax }}<p class="muted small">Showing the latest {{ .ReviewsMax }} ratings.</p>{{ end }}
     {{ else }}
