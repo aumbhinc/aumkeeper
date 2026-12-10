@@ -49,7 +49,8 @@ a{color:inherit}
 .hero h1{font-size:clamp(38px,7vw,68px);line-height:1.04;letter-spacing:-.035em;font-weight:800;max-width:860px;margin:0 auto}
 .hero .lead{font-size:clamp(18px,2.4vw,21px);color:var(--muted);max-width:660px;margin:20px auto 32px}
 
-.signup{max-width:520px;margin:0 auto}
+.signup{max-width:520px;margin:0 auto;scroll-margin-top:80px}
+@media(max-width:760px){.signup{scroll-margin-top:116px}}
 .signup .row{display:flex;gap:10px}
 .signup input{flex:1;min-width:0;min-height:52px;padding:0 16px;font:inherit;font-size:17px;border:1px solid var(--line);border-radius:14px;background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
 .signup input:focus{border-color:var(--tint);box-shadow:0 0 0 4px rgba(10,102,255,.12)}
@@ -248,10 +249,15 @@ footer a:hover{color:var(--text)}
   const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
   addEventListener("scroll", onScroll, { passive: true }); onScroll();
 
-  // Buttons that lead to sign-up put the cursor in the email field.
-  document.querySelectorAll('a[href="#start"]').forEach(a => a.addEventListener("click", () => {
-    setTimeout(() => document.getElementById("email").focus({ preventScroll: true }), 400);
-  }));
+  const signup = document.getElementById("start");
+  const email = document.getElementById("email");
+  if (signup && email) {
+    document.querySelectorAll('a[href="#start"]').forEach(a => a.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      signup.style.scrollMarginTop = nav.offsetHeight + 12 + "px";
+      email.focus({ preventScroll: true });
+    }));
+  }
 
   const items = document.querySelectorAll(".reveal");
   if (!("IntersectionObserver" in window)) { items.forEach(el => el.classList.add("in")); return; }
