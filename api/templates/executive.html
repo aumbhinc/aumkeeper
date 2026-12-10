@@ -116,12 +116,16 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 <div class="kpis">
   <div class="kpi"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
   <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
-  <div class="kpi"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+  <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
   <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
   <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
   <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
   <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
 </div>
+
+{{ if or $v.MissingSalesCosts $v.MissingReturnCosts }}
+<div class="alert">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
+{{ end }}
 
 <section class="panel">
   <div class="panel-header"><div><div class="panel-title">Daily sales</div><div class="panel-sub">Fulfilled sales and reversals by business date</div></div></div>

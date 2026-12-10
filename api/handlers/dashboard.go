@@ -98,7 +98,7 @@ func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardVie
 		case "gross-loss":
 			item.Title, item.URL = "Gross loss", "/executive"
 		case "cost-coverage":
-			item.Title, item.URL = "Missing costs", "/executive"
+			item.Title, item.URL = "Missing costs", "/executive#gross-profit"
 		default:
 			item.Title = "Business exception"
 		}
@@ -214,9 +214,9 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	}
 	if o.Money && !o.MoneyFailed && o.Profit != nil && (o.Profit.MissingOrders > 0 || o.Profit.MissingReversals > 0) {
 		v.Attention = append(v.Attention, render.AttentionItem{
-			Icon: "receipt", Tone: "orange", Href: "/executive",
+			Icon: "receipt", Tone: "orange", Href: "/executive#gross-profit",
 			Title:  "Gross profit needs cost data",
-			Detail: "Review sales and returns with missing historical costs before relying on profit.",
+			Detail: fmt.Sprintf("Historical costs are missing for %s and %s.", plural(o.Profit.MissingOrders, "sale"), plural(o.Profit.MissingReversals, "return")),
 		})
 	}
 	if o.LongShifts > 0 {
