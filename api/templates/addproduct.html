@@ -5,95 +5,61 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
 <style>
-:root{
-  --primary:#2563eb; --danger:#dc2626;
-  --bg:#f4f7fb; --card:#fff; --border:#dbe4ee;
-  --text:#0f172a; --muted:#475569; --radius:20px;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
-.wrap{max-width:860px;margin:0 auto;padding:24px 20px 48px}
-.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
-h1{font-size:1.4rem;font-weight:650;margin:2px 0 18px}
-.back{font-size:13px;color:var(--muted);text-decoration:none}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 10px 30px rgba(15,23,42,.06)}
-.card h2{font-size:.95rem;margin:0 0 14px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.full{grid-column:1/-1}
-label{display:block;font-size:12px;font-weight:600;margin-bottom:6px}
-.hint{font-weight:400;color:var(--muted)}
-input,select,textarea{color:var(--text);width:100%;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;background:#fff}
-input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:var(--primary)}
-.invalid{border-color:var(--danger)}
-.field-error{color:var(--danger);font-size:12px;margin-top:4px}
-.alert{background:#fef2f2;border:1px solid #fecaca;color:var(--danger);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
-.buttons{display:flex;justify-content:flex-end;gap:10px}
-.btn{border:1px solid var(--border);background:#fff;color:var(--text);border-radius:999px;padding:10px 18px;font-size:14px;font-weight:500;cursor:pointer;text-decoration:none}
-.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-@media (max-width:640px){ .grid{grid-template-columns:1fr} }
-.picture{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-.picture-box{width:120px;height:120px;border-radius:14px;border:1px dashed var(--line,#e5e7eb);background:#f8fafc;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--muted);font-size:12px;text-align:center}
-.picture-box img{width:100%;height:100%;object-fit:cover}
-.picture-pick{display:inline-block;cursor:pointer;padding:9px 14px;border-radius:10px;border:1px solid #e5e7eb;background:#fff;font-size:13px;font-weight:600}
-.picture-pick:focus-within{outline:2px solid #2563eb;outline-offset:2px}
-.picture-pick input{position:absolute;width:1px;height:1px;opacity:0}
-.picture .hint{display:block;margin-top:6px}
-.picture-buttons{display:flex;gap:8px;flex-wrap:wrap}
-.camera-only{display:none}
-@media (pointer:coarse){.camera-only{display:inline-block}}
-
-/* Touch-friendly controls and narrow layouts. */
-.btn,.picture-pick{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
-input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
-.buttons{flex-wrap:wrap}
-@media(max-width:400px){.wrap{padding-inline:12px}.card{padding:16px}}
-.back{display:inline-flex;align-items:center;min-height:44px}
-@media(prefers-color-scheme:dark){
-  :root{color-scheme:dark;--bg:#121214;--card:#1c1c1e;--text:#f5f5f7;
-    --muted:#b2b2ba;--border:#45454a;--danger:#fca5a5}
-  input,select,textarea,.picture-pick,.btn{background:#26262a;border-color:var(--border);color:var(--text)}
-  .picture-box{background:#26262a;color:var(--muted);border-color:var(--border)}
-  .alert{background:#3a1d20;border-color:#74383c}
-}
+.product-form{max-width:860px}
+.product-form .hint{font-weight:400;color:var(--muted)}
+.product-form .error-msg a{color:inherit}
+.product-form .picture{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.product-form .picture-box{width:120px;height:120px;border-radius:14px;border:1px dashed var(--control-border);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:.875rem;text-align:center}
+.product-form .picture-box img{width:100%;height:100%;object-fit:cover}
+.product-form .picture-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.product-form .picture-pick{position:relative;margin:0}
+.product-form .picture-pick:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.product-form .picture-pick input{position:absolute;width:1px;height:1px;min-height:0;padding:0;opacity:0}
+.product-form .picture .field-hint{display:block}
+.product-form .camera-only{display:none}
+@media (pointer:coarse){.product-form .camera-only{display:inline-flex}}
 </style>
 {{ template "app_meta" . }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
-<div class="wrap">
-  <a class="back" href="{{ if .ProductFromSale }}/addorder{{ else }}/products{{ end }}">← {{ if .ProductFromSale }}New sale{{ else }}Products{{ end }}</a>
-  <div class="eyebrow" style="margin-top:14px">Inventory &amp; Catalog</div>
-  <h1>Add Product</h1>
+{{ $back := "/products" }}{{ if .ProductFromSale }}{{ $back = "/addorder" }}{{ end }}
+<main class="record-form product-form">
+  <header class="form-header">
+    <h1>Add Product</h1>
+    <a class="btn" href="{{ $back }}">Back to {{ if .ProductFromSale }}new sale{{ else }}products{{ end }}</a>
+  </header>
 
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
-    {{ with index .Errors "form" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
+    {{ with index .Errors "form" }}<div class="error-msg form-error" id="product-form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
 
     <div class="card">
-      <h2>Details</h2>
-      <div class="grid">
-        <div class="full">
+      <div class="card-header"><h2 class="card-title">Details</h2></div>
+      <div class="form-grid">
+        <div class="form-group form-row-full">
           <label for="name">Product name</label>
-          <input id="name" name="name"{{ if .ProductFromSale }} autofocus="autofocus"{{ end }} required maxlength="200" value="{{ .ProductForm.Name }}">
+          <input id="name" name="name"{{ if and .ProductFromSale (not .Errors) }} autofocus="autofocus"{{ end }} required maxlength="200" value="{{ .ProductForm.Name }}">
         </div>
-        <div>
+        <div class="form-group">
           <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
-          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if not .ProductFromSale }} autofocus="autofocus"{{ end }}>
-          {{ with index .Errors "barcodes" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if and (not .ProductFromSale) (not .Errors) }} autofocus="autofocus"{{ end }}{{ if index .Errors "barcodes" }} aria-invalid="true" aria-describedby="barcode-error"{{ end }}>
+          {{ with index .Errors "barcodes" }}<div class="error-msg" id="barcode-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
           <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code>
         </div>
-        <div>
+        <div class="form-group">
           <label for="brand">Brand</label>
           <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}">
         </div>
-        <div>
+        <div class="form-group">
           <label for="category">Category</label>
           <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}">
         </div>
-        <div class="full">
+        <div class="form-group form-row-full">
           <label for="description">Description</label>
           <textarea id="description" name="description" rows="3">{{ .ProductForm.Description }}</textarea>
         </div>
@@ -101,61 +67,61 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
     </div>
 
     <div class="card">
-      <h2>Picture <span class="hint">(optional)</span></h2>
+      <div class="card-header"><h2 class="card-title">Picture <span class="hint">(optional)</span></h2></div>
       <div class="picture">
         <div class="picture-box" id="picture-preview">No picture</div>
         <div>
           <div class="picture-buttons">
-            <label class="picture-pick camera-only">
+            <label class="btn picture-pick camera-only">
               Take photo
-              <input type="file" accept="image/*" capture="environment" data-image-source="image">
+              <input type="file" accept="image/*" capture="environment" data-image-source="image" aria-describedby="image-hint">
             </label>
-            <label class="picture-pick">
+            <label class="btn picture-pick">
               Choose picture
-              <input type="file" id="image" name="image" data-image-target accept="image/jpeg,image/png,image/gif,image/webp"{{ if index .Errors "image" }} aria-invalid="true" aria-describedby="image-error"{{ end }}>
+              <input type="file" id="image" name="image" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="image-hint{{ if index .Errors "image" }} image-error{{ end }}"{{ if index .Errors "image" }} aria-invalid="true"{{ end }}>
             </label>
           </div>
-          <span class="hint">JPEG, PNG, GIF or WebP, up to 5 MB.</span>
-          {{ with index .Errors "image" }}<div class="field-error" id="image-error">{{ . }}</div>{{ end }}
-          {{ if and .Errors (not (index .Errors "image")) }}<span class="hint">If you chose a picture, choose it again before saving.</span>{{ end }}
+          <span class="field-hint" id="image-hint">JPEG, PNG, GIF or WebP, up to 5 MB.</span>
+          {{ with index .Errors "image" }}<div class="error-msg" id="image-error">{{ . }}</div>{{ end }}
+          {{ if and .Errors (not (index .Errors "image")) }}<span class="field-hint">If you chose a picture, choose it again before saving.</span>{{ end }}
         </div>
       </div>
     </div>
 
     <div class="card">
-      <h2>Pricing &amp; stock</h2>
-      <div class="grid">
-        <div>
+      <div class="card-header"><h2 class="card-title">Pricing &amp; stock</h2></div>
+      <div class="form-grid">
+        <div class="form-group">
           <label for="price">Selling price ($)</label>
-          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ with index $.Errors "price" }} class="invalid" aria-invalid="true"{{ end }}>
-          {{ with index .Errors "price" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
+          {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
-          <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ with index $.Errors "wholesalePrice" }} class="invalid" aria-invalid="true"{{ end }}>
-          {{ with index .Errors "wholesalePrice" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ if index .Errors "wholesalePrice" }} aria-invalid="true" aria-describedby="wholesalePrice-error"{{ end }}>
+          {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="cost">Cost ($)</label>
-          <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ with index $.Errors "cost" }} class="invalid" aria-invalid="true"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="stockQuantity">Stock on hand</label>
-          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ with index $.Errors "stockQuantity" }} class="invalid" aria-invalid="true"{{ end }}>
-          {{ with index .Errors "stockQuantity" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>
+          {{ with index .Errors "stockQuantity" }}<div class="error-msg" id="stockQuantity-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="reorderLevel">Reorder level <span class="hint">(0 = not tracked)</span></label>
-          <input id="reorderLevel" name="reorderLevel" inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ with index $.Errors "reorderLevel" }} class="invalid" aria-invalid="true"{{ end }}>
-          {{ with index .Errors "reorderLevel" }}<div class="field-error">{{ . }}</div>{{ end }}
+          <input id="reorderLevel" name="reorderLevel" inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ if index .Errors "reorderLevel" }} aria-invalid="true" aria-describedby="reorderLevel-error"{{ end }}>
+          {{ with index .Errors "reorderLevel" }}<div class="error-msg" id="reorderLevel-error">{{ . }}</div>{{ end }}
         </div>
-        <div>
+        <div class="form-group">
           <label for="unit">Unit of measure</label>
           <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}">
         </div>
-        <div>
-          {{ if not .ProductFromSale }}
+        {{ if not .ProductFromSale }}
+        <div class="form-group">
           <label for="status">Status</label>
           {{ $st := .ProductForm.Status }}
           <select id="status" name="status">
@@ -163,23 +129,26 @@ input:not([type=file]),select,textarea{min-height:44px;font-size:16px}
             <option value="draft"{{ if eq $st "draft" }} selected{{ end }}>Draft (still setting it up)</option>
             <option value="inactive"{{ if eq $st "inactive" }} selected{{ end }}>Inactive</option>
           </select>
-          {{ end }}
         </div>
+        {{ end }}
       </div>
     </div>
 
-    <div class="buttons">
-      <a class="btn" href="{{ if .ProductFromSale }}/addorder{{ else }}/products{{ end }}">Cancel</a>
-      <button class="btn primary" type="submit">{{ if .ProductFromSale }}Save and return to sale{{ else }}Save product{{ end }}</button>
+    <div class="form-actions">
+      <a class="btn" href="{{ $back }}">Cancel</a>
+      <button class="btn btn-primary" type="submit">{{ if .ProductFromSale }}Save and return to sale{{ else }}Save product{{ end }}</button>
     </div>
   </form>
-</div>
+</main>
 {{ template "image_upload_script" }}
 <script>
 (function () {
+  var error = document.getElementById("product-form-error");
+  if (error) error.focus();
+
   // Stop duplicates early: say at once if a barcode or SKU is already used.
   document.querySelectorAll("[data-check-code]").forEach(function (el) {
-    var out = document.createElement("div"); out.className = "field-error"; out.setAttribute("role", "status"); out.hidden = true;
+    var out = document.createElement("div"); out.className = "error-msg"; out.setAttribute("role", "status"); out.hidden = true;
     el.parentNode.appendChild(out);
     function check() {
       var code = el.value.trim().split(/[\s,]+/)[0];

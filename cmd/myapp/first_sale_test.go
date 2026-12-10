@@ -165,12 +165,20 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	welcome := redirect("create workspace", post("/onboarding", setup, owner), "/dashboard?welcome=1")
 	page("owner dashboard", welcome, owner, "First Sale Shop")
 	page("empty sale", "/addorder", owner, `href="/addproduct?next=order"`)
-	page("product form from sale", "/addproduct?next=order", owner, "Product name", `action="/addproduct?next=order"`, "Save and return to sale")
+	page("product form from sale", "/addproduct?next=order", owner, "Product name", `class="record-form product-form"`, `action="/addproduct?next=order"`, "Save and return to sale")
 	invalidProduct := post("/addproduct?next=order", url.Values{"name": {"Breakfast Tea"}}, owner)
-	if invalidProduct.Code != http.StatusUnprocessableEntity || !strings.Contains(invalidProduct.Body.String(), "Enter at least 1 in stock") ||
-		!strings.Contains(invalidProduct.Body.String(), "Enter the selling price") ||
-		!strings.Contains(invalidProduct.Body.String(), `action="/addproduct?next=order"`) {
-		t.Fatal("sale product form should require price and stock while preserving the return path")
+	if invalidProduct.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("sale product form without price and stock: got status %d", invalidProduct.Code)
+	}
+	invalidPage := invalidProduct.Body.String()
+	for _, want := range []string{
+		"Enter at least 1 in stock", "Enter the selling price", `value="Breakfast Tea"`,
+		`action="/addproduct?next=order"`, `aria-invalid="true" aria-describedby="price-error"`,
+		`aria-invalid="true" aria-describedby="stockQuantity-error"`, `id="product-form-error" role="alert"`,
+	} {
+		if !strings.Contains(invalidPage, want) {
+			t.Fatalf("sale product validation page missing %q", want)
+		}
 	}
 	product := url.Values{"name": {"Breakfast Tea"}, "sku": {"START-TEA"}, "price": {"10.00"}, "cost": {"4.00"}, "stockQuantity": {"5"}}
 	salePath := redirect("add product and return to sale", post("/addproduct?next=order", product, owner), "/addorder?product=")
