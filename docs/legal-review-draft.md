@@ -2,9 +2,13 @@
 
 For Aumkeeper Inc. and counsel review under #41 and #146. The policy and terms below need approval, an effective date, and the publication checks in the last section.
 
+**Sample wording, not approved and not for publication.** Text in [square brackets] needs a decision or a fact from Aumkeeper Inc. or counsel. Everything else also needs counsel review.
+
 ## Privacy policy
 
 Aumkeeper Inc. of Louisiana operates AumKeeper. This policy describes how we handle information when you visit AumKeeper, sign in, manage a business workspace, or contact us.
+
+Effective date: [date]. Mailing address: [street, city, Louisiana ZIP].
 
 ### Information we handle
 
@@ -24,6 +28,39 @@ Businesses control the information they enter about their customers and staff. I
 Workspace owners and admins can download a ZIP export from **Your Data**. Owners can permanently delete their workspace from **Your Data** after resolving any active or past-due paid plan. Deleting a workspace removes its records and memberships from the live application, including workspace audit history. It leaves individual sign-ins available for other workspaces and records that the deletion occurred.
 
 Ending a trial or subscription does not itself delete a workspace. Workspace audit history stays available while the workspace exists. Backup copies and records subject to legal or financial retention requirements may have different retention periods. We will specify those periods and how they apply to legacy staff information in the approved policy.
+
+### Service providers
+
+- **Fly.io** hosts the application and database.
+- **[Email provider]** delivers sign-in, invitation, invoice and service emails.
+- **Stripe** processes card subscriptions.
+- **Google Fonts and jsDelivr** supply fonts and page files. Your browser contacts them directly, so they receive your IP address and browser details.
+
+We do not sell personal information or share it for targeted advertising. [Confirm. Revise before adding any advertising or analytics tag.]
+
+### Cookies and technical information
+
+We use a cookie to keep you signed in and, on online storefronts, a cookie that remembers your cart for up to one day. We use IP addresses to limit abusive requests, and they may appear in service logs.
+
+### How long we keep information
+
+- Workspace records: until the workspace owner deletes the workspace.
+- Backups: [number] days.
+- Service logs: [number] days.
+- Billing and support records: [period].
+- Previously collected staff Social Security numbers: [removed from the live database on (date); backup copies expire within (number) days].
+
+### Security
+
+We use measures such as encrypted connections, sign-in links instead of passwords, and role-based workspace access. No online service can guarantee security. If a breach affects your information, we will notify you as applicable law requires.
+
+### Your choices and requests
+
+You may ask to see, correct, delete or receive a copy of personal information we hold about you by writing to support@aumkeeper.com. We will verify your identity and respond within [number] days or the period the law requires. If a business entered the information, we will refer you to that business or help it respond.
+
+### Children and changes
+
+AumKeeper is for businesses and is not directed to children. Users must be at least [18]. We will post changes to this policy here with a new effective date and email workspace owners about material changes.
 
 ## Terms of service
 
@@ -46,6 +83,38 @@ Your business keeps ownership of the records you enter. You allow us to handle t
 ### Leaving AumKeeper and getting help
 
 Export your workspace records before deleting the workspace. Workspace deletion is permanent for your team. See the privacy policy for how we handle deletion and retention. For questions about your account, plan, or records, contact support@aumkeeper.com.
+
+### Acceptable use
+
+Do not break the law, access another workspace without permission, disrupt or probe the service, upload malicious code, send unsolicited messages, or resell the service without our written agreement.
+
+### Cancellation and refunds
+
+You can cancel at any time. Cancellation takes effect at the end of the paid period. [Payments are not refunded, including for partial months, except where the law requires.]
+
+### Suspension and ending service
+
+We may suspend or end access for non-payment, a serious or repeated breach of these terms, or a risk to the service or others. Where practical, we will give notice first and [number] days to export your records. If we stop offering AumKeeper, we will give at least [number] days' notice.
+
+### Changes to the service, price or terms
+
+We may improve or change the service. We will give at least [30] days' notice by email of a price increase or a material change to these terms. If you do not agree, you may cancel before it takes effect.
+
+### Disclaimer
+
+TO THE EXTENT THE LAW ALLOWS, AUMKEEPER IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT EXPRESS OR IMPLIED WARRANTIES, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SERVICE WILL BE UNINTERRUPTED OR ERROR-FREE. AUMKEEPER DOES NOT GIVE TAX, PAYROLL, ACCOUNTING OR LEGAL ADVICE.
+
+### Limit of liability
+
+TO THE EXTENT THE LAW ALLOWS, AUMKEEPER INC. IS NOT LIABLE FOR LOST PROFITS, LOST DATA OR INDIRECT OR CONSEQUENTIAL DAMAGES. OUR TOTAL LIABILITY FOR ALL CLAIMS IS LIMITED TO THE GREATER OF THE AMOUNT YOU PAID US IN THE 12 MONTHS BEFORE THE CLAIM OR USD [100].
+
+### Your responsibility for claims
+
+Your business will cover reasonable costs and damages from third-party claims arising from the records you enter, your unlawful use of the service, or your breach of these terms.
+
+### Governing law and disputes
+
+Louisiana law governs these terms, without regard to conflict-of-law rules. Disputes will be heard in the state or federal courts located in [parish], Louisiana. Before filing, each side will try for [30] days to resolve the dispute by writing to the other.
 
 ## Checks before publication
 
