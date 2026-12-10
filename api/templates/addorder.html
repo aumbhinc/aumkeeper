@@ -218,7 +218,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .primary:active{transform:scale(.98)}
 .primary[aria-disabled="true"]{background:var(--fill);color:var(--label-3);cursor:not-allowed;transform:none}
 .primary.go{background:var(--green)}
-.primary.go:hover{background:color-mix(in srgb,var(--green) 85%,#000)}
+.primary.go[aria-disabled="false"]:hover{background:color-mix(in srgb,var(--green) 85%,#000)}
+.primary.go[aria-disabled="true"]{background:var(--fill)}
 .primary .amt{font-variant-numeric:tabular-nums}
 .secondary{min-height:44px;border:0;border-radius:12px;background:var(--fill);font-size:15px;font-weight:600;color:var(--label)}
 .secondary:hover{background:var(--fill-2)}
@@ -493,7 +494,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div class="change" id="change" hidden aria-live="assertive"><small>Change due</small><div class="big num" id="changeAmt"></div></div>
           </div>
           <div class="t-foot">
-            <button type="button" class="primary go" id="complete" aria-disabled="true">Complete sale</button>
+            <button type="button" class="primary go" id="complete" aria-disabled="true">Add payment to complete</button>
+            <button type="button" class="secondary" id="payLater">Pay later</button>
           </div>
         </div>
       </aside>
@@ -993,7 +995,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     setMethod(S.method); renderPay();
     $("payErr").hidden = !form.dataset.payError; $("payErr").textContent = form.dataset.payError;
     form.dataset.payError = "";
-    setTimeout(() => $("tenderAmt").focus(), 30);
+    $("backToSale").focus({ preventScroll: true });
   };
   const closePay = () => { S.view = "sale"; ticket.dataset.view = "sale"; $("charge").focus(); };
   $("charge").addEventListener("click", openPay);
@@ -1080,7 +1082,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     document.querySelector(".methods").hidden = !r;
     const ready = !r && (S.tenders.length > 0 || P.total === 0);
     $("complete").setAttribute("aria-disabled", String(!ready || S.sending));
-    $("complete").textContent = S.sending ? "Completing…" : ready ? "Complete sale" + (ch ? " · give " + fmt(ch) + " change" : "") : "Complete sale";
+    $("complete").textContent = S.sending ? "Completing…" : ready ? "Complete sale" + (ch ? " · give " + fmt(ch) + " change" : "") : "Add payment to complete";
+    $("payLater").hidden = !r;
     renderQuick();
   };
 
@@ -1108,16 +1111,35 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const send = action => {
     if (S.sending) return;
     S.sending = true; saveDraft(); fill(action);
-    if (action === "charge") renderPay(); else { $("saveLater").textContent = "Saving…"; $("saveLater").setAttribute("aria-disabled", "true"); }
+    if (action === "charge") {
+      renderPay();
+    } else {
+      for (const b of [$("saveLater"), $("payLater")]) {
+        b.textContent = "Saving…";
+        b.disabled = true;
+      }
+    }
     form.submit();
   };
   $("complete").addEventListener("click", () => { if ($("complete").getAttribute("aria-disabled") !== "true") send("charge"); });
-  $("saveLater").addEventListener("click", () => {
+  const saveForLater = () => {
     const need = blocker();
     if (need) { toast(need, true); return; }
-    if (S.walkIn) { toast("Choose a customer to save an order for later", true); openPicker(true); return; }
+    if (S.tenders.length) {
+      const message = "Remove the added payments before saving this order for later.";
+      if (S.view === "pay") payErr(message); else toast(message, true);
+      return;
+    }
+    if (S.walkIn) {
+      if (S.view === "pay") closePay();
+      toast("Choose a customer to save an order for later", true);
+      openPicker(true);
+      return;
+    }
     send("save");
-  });
+  };
+  $("saveLater").addEventListener("click", saveForLater);
+  $("payLater").addEventListener("click", saveForLater);
   // Enter in a field must never place a sale by itself.
   form.addEventListener("submit", e => { if (!S.sending) e.preventDefault(); });
 
