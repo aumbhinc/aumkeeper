@@ -193,3 +193,14 @@ legend { padding: 0; font-weight: 650; }
     clip-path: inset(50%);
     white-space: nowrap;
 }
+
+/* Merchant-entered text must fit narrow cards, including long unbroken SKUs. */
+.commerce-card,
+.commerce-nav,
+.commerce-heading {
+    overflow-wrap: anywhere;
+}
+
+.commerce-quantity {
+    max-inline-size: 100%;
+}

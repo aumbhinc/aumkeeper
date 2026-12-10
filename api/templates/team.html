@@ -47,6 +47,7 @@
 
     <section class="card">
         <h2>Members</h2>
+        <div class="table-scroll" role="region" aria-label="Team members" tabindex="0">
         <table class="people">
             <thead>
                 <tr><th>Name</th><th class="hide-sm">Email</th><th>Role</th></tr>
@@ -61,11 +62,13 @@
                 {{ end }}
             </tbody>
         </table>
+        </div>
     </section>
 
     <section class="card">
         <h2>Pending invitations</h2>
         {{ if .Team.Invites }}
+        <div class="table-scroll" role="region" aria-label="Pending invitations" tabindex="0">
         <table class="people">
             <thead>
                 <tr><th>Email</th><th>Role</th><th class="hide-sm">Expires</th>{{ if .Team.CanManage }}<th></th>{{ end }}</tr>
@@ -92,6 +95,7 @@
                 {{ end }}
             </tbody>
         </table>
+        </div>
         {{ else }}
         <p class="empty">No pending invitations.</p>
         {{ end }}
