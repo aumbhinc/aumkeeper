@@ -46,6 +46,7 @@
     {{ else if not .HasRecord }}
     <p class="empty">You're signed in{{ with .Account.Email }} as <strong>{{ . }}</strong>{{ end }}. {{ if .CanManage }}Add or update your record in the <a href="/staffs">Staff Directory</a> with this email to see your shifts and tasks.{{ else }}Ask your manager to use this email on your staff record so your shifts and tasks appear here.{{ end }}</p>
     {{ else }}
+    <a class="btn" href="/performance">Ratings &amp; scorecards</a>
     <form method="POST" action="/myday/clock" class="clock{{ if .OnClock }} on{{ end }}">
       <div class="state">
         <b><span class="dot" aria-hidden="true"></span>{{ if .OnClock }}On the clock{{ else }}Not clocked in{{ end }}</b>
