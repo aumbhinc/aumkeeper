@@ -140,14 +140,16 @@
 
 
                     <div class="form-group">
-                        <label for="email">Email Address</label>
+                        <label for="email">Staff sign-in email</label>
+                        <p id="staff-email-help">Use the same email you invite through <a href="/team">Team</a>.</p>
                         <input
                             type="email"
                             id="email"
                             name="email"
-                            value="{{ .FormData.Email }}" required
+                            value="{{ .FormData.Email }}" autocomplete="email" autocapitalize="none" spellcheck="false" required
                             autocomplete="off" maxlength="200"
-                            {{ with index .Errors "email" }}aria-invalid="true" aria-describedby="email-error"{{ end }}
+                            aria-describedby="staff-email-help{{ with index .Errors "email" }} email-error{{ end }}"
+                            {{ with index .Errors "email" }}aria-invalid="true"{{ end }}
                         />
                         {{ with index .Errors "email" }}
                         <div class="error-msg" id="email-error">{{ . }}</div>

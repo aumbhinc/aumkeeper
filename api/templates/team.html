@@ -19,14 +19,14 @@
     <section class="card">
         <h1>Invite people</h1>
         <p class="lead">
-            Give a manager or partner access to {{ .Account.WorkspaceName }}.
+            Invite staff and managers to {{ .Account.WorkspaceName }}. Each person signs in from their own inbox.
             {{ if .Team.IsOwner }}Admins can invite members; only you can invite admins.{{ else }}As an admin you can invite members. Ask the owner to add admins.{{ end }}
         </p>
         <form method="POST" action="/team/invite">
             <div class="invite-row">
                 <div class="field">
                     <label for="inviteEmail">Email</label>
-                    <input id="inviteEmail" name="email" type="email" autocomplete="off"
+                    <input id="inviteEmail" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="staff-invite-help"
                            maxlength="254" value="{{ .Team.InviteEmail }}" required>
                 </div>
                 <div class="field">
@@ -41,6 +41,7 @@
                 <button class="btn btn-primary" type="submit">Send invite</button>
             </div>
         </form>
+        <p id="staff-invite-help" class="muted">For staff, choose Member and use the same email in the <a href="/staffs">Staff Directory</a> so My Day can show their shifts and tasks.</p>
     </section>
     {{ end }}
 

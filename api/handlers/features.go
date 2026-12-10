@@ -247,7 +247,7 @@ var featurePages = map[string]featureContent{
 				{Title: "Scorecards and leaderboard", Body: "Average rating, tasks completed and on-time rate for each person, ranked and filterable, with trends over time."},
 				{Title: "Training plans", Body: "Step-by-step plans with videos and photos, assigned as training tasks."},
 				{Title: "Staff records", Body: "Role, contact details, wage, and pay frequency for gross payroll preparation."},
-				{Title: "Roles", Body: "Owners and admins manage the team, rate work and see scorecards. Ratings stay private to them."},
+				{Title: "Roles", Body: "Staff can rate teammates and view their own scorecards. Owners and admins can view team-wide scores and see who submitted each rating."},
 			},
 			FAQ: []pt{
 				{Title: "Does every staff member need an account?", Body: "No. Staff records and sign-ins are separate. Invite the people who should use the app; everyone else can still get tasks, clock in and have a scorecard."},
