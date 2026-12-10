@@ -21,6 +21,12 @@ type AdminOverviewView struct {
 	// ActivationTotal sums every cohort shown.
 	ActivationTotal AdminCohortRow
 
+	// Retention is monthly cohorts of businesses by their first in-person
+	// payment, newest first; RetentionTotal sums every month, not only
+	// the ones shown.
+	Retention      []AdminRetentionRow
+	RetentionTotal AdminRetentionRow
+
 	TrialsEnding []AdminBusinessRow
 	Filters      []AdminFilter
 	Businesses   []AdminBusinessRow
@@ -90,4 +96,12 @@ type AdminBusinessRow struct {
 type AdminStuckRow struct {
 	Email, When, Step string
 	Clicked           bool
+}
+
+// AdminRetentionRow is one month of first in-person payments and where
+// those businesses stand now. Pct is Active of Started.
+type AdminRetentionRow struct {
+	Month                           string // e.g. "Dec 2026"
+	Started, Active, PastDue, Ended int
+	Pct                             int
 }
