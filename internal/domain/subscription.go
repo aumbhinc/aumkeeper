@@ -8,6 +8,28 @@ import (
 // TrialLength is how long a new workspace can use AumKeeper for free.
 const TrialLength = 14 * 24 * time.Hour
 
+// LaunchFreeUntil is the end of the free launch special: a workspace
+// created before it uses AumKeeper free until it, however much longer that
+// is than TrialLength. The zero time means no special is running. It is set
+// once at startup (LAUNCH_FREE_UNTIL) and read-only after that.
+var LaunchFreeUntil time.Time
+
+// LaunchSpecialActive reports whether the launch special is open at now.
+func LaunchSpecialActive(now time.Time) bool {
+	return now.Before(LaunchFreeUntil)
+}
+
+// TrialEndFor is when the free trial of a workspace created at created
+// ends: TrialLength later, or at LaunchFreeUntil if the workspace joined
+// during the launch special and that is later.
+func TrialEndFor(created time.Time) time.Time {
+	end := created.Add(TrialLength)
+	if created.Before(LaunchFreeUntil) && LaunchFreeUntil.After(end) {
+		return LaunchFreeUntil
+	}
+	return end
+}
+
 // Subscription statuses. They match Stripe's names so billing can copy
 // Stripe's status straight across.
 const (

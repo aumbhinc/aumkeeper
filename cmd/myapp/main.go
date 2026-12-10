@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
@@ -38,6 +39,13 @@ func main() {
 	log.Println("🔄 Starting AumKeeper server...")
 
 	_ = godotenv.Load()
+
+	// Free launch special: workspaces that join before LAUNCH_FREE_UNTIL
+	// use AumKeeper free until then.
+	domain.LaunchFreeUntil = config.LaunchFreeUntil(config.Location())
+	if domain.LaunchSpecialActive(time.Now()) {
+		log.Printf("🎉 Launch special on: free until %s", domain.LaunchFreeUntil.Format(time.RFC3339))
+	}
 
 	// Error alerts go to ALERT_EMAILS (or ADMIN_EMAILS) through SMTP.
 	alerter := alerts.New(mail.FromEnv(),
@@ -127,6 +135,15 @@ func main() {
 				return // shutting down
 			}
 			log.Println("✅ Postgres connected, schema up to date")
+			if domain.LaunchSpecialActive(time.Now()) {
+				// Existing trials get the launch special too.
+				n, err := repository.ExtendTrialsForLaunch(ctx, repository.New(pool), domain.LaunchFreeUntil)
+				if err != nil {
+					log.Printf("⚠️ launch special: %v", err)
+				} else if n > 0 {
+					log.Printf("🎉 Launch special: extended %d existing trial(s)", n)
+				}
+			}
 			app.set(buildRoutes(renderer, pool))
 			log.Println("✅ Services initialized (DB mode)")
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))

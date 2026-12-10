@@ -96,10 +96,10 @@ func (r *subscriptionRepository) SetStripeCustomer(ctx context.Context, workspac
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO subscriptions (workspace_id, status, plan, trial_ends_at, stripe_customer_id)
-		SELECT id, 'trialing', 'trial', created_at + $3::interval, $2 FROM workspaces WHERE id = $1
+		SELECT id, 'trialing', 'trial', `+trialEndSQL("created_at", "$3", "$4")+`, $2 FROM workspaces WHERE id = $1
 		ON CONFLICT (workspace_id) DO UPDATE
 		SET stripe_customer_id = EXCLUDED.stripe_customer_id, updated_at = NOW()`,
-		workspaceID, customerID, domain.TrialLength)
+		workspaceID, customerID, domain.TrialLength, launchFreeUntilArg())
 	if err != nil {
 		return fmt.Errorf("set stripe customer: %w", err)
 	}

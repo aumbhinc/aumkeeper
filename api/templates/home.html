@@ -91,7 +91,7 @@
 
 <section class="block alt" id="pricing">
   <div class="wrap">
-    <div class="head reveal"><h2>Simple pricing.</h2><p>Start free for 14 days with everything unlocked. Choose a plan when you're ready.</p></div>
+    <div class="head reveal"><h2>Simple pricing.</h2><p>{{ with launchFreeUntil }}Launch special: start now and use everything free until {{ . }}.{{ else }}Start free for 14 days with everything unlocked.{{ end }} Choose a plan when you're ready.</p></div>
     <div class="plans">
       <div class="plan reveal">
         <h3>Standard</h3>
@@ -126,15 +126,15 @@
   <div class="wrap">
     <div class="head reveal"><h2>Questions, answered.</h2></div>
     <div class="faq">
-      <details><summary>Do I need a card to try it?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>No. Sign up with your email and you get 14 days with every feature unlocked. No card, no password.</p></details>
+      <details><summary>Do I need a card to try it?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>No. Sign up with your email and you get {{ with launchFreeUntil }}every feature free until {{ . }} with our launch special{{ else }}14 days with every feature unlocked{{ end }}. No card, no password.</p></details>
       <details><summary>What happens when the trial ends?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Nothing is deleted. You can still see everything; saving changes pauses until you choose a plan.</p></details>
-      <details><summary>Can I pay in person?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes, for either plan. Place an order under Billing and we'll contact you to take payment, then switch your plan on. You can also pay by card online.</p></details>
+      <details><summary>Can I pay in person?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes, for either plan. Place an order under Billing and we'll contact you to take payment, then switch your plan on.{{ if cardPayments }} You can also pay by card online.{{ end }}</p></details>
       <details><summary>How is the Specialist plan priced?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>$500 a week for each location. It includes everything in Standard, plus a dedicated product specialist who trains your staff on site and helps with daily store operations.</p></details>
       <details><summary>Does it work on my phone?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. AumKeeper runs in your phone's browser, with nothing to install. Add it to your home screen for one-tap access.</p></details>
       <details><summary>Can customers pay an invoice in parts?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. Record each payment as it comes in, by cash, card, check, bank transfer, Zelle, Venmo, Cash App, PayPal or anything else. AumKeeper keeps the balance, and the invoice is marked paid when it's settled.</p></details>
       <details><summary>Does stock update by itself?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Yes. Every order takes its items out of stock, a cancelled order puts them back, and the dashboard warns you when something runs low.</p></details>
       <details><summary>Is my staff's information safe?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>AumKeeper uses one-time email links for sign-in and keeps each business’s data separate. The staff form omits Social Security numbers. Staff can see their own scorecards. Only owners and admins can view team-wide scores and see who submitted each rating.</p></details>
-      <details><summary>Can I cancel?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>Card plans can be cancelled any time from Billing. In-person plans simply run until the end of the period you paid for.</p></details>
+      <details><summary>Can I cancel?<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></summary><p>{{ if cardPayments }}Card plans can be cancelled any time from Billing. In-person plans simply run until the end of the period you paid for.{{ else }}Yes. Plans run until the end of the period you paid for, with nothing to cancel.{{ end }}</p></details>
     </div>
   </div>
 </section>
@@ -142,7 +142,7 @@
 <section class="closing alt">
   <div class="wrap reveal">
     <h2>Take control of your business. Build a stronger bottom line.</h2>
-    <p>Try AumKeeper free for 14 days. No credit card required.</p>
+    <p>{{ with launchFreeUntil }}Launch special: try AumKeeper free until {{ . }}.{{ else }}Try AumKeeper free for 14 days.{{ end }} No credit card required.</p>
     <a class="btn primary" href="#start" style="min-width:220px">Start free trial</a>
   </div>
 </section>

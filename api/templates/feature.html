@@ -90,7 +90,7 @@
 <section class="closing">
   <div class="wrap reveal">
     <h2>{{ $f.Closing }}</h2>
-    <p>Free for 14 days, every feature included. Then $69 a month.</p>
+    <p>{{ with launchFreeUntil }}Launch special: free until {{ . }}{{ else }}Free for 14 days{{ end }}, every feature included. Then $69 a month.</p>
     <a class="btn primary" href="#start" style="min-width:220px">Start free trial</a>
     <a class="alt-link" href="/#pricing">See pricing and plans</a>
   </div>
