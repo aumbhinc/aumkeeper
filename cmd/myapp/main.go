@@ -543,6 +543,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminOverview := handlers.RequireWorkspace(onboardingService, handlers.NewAdminHandler(renderer, adminService, billingService, config.Location()))
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
+	mux.Handle("GET /admin/users", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 
