@@ -78,6 +78,9 @@ func taskFieldErrors(t domain.Task) TaskErrors {
 	if t.StaffID < 0 {
 		errs["staff"] = "Choose a staff member."
 	}
+	if !domain.ValidTaskRepeat(t.Repeat) {
+		errs["repeat"] = "Choose how often it repeats."
+	}
 	return errs
 }
 
@@ -144,6 +147,14 @@ func (s *TaskService) SetTaskIssueResolved(ctx context.Context, workspaceID, tas
 	return translateTaskErr(s.repo.SetIssueResolved(ctx, workspaceID, taskID, issueID, resolved))
 }
 
+// DeleteTaskIssue removes an issue added by mistake while the task is open.
+func (s *TaskService) DeleteTaskIssue(ctx context.Context, workspaceID, taskID, issueID int) error {
+	if workspaceID <= 0 || taskID <= 0 || issueID <= 0 {
+		return ErrTaskNotFound
+	}
+	return translateTaskErr(s.repo.DeleteIssue(ctx, workspaceID, taskID, issueID))
+}
+
 // RecentTasks returns unfinished tasks plus those finished in the last
 // TaskDoneWindow, for the staff page.
 func (s *TaskService) RecentTasks(ctx context.Context, workspaceID int) ([]domain.Task, error) {
@@ -170,7 +181,13 @@ func (s *TaskService) ApplyAction(ctx context.Context, workspaceID, id int, acti
 	if workspaceID <= 0 || id <= 0 {
 		return ErrTaskNotFound
 	}
-	return translateTaskErr(s.repo.SetStatus(ctx, workspaceID, id, status, s.now()))
+	if err := s.repo.SetStatus(ctx, workspaceID, id, status, s.now()); err != nil {
+		return translateTaskErr(err)
+	}
+	if status == domain.TaskDone {
+		s.spawnRepeat(ctx, workspaceID, id)
+	}
+	return nil
 }
 
 // CancelTask calls off an unfinished task. Cancelled tasks are left out of
@@ -183,7 +200,11 @@ func (s *TaskService) CancelTask(ctx context.Context, workspaceID, id int, reaso
 	if utf8.RuneCountInString(reason) > TaskCancelReasonMax {
 		reason = string([]rune(reason)[:TaskCancelReasonMax])
 	}
-	return translateTaskErr(s.repo.Cancel(ctx, workspaceID, id, reason, s.now()))
+	if err := s.repo.Cancel(ctx, workspaceID, id, reason, s.now()); err != nil {
+		return translateTaskErr(err)
+	}
+	s.spawnRepeat(ctx, workspaceID, id)
+	return nil
 }
 
 // GetTask returns one task in the workspace.
@@ -226,5 +247,11 @@ func (s *TaskService) CheckTask(ctx context.Context, workspaceID, id int, approv
 	if utf8.RuneCountInString(note) > 500 {
 		note = string([]rune(note)[:500])
 	}
-	return translateTaskErr(s.repo.Check(ctx, workspaceID, id, approve, note, by.ID, s.now()))
+	if err := s.repo.Check(ctx, workspaceID, id, approve, note, by.ID, s.now()); err != nil {
+		return translateTaskErr(err)
+	}
+	if approve {
+		s.spawnRepeat(ctx, workspaceID, id)
+	}
+	return nil
 }

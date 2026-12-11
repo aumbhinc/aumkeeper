@@ -9,8 +9,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/billing"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -263,8 +265,8 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 	for _, p := range domain.Plans {
 		view.Plans = append(view.Plans, render.BillingPlan{
 			Key: p.Key, Name: p.Name, Price: wholeDollars(p.Rate.UnitCents), Interval: string(p.Rate.Interval), PerLocation: p.PerLocation,
-			Summary: p.Summary, Includes: p.Includes, CardEnabled: h.Service.CardEnabled(p.Key),
-			Current: view.Paid && sub.Plan == p.Key,
+			Summary: p.Summary, Includes: p.Includes, CardEnabled: p.Available() && h.Service.CardEnabled(p.Key),
+			Current: view.Paid && sub.Plan == p.Key, ComingSoon: !p.Available(),
 		})
 	}
 	q := r.URL.Query()
@@ -295,8 +297,13 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		if offer, err := h.Service.LaunchOffer(r.Context(), acct.Workspace.ID); err != nil {
 			log.Println("❌ launch offer:", err)
 		} else if offer.Eligible {
+			standard, _ := domain.PlanByKey(domain.PlanStandard)
 			view.LaunchOffer = &render.BillingLaunchOffer{
-				Fee: wholeDollars(domain.LaunchOfferFeeCents), Months: domain.LaunchOfferMonths, SpotsLeft: offer.SpotsLeft,
+				Fee: wholeDollars(offer.FeeCents), Regular: wholeDollars(domain.FirstYearFeeCents),
+				Months: domain.LaunchOfferMonths, Monthly: wholeDollars(standard.Rate.UnitCents),
+			}
+			if !offer.SignupPriceEnds.IsZero() {
+				view.LaunchOffer.SignupEnds = offer.SignupPriceEnds.In(config.BusinessLocation(r.Context(), time.UTC)).Format("Jan 2")
 			}
 		}
 	}

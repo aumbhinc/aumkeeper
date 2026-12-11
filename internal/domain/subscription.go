@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// TrialLength is how long a new workspace can use AumKeeper for free.
-const TrialLength = 14 * 24 * time.Hour
+// TrialLength is how long a new workspace can use AumKeeper for free: one
+// month.
+const TrialLength = 30 * 24 * time.Hour
 
 // Subscription statuses. They match Stripe's names so billing can copy
 // Stripe's status straight across.
@@ -163,20 +164,43 @@ var Plans = []PlanOption{
 	},
 }
 
-// Launch offer: the first LaunchOfferSpots businesses pay a one-time
-// LaunchOfferFeeCents start fee, in person, for their first
-// LaunchOfferMonths of Standard. After that they renew at Standard's
-// normal monthly price.
+// First year of Standard: a business that never paid before pays one
+// start fee, in person, for its first LaunchOfferMonths. The fee is
+// FirstYearFeeCents, or SignupFeeCents when the order is placed within
+// SignupPriceWindow of creating the business. After that year it renews at
+// Standard's normal monthly price.
 const (
-	LaunchOfferSpots    = 100
-	LaunchOfferFeeCents = 6900
-	LaunchOfferMonths   = 12
+	FirstYearFeeCents = 16900
+	SignupFeeCents    = 6900
+	SignupPriceWindow = 7 * 24 * time.Hour
+	LaunchOfferMonths = 12
 )
 
-// LaunchOffer is whether a workspace can claim the launch offer now.
+// FirstYearFee is the start fee for an order placed at `at` by a business
+// created at `created`.
+func FirstYearFee(created, at time.Time) int {
+	if at.Before(created.Add(SignupPriceWindow)) {
+		return SignupFeeCents
+	}
+	return FirstYearFeeCents
+}
+
+// LaunchOffer is whether a workspace can order its first year now, and at
+// what price.
 type LaunchOffer struct {
-	SpotsLeft int  // of LaunchOfferSpots, for everyone
-	Eligible  bool // this workspace may claim one (spots left, never paid, not claimed)
+	Eligible bool // never paid and no first-year order already open or paid
+	FeeCents int  // the start fee if ordered now
+	// SignupPriceEnds is when the sign-up price ends (zero once it has).
+	SignupPriceEnds time.Time
+}
+
+// SpecialistComingSoon keeps the Specialist plan on show as "Coming soon",
+// with no price, and refuses orders and checkouts for it.
+var SpecialistComingSoon = true
+
+// Available reports whether the plan can be ordered or bought now.
+func (p PlanOption) Available() bool {
+	return !(p.Key == PlanSpecialist && SpecialistComingSoon)
 }
 
 // PlanByKey returns a plan by its key.

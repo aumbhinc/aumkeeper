@@ -53,7 +53,7 @@ func (s *MyDayService) Day(ctx context.Context, acct domain.Account) (MyDay, err
 	ws := acct.Workspace.ID
 	d.Today = config.BusinessDate(time.Now(), config.BusinessLocation(ctx, s.loc))
 
-	id, name, role, err := s.repo.StaffForUser(ctx, ws, acct.User.ID, acct.User.Email)
+	id, name, role, err := s.staffFor(ctx, acct)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 	case err != nil:
@@ -87,7 +87,7 @@ func (s *MyDayService) Clock(ctx context.Context, acct domain.Account, in bool) 
 	if acct.Workspace == nil {
 		return ErrNoWorkspace
 	}
-	id, _, _, err := s.repo.StaffForUser(ctx, acct.Workspace.ID, acct.User.ID, acct.User.Email)
+	id, _, _, err := s.staffFor(ctx, acct)
 	if errors.Is(err, repository.ErrNotFound) {
 		return ErrNoStaffRecord
 	}
@@ -100,4 +100,14 @@ func (s *MyDayService) Clock(ctx context.Context, acct domain.Account, in bool) 
 		_, err = s.clock.ClockOut(ctx, acct.Workspace.ID, id)
 	}
 	return err
+}
+
+// staffFor finds the signed-in person's staff record: the one they signed
+// in as on a store device, or the one linked to their login.
+func (s *MyDayService) staffFor(ctx context.Context, acct domain.Account) (int, string, string, error) {
+	if acct.IsStore() {
+		name, role, err := s.repo.StaffByID(ctx, acct.Workspace.ID, acct.StoreStaffID)
+		return acct.StoreStaffID, name, role, err
+	}
+	return s.repo.StaffForUser(ctx, acct.Workspace.ID, acct.User.ID, acct.User.Email)
 }

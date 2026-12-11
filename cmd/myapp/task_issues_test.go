@@ -93,7 +93,7 @@ func TestTaskIssueProgressOnStandard(t *testing.T) {
 	assertProgress := func(percent, resolved int) {
 		t.Helper()
 		body := page("/tasks", ownerSession)
-		want := []string{"Issues · " + strconv.Itoa(percent) + "%", strconv.Itoa(resolved) + " of 3 resolved", `value="` + strconv.Itoa(percent) + `" aria-labelledby="issue-progress-` + id + `"`}
+		want := []string{`<span class="issue-head">Issues</span>`, strconv.Itoa(resolved) + " of 3 resolved", `value="` + strconv.Itoa(percent) + `" aria-labelledby="issue-progress-` + id + `"`}
 		for _, marker := range want {
 			if !strings.Contains(body, marker) {
 				t.Fatalf("expected %q in task progress", marker)
@@ -137,13 +137,47 @@ func TestTaskIssueProgressOnStandard(t *testing.T) {
 	redirect(ownerSession, issuePath+suffix, url.Values{"status": {"open"}}, "msg", "task_issue_reopened")
 	assertProgress(66, 2)
 
+	// Staff work from My Day: issues on their own tasks show there, and
+	// resolving one returns them to My Day.
+	var staffID int
+	if err := pool.QueryRow(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, status)
+		VALUES ($1, 'Pat', 'Owner', 'Manager', $2, 'active') RETURNING id`, owner.Workspace.ID, owner.User.Email).Scan(&staffID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE tasks SET staff_id = $1 WHERE id = $2", staffID, taskID); err != nil {
+		t.Fatal(err)
+	}
+	myDay := page("/myday", ownerSession)
+	if !strings.Contains(myDay, "Restock bags") || !strings.Contains(myDay, "2 of 3 resolved") || !strings.Contains(myDay, `action="`+issuePath+`"`) {
+		t.Fatal("My Day should show the task's issues with the add form")
+	}
+	rec := do(ownerSession, http.MethodPost, issuePath+suffix, url.Values{"status": {"resolved"}, "next": {"/myday"}})
+	if u, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusSeeOther || u.Path != "/myday" || u.Query().Get("msg") != "task_issue_resolved" {
+		t.Fatalf("resolve from My Day: got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// An issue added by mistake can be deleted while the task is open, but
+	// not from another workspace or another task.
+	redirect(ownerSession, issuePath, url.Values{"title": {"Typo issue"}}, "msg", "task_issue_added")
+	issueRows, err = tasks.TaskIssues(ctx, owner.Workspace.ID, []int{taskID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	typo := strconv.Itoa(issueRows[taskID][len(issueRows[taskID])-1].ID)
+	redirect(neighborSession, issuePath+"/"+typo+"/delete", nil, "err", "task_issue_missing")
+	redirect(ownerSession, "/tasks/"+second+"/issues/"+typo+"/delete", nil, "err", "task_issue_missing")
+	redirect(ownerSession, issuePath+"/"+typo+"/delete", nil, "msg", "task_issue_deleted")
+	redirect(ownerSession, issuePath+"/"+typo+"/delete", nil, "err", "task_issue_missing")
+	assertProgress(100, 3)
+
 	redirect(ownerSession, "/tasks/"+id+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
 	done := page("/tasks?status=done", ownerSession)
-	if !strings.Contains(done, "2 of 3 resolved") || strings.Contains(done, `action="`+issuePath+`"`) {
+	if !strings.Contains(done, "3 of 3 resolved") || strings.Contains(done, `action="`+issuePath+`"`) || strings.Contains(done, issuePath+"/"+strconv.Itoa(issues[0].ID)+"/delete") {
 		t.Fatal("the completed task should retain its issue history and hide the add form")
 	}
 	redirect(ownerSession, issuePath+suffix, resolve, "err", "task_issue_closed")
 	redirect(ownerSession, issuePath, url.Values{"title": {"After completion"}}, "err", "task_issue_closed")
+	redirect(ownerSession, issuePath+"/"+strconv.Itoa(issues[0].ID)+"/delete", nil, "err", "task_issue_closed")
 	redirect(ownerSession, "/tasks/"+id+"/delete", nil, "msg", "task_deleted")
 	var remaining int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM task_issues WHERE task_id = $1", taskID).Scan(&remaining); err != nil || remaining != 0 {

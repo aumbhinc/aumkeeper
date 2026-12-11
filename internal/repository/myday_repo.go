@@ -15,6 +15,8 @@ type MyDayRepository interface {
 	// whose email matches (case-insensitive) and returns it. ErrNotFound
 	// when there is no match.
 	StaffForUser(ctx context.Context, workspaceID, userID int, email string) (id int, name, role string, err error)
+	// StaffByID returns an active staff record of the workspace.
+	StaffByID(ctx context.Context, workspaceID, staffID int) (name, role string, err error)
 }
 
 type myDayRepository struct{ repos *Repositories }
@@ -50,4 +52,18 @@ func (r *myDayRepository) StaffForUser(ctx context.Context, workspaceID, userID 
 		return 0, "", "", fmt.Errorf("link staff to user: %w", err)
 	}
 	return id, name, role, nil
+}
+
+func (r *myDayRepository) StaffByID(ctx context.Context, workspaceID, staffID int) (string, string, error) {
+	var name, role string
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT trim(first_name || ' ' || last_name), job_role FROM staff
+		WHERE workspace_id = $1 AND id = $2 AND status = 'active'`, workspaceID, staffID).Scan(&name, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("staff by id: %w", err)
+	}
+	return name, role, nil
 }
