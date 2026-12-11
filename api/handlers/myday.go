@@ -21,6 +21,14 @@ type MyDayHandler struct {
 	Location *time.Location
 	// Checklists, when set, shows today's daily checklists.
 	Checklists *services.ChecklistService
+	// Schedule, when set, shows the person's next published shifts.
+	Schedule *services.ScheduleService
+}
+
+// WithSchedule shows the person's upcoming shifts on My Day.
+func (h *MyDayHandler) WithSchedule(s *services.ScheduleService) *MyDayHandler {
+	h.Schedule = s
+	return h
 }
 
 // WithChecklists shows today's daily checklists on My Day.
@@ -100,6 +108,18 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.HasRecord, v.Name, v.Role, v.OnClock = d.HasRecord, d.Name, d.Role, d.OnClock
+	if h.Schedule != nil && d.HasRecord {
+		loc := config.BusinessLocation(r.Context(), h.Location)
+		if shifts, err := h.Schedule.Upcoming(r.Context(), acct.Workspace.ID, d.StaffID, 7); err != nil {
+			log.Println("❌ MyDay shifts:", err)
+		} else {
+			for _, sh := range shifts {
+				chip := shiftChip(sh, loc)
+				chip.Now = !sh.Start.After(now)
+				v.Shifts = append(v.Shifts, chip)
+			}
+		}
+	}
 	if d.OnClock {
 		v.Since, v.SinceISO = d.Since.In(config.BusinessLocation(r.Context(), h.Location)).Format("3:04 PM"), iso(d.Since)
 	}
