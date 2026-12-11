@@ -55,6 +55,10 @@ type Task struct {
 	NeedsCheck  bool
 	SubmittedAt *time.Time
 	CheckNote   string
+
+	// Repeat is how often the task comes back (TaskRepeat*); "" for once.
+	// Finishing or cancelling it creates the next one.
+	Repeat string
 }
 
 // Waiting reports whether the task is done but waiting to be checked.

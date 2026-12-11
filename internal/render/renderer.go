@@ -1140,6 +1140,7 @@ type TasksView struct {
 	Errors     map[string]string
 	Staff      []Option
 	Priorities []Option
+	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
 }
@@ -1173,6 +1174,8 @@ type TaskRow struct {
 	IssuesResolved int
 	IssueProgress  int
 	CanEditIssues  bool
+	// RepeatLabel is like "Repeats weekly", or "" for a one-off task.
+	RepeatLabel string
 	// CanWork: the viewer may start, finish, reopen and change issues
 	// (owners and admins, or the person assigned).
 	CanWork bool
@@ -1199,6 +1202,8 @@ type TaskForm struct {
 	DueDate  string // YYYY-MM-DD
 	// NeedsCheck: an owner or admin checks the work before it counts as done.
 	NeedsCheck bool
+	// Repeat is how often it comes back (domain.TaskRepeat*).
+	Repeat string
 }
 
 type Renderer struct {

@@ -171,4 +171,73 @@ func TestTaskEditAndAssigneeOnly(t *testing.T) {
 	// Finished tasks can't be edited until reopened.
 	expect(ownerSession, "/tasks/"+samsTask+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
 	expect(ownerSession, "/tasks/"+samsTask+"/edit", edit, "err", "task_edit_closed")
+
+	// Repeating tasks: finishing one adds the next, once; cancelling one
+	// does too; work that needs checking repeats when it's approved.
+	occurrences := func(title string) []domain.Task {
+		t.Helper()
+		all, err := tasks.ListTasks(ctx, owner.Workspace.ID, repository.TaskFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []domain.Task
+		for _, task := range all {
+			if task.Title == title {
+				out = append(out, task)
+			}
+		}
+		return out
+	}
+	openOne := func(title string) domain.Task {
+		t.Helper()
+		for _, task := range occurrences(title) {
+			if task.Status == domain.TaskTodo {
+				return task
+			}
+		}
+		t.Fatalf("no open %q", title)
+		return domain.Task{}
+	}
+	weekly := create("Order milk", samStaff)
+	expect(ownerSession, "/tasks/"+weekly+"/edit", url.Values{
+		"title": {"Order milk"}, "priority": {"medium"}, "staff": {strconv.Itoa(samStaff)},
+		"dueDate": {"2030-01-07"}, "repeat": {"weekly"},
+	}, "msg", "task_updated")
+	if body := get(ownerSession, "/tasks/"+weekly+"/edit"); !strings.Contains(body, `<option value="weekly" selected>`) {
+		t.Fatal("edit form should show the saved repeat")
+	}
+	if !strings.Contains(get(ownerSession, "/tasks"), "Repeats weekly") {
+		t.Fatal("the task card should say it repeats")
+	}
+	if rec := do(ownerSession, http.MethodPost, "/tasks/"+weekly+"/edit", url.Values{"title": {"Order milk"}, "priority": {"medium"}, "repeat": {"hourly"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown repeat: got %d, want 422", rec.Code)
+	}
+	expect(samSession, "/tasks/"+weekly+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	next := openOne("Order milk")
+	if next.DueDate == nil || next.DueDate.Format("2006-01-02") != "2030-01-14" || next.StaffID != samStaff || next.Repeat != "weekly" {
+		t.Fatalf("next occurrence: %+v", next)
+	}
+	expect(ownerSession, "/tasks/"+weekly+"/action", url.Values{"action": {"reopen"}}, "msg", "task_reopen")
+	expect(ownerSession, "/tasks/"+weekly+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	if n := len(occurrences("Order milk")); n != 2 {
+		t.Fatalf("finishing a task twice should add one next occurrence, have %d", n)
+	}
+
+	daily := create("Wipe the counter", samStaff)
+	expect(ownerSession, "/tasks/"+daily+"/edit", url.Values{"title": {"Wipe the counter"}, "priority": {"low"}, "staff": {strconv.Itoa(samStaff)}, "repeat": {"daily"}}, "msg", "task_updated")
+	expect(ownerSession, "/tasks/"+daily+"/action", url.Values{"action": {"cancel"}}, "msg", "task_cancel")
+	if openOne("Wipe the counter").DueDate == nil {
+		t.Fatal("a repeat without a due date should get one from today")
+	}
+
+	checked := create("Face the shelves", samStaff)
+	expect(ownerSession, "/tasks/"+checked+"/edit", url.Values{"title": {"Face the shelves"}, "priority": {"medium"}, "staff": {strconv.Itoa(samStaff)}, "repeat": {"monthly"}, "needsCheck": {"1"}}, "msg", "task_updated")
+	expect(samSession, "/tasks/"+checked+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	if n := len(occurrences("Face the shelves")); n != 1 {
+		t.Fatalf("work waiting to be checked should not repeat yet, have %d", n)
+	}
+	expect(ownerSession, "/tasks/"+checked+"/action", url.Values{"action": {"approve"}}, "msg", "task_approve")
+	if n := len(occurrences("Face the shelves")); n != 2 {
+		t.Fatalf("approved work should repeat, have %d", n)
+	}
 }

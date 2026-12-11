@@ -171,6 +171,10 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 	for _, p := range domain.TaskPriorities {
 		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: strings.ToUpper(p[:1]) + p[1:]})
 	}
+	for _, v := range domain.TaskRepeats {
+		label := map[string]string{"": "Does not repeat", "daily": "Every day", "weekdays": "Every weekday (Mon–Fri)", "weekly": "Every week", "monthly": "Every month"}[v]
+		view.Repeats = append(view.Repeats, render.Option{Value: v, Label: label})
+	}
 	title := "Add Task"
 	if form.EditID != 0 {
 		title = "Edit Task"
@@ -350,7 +354,8 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			NeedsCheck: t.NeedsCheck,
 			// The server checks again; MarkTaskPermissions narrows this
 			// for staff viewing other people's tasks.
-			CanWork: true,
+			CanWork:     true,
+			RepeatLabel: domain.TaskRepeatLabel(t.Repeat),
 		}
 		if t.SentBack() {
 			row.CheckNote = t.CheckNote
@@ -449,8 +454,9 @@ func taskFromForm(r *http.Request) (render.TaskForm, domain.Task, map[string]str
 		DueDate:  strings.TrimSpace(r.PostFormValue("dueDate")),
 
 		NeedsCheck: r.PostFormValue("needsCheck") != "",
+		Repeat:     r.PostFormValue("repeat"),
 	}
-	t := domain.Task{Title: form.Title, Notes: form.Notes, Priority: form.Priority, NeedsCheck: form.NeedsCheck}
+	t := domain.Task{Title: form.Title, Notes: form.Notes, Priority: form.Priority, NeedsCheck: form.NeedsCheck, Repeat: form.Repeat}
 	errs := map[string]string{}
 	if form.StaffID != "" {
 		id, err := strconv.Atoi(form.StaffID)

@@ -136,6 +136,16 @@
                     {{ with index $e "dueDate" }}<div class="field-error" id="due-error">{{ . }}</div>{{ end }}
                 </div>
 
+                <div class="field full{{ if index $e "repeat" }} has-error{{ end }}">
+                    <label for="repeat">Repeat</label>
+                    <select id="repeat" name="repeat"{{ with index $e "repeat" }} aria-invalid="true" aria-describedby="repeat-error"{{ end }}>
+                        {{ range .Repeats }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.Repeat }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    <div class="muted" style="font-size:14px;margin-top:4px">When it's finished or cancelled, the next one is added for the same person.</div>
+                    {{ with index $e "repeat" }}<div class="field-error" id="repeat-error">{{ . }}</div>{{ end }}
+                </div>
                 <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
                     <label for="notes">Notes <span class="muted">(optional)</span></label>
                     <textarea id="notes" name="notes" rows="3" maxlength="2000" autocapitalize="sentences"

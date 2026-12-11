@@ -78,6 +78,7 @@
             {{ with $t.Due }}<span{{ if $t.Overdue }} class="overdue"{{ end }}>{{ . }}</span>{{ end }}
             <span class="prio {{ $t.Priority }}">{{ $t.PriorityLabel }}</span>
             {{ if $t.Training }}<span class="kind-training">Training</span>{{ end }}
+            {{ with $t.RepeatLabel }}<span class="task-repeat">{{ . }}</span>{{ end }}
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
         {{ with $t.CheckNote }}<p class="task-notes cancel-note">Sent back: {{ . }}</p>{{ end }}
