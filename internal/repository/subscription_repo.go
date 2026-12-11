@@ -39,7 +39,7 @@ type SubscriptionRepository interface {
 	// today). It returns ErrNotFound if the order is not open.
 	// A launch offer order always activates LaunchOfferMonths.
 	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
-	// LaunchOffer reports the launch offer's spots left and whether the
+	// LaunchOffer reports the first-year start fee and whether the
 	// workspace may claim one. CreateOrder claims it for an order with
 	// LaunchOffer set, or places a normal order if it is no longer open.
 	LaunchOffer(ctx context.Context, workspaceID int) (domain.LaunchOffer, error)
@@ -196,21 +196,21 @@ func (r *subscriptionRepository) CreateOrder(ctx context.Context, o domain.PlanO
 	}
 	defer tx.Rollback(ctx)
 	if o.LaunchOffer {
-		// Claims are serialized so two orders can't take the last spot.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, launchOfferLock); err != nil {
+		// Claims are serialized so one business can't open two first-year orders.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, launchOfferLock, o.WorkspaceID); err != nil {
 			return domain.PlanOrder{}, fmt.Errorf("lock launch offer: %w", err)
 		}
-		offer, err := launchOffer(ctx, tx, o.WorkspaceID)
+		offer, err := launchOffer(ctx, tx, o.WorkspaceID, time.Now())
 		if err != nil {
 			return domain.PlanOrder{}, err
 		}
 		if !offer.Eligible {
 			o.LaunchOffer = false
 		}
+		o.StartFeeCents = offer.FeeCents
 	}
-	o.StartFeeCents = 0
-	if o.LaunchOffer {
-		o.StartFeeCents = domain.LaunchOfferFeeCents
+	if !o.LaunchOffer {
+		o.StartFeeCents = 0
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO plan_orders (workspace_id, plan, locations, contact_name, contact_phone, notes,

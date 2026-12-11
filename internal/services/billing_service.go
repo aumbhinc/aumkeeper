@@ -180,7 +180,7 @@ func (s *BillingService) CheckoutQuote(planKey string, locations int) (CheckoutQ
 		return CheckoutQuote{}, ErrBillingDisabled
 	}
 	plan, ok := domain.PlanByKey(planKey)
-	if !ok {
+	if !ok || !plan.Available() {
 		return CheckoutQuote{}, ErrInvalidInput
 	}
 	if locations, ok = checkLocations(plan, locations); !ok {
@@ -436,8 +436,11 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 	}
 	errs := OrderErrors{}
 	plan, ok := domain.PlanByKey(in.Plan)
-	if !ok {
+	switch {
+	case !ok:
 		errs["plan"] = "Choose a plan."
+	case !plan.Available():
+		errs["plan"] = plan.Name + " is coming soon. Choose Standard for now."
 	}
 	locations, ok := checkLocations(plan, in.Locations)
 	if !ok {
@@ -466,8 +469,9 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations, Rate: plan.Rate,
 		ContactName: name, ContactPhone: phone, Notes: notes,
 		CreatedBy: acct.User.ID, CreatedByEmail: acct.User.Email,
-		// Standard orders claim the launch offer while it is open; the
-		// repository falls back to a normal order if it is not.
+		// A first Standard order buys the first year for a one-time fee;
+		// the repository places a normal monthly order for a business that
+		// already paid.
 		LaunchOffer: plan.Key == domain.PlanStandard,
 	})
 	if errors.Is(err, repository.ErrOrderPending) {
@@ -481,7 +485,7 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 	return o, nil
 }
 
-// LaunchOffer reports the launch offer's spots left and whether the
+// LaunchOffer reports the first-year start fee and whether the
 // workspace can still claim it.
 func (s *BillingService) LaunchOffer(ctx context.Context, workspaceID int) (domain.LaunchOffer, error) {
 	return s.repo.LaunchOffer(ctx, workspaceID)
@@ -491,7 +495,7 @@ func (s *BillingService) LaunchOffer(ctx context.Context, workspaceID int) (doma
 // fee, covers the first 12 months" or "$69.00/month".
 func OrderCharge(o domain.PlanOrder) string {
 	if o.LaunchOffer {
-		return fmt.Sprintf("%s one-time start fee, covers the first %d months (launch offer)",
+		return fmt.Sprintf("%s one-time start fee, covers the first %d months",
 			render.USD(domain.Dollars(int64(o.StartFeeCents))), domain.LaunchOfferMonths)
 	}
 	return render.USD(domain.Dollars(int64(o.Rate.TotalCents(o.Locations)))) + "/" + string(o.Rate.Interval)

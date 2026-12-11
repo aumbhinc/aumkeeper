@@ -12,9 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The launch offer: a one-time start fee buys the first year of Standard,
-// for the first LaunchOfferSpots businesses that never paid before; then
-// orders fall back to the normal monthly plan.
+// The first year: a business that never paid buys its first year of
+// Standard with one start fee: the sign-up price within a week of signing
+// up, the regular first-year price after. There is no limit on how many
+// businesses can claim it; a business that already paid orders monthly.
 func TestLaunchOffer(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -49,15 +50,17 @@ func TestLaunchOffer(t *testing.T) {
 		return o
 	}
 
+	// Just signed up: the sign-up price, ending a week after sign-up.
 	first := newWorkspace(t, ctx, pool, "first@example.com")
-	if got := offer(first.ID); got != (domain.LaunchOffer{SpotsLeft: domain.LaunchOfferSpots, Eligible: true}) {
+	if got := offer(first.ID); !got.Eligible || got.FeeCents != domain.SignupFeeCents ||
+		got.SignupPriceEnds.Before(time.Now().Add(domain.SignupPriceWindow-time.Hour)) {
 		t.Fatalf("new trial: %+v", got)
 	}
 	o := order(first.ID)
-	if !o.LaunchOffer || o.StartFeeCents != domain.LaunchOfferFeeCents {
-		t.Fatalf("first order %+v, want the launch offer", o)
+	if !o.LaunchOffer || o.StartFeeCents != domain.SignupFeeCents {
+		t.Fatalf("first order %+v, want the first year at the sign-up price", o)
 	}
-	if got := offer(first.ID); got.Eligible || got.SpotsLeft != domain.LaunchOfferSpots-1 {
+	if got := offer(first.ID); got.Eligible {
 		t.Errorf("after claiming: %+v", got)
 	}
 
@@ -81,28 +84,35 @@ func TestLaunchOffer(t *testing.T) {
 
 	// A renewal order from the same business is a normal monthly order.
 	if o := order(first.ID); o.LaunchOffer || o.StartFeeCents != 0 {
-		t.Errorf("renewal %+v must not be a launch offer", o)
+		t.Errorf("renewal %+v must not be a first-year order", o)
 	}
 
-	// A cancelled claim frees its spot.
+	// A cancelled first-year order can be placed again.
 	second := newWorkspace(t, ctx, pool, "second@example.com")
 	o2 := order(second.ID)
 	if err := repo.CancelOrder(ctx, second.ID, o2.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := offer(second.ID); !got.Eligible || got.SpotsLeft != domain.LaunchOfferSpots-1 {
+	if got := offer(second.ID); !got.Eligible {
 		t.Errorf("after cancelling: %+v", got)
 	}
 
-	// Fill the remaining spots; the next business gets a normal order.
-	for i := 0; i < domain.LaunchOfferSpots-1; i++ {
-		order(newWorkspace(t, ctx, pool, fmt.Sprintf("b%d@example.com", i)).ID)
-	}
+	// More than a week after sign-up: the regular first-year price.
 	late := newWorkspace(t, ctx, pool, "late@example.com")
-	if got := offer(late.ID); got.Eligible || got.SpotsLeft != 0 {
-		t.Errorf("sold out: %+v", got)
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET created_at = now() - interval '8 days' WHERE id = $1`, late.ID); err != nil {
+		t.Fatal(err)
 	}
-	if o := order(late.ID); o.LaunchOffer {
-		t.Errorf("order after the offer sold out: %+v", o)
+	if got := offer(late.ID); !got.Eligible || got.FeeCents != domain.FirstYearFeeCents || !got.SignupPriceEnds.IsZero() {
+		t.Errorf("after the first week: %+v", got)
+	}
+	if o := order(late.ID); !o.LaunchOffer || o.StartFeeCents != domain.FirstYearFeeCents {
+		t.Errorf("late order %+v, want the first year at $169", o)
+	}
+
+	// No limit: many businesses can each claim their first year.
+	for i := 0; i < 120; i++ {
+		if o := order(newWorkspace(t, ctx, pool, fmt.Sprintf("b%d@example.com", i)).ID); !o.LaunchOffer {
+			t.Fatalf("business %d did not get its first year: %+v", i, o)
+		}
 	}
 }

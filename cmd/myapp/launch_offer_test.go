@@ -18,9 +18,9 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// Launch without Stripe: a trial business sees the launch offer, orders
-// Standard to pay in person, and AumKeeper staff activate a year for the
-// $69 start fee.
+// Launch without Stripe: a business that just signed up sees its first year
+// for $69, orders Standard to pay in person, and AumKeeper staff activate a
+// year for that fee. Specialist is shown as coming soon and can't be ordered.
 func TestLaunchOfferInPerson(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -67,7 +67,7 @@ func TestLaunchOfferInPerson(t *testing.T) {
 	}
 
 	page := do(shop, http.MethodGet, "/billing", nil).Body.String()
-	for _, want := range []string{"Launch offer: your first year for $69", "100 spots left", "Claim the launch offer"} {
+	for _, want := range []string{"Your first year of Standard for $69", "after that the first year is $169", "Order your first year", "Coming soon"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("billing page missing %q", want)
 		}
@@ -76,16 +76,33 @@ func TestLaunchOfferInPerson(t *testing.T) {
 		t.Error("card checkout must not show without Stripe")
 	}
 
+	if strings.Contains(page, "100 spots") || strings.Contains(page, `<option value="specialist"`) {
+		t.Error("no spot limit, and Specialist can't be ordered while coming soon")
+	}
+	if rec := do(shop, http.MethodPost, "/billing/order", url.Values{"plan": {"specialist"}, "locations": {"1"}, "contact_name": {"Ann"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "coming soon") {
+		t.Fatalf("specialist order while coming soon: %d", rec.Code)
+	}
+
+	// A business that signed up more than a week ago pays $169 for its first year.
+	late := newAccount(t, ctx, pool, "late@example.com")
+	late.Role = domain.RoleOwner
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET created_at = now() - interval '10 days' WHERE id = $1`, late.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page := do(late, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "Your first year of Standard for $169") || strings.Contains(page, "sign-up price") {
+		t.Error("after the first week, the first year is $169")
+	}
+
 	if loc := do(shop, http.MethodPost, "/billing/order", url.Values{"plan": {"standard"}, "contact_name": {"Ann"}}).Header().Get("Location"); loc != "/billing?msg=ordered" {
 		t.Fatalf("order: %q", loc)
 	}
 	page = do(shop, http.MethodGet, "/billing", nil).Body.String()
-	if !strings.Contains(page, "$69.00 start fee for your first 12 months (launch offer)") {
+	if !strings.Contains(page, "$69.00 start fee for your first 12 months") {
 		t.Error("waiting order should show the start fee and the year it covers")
 	}
 
 	admin := do(staff, http.MethodGet, "/admin/billing", nil).Body.String()
-	if !strings.Contains(admin, "Launch offer: collect $69.00 start fee, covers 12 months") {
+	if !strings.Contains(admin, "First year: collect $69.00 start fee, covers 12 months") {
 		t.Error("admin page should say what to collect")
 	}
 	var orderID int
@@ -104,7 +121,7 @@ func TestLaunchOfferInPerson(t *testing.T) {
 		t.Fatalf("after activation: %+v", sub)
 	}
 	page = do(shop, http.MethodGet, "/billing", nil).Body.String()
-	if strings.Contains(page, "Launch offer: your first year") {
-		t.Error("a paid business must not be offered the launch offer again")
+	if strings.Contains(page, "Your first year of Standard for") {
+		t.Error("a paid business must not be offered the first year again")
 	}
 }
