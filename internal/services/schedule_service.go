@@ -62,11 +62,27 @@ type StaffPay struct {
 // ScheduleService plans shifts.
 type ScheduleService struct {
 	repo repository.ShiftRepository
+	pay  repository.PayrollRepository
 	now  func() time.Time
 }
 
-func NewScheduleService(repo repository.ShiftRepository) *ScheduleService {
-	return &ScheduleService{repo: repo, now: time.Now}
+// NewScheduleService plans shifts; pay supplies names, status and wages.
+func NewScheduleService(repo repository.ShiftRepository, pay repository.PayrollRepository) *ScheduleService {
+	return &ScheduleService{repo: repo, pay: pay, now: time.Now}
+}
+
+// Team returns everyone who can be scheduled, with how they're paid.
+func (s *ScheduleService) Team(ctx context.Context, workspaceID int) ([]StaffPay, error) {
+	staff, err := s.pay.StaffPay(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StaffPay, 0, len(staff))
+	for _, p := range staff {
+		out = append(out, StaffPay{ID: p.ID, Name: p.Name, Wage: p.Wage,
+			Hourly: p.Frequency == "" || p.Frequency == domain.PayHourly, Active: p.Status == "active"})
+	}
+	return out, nil
 }
 
 // Week builds the week starting at start (a Monday in loc). staff lists who
