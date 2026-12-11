@@ -398,7 +398,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 `))
 	})
 	mux.HandleFunc("GET /tools/business-plan-generator", handlers.BusinessPlanGenerator)
-	mux.HandleFunc("POST /tools/business-plan-generator", handlers.BusinessPlanGenerator)
+	mux.HandleFunc("POST /tools/business-plan-generator", handlers.BusinessPlanWithMetrics(func(ctx context.Context) {
+		if pool == nil {
+			return
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO public_growth_daily_counts (day, plans_generated) VALUES ((NOW() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT (day) DO UPDATE SET plans_generated = public_growth_daily_counts.plans_generated + 1`)
+		if err != nil {
+			log.Print("growth plan counter unavailable")
+		}
+	}))
 	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	mux.HandleFunc("POST /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	// Add to home screen (#65): the app manifest and service worker.
