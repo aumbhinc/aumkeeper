@@ -29,6 +29,9 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
+	// Specialist is coming soon; this test covers it as it will work once launched.
+	domain.SpecialistComingSoon = false
+	t.Cleanup(func() { domain.SpecialistComingSoon = true })
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_plans")
 	if err := db.Migrate(ctx, pool); err != nil {
