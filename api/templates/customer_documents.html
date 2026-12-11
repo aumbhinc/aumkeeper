@@ -1,0 +1,217 @@
+{{ define "customer_documents" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "workspace_form_theme" }}
+<style>
+.cd{max-width:760px}
+.cd-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:#0369a1;text-decoration:none;font-weight:600;font-size:15px}
+.cd-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 14px}
+.cd-head h1{margin:0;font-size:26px}
+.cd-chip{font-size:12px;font-weight:650;border-radius:999px;padding:4px 10px;background:#e0f2fe;color:#075985}
+.cd-banner{display:flex;gap:14px;align-items:flex-start;border-radius:16px;padding:16px;margin-bottom:14px;border:1px solid}
+.cd-banner svg{flex:none;width:28px;height:28px}
+.cd-banner h2{margin:0 0 2px;font-size:17px}
+.cd-banner p{margin:0;font-size:14px;line-height:1.45}
+.cd-banner.ok{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}
+.cd-banner.expiring,.cd-banner.unverified{background:#fffbeb;border-color:#fde68a;color:#78350f}
+.cd-banner.expired,.cd-banner.missing{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}
+.cd-banner.retail{background:#f8fafc;border-color:#e2e8f0;color:#334155}
+.cd-sec{margin-bottom:14px}
+.cd-sec h2{font-size:18px;margin:0 0 4px}
+.cd-sec .lead{color:#64748b;font-size:14px;margin:0 0 12px}
+.cd-docs{list-style:none;margin:0;padding:0}
+.cd-doc{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid #eef2f6}
+.cd-doc:first-child{border-top:0}
+.cd-icon{flex:none;width:44px;height:44px;border-radius:12px;background:#f1f5f9;color:#475569;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;letter-spacing:.03em}
+.cd-icon.pdf{background:#fee2e2;color:#b91c1c}
+.cd-body{flex:1;min-width:0}
+.cd-title{font-weight:650;color:#0f172a;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cd-meta{font-size:14px;color:#64748b;margin-top:2px;overflow-wrap:anywhere}
+.cd-meta .expired{color:#b91c1c;font-weight:650}.cd-meta .expiring{color:#b45309;font-weight:650}
+.cd-tag{font-size:12px;font-weight:650;border-radius:999px;padding:2px 8px;background:#f1f5f9;color:#475569}
+.cd-tag.ok{background:#dcfce7;color:#166534}
+.cd-tag.new{background:#ede9fe;color:#5b21b6}
+.cd-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cd-actions form{margin:0}
+.cd-btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid #d6dee8;background:#fff;color:#0f172a;-webkit-text-fill-color:currentColor;font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.cd-btn.primary{background:#0369a1;border-color:#0369a1;color:#fff}
+.cd-btn.quiet{border-color:transparent;color:#b91c1c;background:none}
+.cd-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cd-form .full{grid-column:1/-1}
+.cd-form label{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+.cd-form input,.cd-form select,.cd-form textarea{width:100%;box-sizing:border-box;min-height:44px;font:inherit;font-size:16px}
+.cd-form .hint{font-size:13px;color:#64748b;margin-top:4px}
+.cd-form .field-error{color:#b91c1c;font-size:13px;margin-top:4px}
+.cd-kinds{display:flex;flex-wrap:wrap;gap:8px}
+.cd-kinds label{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid #d6dee8;border-radius:12px;font-weight:500;cursor:pointer}
+.cd-kinds input{width:20px;height:20px;min-height:0;accent-color:#0369a1}
+.cd-link{display:flex;gap:8px;align-items:center;background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:10px}
+.cd-link input{flex:1;min-width:0;font-size:14px;min-height:40px;border:0;background:transparent}
+.cd-req{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #eef2f6;font-size:14px}
+.cd-req:first-of-type{border-top:0}
+.cd-empty{color:#64748b;font-size:15px;padding:8px 0}
+@media(max-width:560px){.cd-form{grid-template-columns:1fr}}
+@media(prefers-color-scheme:dark){
+  .cd-banner.ok{background:#0f2e1a;border-color:#14532d;color:#bbf7d0}
+  .cd-banner.expiring,.cd-banner.unverified{background:#3a2a06;border-color:#78350f;color:#fde68a}
+  .cd-banner.expired,.cd-banner.missing{background:#3b1212;border-color:#7f1d1d;color:#fecaca}
+  .cd-banner.retail{background:#1c1c1e;border-color:#2c2c2e;color:#d1d1d6}
+  .cd-doc,.cd-req{border-color:#2c2c2e}
+  .cd-title{color:#f5f5f7}.cd-meta,.cd-sec .lead,.cd-form .hint,.cd-empty{color:#a1a1a6}
+  .cd-icon{background:#2c2c2e;color:#d1d1d6}.cd-icon.pdf{background:#3b1212;color:#fca5a5}
+  .cd-btn{background:#26262a;border-color:#45454a;color:#f5f5f7}.cd-btn.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
+  .cd-btn.quiet{background:none;color:#fca5a5}
+  .cd-kinds label{border-color:#45454a}
+  .cd-link{background:#0c2d48;border-color:#1e3a5f}.cd-link input{color:#f5f5f7}
+  .cd-tag{background:#2c2c2e;color:#d1d1d6}.cd-tag.ok{background:#0f2e1a;color:#86efac}.cd-tag.new{background:#2e1f5e;color:#c4b5fd}
+}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "customers" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page cd">
+{{ with .CustomerDocs }}{{ $v := . }}{{ $e := .Errors }}
+  <a class="cd-back" href="/customers?customer={{ .CustomerID }}"><span aria-hidden="true">&larr;</span> Customers</a>
+  <div class="cd-head">
+    <h1>{{ .CustomerName }}</h1>
+    {{ if .Wholesale }}<span class="cd-chip">Wholesale</span>{{ end }}
+  </div>
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <div class="cd-banner {{ if or .Wholesale (ne .Resale "missing") }}{{ .Resale }}{{ else }}retail{{ end }}" role="status">
+    {{ if or (eq .Resale "ok") (eq .Resale "expiring") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>
+    {{ else }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M12 8v5M12 16h.01"/></svg>{{ end }}
+    <div><h2>{{ .ResaleTitle }}</h2><p>{{ .ResaleDetail }}</p></div>
+  </div>
+
+  {{ with .NewLink }}
+  <section class="card cd-sec">
+    <h2>Upload link</h2>
+    <p class="lead">Send this to {{ $v.CustomerName }} by text or email. They can upload from their phone; no account needed.</p>
+    <div class="cd-link"><input id="cd-link" value="{{ . }}" readonly aria-label="Upload link" onfocus="this.select()"><button class="cd-btn primary" type="button" data-copy="#cd-link">Copy</button></div>
+  </section>
+  {{ end }}
+
+  <section class="card cd-sec" aria-labelledby="h-docs">
+    <h2 id="h-docs">Documents on file</h2>
+    {{ if .Docs }}
+    <ul class="cd-docs">
+      {{ range .Docs }}
+      <li class="cd-doc">
+        <span class="cd-icon{{ if eq .FileType "PDF" }} pdf{{ end }}" aria-hidden="true">{{ if eq .FileType "PDF" }}PDF{{ else }}IMG{{ end }}</span>
+        <div class="cd-body">
+          <div class="cd-title">{{ .KindLabel }}{{ with .Title }} · {{ . }}{{ end }}
+            {{ if .Verified }}<span class="cd-tag ok">Verified</span>{{ end }}
+            {{ if .FromCustomer }}<span class="cd-tag new">From customer</span>{{ end }}
+          </div>
+          {{ if or .State .Number .Expires }}<div class="cd-meta">{{ .State }}{{ if and .State .Number }} · {{ end }}{{ with .Number }}#{{ . }}{{ end }}{{ if and (or .State .Number) .Expires }} · {{ end }}{{ if .Expires }}<span class="{{ .ExpiryState }}">{{ if eq .ExpiryState "expired" }}Expired{{ else }}Expires{{ end }} {{ .Expires }}</span>{{ end }}</div>{{ end }}
+          <div class="cd-meta">{{ .FileType }} · {{ .Size }} · added {{ .Added }}</div>
+          <div class="cd-actions">
+            <a class="cd-btn" href="/customers/{{ $v.CustomerID }}/documents/{{ .ID }}" target="_blank" rel="noopener">View</a>
+            <form method="POST" action="/customers/{{ $v.CustomerID }}/documents/{{ .ID }}/verify">
+              <input type="hidden" name="verified" value="{{ if .Verified }}0{{ else }}1{{ end }}">
+              <button class="cd-btn{{ if not .Verified }} primary{{ end }}" type="submit">{{ if .Verified }}Unmark verified{{ else }}Mark verified{{ end }}</button>
+            </form>
+            <form method="POST" action="/customers/{{ $v.CustomerID }}/documents/{{ .ID }}/delete" onsubmit="return confirm('Delete this document?')">
+              <button class="cd-btn quiet" type="submit" aria-label="Delete {{ .KindLabel }}">Delete</button>
+            </form>
+          </div>
+        </div>
+      </li>
+      {{ end }}
+    </ul>
+    {{ else }}
+    <p class="cd-empty">No documents yet. Upload one below, or ask {{ .CustomerName }} to send theirs.</p>
+    {{ end }}
+  </section>
+
+  <section class="card cd-sec" aria-labelledby="h-ask">
+    <h2 id="h-ask">Ask the customer</h2>
+    <p class="lead">They get a link to upload from their phone or computer. It works for 14 days.</p>
+    <form method="POST" action="/customers/{{ .CustomerID }}/documents/request" class="cd-form">
+      <fieldset class="full" style="border:0;padding:0;margin:0">
+        <legend style="font-weight:600;font-size:14px;margin-bottom:6px">Documents to ask for</legend>
+        <div class="cd-kinds">
+          {{ range .Kinds }}{{ if ne .Value "other" }}
+          <label><input type="checkbox" name="kinds" value="{{ .Value }}"{{ if and (eq .Value "resale_certificate") (ne $v.Resale "ok") }} checked{{ end }}>{{ .Label }}</label>
+          {{ end }}{{ end }}
+        </div>
+        {{ with index $e "kinds" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </fieldset>
+      <div class="full">
+        <label for="message">Note (optional)</label>
+        <textarea id="message" name="message" rows="2" maxlength="500" placeholder="For example: we need this before your next tax-free order."></textarea>
+      </div>
+      <div class="full cd-actions" style="margin-top:0">
+        {{ if .CanEmail }}<button class="cd-btn primary" type="submit" name="send" value="email">Email to {{ .CustomerEmail }}</button>{{ end }}
+        <button class="cd-btn{{ if not .CanEmail }} primary{{ end }}" type="submit" name="send" value="link">Create a link to send</button>
+      </div>
+    </form>
+    {{ if .Requests }}
+    <h3 style="font-size:15px;margin:18px 0 4px">Open links</h3>
+    {{ range .Requests }}
+    <div class="cd-req">
+      <span>{{ .Kinds }}<br><span class="cd-meta">Sent {{ .Sent }} · works until {{ .Expires }}{{ with .LastUp }} · last upload {{ . }}{{ end }}</span></span>
+      <form method="POST" action="/customers/{{ $v.CustomerID }}/documents/requests/{{ .ID }}/cancel"><button class="cd-btn quiet" type="submit">Cancel link</button></form>
+    </div>
+    {{ end }}
+    {{ end }}
+  </section>
+
+  <section class="card cd-sec" aria-labelledby="h-add">
+    <h2 id="h-add">Add a document</h2>
+    <form method="POST" action="/customers/{{ .CustomerID }}/documents" enctype="multipart/form-data" class="cd-form">
+      <div>
+        <label for="kind">Type</label>
+        <select id="kind" name="kind">{{ range .Kinds }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select>
+        {{ with index $e "kind" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <label for="file">File</label>
+        <input id="file" name="file" type="file" accept="application/pdf,image/*" required>
+        <div class="hint">PDF or photo, up to 10 MB.</div>
+        {{ with index $e "file" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <label for="number">Certificate or license number</label>
+        <input id="number" name="number" maxlength="60" autocomplete="off">
+        {{ with index $e "number" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <label for="state">Issued by</label>
+        <select id="state" name="state"><option value="">—</option>{{ range .States }}<option>{{ . }}</option>{{ end }}</select>
+        {{ with index $e "state" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <label for="expires">Expires</label>
+        <input id="expires" name="expires" type="date">
+        <div class="hint">Leave empty if it doesn't expire.</div>
+        {{ with index $e "expires" }}<div class="field-error">{{ . }}</div>{{ end }}
+      </div>
+      <div>
+        <label for="title">Name (optional)</label>
+        <input id="title" name="title" maxlength="120" placeholder="For example: 2027 certificate">
+      </div>
+      <div class="full"><button class="cd-btn primary" type="submit">Upload</button></div>
+    </form>
+  </section>
+{{ end }}
+</main>
+<script>
+document.addEventListener("click", function (e) {
+  var b = e.target.closest("[data-copy]");
+  if (!b) return;
+  var input = document.querySelector(b.getAttribute("data-copy"));
+  input.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(input.value) : Promise.reject()).catch(function () { document.execCommand("copy"); });
+  b.textContent = "Copied";
+  setTimeout(function () { b.textContent = "Copy"; }, 1500);
+});
+</script>
+</body>
+</html>
+{{ end }}
