@@ -95,12 +95,12 @@ func TestPayrollFlow(t *testing.T) {
 	get := func(target string) string {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, asOwner(httptest.NewRequest(http.MethodGet, target, nil)))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 		return rec.Body.String()
 	}
 	post := func(target string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
-		req := asOwner(httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode())))
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

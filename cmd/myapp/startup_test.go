@@ -97,7 +97,7 @@ func (m *memStaffRepo) Delete(context.Context, int, int) error                  
 func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httptest.ResponseRecorder {
 	t.Helper()
 	h := asAccount(
-		domain.Account{Workspace: &domain.Workspace{ID: 1}},
+		domain.Account{Role: domain.RoleOwner, Workspace: &domain.Workspace{ID: 1}},
 		handlers.NewAddStaffHandler(render.NewRenderer(loadTemplates(t), false), services.NewStaffService(repo)),
 	)
 	form := url.Values{
@@ -105,7 +105,7 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 		"email": {"jane@example.com"}, "phoneNumber": {"555-123-4567"},
 		"wage": {wage}, "dependentClaims": {dependents},
 	}
-	req := asOwner(httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode())))
+	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
