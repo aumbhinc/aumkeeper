@@ -152,7 +152,7 @@ func TestStoreLogin(t *testing.T) {
 
 	// Setting up the store device signs the owner out on it.
 	device := newBrowser(login(owner.User))
-	device.expect(http.MethodPost, "/store/setup", url.Values{"name": {"Front counter"}}, "/store", "msg", "ready")
+	device.expect(http.MethodPost, "/store/setup", url.Values{"name": {"Till number one"}}, "/store", "msg", "ready")
 	if _, ok := device.cookies[handlers.SessionCookie]; ok {
 		t.Fatal("the owner should be signed out on the store device")
 	}
@@ -260,7 +260,7 @@ func TestStoreLogin(t *testing.T) {
 	neighborDevice := newBrowser(login(neighbor.User))
 	neighborDevice.expect(http.MethodPost, "/store/setup", url.Values{"name": {"Their iPad"}}, "/store", "msg", "ready")
 	neighborDevice.expect(http.MethodPost, "/store/signin", url.Values{"pin": {"7395"}}, "/store", "err", "wrong")
-	if strings.Contains(other.page("/store/setup"), "Front counter") {
+	if strings.Contains(other.page("/store/setup"), "Till number one") {
 		t.Fatal("another business saw this store device")
 	}
 
