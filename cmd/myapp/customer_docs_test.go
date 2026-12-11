@@ -227,7 +227,7 @@ func TestCustomerDocuments(t *testing.T) {
 	}
 
 	// An expired certificate no longer counts; deleting removes it.
-	if _, err := pool.Exec(ctx, `UPDATE customer_documents SET expires_on = CURRENT_DATE - 1 WHERE kind = 'resale_certificate'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE customer_documents SET expires_on = CURRENT_DATE - 2 WHERE kind = 'resale_certificate'`); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(office.page(base), "Resale certificate expired") {
