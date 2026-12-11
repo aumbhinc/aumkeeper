@@ -105,7 +105,7 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 		"email": {"jane@example.com"}, "phoneNumber": {"555-123-4567"},
 		"wage": {wage}, "dependentClaims": {dependents},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
+	req := asOwner(httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode())))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

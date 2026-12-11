@@ -20,13 +20,13 @@ import (
 func TestPayrollWithoutDB(t *testing.T) {
 	h := handlers.NewPayrollHandler(render.NewRenderer(loadTemplates(t), false), nil)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/payroll", nil))
+	h.ServeHTTP(rec, asOwner(httptest.NewRequest(http.MethodGet, "/payroll", nil)))
 	if !strings.Contains(rec.Body.String(), "Payroll is unavailable") {
 		t.Error("payroll page should explain it is unavailable without a DB")
 	}
 	for _, path := range []string{"/payroll", "/payroll/1/paid", "/payroll/1/delete"} {
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		h.ServeHTTP(rec, asOwner(httptest.NewRequest(http.MethodPost, path, nil)))
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("POST %s without DB: want 503, got %d", path, rec.Code)
 		}
@@ -95,12 +95,12 @@ func TestPayrollFlow(t *testing.T) {
 	get := func(target string) string {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		h.ServeHTTP(rec, asOwner(httptest.NewRequest(http.MethodGet, target, nil)))
 		return rec.Body.String()
 	}
 	post := func(target string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+		req := asOwner(httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode())))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
