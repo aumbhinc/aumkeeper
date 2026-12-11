@@ -305,6 +305,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 	switch {
 	case err == nil:
 		log.Printf("🏢 workspace id=%d created by user id=%d", ws.ID, acct.User.ID)
+		log.Printf("growth_event=workspace_created workspace_id=%d", ws.ID)
 		http.Redirect(w, r, "/dashboard?welcome=1", http.StatusSeeOther)
 	case errors.Is(err, services.ErrAlreadyOnboarded):
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
