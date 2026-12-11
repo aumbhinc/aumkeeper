@@ -144,6 +144,14 @@ func (s *TaskService) SetTaskIssueResolved(ctx context.Context, workspaceID, tas
 	return translateTaskErr(s.repo.SetIssueResolved(ctx, workspaceID, taskID, issueID, resolved))
 }
 
+// DeleteTaskIssue removes an issue added by mistake while the task is open.
+func (s *TaskService) DeleteTaskIssue(ctx context.Context, workspaceID, taskID, issueID int) error {
+	if workspaceID <= 0 || taskID <= 0 || issueID <= 0 {
+		return ErrTaskNotFound
+	}
+	return translateTaskErr(s.repo.DeleteIssue(ctx, workspaceID, taskID, issueID))
+}
+
 // RecentTasks returns unfinished tasks plus those finished in the last
 // TaskDoneWindow, for the staff page.
 func (s *TaskService) RecentTasks(ctx context.Context, workspaceID int) ([]domain.Task, error) {

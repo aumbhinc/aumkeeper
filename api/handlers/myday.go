@@ -112,6 +112,11 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	v.ToCheck = TaskRows(d.ToCheck, now, config.BusinessLocation(r.Context(), h.Location))
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
+		for _, rows := range [][]render.TaskRow{v.Tasks, v.ToCheck} {
+			if err := AttachTaskIssues(r, h.Tasks, rows); err != nil {
+				log.Println("❌ MyDay task issues:", err)
+			}
+		}
 	}
 	data.Account = accountFor(r)
 	h.Renderer.OK(w, "myday", data)

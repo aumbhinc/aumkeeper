@@ -47,6 +47,8 @@ type TaskRepository interface {
 	IssuesFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskIssue, error)
 	AddIssue(ctx context.Context, workspaceID, taskID int, title string) error
 	SetIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error
+	// DeleteIssue removes an issue from a task that is still open.
+	DeleteIssue(ctx context.Context, workspaceID, taskID, issueID int) error
 }
 
 // ErrTaskClosed means the task is done or cancelled, so the change does

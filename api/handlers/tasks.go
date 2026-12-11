@@ -60,6 +60,7 @@ var TaskNotices = map[string]string{
 	"task_issue_added":    "Issue added.",
 	"task_issue_resolved": "Issue resolved.",
 	"task_issue_reopened": "Issue reopened.",
+	"task_issue_deleted":  "Issue deleted.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
@@ -96,7 +97,8 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.postMedia(w, r)
 	case r.Pattern == "POST /tasks/{id}/media/{mid}/delete" && h.Tasks != nil:
 		h.deleteMedia(w, r)
-	case r.Pattern == "POST /tasks/{id}/issues" || r.Pattern == "POST /tasks/{id}/issues/{issue}/status":
+	case r.Pattern == "POST /tasks/{id}/issues" || r.Pattern == "POST /tasks/{id}/issues/{issue}/status" ||
+		r.Pattern == "POST /tasks/{id}/issues/{issue}/delete":
 		h.changeIssue(w, r)
 	case r.Method == http.MethodPost && r.PathValue("id") != "":
 		h.act(w, r)
@@ -138,7 +140,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
 		AttachTaskMedia(r, h.Tasks, view.Rows)
-		if err := h.attachTaskIssues(r, view.Rows); err != nil {
+		if err := AttachTaskIssues(r, h.Tasks, view.Rows); err != nil {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
 		}
