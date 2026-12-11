@@ -118,6 +118,9 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 			if err := AttachTaskIssues(r, h.Tasks, rows); err != nil {
 				log.Println("❌ MyDay task issues:", err)
 			}
+			if err := AttachTaskComments(r, h.Tasks, rows, config.BusinessLocation(r.Context(), h.Location)); err != nil {
+				log.Println("❌ MyDay task comments:", err)
+			}
 		}
 	}
 	data.Account = accountFor(r)

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 
 	"aumkeeper/internal/domain"
@@ -24,7 +25,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, t domain.Task) error {
 	if errs := taskFieldErrors(t); len(errs) > 0 {
 		return errs
 	}
-	err := s.repo.Update(ctx, t.WorkspaceID, t.ID, t.StaffID, t.Title, t.Notes, t.Priority, t.DueDate, t.NeedsCheck)
+	err := s.repo.Update(ctx, t)
 	if errors.Is(err, repository.ErrStaffNotInWorkspace) {
 		return TaskErrors{"staff": "That staff member was not found."}
 	}
@@ -52,4 +53,24 @@ func (s *TaskService) MyStaffID(ctx context.Context, acct domain.Account) (int, 
 		return 0, nil
 	}
 	return s.repo.StaffIDForUser(ctx, acct.Workspace.ID, acct.User.ID, acct.User.Email)
+}
+
+// spawnRepeat creates the next occurrence once a repeating task is done or
+// cancelled. A failure is logged and does not undo the change that
+// finished the task: the owner can add the next one by hand.
+func (s *TaskService) spawnRepeat(ctx context.Context, workspaceID, id int) {
+	t, err := s.repo.Get(ctx, workspaceID, id)
+	if err != nil || t.Repeat == "" || (t.Status != domain.TaskDone && t.Status != domain.TaskCancelled) {
+		if err != nil {
+			log.Printf("❌ repeating task %d: %v", id, err)
+		}
+		return
+	}
+	due, ok := domain.NextTaskDue(t.DueDate, t.Repeat, s.now())
+	if !ok {
+		return
+	}
+	if _, err := s.repo.SpawnNext(ctx, workspaceID, id, due); err != nil {
+		log.Printf("❌ repeating task %d: %v", id, err)
+	}
 }

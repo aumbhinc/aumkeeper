@@ -1130,7 +1130,9 @@ type TasksView struct {
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
 	StaffFilter int
-	Rows        []TaskRow
+	// Query is the search text (title or notes), or "".
+	Query string
+	Rows  []TaskRow
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
@@ -1140,6 +1142,7 @@ type TasksView struct {
 	Errors     map[string]string
 	Staff      []Option
 	Priorities []Option
+	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
 }
@@ -1173,9 +1176,20 @@ type TaskRow struct {
 	IssuesResolved int
 	IssueProgress  int
 	CanEditIssues  bool
+	// RepeatLabel is like "Repeats weekly", or "" for a one-off task.
+	RepeatLabel string
+	// Comments are notes between the assignee and managers; CanComment
+	// shows the form.
+	Comments   []TaskCommentRow
+	CanComment bool
 	// CanWork: the viewer may start, finish, reopen and change issues
 	// (owners and admins, or the person assigned).
 	CanWork bool
+}
+
+// TaskCommentRow is one comment as shown on a task.
+type TaskCommentRow struct {
+	Author, Body, When string
 }
 
 // TaskMediaRow is one photo, video or link on a task. URL is the file's
@@ -1199,6 +1213,8 @@ type TaskForm struct {
 	DueDate  string // YYYY-MM-DD
 	// NeedsCheck: an owner or admin checks the work before it counts as done.
 	NeedsCheck bool
+	// Repeat is how often it comes back (domain.TaskRepeat*).
+	Repeat string
 }
 
 type Renderer struct {

@@ -53,7 +53,7 @@ func (h *TasksHandler) edit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		form := render.TaskForm{
 			EditID: id, Title: task.Title, Notes: task.Notes, Priority: task.Priority,
-			NeedsCheck: task.NeedsCheck,
+			NeedsCheck: task.NeedsCheck, Repeat: task.Repeat,
 		}
 		if task.StaffID != 0 {
 			form.StaffID = strconv.Itoa(task.StaffID)

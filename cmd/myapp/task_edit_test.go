@@ -171,4 +171,123 @@ func TestTaskEditAndAssigneeOnly(t *testing.T) {
 	// Finished tasks can't be edited until reopened.
 	expect(ownerSession, "/tasks/"+samsTask+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
 	expect(ownerSession, "/tasks/"+samsTask+"/edit", edit, "err", "task_edit_closed")
+
+	// Repeating tasks: finishing one adds the next, once; cancelling one
+	// does too; work that needs checking repeats when it's approved.
+	occurrences := func(title string) []domain.Task {
+		t.Helper()
+		all, err := tasks.ListTasks(ctx, owner.Workspace.ID, repository.TaskFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []domain.Task
+		for _, task := range all {
+			if task.Title == title {
+				out = append(out, task)
+			}
+		}
+		return out
+	}
+	openOne := func(title string) domain.Task {
+		t.Helper()
+		for _, task := range occurrences(title) {
+			if task.Status == domain.TaskTodo {
+				return task
+			}
+		}
+		t.Fatalf("no open %q", title)
+		return domain.Task{}
+	}
+	weekly := create("Order milk", samStaff)
+	expect(ownerSession, "/tasks/"+weekly+"/edit", url.Values{
+		"title": {"Order milk"}, "priority": {"medium"}, "staff": {strconv.Itoa(samStaff)},
+		"dueDate": {"2030-01-07"}, "repeat": {"weekly"},
+	}, "msg", "task_updated")
+	if body := get(ownerSession, "/tasks/"+weekly+"/edit"); !strings.Contains(body, `<option value="weekly" selected>`) {
+		t.Fatal("edit form should show the saved repeat")
+	}
+	if !strings.Contains(get(ownerSession, "/tasks"), "Repeats weekly") {
+		t.Fatal("the task card should say it repeats")
+	}
+	if rec := do(ownerSession, http.MethodPost, "/tasks/"+weekly+"/edit", url.Values{"title": {"Order milk"}, "priority": {"medium"}, "repeat": {"hourly"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown repeat: got %d, want 422", rec.Code)
+	}
+	expect(samSession, "/tasks/"+weekly+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	next := openOne("Order milk")
+	if next.DueDate == nil || next.DueDate.Format("2006-01-02") != "2030-01-14" || next.StaffID != samStaff || next.Repeat != "weekly" {
+		t.Fatalf("next occurrence: %+v", next)
+	}
+	expect(ownerSession, "/tasks/"+weekly+"/action", url.Values{"action": {"reopen"}}, "msg", "task_reopen")
+	expect(ownerSession, "/tasks/"+weekly+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	if n := len(occurrences("Order milk")); n != 2 {
+		t.Fatalf("finishing a task twice should add one next occurrence, have %d", n)
+	}
+
+	daily := create("Wipe the counter", samStaff)
+	expect(ownerSession, "/tasks/"+daily+"/edit", url.Values{"title": {"Wipe the counter"}, "priority": {"low"}, "staff": {strconv.Itoa(samStaff)}, "repeat": {"daily"}}, "msg", "task_updated")
+	expect(ownerSession, "/tasks/"+daily+"/action", url.Values{"action": {"cancel"}}, "msg", "task_cancel")
+	if openOne("Wipe the counter").DueDate == nil {
+		t.Fatal("a repeat without a due date should get one from today")
+	}
+
+	checked := create("Face the shelves", samStaff)
+	expect(ownerSession, "/tasks/"+checked+"/edit", url.Values{"title": {"Face the shelves"}, "priority": {"medium"}, "staff": {strconv.Itoa(samStaff)}, "repeat": {"monthly"}, "needsCheck": {"1"}}, "msg", "task_updated")
+	expect(samSession, "/tasks/"+checked+"/action", url.Values{"action": {"done"}}, "msg", "task_done")
+	if n := len(occurrences("Face the shelves")); n != 1 {
+		t.Fatalf("work waiting to be checked should not repeat yet, have %d", n)
+	}
+	expect(ownerSession, "/tasks/"+checked+"/action", url.Values{"action": {"approve"}}, "msg", "task_approve")
+	if n := len(occurrences("Face the shelves")); n != 2 {
+		t.Fatalf("approved work should repeat, have %d", n)
+	}
+
+	// Comments: the assignee and managers can comment; others can't.
+	note := create("Check the freezer", samStaff)
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {"  It's at -10°F  "}}, "msg", "task_comment_added")
+	expect(ownerSession, "/tasks/"+note+"/comments", url.Values{"body": {"Thanks, keep an eye on it"}}, "msg", "task_comment_added")
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {"   "}}, "err", "task_comment_body")
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {strings.Repeat("x", 1001)}}, "err", "task_comment_body")
+	other := create("Clean the vents", alexStaff)
+	expect(samSession, "/tasks/"+other+"/comments", url.Values{"body": {"Not my task"}}, "err", "task_not_yours")
+	expect(neighborSession, "/tasks/"+note+"/comments", url.Values{"body": {"Hello"}}, "err", "task_missing")
+	if body := get(samSession, "/myday"); !strings.Contains(body, "It&#39;s at -10°F") || !strings.Contains(body, "Thanks, keep an eye on it") || !strings.Contains(body, "Comments · 2") {
+		t.Fatal("My Day should show the task's comments")
+	}
+	if strings.Contains(get(neighborSession, "/tasks"), "keep an eye on it") {
+		t.Fatal("another business saw these comments")
+	}
+
+	// Search matches title or notes, case-insensitively; % is literal.
+	expect(ownerSession, "/tasks/"+other+"/edit", url.Values{"title": {"Clean the vents"}, "priority": {"medium"}, "staff": {strconv.Itoa(alexStaff)}, "notes": {"Use 100% vinegar"}}, "msg", "task_updated")
+	found := get(ownerSession, "/tasks?status=all&q=FREEZER")
+	if !strings.Contains(found, "Check the freezer") || strings.Contains(found, "Clean the vents") {
+		t.Fatal("search by title should only show the matching task")
+	}
+	if found := get(ownerSession, "/tasks?status=all&q=100%25"); !strings.Contains(found, "Clean the vents") || strings.Contains(found, "Check the freezer") {
+		t.Fatal("search by notes, with a literal %, should find the vents task")
+	}
+	if !strings.Contains(get(ownerSession, "/tasks?q=nothing-like-this"), "No tasks match your search.") {
+		t.Fatal("an empty search should say so")
+	}
+
+	// Bulk: owners reassign or cancel several open tasks at once.
+	if !strings.Contains(get(ownerSession, "/tasks"), `form="task-bulk"`) || strings.Contains(get(samSession, "/tasks"), `form="task-bulk"`) {
+		t.Fatal("only owners and admins should get bulk selection")
+	}
+	b1, b2 := create("Restock cups", alexStaff), create("Restock lids", 0)
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(samStaff)}, "id": {b1, b2}}, "msg", "task_bulk_assigned")
+	if task(b1).StaffID != samStaff || task(b2).StaffID != samStaff {
+		t.Fatal("bulk assign did not reassign both tasks")
+	}
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(outsider)}, "id": {b1}}, "err", "task_bulk_staff")
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(alexStaff)}}, "err", "task_bulk_none")
+	expect(samSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "id": {b1}}, "err", "task_forbidden")
+	expect(neighborSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "id": {b1, b2}}, "msg", "task_bulk_cancelled")
+	if task(b1).Status != domain.TaskTodo {
+		t.Fatal("another business cancelled these tasks")
+	}
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "reason": {"Supplier out"}, "id": {b1, b2}}, "msg", "task_bulk_cancelled")
+	if got := task(b1); got.Status != domain.TaskCancelled || got.CancelReason != "Supplier out" || task(b2).Status != domain.TaskCancelled {
+		t.Fatalf("bulk cancel: %+v", got)
+	}
 }
