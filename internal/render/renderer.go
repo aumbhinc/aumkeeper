@@ -1655,6 +1655,9 @@ type ScheduleView struct {
 	Drafts, Shifts           int
 	Staff                    []Option
 	Form                     ShiftForm
+	// OpenSheet shows the shift form on load (editing, an error, or a
+	// tapped "+" for a person and day).
+	OpenSheet bool
 	// DayList is the same week by day, for phones.
 	DayList []ScheduleDayList
 }
@@ -1662,6 +1665,7 @@ type ScheduleView struct {
 // ScheduleDayHead is a day column heading.
 type ScheduleDayHead struct {
 	Name, Num, Date string // "Mon", "14", "2026-12-14"
+	Long            string // "Monday, Dec 14"
 	IsToday         bool
 	Hours           string
 }
@@ -1686,6 +1690,7 @@ type ShiftChip struct {
 	ID, StaffID     int
 	StaffName       string
 	Time            string // "9am – 5:30pm"
+	Start, End      string // "9am", "5:30pm"
 	Day             string // "Fri, Dec 18" (My Day)
 	Hours           string
 	Position, Notes string

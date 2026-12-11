@@ -5,78 +5,136 @@
 {{ template "auth_head" . }}
 {{ template "workspace_form_theme" }}
 <style>
-.sc{--line:#e6ebf2;--muted:#64748b;--tint:#0369a1;--chip:#e0f2fe;--chipText:#075985;--today:#f0f9ff}
-.sc-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.sc-top h1{margin:0;margin-right:auto}
-.sc-week{display:flex;align-items:center;gap:4px}
-.sc-week a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;border-radius:12px;color:var(--tint);text-decoration:none;font-size:20px}
-.sc-week a:hover{background:#f1f5f9}
-.sc-week strong{font-size:16px;min-width:150px;text-align:center}
-.sc-today{font-size:14px;font-weight:600;color:var(--tint);text-decoration:none;padding:0 8px;min-height:44px;display:inline-flex;align-items:center}
-.sc-stats{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:14px;color:var(--muted)}
-.sc-stats b{color:#0f172a;font-size:16px}
-.sc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
-.sc-actions form{margin:0}
-.sc-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid #d6dee8;background:#fff;color:#0f172a;-webkit-text-fill-color:currentColor;font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
-.sc-btn.primary{background:var(--tint);border-color:var(--tint);color:#fff}
-.sc-btn.quiet{border-color:transparent;background:none;color:#b91c1c}
-.sc-draft{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:#fef3c7;color:#92400e}
-.sc-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}
-.sc-form .wide{grid-column:span 2}
-.sc-form label{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
-.sc-form input,.sc-form select{width:100%;box-sizing:border-box;min-height:44px;font:inherit;font-size:16px}
-.sc-form .err{color:#b91c1c;font-size:13px;margin-top:4px}
-.sc-form .end{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.sc-form .hint{font-size:13px;color:var(--muted)}
-details.sc-add > summary{display:inline-flex;align-items:center;gap:8px;list-style:none;cursor:pointer}
-details.sc-add > summary::-webkit-details-marker{display:none}
-.sc-grid-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:#fff}
+.sc{--bg:#f4f6fa;--card:#fff;--line:#e6ebf2;--text:#0f172a;--muted:#64748b;--tint:#0369a1;--tint-soft:#e0f2fe;--draft:#f59e0b;--danger:#b91c1c}
+@media(prefers-color-scheme:dark){.sc{--bg:#0f0f11;--card:#1c1c1e;--line:#2c2c2e;--text:#f5f5f7;--muted:#a1a1a6;--tint:#78adff;--tint-soft:#0c2d48;--draft:#fbbf24;--danger:#fca5a5}}
+.sc{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+.sc *{-webkit-tap-highlight-color:transparent}
+
+/* Week header: sticky on phones so the week and days stay in reach. */
+.sc-head{position:sticky;top:0;z-index:20;margin:0 -16px 12px;padding:10px 16px 8px;background:color-mix(in srgb,var(--bg) 92%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.sc-row{display:flex;align-items:center;gap:6px}
+.sc-row h1{margin:0;font-size:22px;margin-right:auto;color:var(--text)}
+.sc-nav{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--tint);text-decoration:none;font-size:24px;line-height:1}
+.sc-nav:active{background:var(--tint-soft)}
+.sc-label{font-size:15px;font-weight:650;color:var(--text);white-space:nowrap}
+.sc-thisweek{font-size:13px;font-weight:650;color:var(--tint);text-decoration:none;padding:6px 10px;border-radius:999px;background:var(--tint-soft);margin-left:4px;white-space:nowrap}
+.sc-more{position:relative}
+.sc-more > summary{list-style:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;cursor:pointer;color:var(--muted)}
+.sc-more > summary::-webkit-details-marker{display:none}
+.sc-more > summary svg{width:22px;height:22px;fill:currentColor}
+.sc-more[open] > summary{background:var(--tint-soft)}
+.sc-menu{position:absolute;right:0;top:48px;z-index:30;min-width:200px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.16);padding:6px}
+.sc-menu form{margin:0}
+.sc-menu button,.sc-menu a{display:flex;align-items:center;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--text);font:inherit;font-size:15px;text-align:left;text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.sc-menu button:hover,.sc-menu a:hover{background:var(--tint-soft)}
+
+.sc-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}
+.sc-strip a{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 0 7px;border-radius:14px;text-decoration:none;color:var(--muted);font-size:12px;font-weight:600}
+.sc-strip a b{font-size:18px;color:var(--text);font-weight:700;line-height:1.25}
+.sc-strip a i{width:6px;height:6px;border-radius:50%;background:transparent}
+.sc-strip a.has i{background:var(--tint)}
+.sc-strip a.today{background:var(--tint);color:#fff}
+.sc-strip a.today b{color:#fff}
+.sc-strip a.today.has i{background:#fff}
+.sc-strip a.on:not(.today){background:var(--tint-soft)}
+
+.sc-sum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--muted);margin:0 2px 14px}
+.sc-sum b{color:var(--text);font-size:15px}
+.sc-sum .warn{color:var(--draft);font-weight:650}
+
+/* Day list (phones). */
+.sc-days{list-style:none;margin:0;padding:0}
+.sc-day{margin:0 0 18px;scroll-margin-top:150px}
+.sc-day-head{display:flex;align-items:center;gap:8px;margin:0 2px 8px}
+.sc-day-head h2{margin:0;font-size:16px;color:var(--text)}
+.sc-day-head .pill{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:999px;padding:3px 8px;background:var(--tint);color:#fff}
+.sc-day-head .hrs{font-size:13px;color:var(--muted)}
+.sc-day-head .add{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:44px;height:36px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:22px;text-decoration:none;line-height:1}
+.sc-empty-day{margin:0;padding:14px;border:1.5px dashed var(--line);border-radius:16px;color:var(--muted);font-size:14px;text-align:center}
+.sh{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 14px;margin-bottom:8px;border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+a.sh:active{transform:scale(.99)}
+.sh-time{flex:none;width:62px;display:flex;flex-direction:column;border-right:3px solid var(--tint);padding-right:10px;font-variant-numeric:tabular-nums}
+.sh-time b{font-size:16px;line-height:1.2}
+.sh-time span{font-size:13px;color:var(--muted)}
+.sh-who{flex:1;min-width:0;display:flex;flex-direction:column}
+.sh-who b{font-size:16px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-who span{font-size:14px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-badge{flex:none;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:999px;padding:3px 8px;background:#fef3c7;color:#92400e}
+.sh.draft{border-style:dashed}
+.sh.draft .sh-time{border-right-color:var(--draft)}
+.sh svg.go{flex:none;width:18px;height:18px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.6}
+
+/* Floating add button and publish bar sit above the bottom tab bar. */
+.sc-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 20px 0 16px;border:0;border-radius:28px;background:var(--tint);color:#fff;font:inherit;font-size:16px;font-weight:650;text-decoration:none;box-shadow:0 10px 28px rgba(3,105,161,.35);cursor:pointer}
+.sc-fab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+.sc-pub{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:39;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:18px;background:#0f172a;color:#fff;box-shadow:0 12px 32px rgba(15,23,42,.3)}
+.sc-pub span{font-size:15px;font-weight:600;margin-right:auto}
+.sc-pub form{margin:0}
+.sc-pub button{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:#fff;color:#0f172a;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.sc-pub ~ .sc-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
+@media(prefers-color-scheme:dark){
+  .sc-fab{background:#0a84ff;box-shadow:0 10px 28px rgba(10,132,255,.35)}
+  .sc-pub{background:#2c2c2e;border:1px solid #3a3a3c}
+  .sc-strip a.today{background:#0a84ff}
+  .sc-day-head .pill{background:#0a84ff}
+  .sc-save{background:#0a84ff}
+  .sh-badge{background:#3a2a06;color:#fcd34d}
+}
+
+/* Shift form: a bottom sheet on phones, a centred dialog on wide screens. */
+dialog.sc-sheet{border:0;padding:0;margin:0;width:100%;max-width:100%;max-height:92vh;position:fixed;inset:auto 0 0 0;border-radius:22px 22px 0 0;background:var(--card);color:var(--text);box-shadow:0 -10px 40px rgba(15,23,42,.25)}
+dialog.sc-sheet::backdrop{background:rgba(15,23,42,.45)}
+dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
+@keyframes sc-up{from{transform:translateY(40px);opacity:.4}}
+@media(prefers-reduced-motion:reduce){dialog.sc-sheet[open]{animation:none}}
+.sc-sheet-in{padding:10px 18px calc(18px + env(safe-area-inset-bottom));overflow-y:auto;max-height:92vh;box-sizing:border-box}
+.sc-grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 10px}
+.sc-sheet-head{display:flex;align-items:center;margin-bottom:6px}
+.sc-sheet-head h2{margin:0;font-size:19px;margin-right:auto}
+.sc-x{width:44px;height:44px;border:0;border-radius:12px;background:none;color:var(--muted);font-size:26px;cursor:pointer}
+.sc-form label{display:block;font-size:14px;font-weight:600;margin:12px 0 5px;color:var(--text)}
+.sc-form input,.sc-form select{width:100%;box-sizing:border-box;min-height:48px;font:inherit;font-size:17px;border-radius:12px}
+.sc-form .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sc-form .err{color:var(--danger);font-size:13px;margin-top:4px}
+.sc-form .hint{font-size:13px;color:var(--muted);margin-top:6px}
+.sc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sc-chips button{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:14px;cursor:pointer}
+.sc-save{width:100%;min-height:52px;margin-top:18px;border:0;border-radius:14px;background:var(--tint);color:#fff;font:inherit;font-size:17px;font-weight:700;cursor:pointer}
+.sc-del{width:100%;min-height:48px;margin-top:8px;border:0;border-radius:14px;background:none;color:var(--danger);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
+
+/* Team-by-day grid (wide screens). */
+.sc-grid-wrap{display:none}
+@media(min-width:900px){
+  .sc{padding-bottom:40px}
+  .sc-head{position:static;margin:0 0 12px;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;padding:0}
+  .sc-strip,.sc-days{display:none}
+  .sc-grid-wrap{display:block;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+  .sc-fab{bottom:24px;right:24px}
+  .sc-pub{left:auto;right:24px;bottom:96px;width:360px}
+  .sc-pub ~ .sc-fab{bottom:24px}
+  dialog.sc-sheet{inset:0;margin:auto;width:min(480px,92vw);border-radius:22px;max-height:88vh}
+  .sc-grab{display:none}
+}
 .sc-grid{width:100%;border-collapse:separate;border-spacing:0;min-width:700px;table-layout:fixed}
 .sc-grid th,.sc-grid td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);vertical-align:top;padding:6px}
 .sc-grid tr > :last-child{border-right:0}
 .sc-grid tbody tr:last-child > *{border-bottom:0}
-.sc-grid thead th{font-size:13px;font-weight:600;color:var(--muted);text-align:left;background:#f8fafc}
-.sc-grid thead th.today{background:var(--today);color:var(--tint)}
-.sc-grid thead .num{display:block;font-size:20px;color:#0f172a;font-weight:700}
+.sc-grid thead th{font-size:13px;font-weight:600;color:var(--muted);text-align:left;background:color-mix(in srgb,var(--card) 94%,var(--line))}
+.sc-grid thead th.today,.sc-grid td.today{background:color-mix(in srgb,var(--tint-soft) 55%,var(--card))}
+.sc-grid thead .num{display:block;font-size:20px;color:var(--text);font-weight:700}
 .sc-grid thead .today .num{color:var(--tint)}
 .sc-grid thead .dh{display:block;font-size:12px;font-weight:500}
-.sc-grid th.who{width:120px;position:sticky;left:0;background:#fff;z-index:1;text-align:left;padding:8px 10px}
-.sc-grid thead th.who{background:#f8fafc}
-.sc-grid td.today{background:var(--today)}
-.who-name{font-weight:650;color:#0f172a;display:block;overflow-wrap:anywhere}
+.sc-grid th.who{width:120px;position:sticky;left:0;z-index:1;text-align:left;padding:8px 10px;background:var(--card)}
+.who-name{font-weight:650;color:var(--text);display:block;overflow-wrap:anywhere}
 .who-sub{font-size:12px;color:var(--muted)}
-.who-warn{font-size:12px;color:#b91c1c;font-weight:600}
-.chip{display:block;border-radius:10px;background:var(--chip);color:var(--chipText);padding:6px 7px;margin-bottom:6px;font-size:12px;line-height:1.3;text-decoration:none}
+.who-warn{font-size:12px;color:var(--danger);font-weight:600;display:block}
+.chip{display:block;border-radius:10px;background:var(--tint-soft);color:var(--tint);padding:6px 7px;margin-bottom:6px;font-size:12px;line-height:1.3;text-decoration:none}
 .chip b{display:block;font-weight:650;font-size:12px}
 .chip span{display:block;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chip.draft{background:#fff;border:1.5px dashed #7dd3fc}
-a.chip:hover{filter:brightness(.97)}
-.cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:#94a3b8;text-decoration:none;font-size:20px;opacity:0;transition:opacity .15s}
-.sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:#f1f5f9}
-.sc-days{display:none;list-style:none;margin:0;padding:0}
-.sc-day{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:10px}
-.sc-day.today{border-color:#7dd3fc;box-shadow:0 0 0 3px #e0f2fe}
-.sc-day-head{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
-.sc-day-head b{font-size:17px}
-.sc-day-head span{color:var(--muted);font-size:14px}
-.sc-day-head a{margin-left:auto;font-size:14px;font-weight:600;color:var(--tint);text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
-.sc-day .chip{display:flex;justify-content:space-between;gap:10px;padding:10px 12px}
-.sc-day .chip b{display:inline}
-.sc-day .chip span{white-space:normal}
-.sc-day .none{color:var(--muted);font-size:14px;margin:0}
+.chip.draft{background:var(--card);border:1.5px dashed var(--draft)}
+.cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:20px;opacity:0}
+.sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:var(--tint-soft)}
 .sc-empty{text-align:center;padding:28px 16px;color:var(--muted)}
-@media(max-width:899px){.sc-grid-wrap{display:none}.sc-days{display:block}.sc-form{grid-template-columns:1fr 1fr}.sc-form .wide{grid-column:1/-1}.sc-actions{margin-left:0}}
-@media(prefers-color-scheme:dark){
-  .sc{--line:#2c2c2e;--muted:#a1a1a6;--tint:#78adff;--chip:#0c2d48;--chipText:#bfdbfe;--today:#0b1e33}
-  .sc-grid-wrap,.sc-day,.sc-grid th.who{background:#1c1c1e}
-  .sc-grid thead th,.sc-grid thead th.who{background:#18181a}
-  .sc-grid thead .num,.who-name,.sc-stats b{color:#f5f5f7}
-  .chip.draft{background:#1c1c1e;border-color:#1e6fa8}
-  .sc-btn{background:#26262a;border-color:#45454a;color:#f5f5f7}.sc-btn.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
-  .sc-week a:hover,.sc-grid td:hover .cell-add{background:#2c2c2e}
-  .sc-draft{background:#3a2a06;color:#fcd34d}
-  .sc-day.today{border-color:#1e6fa8;box-shadow:none}
-}
 </style>
 </head>
 <body>
@@ -85,93 +143,70 @@ a.chip:hover{filter:brightness(.97)}
 {{ template "staff_tabs" "schedule" }}
 <main class="page wide sc">
 {{ with .Schedule }}{{ $v := . }}{{ $e := .Errors }}
+  <header class="sc-head">
+    <div class="sc-row">
+      <h1>Schedule</h1>
+      <a class="sc-nav" href="/schedule?week={{ .PrevWeek }}" aria-label="Previous week">&#8249;</a>
+      <span class="sc-label">{{ .WeekLabel }}</span>
+      <a class="sc-nav" href="/schedule?week={{ .NextWeek }}" aria-label="Next week">&#8250;</a>
+      {{ if not .IsThisWeek }}<a class="sc-thisweek" href="/schedule">Today</a>{{ end }}
+      {{ if .CanEdit }}
+      <details class="sc-more">
+        <summary aria-label="More schedule actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+        <div class="sc-menu">
+          <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
+          {{ if .Drafts }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
+        </div>
+      </details>
+      {{ end }}
+    </div>
+    <nav class="sc-strip" aria-label="Days this week">
+      {{ range $i, $d := .Days }}{{ $day := index $v.DayList $i }}
+      <a href="#day-{{ .Date }}" class="{{ if .IsToday }}today{{ end }}{{ if $day.Shifts }} has{{ end }}" data-day="{{ .Date }}" aria-label="{{ .Long }}{{ with $day.Shifts }}, {{ len . }} shift{{ if ne (len .) 1 }}s{{ end }}{{ end }}">{{ .Name }}<b>{{ .Num }}</b><i></i></a>
+      {{ end }}
+    </nav>
+  </header>
+
   {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
   {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
-  <section class="card">
-    <div class="sc-top">
-      <h1>Schedule</h1>
-      <div class="sc-week">
-        <a href="/schedule?week={{ .PrevWeek }}" aria-label="Previous week">&#8249;</a>
-        <strong>{{ .WeekLabel }}</strong>
-        <a href="/schedule?week={{ .NextWeek }}" aria-label="Next week">&#8250;</a>
-        {{ if not .IsThisWeek }}<a class="sc-today" href="/schedule">This week</a>{{ end }}
-      </div>
-    </div>
-    <div class="sc-stats">
-      <span><b>{{ .Shifts }}</b> shift{{ if ne .Shifts 1 }}s{{ end }}</span>
-      <span><b>{{ .Hours }}</b> hours</span>
-      {{ if .ShowCost }}<span><b>{{ .Cost }}</b> est. labor</span>{{ end }}
-      {{ if and .CanEdit .Drafts }}<span class="sc-draft">{{ .Drafts }} not published</span>{{ end }}
-      {{ if .CanEdit }}
-      <div class="sc-actions">
-        <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button class="sc-btn" type="submit">Copy last week</button></form>
-        {{ if .Drafts }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button class="sc-btn primary" type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button></form>{{ end }}
-      </div>
-      {{ end }}
-    </div>
-
-    {{ if .CanEdit }}
-    <details class="sc-add" id="shift-form"{{ if or .Form.EditID $e .Form.StaffID }} open{{ end }} style="margin-top:14px">
-      <summary class="sc-btn{{ if not .Form.EditID }} primary{{ end }}">{{ if .Form.EditID }}Edit shift{{ else }}+ Add shift{{ end }}</summary>
-      <form method="POST" action="{{ if .Form.EditID }}/schedule/shifts/{{ .Form.EditID }}/edit{{ else }}/schedule/shifts{{ end }}" class="sc-form">
-        <input type="hidden" name="week" value="{{ .Week }}">
-        <div class="wide">
-          <label for="sh-staff">Who</label>
-          <select id="sh-staff" name="staff" required>
-            <option value="">Choose someone</option>
-            {{ range .Staff }}<option value="{{ .Value }}"{{ if eq .Value $v.Form.StaffID }} selected{{ end }}>{{ .Label }}</option>{{ end }}
-          </select>
-          {{ with index $e "staff" }}<div class="err">{{ . }}</div>{{ end }}
-        </div>
-        <div class="wide">
-          <label for="sh-date">Day</label>
-          <input id="sh-date" name="date" type="date" value="{{ .Form.Date }}" required>
-          {{ with index $e "date" }}<div class="err">{{ . }}</div>{{ end }}
-        </div>
-        <div>
-          <label for="sh-start">Starts</label>
-          <input id="sh-start" name="start" type="time" value="{{ .Form.Start }}" step="900" required>
-          {{ with index $e "start" }}<div class="err">{{ . }}</div>{{ end }}
-        </div>
-        <div>
-          <label for="sh-end">Ends</label>
-          <input id="sh-end" name="end" type="time" value="{{ .Form.End }}" step="900" required>
-          {{ with index $e "end" }}<div class="err">{{ . }}</div>{{ end }}
-        </div>
-        <div class="wide">
-          <label for="sh-pos">Position (optional)</label>
-          <input id="sh-pos" name="position" maxlength="60" value="{{ .Form.Position }}" placeholder="Cashier, stock, opening…">
-          {{ with index $e "position" }}<div class="err">{{ . }}</div>{{ end }}
-        </div>
-        <div class="wide" style="grid-column:1/-1">
-          <label for="sh-notes">Note (optional)</label>
-          <input id="sh-notes" name="notes" maxlength="300" value="{{ .Form.Notes }}">
-        </div>
-        <div class="end">
-          <button class="sc-btn primary" type="submit">{{ if .Form.EditID }}Save shift{{ else }}Add shift{{ end }}</button>
-          {{ if .Form.EditID }}<a class="sc-btn" href="/schedule?week={{ .Week }}">Cancel</a>{{ end }}
-          <span class="hint">An end before the start runs past midnight.</span>
-        </div>
-      </form>
-      {{ if .Form.EditID }}
-      <form method="POST" action="/schedule/shifts/{{ .Form.EditID }}/delete" onsubmit="return confirm('Delete this shift?')" style="margin-top:8px">
-        <input type="hidden" name="week" value="{{ .Week }}">
-        <button class="sc-btn quiet" type="submit">Delete shift</button>
-      </form>
-      {{ end }}
-    </details>
-    {{ end }}
-  </section>
+  <p class="sc-sum">
+    <span><b>{{ .Shifts }}</b> shift{{ if ne .Shifts 1 }}s{{ end }}</span>
+    <span><b>{{ .Hours }}</b> hours</span>
+    {{ if .ShowCost }}<span><b>{{ .Cost }}</b> est. labor</span>{{ end }}
+    {{ if and .CanEdit .Drafts }}<span class="warn">{{ .Drafts }} not published</span>{{ end }}
+  </p>
 
   {{ if .Unavailable }}
   <p class="sc-empty">The schedule can't be loaded right now. Please refresh in a few seconds.</p>
   {{ else if not .Rows }}
   <div class="card sc-empty empty">
     <p>Add your team first, then plan who works when.</p>
-    <a class="sc-btn primary" href="/addstaff">Add staff</a>
+    <a class="sc-save" style="display:inline-flex;align-items:center;justify-content:center;width:auto;padding:0 22px;text-decoration:none" href="/addstaff">Add staff</a>
   </div>
   {{ else }}
+  <ul class="sc-days">
+    {{ range .DayList }}{{ $d := .Head }}
+    <li class="sc-day" id="day-{{ $d.Date }}">
+      <div class="sc-day-head">
+        <h2>{{ $d.Long }}</h2>
+        {{ if $d.IsToday }}<span class="pill">Today</span>{{ end }}
+        {{ with $d.Hours }}<span class="hrs">{{ . }}</span>{{ end }}
+        {{ if $v.CanEdit }}<a class="add" href="/schedule?week={{ $v.Week }}&date={{ $d.Date }}" data-add="{{ $d.Date }}" aria-label="Add a shift on {{ $d.Long }}">+</a>{{ end }}
+      </div>
+      {{ range .Shifts }}
+      {{ if $v.CanEdit }}<a class="sh{{ if .Draft }} draft{{ end }}" href="/schedule/shifts/{{ .ID }}/edit" aria-label="{{ .StaffName }}, {{ .Time }}{{ with .Position }}, {{ . }}{{ end }}{{ if .Draft }}, not published{{ end }}. Edit">{{ else }}<div class="sh">{{ end }}
+        <span class="sh-time"><b>{{ .Start }}</b><span>{{ .End }}</span></span>
+        <span class="sh-who"><b>{{ .StaffName }}</b><span>{{ with .Position }}{{ . }} · {{ end }}{{ .Hours }}h{{ with .Notes }} · {{ . }}{{ end }}</span></span>
+        {{ if and $v.CanEdit .Draft }}<span class="sh-badge">Draft</span>{{ end }}
+        {{ if $v.CanEdit }}<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>{{ else }}</div>{{ end }}
+      {{ else }}
+      <p class="sc-empty-day">No one scheduled</p>
+      {{ end }}
+    </li>
+    {{ end }}
+  </ul>
+
   <div class="sc-grid-wrap">
     <table class="sc-grid">
       <thead>
@@ -191,11 +226,11 @@ a.chip:hover{filter:brightness(.97)}
           {{ range $i, $cell := .Cells }}{{ $day := index $v.Days $i }}
           <td{{ if $day.IsToday }} class="today"{{ end }}>
             {{ range $cell }}
-            {{ if $v.CanEdit }}<a class="chip{{ if .Draft }} draft{{ end }}" href="/schedule/shifts/{{ .ID }}/edit#shift-form" aria-label="{{ $row.Name }}, {{ $day.Name }} {{ .Time }}{{ if .Draft }}, not published{{ end }}">{{ else }}<div class="chip">{{ end }}
+            {{ if $v.CanEdit }}<a class="chip{{ if .Draft }} draft{{ end }}" href="/schedule/shifts/{{ .ID }}/edit" aria-label="{{ $row.Name }}, {{ $day.Name }} {{ .Time }}{{ if .Draft }}, not published{{ end }}">{{ else }}<div class="chip">{{ end }}
               <b>{{ .Time }}</b>{{ with .Position }}<span>{{ . }}</span>{{ end }}
             {{ if $v.CanEdit }}</a>{{ else }}</div>{{ end }}
             {{ end }}
-            {{ if $v.CanEdit }}<a class="cell-add" href="/schedule?week={{ $v.Week }}&staff={{ $row.StaffID }}&date={{ $day.Date }}#shift-form" aria-label="Add a shift for {{ $row.Name }} on {{ $day.Name }} {{ $day.Num }}">+</a>{{ end }}
+            {{ if $v.CanEdit }}<a class="cell-add" href="/schedule?week={{ $v.Week }}&staff={{ $row.StaffID }}&date={{ $day.Date }}" data-add="{{ $day.Date }}" data-staff="{{ $row.StaffID }}" aria-label="Add a shift for {{ $row.Name }} on {{ $day.Name }} {{ $day.Num }}">+</a>{{ end }}
           </td>
           {{ end }}
         </tr>
@@ -203,34 +238,123 @@ a.chip:hover{filter:brightness(.97)}
       </tbody>
     </table>
   </div>
+  {{ end }}
 
-  <ul class="sc-days">
-    {{ range .DayList }}
-    <li class="sc-day{{ if .Head.IsToday }} today{{ end }}">
-      <div class="sc-day-head"><b>{{ .Head.Name }} {{ .Head.Num }}</b>{{ with .Head.Hours }}<span>{{ . }}</span>{{ end }}
-        {{ if $v.CanEdit }}<a href="/schedule?week={{ $v.Week }}&date={{ .Head.Date }}#shift-form">+ Add</a>{{ end }}</div>
-      {{ range .Shifts }}
-      {{ if $v.CanEdit }}<a class="chip{{ if .Draft }} draft{{ end }}" href="/schedule/shifts/{{ .ID }}/edit#shift-form">{{ else }}<div class="chip">{{ end }}
-        <span><b>{{ .StaffName }}</b>{{ with .Position }} · {{ . }}{{ end }}</span><span>{{ .Time }}</span>
-      {{ if $v.CanEdit }}</a>{{ else }}</div>{{ end }}
-      {{ else }}
-      <p class="none">No one scheduled.</p>
+  {{ if .CanEdit }}
+  {{ if .Drafts }}
+  <div class="sc-pub" role="region" aria-label="Publish">
+    <span>{{ .Drafts }} not published</span>
+    <form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button></form>
+  </div>
+  {{ end }}
+  <a class="sc-fab" href="/schedule?week={{ .Week }}&date={{ .Form.Date }}" data-add="{{ .Form.Date }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add shift</a>
+
+  <dialog class="sc-sheet" id="shift-sheet" aria-labelledby="sheet-title"{{ if .OpenSheet }} open data-open{{ end }}>
+    <div class="sc-sheet-in">
+      <div class="sc-grab" aria-hidden="true"></div>
+      <div class="sc-sheet-head">
+        <h2 id="sheet-title">{{ if .Form.EditID }}Edit shift{{ else }}New shift{{ end }}</h2>
+        <form method="dialog"><button class="sc-x" value="close" aria-label="Close">&times;</button></form>
+      </div>
+      <form method="POST" action="{{ if .Form.EditID }}/schedule/shifts/{{ .Form.EditID }}/edit{{ else }}/schedule/shifts{{ end }}" class="sc-form" id="shift-form">
+        <input type="hidden" name="week" value="{{ .Week }}">
+        <label for="sh-staff">Who</label>
+        <select id="sh-staff" name="staff" required>
+          <option value="">Choose someone</option>
+          {{ range .Staff }}<option value="{{ .Value }}"{{ if eq .Value $v.Form.StaffID }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+        </select>
+        {{ with index $e "staff" }}<div class="err">{{ . }}</div>{{ end }}
+        <label for="sh-date">Day</label>
+        <input id="sh-date" name="date" type="date" value="{{ .Form.Date }}" required>
+        {{ with index $e "date" }}<div class="err">{{ . }}</div>{{ end }}
+        <div class="two">
+          <div>
+            <label for="sh-start">Starts</label>
+            <input id="sh-start" name="start" type="time" value="{{ .Form.Start }}" step="900" required>
+            {{ with index $e "start" }}<div class="err">{{ . }}</div>{{ end }}
+          </div>
+          <div>
+            <label for="sh-end">Ends</label>
+            <input id="sh-end" name="end" type="time" value="{{ .Form.End }}" step="900" required>
+            {{ with index $e "end" }}<div class="err">{{ . }}</div>{{ end }}
+          </div>
+        </div>
+        <div class="sc-chips" aria-label="Common shifts">
+          <button type="button" data-preset="07:00-15:00">Opening 7–3</button>
+          <button type="button" data-preset="09:00-17:00">Day 9–5</button>
+          <button type="button" data-preset="12:00-20:00">Mid 12–8</button>
+          <button type="button" data-preset="15:00-23:00">Closing 3–11</button>
+        </div>
+        <p class="hint">An end before the start runs past midnight.</p>
+        <label for="sh-pos">Position (optional)</label>
+        <input id="sh-pos" name="position" maxlength="60" value="{{ .Form.Position }}" placeholder="Cashier, stock, opening…" autocomplete="off">
+        {{ with index $e "position" }}<div class="err">{{ . }}</div>{{ end }}
+        <label for="sh-notes">Note (optional)</label>
+        <input id="sh-notes" name="notes" maxlength="300" value="{{ .Form.Notes }}" autocomplete="off">
+        <button class="sc-save" type="submit">{{ if .Form.EditID }}Save shift{{ else }}Add shift{{ end }}</button>
+      </form>
+      {{ if .Form.EditID }}
+      <form method="POST" action="/schedule/shifts/{{ .Form.EditID }}/delete" onsubmit="return confirm('Delete this shift?')">
+        <input type="hidden" name="week" value="{{ .Week }}">
+        <button class="sc-del" type="submit">Delete shift</button>
+      </form>
       {{ end }}
-    </li>
-    {{ end }}
-  </ul>
+    </div>
+  </dialog>
   {{ end }}
 {{ end }}
 </main>
 <script>
-// Open the shift form and put the cursor in it when a "+" or a shift is tapped.
 (function () {
-  var f = document.getElementById("shift-form");
-  if (f && location.hash === "#shift-form") {
-    f.open = true;
-    var first = f.querySelector("select,input:not([type=hidden])");
-    if (first) setTimeout(function () { first.focus({ preventScroll: false }); }, 50);
+  // Bring today (or the first day with shifts) into view on phones.
+  var strip = document.querySelector(".sc-strip");
+  if (strip && window.matchMedia("(max-width: 899px)").matches && !location.hash) {
+    var target = strip.querySelector("a.today") || strip.querySelector("a.has");
+    var day = target && document.getElementById("day-" + target.dataset.day);
+    if (day && target !== strip.querySelector("a")) day.scrollIntoView({ block: "start" });
   }
+  // Highlight the day in the strip that's at the top of the list.
+  if (strip && "IntersectionObserver" in window) {
+    var links = {};
+    strip.querySelectorAll("a").forEach(function (a) { links["day-" + a.dataset.day] = a; });
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting || !links[en.target.id]) return;
+        Object.keys(links).forEach(function (k) { links[k].classList.remove("on"); });
+        links[en.target.id].classList.add("on");
+      });
+    }, { rootMargin: "-160px 0px -60% 0px" });
+    document.querySelectorAll(".sc-day").forEach(function (d) { io.observe(d); });
+  }
+
+  var sheet = document.getElementById("shift-sheet");
+  if (!sheet || typeof sheet.showModal !== "function") return;
+  var form = document.getElementById("shift-form");
+  // The server opens the sheet for an edit or an error; make it modal.
+  if (sheet.hasAttribute("data-open")) { sheet.close(); sheet.showModal(); }
+  // "+" buttons and the floating button open a fresh sheet for that day.
+  document.addEventListener("click", function (e) {
+    var add = e.target.closest("[data-add]");
+    if (add && !form.action.match(/\/edit$/)) {
+      e.preventDefault();
+      form.querySelector("#sh-date").value = add.dataset.add;
+      if (add.dataset.staff) form.querySelector("#sh-staff").value = add.dataset.staff;
+      sheet.showModal();
+      (add.dataset.staff ? form.querySelector("#sh-start") : form.querySelector("#sh-staff")).focus();
+    }
+    var preset = e.target.closest("[data-preset]");
+    if (preset) {
+      var p = preset.dataset.preset.split("-");
+      form.querySelector("#sh-start").value = p[0];
+      form.querySelector("#sh-end").value = p[1];
+    }
+  });
+  // Tap outside the sheet to close it.
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) sheet.close(); });
+  // Closing an edit goes back to the week, so "+" adds new shifts again.
+  sheet.addEventListener("close", function () {
+    if (form.action.match(/\/edit$/)) location.href = "/schedule?week={{ with .Schedule }}{{ .Week }}{{ end }}";
+  });
 })();
 </script>
 </body>

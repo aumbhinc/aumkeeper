@@ -65,7 +65,7 @@ func shiftHours(h float64) string {
 func shiftChip(sh domain.Shift, loc *time.Location) render.ShiftChip {
 	s, e := sh.Start.In(loc), sh.End.In(loc)
 	return render.ShiftChip{ID: sh.ID, StaffID: sh.StaffID, StaffName: sh.StaffName,
-		Time: shiftClock(s) + " – " + shiftClock(e), Day: s.Format("Mon, Jan 2"), Hours: shiftHours(sh.Hours()),
+		Time: shiftClock(s) + " – " + shiftClock(e), Start: shiftClock(s), End: shiftClock(e), Day: s.Format("Mon, Jan 2"), Hours: shiftHours(sh.Hours()),
 		Position: sh.Position, Notes: sh.Notes, Draft: !sh.Published}
 }
 
@@ -179,7 +179,8 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 		for _, sh := range d.Shifts {
 			hours += sh.Hours()
 		}
-		v.Days[i] = render.ScheduleDayHead{Name: d.Date.Format("Mon"), Num: d.Date.Format("2"), Date: d.Date.Format(time.DateOnly), IsToday: d.IsToday}
+		v.Days[i] = render.ScheduleDayHead{Name: d.Date.Format("Mon"), Num: d.Date.Format("2"), Date: d.Date.Format(time.DateOnly),
+			Long: d.Date.Format("Monday, Jan 2"), IsToday: d.IsToday}
 		if hours > 0 {
 			v.Days[i].Hours = shiftHours(hours) + "h"
 		}
@@ -204,6 +205,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	v.Hours = shiftHours(wk.Hours)
 	v.Cost, v.ShowCost = fmt.Sprintf("$%.0f", wk.Cost), v.CanEdit && wk.Cost > 0
 	v.Drafts, v.Shifts = wk.Drafts, wk.Shifts
+	v.OpenSheet = v.CanEdit && (form != nil || q.Get("date") != "" || q.Get("staff") != "")
 	if form != nil {
 		v.Form = *form
 	} else {
