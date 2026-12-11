@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"log"
@@ -28,6 +29,7 @@ type AdminHandler struct {
 	Admin    *services.AdminService
 	Billing  *services.BillingService
 	Loc      *time.Location
+	Growth   func(context.Context) ([3]int64, error)
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -48,6 +50,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, acct)
 	case "/admin/businesses.csv":
 		h.csv(w, r)
+	case "/admin/growth":
+		h.growth(w, r)
 	case "/admin/users":
 		h.users(w, r, acct)
 	default:
@@ -342,4 +346,19 @@ func writeAdminCSV(w http.ResponseWriter, list []domain.AdminBusiness, now time.
 			strconv.Itoa(b.Activation.Done()), row.NextStep})
 	}
 	cw.Flush()
+}
+
+func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if h.Growth == nil {
+		http.Error(w, "Growth metrics unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	counts, err := h.Growth(r.Context())
+	if err != nil {
+		http.Error(w, "Growth metrics unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Mission 100</title><main><h1>Mission 100</h1><p>Target: 100 paying businesses. Recorded milestones only; historical events are not backfilled.</p><dl><dt>Workspaces created</dt><dd>%d</dd><dt>First paid POS sales</dt><dd>%d</dd><dt>In-person plan activations</dt><dd>%d</dd></dl><p>Plan activations are not independently verified cash receipts.</p><a href=\"/admin\">Back to administration</a></main></html>", counts[0], counts[1], counts[2])
 }

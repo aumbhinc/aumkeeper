@@ -398,7 +398,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 `))
 	})
 	mux.HandleFunc("GET /tools/business-plan-generator", handlers.BusinessPlanGenerator)
-	mux.HandleFunc("POST /tools/business-plan-generator", handlers.BusinessPlanGenerator)
+	mux.HandleFunc("POST /tools/business-plan-generator", handlers.BusinessPlanWithMetrics(func(ctx context.Context) {
+		if pool == nil {
+			return
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO public_growth_daily_counts (day, plans_generated) VALUES ((NOW() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT (day) DO UPDATE SET plans_generated = public_growth_daily_counts.plans_generated + 1`)
+		if err != nil {
+			log.Print("growth plan counter unavailable")
+		}
+	}))
 	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	mux.HandleFunc("POST /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	// Add to home screen (#65): the app manifest and service worker.
@@ -611,7 +619,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
-	adminOverview := handlers.RequireWorkspace(onboardingService, handlers.NewAdminHandler(renderer, adminService, billingService, config.Location()))
+	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
+	adminHandler.Growth = func(ctx context.Context) ([3]int64, error) {
+		var counts [3]int64
+		if pool == nil {
+			return counts, fmt.Errorf("growth database unavailable")
+		}
+		err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE event_type = 'workspace_created'), count(*) FILTER (WHERE event_type = 'first_paid_sale'), count(*) FILTER (WHERE event_type = 'in_person_plan_activated') FROM growth_conversion_events`).Scan(&counts[0], &counts[1], &counts[2])
+		return counts, err
+	}
+	adminOverview := handlers.RequireWorkspace(onboardingService, adminHandler)
+	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)
