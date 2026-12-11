@@ -11,6 +11,10 @@ const (
 	OrderStatusOpen      = "open"
 	OrderStatusFulfilled = "fulfilled"
 	OrderStatusCancelled = "cancelled"
+
+	// Where an order came from. Counter covers sales rung up in store.
+	OrderChannelCounter      = "counter"
+	OrderChannelOnlinePickup = "online_pickup"
 )
 
 // Order is a customer's order for one or more products.
@@ -25,6 +29,7 @@ type Order struct {
 	OrderDate time.Time // date only
 	Status    string
 	Notes     string
+	Channel   string // OrderChannelCounter or OrderChannelOnlinePickup
 
 	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.
