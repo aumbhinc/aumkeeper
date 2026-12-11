@@ -54,6 +54,8 @@ type RenderData struct {
 
 	// Store is the store login PIN pad, change-PIN and setup pages.
 	Store *StoreView
+	// Schedule is the staff schedule (week of shifts).
+	Schedule *ScheduleView
 
 	FormData FormData
 	Errors   map[string]string
@@ -1472,6 +1474,8 @@ type SalesRow struct {
 // MyDayView is a team member's day: their clock, their tasks, and for
 // owners and admins, work waiting to be checked.
 type MyDayView struct {
+	// Shifts are the person's next published shifts.
+	Shifts      []ShiftChip
 	Unavailable bool
 	HasRecord   bool
 	Name        string
@@ -1564,4 +1568,67 @@ type StoreStaffRow struct {
 	ID     int
 	Name   string
 	HasPIN bool
+}
+
+// ScheduleView is one week of shifts.
+type ScheduleView struct {
+	Notice, Error string
+	Errors        map[string]string
+	CanEdit       bool
+	Unavailable   bool
+
+	WeekLabel                string // "Dec 14 – 20, 2026"
+	Week, PrevWeek, NextWeek string // Monday dates, 2006-01-02
+	IsThisWeek               bool
+	Days                     [7]ScheduleDayHead
+	Rows                     []ScheduleRowView
+	Hours, Cost              string
+	ShowCost                 bool
+	Drafts, Shifts           int
+	Staff                    []Option
+	Form                     ShiftForm
+	// DayList is the same week by day, for phones.
+	DayList []ScheduleDayList
+}
+
+// ScheduleDayHead is a day column heading.
+type ScheduleDayHead struct {
+	Name, Num, Date string // "Mon", "14", "2026-12-14"
+	IsToday         bool
+	Hours           string
+}
+
+// ScheduleRowView is one person's week.
+type ScheduleRowView struct {
+	StaffID     int
+	Name, Hours string
+	Cost        string
+	Overlap     bool
+	Cells       [7][]ShiftChip
+}
+
+// ScheduleDayList is one day of the phone view.
+type ScheduleDayList struct {
+	Head   ScheduleDayHead
+	Shifts []ShiftChip
+}
+
+// ShiftChip is one shift as shown.
+type ShiftChip struct {
+	ID, StaffID     int
+	StaffName       string
+	Time            string // "9am – 5:30pm"
+	Day             string // "Fri, Dec 18" (My Day)
+	Hours           string
+	Position, Notes string
+	Draft           bool
+	Now             bool // happening now (My Day)
+}
+
+// ShiftForm is the add or edit shift form.
+type ShiftForm struct {
+	EditID           int
+	StaffID          string
+	Date, Start, End string
+	Position, Notes  string
 }

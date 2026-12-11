@@ -471,7 +471,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/checklists", checklistsHandler)
 	mux.Handle("POST /checklists/tick", checklistsHandler)
 	mux.Handle("POST /checklists/{id}/archive", checklistsHandler)
-	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService))
+	var scheduleService *services.ScheduleService
+	if pool != nil {
+		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)))
+		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()))
+		mux.Handle("GET /schedule", scheduleHandler)
+		mux.Handle("POST /schedule/shifts", scheduleHandler)
+		mux.Handle("GET /schedule/shifts/{id}/edit", scheduleHandler)
+		mux.Handle("POST /schedule/shifts/{id}/edit", scheduleHandler)
+		mux.Handle("POST /schedule/shifts/{id}/delete", scheduleHandler)
+		mux.Handle("POST /schedule/publish", scheduleHandler)
+		mux.Handle("POST /schedule/copy", scheduleHandler)
+	}
+	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService).WithSchedule(scheduleService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
