@@ -318,6 +318,10 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 		return domain.Workspace{}, fmt.Errorf("update user name: %w", err)
 	}
 
+	if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) VALUES ($1, 'workspace_created') ON CONFLICT (workspace_id, event_type) DO NOTHING`, ws.ID); err != nil {
+		return domain.Workspace{}, fmt.Errorf("record workspace conversion: %w", err)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Workspace{}, fmt.Errorf("commit workspace: %w", err)
 	}
