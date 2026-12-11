@@ -587,9 +587,11 @@ type BillingView struct {
 
 // BillingLaunchOffer is the launch offer as the billing page shows it.
 type BillingLaunchOffer struct {
-	Fee       string // "$69"
-	Months    int    // 12
-	SpotsLeft int
+	Fee        string // the start fee if ordered now: "$69" or "$169"
+	Regular    string // the start fee after the sign-up price ends: "$169"
+	Months     int    // 12
+	Monthly    string // the price after the first year: "$69"
+	SignupEnds string // "Dec 17" while the sign-up price applies, else ""
 }
 
 // BillingPlan is one plan card on the billing page.
@@ -603,6 +605,8 @@ type BillingPlan struct {
 	Includes    []string
 	CardEnabled bool
 	Current     bool
+	// ComingSoon plans are shown without a price and can't be ordered.
+	ComingSoon bool
 }
 
 // BillingQuote shows the recurring total before redirecting to Stripe.

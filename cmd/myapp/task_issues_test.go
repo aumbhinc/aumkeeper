@@ -93,7 +93,7 @@ func TestTaskIssueProgressOnStandard(t *testing.T) {
 	assertProgress := func(percent, resolved int) {
 		t.Helper()
 		body := page("/tasks", ownerSession)
-		want := []string{"Issues · " + strconv.Itoa(percent) + "%", strconv.Itoa(resolved) + " of 3 resolved", `value="` + strconv.Itoa(percent) + `" aria-labelledby="issue-progress-` + id + `"`}
+		want := []string{`<span class="issue-head">Issues</span>`, strconv.Itoa(resolved) + " of 3 resolved", `value="` + strconv.Itoa(percent) + `" aria-labelledby="issue-progress-` + id + `"`}
 		for _, marker := range want {
 			if !strings.Contains(body, marker) {
 				t.Fatalf("expected %q in task progress", marker)

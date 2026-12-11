@@ -39,7 +39,7 @@
                     <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
                         <input type="hidden" name="interval" value="month">
                         <input type="hidden" name="periods" value="{{ .LaunchMonths }}">
-                        <div class="muted">Launch offer: collect {{ .Total }}, covers {{ .LaunchMonths }} months</div>
+                        <div class="muted">First year: collect {{ .Total }}, covers {{ .LaunchMonths }} months</div>
                         <button class="btn btn-primary" type="submit">Activate {{ .LaunchMonths }} months</button>
                     </form>
                     {{ else if eq .Status "pending" }}
