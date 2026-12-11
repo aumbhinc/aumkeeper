@@ -473,7 +473,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST /checklists/{id}/archive", checklistsHandler)
 	var scheduleService *services.ScheduleService
 	if pool != nil {
-		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)))
+		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
 		scheduleHandler := protect(handlers.NewScheduleHandler(renderer, scheduleService, staffService, config.Location()))
 		mux.Handle("GET /schedule", scheduleHandler)
 		mux.Handle("POST /schedule/shifts", scheduleHandler)

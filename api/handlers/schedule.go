@@ -140,17 +140,7 @@ func (h *ScheduleHandler) after(w http.ResponseWriter, r *http.Request, back str
 }
 
 func (h *ScheduleHandler) staffPay(r *http.Request) ([]services.StaffPay, error) {
-	staff, err := h.Staff.ListStaff(r.Context(), workspaceID(r))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]services.StaffPay, 0, len(staff))
-	for _, s := range staff {
-		out = append(out, services.StaffPay{ID: s.ID, Name: strings.TrimSpace(s.FirstName + " " + s.LastName),
-			Wage: s.Wage, Hourly: s.PaymentFrequency == "" || s.PaymentFrequency == domain.PayHourly,
-			Active: s.Status == "active"})
-	}
-	return out, nil
+	return h.Schedule.Team(r.Context(), workspaceID(r))
 }
 
 func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start time.Time, status int, form *render.ShiftForm, errs map[string]string) {
@@ -201,7 +191,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	}
 	for _, row := range wk.Rows {
 		rv := render.ScheduleRowView{StaffID: row.StaffID, Name: row.Name, Hours: shiftHours(row.Hours) + "h", Overlap: row.Overlap}
-		if row.Cost > 0 {
+		if row.Cost > 0 && v.CanEdit { // pay is for owners and admins only
 			rv.Cost = fmt.Sprintf("$%.0f", row.Cost)
 		}
 		for i, cell := range row.Days {
