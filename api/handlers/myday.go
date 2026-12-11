@@ -19,6 +19,14 @@ type MyDayHandler struct {
 	Service  *services.MyDayService // nil without a database
 	Tasks    *services.TaskService
 	Location *time.Location
+	// Checklists, when set, shows today's daily checklists.
+	Checklists *services.ChecklistService
+}
+
+// WithChecklists shows today's daily checklists on My Day.
+func (h *MyDayHandler) WithChecklists(c *services.ChecklistService) *MyDayHandler {
+	h.Checklists = c
+	return h
 }
 
 func NewMyDayHandler(r *render.Renderer, svc *services.MyDayService, tasks *services.TaskService, loc *time.Location) *MyDayHandler {
@@ -34,10 +42,11 @@ var myDayNotices = map[string]string{
 }
 
 var myDayErrors = map[string]string{
-	"norecord": "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
-	"already":  "You were already clocked in.",
-	"notin":    "You weren't clocked in.",
-	"failed":   "That didn't work. Please try again.",
+	"norecord":  "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
+	"already":   "You were already clocked in.",
+	"notin":     "You weren't clocked in.",
+	"failed":    "That didn't work. Please try again.",
+	"checklist": "That checklist item was changed or removed. Here is the current list.",
 }
 
 func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +81,13 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.CanManage = acct.CanManageTeam()
+	if h.Checklists != nil {
+		if lists, err := h.Checklists.ForToday(r.Context(), acct); err != nil {
+			log.Println("❌ MyDay checklists:", err)
+		} else {
+			v.Checklists = ChecklistCards(lists, config.BusinessLocation(r.Context(), h.Location))
+		}
+	}
 	d, err := h.Service.Day(r.Context(), acct)
 	if err != nil {
 		log.Println("❌ MyDay error:", err)

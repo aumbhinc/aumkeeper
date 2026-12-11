@@ -1,0 +1,246 @@
+{{/*
+Shared mobile-first layout for the finance report pages (Ledger, Reports).
+Same tokens and parts as Orders and Invoices: nav bar, large title,
+period chips, stat cards, list rows, a bottom sheet and a toolbar.
+*/}}
+{{ define "report_page_styles" }}
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
+  --tint:#0a66ff; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --bar:rgba(246,247,249,.82); --scrim:rgba(0,0,0,.32); --radius:14px; --ease:cubic-bezier(.32,.72,0,1);
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme:dark;
+    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
+    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
+    --tint:#3d8bff; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
+    --bar:rgba(18,18,20,.78); --scrim:rgba(0,0,0,.55);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(40px + var(--safe-b))}
+body:has(.toolbar){padding-bottom:calc(88px + var(--safe-b))}
+a{color:inherit;text-decoration:none}
+button,input,select{font:inherit;color:inherit}
+form{margin:0}
+[hidden]{display:none !important}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 45%,transparent);outline-offset:2px;border-radius:10px}
+.ic{width:22px;height:22px;flex:none;display:block}
+.num,.value,.amt{font-variant-numeric:tabular-nums}
+
+/* Nav bar (phones and tablets) */
+.nav{position:sticky;top:0;z-index:20;height:calc(48px + var(--safe-t));padding:var(--safe-t) 4px 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;border-bottom:.5px solid transparent;transition:background .2s,border-color .2s}
+.nav.scrolled{background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom-color:var(--sep)}
+.nav-back{display:inline-flex;align-items:center;color:var(--tint);font-size:17px;padding:0 8px 0 2px;min-height:44px;justify-self:start}
+.nav-back .ic{width:24px;height:24px;stroke-width:2.4}
+.nav-title{font-weight:600;font-size:17px;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+.nav.scrolled .nav-title{opacity:1;transform:none}
+.nav-link{justify-self:end;display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--tint);font-size:17px}
+@media (min-width:1024px){ .nav{display:none} }
+
+.page{max-width:1180px;margin:0 auto;padding:0 16px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:4px 4px 12px}
+h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
+.subtitle{font-size:15px;color:var(--label-2);margin-top:4px}
+.head-actions{display:none;gap:10px}
+@media (min-width:1024px){ .head{padding:28px 4px 16px} .head-actions{display:flex} }
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;background:var(--fill);color:var(--tint);white-space:nowrap;transition:transform .12s var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--tint);color:#fff}
+.btn .ic{width:20px;height:20px}
+
+/* Period: one swipeable row of chips; custom dates fold out below. */
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px 12px;scroll-padding:0 16px}
+.chips::-webkit-scrollbar{display:none}
+.chips a,.chips button{flex:none;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:18px;border:0;background:var(--fill);color:var(--label);font-size:15px;font-weight:500;white-space:nowrap;cursor:pointer}
+.chips a.on,.chips button[aria-expanded="true"]{background:var(--label);color:var(--bg)}
+@media (min-width:1024px){ .chips{margin:0;padding:2px 0 12px;flex-wrap:wrap} }
+.custom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;background:var(--card);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.custom label{display:block;font-size:13px;color:var(--label-2);margin:0 0 4px 2px}
+.custom input{width:100%;min-width:0;max-width:100%;display:block;height:44px;border:0;border-radius:10px;background:var(--fill);padding:0 10px;font-size:16px}
+.custom .btn{background:var(--tint);color:#fff}
+@media (max-width:420px){ .custom{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} .custom .btn{grid-column:1 / -1} }
+@media (min-width:1024px){ .custom{max-width:560px} }
+
+.banner{border-radius:12px;padding:12px 14px;font-size:15px;margin-bottom:12px;background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.banner.error{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.banner.warn{background:color-mix(in srgb,var(--orange) 13%,transparent);color:var(--orange)}
+
+/* Figures */
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:22px}
+.kpi{background:var(--card);border-radius:var(--radius);padding:12px 14px;min-width:0}
+.kpi .label{font-size:13px;color:var(--label-2)}
+.kpi .value{font-size:22px;font-weight:700;letter-spacing:-.01em;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .sub{font-size:13px;color:var(--label-2);margin-top:2px}
+.kpi .sub a{color:var(--tint)}
+.kpi.wide{grid-column:1 / -1}
+.kpi.wide .value{font-size:34px}
+.value.green{color:var(--green)}
+.value.red{color:var(--red)}
+@media (min-width:1024px){ .kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px} .kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))} .kpi.wide{grid-column:auto} .kpi.wide .value{font-size:22px} }
+
+/* Sections and cards */
+.sec{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 4px 8px}
+.sec h2{font-size:22px;font-weight:700;margin:0}
+.sec a{color:var(--tint);font-size:15px;white-space:nowrap}
+.sec p{margin:2px 0 0;font-size:13px;color:var(--label-2)}
+.card{background:var(--card);border-radius:var(--radius);overflow:hidden;margin-bottom:22px}
+.cards{display:grid;gap:0 16px}
+@media (min-width:1024px){ .cards{grid-template-columns:1fr 1fr} }
+
+/* Ranked bars */
+.rank{padding:12px 14px}
+.rank .row{display:flex;justify-content:space-between;gap:10px;font-size:15px;margin-bottom:6px;overflow-wrap:anywhere}
+.rank .row > :first-child{min-width:0}
+.rank .row > :last-child{flex:none;font-weight:600}
+.rank .track{height:6px;background:var(--fill);border-radius:3px;margin-bottom:14px}
+.rank .track:last-child{margin-bottom:2px}
+.rank .fill{height:6px;background:var(--tint);border-radius:3px}
+.muted{color:var(--label-2);font-size:13px}
+.rank .muted{font-size:15px}
+.rank .muted a{color:var(--tint)}
+
+/* List rows */
+.list{list-style:none;margin:0;padding:0}
+.row-i{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:60px;position:relative}
+.row-i + .row-i::before{content:"";position:absolute;top:0;left:64px;right:0;border-top:.5px solid var(--sep)}
+.list.plain .row-i + .row-i::before{left:14px}
+.av{width:38px;height:38px;border-radius:19px;flex:none;display:grid;place-items:center;background:var(--fill);color:var(--label-2)}
+.av .ic{width:20px;height:20px}
+.av.in{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
+.av.out{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.row-i .body{flex:1;min-width:0}
+.row-i .name{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-i .sub{display:block;font-size:13px;color:var(--label-2);margin-top:1px;overflow-wrap:anywhere}
+.row-i .end{flex:none;text-align:right}
+.row-i .amt{display:block;font-size:16px;font-weight:600}
+.amt-in{color:var(--green)}
+.amt-out{color:var(--red)}
+.tag{display:inline-flex;align-items:center;font-size:13px;color:var(--label-2)}
+a.tag{color:var(--tint);min-height:28px}
+.del{display:inline-grid;place-items:center;width:44px;height:44px;margin:-8px -10px -8px 0;border:0;background:none;color:var(--label-3);border-radius:22px;cursor:pointer}
+.del .ic{width:19px;height:19px}
+.del:hover{color:var(--red)}
+.empty{text-align:center;padding:36px 22px;color:var(--label-2);font-size:15px}
+.empty a{color:var(--tint)}
+
+/* Bottom sheet on phones; a plain card on wide screens. */
+.scrim{position:fixed;inset:0;z-index:40;background:var(--scrim);animation:fade .25s ease}
+@keyframes fade{from{opacity:0}}
+.sheet{position:fixed;z-index:50;left:0;right:0;bottom:0;max-height:92vh;background:var(--card);border-radius:14px 14px 0 0;display:flex;flex-direction:column;transform:translateY(105%);transition:transform .38s var(--ease);visibility:hidden}
+.sheet.open{transform:none;visibility:visible}
+.grab{display:flex;justify-content:center;padding:8px 0 2px;touch-action:none;cursor:grab}
+.grab span{width:36px;height:5px;border-radius:3px;background:var(--label-3);opacity:.5}
+.sheet-close{position:absolute;top:12px;right:14px;width:30px;height:30px;border-radius:15px;border:0;background:var(--fill);color:var(--label-2);display:grid;place-items:center;cursor:pointer}
+.sheet-close .ic{width:14px;height:14px;stroke-width:2.6}
+.sheet-scroll{overflow-y:auto;overscroll-behavior:contain;padding:6px 20px calc(24px + var(--safe-b))}
+.sheet h2{font-size:22px;margin:4px 0 4px}
+.sheet .hint{font-size:13px;color:var(--label-2);margin:0 0 14px}
+@media (min-width:1024px){
+  .scrim{display:none}
+  .sheet{position:sticky;top:20px;z-index:auto;max-height:none;border-radius:var(--radius);transform:none;visibility:visible;transition:none}
+  .grab,.sheet-close{display:none}
+  .sheet-scroll{padding:18px 20px 20px}
+}
+
+/* Form fields */
+.field{margin-bottom:12px}
+.field label{display:block;font-size:13px;color:var(--label-2);margin:0 0 4px 2px}
+.field input,.field select{width:100%;min-width:0;height:46px;border:1px solid transparent;border-radius:10px;background:var(--fill);padding:0 12px;font-size:16px;outline:none;-webkit-appearance:none;appearance:none}
+.field select{background-image:linear-gradient(45deg,transparent 50%,var(--label-2) 50%),linear-gradient(135deg,var(--label-2) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+.field input:focus,.field select:focus{border-color:var(--tint)}
+.field .invalid{border-color:var(--red)}
+.field .err{color:var(--red);font-size:13px;margin:4px 2px 0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form-error{color:var(--red);font-size:14px;margin:0 0 12px}
+.sheet .btn.primary{width:100%;height:50px;font-size:17px;border-radius:14px;margin-top:4px}
+
+/* Desktop split: list | form */
+@media (min-width:1024px){ .split{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start} }
+
+/* Bottom toolbar (phones) */
+.toolbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:10px;padding:10px 16px calc(10px + var(--safe-b));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
+.toolbar .btn{flex:1;height:50px;border-radius:14px;font-size:17px;padding:0 12px}
+@media (min-width:1024px){ .toolbar{display:none} }
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}
+</style>
+{{ end }}
+
+{{/* The period picker: preset chips, a Custom chip, and the date form. */}}
+{{ define "report_period" }}
+{{ $custom := true }}{{ range .Presets }}{{ if .Active }}{{ $custom = false }}{{ end }}{{ end }}
+<nav class="chips" aria-label="Period">
+  {{ range .Presets }}<a href="{{ .URL }}"{{ if .Active }} class="on" aria-current="page"{{ end }}>{{ .Label }}</a>{{ end }}
+  <button type="button" id="custom-toggle" aria-controls="custom" aria-expanded="{{ if $custom }}true{{ else }}false{{ end }}">Custom</button>
+</nav>
+<form class="custom" id="custom" method="GET" action="{{ .Action }}"{{ if not $custom }} hidden{{ end }}>
+  <div><label for="from">From</label><input type="date" id="from" name="from" value="{{ .From }}"></div>
+  <div><label for="to">To</label><input type="date" id="to" name="to" value="{{ .To }}"></div>
+  <button class="btn" type="submit">Apply</button>
+</form>
+<noscript><style>#custom{display:grid !important}</style></noscript>
+{{ end }}
+
+{{ define "report_page_script" }}
+<script>
+(function () {
+  // Nav bar turns opaque once the large title scrolls away.
+  var nav = document.getElementById("nav"), title = document.getElementById("title");
+  if (nav && title && "IntersectionObserver" in window) {
+    new IntersectionObserver(function (e) { nav.classList.toggle("scrolled", !e[0].isIntersecting); }).observe(title);
+  }
+
+  // Custom period chip shows and hides the date form.
+  var tog = document.getElementById("custom-toggle"), custom = document.getElementById("custom");
+  if (tog && custom) tog.addEventListener("click", function () {
+    var open = custom.hidden;
+    custom.hidden = !open;
+    tog.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) document.getElementById("from").focus();
+  });
+  var on = document.querySelector(".chips .on");
+  if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest", inline: "center" });
+
+  // Bottom sheet (phones): open from [data-open-sheet], close by scrim, ×, Esc or drag.
+  var sheet = document.getElementById("sheet");
+  if (!sheet) return;
+  var scrim = document.getElementById("scrim"), grab = document.getElementById("grab");
+  var wide = window.matchMedia("(min-width:1024px)"), last = null;
+  function open() {
+    if (wide.matches) { var f = sheet.querySelector("select,input"); if (f) f.focus(); return; }
+    last = document.activeElement;
+    sheet.classList.add("open"); scrim.hidden = false;
+    sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true");
+    document.body.style.overflow = "hidden";
+    setTimeout(function () { var f = sheet.querySelector(".invalid") || sheet.querySelector("select,input:not([type=hidden])"); if (f) f.focus({ preventScroll: true }); }, 50);
+  }
+  function close() {
+    sheet.classList.remove("open"); scrim.hidden = true; sheet.style.transform = "";
+    sheet.removeAttribute("role"); sheet.removeAttribute("aria-modal");
+    document.body.style.overflow = "";
+    if (last && last.focus) last.focus();
+  }
+  document.querySelectorAll("[data-open-sheet]").forEach(function (b) { b.addEventListener("click", function (e) { e.preventDefault(); open(); }); });
+  scrim.addEventListener("click", close);
+  sheet.querySelector(".sheet-close").addEventListener("click", close);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && sheet.classList.contains("open")) close(); });
+  var y0 = null;
+  grab.addEventListener("pointerdown", function (e) { y0 = e.clientY; grab.setPointerCapture(e.pointerId); sheet.style.transition = "none"; });
+  grab.addEventListener("pointermove", function (e) { if (y0 !== null) sheet.style.transform = "translateY(" + Math.max(0, e.clientY - y0) + "px)"; });
+  grab.addEventListener("pointerup", function (e) {
+    var d = e.clientY - y0; y0 = null; sheet.style.transition = "";
+    if (d > 90) close(); else sheet.style.transform = "";
+  });
+  if (sheet.hasAttribute("data-open")) open();
+})();
+</script>
+{{ end }}

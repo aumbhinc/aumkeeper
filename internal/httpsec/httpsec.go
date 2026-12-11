@@ -12,17 +12,22 @@ import (
 	"time"
 )
 
+// googleTagHosts serve the Google Ads tag (internal/adtag), which public
+// pages load only when GOOGLE_ADS_TAG_ID is set.
+const googleTagHosts = "https://www.googletagmanager.com https://www.googleadservices.com https://googleads.g.doubleclick.net"
+
 // ContentSecurityPolicy is the default policy for every page. Pages still
 // use inline scripts and on* attributes, so script-src allows
 // 'unsafe-inline' for now; the other directives block framing, plugins,
 // <base> hijacking and forms posting to other sites.
 const ContentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+	"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net " + googleTagHosts + "; " +
 	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 	"font-src 'self' data: https://fonts.gstatic.com; " +
 	"img-src 'self' data: blob: https:; " +
 	"media-src 'self' blob: https:; " +
-	"connect-src 'self'; " +
+	"connect-src 'self' " + googleTagHosts + " https://www.google.com https://*.google-analytics.com; " +
+	"frame-src https://td.doubleclick.net https://www.googletagmanager.com; " +
 	"frame-ancestors 'none'; " +
 	"base-uri 'self'; " +
 	"object-src 'none'; " +

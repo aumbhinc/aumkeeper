@@ -129,3 +129,7 @@ func TestActivationNext(t *testing.T) {
 		t.Error("all done should have no next step")
 	}
 }
+
+func (f *fakeAdminRepo) Users(context.Context, time.Time, string, int, int) ([]domain.AdminUser, error) {
+	return nil, nil
+}

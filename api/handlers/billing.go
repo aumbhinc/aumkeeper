@@ -291,6 +291,15 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 			}
 		}
 	}
+	if acct.Workspace != nil && !view.Paid {
+		if offer, err := h.Service.LaunchOffer(r.Context(), acct.Workspace.ID); err != nil {
+			log.Println("❌ launch offer:", err)
+		} else if offer.Eligible {
+			view.LaunchOffer = &render.BillingLaunchOffer{
+				Fee: wholeDollars(domain.LaunchOfferFeeCents), Months: domain.LaunchOfferMonths, SpotsLeft: offer.SpotsLeft,
+			}
+		}
+	}
 	if acct.Workspace != nil {
 		if o, err := h.Service.PendingOrder(r.Context(), acct.Workspace.ID); err != nil {
 			log.Println("❌ pending plan order:", err)
@@ -321,6 +330,10 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 	}
 	if plan, ok := domain.PlanByKey(o.Plan); ok {
 		row.Plan = plan.Name
+	}
+	if o.LaunchOffer {
+		row.LaunchOffer, row.LaunchMonths = true, domain.LaunchOfferMonths
+		row.Total = money(o.StartFeeCents) + " start fee"
 	}
 	if o.ActivatedAt != nil {
 		row.Activated = o.ActivatedAt.Format("Jan 2, 2006")

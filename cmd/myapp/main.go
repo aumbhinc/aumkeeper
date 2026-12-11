@@ -443,7 +443,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
-	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()))
+	var checklistService *services.ChecklistService
+	if pool != nil {
+		checklistService = services.NewChecklistService(repository.NewChecklistRepository(repository.New(pool)), config.Location())
+	}
+	checklistsHandler := protect(handlers.NewChecklistsHandler(renderer, checklistService))
+	mux.Handle("/checklists", checklistsHandler)
+	mux.Handle("POST /checklists/tick", checklistsHandler)
+	mux.Handle("POST /checklists/{id}/archive", checklistsHandler)
+	myDayHandler := protect(handlers.NewMyDayHandler(renderer, myDayService, taskService, config.Location()).WithChecklists(checklistService))
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
@@ -546,6 +554,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminOverview := handlers.RequireWorkspace(onboardingService, handlers.NewAdminHandler(renderer, adminService, billingService, config.Location()))
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
+	mux.Handle("GET /admin/users", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
 

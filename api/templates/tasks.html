@@ -208,6 +208,10 @@
 .tm form{position:absolute;top:-6px;right:-6px;margin:0}
 .tm-link + form{top:-8px}
 .tm-x{width:44px;height:44px;border-radius:50%;border:0;background:rgba(15,23,42,.75);color:#fff;font-size:16px;line-height:1;cursor:pointer}
+.tm:has(.tm-link){display:inline-flex;align-items:center;max-width:100%;border-radius:999px;background:#e0f2fe}
+.tm:has(.tm-link) .tm-link{background:none;padding-right:4px;max-width:calc(100% - 44px)}
+.tm:has(.tm-link) form{position:static}
+.tm:has(.tm-link) .tm-x{background:none;color:#075985;font-size:20px}
 .tm-add{margin-top:8px;font-size:14px}
 .tm-add summary{cursor:pointer;color:#0369a1;font-weight:600;min-height:44px;display:inline-flex;align-items:center;list-style:none}
 .tm-add summary::-webkit-details-marker{display:none}

@@ -1,0 +1,57 @@
+{{ define "admin_users" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.page.wide.au{max-width:1100px}
+.au table{width:100%;border-collapse:collapse;font-size:14px}
+.au th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;padding:8px;border-bottom:1px solid #e5eaf1}
+.au td{padding:10px 8px;border-bottom:1px solid #eef2f7;vertical-align:top}
+.au .muted{color:#64748b;font-size:13px}
+.au form{display:flex;gap:8px;margin:12px 0}
+.au input{flex:1;min-width:0;min-height:44px;font:inherit;padding:0 12px;border:1px solid #d6dee8;border-radius:10px}
+.au .pages{display:flex;gap:16px;margin-top:12px}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+<main class="page wide au">
+  <a class="back-link" href="/admin"><span class="material-icons" aria-hidden="true">arrow_back</span>Admin</a>
+{{ with .AdminUsers }}
+  <section class="card">
+    <h1>Users</h1>
+    <p class="lead">Everyone who has signed in or asked to, newest first. View only.</p>
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <form method="GET" action="/admin/users" role="search">
+      <input name="q" type="search" value="{{ .Search }}" maxlength="120" aria-label="Search by email, name or business" placeholder="Email, name or business">
+      <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+    <div class="table-scroll" role="region" aria-label="Users" tabindex="0">
+    <table>
+      <thead><tr><th>Person</th><th>Business</th><th>Role</th><th>Plan</th><th>Joined</th></tr></thead>
+      <tbody>
+        {{ range .Users }}
+        <tr data-user="{{ .Email }}">
+          <td><a href="mailto:{{ .Email }}">{{ .Email }}</a>{{ with .Name }}<div class="muted">{{ . }}</div>{{ end }}{{ if not .SignedIn }}<div class="muted">Never signed in</div>{{ end }}</td>
+          <td>{{ if .Business }}{{ .Business }}{{ else }}<span class="muted">No business</span>{{ end }}</td>
+          <td>{{ .Role }}</td>
+          <td>{{ .Stage }}</td>
+          <td>{{ .Joined }}</td>
+        </tr>
+        {{ else }}
+        <tr><td colspan="5" class="empty">No users found.</td></tr>
+        {{ end }}
+      </tbody>
+    </table>
+    </div>
+    <nav class="pages" aria-label="Pages">
+      {{ with .Previous }}<a href="{{ . }}">Previous</a>{{ end }}
+      {{ with .Next }}<a href="{{ . }}">Next</a>{{ end }}
+    </nav>
+  </section>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

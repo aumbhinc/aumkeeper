@@ -6,17 +6,35 @@ import (
 	"os"
 	"strings"
 
+	"aumkeeper/internal/adtag"
 	"aumkeeper/internal/render"
 
 	"aumkeeper/internal/domain"
 )
+
+// CardPaymentsEnabled reports whether online card checkout is set up, so
+// public pages only offer card payment when customers can actually use it.
+func CardPaymentsEnabled() bool {
+	for _, k := range []string{"STRIPE_SECRET_KEY", "STRIPE_PRICE_ID", "STRIPE_WEBHOOK_SECRET", "BASE_URL"} {
+		if strings.TrimSpace(os.Getenv(k)) == "" {
+			return false
+		}
+	}
+	return true
+}
 
 // FuncMap returns reusable template helpers for all templates.
 func FuncMap() template.FuncMap {
 	return template.FuncMap{
 		// supportEmail is where customers write for help: SUPPORT_EMAIL,
 		// or SALES_EMAIL until a separate inbox exists. "" hides it.
-		"supportEmail": SupportEmail,
+		// adsTag and adsSignupConversion render the Google Ads tag (see
+		// internal/adtag); both are empty until GOOGLE_ADS_TAG_ID is set.
+		"adsTag":              adtag.Tag,
+		"adsSignupConversion": adtag.SignupConversion,
+		"supportEmail":        SupportEmail,
+		// cardPayments: online card checkout (Stripe) is configured.
+		"cardPayments": CardPaymentsEnabled,
 		// earlyAccess hides trial and pricing text while AumKeeper is free.
 		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// supportReplyTime is the promised reply time, e.g. "one business

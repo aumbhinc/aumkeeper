@@ -1,0 +1,111 @@
+{{ define "checklists" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+/* Daily checklists setup: the job is "my team does the same steps every
+   day without me checking". One list per card, items one per line. */
+.cls-lead{color:var(--muted,#475569);margin:6px 0 0;max-width:60ch}
+.cls-list{display:grid;gap:16px;margin-top:16px}
+.cls-form{display:grid;gap:10px}
+.cls-form label{font-weight:600;font-size:14px}
+.cls-form input[type=text],.cls-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--border,#d6dee8);border-radius:12px;background:var(--surface,#fff);color:inherit}
+.cls-form textarea{min-height:180px;line-height:1.5;resize:vertical}
+.cls-hint{font-size:13px;color:var(--muted,#475569);margin:-4px 0 0}
+.cls-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cls-actions .btn{min-height:44px}
+.cls-remove{margin-left:auto}
+.cls-remove button{background:none;border:0;color:#b91c1c;font:inherit;font-size:14px;min-height:44px;cursor:pointer;padding:0 4px}
+.cls-starters{display:grid;gap:16px;margin-top:16px}
+@media(min-width:900px){.cls-starters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cls-new summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.cls-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.cls-head h2{margin:0;font-size:18px}
+.cls-meta{font-size:13px;color:var(--muted,#475569)}
+@media (prefers-color-scheme:dark){.cls-form input[type=text],.cls-form textarea{background:#2c2c2e;border-color:#3a3a3c}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "checklists" }}
+<main class="page wide">
+  {{ with .Checklists }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ if and .Error (eq .ErrorID 0) }}<div class="alert alert-error" role="alert">{{ .Error }}</div>{{ end }}
+
+  <section class="card">
+    <h1>Daily checklists</h1>
+    <p class="cls-lead">The same short list every day, like opening and closing the shop. Your team ticks each step in My Day, and you see who did it and when. Lists start fresh each morning; past days are kept.</p>
+  </section>
+
+  {{ if .Unavailable }}
+  <section class="card"><p class="empty">Checklists can't be loaded right now. Please refresh in a few seconds.</p></section>
+  {{ else }}
+
+  {{ if .Starters }}
+  <h2 style="margin:24px 0 0;font-size:18px">Start with one of these</h2>
+  <p class="cls-meta">Change any line before you add it. You can edit it later too.</p>
+  <div class="cls-starters">
+    {{ range .Starters }}
+    <section class="card">
+      <form class="cls-form" method="POST" action="/checklists">
+        <input type="hidden" name="id" value="0">
+        <label for="starter-{{ .Name }}-name">Name</label>
+        <input id="starter-{{ .Name }}-name" type="text" name="name" value="{{ .Name }}" maxlength="60" required>
+        <label for="starter-{{ .Name }}-items">Steps, one per line</label>
+        <textarea id="starter-{{ .Name }}-items" name="items" rows="{{ add1 .Count }}">{{ .Lines }}</textarea>
+        <div class="cls-actions"><button class="btn btn-primary" type="submit">Add {{ .Name }} checklist</button></div>
+      </form>
+    </section>
+    {{ end }}
+  </div>
+  {{ end }}
+
+  {{ $err := .Error }}{{ $errID := .ErrorID }}
+  {{ if .Lists }}
+  <div class="cls-list">
+    {{ range .Lists }}
+    <section class="card" id="list-{{ .ID }}" aria-labelledby="list-h-{{ .ID }}">
+      <div class="cls-head"><h2 id="list-h-{{ .ID }}">{{ .Name }}</h2><span class="cls-meta">{{ .Count }} step{{ if ne .Count 1 }}s{{ end }}</span></div>
+      {{ if and $err (eq $errID .ID) }}<div class="alert alert-error" role="alert">{{ $err }}</div>{{ end }}
+      <form class="cls-form" method="POST" action="/checklists">
+        <input type="hidden" name="id" value="{{ .ID }}">
+        <label for="name-{{ .ID }}">Name</label>
+        <input id="name-{{ .ID }}" type="text" name="name" value="{{ .Name }}" maxlength="60" required>
+        <label for="items-{{ .ID }}">Steps, one per line</label>
+        <textarea id="items-{{ .ID }}" name="items" rows="{{ add1 .Count }}" aria-describedby="hint-{{ .ID }}">{{ .Lines }}</textarea>
+        <p class="cls-hint" id="hint-{{ .ID }}">Steps you leave unchanged keep today's ticks.</p>
+        <div class="cls-actions"><button class="btn btn-primary" type="submit">Save</button></div>
+      </form>
+      <form class="cls-actions cls-remove" method="POST" action="/checklists/{{ .ID }}/archive" onsubmit="return confirm('Remove this checklist? Past ticks are kept.')">
+        <button type="submit">Remove checklist</button>
+      </form>
+    </section>
+    {{ end }}
+  </div>
+  {{ end }}
+
+  {{ if or .Lists (eq .ErrorID -1) }}
+  <section class="card" style="margin-top:16px">
+    <details class="cls-new"{{ if eq .ErrorID -1 }} open{{ end }}>
+      <summary>New checklist</summary>
+      {{ if eq .ErrorID -1 }}<div class="alert alert-error" role="alert">{{ .Error }}</div>{{ end }}
+      <form class="cls-form" method="POST" action="/checklists">
+        <input type="hidden" name="id" value="0">
+        <label for="new-name">Name</label>
+        <input id="new-name" type="text" name="name" value="{{ .New.Name }}" maxlength="60" placeholder="e.g. Delivery day" required>
+        <label for="new-items">Steps, one per line</label>
+        <textarea id="new-items" name="items" placeholder="Check the order against the invoice&#10;Put cold items away first">{{ .New.Lines }}</textarea>
+        <div class="cls-actions"><button class="btn btn-primary" type="submit">Add checklist</button></div>
+      </form>
+    </details>
+  </section>
+  {{ end }}
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

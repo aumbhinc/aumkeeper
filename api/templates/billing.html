@@ -67,7 +67,7 @@
     {{ with .Pending }}
     <section class="card">
         <h2>Your order is waiting for payment</h2>
-        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Total }} · placed {{ .Placed }}.
+        <p>{{ .Plan }} plan{{ if gt .Locations 1 }} for {{ .Locations }} locations{{ end }} · {{ .Total }}{{ if .LaunchOffer }} for your first {{ .LaunchMonths }} months (launch offer){{ end }} · placed {{ .Placed }}.
            We'll contact {{ .Contact }}{{ with .Phone }} at {{ . }}{{ end }} to take payment in person, then switch your plan on.</p>
         {{ if $.Billing.CanManage }}
         <form method="POST" action="/billing/order/cancel">
@@ -93,6 +93,14 @@
     {{ end }}
 
     {{ if not earlyAccess }}
+    {{ with .LaunchOffer }}
+    <section class="card launch-offer">
+        <h2>Launch offer: your first year for {{ .Fee }}</h2>
+        <p>Pay a one-time {{ .Fee }} start fee for the Standard plan and your first {{ .Months }} months are included. After that, Standard is the normal monthly price. Open to the first 100 businesses: {{ .SpotsLeft }} spot{{ if ne .SpotsLeft 1 }}s{{ end }} left.</p>
+        {{ if $.Billing.CanManage }}{{ if not $.Billing.Pending }}<a class="btn btn-primary" href="#order">Claim the launch offer</a>{{ end }}{{ end }}
+    </section>
+    {{ end }}
+
     <section class="plans">
         {{ $b := . }}
         {{ range .Plans }}
@@ -119,7 +127,7 @@
     {{ if and .CanManage (not .Pending) (not earlyAccess) }}
     <section class="card" id="order">
         <h2>Prefer to pay in person?</h2>
-        <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}</p>
+        <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}{{ with .LaunchOffer }} Choose Standard to claim the launch offer: {{ .Fee }} once for your first {{ .Months }} months.{{ end }}</p>
         {{ $e := .OrderErrors }}{{ $f := .OrderForm }}
         <form method="POST" action="/billing/order" novalidate>
             <div class="form-grid">
@@ -161,6 +169,7 @@
 .plans{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
 .plans .card{margin:0}
 .plan-card.current{border:2px solid #0ea5e9}
+.launch-offer{border:2px solid #0ea5e9}
 .plan-card ul{padding-left:18px;margin:10px 0 16px}
 .price{font-size:2rem;font-weight:700}
 .price span{font-size:14px;font-weight:500;color:var(--muted)}

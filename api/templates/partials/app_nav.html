@@ -101,7 +101,7 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
     <div class="appnav-h">Business</div>
     <a href="/products"{{ if eq $a "products" }} aria-current="page"{{ end }}>{{ icon "box" }}Products</a>
     <a href="/customers"{{ if eq $a "customers" }} aria-current="page"{{ end }}>{{ icon "customers" }}Customers</a>
-    <a href="/staffs"{{ if eq $a "staffs" }} aria-current="page"{{ end }}>{{ icon "staff" }}Staffs</a>
+    <a href="/staffs"{{ if eq $a "staffs" }} aria-current="page"{{ end }}>{{ icon "staff" }}Staff</a>
     <a href="/orders"{{ if or (eq $a "orders") (eq $a "invoices") }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
     <div class="appnav-h">Finance</div>
     <a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>
@@ -127,7 +127,7 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
   <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>
   <a href="/products"{{ if eq $a "products" }} aria-current="page"{{ end }}>{{ icon "box" }}Products</a>
   <a href="/customers"{{ if eq $a "customers" }} aria-current="page"{{ end }}>{{ icon "customers" }}Customers</a>
-  <a href="/staffs"{{ if eq $a "staffs" }} aria-current="page"{{ end }}>{{ icon "staff" }}Staffs</a>
+  <a href="/staffs"{{ if eq $a "staffs" }} aria-current="page"{{ end }}>{{ icon "staff" }}Staff</a>
   <a href="/orders"{{ if or (eq $a "orders") (eq $a "invoices") }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
 </nav>
 {{ end }}

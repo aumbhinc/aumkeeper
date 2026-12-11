@@ -57,6 +57,12 @@ var exportQueries = []exportQuery{
 		"FROM tasks WHERE workspace_id = $1", "id"},
 	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id"},
+	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
+		"FROM checklists WHERE workspace_id = $1", "id"},
+	{"checklist_items", []string{"i.id", "i.checklist_id", "i.title", "i.position", "i.archived"},
+		"FROM checklist_items i JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "i.checklist_id, i.id"},
+	{"checklist_ticks", []string{"t.item_id", "t.day", "t.done_by_name", "t.done_at"},
+		"FROM checklist_ticks t JOIN checklist_items i ON i.id = t.item_id JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "t.day, t.item_id"},
 	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }

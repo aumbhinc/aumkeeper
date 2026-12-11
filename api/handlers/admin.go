@@ -20,6 +20,7 @@ import (
 //
 //	GET /admin                  sign-ups, trials, paying, follow-ups
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
+//	GET /admin/users            everyone, searchable (view only)
 //
 // Mount it behind RequireWorkspace (a signed-in user).
 type AdminHandler struct {
@@ -47,6 +48,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, acct)
 	case "/admin/businesses.csv":
 		h.csv(w, r)
+	case "/admin/users":
+		h.users(w, r, acct)
 	default:
 		http.NotFound(w, r)
 	}

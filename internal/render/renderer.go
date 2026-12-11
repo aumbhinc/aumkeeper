@@ -115,6 +115,8 @@ type RenderData struct {
 
 	// AdminOverview is AumKeeper staff's view of every business (/admin).
 	AdminOverview AdminOverviewView
+	// AdminUsers is AumKeeper staff's list of everyone (/admin/users).
+	AdminUsers AdminUsersView
 
 	// ProductForm holds submitted values for the add product page.
 	ProductForm     ProductFormData
@@ -136,6 +138,8 @@ type RenderData struct {
 	ProductDetail ProductDetailView
 	// MyDay is the My day page.
 	MyDay MyDayView
+	// Checklists is the daily checklists setup page (/checklists).
+	Checklists ChecklistsView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
 
@@ -574,6 +578,15 @@ type BillingView struct {
 	OrderErrors map[string]string
 	// IsAdmin is set for AumKeeper staff (link to the orders page).
 	IsAdmin bool
+	// LaunchOffer is set while this workspace can claim the launch offer.
+	LaunchOffer *BillingLaunchOffer
+}
+
+// BillingLaunchOffer is the launch offer as the billing page shows it.
+type BillingLaunchOffer struct {
+	Fee       string // "$69"
+	Months    int    // 12
+	SpotsLeft int
 }
 
 // BillingPlan is one plan card on the billing page.
@@ -616,6 +629,9 @@ type BillingOrder struct {
 	PeriodsPaid int
 	Activated   string
 	ActivatedBy string
+	// LaunchOffer: a one-time start fee (Total) for LaunchMonths.
+	LaunchOffer  bool
+	LaunchMonths int
 }
 
 // BillingOrderForm keeps the order form's values.
@@ -1440,4 +1456,47 @@ type MyDayView struct {
 	Notice      string
 	Error       string
 	Next        string
+	// Checklists are today's daily checklists, for anyone in the business.
+	Checklists []ChecklistCard
+}
+
+// ChecklistsView is the page where owners and admins set up the daily
+// checklists.
+type ChecklistsView struct {
+	Unavailable bool
+	Notice      string
+	Error       string
+	// ErrorID is the checklist the error belongs to (-1 for the new one).
+	ErrorID  int
+	Lists    []ChecklistEdit
+	Starters []ChecklistEdit // offered when there are no lists yet
+	New      ChecklistEdit   // the new-checklist form, refilled after an error
+}
+
+// ChecklistEdit is one checklist as an editable form: its items one per line.
+type ChecklistEdit struct {
+	ID    int
+	Name  string
+	Lines string
+	Count int
+}
+
+// ChecklistCard is one checklist as ticked today.
+type ChecklistCard struct {
+	ID       int
+	Name     string
+	Done     int
+	Total    int
+	Percent  int
+	Complete bool
+	Items    []ChecklistLine
+}
+
+// ChecklistLine is one checklist item and who ticked it today.
+type ChecklistLine struct {
+	ID     int
+	Title  string
+	Done   bool
+	DoneBy string
+	DoneAt string // "8:52 AM"
 }

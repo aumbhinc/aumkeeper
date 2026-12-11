@@ -3,184 +3,144 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "report_page_styles" }}
 <style>
-:root{
-  --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
-  --text:#0f172a; --muted:#475569; --line:#e5e7eb;
-  --blue:#2563eb; --green:#166534; --orange:#9a3412; --red:#dc2626;
-  --radius:18px;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text)}
-a{color:inherit}
-
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
-.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
-.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:500;text-decoration:none;transition:.18s ease}
-.action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
-.action-btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
-
-.panel{margin:0 20px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-.panel-header{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.panel-title{font-size:1rem;font-weight:600}
-.panel-sub{margin-top:4px;font-size:12px;color:var(--muted)}
-.search input{border:1px solid var(--line);background:var(--surface-2);border-radius:12px;padding:10px 12px;font-size:13px;min-width:240px;outline:none}
-.search input:focus{border-color:#bfdbfe;background:#fff}
-
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:12px 18px;background:var(--surface-2)}
-td{padding:14px 18px;border-top:1px solid var(--line)}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-.sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--muted)}
-.name{font-weight:600}
-.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
-.badge.active{background:#dcfce7;color:var(--green)}
-.badge.inactive{background:#f1f5f9;color:var(--muted)}
-.badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
-.empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
-@media (max-width:720px){ .hide-sm{display:none} }
-.range{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 20px 16px}
-.range a{font-size:12px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);text-decoration:none}
-.range a.on{background:var(--text);color:#fff;border-color:var(--text)}
-.range form{display:flex;gap:6px;align-items:center;margin-left:auto;font-size:12px;color:var(--muted)}
-.range input{border:1px solid var(--line);border-radius:10px;padding:6px 8px;font:inherit;font-size:12px}
-.range button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer}
-.alert{margin:0 20px 16px;padding:10px 14px;border-radius:12px;background:#fef2f2;color:var(--red);font-size:13px}
-.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 20px 16px}
-.kpi{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
-.kpi .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.kpi .value{font-size:1.35rem;font-weight:650;margin-top:6px;font-variant-numeric:tabular-nums}
-.kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
-.kpi .value.red{color:var(--red)}
-.chart{display:flex;gap:2px;height:160px;padding:18px;overflow-x:auto}
-.chart .slot{flex:1;min-width:2px;position:relative}
-.chart .bar{position:absolute;inset-inline:0;bottom:0;background:#bfdbfe;border-radius:4px 4px 0 0}
-.chart .slot:hover .bar{background:var(--blue)}
-.chart.signed .slot::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--line)}
+.chart{display:flex;gap:2px;height:160px;padding:16px 14px 8px;overflow-x:auto}
+.chart .slot{flex:1;min-width:3px;position:relative}
+.chart .bar{position:absolute;inset-inline:0;bottom:0;background:color-mix(in srgb,var(--tint) 35%,transparent);border-radius:3px 3px 0 0}
+.chart .slot:hover .bar{background:var(--tint)}
+.chart.signed .slot::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--sep)}
 .chart.signed .bar{bottom:50%}
-.chart.signed .bar.negative{top:50%;bottom:auto;background:#e78c92;border-radius:0 0 4px 4px}
-.axis{display:flex;justify-content:space-between;padding:0 18px 14px;font-size:11px;color:var(--muted)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0 20px 20px}
-.grid2 .panel{margin:0}
-.rank{padding:10px 18px}
-.rank .row{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
-.rank .track{height:6px;background:var(--surface-2);border-radius:999px;margin-bottom:12px}
-.rank .fill{height:6px;background:var(--blue);border-radius:999px}
-.rank .muted{color:var(--muted);font-size:12px}
-@media (max-width:900px){ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} .grid2{grid-template-columns:1fr} }
-
-/* Touch-friendly controls and narrow layouts. */
-.range a,.range button,.action-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
-.range input{min-height:44px;font-size:16px;min-width:0;max-width:100%}
-.range form{flex-wrap:wrap;min-width:0;max-width:100%}
-@media(max-width:480px){.range form{margin-left:0}.panel{overflow-x:auto}}
+.chart.signed .bar.negative{top:50%;bottom:auto;background:color-mix(in srgb,var(--red) 45%,transparent);border-radius:0 0 3px 3px}
+.axis{display:flex;justify-content:space-between;padding:0 14px 12px;font-size:12px;color:var(--label-2)}
+details.days{border-top:.5px solid var(--sep)}
+details.days summary{display:flex;align-items:center;min-height:48px;padding:0 14px;color:var(--tint);font-size:15px;cursor:pointer;list-style:none}
+details.days summary::-webkit-details-marker{display:none}
+details.days summary::after{content:"Show";margin-left:auto;color:var(--label-3);font-size:13px}
+details.days[open] summary::after{content:"Hide"}
+details.days table{width:100%;border-collapse:collapse;font-size:15px}
+details.days th{text-align:left;font-size:12px;font-weight:600;color:var(--label-2);padding:6px 14px}
+details.days td{padding:9px 14px;border-top:.5px solid var(--sep)}
+details.days .num{text-align:right}
+.low .amt{color:var(--orange)}
+.facts .row-i{min-height:52px}
+.facts strong{font-size:17px}
 </style>
 {{ template "app_meta" . }}
-{{ template "finance_page_theme" }}
 </head>
 <body>
 {{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
 {{ $v := .Executive }}
 
-<section class="topbar">
-  <div>
-    <div class="eyebrow">Executive</div>
-    <div class="page-title">Business summary{{ with $v.Label }} · {{ . }}{{ end }}</div>
+<header class="nav" id="nav">
+  <a class="nav-back" href="/dashboard">{{ icon "back" }}Dashboard</a>
+  <div class="nav-title" aria-hidden="true">Reports</div>
+  <span></span>
+</header>
+
+<main class="page">
+  <div class="head">
+    <div>
+      <h1 id="title">Business summary</h1>
+      <div class="subtitle">{{ with $v.Label }}{{ . }}{{ else }}Executive report{{ end }}</div>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/orders">Orders</a>
+      <a class="btn" href="/invoices">Invoices</a>
+    </div>
   </div>
-  <div class="actions">
-    <a class="action-btn" href="/dashboard">Dashboard</a>
-    <a class="action-btn" href="/orders">Orders</a>
-    <a class="action-btn" href="/invoices">Invoices</a>
-  </div>
-</section>
 
 {{ if $v.Unavailable }}
-<div class="panel"><div class="empty">The executive report is unavailable right now.</div></div>
+  <div class="card"><div class="empty">The executive report is unavailable right now.</div></div>
 {{ else }}
 
-<div class="range">
-  {{ range $v.Presets }}<a href="{{ .URL }}"{{ if .Active }} class="on"{{ end }}>{{ .Label }}</a>{{ end }}
-  <form method="GET" action="/executive">
-    <label for="from">From</label><input type="date" id="from" name="from" value="{{ $v.From }}">
-    <label for="to">to</label><input type="date" id="to" name="to" value="{{ $v.To }}">
-    <button type="submit">Apply</button>
-  </form>
-</div>
+  {{ template "report_period" (dict "Action" "/executive" "Presets" $v.Presets "From" $v.From "To" $v.To) }}
 
-{{ with $v.Error }}<div class="alert" role="alert">{{ . }}</div>{{ else }}
+  {{ with $v.Error }}<div class="banner error" role="alert">{{ . }}</div>{{ else }}
 
-<div class="kpis">
-  <div class="kpi"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
-  <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
-  <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
-  <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
-  <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
-  <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
-  <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
-</div>
-
-{{ if or $v.MissingSalesCosts $v.MissingReturnCosts }}
-<div class="alert">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
-{{ end }}
-
-<section class="panel">
-  <div class="panel-header"><div><div class="panel-title">Daily sales</div><div class="panel-sub">Fulfilled sales and reversals by business date</div></div></div>
-  <div class="chart{{ if $v.HasNegativeDays }} signed{{ end }}" role="img" aria-label="Daily net sales chart">
-    {{ range $v.Days }}<div class="slot" title="{{ .Label }} · {{ currency .Amount }}"><div class="bar{{ if lt .Amount 0.0 }} negative{{ end }}" style="height:{{ if $v.HasNegativeDays }}calc({{ .Pct }}% / 2){{ else }}{{ .Pct }}%{{ end }}"></div></div>{{ end }}
+  <div class="kpis">
+    <div class="kpi wide"><div class="label">Net sales</div><div class="value">{{ currency $v.Sales }}</div><div class="sub">{{ $v.Orders }} fulfilled order{{ if ne $v.Orders 1 }}s{{ end }} · excluding tax</div></div>
+    <div class="kpi"><div class="label">Net collections</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
+    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Using captured product costs{{ else }}Missing historical costs for {{ $v.MissingSalesCosts }} sales and {{ $v.MissingReturnCosts }} reversals{{ end }}</div></div>
+    <div class="kpi"><div class="label">Net sales tax recorded</div><div class="value">{{ currency $v.SalesTax }}</div><div class="sub">Sales tax less tax refunded</div></div>
+    <div class="kpi"><div class="label">Invoices issued</div><div class="value">{{ currency $v.Invoiced }}</div><div class="sub">Original invoice amounts</div></div>
+    <div class="kpi"><div class="label">Outstanding today</div><div class="value">{{ currency $v.Outstanding }}</div><div class="sub"><a href="/invoices">View invoices</a></div></div>
+    <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
-  {{ if $v.Days }}
-  <div class="axis"><span>{{ $v.AxisStart }}</span><span>{{ $v.AxisEnd }}</span></div>
-  <details class="rank">
-    <summary>Daily totals</summary>
-    <table><thead><tr><th scope="col">Business date</th><th class="num" scope="col">Net sales</th></tr></thead>
-    <tbody>{{ range $v.Days }}<tr><td>{{ .Label }}</td><td class="num">{{ currency .Amount }}</td></tr>{{ end }}</tbody></table>
-  </details>
+
+  {{ if or $v.MissingSalesCosts $v.MissingReturnCosts }}
+  <div class="banner warn">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
   {{ end }}
-</section>
 
-<div class="grid2">
-  <section class="panel">
-    <div class="panel-header"><div class="panel-title">Products by net sales</div></div>
-    <div class="rank">
-      {{ range $v.TopProducts }}
-      <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span>{{ currency .Amount }}</span></div>
-      <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-      {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+  <section>
+    <div class="sec"><div><h2>Daily sales</h2><p>Fulfilled sales and reversals by business date</p></div></div>
+    <div class="card">
+      <div class="chart{{ if $v.HasNegativeDays }} signed{{ end }}" role="img" aria-label="Daily net sales chart">
+        {{ range $v.Days }}<div class="slot" title="{{ .Label }} · {{ currency .Amount }}"><div class="bar{{ if lt .Amount 0.0 }} negative{{ end }}" style="height:{{ if $v.HasNegativeDays }}calc({{ .Pct }}% / 2){{ else }}{{ .Pct }}%{{ end }}"></div></div>{{ end }}
+      </div>
+      {{ if $v.Days }}
+      <div class="axis"><span>{{ $v.AxisStart }}</span><span>{{ $v.AxisEnd }}</span></div>
+      <details class="days">
+        <summary>Daily totals</summary>
+        <table><thead><tr><th scope="col">Business date</th><th class="num" scope="col">Net sales</th></tr></thead>
+        <tbody>{{ range $v.Days }}<tr><td>{{ .Label }}</td><td class="num">{{ currency .Amount }}</td></tr>{{ end }}</tbody></table>
+      </details>
+      {{ end }}
     </div>
   </section>
-  <section class="panel">
-    <div class="panel-header"><div class="panel-title">Customers by net sales</div></div>
-    <div class="rank">
-      {{ range $v.TopCustomers }}
-      <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span>{{ currency .Amount }}</span></div>
-      <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
-      {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
-    </div>
-  </section>
-  <section class="panel">
-    <div class="panel-header"><div><div class="panel-title">Low stock</div><div class="panel-sub">At or below reorder level, today</div></div><a class="action-btn" href="/products">Products</a></div>
-    {{ if $v.LowStock }}
-    <table>
-      <thead><tr><th>Product</th><th class="num">Stock</th><th class="num">Reorder at</th></tr></thead>
-      <tbody>{{ range $v.LowStock }}<tr><td><div class="name">{{ .Name }}</div><div class="sku">{{ .SKU }}</div></td><td class="num">{{ .Stock }} {{ .Unit }}</td><td class="num">{{ .Reorder }}</td></tr>{{ end }}</tbody>
-    </table>
-    {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
-  </section>
-  <section class="panel">
-    <div class="panel-header"><div class="panel-title">Team</div><a class="action-btn" href="/timesheet">Timesheet</a></div>
-    <div class="rank">
-      <div class="row"><span>Hours worked in this period</span><strong>{{ $v.StaffHours }}</strong></div>
-      <div class="row"><span>Active staff</span><strong>{{ $v.ActiveStaff }}</strong></div>
-    </div>
-  </section>
-</div>
 
+  <div class="cards">
+    <section>
+      <div class="sec"><h2>Top products</h2><span class="muted">by net sales</span></div>
+      <div class="card rank">
+        {{ range $v.TopProducts }}
+        <div class="row"><span>{{ .Name }} <span class="muted">× {{ .Quantity }}</span></span><span class="num">{{ currency .Amount }}</span></div>
+        <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
+        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+      </div>
+    </section>
+    <section>
+      <div class="sec"><h2>Top customers</h2><span class="muted">by net sales</span></div>
+      <div class="card rank">
+        {{ range $v.TopCustomers }}
+        <div class="row"><span>{{ .Name }} <span class="muted">{{ .Quantity }} order{{ if ne .Quantity 1 }}s{{ end }}</span></span><span class="num">{{ currency .Amount }}</span></div>
+        <div class="track"><div class="fill" style="width:{{ .Pct }}%"></div></div>
+        {{ else }}<div class="muted">No sales in this period. Sales from <a href="/addorder">orders</a> appear here.</div>{{ end }}
+      </div>
+    </section>
+    <section>
+      <div class="sec"><div><h2>Low stock</h2><p>At or below reorder level, today</p></div><a href="/products">Products</a></div>
+      <div class="card">
+        {{ if $v.LowStock }}
+        <ul class="list plain low">
+          {{ range $v.LowStock }}
+          <li class="row-i">
+            <span class="body"><span class="name">{{ .Name }}</span><span class="sub">{{ .SKU }}</span></span>
+            <span class="end"><span class="amt">{{ .Stock }} {{ .Unit }}</span><span class="tag">reorder at {{ .Reorder }}</span></span>
+          </li>
+          {{ end }}
+        </ul>
+        {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
+      </div>
+    </section>
+    <section>
+      <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
+      <div class="card">
+        <ul class="list plain facts">
+          <li class="row-i"><span class="body">Hours worked in this period</span><strong class="num">{{ $v.StaffHours }}</strong></li>
+          <li class="row-i"><span class="body">Active staff</span><strong class="num">{{ $v.ActiveStaff }}</strong></li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  {{ end }}
 {{ end }}
-{{ end }}
+</main>
+
+{{ template "report_page_script" }}
 </body>
 </html>
 {{ end }}

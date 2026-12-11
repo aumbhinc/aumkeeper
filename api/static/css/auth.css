@@ -433,3 +433,33 @@ h2 {
         min-block-size: 44px;
     }
 }
+
+/* Team tables on phones: one block per person, the name or email on its own
+   line with the role and actions under it, so emails do not split mid-word. */
+@media (max-width: 600px) {
+    .people thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+    .people tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 12px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--border);
+    }
+    .people tr:last-child { border-bottom: none; }
+    .people td,
+    .table-scroll .people td {
+        display: block;
+        padding: 0;
+        border: 0;
+        overflow-wrap: break-word;
+    }
+    .people td:first-child { flex: 1 0 100%; }
+    .people td.hide-sm { display: none; }
+}
