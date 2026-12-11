@@ -39,6 +39,9 @@ func NewMyDayHandler(r *render.Renderer, svc *services.MyDayService, tasks *serv
 var myDayNotices = map[string]string{
 	"in":  "You're clocked in.",
 	"out": "You're clocked out. Thanks!",
+	// After a PIN sign-in on a store device.
+	"store_hi":  "You're signed in. Tap Done when you're finished.",
+	"store_pin": "Your new PIN is saved.",
 }
 
 var myDayErrors = map[string]string{
@@ -51,7 +54,7 @@ var myDayErrors = map[string]string{
 
 func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/myday" && r.Method == http.MethodGet:
+	case r.URL.Path == "/myday" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		h.show(w, r)
 	case r.URL.Path == "/myday/clock" && r.Method == http.MethodPost:
 		h.clock(w, r)

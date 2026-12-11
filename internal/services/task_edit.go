@@ -52,6 +52,9 @@ func (s *TaskService) MyStaffID(ctx context.Context, acct domain.Account) (int, 
 	if acct.Workspace == nil {
 		return 0, nil
 	}
+	if acct.IsStore() {
+		return acct.StoreStaffID, nil
+	}
 	return s.repo.StaffIDForUser(ctx, acct.Workspace.ID, acct.User.ID, acct.User.Email)
 }
 

@@ -40,7 +40,14 @@ type Account struct {
 	User      User
 	Workspace *Workspace
 	Role      string
+	// StoreStaffID is set when a staff member signed in with their PIN on
+	// a store device. User then has no ID; it carries their name only, and
+	// the session reaches My Day and their own tasks, nothing else.
+	StoreStaffID int
 }
+
+// IsStore reports whether this is a PIN sign-in on a store device.
+func (a Account) IsStore() bool { return a.StoreStaffID != 0 }
 
 // CanGiveDiscounts reports whether the account may give discounts, sell
 // without sales tax and set the tax rate at the point of sale.

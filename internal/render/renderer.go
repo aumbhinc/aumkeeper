@@ -52,6 +52,9 @@ type RenderData struct {
 	Description string
 	Page        string
 
+	// Store is the store login PIN pad, change-PIN and setup pages.
+	Store *StoreView
+
 	FormData FormData
 	Errors   map[string]string
 	// StaffForm is the add / edit staff page's extra state.
@@ -990,6 +993,10 @@ type TeamInvite struct {
 
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
+	// Store is set for a staff member signed in with their PIN on a store
+	// device: pages show a store bar (name, Done) instead of the app menu.
+	Store bool
+
 	CanManageCash bool
 	Email         string
 	FirstName     string
@@ -1520,4 +1527,37 @@ type ChecklistLine struct {
 	Done   bool
 	DoneBy string
 	DoneAt string // "8:52 AM"
+}
+
+// StoreView is the store login pages: the PIN pad, a staff member changing
+// their PIN, and the owner's setup page.
+type StoreView struct {
+	Notice, Error string
+	PINLength     int
+	// Off: STORE_PIN_KEY is not set, so PINs can't be used.
+	Off bool
+	// NoDevice: this browser isn't set up as a store login.
+	NoDevice             bool
+	Business, DeviceName string
+	// LockedSeconds is how long PIN entry stays paused after wrong tries.
+	LockedSeconds int
+
+	// Setup page.
+	ThisDevice int
+	Devices    []StoreDeviceRow
+	Staff      []StoreStaffRow
+}
+
+// StoreDeviceRow is one store device on the setup page.
+type StoreDeviceRow struct {
+	ID                    int
+	Name, Added, LastUsed string
+	This                  bool
+}
+
+// StoreStaffRow is one active staff member and whether they have a PIN.
+type StoreStaffRow struct {
+	ID     int
+	Name   string
+	HasPIN bool
 }

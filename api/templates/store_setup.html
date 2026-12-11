@@ -1,0 +1,97 @@
+{{ define "store_setup" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "workspace_form_theme" }}
+<style>
+.ss h2{font-size:19px;margin:0 0 6px}
+.ss p.lead{color:#5f6672;margin:0 0 14px;line-height:1.5}
+.ss-steps{margin:0 0 4px;padding-left:20px;line-height:1.7;color:#475569}
+.ss-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #e6ebf2;flex-wrap:wrap}
+.ss-row:first-of-type{border-top:0}
+.ss-name{font-weight:600;flex:1 1 160px;min-width:0}
+.ss-meta{font-size:14px;color:#5f6672}
+.ss-tag{font-size:13px;font-weight:600;border-radius:999px;padding:3px 10px;background:#e7f6ec;color:#166534;white-space:nowrap}
+.ss-tag.none{background:#f1f3f6;color:#5f6672}
+.ss form{margin:0;display:flex;gap:8px;align-items:center}
+.ss input.pin{width:96px;font-size:20px;letter-spacing:6px;text-align:center;min-height:44px}
+.ss input.name{flex:1 1 200px;min-height:44px;font-size:16px}
+.ss .ss-register{flex-wrap:wrap}
+@media (prefers-color-scheme:dark){.ss p.lead,.ss-meta,.ss-steps{color:#b2b2ba}.ss-row{border-color:#45454a}.ss-tag{background:#14321f;color:#86efac}.ss-tag.none{background:#2c2c2e;color:#b2b2ba}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ template "staff_tabs" "store" }}
+<main class="page ss">
+  {{ with .Store }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="card">
+    <h1>Store login</h1>
+    <p class="lead">Keep a tablet or computer in the store where staff sign in with a 4-digit PIN. They see only their own day: clock in and out, their tasks and today's checklists. It signs them out after 2 minutes without activity.</p>
+    <ol class="ss-steps">
+      <li>Give each person a PIN below.</li>
+      <li>On the store's device, sign in and tap <strong>Use this device</strong>.</li>
+      <li>Staff tap their PIN, and tap <strong>Done</strong> when finished.</li>
+    </ol>
+  </section>
+
+  {{ if .Off }}
+  <section class="card"><p class="lead">Store login needs one more server setting (STORE_PIN_KEY) before PINs can be used. Ask the person who runs your AumKeeper setup.</p></section>
+  {{ else }}
+  <section class="card">
+    <h2>Staff PINs</h2>
+    <p class="lead">PINs are 4 digits and different for each person. Staff can change theirs after they sign in.</p>
+    {{ range .Staff }}
+    <div class="ss-row">
+      <span class="ss-name">{{ .Name }}</span>
+      {{ if .HasPIN }}<span class="ss-tag">PIN set</span>{{ else }}<span class="ss-tag none">No PIN</span>{{ end }}
+      <form method="POST" action="/store/pins/{{ .ID }}" autocomplete="off">
+        <label class="sr-only" for="pin-{{ .ID }}">{{ if .HasPIN }}New PIN{{ else }}PIN{{ end }} for {{ .Name }}</label>
+        <input class="pin" id="pin-{{ .ID }}" name="pin" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required>
+        <button class="btn" type="submit">{{ if .HasPIN }}Change{{ else }}Set PIN{{ end }}</button>
+      </form>
+      {{ if .HasPIN }}
+      <form method="POST" action="/store/pins/{{ .ID }}">
+        <input type="hidden" name="clear" value="1">
+        <button class="btn" type="submit" aria-label="Remove PIN for {{ .Name }}">Remove</button>
+      </form>
+      {{ end }}
+    </div>
+    {{ else }}
+    <p class="lead">No active staff yet. <a href="/addstaff">Add your team</a> first.</p>
+    {{ end }}
+  </section>
+
+  <section class="card">
+    <h2>Store devices</h2>
+    {{ range .Devices }}
+    <div class="ss-row">
+      <span class="ss-name">{{ .Name }}{{ if .This }} <span class="ss-tag">This device</span>{{ end }}</span>
+      <span class="ss-meta">Added {{ .Added }}{{ with .LastUsed }} · last sign-in {{ . }}{{ end }}</span>
+      <form method="POST" action="/store/devices/{{ .ID }}/remove">
+        <button class="btn" type="submit" aria-label="Remove {{ .Name }}">Remove</button>
+      </form>
+    </div>
+    {{ else }}
+    <p class="lead">No store devices yet.</p>
+    {{ end }}
+    {{ if not .ThisDevice }}
+    <form method="POST" action="/store/setup" class="ss-register" style="margin-top:14px">
+      <label class="sr-only" for="device-name">Device name</label>
+      <input class="name" id="device-name" name="name" maxlength="60" placeholder="Name, like Front counter iPad">
+      <button class="btn btn-primary" type="submit">Use this device</button>
+    </form>
+    <p class="ss-meta" style="margin-top:8px">This signs you out here, so the store device never stays signed in as you.</p>
+    {{ end }}
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

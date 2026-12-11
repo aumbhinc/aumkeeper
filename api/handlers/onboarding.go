@@ -378,6 +378,10 @@ func publicURL(baseURL string, dev bool, r *http.Request, path string) (string, 
 	return "", false
 }
 
+// SecureCookies reports whether cookies need the Secure flag: always,
+// except in development over plain HTTP.
+func SecureCookies(baseURL string, dev bool) bool { return secureCookies(baseURL, dev) }
+
 func secureCookies(baseURL string, dev bool) bool {
 	return strings.HasPrefix(baseURL, "https://") || !dev
 }

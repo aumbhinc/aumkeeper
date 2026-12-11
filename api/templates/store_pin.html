@@ -1,0 +1,42 @@
+{{ define "store_pin" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.spc{max-width:420px;margin:24px auto;padding:0 16px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif}
+.spc h1{font-size:24px;margin:8px 0 6px}
+.spc p.lead{color:#5f6672;margin:0 0 18px}
+.spc label{display:block;font-weight:600;margin:14px 0 6px}
+.spc input{width:100%;box-sizing:border-box;font-size:24px;letter-spacing:10px;text-align:center;padding:12px;border-radius:12px;border:1px solid #c5cbd5}
+.spc .actions{display:flex;gap:12px;margin-top:22px}
+.spc .actions button,.spc .actions a{flex:1;min-height:48px;border-radius:12px;font-size:17px;font-weight:600;text-align:center;line-height:48px;text-decoration:none}
+.spc .actions button{border:0;background:#0054cc;color:#fff}
+.spc .actions a{border:1px solid #c5cbd5;color:#0b0c0e}
+@media (prefers-color-scheme:dark){.spc p.lead{color:#a1a1a6}.spc input{background:#1c1c1e;color:#f5f5f7;border-color:#45454a}.spc .actions a{color:#f5f5f7;border-color:#45454a}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "myday" "Account" $.Account) }}
+<main class="spc">
+  {{ with .Store }}
+  <h1>Change your PIN</h1>
+  <p class="lead">Pick 4 digits that are easy for you to remember and hard for others to guess.</p>
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  <form method="POST" action="/store/pin" autocomplete="off">
+    <label for="current">Current PIN</label>
+    <input id="current" name="current" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" minlength="4" required autofocus>
+    <label for="pin">New PIN</label>
+    <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" minlength="4" required>
+    <label for="again">New PIN again</label>
+    <input id="again" name="again" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" minlength="4" required>
+    <div class="actions">
+      <a href="/myday">Cancel</a>
+      <button type="submit">Save PIN</button>
+    </div>
+  </form>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
