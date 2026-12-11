@@ -240,4 +240,54 @@ func TestTaskEditAndAssigneeOnly(t *testing.T) {
 	if n := len(occurrences("Face the shelves")); n != 2 {
 		t.Fatalf("approved work should repeat, have %d", n)
 	}
+
+	// Comments: the assignee and managers can comment; others can't.
+	note := create("Check the freezer", samStaff)
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {"  It's at -10°F  "}}, "msg", "task_comment_added")
+	expect(ownerSession, "/tasks/"+note+"/comments", url.Values{"body": {"Thanks, keep an eye on it"}}, "msg", "task_comment_added")
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {"   "}}, "err", "task_comment_body")
+	expect(samSession, "/tasks/"+note+"/comments", url.Values{"body": {strings.Repeat("x", 1001)}}, "err", "task_comment_body")
+	other := create("Clean the vents", alexStaff)
+	expect(samSession, "/tasks/"+other+"/comments", url.Values{"body": {"Not my task"}}, "err", "task_not_yours")
+	expect(neighborSession, "/tasks/"+note+"/comments", url.Values{"body": {"Hello"}}, "err", "task_missing")
+	if body := get(samSession, "/myday"); !strings.Contains(body, "It&#39;s at -10°F") || !strings.Contains(body, "Thanks, keep an eye on it") || !strings.Contains(body, "Comments · 2") {
+		t.Fatal("My Day should show the task's comments")
+	}
+	if strings.Contains(get(neighborSession, "/tasks"), "keep an eye on it") {
+		t.Fatal("another business saw these comments")
+	}
+
+	// Search matches title or notes, case-insensitively; % is literal.
+	expect(ownerSession, "/tasks/"+other+"/edit", url.Values{"title": {"Clean the vents"}, "priority": {"medium"}, "staff": {strconv.Itoa(alexStaff)}, "notes": {"Use 100% vinegar"}}, "msg", "task_updated")
+	found := get(ownerSession, "/tasks?status=all&q=FREEZER")
+	if !strings.Contains(found, "Check the freezer") || strings.Contains(found, "Clean the vents") {
+		t.Fatal("search by title should only show the matching task")
+	}
+	if found := get(ownerSession, "/tasks?status=all&q=100%25"); !strings.Contains(found, "Clean the vents") || strings.Contains(found, "Check the freezer") {
+		t.Fatal("search by notes, with a literal %, should find the vents task")
+	}
+	if !strings.Contains(get(ownerSession, "/tasks?q=nothing-like-this"), "No tasks match your search.") {
+		t.Fatal("an empty search should say so")
+	}
+
+	// Bulk: owners reassign or cancel several open tasks at once.
+	if !strings.Contains(get(ownerSession, "/tasks"), `form="task-bulk"`) || strings.Contains(get(samSession, "/tasks"), `form="task-bulk"`) {
+		t.Fatal("only owners and admins should get bulk selection")
+	}
+	b1, b2 := create("Restock cups", alexStaff), create("Restock lids", 0)
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(samStaff)}, "id": {b1, b2}}, "msg", "task_bulk_assigned")
+	if task(b1).StaffID != samStaff || task(b2).StaffID != samStaff {
+		t.Fatal("bulk assign did not reassign both tasks")
+	}
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(outsider)}, "id": {b1}}, "err", "task_bulk_staff")
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"assign"}, "staff": {strconv.Itoa(alexStaff)}}, "err", "task_bulk_none")
+	expect(samSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "id": {b1}}, "err", "task_forbidden")
+	expect(neighborSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "id": {b1, b2}}, "msg", "task_bulk_cancelled")
+	if task(b1).Status != domain.TaskTodo {
+		t.Fatal("another business cancelled these tasks")
+	}
+	expect(ownerSession, "/tasks/bulk", url.Values{"action": {"cancel"}, "reason": {"Supplier out"}, "id": {b1, b2}}, "msg", "task_bulk_cancelled")
+	if got := task(b1); got.Status != domain.TaskCancelled || got.CancelReason != "Supplier out" || task(b2).Status != domain.TaskCancelled {
+		t.Fatalf("bulk cancel: %+v", got)
+	}
 }

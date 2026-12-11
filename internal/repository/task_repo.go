@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -19,6 +20,8 @@ type TaskFilter struct {
 	Status string
 	// DoneSince, if set, drops tasks completed or cancelled before it.
 	DoneSince time.Time
+	// Query, if set, keeps tasks whose title or notes contain it.
+	Query string
 }
 
 // TaskRepository methods only see tasks in the given workspace, and only
@@ -57,6 +60,13 @@ type TaskRepository interface {
 	// repeating task, due on due, at most once per task. It returns the
 	// new task's ID, or 0 if there was nothing to create.
 	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
+	// CommentsFor groups the requested tasks' comments by task, oldest first.
+	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
+	// AddComment adds a comment to a task in the workspace; ErrNotFound.
+	AddComment(ctx context.Context, workspaceID, taskID, userID int, author, body string) error
+	// AssignMany reassigns the open tasks among ids (0 unassigns) and says
+	// how many changed; ErrStaffNotInWorkspace for staff from elsewhere.
+	AssignMany(ctx context.Context, workspaceID int, ids []int, staffID int) (int, error)
 	// StaffIDForUser returns a user's staff record in the workspace, or 0.
 	StaffIDForUser(ctx context.Context, workspaceID, userID int, email string) (int, error)
 }
@@ -102,6 +112,10 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 	if !f.DoneSince.IsZero() {
 		doneSince = f.DoneSince
 	}
+	query := ""
+	if q := strings.TrimSpace(f.Query); q != "" {
+		query = likePattern(q)
+	}
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+taskColumns+`
 		FROM tasks t
@@ -111,11 +125,12 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress', 'submitted')) OR t.status = $3)
 		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress', 'submitted')
 		       OR COALESCE(t.completed_at, t.cancelled_at) >= $4)
+		  AND ($5::text = '' OR t.title ILIKE $5 ESCAPE '\' OR t.notes ILIKE $5 ESCAPE '\')
 		ORDER BY t.status IN ('done', 'cancelled'), t.status = 'cancelled', t.status <> 'in_progress',
 		         t.due_date NULLS LAST,
 		         array_position(ARRAY['critical','high','medium','low'], t.priority),
 		         t.completed_at DESC NULLS LAST, t.created_at, t.id
-	`, workspaceID, f.StaffID, f.Status, doneSince)
+	`, workspaceID, f.StaffID, f.Status, doneSince, query)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
 	}
