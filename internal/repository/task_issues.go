@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"aumkeeper/internal/domain"
 )
@@ -48,24 +49,39 @@ func (r *taskRepository) AddIssue(ctx context.Context, workspaceID, taskID int, 
 }
 
 func (r *taskRepository) SetIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error {
+	return r.changeOpenIssue(ctx, `UPDATE task_issues i SET resolved = $4`, workspaceID, taskID, issueID, resolved)
+}
+
+func (r *taskRepository) DeleteIssue(ctx context.Context, workspaceID, taskID, issueID int) error {
+	return r.changeOpenIssue(ctx, `DELETE FROM task_issues i`, workspaceID, taskID, issueID)
+}
+
+// changeOpenIssue runs change (an UPDATE ... SET or DELETE FROM on
+// task_issues aliased i) on one issue, only while its task is open in this
+// workspace. The parent row is locked, as in AddIssue.
+func (r *taskRepository) changeOpenIssue(ctx context.Context, change string, workspaceID, taskID, issueID int, extra ...any) error {
+	using := "FROM"
+	if strings.HasPrefix(change, "DELETE") {
+		using = "USING"
+	}
 	var status string
 	var changed bool
+	args := append([]any{workspaceID, taskID, issueID}, extra...)
 	err := r.repos.DB.QueryRow(ctx, `
 		WITH parent AS (
 			SELECT id, status FROM tasks
 			WHERE workspace_id = $1 AND id = $2
 			FOR UPDATE
 		), changed AS (
-			UPDATE task_issues i
-			SET resolved = $4
-			FROM parent t
+			`+change+`
+			`+using+` parent t
 			WHERE i.task_id = t.id AND i.id = $3 AND t.status IN ('todo', 'in_progress')
 			RETURNING i.id
 		)
 		SELECT COALESCE((SELECT status FROM parent), ''), EXISTS (SELECT 1 FROM changed)
-	`, workspaceID, taskID, issueID, resolved).Scan(&status, &changed)
+	`, args...).Scan(&status, &changed)
 	if err != nil {
-		return fmt.Errorf("update task issue: %w", err)
+		return fmt.Errorf("change task issue: %w", err)
 	}
 	if changed {
 		return nil

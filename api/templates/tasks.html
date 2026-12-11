@@ -99,11 +99,17 @@
                         <span class="issue-status">{{ if .Resolved }}Resolved{{ else }}Open{{ end }}</span>
                     </div>
                     {{ if $t.CanEditIssues }}
+                    <div class="issue-actions">
                     <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/status">
                         <input type="hidden" name="next" value="{{ $.Next }}">
                         <input type="hidden" name="status" value="{{ if .Resolved }}open{{ else }}resolved{{ end }}">
                         <button type="submit" class="mini" aria-label="{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }} issue: {{ .Title }}">{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }}</button>
                     </form>
+                    <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/delete">
+                        <input type="hidden" name="next" value="{{ $.Next }}">
+                        <button type="submit" class="mini danger" aria-label="Delete issue: {{ .Title }}">Delete</button>
+                    </form>
+                    </div>
                     {{ end }}
                 </li>
                 {{ end }}
@@ -250,6 +256,7 @@ a.mini{text-decoration:none;color:inherit}
 .issue-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #e6ebf2}
 .issue-row > div{min-width:0}
 .issue-row form{margin:0;flex:none}
+.issue-actions{display:flex;gap:6px;flex:none}
 .issue-title{display:block;overflow-wrap:anywhere}
 .issue-status{font-size:13px;color:#475569}
 .issue-add label{display:block;font-weight:600;margin-bottom:4px}

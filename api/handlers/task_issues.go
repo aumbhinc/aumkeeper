@@ -5,21 +5,25 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
 
-func (h *TasksHandler) attachTaskIssues(r *http.Request, rows []render.TaskRow) error {
-	if len(rows) == 0 {
+// AttachTaskIssues loads each row's issues and progress. Both the Tasks
+// page and My Day use it, so staff see and resolve the same issues their
+// manager added.
+func AttachTaskIssues(r *http.Request, tasks *services.TaskService, rows []render.TaskRow) error {
+	if tasks == nil || len(rows) == 0 {
 		return nil
 	}
 	ids := make([]int, len(rows))
 	for i, row := range rows {
 		ids[i] = row.ID
 	}
-	issues, err := h.Tasks.TaskIssues(r.Context(), workspaceID(r), ids)
+	issues, err := tasks.TaskIssues(r.Context(), workspaceID(r), ids)
 	if err != nil {
 		return err
 	}
@@ -58,14 +62,18 @@ func (h *TasksHandler) changeIssue(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostForm.Get("next"), "/tasks")
 	workspace := workspaceID(r)
 	msg := "task_issue_added"
-	if raw := r.PathValue("issue"); raw == "" {
+	raw := r.PathValue("issue")
+	issueID, parseErr := strconv.Atoi(raw)
+	switch {
+	case raw == "":
 		err = h.Tasks.AddTaskIssue(r.Context(), workspace, id, r.PostForm.Get("title"))
-	} else {
-		issueID, parseErr := strconv.Atoi(raw)
-		if parseErr != nil || issueID <= 0 {
-			http.NotFound(w, r)
-			return
-		}
+	case parseErr != nil || issueID <= 0:
+		http.NotFound(w, r)
+		return
+	case strings.HasSuffix(r.URL.Path, "/delete"):
+		msg = "task_issue_deleted"
+		err = h.Tasks.DeleteTaskIssue(r.Context(), workspace, id, issueID)
+	default:
 		status := r.PostForm.Get("status")
 		if status != "resolved" && status != "open" {
 			http.Error(w, "Unknown issue status.", http.StatusBadRequest)

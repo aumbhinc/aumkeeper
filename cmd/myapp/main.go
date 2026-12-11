@@ -459,6 +459,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
 	mux.Handle("POST /tasks/{id}/issues", tasksHandler)
 	mux.Handle("POST /tasks/{id}/issues/{issue}/status", tasksHandler)
+	mux.Handle("POST /tasks/{id}/issues/{issue}/delete", tasksHandler)
 	mux.Handle("GET /tasks/{id}/media/{mid}", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media/{mid}/delete", tasksHandler)
