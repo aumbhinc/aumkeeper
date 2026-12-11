@@ -427,7 +427,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Pay-at-pickup orders stay off unless the owner enables them.
 		ordersEnabled := os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true"
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
-		shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled)))
+		// Without the flag the checkout stays read-only: POST is not registered,
+		// so the mux answers 405 as it did before orders existed.
+		if ordersEnabled {
+			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled)))
+		}
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
