@@ -492,7 +492,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST /tasks/{id}/media/{mid}/delete", tasksHandler)
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
-	customersHandler := handlers.NewCustomersHandler(renderer, customerService)
+	var customerDocs *services.CustomerDocService
+	if pool != nil {
+		customerDocs = services.NewCustomerDocService(repository.NewCustomerDocumentRepository(repository.New(pool)))
+	}
+	customersHandler := handlers.NewCustomersHandler(renderer, customerService).WithDocs(customerDocs)
+	if customerDocs != nil {
+		docsHandler := handlers.NewCustomerDocsHandler(renderer, customerDocs, customerService, mailer, baseURL, config.Location())
+		owner := protect(docsHandler)
+		mux.Handle("GET /customers/{id}/documents", owner)
+		mux.Handle("POST /customers/{id}/documents", owner)
+		mux.Handle("GET /customers/{id}/documents/{doc}", owner)
+		mux.Handle("POST /customers/{id}/documents/{doc}/verify", owner)
+		mux.Handle("POST /customers/{id}/documents/{doc}/delete", owner)
+		mux.Handle("POST /customers/{id}/documents/request", owner)
+		mux.Handle("POST /customers/{id}/documents/requests/{doc}/cancel", owner)
+		// The customer's upload page: no account, a rate limit per visitor.
+		docUploads := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "doc-upload")
+		mux.Handle("GET /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
+		mux.Handle("POST /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
+	}
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))

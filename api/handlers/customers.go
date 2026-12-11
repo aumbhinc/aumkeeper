@@ -20,6 +20,14 @@ import (
 type CustomersHandler struct {
 	Renderer *render.Renderer
 	Service  *services.CustomerService // nil when no database is configured
+	// Docs, when set, shows wholesale customers' resale certificate status.
+	Docs *services.CustomerDocService
+}
+
+// WithDocs shows resale certificate status and links to documents.
+func (h *CustomersHandler) WithDocs(d *services.CustomerDocService) *CustomersHandler {
+	h.Docs = d
+	return h
 }
 
 func NewCustomersHandler(r *render.Renderer, svc *services.CustomerService) *CustomersHandler {
@@ -110,9 +118,32 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 			// The list is still useful without order totals.
 			log.Println("❌ CustomerActivity error:", err)
 		}
+		canDocs := h.Docs != nil && canManage(r)
+		var wholesale []int
+		for _, c := range customers {
+			if c.PriceLevel == domain.PriceLevelWholesale {
+				wholesale = append(wholesale, c.ID)
+			}
+		}
+		resale := map[int]string{}
+		if canDocs && len(wholesale) > 0 {
+			if resale, err = h.Docs.ResaleStatuses(r.Context(), ws, wholesale); err != nil {
+				log.Println("❌ resale statuses:", err)
+				resale = map[int]string{}
+			}
+		}
 		for _, c := range customers {
 			row := customerRow(c)
 			addActivity(&row, activity[c.ID])
+			row.CanDocs = canDocs
+			if row.Wholesale = c.PriceLevel == domain.PriceLevelWholesale; row.Wholesale && canDocs {
+				row.Resale = resale[c.ID]
+				row.ResaleLabel = map[string]string{
+					domain.ResaleOK: "Resale certificate on file", domain.ResaleExpiring: "Resale certificate expires soon",
+					domain.ResaleUnverified: "Resale certificate to check", domain.ResaleExpired: "Resale certificate expired",
+					domain.ResaleMissing: "No resale certificate",
+				}[row.Resale]
+			}
 			view.Rows = append(view.Rows, row)
 			if c.Status == domain.CustomerInactive {
 				view.Inactive++

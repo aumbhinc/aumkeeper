@@ -59,6 +59,8 @@ var exportQueries = []exportQuery{
 		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id"},
 	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
 		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id"},
+	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
+		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id"},
 	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
 		"FROM checklists WHERE workspace_id = $1", "id"},
 	{"checklist_items", []string{"i.id", "i.checklist_id", "i.title", "i.position", "i.archived"},

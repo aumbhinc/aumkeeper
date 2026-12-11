@@ -1,0 +1,104 @@
+{{ define "customer_doc_upload" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>{{ .Title }}</title>
+<style>
+.du{--bg:#f4f6fa;--card:#fff;--text:#0b0c0e;--muted:#5f6672;--line:#e6ebf2;--tint:#0054cc;--ok:#166534;--okbg:#dcfce7;--err:#b42318;
+  margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){.du{--bg:#0f0f11;--card:#1c1c1e;--text:#f5f5f7;--muted:#a1a1a6;--line:#2c2c2e;--tint:#78adff;--ok:#86efac;--okbg:#0f2e1a;--err:#ff8a80}}
+.du main{max-width:560px;margin:0 auto;padding:28px 16px 48px}
+.du .biz{font-size:14px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+.du h1{font-size:26px;line-height:1.2;margin:0 0 8px}
+.du .lead{color:var(--muted);margin:0 0 18px}
+.du .note{background:var(--card);border-left:4px solid var(--tint);border-radius:10px;padding:10px 14px;margin:0 0 18px;white-space:pre-line}
+.du .msg{border-radius:12px;padding:12px 14px;margin:0 0 16px;font-weight:600}
+.du .msg.ok{background:var(--okbg);color:var(--ok)}
+.du .msg.err{background:#fef2f2;color:var(--err)}
+@media (prefers-color-scheme:dark){.du .msg.err{background:#3b1212}}
+.du .ask{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:0 0 14px}
+.du .ask-head{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.du .ask-head h2{font-size:18px;margin:0;flex:1}
+.du .got{font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px;background:var(--okbg);color:var(--ok)}
+.du label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+.du input,.du select{width:100%;box-sizing:border-box;min-height:48px;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:12px;padding:0 12px;background:var(--card);color:var(--text)}
+.du .file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;border:2px dashed var(--line);border-radius:14px;text-align:center;cursor:pointer;padding:12px}
+.du .file strong{color:var(--tint)}
+.du .file input{position:absolute;opacity:0;width:1px;height:1px}
+.du .file span{font-size:13px;color:var(--muted)}
+.du .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.du .hint{font-size:13px;color:var(--muted);margin-top:4px}
+.du .ferr{font-size:13px;color:var(--err);margin-top:4px}
+.du button{width:100%;min-height:50px;margin-top:14px;border:0;border-radius:14px;background:var(--tint);color:#fff;font:inherit;font-size:17px;font-weight:650;cursor:pointer}
+.du .done{text-align:center;background:var(--card);border-radius:18px;padding:24px 16px;margin:0 0 14px}
+.du .done svg{width:48px;height:48px;fill:none;stroke:var(--ok);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;background:var(--okbg);border-radius:50%;padding:10px}
+.du footer{text-align:center;font-size:13px;color:var(--muted);margin-top:24px}
+@media (max-width:420px){.du .row{grid-template-columns:1fr}}
+</style>
+</head>
+<body class="du">
+<main>
+{{ with .CustomerDocs }}{{ $v := . }}{{ $e := .Errors }}
+  {{ if not .Asked }}
+  <p class="biz">{{ .Business }}</p>
+  <h1>Link not available</h1>
+  <p class="lead">{{ .Error }}</p>
+  {{ else }}
+  <p class="biz">{{ .Business }}</p>
+  <h1>Hi {{ .CustomerName }}, please upload your documents</h1>
+  <p class="lead">Take a photo with your phone or upload a PDF. Only {{ .Business }} can see them. This link works until {{ .ExpiresOn }}.</p>
+  {{ with .Message }}<p class="note">{{ . }}</p>{{ end }}
+  {{ with .Notice }}<p class="msg ok" role="status">{{ . }}</p>{{ end }}
+  {{ with .Error }}<p class="msg err" role="alert">{{ . }}</p>{{ end }}
+  {{ if .Done }}
+  <div class="done">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    <h2 style="margin:10px 0 4px">All set, thank you!</h2>
+    <p class="lead" style="margin:0">{{ .Business }} has everything they asked for. You can upload a newer version below anytime before the link expires.</p>
+  </div>
+  {{ end }}
+  {{ range .Asked }}
+  <section class="ask" aria-labelledby="ask-{{ .Kind }}">
+    <div class="ask-head"><h2 id="ask-{{ .Kind }}">{{ .Label }}</h2>{{ if .Received }}<span class="got">Received</span>{{ end }}</div>
+    <form method="POST" action="/docs/{{ $v.Token }}" enctype="multipart/form-data">
+      <input type="hidden" name="kind" value="{{ .Kind }}">
+      <label class="file" for="file-{{ .Kind }}">
+        <strong>{{ if .Received }}Upload a newer one{{ else }}Choose a photo or PDF{{ end }}</strong>
+        <span data-file-name>Up to 10 MB</span>
+        <input id="file-{{ .Kind }}" type="file" name="file" accept="application/pdf,image/*" required>
+      </label>
+      {{ if .IsResale }}
+      <div class="row">
+        <div><label for="number-{{ .Kind }}">Certificate number</label><input id="number-{{ .Kind }}" name="number" maxlength="60" autocomplete="off"></div>
+        <div><label for="state-{{ .Kind }}">State</label><select id="state-{{ .Kind }}" name="state"><option value="">—</option>{{ range $v.States }}<option>{{ . }}</option>{{ end }}</select></div>
+      </div>
+      <label for="expires-{{ .Kind }}">Expires (if it does)</label>
+      <input id="expires-{{ .Kind }}" name="expires" type="date">
+      {{ end }}
+      <button type="submit">Send {{ .Label }}</button>
+    </form>
+  </section>
+  {{ end }}
+  {{ with index $e "file" }}<p class="msg err">{{ . }}</p>{{ end }}
+  {{ end }}
+  <footer>Secure upload by AumKeeper</footer>
+{{ end }}
+</main>
+<script>
+document.addEventListener("change", function (e) {
+  if (e.target.type !== "file") return;
+  var label = e.target.closest(".file"), span = label && label.querySelector("[data-file-name]");
+  if (span && e.target.files[0]) span.textContent = e.target.files[0].name;
+});
+document.addEventListener("submit", function (e) {
+  var b = e.target.querySelector("button[type=submit]");
+  if (b) { b.disabled = true; b.textContent = "Uploading…"; }
+});
+</script>
+</body>
+</html>
+{{ end }}

@@ -103,6 +103,9 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
+	// CustomerDocs is a customer's documents page, or the customer's
+	// upload page from a request link.
+	CustomerDocs *CustomerDocsView
 	// Billing is the view model for the billing page.
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
@@ -919,6 +922,14 @@ type CustomerRow struct {
 	UnpaidCount int
 	LastOrder   string // e.g. "Dec 6, 2026"; empty with no orders
 	Recent      []CustomerOrderRow
+
+	// Wholesale customers show their resale certificate status (Resale is
+	// a domain.Resale* value; ResaleLabel says it in words).
+	Wholesale   bool
+	Resale      string
+	ResaleLabel string
+	// CanDocs: the viewer may open the customer's documents.
+	CanDocs bool
 }
 
 // CustomerOrderRow is one of a customer's latest orders.
@@ -1564,4 +1575,61 @@ type StoreStaffRow struct {
 	ID     int
 	Name   string
 	HasPIN bool
+}
+
+// CustomerDocsView is a customer's documents (resale certificates and
+// others) for the business, or the upload page a customer opens from a
+// request link.
+type CustomerDocsView struct {
+	Notice, Error string
+	Errors        map[string]string
+	CustomerID    int
+	CustomerName  string
+	Wholesale     bool
+	Business      string
+
+	// Resale is the resale certificate status (domain.Resale*); its
+	// headline and detail are written for the banner.
+	Resale, ResaleTitle, ResaleDetail string
+
+	Docs     []CustomerDocRow
+	Kinds    []Option // document kinds for the forms
+	States   []string
+	Requests []CustomerDocRequestRow
+	// NewLink is an upload link just created, shown once to copy.
+	NewLink string
+	// CanEmail: the customer has an email address and email is set up.
+	CanEmail      bool
+	CustomerEmail string
+
+	// Upload page (customer side).
+	Token     string
+	Asked     []CustomerDocAsk
+	Message   string
+	ExpiresOn string
+	Done      bool
+}
+
+// CustomerDocRow is one document on the documents page.
+type CustomerDocRow struct {
+	ID                              int
+	Kind, KindLabel, Title          string
+	Number, State, Expires          string
+	ExpiryState                     string // "", "expiring", "expired"
+	FileName, Size, Added, FileType string
+	FromCustomer, Verified          bool
+}
+
+// CustomerDocRequestRow is an open upload link.
+type CustomerDocRequestRow struct {
+	ID                    int
+	Kinds                 string
+	Expires, Sent, LastUp string
+}
+
+// CustomerDocAsk is one document a request link asks for.
+type CustomerDocAsk struct {
+	Kind, Label string
+	IsResale    bool
+	Received    int
 }

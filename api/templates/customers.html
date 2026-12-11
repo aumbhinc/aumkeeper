@@ -199,6 +199,19 @@ a.fact span{color:var(--tint)}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
+.docs-row{display:flex;align-items:center;gap:12px;min-height:56px;margin:14px 0 4px;padding:8px 12px;border-radius:14px;border:1px solid var(--sep,#e6ebf2);text-decoration:none;color:inherit}
+.docs-row .docs-ic{flex:none;width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#475569}
+.docs-row .docs-ic svg{width:20px;height:20px}
+.docs-row .docs-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.docs-row small{font-size:13px;color:#64748b}
+.docs-row.r-ok .docs-ic{background:#dcfce7;color:#166534}.docs-row.r-ok small{color:#166534}
+.docs-row.r-expiring .docs-ic,.docs-row.r-unverified .docs-ic{background:#fef3c7;color:#92400e}.docs-row.r-expiring small,.docs-row.r-unverified small{color:#92400e}
+.docs-row.r-expired .docs-ic,.docs-row.r-missing .docs-ic{background:#fee2e2;color:#b91c1c}.docs-row.r-expired small,.docs-row.r-missing small{color:#b91c1c}
+.docs-row > svg{width:18px;height:18px;flex:none;opacity:.5}
+@media (prefers-color-scheme:dark){.docs-row{border-color:#2c2c2e}.docs-row .docs-ic{background:#2c2c2e;color:#d1d1d6}.docs-row small{color:#a1a1a6}
+  .docs-row.r-ok .docs-ic{background:#0f2e1a;color:#86efac}.docs-row.r-ok small{color:#86efac}
+  .docs-row.r-expiring .docs-ic,.docs-row.r-unverified .docs-ic{background:#3a2a06;color:#fcd34d}.docs-row.r-expiring small,.docs-row.r-unverified small{color:#fcd34d}
+  .docs-row.r-expired .docs-ic,.docs-row.r-missing .docs-ic{background:#3b1212;color:#fca5a5}.docs-row.r-expired small,.docs-row.r-missing small{color:#fca5a5}}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -280,6 +293,14 @@ a.fact span{color:var(--tint)}
             <div class="stat"><small>Last order</small><b class="date">{{ with .LastOrder }}{{ . }}{{ else }}—{{ end }}</b><span>&nbsp;</span></div>
           </div>
           {{ if eq .Status "active" }}<a class="btn primary new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New Order</a>{{ end }}
+
+          {{ if .CanDocs }}
+          <a class="docs-row{{ if .Wholesale }} r-{{ .Resale }}{{ end }}" href="/customers/{{ .ID }}/documents">
+            <span class="docs-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+            <span class="docs-txt"><b>Documents</b><small>{{ if .Wholesale }}{{ .ResaleLabel }}{{ else }}Licenses, W-9s and more{{ end }}</small></span>
+            {{ icon "chevron" }}
+          </a>
+          {{ end }}
 
           <div class="sec"><h3>Recent Orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See All</a>{{ end }}</div>
           {{ if .Recent }}
