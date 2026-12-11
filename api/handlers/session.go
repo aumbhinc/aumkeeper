@@ -47,6 +47,13 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A PIN sign-in on a store device, already checked and limited to
+		// store routes by StoreSessions.
+		if _, ok := storeAccountFrom(r); ok {
+			w.Header().Set("Cache-Control", "private, no-store")
+			next.ServeHTTP(w, r)
+			return
+		}
 		c, err := r.Cookie(SessionCookie)
 		if err != nil {
 			homeWith(w, r, "signin")

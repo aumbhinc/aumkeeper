@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
@@ -61,6 +62,10 @@ var TaskNotices = map[string]string{
 	"task_issue_resolved": "Issue resolved.",
 	"task_issue_reopened": "Issue reopened.",
 	"task_issue_deleted":  "Issue deleted.",
+	"task_updated":        "Task updated.",
+	"task_comment_added":  "Comment added.",
+	"task_bulk_assigned":  "Selected tasks reassigned.",
+	"task_bulk_cancelled": "Selected tasks cancelled.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
@@ -81,6 +86,12 @@ var TaskErrors = map[string]string{
 	"task_issue_title":      "Enter an issue title of 1 to 200 characters.",
 	"task_issue_missing":    "That task or issue no longer exists.",
 	"task_issue_closed":     "Issues can be changed while a task is assigned or in progress.",
+	"task_not_yours":        "Only the person assigned, or an owner or admin, can update this task.",
+	"task_edit_forbidden":   "Only owners and admins can edit tasks.",
+	"task_comment_body":     "Write a comment of up to 1,000 characters.",
+	"task_bulk_none":        "Select at least one task (up to 200).",
+	"task_bulk_staff":       "Choose someone on your team.",
+	"task_edit_closed":      "Finished and cancelled tasks can't be edited. Reopen it first.",
 }
 
 func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +108,12 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.postMedia(w, r)
 	case r.Pattern == "POST /tasks/{id}/media/{mid}/delete" && h.Tasks != nil:
 		h.deleteMedia(w, r)
+	case r.Pattern == "POST /tasks/{id}/comments":
+		h.comment(w, r)
+	case r.Pattern == "POST /tasks/bulk":
+		h.bulk(w, r)
+	case r.Pattern == "GET /tasks/{id}/edit" || r.Pattern == "POST /tasks/{id}/edit":
+		h.edit(w, r)
 	case r.Pattern == "POST /tasks/{id}/issues" || r.Pattern == "POST /tasks/{id}/issues/{issue}/status" ||
 		r.Pattern == "POST /tasks/{id}/issues/{issue}/delete":
 		h.changeIssue(w, r)
@@ -120,6 +137,10 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Filter = "open"
 	}
 	view.StaffFilter, _ = strconv.Atoi(q.Get("staff"))
+	view.Query = strings.TrimSpace(q.Get("q"))
+	if utf8.RuneCountInString(view.Query) > 100 {
+		view.Query = string([]rune(view.Query)[:100])
+	}
 	if acct, ok := AccountFrom(r.Context()); ok {
 		view.CanDelete = acct.CanManageTeam()
 	}
@@ -127,7 +148,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	if h.Tasks == nil {
 		view.Unavailable = true
 	} else {
-		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter}
+		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter, Query: view.Query}
 		if f.Status == "all" {
 			f.Status = ""
 		}
@@ -140,9 +161,13 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
 		AttachTaskMedia(r, h.Tasks, view.Rows)
+		MarkTaskPermissions(r, h.Tasks, view.Rows)
 		if err := AttachTaskIssues(r, h.Tasks, view.Rows); err != nil {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
+		}
+		if err := AttachTaskComments(r, h.Tasks, view.Rows, loc); err != nil {
+			log.Println("❌ list task comments:", err)
 		}
 	}
 
@@ -164,8 +189,16 @@ func (h *TasksHandler) showForm(w http.ResponseWriter, r *http.Request, form ren
 	for _, p := range domain.TaskPriorities {
 		view.Priorities = append(view.Priorities, render.Option{Value: p, Label: strings.ToUpper(p[:1]) + p[1:]})
 	}
+	for _, v := range domain.TaskRepeats {
+		label := map[string]string{"": "Does not repeat", "daily": "Every day", "weekdays": "Every weekday (Mon–Fri)", "weekly": "Every week", "monthly": "Every month"}[v]
+		view.Repeats = append(view.Repeats, render.Option{Value: v, Label: label})
+	}
+	title := "Add Task"
+	if form.EditID != 0 {
+		title = "Edit Task"
+	}
 	h.Renderer.RenderStatus(w, status, "addtask", &render.RenderData{
-		Title: "Add Task", Description: "Assign work to your staff", Page: "addtask",
+		Title: title, Description: "Assign work to your staff", Page: "addtask",
 		Account: accountFor(r), Auth: render.AuthView{UserEmail: accountFor(r).Email}, Tasks: view,
 	})
 }
@@ -188,42 +221,11 @@ func (h *TasksHandler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad form", http.StatusBadRequest)
 		return
 	}
-	form := render.TaskForm{
-		Title:    r.PostFormValue("title"),
-		Notes:    r.PostFormValue("notes"),
-		StaffID:  r.PostFormValue("staff"),
-		Priority: r.PostFormValue("priority"),
-		DueDate:  strings.TrimSpace(r.PostFormValue("dueDate")),
-
-		NeedsCheck: r.PostFormValue("needsCheck") != "",
-	}
+	form, t, errs := taskFromForm(r)
 	next := r.PostFormValue("next")
-
-	t := domain.Task{WorkspaceID: workspaceID(r), Title: form.Title, Notes: form.Notes, Priority: form.Priority, NeedsCheck: form.NeedsCheck}
+	t.WorkspaceID = workspaceID(r)
 	if acct, ok := AccountFrom(r.Context()); ok {
 		t.CreatedBy = acct.User.ID
-	}
-	errs := map[string]string{}
-	if form.StaffID != "" {
-		id, err := strconv.Atoi(form.StaffID)
-		if err != nil || id <= 0 {
-			errs["staff"] = "Choose a staff member."
-		}
-		t.StaffID = id
-	}
-	if form.DueDate != "" {
-		d, err := time.Parse("2006-01-02", form.DueDate)
-		if err != nil || d.Year() < 2000 || d.Year() > 2100 {
-			errs["dueDate"] = "Enter a date like 2026-12-31."
-		} else {
-			t.DueDate = &d
-		}
-	}
-
-	for k, v := range services.TaskFieldErrors(t) {
-		if _, seen := errs[k]; !seen {
-			errs[k] = v
-		}
 	}
 	media, files, problem := readTaskMedia(r)
 	if problem != "" {
@@ -310,6 +312,9 @@ func (h *TasksHandler) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if !h.mayWork(w, r, id, next) {
+			return
+		}
 		err = h.Tasks.ApplyAction(r.Context(), workspaceID(r), id, msg)
 	}
 
@@ -365,6 +370,10 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 			Training: t.Kind == domain.TaskKindTraining,
 
 			NeedsCheck: t.NeedsCheck,
+			// The server checks again; MarkTaskPermissions narrows this
+			// for staff viewing other people's tasks.
+			CanWork:     true,
+			RepeatLabel: domain.TaskRepeatLabel(t.Repeat),
 		}
 		if t.SentBack() {
 			row.CheckNote = t.CheckNote
@@ -451,4 +460,41 @@ func accountFor(r *http.Request) render.AccountBar {
 		return accountBar(acct)
 	}
 	return render.AccountBar{}
+}
+
+// taskFromForm reads the fields shared by the add and edit forms.
+func taskFromForm(r *http.Request) (render.TaskForm, domain.Task, map[string]string) {
+	form := render.TaskForm{
+		Title:    r.PostFormValue("title"),
+		Notes:    r.PostFormValue("notes"),
+		StaffID:  r.PostFormValue("staff"),
+		Priority: r.PostFormValue("priority"),
+		DueDate:  strings.TrimSpace(r.PostFormValue("dueDate")),
+
+		NeedsCheck: r.PostFormValue("needsCheck") != "",
+		Repeat:     r.PostFormValue("repeat"),
+	}
+	t := domain.Task{Title: form.Title, Notes: form.Notes, Priority: form.Priority, NeedsCheck: form.NeedsCheck, Repeat: form.Repeat}
+	errs := map[string]string{}
+	if form.StaffID != "" {
+		id, err := strconv.Atoi(form.StaffID)
+		if err != nil || id <= 0 {
+			errs["staff"] = "Choose a staff member."
+		}
+		t.StaffID = id
+	}
+	if form.DueDate != "" {
+		d, err := time.Parse("2006-01-02", form.DueDate)
+		if err != nil || d.Year() < 2000 || d.Year() > 2100 {
+			errs["dueDate"] = "Enter a date like 2026-12-31."
+		} else {
+			t.DueDate = &d
+		}
+	}
+	for k, v := range services.TaskFieldErrors(t) {
+		if _, seen := errs[k]; !seen {
+			errs[k] = v
+		}
+	}
+	return form, t, errs
 }

@@ -39,6 +39,9 @@ func NewMyDayHandler(r *render.Renderer, svc *services.MyDayService, tasks *serv
 var myDayNotices = map[string]string{
 	"in":  "You're clocked in.",
 	"out": "You're clocked out. Thanks!",
+	// After a PIN sign-in on a store device.
+	"store_hi":  "You're signed in. Tap Done when you're finished.",
+	"store_pin": "Your new PIN is saved.",
 }
 
 var myDayErrors = map[string]string{
@@ -51,7 +54,7 @@ var myDayErrors = map[string]string{
 
 func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/myday" && r.Method == http.MethodGet:
+	case r.URL.Path == "/myday" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		h.show(w, r)
 	case r.URL.Path == "/myday/clock" && r.Method == http.MethodPost:
 		h.clock(w, r)
@@ -112,9 +115,14 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	v.ToCheck = TaskRows(d.ToCheck, now, config.BusinessLocation(r.Context(), h.Location))
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
+		MarkTaskPermissions(r, h.Tasks, v.Tasks)
+		MarkTaskPermissions(r, h.Tasks, v.ToCheck)
 		for _, rows := range [][]render.TaskRow{v.Tasks, v.ToCheck} {
 			if err := AttachTaskIssues(r, h.Tasks, rows); err != nil {
 				log.Println("❌ MyDay task issues:", err)
+			}
+			if err := AttachTaskComments(r, h.Tasks, rows, config.BusinessLocation(r.Context(), h.Location)); err != nil {
+				log.Println("❌ MyDay task comments:", err)
 			}
 		}
 	}

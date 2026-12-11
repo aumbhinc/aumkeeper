@@ -14,6 +14,7 @@ ledger, reports, team, billing. Class names start with "appnav-" so they
 never clash with a page's own styles.
 */}}
 {{ define "app_nav" }}
+{{ if .Account.Store }}{{ template "store_bar" . }}{{ else }}
 {{ $a := .Active }}
 {{ $tabs := true }}{{ if eq (printf "%v" .Tabs) "false" }}{{ $tabs = false }}{{ end }}
 <style>
@@ -131,4 +132,5 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
   <a href="/orders"{{ if or (eq $a "orders") (eq $a "invoices") }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
 </nav>
 {{ end }}
+{{ end }}{{/* not store */}}
 {{ end }}

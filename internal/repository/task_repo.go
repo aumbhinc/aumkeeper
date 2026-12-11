@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -19,6 +20,8 @@ type TaskFilter struct {
 	Status string
 	// DoneSince, if set, drops tasks completed or cancelled before it.
 	DoneSince time.Time
+	// Query, if set, keeps tasks whose title or notes contain it.
+	Query string
 }
 
 // TaskRepository methods only see tasks in the given workspace, and only
@@ -49,6 +52,23 @@ type TaskRepository interface {
 	SetIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error
 	// DeleteIssue removes an issue from a task that is still open.
 	DeleteIssue(ctx context.Context, workspaceID, taskID, issueID int) error
+	// Update edits an open task (assigned or in progress). It returns
+	// ErrStaffNotInWorkspace for an assignee from elsewhere, ErrNotFound
+	// or ErrTaskClosed.
+	Update(ctx context.Context, t domain.Task) error
+	// SpawnNext creates the next occurrence of a finished or cancelled
+	// repeating task, due on due, at most once per task. It returns the
+	// new task's ID, or 0 if there was nothing to create.
+	SpawnNext(ctx context.Context, workspaceID, id int, due time.Time) (int, error)
+	// CommentsFor groups the requested tasks' comments by task, oldest first.
+	CommentsFor(ctx context.Context, workspaceID int, taskIDs []int) (map[int][]domain.TaskComment, error)
+	// AddComment adds a comment to a task in the workspace; ErrNotFound.
+	AddComment(ctx context.Context, workspaceID, taskID, userID int, author, body string) error
+	// AssignMany reassigns the open tasks among ids (0 unassigns) and says
+	// how many changed; ErrStaffNotInWorkspace for staff from elsewhere.
+	AssignMany(ctx context.Context, workspaceID int, ids []int, staffID int) (int, error)
+	// StaffIDForUser returns a user's staff record in the workspace, or 0.
+	StaffIDForUser(ctx context.Context, workspaceID, userID int, email string) (int, error)
 }
 
 // ErrTaskClosed means the task is done or cancelled, so the change does
@@ -68,15 +88,15 @@ func (r *taskRepository) Create(ctx context.Context, t domain.Task) (domain.Task
 		t.Kind = domain.TaskKindWork
 	}
 	err := r.repos.DB.QueryRow(ctx, `
-		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, plan_id, needs_check)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+		INSERT INTO tasks (workspace_id, staff_id, title, notes, priority, status, due_date, created_by, kind, plan_id, needs_check, repeat)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 		WHERE ($2::bigint IS NULL
 		   OR EXISTS (SELECT 1 FROM staff WHERE id = $2 AND workspace_id = $1))
 		  AND ($10::bigint IS NULL
 		   OR EXISTS (SELECT 1 FROM improvement_plans WHERE id = $10 AND workspace_id = $1))
 		RETURNING id, created_at
 	`, t.WorkspaceID, nullIfZero(t.StaffID), t.Title, t.Notes, t.Priority, t.Status,
-		t.DueDate, nullIfZero(t.CreatedBy), t.Kind, nullIfZero(t.PlanID), t.NeedsCheck,
+		t.DueDate, nullIfZero(t.CreatedBy), t.Kind, nullIfZero(t.PlanID), t.NeedsCheck, t.Repeat,
 	).Scan(&t.ID, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Task{}, ErrNotFound
@@ -92,6 +112,10 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 	if !f.DoneSince.IsZero() {
 		doneSince = f.DoneSince
 	}
+	query := ""
+	if q := strings.TrimSpace(f.Query); q != "" {
+		query = likePattern(q)
+	}
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT `+taskColumns+`
 		FROM tasks t
@@ -101,11 +125,12 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 		  AND ($3 = '' OR ($3 = 'open' AND t.status IN ('todo', 'in_progress', 'submitted')) OR t.status = $3)
 		  AND ($4::timestamptz IS NULL OR t.status IN ('todo', 'in_progress', 'submitted')
 		       OR COALESCE(t.completed_at, t.cancelled_at) >= $4)
+		  AND ($5::text = '' OR t.title ILIKE $5 ESCAPE '\' OR t.notes ILIKE $5 ESCAPE '\')
 		ORDER BY t.status IN ('done', 'cancelled'), t.status = 'cancelled', t.status <> 'in_progress',
 		         t.due_date NULLS LAST,
 		         array_position(ARRAY['critical','high','medium','low'], t.priority),
 		         t.completed_at DESC NULLS LAST, t.created_at, t.id
-	`, workspaceID, f.StaffID, f.Status, doneSince)
+	`, workspaceID, f.StaffID, f.Status, doneSince, query)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
 	}
@@ -128,7 +153,7 @@ const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
 		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,
-		       t.needs_check, t.submitted_at, t.check_note`
+		       t.needs_check, t.submitted_at, t.check_note, t.repeat`
 
 func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 	var t domain.Task
@@ -136,7 +161,7 @@ func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 		&t.Title, &t.Notes, &t.Priority, &t.Status, &t.DueDate,
 		&t.CreatedBy, &t.CreatedAt, &t.CompletedAt,
 		&t.Kind, &t.PlanID, &t.CancelReason,
-		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote); err != nil {
+		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat); err != nil {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	return t, nil

@@ -52,6 +52,9 @@ type RenderData struct {
 	Description string
 	Page        string
 
+	// Store is the store login PIN pad, change-PIN and setup pages.
+	Store *StoreView
+
 	FormData FormData
 	Errors   map[string]string
 	// StaffForm is the add / edit staff page's extra state.
@@ -994,6 +997,10 @@ type TeamInvite struct {
 
 // AccountBar identifies the signed-in user on app pages.
 type AccountBar struct {
+	// Store is set for a staff member signed in with their PIN on a store
+	// device: pages show a store bar (name, Done) instead of the app menu.
+	Store bool
+
 	CanManageCash bool
 	Email         string
 	FirstName     string
@@ -1134,7 +1141,9 @@ type TasksView struct {
 	// Filter is "open", "done" or "all"; StaffFilter is a staff ID or 0.
 	Filter      string
 	StaffFilter int
-	Rows        []TaskRow
+	// Query is the search text (title or notes), or "".
+	Query string
+	Rows  []TaskRow
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
@@ -1144,6 +1153,7 @@ type TasksView struct {
 	Errors     map[string]string
 	Staff      []Option
 	Priorities []Option
+	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
 }
@@ -1177,6 +1187,20 @@ type TaskRow struct {
 	IssuesResolved int
 	IssueProgress  int
 	CanEditIssues  bool
+	// RepeatLabel is like "Repeats weekly", or "" for a one-off task.
+	RepeatLabel string
+	// Comments are notes between the assignee and managers; CanComment
+	// shows the form.
+	Comments   []TaskCommentRow
+	CanComment bool
+	// CanWork: the viewer may start, finish, reopen and change issues
+	// (owners and admins, or the person assigned).
+	CanWork bool
+}
+
+// TaskCommentRow is one comment as shown on a task.
+type TaskCommentRow struct {
+	Author, Body, When string
 }
 
 // TaskMediaRow is one photo, video or link on a task. URL is the file's
@@ -1191,6 +1215,8 @@ type TaskMediaRow struct {
 
 // TaskForm holds the add task form's values.
 type TaskForm struct {
+	// EditID is the task being edited, or 0 on the add form.
+	EditID   int
 	Title    string
 	Notes    string
 	StaffID  string
@@ -1198,6 +1224,8 @@ type TaskForm struct {
 	DueDate  string // YYYY-MM-DD
 	// NeedsCheck: an owner or admin checks the work before it counts as done.
 	NeedsCheck bool
+	// Repeat is how often it comes back (domain.TaskRepeat*).
+	Repeat string
 }
 
 type Renderer struct {
@@ -1503,4 +1531,37 @@ type ChecklistLine struct {
 	Done   bool
 	DoneBy string
 	DoneAt string // "8:52 AM"
+}
+
+// StoreView is the store login pages: the PIN pad, a staff member changing
+// their PIN, and the owner's setup page.
+type StoreView struct {
+	Notice, Error string
+	PINLength     int
+	// Off: STORE_PIN_KEY is not set, so PINs can't be used.
+	Off bool
+	// NoDevice: this browser isn't set up as a store login.
+	NoDevice             bool
+	Business, DeviceName string
+	// LockedSeconds is how long PIN entry stays paused after wrong tries.
+	LockedSeconds int
+
+	// Setup page.
+	ThisDevice int
+	Devices    []StoreDeviceRow
+	Staff      []StoreStaffRow
+}
+
+// StoreDeviceRow is one store device on the setup page.
+type StoreDeviceRow struct {
+	ID                    int
+	Name, Added, LastUsed string
+	This                  bool
+}
+
+// StoreStaffRow is one active staff member and whether they have a PIN.
+type StoreStaffRow struct {
+	ID     int
+	Name   string
+	HasPIN bool
 }

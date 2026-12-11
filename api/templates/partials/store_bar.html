@@ -1,0 +1,70 @@
+{{/*
+store_bar: shown instead of the app menu when a staff member signed in
+with their PIN on a store device. Their name, Change PIN, and a big Done
+that signs them out. After 2 idle minutes it signs out by itself, with a
+warning for the last 20 seconds. Expects the page data (uses .Account).
+*/}}
+{{ define "store_bar" }}
+<style>
+.stb{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:12px;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));
+  background:rgba(246,247,249,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid rgba(60,60,67,.14);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif}
+.stb-hi{font-size:17px;font-weight:700;margin-right:auto;color:#0b0c0e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stb a{font-size:15px;color:#0054cc;text-decoration:none;padding:12px 6px}
+.stb form{margin:0}
+.stb-done{min-height:44px;min-width:96px;border:0;border-radius:12px;background:#0b0c0e;color:#fff;font-size:17px;font-weight:600;cursor:pointer}
+.stb-warn{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;
+  background:#0b0c0e;color:#fff;padding:12px 14px 12px 18px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.25);font-size:16px;max-width:calc(100% - 32px)}
+.stb-warn button{min-height:44px;border:0;border-radius:10px;background:#fff;color:#0b0c0e;font-size:16px;font-weight:600;padding:0 16px;cursor:pointer}
+@media (prefers-color-scheme:dark){
+  .stb{background:rgba(18,18,20,.92);border-color:rgba(84,84,88,.6)}
+  .stb-hi{color:#f5f5f7}.stb a{color:#78adff}
+  .stb-done{background:#f5f5f7;color:#0b0c0e}
+}
+</style>
+<header class="stb">
+  <span class="stb-hi">Hi{{ with .Account.FirstName }}, {{ . }}{{ end }}</span>
+  <a href="/store/pin">Change PIN</a>
+  <form method="POST" action="/store/signout" id="stb-out">
+    <input type="hidden" name="idle" value="" id="stb-idle">
+    <button class="stb-done" type="submit">Done</button>
+  </form>
+</header>
+<div class="stb-warn" id="stb-warn" role="alert" hidden>
+  <span id="stb-warn-text">Signing out soon</span>
+  <button type="button" id="stb-stay">I'm still here</button>
+</div>
+<script>
+(function () {
+  var idleMs = 120000, warnMs = 20000, last = Date.now(), warned = false, pinged = Date.now();
+  var warn = document.getElementById("stb-warn"), text = document.getElementById("stb-warn-text");
+  // The server signs out after 2 minutes without a request, so while the
+  // person is using the page, check in at most once a minute.
+  function ping() {
+    pinged = Date.now();
+    fetch("/myday", { method: "HEAD", credentials: "same-origin", cache: "no-store" }).catch(function () {});
+  }
+  function active() {
+    last = Date.now();
+    if (warned) { warned = false; warn.hidden = true; }
+    if (last - pinged > 60000) ping();
+  }
+  ["pointerdown", "keydown", "scroll", "touchstart", "input"].forEach(function (ev) {
+    addEventListener(ev, active, { passive: true, capture: true });
+  });
+  document.getElementById("stb-stay").addEventListener("click", function () { active(); ping(); });
+  setInterval(function () {
+    var left = idleMs - (Date.now() - last);
+    if (left <= 0) {
+      document.getElementById("stb-idle").value = "1";
+      document.getElementById("stb-out").submit();
+      return;
+    }
+    if (left <= warnMs) {
+      warned = true; warn.hidden = false;
+      text.textContent = "Signing out in " + Math.ceil(left / 1000) + "s";
+    }
+  }, 500);
+})();
+</script>
+{{ end }}

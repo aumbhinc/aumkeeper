@@ -444,6 +444,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		checklistService = services.NewChecklistService(repository.NewChecklistRepository(repository.New(pool)), config.Location())
 	}
+	// Store login: staff sign in with a PIN on a shared store device.
+	var storeService *services.StoreService
+	if pool != nil {
+		storeService = services.NewStoreService(repository.NewStoreRepository(repository.New(pool)), storePINKey(devMode))
+	}
+	secure := handlers.SecureCookies(baseURL, devMode)
+	storeHandler := handlers.NewStoreHandler(renderer, storeService, onboardingService, secure, config.Location())
+	storeSignIn := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "store-signin")
+	mux.Handle("GET /store", storeHandler)
+	mux.Handle("POST /store/signin", httpsec.RateLimit(storeSignIn, time.Minute, storeHandler))
+	mux.Handle("POST /store/signout", storeHandler)
+	mux.Handle("GET /store/pin", storeHandler)
+	mux.Handle("POST /store/pin", httpsec.RateLimit(storeSignIn, time.Minute, storeHandler))
+	if storeService != nil {
+		storeSetup := protect(handlers.StoreSetupHandler{StoreHandler: storeHandler})
+		mux.Handle("GET /store/setup", storeSetup)
+		mux.Handle("POST /store/setup", storeSetup)
+		mux.Handle("POST /store/devices/{id}/remove", storeSetup)
+		mux.Handle("POST /store/pins/{staff}", storeSetup)
+	}
 	checklistsHandler := protect(handlers.NewChecklistsHandler(renderer, checklistService))
 	mux.Handle("/checklists", checklistsHandler)
 	mux.Handle("POST /checklists/tick", checklistsHandler)
@@ -457,6 +477,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/addtask", tasksHandler)
 	mux.Handle("POST /tasks/{id}/action", tasksHandler)
 	mux.Handle("POST /tasks/{id}/delete", tasksHandler)
+	mux.Handle("POST /tasks/bulk", tasksHandler)
+	mux.Handle("POST /tasks/{id}/comments", tasksHandler)
+	mux.Handle("GET /tasks/{id}/edit", tasksHandler)
+	mux.Handle("POST /tasks/{id}/edit", tasksHandler)
 	mux.Handle("POST /tasks/{id}/issues", tasksHandler)
 	mux.Handle("POST /tasks/{id}/issues/{issue}/status", tasksHandler)
 	mux.Handle("POST /tasks/{id}/issues/{issue}/delete", tasksHandler)
@@ -567,7 +591,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.HandleFunc("POST /staffs/{id}/delete", dbUnavailable)
 	}
 
-	return shopHosts.route(mux, shopMux)
+	return shopHosts.route(handlers.StoreSessions(storeService, secure, mux), shopMux)
 }
 
 // newInvoiceMailer emails invoices to customers through SMTP (#64).
@@ -648,4 +672,18 @@ func retryUntil(ctx context.Context, what string, first, max time.Duration, fn f
 			delay = max
 		}
 	}
+}
+
+// storePINKey is the HMAC key for store login PINs (STORE_PIN_KEY, at least
+// 32 bytes). Development gets a fixed key; production without one turns
+// PINs off rather than storing guessable hashes.
+func storePINKey(dev bool) []byte {
+	if k := os.Getenv("STORE_PIN_KEY"); len(k) >= 32 {
+		return []byte(k)
+	}
+	if dev {
+		return []byte("aumkeeper-development-store-pin-key-not-secret")
+	}
+	log.Println("⚠️ STORE_PIN_KEY is not set (32+ characters): store login PINs are off")
+	return nil
 }

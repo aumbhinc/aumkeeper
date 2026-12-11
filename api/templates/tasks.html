@@ -29,10 +29,10 @@
         <form class="task-filters" method="GET" action="/tasks">
             <div class="tabs" role="group" aria-label="Status">
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
-                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
-                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
-                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
-                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
+                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
+                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
+                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
             <label class="sr-only" for="staffFilter">Staff</label>
@@ -42,8 +42,26 @@
                 <option value="{{ .Value }}"{{ if eq .Value (printf "%d" $s) }} selected{{ end }}>{{ .Label }}</option>
                 {{ end }}
             </select>
+            <label class="sr-only" for="taskSearch">Search tasks</label>
+            <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
+        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
+
+        {{ if and .CanDelete .Rows (ne .Filter "done") (ne .Filter "cancelled") }}
+        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk">
+            <input type="hidden" name="next" value="{{ .Next }}">
+            <input type="hidden" name="reason" value="">
+            <span class="task-bulk-label">With selected:</span>
+            <label class="sr-only" for="bulkStaff">Assign selected to</label>
+            <select id="bulkStaff" name="staff">
+                <option value="">Unassigned</option>
+                {{ range .Staff }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}
+            </select>
+            <button class="mini" type="submit" name="action" value="assign">Assign</button>
+            <button class="mini" type="submit" name="action" value="cancel" onclick="var r=prompt('Why are these tasks cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel tasks</button>
+        </form>
+        {{ end }}
 
         {{ if .Unavailable }}
         <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
@@ -51,10 +69,10 @@
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
         <ul class="task-list">
             {{ range .Rows }}
-            {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true) }}
+            {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
             {{ else }}
             <li class="empty">
-                {{ if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
+                {{ if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
             </li>
             {{ end }}
         </ul>
@@ -72,12 +90,16 @@
 {{ $t := .Row }}
 <li class="task{{ if eq $t.Status "done" }} is-done{{ end }}{{ if eq $t.Status "cancelled" }} is-cancelled{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
     <div class="task-body">
+        {{ if and .Select (or (eq $t.Status "todo") (eq $t.Status "in_progress")) }}
+        <label class="task-select"><input type="checkbox" name="id" value="{{ $t.ID }}" form="task-bulk"><span class="sr-only">Select {{ $t.Title }}</span></label>
+        {{ end }}
         <div class="task-title">{{ $t.Title }}</div>
         <div class="task-meta">
             {{ if .ShowStaff }}<span>{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
             {{ with $t.Due }}<span{{ if $t.Overdue }} class="overdue"{{ end }}>{{ . }}</span>{{ end }}
             <span class="prio {{ $t.Priority }}">{{ $t.PriorityLabel }}</span>
             {{ if $t.Training }}<span class="kind-training">Training</span>{{ end }}
+            {{ with $t.RepeatLabel }}<span class="task-repeat">{{ . }}</span>{{ end }}
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
         {{ with $t.CheckNote }}<p class="task-notes cancel-note">Sent back: {{ . }}</p>{{ end }}
@@ -85,31 +107,27 @@
         {{ if eq $t.Status "cancelled" }}<p class="task-notes cancel-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
         {{ if or $t.Issues $t.CanEditIssues }}
         <details class="task-issues"{{ if $t.Issues }} open{{ end }}>
-            <summary>Issues{{ if $t.Issues }} · {{ $t.IssueProgress }}%{{ end }}</summary>
+            <summary><span class="issue-head">Issues</span>{{ if $t.Issues }}<span class="issue-count" id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>{{ end }}</summary>
             {{ if $t.Issues }}
-            <div class="issue-progress">
-                <span id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>
-                <progress max="100" value="{{ $t.IssueProgress }}" aria-labelledby="issue-progress-{{ $t.ID }}"></progress>
-            </div>
+            <progress class="issue-bar" max="100" value="{{ $t.IssueProgress }}" aria-labelledby="issue-progress-{{ $t.ID }}"></progress>
             <ul class="issue-list">
                 {{ range $t.Issues }}
-                <li class="issue-row">
-                    <div>
-                        <span class="issue-title">{{ .Title }}</span>
-                        <span class="issue-status">{{ if .Resolved }}Resolved{{ else }}Open{{ end }}</span>
-                    </div>
+                <li class="issue-row{{ if .Resolved }} is-resolved{{ end }}">
                     {{ if $t.CanEditIssues }}
-                    <div class="issue-actions">
                     <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/status">
                         <input type="hidden" name="next" value="{{ $.Next }}">
                         <input type="hidden" name="status" value="{{ if .Resolved }}open{{ else }}resolved{{ end }}">
-                        <button type="submit" class="mini" aria-label="{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }} issue: {{ .Title }}">{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }}</button>
+                        <button type="submit" class="issue-check" aria-pressed="{{ if .Resolved }}true{{ else }}false{{ end }}" aria-label="{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }} issue: {{ .Title }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button>
                     </form>
+                    {{ else }}
+                    <span class="issue-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span>
+                    {{ end }}
+                    <span class="issue-title">{{ .Title }}<span class="sr-only">{{ if .Resolved }}, resolved{{ else }}, open{{ end }}</span></span>
+                    {{ if $t.CanEditIssues }}
                     <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/delete">
                         <input type="hidden" name="next" value="{{ $.Next }}">
-                        <button type="submit" class="mini danger" aria-label="Delete issue: {{ .Title }}">Delete</button>
+                        <button type="submit" class="issue-del" aria-label="Delete issue: {{ .Title }}">Delete</button>
                     </form>
-                    </div>
                     {{ end }}
                 </li>
                 {{ end }}
@@ -118,11 +136,29 @@
             {{ if $t.CanEditIssues }}
             <form method="POST" action="/tasks/{{ $t.ID }}/issues" class="issue-add">
                 <input type="hidden" name="next" value="{{ .Next }}">
-                <label for="new-issue-{{ $t.ID }}">New issue</label>
-                <div class="issue-add-controls">
-                    <input type="text" id="new-issue-{{ $t.ID }}" name="title" maxlength="200" required>
-                    <button type="submit" class="mini primary">Add issue</button>
-                </div>
+                <label class="sr-only" for="new-issue-{{ $t.ID }}">New issue</label>
+                <input type="text" id="new-issue-{{ $t.ID }}" name="title" maxlength="200" required placeholder="Add an issue" enterkeyhint="done" autocomplete="off">
+                <button type="submit" class="issue-add-btn">Add</button>
+            </form>
+            {{ end }}
+        </details>
+        {{ end }}
+        {{ if or $t.Comments $t.CanComment }}
+        <details class="task-comments"{{ if $t.Comments }} open{{ end }}>
+            <summary>Comments{{ with $t.Comments }} · {{ len . }}{{ end }}</summary>
+            {{ if $t.Comments }}
+            <ul class="comment-list">
+                {{ range $t.Comments }}
+                <li><span class="comment-meta"><strong>{{ .Author }}</strong> · {{ .When }}</span><p>{{ .Body }}</p></li>
+                {{ end }}
+            </ul>
+            {{ end }}
+            {{ if $t.CanComment }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/comments" class="comment-add">
+                <input type="hidden" name="next" value="{{ .Next }}">
+                <label class="sr-only" for="comment-{{ $t.ID }}">Comment</label>
+                <textarea id="comment-{{ $t.ID }}" name="body" rows="2" maxlength="1000" required placeholder="Write a note, like what you found or what's blocking you"></textarea>
+                <button type="submit" class="mini primary">Post</button>
             </form>
             {{ end }}
         </details>
@@ -154,18 +190,21 @@
     <div class="task-side">
         <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
         <div class="task-actions">
-            {{ if eq $t.Status "todo" }}
+            {{ if and (eq $t.Status "todo") $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Start</button>
             </form>
             {{ end }}
             {{ if or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini primary" type="submit">Done</button>
             </form>
+            {{ end }}
             {{ if .CanDelete }}
+            <a class="mini" href="/tasks/{{ $t.ID }}/edit?next={{ .Next }}" aria-label="Edit task: {{ $t.Title }}">Edit</a>
             <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
                 <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <input type="hidden" name="reason" value="">
@@ -188,10 +227,12 @@
             {{ if and (eq $t.Status "done") $t.StaffID }}
             <a class="mini" href="/performance/tasks/{{ $t.ID }}/review?next={{ .Next }}">Rate</a>
             {{ end }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Reopen</button>
             </form>
+            {{ end }}
             {{ end }}
             {{ if .CanDelete }}
             <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task?')">
@@ -250,25 +291,52 @@ a.mini{text-decoration:none;color:inherit}
 .task-notes{margin:6px 0 0;font-size:14px;color:#334155;white-space:pre-line}
 .task-issues{margin-top:8px;max-width:520px;font-size:14px}
 .task-issues summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
-.issue-progress{display:flex;flex-direction:column;gap:4px}
-.issue-progress progress{display:block;width:100%;height:12px;accent-color:#0369a1}
-.issue-list{list-style:none;margin:8px 0;padding:0}
-.issue-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #e6ebf2}
-.issue-row > div{min-width:0}
+.task-issues summary{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:44px;font-weight:600;list-style-position:inside}
+.issue-count{margin-left:auto;font-size:13px;font-weight:500;color:#64748b;font-variant-numeric:tabular-nums}
+.issue-bar{display:block;width:100%;height:6px;margin:0 0 6px;border:0;border-radius:3px;overflow:hidden;background:#e8edf3;-webkit-appearance:none;appearance:none;accent-color:#0369a1}
+.issue-bar::-webkit-progress-bar{background:#e8edf3;border-radius:3px}
+.issue-bar::-webkit-progress-value{background:#0369a1;border-radius:3px}
+.issue-bar::-moz-progress-bar{background:#0369a1;border-radius:3px}
+.issue-list{list-style:none;margin:0;padding:0}
+.issue-row{display:flex;align-items:center;gap:4px;min-height:48px;border-bottom:1px solid #eef2f6}
 .issue-row form{margin:0;flex:none}
-.issue-actions{display:flex;gap:6px;flex:none}
-.issue-title{display:block;overflow-wrap:anywhere}
-.issue-status{font-size:13px;color:#475569}
-.issue-add label{display:block;font-weight:600;margin-bottom:4px}
-.issue-add-controls{display:flex;gap:8px;flex-wrap:wrap}
-.issue-add-controls input[type=text]{flex:1 1 150px;width:auto;min-width:0;min-height:44px}
+.issue-check{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:-10px;padding:0;border:0;background:none;cursor:pointer;color:#0369a1;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent}
+.issue-check svg{width:24px;height:24px;box-sizing:border-box;border:2px solid #b6c2d1;border-radius:50%;padding:3px;fill:none;stroke:transparent;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;transition:background .15s,border-color .15s}
+.issue-row.is-resolved .issue-check svg{background:#0369a1;border-color:#0369a1;stroke:#fff}
+button.issue-check:hover svg{border-color:#0369a1}
+button.issue-check:focus-visible{outline:2px solid #0369a1;outline-offset:-4px;border-radius:12px}
+.issue-title{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;color:#0f172a;line-height:1.35;padding:4px 0}
+.issue-row.is-resolved .issue-title{color:#94a3b8;text-decoration:line-through;text-decoration-color:#cbd5e1}
+.issue-del{min-height:44px;padding:0 4px 0 10px;border:0;background:none;color:#94a3b8;font:inherit;font-size:14px;cursor:pointer;-webkit-appearance:none;appearance:none}
+.issue-del:hover,.issue-del:focus-visible{color:#b91c1c}
+.issue-add{display:flex;align-items:center;gap:4px;margin:2px 0 10px;min-height:48px}
+.issue-add input[type=text]{flex:1 1 auto;min-width:0;min-height:44px;border:0;border-radius:0;background:transparent;padding:0 2px;font:inherit;font-size:16px;color:#0f172a;box-shadow:none;outline:none}
+.issue-add input[type=text]::placeholder{color:#94a3b8}
+.issue-add:focus-within{border-bottom:2px solid #0369a1;margin-bottom:-2px}
+.issue-add-btn{flex:none;min-height:36px;min-width:64px;padding:0 14px;border:0;border-radius:18px;background:#0369a1;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;-webkit-appearance:none;appearance:none}
+.issue-add input:placeholder-shown + .issue-add-btn{background:#e8edf3;color:#64748b}
+.task-comments{margin-top:8px;max-width:520px;font-size:14px}
+.task-comments summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
+.comment-list{list-style:none;margin:0 0 8px;padding:0}
+.comment-list li{padding:6px 0;border-bottom:1px solid #e6ebf2}
+.comment-list p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.comment-meta{font-size:13px;color:#475569}
+.comment-add{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.comment-add textarea{flex:1 1 200px;min-height:44px;font-size:16px}
+.task-repeat{font-size:13px;color:#0369a1}
+.task-select{float:left;margin:2px 10px 0 0}
+.task-select input{width:22px;height:22px}
+.task-search{min-height:44px;font-size:16px;flex:1 1 180px;min-width:0}
+.task-search-note{font-size:14px;color:#475569;margin:8px 0 0}
+.task-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 0;padding:10px 12px;border:1px solid #e6ebf2;border-radius:12px}
+.task-bulk-label{font-size:14px;font-weight:600}
 .task-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
 .status{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:#e0f2fe;color:#0369a1}
 .status.in_progress{background:#fef3c7;color:#92400e}
 .status.done{background:#dcfce7;color:#166534}
 .task-actions{display:flex;flex-wrap:wrap;gap:6px}
 .task-actions form{margin:0}
-.mini{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid #d6dee8;background:#fff;cursor:pointer}
+.mini{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid #d6dee8;background:#fff;color:#0f172a;-webkit-text-fill-color:currentColor;-webkit-appearance:none;appearance:none;cursor:pointer}
 .mini:hover{background:#f8fafc}
 .mini.primary{background:#0369a1;border-color:#0369a1;color:#fff}
 .mini.danger{color:#b91c1c}
@@ -282,9 +350,23 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;bord
   .task-meta .overdue,.prio.critical,.mini.danger{color:#fca5a5}
   .prio.high{color:#fdba74}
   .tm-add summary{color:#93c5fd}
-  .task,.issue-row{border-color:#45454a}
-  .issue-status{color:#b2b2ba}
-  .issue-progress progress{accent-color:#78adff}
+  .task,.issue-row,.comment-list li,.task-bulk{border-color:#45454a}
+  .comment-meta,.task-search-note{color:#b2b2ba}
+  .task-repeat{color:#78adff}
+  .issue-count{color:#a1a1a6}
+  .issue-row{border-color:#2c2c2e}
+  .issue-bar,.issue-bar::-webkit-progress-bar{background:#2c2c2e}
+  .issue-bar::-webkit-progress-value{background:#78adff}
+  .issue-bar::-moz-progress-bar{background:#78adff}
+  .issue-check{color:#78adff}
+  .issue-check svg{border-color:#636366}
+  .issue-row.is-resolved .issue-check svg{background:#78adff;border-color:#78adff;stroke:#0b0c0e}
+  .issue-title,.issue-add input[type=text]{color:#f5f5f7}
+  .issue-row.is-resolved .issue-title{color:#8e8e93;text-decoration-color:#636366}
+  .issue-del{color:#8e8e93}
+  .issue-del:hover,.issue-del:focus-visible{color:#fca5a5}
+  .issue-add-btn{background:#78adff;color:#0b0c0e}
+  .issue-add input:placeholder-shown + .issue-add-btn{background:#2c2c2e;color:#a1a1a6}
 }
 @media(max-width:600px){.task{flex-direction:column}.task-side{align-items:flex-start}}
 </style>

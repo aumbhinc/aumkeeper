@@ -11,6 +11,7 @@
 {{ end }}
 
 {{ define "auth_nav" }}
+{{ if not .Account.Store }}
 <header class="nav{{ if .Account.WorkspaceName }} workspace-auth-nav{{ end }}">
     <a class="brand" href="{{ if .Account.WorkspaceName }}/dashboard{{ else }}/{{ end }}">
         <span class="brand-icon">A</span>
@@ -25,4 +26,5 @@
     </div>
     {{ end }}
 </header>
+{{ end }}
 {{ end }}
