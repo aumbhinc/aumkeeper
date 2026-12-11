@@ -377,6 +377,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Routes
 	mux.Handle("/", handlers.NewHomeHandler(renderer).WithSessions(onboardingService))
 	mux.Handle("GET /features/{module}", handlers.NewFeaturesHandler(renderer))
+	mux.Handle("GET /for/{slug}", handlers.NewIndustriesHandler(renderer))
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -392,7 +393,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/customers</loc></url>
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
-</urlset>
+` + industrySitemap() + `</urlset>
 `))
 	})
 	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
@@ -720,4 +721,13 @@ func storePINKey(dev bool) []byte {
 	}
 	log.Println("⚠️ STORE_PIN_KEY is not set (32+ characters): store login PINs are off")
 	return nil
+}
+
+// industrySitemap lists the shop-type pages for /sitemap.xml.
+func industrySitemap() string {
+	var b strings.Builder
+	for _, slug := range handlers.IndustrySlugs {
+		b.WriteString("  <url><loc>https://aumkeeper.com/for/" + slug + "</loc></url>\n")
+	}
+	return b.String()
 }
