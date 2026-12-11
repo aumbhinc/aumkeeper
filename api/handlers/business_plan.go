@@ -17,7 +17,7 @@ type planView struct {
 	AnnualProfit, FundingGap                 int64
 	Capital, Startup, Revenue, Fixed, Margin string
 	Months                                   []planMonth
-	Market, Pricing, Licensing, Readiness     string
+	Market, Pricing, Licensing, Readiness    string
 	Industry, Location, Audience             string
 	LaunchTasks                              []string
 }
