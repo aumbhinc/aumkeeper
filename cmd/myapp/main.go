@@ -393,6 +393,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/customers</loc></url>
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
+  <url><loc>https://aumkeeper.com/tools/business-plan-generator</loc></url>
 ` + industrySitemap() + `</urlset>
 `))
 	})
