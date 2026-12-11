@@ -25,12 +25,14 @@ func NewAddStaffHandler(renderer *render.Renderer, staffService *services.StaffS
 }
 
 func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	acct, _ := AccountFrom(r.Context())
+	canPay := acct.CanManagePay()
 	switch r.Method {
 	case http.MethodGet:
-		renderStaffForm(h.Renderer, w, r, http.StatusOK, staffFormPage{}, render.FormData{}, nil)
+		renderStaffForm(h.Renderer, w, r, http.StatusOK, staffFormPage{canPay: canPay}, render.FormData{}, nil)
 
 	case http.MethodPost:
-		staff, form, errs := staffFromForm(r)
+		staff, form, errs := staffFromForm(r, canPay, domain.Staff{})
 		staff.WorkspaceID = workspaceID(r)
 		if errs == nil {
 			created, err := h.StaffService.CreateStaff(r.Context(), staff)
@@ -42,7 +44,7 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			errs = formErrors(err, "create")
 		}
-		renderStaffForm(h.Renderer, w, r, statusFor(errs), staffFormPage{}, form, errs)
+		renderStaffForm(h.Renderer, w, r, statusFor(errs), staffFormPage{canPay: canPay}, form, errs)
 
 	default:
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -78,7 +80,8 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	acct, _ := AccountFrom(r.Context())
-	page := staffFormPage{staff: &saved, canDelete: acct.CanManageTeam()}
+	canPay := acct.CanManagePay()
+	page := staffFormPage{staff: &saved, canDelete: acct.CanManageTeam(), canPay: canPay}
 
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
@@ -95,7 +98,7 @@ func (h *EditStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		renderStaffForm(h.Renderer, w, r, http.StatusOK, page, formDataFrom(saved), errs)
 
 	case strings.HasSuffix(r.URL.Path, "/edit") && r.Method == http.MethodPost:
-		staff, form, errs := staffFromForm(r)
+		staff, form, errs := staffFromForm(r, canPay, saved)
 		staff.ID, staff.WorkspaceID = saved.ID, saved.WorkspaceID
 		if errs == nil {
 			_, err := h.StaffService.UpdateStaff(r.Context(), staff)
@@ -138,6 +141,7 @@ func (h *EditStaffHandler) delete(w http.ResponseWriter, r *http.Request, page s
 type staffFormPage struct {
 	staff     *domain.Staff
 	canDelete bool
+	canPay    bool
 }
 
 func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request, status int, page staffFormPage, form render.FormData, errs map[string]string) {
@@ -145,6 +149,7 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 		Action:      "/addstaff",
 		States:      services.USStates,
 		Frequencies: frequencyOptions(),
+		CanPay:      page.canPay,
 	}
 	title, desc := "Add Staff", "Create employee onboarding record"
 	if page.staff != nil {
@@ -171,7 +176,10 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 
 // staffFromForm reads the posted form. It returns the staff record, the
 // raw values to show again, and errors for numbers that do not parse.
-func staffFromForm(r *http.Request) (domain.Staff, render.FormData, map[string]string) {
+// Pay (wage, dependents, frequency) is read only when canPay is set. For
+// anyone else, which includes members, the current record's pay is kept,
+// so a save cannot blank or change what they never saw.
+func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.Staff, render.FormData, map[string]string) {
 	if err := r.ParseForm(); err != nil {
 		return domain.Staff{}, render.FormData{}, map[string]string{"form": "Invalid form submission."}
 	}
@@ -211,15 +219,25 @@ func staffFromForm(r *http.Request) (domain.Staff, render.FormData, map[string]s
 	// Numbers are parsed strictly: a typo must be reported, never saved
 	// as 0 (a $0 wage would flow into payroll).
 	errs := map[string]string{}
-	if v, ok := parseCount(form.DependentClaims); ok {
-		staff.DependentClaims = v
+	if canPay {
+		if v, ok := parseCount(form.DependentClaims); ok {
+			staff.DependentClaims = v
+		} else {
+			errs["dependentClaims"] = "Enter a whole number of 0 or more"
+		}
+		if v, ok := parseMoney(form.Wage); ok {
+			staff.Wage = v
+		} else {
+			errs["wage"] = "Enter an amount such as 18.50"
+		}
 	} else {
-		errs["dependentClaims"] = "Enter a whole number of 0 or more"
-	}
-	if v, ok := parseMoney(form.Wage); ok {
-		staff.Wage = v
-	} else {
-		errs["wage"] = "Enter an amount such as 18.50"
+		// Ignore whatever was posted for pay and keep the stored values.
+		staff.DependentClaims = current.DependentClaims
+		staff.Wage = current.Wage
+		staff.PaymentFrequency = current.PaymentFrequency
+		form.DependentClaims = strconv.Itoa(current.DependentClaims)
+		form.Wage = strconv.FormatFloat(current.Wage, 'f', 2, 64)
+		form.PaymentFrequency = current.PaymentFrequency
 	}
 	if len(errs) == 0 {
 		return staff, form, nil

@@ -260,14 +260,17 @@
             <div class="card">
 
                 <div class="card-header">
-                    <h2 class="card-title">Payroll preparation</h2>
+                    <h2 class="card-title">{{ if .StaffForm.CanPay }}Payroll preparation{{ else }}Employment status{{ end }}</h2>
+                    {{ if .StaffForm.CanPay }}
                     <div class="card-subtitle">
                         Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
                     </div>
+                    {{ end }}
                 </div>
 
                 <div class="form-grid">
 
+                    {{ if .StaffForm.CanPay }}
                     <div class="form-group">
                         <label for="dependentClaims">Dependents Claimed</label>
                         <input
@@ -313,6 +316,7 @@
                         <div class="error-msg" id="paymentFrequency-error">{{ . }}</div>
                         {{ end }}
                     </div>
+                    {{ end }}
 
                     {{ if .StaffForm.Editing }}
                     <div class="form-group">

@@ -29,6 +29,12 @@ func NewPayrollHandler(r *render.Renderer, svc *services.PayrollService) *Payrol
 }
 
 func (h *PayrollHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Payroll shows what every person is paid, so only owners and admins
+	// may open it. Checked here, not only in the route, so no path skips it.
+	if acct, _ := AccountFrom(r.Context()); !acct.CanManagePay() {
+		http.Error(w, "Only the workspace owner or an admin can use payroll.", http.StatusForbidden)
+		return
+	}
 	switch {
 	case r.URL.Path == "/payroll" && r.Method == http.MethodGet:
 		h.page(w, r, http.StatusOK, "")
