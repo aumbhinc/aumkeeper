@@ -4,6 +4,7 @@
 <head>
 {{ template "auth_head" . }}
 {{ template "task_styles" }}
+{{ template "checklist_styles" }}
 <style>
 /* My day: one place for a team member to see their shift and their work.
    The clock button is the primary action; work sent back comes first. */
@@ -65,6 +66,24 @@
     </div>
     {{ end }}
   </section>
+
+  {{ if not .Unavailable }}
+  {{ if .Checklists }}
+  <section class="card md-section" aria-labelledby="h-checklists">
+    <div class="md-head">
+      <h2 id="h-checklists">Today's checklists</h2>
+      {{ if .CanManage }}<a href="/checklists">Edit</a>{{ end }}
+    </div>
+    {{ template "checklist_cards" (dict "Cards" .Checklists "Next" .Next) }}
+  </section>
+  {{ else if .CanManage }}
+  <section class="card md-section" aria-labelledby="h-checklists">
+    <h2 id="h-checklists">Daily checklists</h2>
+    <p>Give your team the same opening and closing list every day, and see who did each step.</p>
+    <a class="btn btn-primary" href="/checklists">Set up checklists</a>
+  </section>
+  {{ end }}
+  {{ end }}
 
   {{ if .ToCheck }}
   <section class="card md-section" aria-labelledby="h-check">

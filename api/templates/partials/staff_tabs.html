@@ -36,7 +36,7 @@
 </style>
 {{ end }}
 
-{{/* staff_tabs: "staff", "tasks", "timeclock", "timesheet", "payroll" or
+{{/* staff_tabs: "staff", "tasks", "checklists", "timeclock", "timesheet", "payroll" or
      "performance". */}}
 {{ define "staff_tabs" }}
 {{ template "section_tabs_style" }}
@@ -46,6 +46,7 @@
     <ul class="stabs-list">
         <li><a href="/staffs"{{ if eq . "staff" }} aria-current="page"{{ end }}>Directory</a></li>
         <li><a href="/tasks"{{ if eq . "tasks" }} aria-current="page"{{ end }}>Tasks</a></li>
+        <li><a href="/checklists"{{ if eq . "checklists" }} aria-current="page"{{ end }}>Checklists</a></li>
         <li><a href="/performance"{{ if eq . "performance" }} aria-current="page"{{ end }}>Performance</a></li>
         <li><a href="/timeclock"{{ if eq . "timeclock" }} aria-current="page"{{ end }}>Time clock</a></li>
         <li><a href="/timesheet"{{ if eq . "timesheet" }} aria-current="page"{{ end }}>Timesheet</a></li>
