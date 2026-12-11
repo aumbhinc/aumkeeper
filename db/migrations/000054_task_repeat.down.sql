@@ -1,0 +1,2 @@
+ALTER TABLE tasks DROP COLUMN IF EXISTS repeat_spawned;
+ALTER TABLE tasks DROP COLUMN IF EXISTS repeat;

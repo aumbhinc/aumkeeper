@@ -29,10 +29,10 @@
         <form class="task-filters" method="GET" action="/tasks">
             <div class="tabs" role="group" aria-label="Status">
                 {{ $f := .Filter }}{{ $s := .StaffFilter }}
-                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
-                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
-                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
-                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
+                <a href="/tasks?status=open{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "open" }} class="current" aria-current="true"{{ end }}>Open</a>
+                <a href="/tasks?status=done{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "done" }} class="current" aria-current="true"{{ end }}>Done</a>
+                <a href="/tasks?status=cancelled{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "cancelled" }} class="current" aria-current="true"{{ end }}>Cancelled</a>
+                <a href="/tasks?status=all{{ with $s }}&staff={{ . }}{{ end }}{{ with $.Tasks.Query }}&q={{ . }}{{ end }}"{{ if eq $f "all" }} class="current" aria-current="true"{{ end }}>All</a>
             </div>
             <input type="hidden" name="status" value="{{ .Filter }}">
             <label class="sr-only" for="staffFilter">Staff</label>
@@ -42,8 +42,26 @@
                 <option value="{{ .Value }}"{{ if eq .Value (printf "%d" $s) }} selected{{ end }}>{{ .Label }}</option>
                 {{ end }}
             </select>
+            <label class="sr-only" for="taskSearch">Search tasks</label>
+            <input id="taskSearch" class="task-search" type="search" name="q" value="{{ .Query }}" maxlength="100" placeholder="Search tasks" enterkeyhint="search">
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
+        {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
+
+        {{ if and .CanDelete .Rows (ne .Filter "done") (ne .Filter "cancelled") }}
+        <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk">
+            <input type="hidden" name="next" value="{{ .Next }}">
+            <input type="hidden" name="reason" value="">
+            <span class="task-bulk-label">With selected:</span>
+            <label class="sr-only" for="bulkStaff">Assign selected to</label>
+            <select id="bulkStaff" name="staff">
+                <option value="">Unassigned</option>
+                {{ range .Staff }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}
+            </select>
+            <button class="mini" type="submit" name="action" value="assign">Assign</button>
+            <button class="mini" type="submit" name="action" value="cancel" onclick="var r=prompt('Why are these tasks cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel tasks</button>
+        </form>
+        {{ end }}
 
         {{ if .Unavailable }}
         <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
@@ -51,10 +69,10 @@
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
         <ul class="task-list">
             {{ range .Rows }}
-            {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true) }}
+            {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
             {{ else }}
             <li class="empty">
-                {{ if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
+                {{ if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}Nothing to do. <a href="/addtask">Add a task</a> and assign it to someone.{{ end }}
             </li>
             {{ end }}
         </ul>
@@ -72,12 +90,16 @@
 {{ $t := .Row }}
 <li class="task{{ if eq $t.Status "done" }} is-done{{ end }}{{ if eq $t.Status "cancelled" }} is-cancelled{{ end }}" data-task="{{ $t.ID }}" id="task-{{ $t.ID }}">
     <div class="task-body">
+        {{ if and .Select (or (eq $t.Status "todo") (eq $t.Status "in_progress")) }}
+        <label class="task-select"><input type="checkbox" name="id" value="{{ $t.ID }}" form="task-bulk"><span class="sr-only">Select {{ $t.Title }}</span></label>
+        {{ end }}
         <div class="task-title">{{ $t.Title }}</div>
         <div class="task-meta">
             {{ if .ShowStaff }}<span>{{ with $t.StaffName }}{{ . }}{{ else }}Unassigned{{ end }}</span>{{ end }}
             {{ with $t.Due }}<span{{ if $t.Overdue }} class="overdue"{{ end }}>{{ . }}</span>{{ end }}
             <span class="prio {{ $t.Priority }}">{{ $t.PriorityLabel }}</span>
             {{ if $t.Training }}<span class="kind-training">Training</span>{{ end }}
+            {{ with $t.RepeatLabel }}<span class="task-repeat">{{ . }}</span>{{ end }}
         </div>
         {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
         {{ with $t.CheckNote }}<p class="task-notes cancel-note">Sent back: {{ . }}</p>{{ end }}
@@ -127,6 +149,26 @@
             {{ end }}
         </details>
         {{ end }}
+        {{ if or $t.Comments $t.CanComment }}
+        <details class="task-comments"{{ if $t.Comments }} open{{ end }}>
+            <summary>Comments{{ with $t.Comments }} · {{ len . }}{{ end }}</summary>
+            {{ if $t.Comments }}
+            <ul class="comment-list">
+                {{ range $t.Comments }}
+                <li><span class="comment-meta"><strong>{{ .Author }}</strong> · {{ .When }}</span><p>{{ .Body }}</p></li>
+                {{ end }}
+            </ul>
+            {{ end }}
+            {{ if $t.CanComment }}
+            <form method="POST" action="/tasks/{{ $t.ID }}/comments" class="comment-add">
+                <input type="hidden" name="next" value="{{ .Next }}">
+                <label class="sr-only" for="comment-{{ $t.ID }}">Comment</label>
+                <textarea id="comment-{{ $t.ID }}" name="body" rows="2" maxlength="1000" required placeholder="Write a note, like what you found or what's blocking you"></textarea>
+                <button type="submit" class="mini primary">Post</button>
+            </form>
+            {{ end }}
+        </details>
+        {{ end }}
         {{ if $t.Media }}
         <div class="task-media" aria-label="How to do it">
             {{ range $t.Media }}
@@ -154,18 +196,21 @@
     <div class="task-side">
         <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
         <div class="task-actions">
-            {{ if eq $t.Status "todo" }}
+            {{ if and (eq $t.Status "todo") $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Start</button>
             </form>
             {{ end }}
             {{ if or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini primary" type="submit">Done</button>
             </form>
+            {{ end }}
             {{ if .CanDelete }}
+            <a class="mini" href="/tasks/{{ $t.ID }}/edit?next={{ .Next }}" aria-label="Edit task: {{ $t.Title }}">Edit</a>
             <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
                 <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <input type="hidden" name="reason" value="">
@@ -188,10 +233,12 @@
             {{ if and (eq $t.Status "done") $t.StaffID }}
             <a class="mini" href="/performance/tasks/{{ $t.ID }}/review?next={{ .Next }}">Rate</a>
             {{ end }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Reopen</button>
             </form>
+            {{ end }}
             {{ end }}
             {{ if .CanDelete }}
             <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task?')">
@@ -257,6 +304,21 @@ a.mini{text-decoration:none;color:inherit}
 .issue-row > div{min-width:0}
 .issue-row form{margin:0;flex:none}
 .issue-actions{display:flex;gap:6px;flex:none}
+.task-comments{margin-top:8px;max-width:520px;font-size:14px}
+.task-comments summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
+.comment-list{list-style:none;margin:0 0 8px;padding:0}
+.comment-list li{padding:6px 0;border-bottom:1px solid #e6ebf2}
+.comment-list p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.comment-meta{font-size:13px;color:#475569}
+.comment-add{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.comment-add textarea{flex:1 1 200px;min-height:44px;font-size:16px}
+.task-repeat{font-size:13px;color:#0369a1}
+.task-select{float:left;margin:2px 10px 0 0}
+.task-select input{width:22px;height:22px}
+.task-search{min-height:44px;font-size:16px;flex:1 1 180px;min-width:0}
+.task-search-note{font-size:14px;color:#475569;margin:8px 0 0}
+.task-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 0;padding:10px 12px;border:1px solid #e6ebf2;border-radius:12px}
+.task-bulk-label{font-size:14px;font-weight:600}
 .issue-title{display:block;overflow-wrap:anywhere}
 .issue-status{font-size:13px;color:#475569}
 .issue-add label{display:block;font-weight:600;margin-bottom:4px}
@@ -282,7 +344,9 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;bord
   .task-meta .overdue,.prio.critical,.mini.danger{color:#fca5a5}
   .prio.high{color:#fdba74}
   .tm-add summary{color:#93c5fd}
-  .task,.issue-row{border-color:#45454a}
+  .task,.issue-row,.comment-list li,.task-bulk{border-color:#45454a}
+  .comment-meta,.task-search-note{color:#b2b2ba}
+  .task-repeat{color:#78adff}
   .issue-status{color:#b2b2ba}
   .issue-progress progress{accent-color:#78adff}
 }

@@ -30,7 +30,7 @@ func AttachTaskIssues(r *http.Request, tasks *services.TaskService, rows []rende
 	canWrite := !accountFor(r).PlanEnded
 	for i := range rows {
 		row := &rows[i]
-		row.CanEditIssues = canWrite && (row.Status == domain.TaskTodo || row.Status == domain.TaskInProgress)
+		row.CanEditIssues = canWrite && row.CanWork && (row.Status == domain.TaskTodo || row.Status == domain.TaskInProgress)
 		row.Issues = issues[row.ID]
 		for _, issue := range row.Issues {
 			if issue.Resolved {
@@ -60,6 +60,9 @@ func (h *TasksHandler) changeIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := safeNext(r.PostForm.Get("next"), "/tasks")
+	if !h.mayWork(w, r, id, next) {
+		return
+	}
 	workspace := workspaceID(r)
 	msg := "task_issue_added"
 	raw := r.PathValue("issue")

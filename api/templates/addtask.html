@@ -70,15 +70,24 @@
     <a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
 
     <section class="card">
+        {{ if .Form.EditID }}
+        <h1>Edit task</h1>
+        <p class="lead">Change the details, due date or who it's assigned to.</p>
+        {{ else }}
         <h1>Add a task</h1>
         <p class="lead">Say what needs doing and who should do it.</p>
+        {{ end }}
 
         {{ if .Unavailable }}
         <div class="alert alert-error" role="alert">Tasks are unavailable right now. Please try again shortly.</div>
         {{ end }}
         {{ with index .Errors "form" }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
+        {{ if .Form.EditID }}
+        <form method="POST" action="/tasks/{{ .Form.EditID }}/edit" novalidate data-task-form>
+        {{ else }}
         <form method="POST" action="/addtask" enctype="multipart/form-data" novalidate data-task-form>
+        {{ end }}
             <input type="hidden" name="next" value="{{ .Next }}">
             <div class="form-grid">
                 {{ $e := .Errors }}{{ $f := .Form }}
@@ -127,6 +136,16 @@
                     {{ with index $e "dueDate" }}<div class="field-error" id="due-error">{{ . }}</div>{{ end }}
                 </div>
 
+                <div class="field full{{ if index $e "repeat" }} has-error{{ end }}">
+                    <label for="repeat">Repeat</label>
+                    <select id="repeat" name="repeat"{{ with index $e "repeat" }} aria-invalid="true" aria-describedby="repeat-error"{{ end }}>
+                        {{ range .Repeats }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.Repeat }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    <div class="muted" style="font-size:14px;margin-top:4px">When it's finished or cancelled, the next one is added for the same person.</div>
+                    {{ with index $e "repeat" }}<div class="field-error" id="repeat-error">{{ . }}</div>{{ end }}
+                </div>
                 <div class="field full{{ if index $e "notes" }} has-error{{ end }}">
                     <label for="notes">Notes <span class="muted">(optional)</span></label>
                     <textarea id="notes" name="notes" rows="3" maxlength="2000" autocapitalize="sentences"
@@ -140,6 +159,7 @@
                     <div class="muted" style="font-size:14px;margin-top:4px">When they finish, it waits for an owner or admin to approve it or send it back.</div>
                 </div>
 
+                {{ if not .Form.EditID }}
                 <fieldset class="field full show-how{{ if index $e "media" }} has-error{{ end }}"{{ with index $e "media" }} aria-invalid="true" aria-describedby="media-error"{{ end }}>
                     <legend>Show how <span class="muted">(optional)</span></legend>
                     <p class="how-hint">Add a photo of how it should look, a short video, or a link to a video or guide.</p>
@@ -156,9 +176,10 @@
                     <p class="how-limit" data-how-limit>Up to 6. Videos up to 50 MB (about a minute).</p>
                     {{ with index $e "media" }}<div class="field-error" id="media-error">{{ . }}</div>{{ end }}
                 </fieldset>
+                {{ end }}
             </div>
             <div class="save-bar">
-                <button class="btn btn-primary btn-block" type="submit"{{ if .Unavailable }} disabled{{ end }}>Save task</button>
+                <button class="btn btn-primary btn-block" type="submit"{{ if .Unavailable }} disabled{{ end }}>{{ if .Form.EditID }}Save changes{{ else }}Save task{{ end }}</button>
             </div>
         </form>
     </section>
@@ -200,6 +221,8 @@
     target.focus({ preventScroll: true });
   }
 
+  // The edit form has no "Show how" section: media are managed on the task.
+  if (!form.querySelector("[data-how-list]")) return;
   // Show how: photos, videos and links. The picked files are kept in one
   // list (so each can be removed) and sent as "media".
   const MAX = 6, VIDEO_MAX = 50 << 20, PHOTO_MAX = 15 << 20;

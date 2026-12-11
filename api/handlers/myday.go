@@ -112,9 +112,14 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	v.ToCheck = TaskRows(d.ToCheck, now, config.BusinessLocation(r.Context(), h.Location))
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
+		MarkTaskPermissions(r, h.Tasks, v.Tasks)
+		MarkTaskPermissions(r, h.Tasks, v.ToCheck)
 		for _, rows := range [][]render.TaskRow{v.Tasks, v.ToCheck} {
 			if err := AttachTaskIssues(r, h.Tasks, rows); err != nil {
 				log.Println("❌ MyDay task issues:", err)
+			}
+			if err := AttachTaskComments(r, h.Tasks, rows, config.BusinessLocation(r.Context(), h.Location)); err != nil {
+				log.Println("❌ MyDay task comments:", err)
 			}
 		}
 	}
