@@ -76,7 +76,7 @@ func TestStaffPageClockAndContacts(t *testing.T) {
 	for _, want := range []string{
 		`name="viewport"`, "Jane Doe", "5551234567", "mailto:jane@example.com",
 		`data-seg="on"`, `name="action" value="in"`, "<h1 id=\"title\">Staff</h1>",
-		`href="/tasks"`, `href="/timeclock"`, `href="/timesheet"`, `href="/payroll"`,
+		`href="/schedule"`, `href="/tasks"`, `href="/timeclock"`, `href="/timesheet"`, `href="/payroll"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("staff page missing %q", want)
