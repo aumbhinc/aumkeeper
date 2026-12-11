@@ -171,6 +171,12 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 	}
 	o.Status = domain.OrderStatusFulfilled
 
+	if paid > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) VALUES ($1, 'first_paid_sale') ON CONFLICT DO NOTHING`, o.WorkspaceID); err != nil {
+			return domain.Order{}, fmt.Errorf("record first paid sale: %w", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, fmt.Errorf("commit: %w", err)
 	}
