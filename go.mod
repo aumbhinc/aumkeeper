@@ -1,6 +1,6 @@
 module aumkeeper
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/go-pdf/fpdf v0.9.0
