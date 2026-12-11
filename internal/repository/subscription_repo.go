@@ -340,6 +340,10 @@ func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, per
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) SELECT workspace_id, 'in_person_plan_activated' FROM plan_orders WHERE id = $1 AND status = 'activated' AND unit_price_cents > 0 AND (COALESCE(months_paid, 0) > 0 OR COALESCE(weeks_paid, 0) > 0) ON CONFLICT DO NOTHING`, orderID); err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("record plan activation: %w", err)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
