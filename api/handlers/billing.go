@@ -68,6 +68,13 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	acct, _ := AccountFrom(r.Context())
 
+	// No new purchases during early access. Existing card plans can still be
+	// managed, and open orders cancelled.
+	if domain.EarlyAccess && r.Method == http.MethodPost && (r.URL.Path == "/billing/checkout" || r.URL.Path == "/billing/order") {
+		http.Redirect(w, r, "/billing", http.StatusSeeOther)
+		return
+	}
+
 	switch {
 	case r.URL.Path == "/billing" && r.Method == http.MethodGet:
 		h.page(w, r, acct)
@@ -231,6 +238,9 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 			view.StatusLabel = "Active"
 		} else {
 			view.StatusLabel = "Free trial"
+			if domain.EarlyAccess {
+				view.StatusLabel = "Early access"
+			}
 			view.TrialDaysLeft = sub.TrialDaysLeft(t)
 			view.TrialEndsOn = sub.TrialEndsAt.Format("Jan 2, 2006")
 		}
@@ -260,7 +270,7 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		})
 	}
 	q := r.URL.Query()
-	if key := q.Get("review"); key != "" {
+	if key := q.Get("review"); key != "" && !domain.EarlyAccess {
 		switch {
 		case !view.CanManage:
 			view.Error = billingErrors["forbidden"]

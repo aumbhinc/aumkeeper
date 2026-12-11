@@ -26,7 +26,7 @@ func Help() HelpView {
 		p, _ := domain.PlanByKey(key)
 		return fmt.Sprintf("%s a %s", USD(domain.Dollars(int64(p.Rate.UnitCents))), p.Rate.Interval)
 	}
-	return HelpView{FAQs: []HelpFAQ{
+	view := HelpView{FAQs: []HelpFAQ{
 		{ID: "sign-in", Question: "How do I sign in?",
 			Answer: "Enter your email on the home page and we send you a sign-in link. There's no password to remember. If the email doesn't arrive in a few minutes, check your spam folder or ask for a new link."},
 		{ID: "trial", Question: "How does the free trial work?",
@@ -57,4 +57,29 @@ func Help() HelpView {
 		{ID: "data", Question: "Who can see my business's data?",
 			Answer: "Only the people you invite to your business. Connections to AumKeeper are encrypted. The staff form omits Social Security numbers. If you'd like a copy of your data, write to us."},
 	}}
+	if domain.EarlyAccess {
+		return earlyAccessHelp(view)
+	}
+	return view
+}
+
+// earlyAccessHelp replaces the trial and payment questions while AumKeeper
+// is free.
+func earlyAccessHelp(view HelpView) HelpView {
+	faqs := make([]HelpFAQ, 0, len(view.FAQs))
+	for _, f := range view.FAQs {
+		switch f.ID {
+		case "pay-in-person":
+			continue
+		case "trial":
+			f.Question, f.Answer = "What is early access?", "Every feature is unlocked and no card is needed. We'll email you before any pricing starts."
+		case "price":
+			f.Answer = "Nothing during early access. You won't be charged unless you choose a plan."
+		case "cancel":
+			f.Question, f.Answer = "How do I leave AumKeeper?", "There is nothing to cancel while it's free. Owners can export their records and delete the business from Your Data."
+		}
+		faqs = append(faqs, f)
+	}
+	view.FAQs = faqs
+	return view
 }

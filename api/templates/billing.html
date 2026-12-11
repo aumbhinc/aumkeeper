@@ -31,6 +31,8 @@
         <p>Your last payment didn't go through. Everything still works while we retry the card. Please update your payment method.</p>
         {{ else if .Paid }}
         <p>Your subscription is active. Thank you for using AumKeeper.</p>
+        {{ else if earlyAccess }}
+        <p>AumKeeper is free during early access. Every feature is unlocked and there is nothing to pay. We'll email you before any pricing starts.</p>
         {{ else }}
         <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}).{{ if not .CardSubscriptionOpen }} Subscribe any time; you won't lose anything you've entered.{{ end }}</p>
         {{ end }}
@@ -90,6 +92,7 @@
     </section>
     {{ end }}
 
+    {{ if not earlyAccess }}
     {{ with .LaunchOffer }}
     <section class="card launch-offer">
         <h2>Your first year of Standard for {{ .Fee }}</h2>
@@ -120,7 +123,9 @@
         {{ end }}
     </section>
 
-    {{ if and .CanManage (not .Pending) }}
+    {{ end }}
+
+    {{ if and .CanManage (not .Pending) (not earlyAccess) }}
     <section class="card" id="order">
         <h2>Prefer to pay in person?</h2>
         <p class="lead">Place an order and we'll contact you to take payment, then switch your plan on. {{ if .PayInPerson }}Use this to renew too.{{ end }}{{ with .LaunchOffer }} Standard's first {{ .Months }} months are {{ .Fee }}, paid once.{{ end }}</p>

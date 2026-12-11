@@ -8,6 +8,8 @@ import (
 
 	"aumkeeper/internal/adtag"
 	"aumkeeper/internal/render"
+
+	"aumkeeper/internal/domain"
 )
 
 // CardPaymentsEnabled reports whether online card checkout is set up, so
@@ -33,6 +35,8 @@ func FuncMap() template.FuncMap {
 		"supportEmail":        SupportEmail,
 		// cardPayments: online card checkout (Stripe) is configured.
 		"cardPayments": CardPaymentsEnabled,
+		// earlyAccess hides trial and pricing text while AumKeeper is free.
+		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// supportReplyTime is the promised reply time, e.g. "one business
 		// day" (SUPPORT_REPLY_TIME). "" leaves the promise out.
 		"supportReplyTime": func() string { return strings.TrimSpace(os.Getenv("SUPPORT_REPLY_TIME")) },

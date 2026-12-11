@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
@@ -156,7 +157,9 @@ func main() {
 				ReplyTo: api.SupportEmail(),
 				Loc:     config.Location(),
 			}
-			go trials.Run(ctx, time.Minute, time.Hour)
+			if !domain.EarlyAccess { // no trial ends during early access
+				go trials.Run(ctx, time.Minute, time.Hour)
+			}
 		}()
 
 	} else {
