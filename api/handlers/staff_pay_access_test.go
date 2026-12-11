@@ -90,3 +90,18 @@ func TestPayrollRefusesMembers(t *testing.T) {
 		}
 	}
 }
+
+// Pay must stay hidden when a request has no account. canManage fails open
+// for that case; payAllowed must not.
+func TestPayAllowedFailsClosed(t *testing.T) {
+	bare := httptest.NewRequest(http.MethodGet, "/schedule", nil)
+	if payAllowed(bare) {
+		t.Error("request with no account can see pay")
+	}
+	owner := httptest.NewRequest(http.MethodGet, "/schedule", nil)
+	owner = owner.WithContext(context.WithValue(owner.Context(), accountKey{},
+		domain.Account{Role: domain.RoleOwner, Workspace: &domain.Workspace{}}))
+	if !payAllowed(owner) {
+		t.Error("owner cannot see pay")
+	}
+}

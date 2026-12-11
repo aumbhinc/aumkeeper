@@ -312,6 +312,13 @@ func parseCount(s string) (int, bool) {
 	return v, err == nil && v >= 0
 }
 
+// payAllowed reports whether the signed-in account may see pay. Unlike
+// canManage it fails closed: a request with no account sees no pay.
+func payAllowed(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return ok && acct.CanManagePay()
+}
+
 // parseMoney parses a non-negative amount such as "18.50" or "$18.50";
 // "" means 0.
 func parseMoney(s string) (float64, bool) {
