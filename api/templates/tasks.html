@@ -154,18 +154,21 @@
     <div class="task-side">
         <span class="status {{ $t.Status }}">{{ $t.StatusLabel }}</span>
         <div class="task-actions">
-            {{ if eq $t.Status "todo" }}
+            {{ if and (eq $t.Status "todo") $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Start</button>
             </form>
             {{ end }}
             {{ if or (eq $t.Status "todo") (eq $t.Status "in_progress") }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="done"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini primary" type="submit">Done</button>
             </form>
+            {{ end }}
             {{ if .CanDelete }}
+            <a class="mini" href="/tasks/{{ $t.ID }}/edit?next={{ .Next }}" aria-label="Edit task: {{ $t.Title }}">Edit</a>
             <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
                 <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <input type="hidden" name="reason" value="">
@@ -188,10 +191,12 @@
             {{ if and (eq $t.Status "done") $t.StaffID }}
             <a class="mini" href="/performance/tasks/{{ $t.ID }}/review?next={{ .Next }}">Rate</a>
             {{ end }}
+            {{ if $t.CanWork }}
             <form method="POST" action="/tasks/{{ $t.ID }}/action">
                 <input type="hidden" name="action" value="reopen"><input type="hidden" name="next" value="{{ .Next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
                 <button class="mini" type="submit">Reopen</button>
             </form>
+            {{ end }}
             {{ end }}
             {{ if .CanDelete }}
             <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task?')">

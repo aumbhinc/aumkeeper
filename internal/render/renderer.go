@@ -1173,6 +1173,9 @@ type TaskRow struct {
 	IssuesResolved int
 	IssueProgress  int
 	CanEditIssues  bool
+	// CanWork: the viewer may start, finish, reopen and change issues
+	// (owners and admins, or the person assigned).
+	CanWork bool
 }
 
 // TaskMediaRow is one photo, video or link on a task. URL is the file's
@@ -1187,6 +1190,8 @@ type TaskMediaRow struct {
 
 // TaskForm holds the add task form's values.
 type TaskForm struct {
+	// EditID is the task being edited, or 0 on the add form.
+	EditID   int
 	Title    string
 	Notes    string
 	StaffID  string

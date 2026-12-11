@@ -49,6 +49,12 @@ type TaskRepository interface {
 	SetIssueResolved(ctx context.Context, workspaceID, taskID, issueID int, resolved bool) error
 	// DeleteIssue removes an issue from a task that is still open.
 	DeleteIssue(ctx context.Context, workspaceID, taskID, issueID int) error
+	// Update edits an open task (assigned or in progress). It returns
+	// ErrStaffNotInWorkspace for an assignee from elsewhere, ErrNotFound
+	// or ErrTaskClosed.
+	Update(ctx context.Context, workspaceID, id int, staffID int, title, notes, priority string, due *time.Time, needsCheck bool) error
+	// StaffIDForUser returns a user's staff record in the workspace, or 0.
+	StaffIDForUser(ctx context.Context, workspaceID, userID int, email string) (int, error)
 }
 
 // ErrTaskClosed means the task is done or cancelled, so the change does
