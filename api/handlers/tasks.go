@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
@@ -62,6 +63,9 @@ var TaskNotices = map[string]string{
 	"task_issue_reopened": "Issue reopened.",
 	"task_issue_deleted":  "Issue deleted.",
 	"task_updated":        "Task updated.",
+	"task_comment_added":  "Comment added.",
+	"task_bulk_assigned":  "Selected tasks reassigned.",
+	"task_bulk_cancelled": "Selected tasks cancelled.",
 }
 
 // TaskErrors are the messages after a failed task change, keyed by the
@@ -84,6 +88,9 @@ var TaskErrors = map[string]string{
 	"task_issue_closed":     "Issues can be changed while a task is assigned or in progress.",
 	"task_not_yours":        "Only the person assigned, or an owner or admin, can update this task.",
 	"task_edit_forbidden":   "Only owners and admins can edit tasks.",
+	"task_comment_body":     "Write a comment of up to 1,000 characters.",
+	"task_bulk_none":        "Select at least one task (up to 200).",
+	"task_bulk_staff":       "Choose someone on your team.",
 	"task_edit_closed":      "Finished and cancelled tasks can't be edited. Reopen it first.",
 }
 
@@ -101,6 +108,10 @@ func (h *TasksHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.postMedia(w, r)
 	case r.Pattern == "POST /tasks/{id}/media/{mid}/delete" && h.Tasks != nil:
 		h.deleteMedia(w, r)
+	case r.Pattern == "POST /tasks/{id}/comments":
+		h.comment(w, r)
+	case r.Pattern == "POST /tasks/bulk":
+		h.bulk(w, r)
 	case r.Pattern == "GET /tasks/{id}/edit" || r.Pattern == "POST /tasks/{id}/edit":
 		h.edit(w, r)
 	case r.Pattern == "POST /tasks/{id}/issues" || r.Pattern == "POST /tasks/{id}/issues/{issue}/status" ||
@@ -126,6 +137,10 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Filter = "open"
 	}
 	view.StaffFilter, _ = strconv.Atoi(q.Get("staff"))
+	view.Query = strings.TrimSpace(q.Get("q"))
+	if utf8.RuneCountInString(view.Query) > 100 {
+		view.Query = string([]rune(view.Query)[:100])
+	}
 	if acct, ok := AccountFrom(r.Context()); ok {
 		view.CanDelete = acct.CanManageTeam()
 	}
@@ -133,7 +148,7 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 	if h.Tasks == nil {
 		view.Unavailable = true
 	} else {
-		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter}
+		f := repository.TaskFilter{StaffID: view.StaffFilter, Status: view.Filter, Query: view.Query}
 		if f.Status == "all" {
 			f.Status = ""
 		}
@@ -150,6 +165,9 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		if err := AttachTaskIssues(r, h.Tasks, view.Rows); err != nil {
 			log.Println("❌ list task issues:", err)
 			view.IssuesUnavailable = true
+		}
+		if err := AttachTaskComments(r, h.Tasks, view.Rows, loc); err != nil {
+			log.Println("❌ list task comments:", err)
 		}
 	}
 
