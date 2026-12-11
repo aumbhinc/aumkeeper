@@ -22,8 +22,8 @@ import (
 )
 
 var (
-	testPDF = []byte("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n")
-	testPNG = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), bytes.Repeat([]byte{0}, 64)...)
+	docTestPDF = []byte("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n")
+	docTestPNG = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), bytes.Repeat([]byte{0}, 64)...)
 )
 
 // postFile sends a multipart form with one file, from browser b.
@@ -121,13 +121,13 @@ func TestCustomerDocuments(t *testing.T) {
 		t.Fatalf("a text file: got %d", rec.Code)
 	}
 	bad := map[string]string{"kind": "resale_certificate", "state": "Narnia"}
-	if rec := postFile(t, office, base, bad, "cert.pdf", testPDF); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Choose a US state") {
+	if rec := postFile(t, office, base, bad, "cert.pdf", docTestPDF); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Choose a US state") {
 		t.Fatalf("an unknown state: got %d", rec.Code)
 	}
 	if rec := postFile(t, office, base, map[string]string{"kind": "resale_certificate"}, "", nil); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("no file: got %d", rec.Code)
 	}
-	if rec := postFile(t, office, base, resale, "../../etc/cert.pdf", testPDF); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "msg=added") {
+	if rec := postFile(t, office, base, resale, "../../etc/cert.pdf", docTestPDF); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "msg=added") {
 		t.Fatalf("upload: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	var docID int
@@ -144,7 +144,7 @@ func TestCustomerDocuments(t *testing.T) {
 	}
 	rec := office.do(http.MethodGet, doc, nil)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" || rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
-		!strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline") || !bytes.Equal(rec.Body.Bytes(), testPDF) {
+		!strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline") || !bytes.Equal(rec.Body.Bytes(), docTestPDF) {
 		t.Fatalf("viewing the file: %d %v", rec.Code, rec.Header())
 	}
 
@@ -194,16 +194,16 @@ func TestCustomerDocuments(t *testing.T) {
 			t.Fatalf("upload page should show %q", want)
 		}
 	}
-	if rec := postFile(t, visitor, link, map[string]string{"kind": "credit_application"}, "app.pdf", testPDF); rec.Code != http.StatusUnprocessableEntity {
+	if rec := postFile(t, visitor, link, map[string]string{"kind": "credit_application"}, "app.pdf", docTestPDF); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a document not asked for: got %d", rec.Code)
 	}
-	if rec := postFile(t, visitor, link, map[string]string{"kind": "w9"}, "w9.png", testPNG); rec.Code != http.StatusSeeOther {
+	if rec := postFile(t, visitor, link, map[string]string{"kind": "w9"}, "w9.png", docTestPNG); rec.Code != http.StatusSeeOther {
 		t.Fatalf("customer upload: got %d %s", rec.Code, rec.Body.String())
 	}
 	if up := visitor.page(link + "?sent=w9"); !strings.Contains(up, "Thanks! We received your W-9.") || !strings.Contains(up, "Received") {
 		t.Fatal("the upload page should confirm the W-9")
 	}
-	if rec := postFile(t, visitor, link, map[string]string{"kind": "resale_certificate", "state": "Nevada", "number": "NV-9"}, "resale.pdf", testPDF); rec.Code != http.StatusSeeOther {
+	if rec := postFile(t, visitor, link, map[string]string{"kind": "resale_certificate", "state": "Nevada", "number": "NV-9"}, "resale.pdf", docTestPDF); rec.Code != http.StatusSeeOther {
 		t.Fatalf("customer resale upload: got %d", rec.Code)
 	}
 	if !strings.Contains(visitor.page(link), "All set, thank you!") {
