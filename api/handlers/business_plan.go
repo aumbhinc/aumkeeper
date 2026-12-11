@@ -78,7 +78,7 @@ func BusinessPlanGenerator(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD, POST")
-		http.Error(w, "Method not allowed", 405)
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	w.WriteHeader(status)
