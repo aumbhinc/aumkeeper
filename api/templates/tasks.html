@@ -73,7 +73,7 @@
             {{ range .Rows }}
             {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
             {{ else }}
-            <li class="task-empty">
+            <li class="task-empty empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                 <p>{{ if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
                 {{ if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
