@@ -37,15 +37,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Apply migrations
-        run: |
-          for f in db/migrations/*.up.sql; do
-            echo "applying $f"
-            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
-          done
+      - name: Apply migrations using application runner
+        run: go test -count=1 -run '^TestMigrateIdempotent$' -v ./db
 
       - name: Test (includes automatic-migration test)
-        run: go test -race -count=1 ./...
+        run: go test -p 1 -race -count=1 ./...
 
       - name: Build
         run: go build -o /dev/null ./cmd/myapp
