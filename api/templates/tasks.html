@@ -107,31 +107,27 @@
         {{ if eq $t.Status "cancelled" }}<p class="task-notes cancel-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
         {{ if or $t.Issues $t.CanEditIssues }}
         <details class="task-issues"{{ if $t.Issues }} open{{ end }}>
-            <summary>Issues{{ if $t.Issues }} · {{ $t.IssueProgress }}%{{ end }}</summary>
+            <summary><span class="issue-head">Issues</span>{{ if $t.Issues }}<span class="issue-count" id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>{{ end }}</summary>
             {{ if $t.Issues }}
-            <div class="issue-progress">
-                <span id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>
-                <progress max="100" value="{{ $t.IssueProgress }}" aria-labelledby="issue-progress-{{ $t.ID }}"></progress>
-            </div>
+            <progress class="issue-bar" max="100" value="{{ $t.IssueProgress }}" aria-labelledby="issue-progress-{{ $t.ID }}"></progress>
             <ul class="issue-list">
                 {{ range $t.Issues }}
-                <li class="issue-row">
-                    <div>
-                        <span class="issue-title">{{ .Title }}</span>
-                        <span class="issue-status">{{ if .Resolved }}Resolved{{ else }}Open{{ end }}</span>
-                    </div>
+                <li class="issue-row{{ if .Resolved }} is-resolved{{ end }}">
                     {{ if $t.CanEditIssues }}
-                    <div class="issue-actions">
                     <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/status">
                         <input type="hidden" name="next" value="{{ $.Next }}">
                         <input type="hidden" name="status" value="{{ if .Resolved }}open{{ else }}resolved{{ end }}">
-                        <button type="submit" class="mini" aria-label="{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }} issue: {{ .Title }}">{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }}</button>
+                        <button type="submit" class="issue-check" aria-pressed="{{ if .Resolved }}true{{ else }}false{{ end }}" aria-label="{{ if .Resolved }}Reopen{{ else }}Resolve{{ end }} issue: {{ .Title }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button>
                     </form>
+                    {{ else }}
+                    <span class="issue-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></span>
+                    {{ end }}
+                    <span class="issue-title">{{ .Title }}<span class="sr-only">{{ if .Resolved }}, resolved{{ else }}, open{{ end }}</span></span>
+                    {{ if $t.CanEditIssues }}
                     <form method="POST" action="/tasks/{{ $t.ID }}/issues/{{ .ID }}/delete">
                         <input type="hidden" name="next" value="{{ $.Next }}">
-                        <button type="submit" class="mini danger" aria-label="Delete issue: {{ .Title }}">Delete</button>
+                        <button type="submit" class="issue-del" aria-label="Delete issue: {{ .Title }}">Delete</button>
                     </form>
-                    </div>
                     {{ end }}
                 </li>
                 {{ end }}
@@ -140,11 +136,9 @@
             {{ if $t.CanEditIssues }}
             <form method="POST" action="/tasks/{{ $t.ID }}/issues" class="issue-add">
                 <input type="hidden" name="next" value="{{ .Next }}">
-                <label for="new-issue-{{ $t.ID }}">New issue</label>
-                <div class="issue-add-controls">
-                    <input type="text" id="new-issue-{{ $t.ID }}" name="title" maxlength="200" required>
-                    <button type="submit" class="mini primary">Add issue</button>
-                </div>
+                <label class="sr-only" for="new-issue-{{ $t.ID }}">New issue</label>
+                <input type="text" id="new-issue-{{ $t.ID }}" name="title" maxlength="200" required placeholder="Add an issue" enterkeyhint="done" autocomplete="off">
+                <button type="submit" class="issue-add-btn">Add</button>
             </form>
             {{ end }}
         </details>
@@ -297,13 +291,30 @@ a.mini{text-decoration:none;color:inherit}
 .task-notes{margin:6px 0 0;font-size:14px;color:#334155;white-space:pre-line}
 .task-issues{margin-top:8px;max-width:520px;font-size:14px}
 .task-issues summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
-.issue-progress{display:flex;flex-direction:column;gap:4px}
-.issue-progress progress{display:block;width:100%;height:12px;accent-color:#0369a1}
-.issue-list{list-style:none;margin:8px 0;padding:0}
-.issue-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #e6ebf2}
-.issue-row > div{min-width:0}
+.task-issues summary{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:44px;font-weight:600;list-style-position:inside}
+.issue-count{margin-left:auto;font-size:13px;font-weight:500;color:#64748b;font-variant-numeric:tabular-nums}
+.issue-bar{display:block;width:100%;height:6px;margin:0 0 6px;border:0;border-radius:3px;overflow:hidden;background:#e8edf3;-webkit-appearance:none;appearance:none;accent-color:#0369a1}
+.issue-bar::-webkit-progress-bar{background:#e8edf3;border-radius:3px}
+.issue-bar::-webkit-progress-value{background:#0369a1;border-radius:3px}
+.issue-bar::-moz-progress-bar{background:#0369a1;border-radius:3px}
+.issue-list{list-style:none;margin:0;padding:0}
+.issue-row{display:flex;align-items:center;gap:4px;min-height:48px;border-bottom:1px solid #eef2f6}
 .issue-row form{margin:0;flex:none}
-.issue-actions{display:flex;gap:6px;flex:none}
+.issue-check{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin-left:-10px;padding:0;border:0;background:none;cursor:pointer;color:#0369a1;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent}
+.issue-check svg{width:24px;height:24px;box-sizing:border-box;border:2px solid #b6c2d1;border-radius:50%;padding:3px;fill:none;stroke:transparent;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;transition:background .15s,border-color .15s}
+.issue-row.is-resolved .issue-check svg{background:#0369a1;border-color:#0369a1;stroke:#fff}
+button.issue-check:hover svg{border-color:#0369a1}
+button.issue-check:focus-visible{outline:2px solid #0369a1;outline-offset:-4px;border-radius:12px}
+.issue-title{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;color:#0f172a;line-height:1.35;padding:4px 0}
+.issue-row.is-resolved .issue-title{color:#94a3b8;text-decoration:line-through;text-decoration-color:#cbd5e1}
+.issue-del{min-height:44px;padding:0 4px 0 10px;border:0;background:none;color:#94a3b8;font:inherit;font-size:14px;cursor:pointer;-webkit-appearance:none;appearance:none}
+.issue-del:hover,.issue-del:focus-visible{color:#b91c1c}
+.issue-add{display:flex;align-items:center;gap:4px;margin:2px 0 10px;min-height:48px}
+.issue-add input[type=text]{flex:1 1 auto;min-width:0;min-height:44px;border:0;border-radius:0;background:transparent;padding:0 2px;font:inherit;font-size:16px;color:#0f172a;box-shadow:none;outline:none}
+.issue-add input[type=text]::placeholder{color:#94a3b8}
+.issue-add:focus-within{border-bottom:2px solid #0369a1;margin-bottom:-2px}
+.issue-add-btn{flex:none;min-height:36px;min-width:64px;padding:0 14px;border:0;border-radius:18px;background:#0369a1;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;-webkit-appearance:none;appearance:none}
+.issue-add input:placeholder-shown + .issue-add-btn{background:#e8edf3;color:#64748b}
 .task-comments{margin-top:8px;max-width:520px;font-size:14px}
 .task-comments summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
 .comment-list{list-style:none;margin:0 0 8px;padding:0}
@@ -319,18 +330,13 @@ a.mini{text-decoration:none;color:inherit}
 .task-search-note{font-size:14px;color:#475569;margin:8px 0 0}
 .task-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 0;padding:10px 12px;border:1px solid #e6ebf2;border-radius:12px}
 .task-bulk-label{font-size:14px;font-weight:600}
-.issue-title{display:block;overflow-wrap:anywhere}
-.issue-status{font-size:13px;color:#475569}
-.issue-add label{display:block;font-weight:600;margin-bottom:4px}
-.issue-add-controls{display:flex;gap:8px;flex-wrap:wrap}
-.issue-add-controls input[type=text]{flex:1 1 150px;width:auto;min-width:0;min-height:44px}
 .task-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
 .status{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:#e0f2fe;color:#0369a1}
 .status.in_progress{background:#fef3c7;color:#92400e}
 .status.done{background:#dcfce7;color:#166534}
 .task-actions{display:flex;flex-wrap:wrap;gap:6px}
 .task-actions form{margin:0}
-.mini{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid #d6dee8;background:#fff;cursor:pointer}
+.mini{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid #d6dee8;background:#fff;color:#0f172a;-webkit-text-fill-color:currentColor;-webkit-appearance:none;appearance:none;cursor:pointer}
 .mini:hover{background:#f8fafc}
 .mini.primary{background:#0369a1;border-color:#0369a1;color:#fff}
 .mini.danger{color:#b91c1c}
@@ -347,8 +353,20 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;bord
   .task,.issue-row,.comment-list li,.task-bulk{border-color:#45454a}
   .comment-meta,.task-search-note{color:#b2b2ba}
   .task-repeat{color:#78adff}
-  .issue-status{color:#b2b2ba}
-  .issue-progress progress{accent-color:#78adff}
+  .issue-count{color:#a1a1a6}
+  .issue-row{border-color:#2c2c2e}
+  .issue-bar,.issue-bar::-webkit-progress-bar{background:#2c2c2e}
+  .issue-bar::-webkit-progress-value{background:#78adff}
+  .issue-bar::-moz-progress-bar{background:#78adff}
+  .issue-check{color:#78adff}
+  .issue-check svg{border-color:#636366}
+  .issue-row.is-resolved .issue-check svg{background:#78adff;border-color:#78adff;stroke:#0b0c0e}
+  .issue-title,.issue-add input[type=text]{color:#f5f5f7}
+  .issue-row.is-resolved .issue-title{color:#8e8e93;text-decoration-color:#636366}
+  .issue-del{color:#8e8e93}
+  .issue-del:hover,.issue-del:focus-visible{color:#fca5a5}
+  .issue-add-btn{background:#78adff;color:#0b0c0e}
+  .issue-add input:placeholder-shown + .issue-add-btn{background:#2c2c2e;color:#a1a1a6}
 }
 @media(max-width:600px){.task{flex-direction:column}.task-side{align-items:flex-start}}
 </style>
