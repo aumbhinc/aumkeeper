@@ -11,9 +11,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// NewGuestCheckoutHandler previews pickup eligibility and current prices.
-// Order submission remains disabled until the shared transaction path is ready.
+// NewGuestCheckoutHandler previews pickup eligibility and current prices,
+// with the order form disabled.
 func NewGuestCheckoutHandler(db repository.CommerceDB, signingKeys ...[]byte) http.Handler {
+	return newGuestCheckout(db, false, signingKeys...)
+}
+
+// NewGuestCheckoutHandlerWithOrders is the same page. When submit is true and
+// a signing key of at least 32 bytes is set, the contact form is live and
+// posts to the order submission handler.
+func NewGuestCheckoutHandlerWithOrders(db repository.CommerceDB, submit bool, key []byte) http.Handler {
+	return newGuestCheckout(db, submit, key)
+}
+
+func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]byte) http.Handler {
 	var key []byte
 	if len(signingKeys) == 1 {
 		key = append([]byte(nil), signingKeys[0]...)
@@ -54,7 +65,8 @@ func NewGuestCheckoutHandler(db repository.CommerceDB, signingKeys ...[]byte) ht
 			Tax       int64
 			Total     int64
 			Quote     string
-		}{Slug: slug, StoreName: store.DisplayName}
+			CanSubmit bool
+		}{Slug: slug, StoreName: store.DisplayName, CanSubmit: submit && len(key) >= 32}
 		for _, item := range items {
 			line := cartLine{ID: item.ID, Quantity: item.Quantity}
 			var stock int
@@ -98,6 +110,9 @@ func NewGuestCheckoutHandler(db repository.CommerceDB, signingKeys ...[]byte) ht
 				http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
 				return
 			}
+		}
+		if view.Quote == "" {
+			view.CanSubmit = false
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "guest_checkout.html", view)
