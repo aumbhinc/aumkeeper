@@ -108,9 +108,11 @@ func TestStoreLogin(t *testing.T) {
 	}
 	samsTask, alexsTask := create("Stock the cooler", sam), create("Count the safe", alex)
 
+	logins := 0
 	login := func(u domain.User) string {
 		t.Helper()
-		raw := sha256.Sum256([]byte(u.Email + "store"))
+		logins++
+		raw := sha256.Sum256([]byte(u.Email + "store" + strconv.Itoa(logins)))
 		token := base64.RawURLEncoding.EncodeToString(raw[:])
 		hash := sha256.Sum256([]byte(token))
 		if err := accounts.CreateSession(ctx, u.ID, hash[:], time.Now().Add(time.Hour)); err != nil {
