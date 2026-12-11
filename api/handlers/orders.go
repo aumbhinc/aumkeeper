@@ -674,6 +674,7 @@ func orderRow(o domain.Order) render.OrderRow {
 		Date:        o.OrderDate.Format("Jan 2, 2006"),
 		Status:      o.Status,
 		StatusLabel: orderStatusLabel(o.Status),
+		Online:      o.Channel == domain.OrderChannelOnlinePickup,
 		Total:       o.Total,
 		Notes:       o.Notes,
 		Open:        o.Status == domain.OrderStatusOpen,

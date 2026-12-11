@@ -14,7 +14,7 @@
         </div>
     </header>
 
-    <p class="commerce-notice" id="preview-note">Checkout is in preview. No contact information is collected and no order can be placed yet.</p>
+    {{ if not .CanSubmit }}<p class="commerce-notice" id="preview-note">Checkout is in preview. No contact information is collected and no order can be placed yet.</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
@@ -31,9 +31,19 @@
             <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
             <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
         </dl>
-        {{ if .Quote }}<input type="hidden" name="quote" value="{{ .Quote }}">{{ end }}
     </section>
 
+    {{ if .CanSubmit }}
+    <form method="post" class="commerce-card commerce-stack" aria-labelledby="contact-heading">
+        <h2 id="contact-heading">Contact information</h2>
+        <p class="commerce-notice">Pay when you pick up. The store will confirm your order using these details.</p>
+        <input type="hidden" name="quote" value="{{ .Quote }}">
+        <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name"></label>
+        <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+        <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
+        <div class="commerce-actions"><button class="commerce-button" type="submit">Place pickup order</button></div>
+    </form>
+    {{ else }}
     <section class="commerce-card commerce-stack" aria-labelledby="contact-heading">
         <h2 id="contact-heading">Contact information</h2>
         <fieldset class="commerce-stack" disabled aria-describedby="preview-note">
@@ -43,6 +53,7 @@
         </fieldset>
         <div class="commerce-actions"><button class="commerce-button" disabled aria-describedby="preview-note">Place pickup order</button></div>
     </section>
+    {{ end }}
 </main>
 </body>
 </html>

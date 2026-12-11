@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"io/fs"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,8 +34,19 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n < 2 {
-		t.Fatalf("want at least 2 recorded migrations, got %d", n)
+	names, err := fs.Glob(migrationFiles, "migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		version := strings.TrimSuffix(strings.TrimPrefix(name, "migrations/"), ".up.sql")
+		var recorded bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&recorded); err != nil || !recorded {
+			t.Fatalf("migration %s not recorded: %v", version, err)
+		}
+	}
+	if n < len(names) {
+		t.Fatalf("want at least %d recorded migrations, got %d", len(names), n)
 	}
 	if _, err := pool.Exec(ctx, "SELECT employee_code, tax_file_status FROM staff LIMIT 0"); err != nil {
 		t.Fatalf("staff columns missing: %v", err)

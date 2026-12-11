@@ -75,11 +75,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Apply migrations
-        run: |
-          for f in db/migrations/*.up.sql; do
-            psql "$TEST_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$f"
-          done
+      - name: Apply migrations using application runner
+        run: go test -count=1 -run '^TestMigrateIdempotent$' -v ./db
       - name: Test with coverage
         # One package at a time: the database tests share one database.
         run: |

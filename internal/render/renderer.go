@@ -735,6 +735,8 @@ type OrderRow struct {
 	Date        string // e.g. "Dec 6, 2026"
 	Status      string
 	StatusLabel string // "Open", "Fulfilled", "Cancelled"
+	// Online is set for orders placed through the online store.
+	Online bool
 	// Selected opens this order's card (?id=ID).
 	Selected  bool
 	Total     float64

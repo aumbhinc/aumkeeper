@@ -303,7 +303,7 @@ a.fact span{color:var(--tint)}
         <span class="av rec {{ .Status }}" aria-hidden="true">{{ icon "bag" }}</span>
         <span class="body">
           <span class="name">{{ with .Customer }}{{ . }}{{ else }}No customer{{ end }}</span>
-          <span class="sub">{{ .Code }} · {{ .Date }}</span>
+          <span class="sub">{{ .Code }} · {{ .Date }}{{ if .Online }} · Online pickup{{ end }}</span>
         </span>
         <span class="end">
           <span class="amt-col"><b class="num">{{ currency .Total }}</b><span class="st {{ .Status }}">{{ .StatusLabel }}</span></span>
