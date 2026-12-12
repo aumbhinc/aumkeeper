@@ -160,6 +160,10 @@ func (h *TasksHandler) list(w http.ResponseWriter, r *http.Request) {
 		loc := config.BusinessLocation(r.Context(), h.Location)
 		domain.SortByUrgency(tasks, config.BusinessDate(h.Now(), loc))
 		view.Rows = TaskRows(tasks, h.Now(), loc)
+		if view.Filter == "open" {
+			view.Attention = TaskAttentionFor(view.Rows, view.CanDelete)
+			view.Focus, view.FocusLabel, view.Rows = FocusTasks(view.Rows, q.Get("focus"), view.CanDelete)
+		}
 		AttachTaskMedia(r, h.Tasks, view.Rows)
 		MarkTaskPermissions(r, h.Tasks, view.Rows)
 		if err := AttachTaskIssues(r, h.Tasks, view.Rows); err != nil {
@@ -390,6 +394,7 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 				row.Due = "Overdue · " + t.DueDate.Format("Jan 2")
 			case days == 0:
 				row.Due = "Due today"
+				row.DueToday = true
 			case days == 1:
 				row.Due = "Due tomorrow"
 			default:
