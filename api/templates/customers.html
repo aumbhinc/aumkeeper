@@ -233,7 +233,6 @@ a.fact span{color:var(--tint)}
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
-      <a class="btn" href="/orders">Orders</a>
       <a class="btn primary" href="/addcustomer">Add customer</a>
     </div>
   </div>
