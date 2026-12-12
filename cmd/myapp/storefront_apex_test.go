@@ -16,7 +16,6 @@ func TestStorefrontsUnderAppDomain(t *testing.T) {
 	h := newStorefrontHosts("https://aumkeeper.test", "aumkeeper.test", false).route(named("app"), named("shop"))
 	for _, tt := range []struct{ host, path, want string }{
 		{"aumkeeper.test", "/dashboard", "app /dashboard"},
-		{"www.aumkeeper.test", "/", "app /"},
 		{"aumkeeper.test", "/shop/corner", "shop /shop/corner"},
 		{"corner.aumkeeper.test", "/", "shop /shop/corner"},
 		{"corner.aumkeeper.test", "/shop/corner/cart", "shop /shop/corner/cart"},
@@ -27,6 +26,15 @@ func TestStorefrontsUnderAppDomain(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://"+tt.host+tt.path, nil))
 		if got := rec.Header().Get("X-Served-By"); got != tt.want {
 			t.Errorf("%s%s: served by %q, want %q", tt.host, tt.path, got, tt.want)
+		}
+	}
+
+	// Reserved names under the domain redirect to the app's own host.
+	for _, host := range []string{"www.aumkeeper.test", "admin.aumkeeper.test"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://"+host+"/pricing?x=1", nil))
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != "https://aumkeeper.test/pricing?x=1" {
+			t.Errorf("%s: got %d to %q, want a redirect to the app host", host, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 }
