@@ -453,7 +453,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
-		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain))
+		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true"))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
 		publishing := protect(handlers.NewPublishingHandler(pool))

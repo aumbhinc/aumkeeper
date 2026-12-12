@@ -74,6 +74,19 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 	return err
 }
 
+// PublishCatalog puts every active, priced product that isn't online yet
+// into the store for pickup, at its online price or else its shop price. It
+// returns how many it added. It requires prior owner authorization.
+func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (int64, error) {
+	tag, err := db.Exec(ctx, `
+		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
+		online_pickup=TRUE, updated_at=now()
+		WHERE workspace_id=$1 AND status='active' AND NOT online_published
+		AND COALESCE(NULLIF(online_price,0), price) > 0
+	`, workspaceID)
+	return tag.RowsAffected(), err
+}
+
 // PublicProduct deliberately excludes costs, stock counts and internal notes.
 type PublicProduct struct {
 	ID          int

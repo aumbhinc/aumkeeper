@@ -18,10 +18,12 @@ type merchantStoreView struct {
 	Account  render.AccountBar
 	StoreURL string
 	Error    string
+	Ordering bool
 	repository.Storefront
 }
 
-func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string) http.Handler {
+// ordering says whether shoppers can place orders on this server.
+func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, ordering ...bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		acct, ok := AccountFrom(r.Context())
@@ -33,6 +35,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string) http.H
 		account := accountBar(acct)
 		renderPage := func(status int, view merchantStoreView) {
 			view.Account = account
+			view.Ordering = len(ordering) > 0 && ordering[0]
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(status)
 			_ = commercePages.ExecuteTemplate(w, "merchant_store.html", view)
