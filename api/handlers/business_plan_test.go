@@ -5,44 +5,106 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"aumkeeper/internal/render"
 )
+
+func postPlan(t *testing.T, form url.Values) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/tools/business-plan-generator", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	NewBusinessPlanHandler(featureRenderer(t), nil).ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+func planForm(margin string) url.Values {
+	return url.Values{"idea": {"<script>alert(1)</script>"}, "capital": {"2000"}, "startup": {"1000"}, "revenue": {"2000"}, "fixed": {"500"}, "margin": {margin}}
+}
 
 func TestBusinessPlanGenerator(t *testing.T) {
 	for _, tc := range []struct {
 		name, margin string
 		status       int
-		want         string
+		want         []string
 	}{
-		{"projection", "50", 200, "<td>12</td><td>2000</td><td>500</td><td>7000</td>"},
-		{"invalid", "101", 400, "role=\"alert\""},
-		{"negative", "-1", 400, "role=\"alert\""},
-		{"zero margin", "0", 200, "<dd>Not attainable at zero margin</dd>"},
-		{"round up break even", "30", 200, "<dd>1667</dd>"},
-		{"funding gap", "10", 200, "<dd>2600</dd>"},
+		{"projection", "50", 200, []string{"<tr><td>12</td><td>$2,000</td><td>$500</td><td>$7,000</td></tr>", `class="verdict good"`, "earns $500 a month"}},
+		{"invalid", "101", 400, []string{`role="alert"`, `id="bp-margin-err"`, `aria-invalid="true"`, "Enter a gross margin from 0 to 100."}},
+		{"negative", "-1", 400, []string{`role="alert"`, `id="bp-margin-err"`}},
+		{"zero margin", "0", 200, []string{"Not reachable at 0% margin", `class="verdict bad"`, "loses $500 a month"}},
+		{"round up break even", "30", 200, []string{"<dd>$1,667</dd>"}},
+		{"funding gap", "10", 200, []string{`<dd class="neg">$2,600</dd>`, `class="neg">−$2,600</td>`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			form := url.Values{"idea": {"<script>alert(1)</script>"}, "capital": {"2000"}, "startup": {"1000"}, "revenue": {"2000"}, "fixed": {"500"}, "margin": {tc.margin}}
-			req := httptest.NewRequest("POST", "/tools/business-plan-generator", strings.NewReader(form.Encode()))
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			w := httptest.NewRecorder()
-			BusinessPlanGenerator(w, req)
-			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
-				t.Fatalf("unexpected response %d: %s", w.Code, w.Body.String())
+			code, body := postPlan(t, planForm(tc.margin))
+			if code != tc.status {
+				t.Fatalf("status %d, want %d", code, tc.status)
 			}
-			if strings.Contains(w.Body.String(), "<script>") {
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("missing %q", w)
+				}
+			}
+			if strings.Contains(body, "<script>alert") {
 				t.Fatal("unescaped input")
 			}
-			if tc.status == 200 && !strings.Contains(w.Body.String(), "action=\"/auth/start\"") {
+			if !strings.Contains(body, `action="/auth/start"`) {
 				t.Fatal("missing signup CTA")
 			}
 		})
 	}
 }
 
+// A failed submit keeps what was typed and marks only the bad fields.
+func TestBusinessPlanKeepsInputOnError(t *testing.T) {
+	form := planForm("50")
+	form.Set("idea", "")
+	form.Set("location", "Austin, TX")
+	form.Set("capital", "abc")
+	code, body := postPlan(t, form)
+	if code != 400 {
+		t.Fatalf("status %d", code)
+	}
+	for _, w := range []string{"2 fields need a fix", `id="bp-idea-err"`, `id="bp-capital-err"`, `value="Austin, TX"`, `value="2000"`} {
+		if !strings.Contains(body, w) {
+			t.Errorf("missing %q", w)
+		}
+	}
+	if strings.Contains(body, `id="bp-revenue-err"`) || strings.Contains(body, `id="plan"`) {
+		t.Error("valid fields flagged or plan shown on error")
+	}
+}
+
+// Amounts typed with "$", "," or "%" still work.
+func TestBusinessPlanForgivingAmounts(t *testing.T) {
+	form := planForm("50%")
+	form.Set("capital", "$2,000")
+	if code, body := postPlan(t, form); code != 200 || !strings.Contains(body, "$7,000") {
+		t.Fatalf("status %d", code)
+	}
+}
+
 func TestBusinessPlanGET(t *testing.T) {
 	w := httptest.NewRecorder()
-	BusinessPlanGenerator(w, httptest.NewRequest("GET", "/tools/business-plan-generator", nil))
+	NewBusinessPlanHandler(featureRenderer(t), nil).ServeHTTP(w, httptest.NewRequest("GET", "/tools/business-plan-generator", nil))
+	body := w.Body.String()
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unexpected GET response")
+	}
+	for _, want := range []string{`class="nav"`, "Will your business idea make money?", `id="bp-idea"`, "<footer>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, `role="alert"`) {
+		t.Error("error shown before submit")
+	}
+}
+
+func TestWholeUSD(t *testing.T) {
+	for in, want := range map[int64]string{0: "$0", 999: "$999", 1667: "$1,667", -2600: "−$2,600", 100000000: "$100,000,000"} {
+		if got := render.WholeUSD(in); got != want {
+			t.Errorf("WholeUSD(%d) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -1,0 +1,324 @@
+{{ define "business_plan" }}{{ $p := .BusinessPlan }}{{ $e := .Errors }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Free Business Plan Generator &amp; Startup Calculator | AumKeeper</title>
+<meta name="description" content="Find out if your business idea will make money. Free 12-month cash flow, break-even point and 90-day launch roadmap in two minutes. No account required.">
+<link rel="canonical" href="https://aumkeeper.com/tools/business-plan-generator">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AumKeeper">
+<meta property="og:title" content="Free Business Plan Generator | AumKeeper">
+<meta property="og:description" content="Will your business idea make money? Get a 12-month cash plan, break-even point and launch roadmap free.">
+<meta property="og:url" content="https://aumkeeper.com/tools/business-plan-generator">
+<meta name="twitter:card" content="summary">
+{{ template "site_css" . }}
+{{ template "app_meta" . }}
+<style>
+.tool-hero{padding:56px 0 28px}
+.tool-hero h1{font-size:clamp(34px,6vw,56px)}
+.tool-hero .lead{margin-bottom:0}
+.tool-sec{padding:12px 0 72px}.tool-sec.has-plan{padding-bottom:48px}
+.plan-wrap{padding-top:56px}
+.tool{max-width:780px;margin:0 auto}
+.tool-card{background:#fff;border:1px solid var(--line);border-radius:24px;padding:32px;box-shadow:0 10px 30px rgba(15,23,42,.05)}
+.tool-card fieldset{border:0;min-width:0}
+.tool-card fieldset+fieldset{margin-top:36px}
+.tool-card legend{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px;letter-spacing:-.01em}
+.tool-card legend .n{width:28px;height:28px;border-radius:50%;background:var(--tint);color:#fff;display:grid;place-items:center;font-size:14px}
+.legend-sub{color:var(--muted);font-size:15px;margin:4px 0 18px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.field.full{grid-column:1/-1}
+.field label{display:block;font-weight:600;font-size:15px;margin-bottom:6px}
+.field .opt{font-weight:400;color:var(--muted)}
+.ctl{position:relative}
+.ctl input,.ctl select{width:100%;min-height:52px;padding:0 16px;font:inherit;font-size:17px;color:var(--text);background:#fff;border:1px solid #8b929d;border-radius:14px;outline:none;transition:border-color .15s,box-shadow .15s;-webkit-appearance:none;appearance:none}
+.ctl select{padding-right:44px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%235f6672' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center}
+.ctl input:focus,.ctl select:focus{border-color:var(--tint);box-shadow:0 0 0 4px rgba(10,102,255,.14)}
+.ctl .pre,.ctl .suf{position:absolute;top:0;bottom:0;display:flex;align-items:center;color:var(--muted);pointer-events:none;font-size:17px}
+.ctl .pre{left:16px}.ctl .suf{right:16px}
+.ctl.narrow{max-width:220px}
+.ctl.money input{padding-left:32px}.ctl.pct input{padding-right:40px}
+.ctl input[aria-invalid="true"],.ctl select[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px rgba(215,0,21,.1)}
+.hint{font-size:14px;color:var(--muted);margin-top:6px;line-height:1.4}
+.field-error{display:flex;gap:6px;align-items:flex-start;font-size:14px;font-weight:600;color:#b4000f;margin-top:6px;line-height:1.4}
+.field-error .ic{width:16px;height:16px;margin-top:2px}
+.form-summary{display:flex;gap:10px;align-items:flex-start;background:#fef2f2;color:#b4000f;border-radius:14px;padding:14px 16px;margin-bottom:24px;font-weight:600}
+.form-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:28px}
+.form-actions .btn{min-width:240px}
+.form-actions .fine{color:var(--muted);font-size:14px}
+.gets{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;max-width:780px;margin:28px auto 0}
+.get{display:flex;gap:12px;align-items:flex-start;font-size:15px;color:var(--muted)}
+.get strong{display:block;color:var(--text);font-size:16px}
+.get .badge{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--tint-soft);color:var(--tint);flex:none}
+.get .ic{width:20px;height:20px}
+
+.bp-plan{max-width:960px;margin:0 auto;scroll-margin-top:84px}
+.plan-title{font-size:clamp(28px,4.4vw,40px);line-height:1.1;letter-spacing:-.03em;font-weight:800;margin-bottom:6px;overflow-wrap:anywhere}
+.plan-sub{color:var(--muted);margin-bottom:24px}
+.verdict{display:flex;gap:14px;align-items:flex-start;border-radius:20px;padding:20px 22px;font-size:18px;font-weight:600;line-height:1.45}
+.verdict .ic{width:26px;height:26px;margin-top:1px}
+.verdict.good{background:#e3f6ee;color:#0b5e40}
+.verdict.warn{background:#fff3e3;color:#8a3c00}
+.verdict.bad{background:#fde8ea;color:#a3000f}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:16px}
+.stat{background:var(--bg-2);border-radius:18px;padding:18px}
+.stat dt{font-size:14px;color:var(--muted);font-weight:600}
+.stat dd{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:4px 0 2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stat dd.small{font-size:18px;line-height:1.3;padding-top:6px}
+.stat dd.s{font-size:13px;font-weight:400;letter-spacing:0;margin:0;color:var(--muted);line-height:1.35}
+.neg{color:#b4000f}
+.plan-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+.plan-sec{margin-top:56px}
+.plan-sec>h2{font-size:clamp(24px,3.4vw,30px);letter-spacing:-.02em;line-height:1.15;font-weight:800}
+.plan-sec>.sec-sub{color:var(--muted);margin:6px 0 20px}
+.plan-sec .cards2 .card h3{display:flex;align-items:center;gap:10px}
+.plan-sec .card .badge{margin:0;background:var(--tint-soft);color:var(--tint);width:36px;height:36px}
+.plan-sec .card p+p{margin-top:8px}
+.road{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;list-style:none}
+.road li{background:var(--bg-2);border-radius:var(--radius);padding:22px}
+.road .when{display:inline-block;font-size:13px;font-weight:700;color:var(--tint);background:var(--tint-soft);border-radius:999px;padding:4px 10px;margin-bottom:10px}
+.road h3{font-size:18px;margin-bottom:4px}
+.road p{color:var(--muted);font-size:15px}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:18px}
+.proj{width:100%;border-collapse:collapse;font-size:15.5px;font-variant-numeric:tabular-nums}
+.proj caption{caption-side:bottom;text-align:left;color:var(--muted);font-size:14px;padding:12px 16px}
+.proj th,.proj td{padding:12px 16px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.proj th:first-child,.proj td:first-child{text-align:left}
+.proj thead th{font-size:13px;color:var(--muted);font-weight:600;background:var(--bg-2)}
+.proj tbody tr:last-child td{font-weight:700}
+.checklist{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px}
+.checklist li{display:flex;gap:10px;padding:8px 0;font-size:16px;border-bottom:1px solid var(--line)}
+.checklist .ic{width:18px;height:18px;color:var(--green);margin-top:3px}
+.fine-print{color:var(--muted);font-size:14px;margin-top:28px}
+.closing .keep{font-size:15px;margin:14px auto 0;max-width:520px}
+
+@media(max-width:900px){.stats{grid-template-columns:1fr 1fr}.road,.gets{grid-template-columns:1fr}}
+@media(max-width:640px){
+  .tool-hero{padding:36px 0 20px}
+  .tool-card{padding:22px 18px;border-radius:20px}
+  .fields,.checklist{grid-template-columns:1fr}
+  .form-actions .btn{width:100%}
+  .stat dd{font-size:22px}
+  .verdict{font-size:16.5px;padding:16px}
+}
+@media print{
+  .nav,.tool-hero,.tool,.gets,.plan-actions,.closing,footer{display:none!important}
+  section.block,.tool-sec{padding:0}
+  .plan-sec{margin-top:28px;break-inside:avoid-page}
+  .stat,.road li,.verdict{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+{{ adsTag }}
+</head>
+<body class="no-js">
+
+{{ template "site_nav" . }}
+
+<main>
+<section class="tool-hero hero">
+  <div class="wrap">
+    <span class="eyebrow">Free tool · No account needed</span>
+    <h1>Will your business idea make money?</h1>
+    <p class="lead">Answer a few questions and see, in about two minutes, how much you need to start, when you break even and what to do in your first 90 days.</p>
+  </div>
+</section>
+
+<section class="tool-sec{{ if $p.Ready }} has-plan{{ end }}">
+  <div class="wrap">
+    <form class="tool tool-card" id="plan-form" method="post" action="/tools/business-plan-generator#plan">
+      {{ with $p.Error }}<div class="form-summary" role="alert">{{ icon "alert" }}<span>{{ . }}</span></div>{{ end }}
+
+      <fieldset>
+        <legend><span class="n" aria-hidden="true">1</span>Your idea</legend>
+        <p class="legend-sub">Tailors the advice and launch checklist to your kind of business.</p>
+        <div class="fields">
+          <div class="field full">
+            <label for="bp-idea">What's the business?</label>
+            <div class="ctl"><input id="bp-idea" name="idea" required maxlength="200" autocomplete="off" placeholder="e.g. Neighborhood coffee cart" value="{{ $p.Idea }}"{{ with index $e "idea" }} aria-invalid="true" aria-describedby="bp-idea-err"{{ end }}></div>
+            {{ with index $e "idea" }}<p class="field-error" id="bp-idea-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-industry">Industry</label>
+            <div class="ctl"><select id="bp-industry" name="industry"{{ with index $e "industry" }} aria-invalid="true" aria-describedby="bp-industry-err"{{ end }}>
+              <option value="">Other / not sure yet</option>
+              <option value="retail"{{ if eq $p.Industry "retail" }} selected{{ end }}>Retail store</option>
+              <option value="food"{{ if eq $p.Industry "food" }} selected{{ end }}>Food service</option>
+              <option value="service"{{ if eq $p.Industry "service" }} selected{{ end }}>Professional services</option>
+              <option value="online"{{ if eq $p.Industry "online" }} selected{{ end }}>Online store</option>
+            </select></div>
+            {{ with index $e "industry" }}<p class="field-error" id="bp-industry-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-location">City and state <span class="opt">(optional)</span></label>
+            <div class="ctl"><input id="bp-location" name="location" maxlength="120" autocomplete="address-level2" placeholder="e.g. Austin, TX" value="{{ $p.Location }}"{{ with index $e "location" }} aria-invalid="true" aria-describedby="bp-location-err"{{ end }}></div>
+            {{ with index $e "location" }}<p class="field-error" id="bp-location-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field full">
+            <label for="bp-audience">Who will buy from you? <span class="opt">(optional)</span></label>
+            <div class="ctl"><input id="bp-audience" name="audience" maxlength="160" autocomplete="off" placeholder="e.g. Office workers near downtown" value="{{ $p.Audience }}"{{ with index $e "audience" }} aria-invalid="true" aria-describedby="bp-audience-err"{{ end }}></div>
+            {{ with index $e "audience" }}<p class="field-error" id="bp-audience-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset id="numbers">
+        <legend><span class="n" aria-hidden="true">2</span>Your numbers</legend>
+        <p class="legend-sub">Best guesses are fine. Use whole US dollars; you can change them and rerun as often as you like.</p>
+        <div class="fields">
+          <div class="field">
+            <label for="bp-capital">Money you have to start</label>
+            <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-capital" name="capital" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="25,000" value="{{ $p.Capital }}" aria-describedby="bp-capital-hint{{ with index $e "capital" }} bp-capital-err{{ end }}"{{ with index $e "capital" }} aria-invalid="true"{{ end }}></div>
+            <p class="hint" id="bp-capital-hint">Savings, loans and investment you can put in.</p>
+            {{ with index $e "capital" }}<p class="field-error" id="bp-capital-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-startup">One-time startup costs</label>
+            <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-startup" name="startup" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="15,000" value="{{ $p.Startup }}" aria-describedby="bp-startup-hint{{ with index $e "startup" }} bp-startup-err{{ end }}"{{ with index $e "startup" }} aria-invalid="true"{{ end }}></div>
+            <p class="hint" id="bp-startup-hint">Equipment, first inventory, deposits, permits.</p>
+            {{ with index $e "startup" }}<p class="field-error" id="bp-startup-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-revenue">Expected monthly sales</label>
+            <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-revenue" name="revenue" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="12,000" value="{{ $p.Revenue }}" aria-describedby="bp-revenue-hint{{ with index $e "revenue" }} bp-revenue-err{{ end }}"{{ with index $e "revenue" }} aria-invalid="true"{{ end }}></div>
+            <p class="hint" id="bp-revenue-hint">What customers pay you in a typical month.</p>
+            {{ with index $e "revenue" }}<p class="field-error" id="bp-revenue-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-fixed">Monthly fixed costs</label>
+            <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="bp-fixed" name="fixed" type="number" inputmode="numeric" min="0" max="100000000" step="1" required placeholder="4,000" value="{{ $p.Fixed }}" aria-describedby="bp-fixed-hint{{ with index $e "fixed" }} bp-fixed-err{{ end }}"{{ with index $e "fixed" }} aria-invalid="true"{{ end }}></div>
+            <p class="hint" id="bp-fixed-hint">Rent, payroll, utilities, software: bills you pay even with no sales.</p>
+            {{ with index $e "fixed" }}<p class="field-error" id="bp-fixed-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field full">
+            <label for="bp-margin">Gross margin</label>
+            <div class="ctl pct narrow"><input id="bp-margin" name="margin" type="number" inputmode="numeric" min="0" max="100" step="1" required placeholder="45" value="{{ $p.Margin }}" aria-describedby="bp-margin-hint{{ with index $e "margin" }} bp-margin-err{{ end }}"{{ with index $e "margin" }} aria-invalid="true"{{ end }}><span class="suf" aria-hidden="true">%</span></div>
+            <p class="hint" id="bp-margin-hint">What you keep from each sale after the cost of the product. A $10 item that costs you $6 is 40%. Not sure? <a href="/tools/profit-margin-calculator">Work it out</a>.</p>
+            {{ with index $e "margin" }}<p class="field-error" id="bp-margin-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="form-actions">
+        <button class="btn primary" type="submit" id="plan-submit">{{ if $p.Ready }}Update my plan{{ else }}Build my plan{{ end }}</button>
+        <span class="fine">Free. Nothing you enter is saved.</span>
+      </div>
+    </form>
+
+    {{ if not $p.Ready }}
+    <div class="gets" aria-label="What you get">
+      <div class="get"><span class="badge" aria-hidden="true">{{ icon "chart" }}</span><span><strong>12-month cash plan</strong>Month by month, so you see if the money runs out.</span></div>
+      <div class="get"><span class="badge" aria-hidden="true">{{ icon "check" }}</span><span><strong>Break-even point</strong>The monthly sales you need to cover your costs.</span></div>
+      <div class="get"><span class="badge" aria-hidden="true">{{ icon "calendar" }}</span><span><strong>90-day roadmap</strong>Plus a launch checklist for your kind of business.</span></div>
+    </div>
+    {{ end }}
+  </div>
+</section>
+
+{{ if $p.Ready }}
+<section class="block alt plan-wrap">
+  <div class="wrap">
+    <article class="bp-plan" id="plan" aria-labelledby="plan-title">
+      <h2 class="plan-title" id="plan-title" tabindex="-1">Your plan: {{ $p.Idea }}</h2>
+      <p class="plan-sub">Based on the numbers above.{{ with $p.Location }} Location: {{ . }}.{{ end }}</p>
+
+      <div class="verdict {{ $p.Tone }}" role="status">{{ if eq $p.Tone "good" }}{{ icon "check" }}{{ else }}{{ icon "alert" }}{{ end }}<span>{{ $p.Verdict }}</span></div>
+
+      <dl class="stats">
+        <div class="stat"><dt>Monthly profit</dt><dd{{ if $p.Loss }} class="neg"{{ end }}>{{ $p.MonthlyProfit }}</dd><dd class="s">{{ $p.AnnualProfit }} a year, before tax</dd></div>
+        <div class="stat"><dt>Break-even sales</dt><dd{{ if $p.NoBreakEven }} class="small"{{ end }}>{{ $p.BreakEven }}</dd><dd class="s">a month to cover fixed costs</dd></div>
+        <div class="stat"><dt>Extra money needed</dt><dd{{ if $p.Short }} class="neg"{{ end }}>{{ if $p.Short }}{{ $p.FundingGap }}{{ else }}None{{ end }}</dd><dd class="s">to get through year one</dd></div>
+        <div class="stat"><dt>Cash after 12 months</dt><dd{{ if $p.EndsNegative }} class="neg"{{ end }}>{{ $p.EndingCash }}</dd><dd class="s">after startup costs</dd></div>
+      </dl>
+
+      <div class="plan-actions">
+        <button class="btn ghost" type="button" data-print hidden>{{ icon "receipt" }}Print or save as PDF</button>
+        <a class="btn ghost" href="#numbers">{{ icon "edit" }}Change the numbers</a>
+      </div>
+
+      <section class="plan-sec" aria-labelledby="advice-h">
+        <h2 id="advice-h">What to check before you commit</h2>
+        <p class="sec-sub">Rule-based guidance for your kind of business. Not market research or legal advice.</p>
+        <div class="cards2">
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "customers" }}</span>Demand</h3><p>{{ $p.Market }}</p>{{ with $p.Audience }}<p>Start by talking to: {{ . }}.</p>{{ end }}</div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "receipt" }}</span>Pricing</h3><p>{{ $p.Pricing }}</p></div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "bank" }}</span>Licenses and permits</h3><p>{{ $p.Licensing }}</p>{{ with $p.Location }}<p>Confirm the rules with local authorities in {{ . }} before opening.</p>{{ end }}</div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "chart" }}</span>Money</h3><p>{{ $p.Readiness }}</p></div>
+        </div>
+      </section>
+
+      <section class="plan-sec" aria-labelledby="road-h">
+        <h2 id="road-h">Your first 90 days</h2>
+        <p class="sec-sub">Spend little until real customers prove the numbers.</p>
+        <ol class="road">
+          <li><span class="when">Days 1–30</span><h3>Validate</h3><p>Interview customers, compare competitors, get supplier quotes and confirm permits.</p></li>
+          <li><span class="when">Days 31–60</span><h3>Pilot</h3><p>Test pricing, set a budget, set up your inventory or service list and run a small pilot.</p></li>
+          <li><span class="when">Days 61–90</span><h3>Decide</h3><p>Review real sales, margins and cash every week. Expand only if demand and funding support it.</p></li>
+        </ol>
+      </section>
+
+      <section class="plan-sec" aria-labelledby="proj-h">
+        <h2 id="proj-h">12-month cash projection</h2>
+        <p class="sec-sub">Same sales and costs every month. Red cash means you'd need more money by then.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="proj-h">
+          <table class="proj">
+            <caption>Before taxes, loan payments, changes in inventory and owner pay. Gross profit is rounded down to whole dollars.</caption>
+            <thead><tr><th scope="col">Month</th><th scope="col">Sales</th><th scope="col">Operating profit</th><th scope="col">Cash at month end</th></tr></thead>
+            <tbody>
+            {{ range $p.Months }}<tr><td>{{ .Month }}</td><td>{{ .Sales }}</td><td{{ if .LossMonth }} class="neg"{{ end }}>{{ .Profit }}</td><td{{ if .NegCash }} class="neg"{{ end }}>{{ .Cash }}</td></tr>
+            {{ end }}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {{ with $p.LaunchTasks }}
+      <section class="plan-sec" aria-labelledby="tasks-h">
+        <h2 id="tasks-h">Launch checklist</h2>
+        <p class="sec-sub">Suggested tasks for your launch. Nothing is created for you.</p>
+        <ul class="checklist">
+          {{ range . }}<li>{{ icon "check" }}<span>{{ . }}</span></li>
+          {{ end }}
+        </ul>
+      </section>
+      {{ end }}
+
+      <p class="fine-print">Illustrative estimates, not a guarantee, financial advice or AI market research.</p>
+    </article>
+  </div>
+</section>
+{{ end }}
+
+<section class="closing">
+  <div class="wrap">
+    <h2>{{ if $p.Ready }}Ready to run it?{{ else }}Already open for business?{{ end }}</h2>
+    <p>AumKeeper runs orders, products, customers and staff in one place, so you can see if the plan is working.</p>
+    {{ template "site_signup" . }}
+    {{ if $p.Ready }}<p class="keep">Your plan isn't saved to your account. Print it or save it as a PDF to keep a copy.</p>{{ end }}
+  </div>
+</section>
+</main>
+
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+<script>
+(() => {
+  const form = document.getElementById("plan-form");
+  const btn = document.getElementById("plan-submit");
+  const label = btn.textContent;
+  form.addEventListener("submit", () => {
+    btn.textContent = "Building your plan…";
+    btn.setAttribute("aria-busy", "true");
+  });
+  addEventListener("pageshow", () => { btn.textContent = label; btn.removeAttribute("aria-busy"); });
+  document.querySelectorAll("[data-print]").forEach(b => { b.hidden = false; b.addEventListener("click", () => print()); });
+  const bad = form.querySelector('[aria-invalid="true"]');
+  if (bad) { bad.focus(); return; }
+  const title = document.getElementById("plan-title");
+  if (title && location.hash === "#plan") title.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>
+{{ end }}

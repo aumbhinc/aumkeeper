@@ -1,0 +1,58 @@
+package render
+
+import "strconv"
+
+// BusinessPlanView is the free business plan tool
+// (/tools/business-plan-generator). The inputs are echoed back as typed so a
+// failed submit keeps them; field errors go in RenderData.Errors.
+type BusinessPlanView struct {
+	Idea, Industry, Location, Audience       string
+	Capital, Startup, Revenue, Fixed, Margin string
+
+	// Error is the summary shown above the form when a field is invalid.
+	Error string
+
+	// Ready is set once the plan has been calculated.
+	Ready bool
+	// Verdict is the one-line answer to "will this work?"; Tone is
+	// good, warn or bad.
+	Verdict, Tone string
+
+	MonthlyProfit, BreakEven, FundingGap, EndingCash, AnnualProfit string
+	// Loss, Short and EndsNegative flag figures shown in red; NoBreakEven
+	// is set when BreakEven is a sentence rather than an amount.
+	Loss, Short, EndsNegative, NoBreakEven bool
+
+	Months []BusinessPlanMonth
+
+	Market, Pricing, Licensing, Readiness string
+	LaunchTasks                           []string
+}
+
+// BusinessPlanMonth is one row of the 12-month projection.
+type BusinessPlanMonth struct {
+	Month               int
+	Sales, Profit, Cash string
+	LossMonth, NegCash  bool
+}
+
+// WholeUSD formats whole dollars with thousands separators:
+// 1667 → "$1,667", -2600 → "−$2,600".
+func WholeUSD(v int64) string {
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	digits := strconv.FormatInt(v, 10)
+	b := make([]byte, 0, len(digits)+len(digits)/3+1)
+	for i := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b = append(b, ',')
+		}
+		b = append(b, digits[i])
+	}
+	if neg {
+		return "−$" + string(b)
+	}
+	return "$" + string(b)
+}

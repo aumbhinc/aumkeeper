@@ -2,107 +2,180 @@ package handlers
 
 import (
 	"context"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"aumkeeper/internal/render"
 )
 
-type planMonth struct {
-	Month                 int
-	Revenue, Profit, Cash int64
-}
-type planView struct {
-	Idea, Error, BreakEven                   string
-	AnnualProfit, FundingGap                 int64
-	Capital, Startup, Revenue, Fixed, Margin string
-	Months                                   []planMonth
-	Market, Pricing, Licensing, Readiness    string
-	Industry, Location, Audience             string
-	LaunchTasks                              []string
-}
-
-var businessPlanPage = template.Must(template.New("business-plan").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Free Business Plan Generator &amp; Startup Calculator | AumKeeper</title><meta name="description" content="Create a free startup planning worksheet with 12-month cash flow, operating profit and break-even estimates. No account required."><link rel="canonical" href="https://aumkeeper.com/tools/business-plan-generator"></head><body><main><h1>Start your business with a plan</h1><p>Free planning worksheet. Enter whole US dollars and an estimated gross margin.</p>{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<form method="post" action="/tools/business-plan-generator"><p><label>Business idea <input name="idea" required maxlength="200" value="{{.Idea}}"></label></p><p><label>Industry <select name="industry"><option value="">Other / undecided</option><option value="retail" {{if eq .Industry "retail"}}selected{{end}}>Retail</option><option value="food" {{if eq .Industry "food"}}selected{{end}}>Food service</option><option value="service" {{if eq .Industry "service"}}selected{{end}}>Professional services</option><option value="online" {{if eq .Industry "online"}}selected{{end}}>Online commerce</option></select></label></p><p><label>City and state <input name="location" maxlength="120" value="{{.Location}}"></label></p><p><label>Target customers <input name="audience" maxlength="160" value="{{.Audience}}"></label></p><p><label>Available capital ($) <input name="capital" type="number" min="0" max="100000000" required value="{{.Capital}}"></label></p><p><label>Startup expenses ($) <input name="startup" type="number" min="0" max="100000000" required value="{{.Startup}}"></label></p><p><label>Monthly sales ($) <input name="revenue" type="number" min="0" max="100000000" required value="{{.Revenue}}"></label></p><p><label>Monthly fixed expenses ($) <input name="fixed" type="number" min="0" max="100000000" required value="{{.Fixed}}"></label></p><p><label>Gross margin (%) <input name="margin" type="number" min="0" max="100" required value="{{.Margin}}"></label></p><button>Generate free plan</button></form>{{if .Months}}<h2>Business plan: {{.Idea}}</h2><h3>Startup advisor</h3><p>Rule-based guidance, not verified market research or legal advice.</p><h4>Market opportunity</h4><p>{{.Market}}</p>{{if .Audience}}<p>Validate demand with your proposed customers: {{.Audience}}.</p>{{end}}<h4>Pricing strategy</h4><p>{{.Pricing}}</p><h4>Licensing checklist</h4><p>{{.Licensing}}</p>{{if .Location}}<p>Confirm requirements with the relevant authorities in {{.Location}} before opening.</p>{{end}}<h4>Financial readiness</h4><p>{{.Readiness}}</p><h3>90-day execution roadmap</h3><ol><li>Days 1–30: interview customers, compare competitors, obtain supplier quotes and confirm permits.</li><li>Days 31–60: test pricing, establish a budget, set up inventory or service catalog and run a small pilot.</li><li>Days 61–90: review actual sales, margins and cash weekly; expand only if demand and funding support it.</li></ol><h3>Financial summary (USD)</h3><dl><dt>Annual operating profit</dt><dd>{{.AnnualProfit}}</dd><dt>Monthly break-even sales</dt><dd>{{.BreakEven}}</dd><dt>Additional funding needed under these assumptions</dt><dd>{{.FundingGap}}</dd></dl><h3>12-month projection (USD)</h3><table><caption>Constant monthly sales and expenses; negative cash indicates a funding gap.</caption><thead><tr><th>Month</th><th>Sales</th><th>Operating profit</th><th>Ending cash</th></tr></thead><tbody>{{range .Months}}<tr><td>{{.Month}}</td><td>{{.Revenue}}</td><td>{{.Profit}}</td><td>{{.Cash}}</td></tr>{{end}}</tbody></table><p>Illustrative estimates before taxes, financing, working capital changes and owner withdrawals. Gross profit is rounded down to whole dollars. Not a guarantee or AI market research.</p><h3>Proposed workspace launch checklist</h3><p>Review these suggested tasks before creating operational records. No records are created automatically.</p><ul>{{range .LaunchTasks}}<li>{{.}}</li>{{end}}</ul><h3>Ready to run your business?</h3><form method="post" action="/auth/start"><label>Email <input type="email" name="email" required autocomplete="email"></label><button>Create an AumKeeper account</button></form><p>Account creation does not save this worksheet. Print this page to retain a copy.</p>{{end}}<p><a href="/">AumKeeper home</a></p></main></body></html>`))
-
-func BusinessPlanGenerator(w http.ResponseWriter, r *http.Request) {
-	businessPlanGenerator(w, r, nil)
+// BusinessPlanHandler serves the free business plan tool
+// (GET and POST /tools/business-plan-generator).
+//
+// The job: someone with a business idea wants to know, before spending
+// money, whether they can afford to start and whether it will earn
+// anything, and what to do next. The page answers that first (a one-line
+// verdict and four numbers), then shows the detail. Nothing is stored.
+type BusinessPlanHandler struct {
+	Renderer *render.Renderer
+	// Record counts a generated plan; nil records nothing.
+	Record func(context.Context)
 }
 
-func BusinessPlanWithMetrics(record func(context.Context)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		businessPlanGenerator(w, r, record)
-	}
+func NewBusinessPlanHandler(renderer *render.Renderer, record func(context.Context)) *BusinessPlanHandler {
+	return &BusinessPlanHandler{Renderer: renderer, Record: record}
 }
 
-func businessPlanGenerator(w http.ResponseWriter, r *http.Request, record func(context.Context)) {
+const planMaxAmount = 100_000_000
+
+// planAmountFields are the numeric inputs, in form order.
+var planAmountFields = []struct{ name, msg string }{
+	{"capital", "Enter the money you have to start, in whole dollars (0 to 100,000,000)."},
+	{"startup", "Enter your one-time startup costs, in whole dollars (0 to 100,000,000)."},
+	{"revenue", "Enter expected monthly sales, in whole dollars (0 to 100,000,000)."},
+	{"fixed", "Enter monthly fixed costs, in whole dollars (0 to 100,000,000)."},
+	{"margin", "Enter a gross margin from 0 to 100."},
+}
+
+func (h *BusinessPlanHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	v := planView{}
+	v := &render.BusinessPlanView{}
+	errs := map[string]string{}
 	status := http.StatusOK
-	if r.Method == http.MethodPost {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+	case http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
-		v.Idea = strings.TrimSpace(r.PostForm.Get("idea"))
-		v.Industry = r.PostForm.Get("industry")
-		v.Location = strings.TrimSpace(r.PostForm.Get("location"))
-		v.Audience = strings.TrimSpace(r.PostForm.Get("audience"))
-		v.Capital = r.PostForm.Get("capital")
-		v.Startup = r.PostForm.Get("startup")
-		v.Revenue = r.PostForm.Get("revenue")
-		v.Fixed = r.PostForm.Get("fixed")
-		v.Margin = r.PostForm.Get("margin")
-		values := []string{v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin}
-		nums := make([]int64, 5)
-		valid := len(v.Idea) > 0 && len(v.Idea) <= 200 && len(v.Location) <= 120 && len(v.Audience) <= 160 && validStartupIndustry(v.Industry)
-		for i, s := range values {
-			n, err := strconv.ParseInt(s, 10, 64)
-			limit := int64(100000000)
-			if i == 4 {
-				limit = 100
-			}
-			if err != nil || n < 0 || n > limit {
-				valid = false
-			}
-			nums[i] = n
-		}
-		if !valid {
+		if !buildBusinessPlan(v, r.PostForm, errs) {
 			status = http.StatusBadRequest
-			v.Error = "Enter a business idea and valid amounts within the displayed limits."
-		} else {
-			cash := nums[0] - nums[1]
-			profit := nums[2]*nums[4]/100 - nums[3]
-			v.AnnualProfit = profit * 12
-			v.Market, v.Pricing, v.Licensing, v.Readiness = startupAdvice(v.Industry, profit, nums[0]-nums[1])
-			v.LaunchTasks = startupLaunchTasks(v.Industry, v.Startup, v.Revenue, v.Fixed)
-			if nums[4] > 0 {
-				v.BreakEven = strconv.FormatInt((nums[3]*100+nums[4]-1)/nums[4], 10)
-			} else if nums[3] == 0 {
-				v.BreakEven = "0"
-			} else {
-				v.BreakEven = "Not attainable at zero margin"
-			}
-			if cash < 0 {
-				v.FundingGap = -cash
-			}
-			for i := 1; i <= 12; i++ {
-				cash += profit
-				if -cash > v.FundingGap {
-					v.FundingGap = -cash
-				}
-				v.Months = append(v.Months, planMonth{i, nums[2], profit, cash})
-			}
 		}
-	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	default:
 		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if status == http.StatusOK && len(v.Months) == 12 && record != nil {
-		record(r.Context())
+	if v.Ready && h.Record != nil {
+		h.Record(r.Context())
 	}
-	w.WriteHeader(status)
-	_ = businessPlanPage.Execute(w, v)
+	h.Renderer.RenderStatus(w, status, "business_plan", &render.RenderData{
+		Title:        "Free Business Plan Generator & Startup Calculator | AumKeeper",
+		Page:         "tool-business-plan",
+		Errors:       errs,
+		BusinessPlan: v,
+	})
+}
+
+// parsePlanAmount reads a whole number, forgiving "$", "," and "%".
+func parsePlanAmount(s string, max int64) (int64, bool) {
+	s = strings.NewReplacer("$", "", ",", "", "%", "", " ", "").Replace(s)
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n >= 0 && n <= max
+}
+
+// buildBusinessPlan validates the form into v and errs and, when every
+// field is valid, calculates the plan. It reports whether the input was valid.
+func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs map[string]string) bool {
+	get := func(k string) string {
+		if vals := f[k]; len(vals) > 0 {
+			return strings.TrimSpace(vals[0])
+		}
+		return ""
+	}
+	v.Idea, v.Industry, v.Location, v.Audience = get("idea"), get("industry"), get("location"), get("audience")
+	v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin = get("capital"), get("startup"), get("revenue"), get("fixed"), get("margin")
+
+	switch {
+	case v.Idea == "":
+		errs["idea"] = "Describe your business idea in a few words."
+	case len(v.Idea) > 200:
+		errs["idea"] = "Keep the idea under 200 characters."
+	}
+	if !validStartupIndustry(v.Industry) {
+		errs["industry"] = "Choose an industry from the list."
+	}
+	if len(v.Location) > 120 {
+		errs["location"] = "Keep the city and state under 120 characters."
+	}
+	if len(v.Audience) > 160 {
+		errs["audience"] = "Keep target customers under 160 characters."
+	}
+	raw := []string{v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin}
+	nums := make([]int64, len(raw))
+	for i, fld := range planAmountFields {
+		limit := int64(planMaxAmount)
+		if fld.name == "margin" {
+			limit = 100
+		}
+		n, ok := parsePlanAmount(raw[i], limit)
+		if !ok {
+			errs[fld.name] = fld.msg
+		}
+		nums[i] = n
+	}
+	if len(errs) > 0 {
+		if len(errs) == 1 {
+			v.Error = "One field needs a fix before we can build your plan."
+		} else {
+			v.Error = strconv.Itoa(len(errs)) + " fields need a fix before we can build your plan."
+		}
+		return false
+	}
+
+	capital, startup, revenue, fixed, margin := nums[0], nums[1], nums[2], nums[3], nums[4]
+	cash := capital - startup
+	profit := revenue*margin/100 - fixed
+	v.Market, v.Pricing, v.Licensing, v.Readiness = startupAdvice(v.Industry, profit, cash)
+	v.LaunchTasks = startupLaunchTasks(v.Industry, v.Startup, v.Revenue, v.Fixed)
+
+	switch {
+	case margin > 0:
+		v.BreakEven = render.WholeUSD((fixed*100 + margin - 1) / margin)
+	case fixed == 0:
+		v.BreakEven = render.WholeUSD(0)
+	default:
+		v.BreakEven = "Not reachable at 0% margin"
+		v.NoBreakEven = true
+	}
+
+	var gap int64
+	if cash < 0 {
+		gap = -cash
+	}
+	for i := 1; i <= 12; i++ {
+		cash += profit
+		if -cash > gap {
+			gap = -cash
+		}
+		v.Months = append(v.Months, render.BusinessPlanMonth{
+			Month: i, Sales: render.WholeUSD(revenue), Profit: render.WholeUSD(profit), Cash: render.WholeUSD(cash),
+			LossMonth: profit < 0, NegCash: cash < 0,
+		})
+	}
+
+	v.MonthlyProfit = render.WholeUSD(profit)
+	v.AnnualProfit = render.WholeUSD(profit * 12)
+	v.FundingGap = render.WholeUSD(gap)
+	v.EndingCash = render.WholeUSD(cash)
+	v.Loss, v.Short, v.EndsNegative = profit < 0, gap > 0, cash < 0
+
+	switch {
+	case profit < 0:
+		v.Tone = "bad"
+		v.Verdict = "At these numbers the business loses " + render.WholeUSD(-profit) + " a month. Raise sales or margin, or cut fixed costs, before you commit money."
+	case profit == 0:
+		v.Tone = "warn"
+		v.Verdict = "At these numbers the business only breaks even. Look for higher sales or margin before you commit money."
+	case gap > 0:
+		v.Tone = "warn"
+		v.Verdict = "The business earns " + v.MonthlyProfit + " a month, but you need " + v.FundingGap + " more to get through the first year."
+	default:
+		v.Tone = "good"
+		v.Verdict = "The business earns " + v.MonthlyProfit + " a month, and the money you have covers startup costs."
+	}
+	v.Ready = true
+	return true
 }
