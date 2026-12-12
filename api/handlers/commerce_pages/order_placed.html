@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>{{ if .Code }}Order received{{ else }}Order already received{{ end }}</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <header class="commerce-heading">
+        <div>
+            <h1>{{ if .Code }}Order received{{ else }}You already placed this order{{ end }}</h1>
+            <p>{{ if .Code }}Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}{{ else }}{{ .Store.DisplayName }} has your order. It was not placed twice.{{ end }}</p>
+        </div>
+    </header>
+
+    {{ if .Code }}
+    <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
+        <h2 id="order-summary">Order summary</h2>
+        <ul class="commerce-lines">
+            {{ range .Lines }}
+            <li>
+                <span>{{ .Name }} × {{ .Quantity }}</span>
+                <strong class="commerce-price">{{ money .Total }}</strong>
+            </li>
+            {{ end }}
+        </ul>
+        <dl class="commerce-totals">
+            <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
+            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
+        </dl>
+    </section>
+    <p class="commerce-notice" role="status">Pay when you pick up.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
+    {{ end }}
+
+    {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+    <a class="commerce-link" href="/shop/{{ .Store.Slug }}">Back to the store</a>
+</main>
+</body>
+</html>

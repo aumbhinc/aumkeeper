@@ -430,7 +430,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
 		if ordersEnabled {
-			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled)))
+			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
 		}
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
