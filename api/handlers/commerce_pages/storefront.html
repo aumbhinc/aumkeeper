@@ -19,9 +19,14 @@
             <h2 id="products-heading">Shop our products</h2>
             <p class="commerce-muted">Choose quantities to preview your pickup total.</p>
         </div>
-        <div class="commerce-grid">
+        <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
-            <article class="commerce-card commerce-stack">
+            <article class="commerce-card commerce-stack commerce-product">
+                {{ if .PhotoVersion }}
+                <img class="commerce-photo" src="/shop/{{ $.Store.Slug }}/photo/{{ .ID }}?v={{ .PhotoVersion }}" alt="" loading="lazy" decoding="async">
+                {{ else }}
+                <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
+                {{ end }}
                 <header>
                     {{ with .Category }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
@@ -46,7 +51,7 @@
             {{ end }}
         </div>
         {{ if .Products }}
-        <div class="commerce-actions"><button class="commerce-button">Review cart</button></div>
+        <div class="commerce-actions commerce-cartbar"><button class="commerce-button">Review cart</button></div>
         {{ end }}
     </form>
     {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
