@@ -5,7 +5,7 @@
 {{ define "section_tabs_style" }}
 <script>addEventListener("DOMContentLoaded",function(){document.querySelectorAll(".stabs-list [aria-current=page]").forEach(function(a){var l=a.closest(".stabs-list");if(l&&l.scrollWidth>l.clientWidth)l.scrollLeft=a.offsetLeft-l.offsetLeft-48})})</script>
 <style>
-.stabs{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 20px;background:#fff;border-bottom:1px solid #e6ebf2;font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;font-size:14px;line-height:1.2}
+.stabs{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 20px;background:#fff;border-bottom:1px solid #e6ebf2;font-family:var(--font);font-size:14px;line-height:1.2}
 .stabs a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;text-decoration:none}
 .stabs .stabs-home{display:inline-flex;align-items:center;gap:6px;color:#64748b}
 .stabs .stabs-home:hover{color:#0f172a}
@@ -78,7 +78,7 @@
     <span class="stabs-title">Customers</span>
     <ul class="stabs-list">
         <li><a href="/customers"{{ if eq . "customers" }} aria-current="page"{{ end }}>Directory</a></li>
-        <li><a href="/addcustomer"{{ if eq . "addcustomer" }} aria-current="page"{{ end }}>Add Customer</a></li>
+        <li><a href="/addcustomer"{{ if eq . "addcustomer" }} aria-current="page"{{ end }}>Add customer</a></li>
         <li><a href="/orders">Orders</a></li>
     </ul>
 </nav>
@@ -91,9 +91,9 @@
     <a class="stabs-home" href="/dashboard"><span aria-hidden="true">&larr;</span> <span class="stabs-home-label">Dashboard</span></a>
     <span class="stabs-title">Products</span>
     <ul class="stabs-list">
-        <li><a href="/products"{{ if eq . "products" }} aria-current="page"{{ end }}>All Products</a></li>
-        <li><a href="/addproduct"{{ if eq . "addproduct" }} aria-current="page"{{ end }}>Add Product</a></li>
-        <li><a href="/products/catalog"{{ if eq . "catalog" }} aria-current="page"{{ end }}>Share Catalog</a></li>
+        <li><a href="/products"{{ if eq . "products" }} aria-current="page"{{ end }}>All products</a></li>
+        <li><a href="/addproduct"{{ if eq . "addproduct" }} aria-current="page"{{ end }}>Add product</a></li>
+        <li><a href="/products/catalog"{{ if eq . "catalog" }} aria-current="page"{{ end }}>Share catalog</a></li>
         <li><a href="/orders">Orders</a></li>
     </ul>
 </nav>

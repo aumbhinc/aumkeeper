@@ -38,6 +38,22 @@
 
     <div class="content">
 
+        {{ if .Customers.Editing }}
+        <section class="card" aria-labelledby="customer-photo-title">
+            <div class="card-header">
+                <h2 class="card-title" id="customer-photo-title">Photo</h2>
+                <div class="card-subtitle">A picture of the person, or the company's logo. Optional.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;padding:16px 20px;flex-wrap:wrap">
+                {{ if .Customers.PhotoURL }}<img src="{{ .Customers.PhotoURL }}" alt="" width="96" height="96" loading="lazy" style="border-radius:14px;object-fit:cover">{{ else }}<span class="avatar lg" aria-hidden="true">{{ .Customers.Form.FirstName }}</span>{{ end }}
+                <form method="POST" action="/customers/{{ .Customers.EditID }}/photo" enctype="multipart/form-data">
+                    <label class="btn" for="customer-photo-input">{{ if .Customers.PhotoURL }}Change photo{{ else }}Add photo{{ end }}</label>
+                    <input id="customer-photo-input" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" hidden onchange="this.form.submit()">
+                </form>
+            </div>
+        </section>
+        {{ end }}
+
         <form
             id="newCustomerForm"
             action="{{ .Customers.Action }}"
@@ -63,13 +79,13 @@
                 <div class="form-grid">
 
                     <div class="form-group">
-                        <label for="firstName">First Name</label>
+                        <label for="firstName">First name</label>
                         <input type="text" id="firstName" name="firstName" value="{{ .Customers.Form.FirstName }}" autocomplete="off" {{ if index .Errors "firstName" }}aria-invalid="true" aria-describedby="firstName-error"{{ end }} />
                         {{ with index .Errors "firstName" }}<div class="error-msg" id="firstName-error">{{ . }}</div>{{ end }}
                     </div>
 
                     <div class="form-group">
-                        <label for="lastName">Last Name</label>
+                        <label for="lastName">Last name</label>
                         <input type="text" id="lastName" name="lastName" value="{{ .Customers.Form.LastName }}" autocomplete="off" {{ if index .Errors "lastName" }}aria-invalid="true" aria-describedby="lastName-error"{{ end }} />
                         {{ with index .Errors "lastName" }}<div class="error-msg" id="lastName-error">{{ . }}</div>{{ end }}
                     </div>
@@ -81,13 +97,13 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="email">Email Address</label>
+                        <label for="email">Email address</label>
                         <input type="email" id="email" name="email" value="{{ .Customers.Form.Email }}" autocomplete="off" {{ if index .Errors "email" }}aria-invalid="true" aria-describedby="email-error"{{ end }} />
                         {{ with index .Errors "email" }}<div class="error-msg" id="email-error">{{ . }}</div>{{ end }}
                     </div>
 
                     <div class="form-group">
-                        <label for="phoneNumber">Phone Number</label>
+                        <label for="phoneNumber">Phone number</label>
                         <input type="tel" id="phoneNumber" name="phoneNumber" placeholder="555-123-4567" value="{{ .Customers.Form.PhoneNumber }}" autocomplete="off" {{ if index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }} />
                         {{ with index .Errors "phoneNumber" }}<div class="error-msg" id="phoneNumber-error">{{ . }}</div>{{ end }}
                     </div>
@@ -113,7 +129,7 @@
                 <div class="form-grid">
 
                     <div class="form-group form-row-full">
-                        <label for="street">Street Address</label>
+                        <label for="street">Street address</label>
                         <input type="text" id="street" name="street" value="{{ .Customers.Form.Street }}" autocomplete="off" {{ if index .Errors "street" }}aria-invalid="true" aria-describedby="street-error"{{ end }} />
                         {{ with index .Errors "street" }}<div class="error-msg" id="street-error">{{ . }}</div>{{ end }}
                     </div>
@@ -136,7 +152,7 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="zipCode">ZIP Code</label>
+                        <label for="zipCode">ZIP code</label>
                         <input type="text" id="zipCode" name="zipCode" placeholder="78701" maxlength="10" value="{{ .Customers.Form.ZipCode }}" inputmode="numeric" autocomplete="off" {{ if index .Errors "zipCode" }}aria-invalid="true" aria-describedby="zipCode-error"{{ end }} />
                         {{ with index .Errors "zipCode" }}<div class="error-msg" id="zipCode-error">{{ . }}</div>{{ end }}
                     </div>
@@ -205,7 +221,7 @@
                 <div class="form-grid">
 
                     <div class="form-group form-row-full">
-                        <label for="notes">Internal Notes</label>
+                        <label for="notes">Internal notes</label>
                         <textarea id="notes" name="notes" maxlength="2000" placeholder="Payment terms, preferences, delivery instructions..." {{ if index .Errors "notes" }}aria-invalid="true" aria-describedby="notes-error"{{ end }}>{{ .Customers.Form.Notes }}</textarea>
                         {{ with index .Errors "notes" }}<div class="error-msg" id="notes-error">{{ . }}</div>{{ end }}
                     </div>

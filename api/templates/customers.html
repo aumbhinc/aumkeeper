@@ -28,7 +28,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
 form{margin:0}
@@ -124,11 +124,11 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .person .av{width:88px;height:88px;border-radius:44px;font-size:34px;margin:0 auto}
 .person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
 .person .role{color:var(--label-2);font-size:15px}
-.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
 
 /* Contact buttons */
 .contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
-.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:13px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
 .contact a:active{transform:scale(.96)}
 .contact span{color:var(--label-3)}
 .contact .ic{width:22px;height:22px}
@@ -233,8 +233,7 @@ a.fact span{color:var(--tint)}
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
-      <a class="btn" href="/orders">Orders</a>
-      <a class="btn primary" href="/addcustomer">Add Customer</a>
+      <a class="btn primary" href="/addcustomer">Add customer</a>
     </div>
   </div>
 
@@ -292,7 +291,7 @@ a.fact span{color:var(--tint)}
             <div class="stat"><small>Orders</small><b class="num">{{ .Orders }}</b><span>{{ if .OpenOrders }}{{ .OpenOrders }} open{{ else }}none open{{ end }}</span></div>
             <div class="stat"><small>Last order</small><b class="date">{{ with .LastOrder }}{{ . }}{{ else }}—{{ end }}</b><span>&nbsp;</span></div>
           </div>
-          {{ if eq .Status "active" }}<a class="btn primary new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New Order</a>{{ end }}
+          {{ if eq .Status "active" }}<a class="btn primary new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New order</a>{{ end }}
 
           {{ if .CanDocs }}
           <a class="docs-row{{ if .Wholesale }} r-{{ .Resale }}{{ end }}" href="/customers/{{ .ID }}/documents">
@@ -302,7 +301,7 @@ a.fact span{color:var(--tint)}
           </a>
           {{ end }}
 
-          <div class="sec"><h3>Recent Orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See All</a>{{ end }}</div>
+          <div class="sec"><h3>Recent orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See all</a>{{ end }}</div>
           {{ if .Recent }}
           <ul class="orders">
             {{ range .Recent }}
@@ -326,7 +325,7 @@ a.fact span{color:var(--tint)}
             {{ with .Address }}<a class="fact" href="https://maps.apple.com/?q={{ . }}" target="_blank" rel="noopener"><small>Address</small><span class="pre">{{ . }}</span></a>{{ else }}<div class="fact"><small>Address</small><span class="pre muted">No address</span></div>{{ end }}
             {{ with .Notes }}<div class="fact"><small>Notes</small><span class="pre">{{ . }}</span></div>{{ end }}
           </div>
-          <a class="btn edit-link" href="/customers/{{ .ID }}/edit">{{ icon "edit" }}Edit Details</a>
+          <a class="btn edit-link" href="/customers/{{ .ID }}/edit">{{ icon "edit" }}Edit details</a>
         </section>
         {{ end }}
       </div>
@@ -340,7 +339,7 @@ a.fact span{color:var(--tint)}
     {{ else }}
     <h2>No customers yet</h2>
     <p>Add your first customer to track purchases, send invoices and see what they owe.</p>
-    <a class="btn primary" href="/addcustomer">Add Customer</a>
+    <a class="btn primary" href="/addcustomer">Add customer</a>
     {{ end }}
   </div>
   {{ end }}
@@ -348,7 +347,7 @@ a.fact span{color:var(--tint)}
 
 <nav class="toolbar" aria-label="Actions">
   <a class="btn" href="/orders">Orders</a>
-  <a class="btn primary" href="/addcustomer">Add Customer</a>
+  <a class="btn primary" href="/addcustomer">Add customer</a>
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

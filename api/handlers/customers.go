@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -52,12 +53,62 @@ func (h *CustomersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// one handles /customers/{id}/edit and /customers/{id}/delete.
+// photo handles /customers/{id}/photo: GET serves the picture, POST
+// uploads a new one and returns to the customer's edit page.
+func (h *CustomersHandler) photo(w http.ResponseWriter, r *http.Request, saved domain.Customer) {
+	if r.Method == http.MethodGet {
+		data, at, err := h.Service.CustomerPhoto(r.Context(), saved.WorkspaceID, saved.ID)
+		if errors.Is(err, services.ErrPhotoNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			log.Println("❌ customer photo error:", err)
+			http.Error(w, "The photo could not be loaded.", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Last-Modified", at.UTC().Format(http.TimeFormat))
+		w.Write(data)
+		return
+	}
+	back := fmt.Sprintf("/customers/%d/edit", saved.ID)
+	r.Body = http.MaxBytesReader(w, r.Body, 6<<20)
+	if err := r.ParseMultipartForm(6 << 20); err != nil {
+		http.Redirect(w, r, back+"?err=photo-large", http.StatusSeeOther)
+		return
+	}
+	file, _, err := r.FormFile("image")
+	if err != nil {
+		http.Redirect(w, r, back+"?err=photo-missing", http.StatusSeeOther)
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 5<<20+1))
+	if err != nil {
+		http.Redirect(w, r, back+"?err=photo-missing", http.StatusSeeOther)
+		return
+	}
+	if err := h.Service.SetCustomerPhoto(r.Context(), saved.WorkspaceID, saved.ID, data); err != nil {
+		var ie *services.ImageError
+		if errors.As(err, &ie) {
+			http.Redirect(w, r, back+"?err=photo-type", http.StatusSeeOther)
+			return
+		}
+		log.Println("❌ save customer photo error:", err)
+		http.Redirect(w, r, back+"?err=photo-failed", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, back+"?photo=1", http.StatusSeeOther)
+}
+
+// one handles /customers/{id}/edit, /customers/{id}/delete and /customers/{id}/photo.
 func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/customers/")
 	idPart, action, _ := strings.Cut(rest, "/")
 	id, err := strconv.Atoi(idPart)
-	if err != nil || id <= 0 || (action != "edit" && action != "delete") {
+	if err != nil || id <= 0 || (action != "edit" && action != "delete" && action != "photo") {
 		http.NotFound(w, r)
 		return
 	}
@@ -82,6 +133,8 @@ func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case action == "photo":
+		h.photo(w, r, saved)
 	case action == "delete":
 		h.delete(w, r, saved)
 	case r.Method == http.MethodPost:
@@ -93,6 +146,14 @@ func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
 			errs = map[string]string{"form": "This customer has orders, so they can't be deleted. Set their status to Inactive instead."}
 		case "forbidden":
 			errs = map[string]string{"form": "Only the workspace owner or an admin can delete customers."}
+		case "photo-large":
+			errs = map[string]string{"form": "Photos can be up to 5 MB. Choose a smaller one."}
+		case "photo-missing":
+			errs = map[string]string{"form": "Choose a photo to upload."}
+		case "photo-type":
+			errs = map[string]string{"form": "Choose a JPEG, PNG, GIF or WebP photo."}
+		case "photo-failed":
+			errs = map[string]string{"form": "The photo could not be saved. Please try again."}
 		}
 		h.renderForm(w, r, http.StatusOK, &saved, customerForm(saved), errs)
 	}
@@ -317,6 +378,11 @@ func (h *CustomersHandler) renderForm(w http.ResponseWriter, r *http.Request, st
 		view.Action = fmt.Sprintf("/customers/%d/edit", saved.ID)
 		view.CanDelete = canManage(r)
 		if h.Service != nil {
+			if versions, err := h.Service.CustomerPhotoVersions(r.Context(), saved.WorkspaceID); err == nil {
+				if at, ok := versions[saved.ID]; ok {
+					view.PhotoURL = fmt.Sprintf("/customers/%d/photo?v=%d", saved.ID, at.UnixMilli())
+				}
+			}
 			if activity, err := h.Service.CustomerActivity(r.Context(), saved.WorkspaceID); err == nil {
 				view.HasOrders = activity[saved.ID].Orders > 0
 			}

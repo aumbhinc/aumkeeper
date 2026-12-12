@@ -37,6 +37,9 @@ type StaffFormView struct {
 	Action string
 	// CanDelete is set for owners and admins on the edit page.
 	CanDelete bool
+	// PhotoURL is where the profile photo is shown and changed; set only
+	// for owners and admins on the edit page.
+	PhotoURL string
 	// CanPay is set for owners and admins: only they see wages and dependents.
 	CanPay bool
 	// Choices for the selects.
@@ -471,6 +474,9 @@ type DashboardView struct {
 	Overdue         string // "" when nothing is past due
 	RecentOrders    []DashboardOrder
 
+	// BestDay: today's net sales are the best of the last 7 days (a win).
+	BestDay bool
+
 	// Attention lists what needs someone today; empty means all caught up.
 	Attention []AttentionItem
 
@@ -892,6 +898,8 @@ type CustomersView struct {
 	// Editing is set on the edit form, for the customer EditID.
 	Editing bool
 	EditID  int
+	// PhotoURL is the customer's photo on the edit form, if they have one.
+	PhotoURL string
 	// Action is where the form posts.
 	Action string
 	// CanDelete is set when the signed-in user may delete customers.

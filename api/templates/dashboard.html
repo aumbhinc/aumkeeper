@@ -34,7 +34,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 /* No double-tap zoom or tap delay on things you press. */
 a,button,label,summary,.tile,.row,.action{touch-action:manipulation;-webkit-user-select:none;user-select:none}
@@ -69,7 +69,7 @@ body.nav-open{overflow:hidden}
 .nav a:hover{background:var(--fill-2)}
 .nav a[aria-current=page]{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint);font-weight:600}
 .nav a[aria-current=page] .ic{color:var(--tint)}
-.nav-h{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label-3);padding:18px 12px 6px}
+.nav-h{font-size:13px;font-weight:600;color:var(--label-3);padding:18px 12px 6px}
 .side-foot{margin-top:auto;padding:16px 12px 0;border-top:.5px solid var(--sep)}
 .side-foot .who{font-size:14px;color:var(--label-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:6px}
 .link-btn{display:inline-flex;align-items:center;gap:8px;border:0;background:none;color:var(--tint);font-size:16px;padding:8px 0;cursor:pointer;min-height:44px}
@@ -89,7 +89,7 @@ body.nav-open{overflow:hidden}
 @media (min-width:1500px){ .page{max-width:1280px} }
 
 .hello{padding:4px 4px 16px}
-.hello .date{font-size:13px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--label-2)}
+.hello .date{font-size:15px;font-weight:600;color:var(--label-2)}
 .hello h1{font-size:30px;line-height:1.12;font-weight:700;letter-spacing:.005em;margin:4px 0 0}
 @media (min-width:768px){ .hello h1{font-size:34px} }
 
@@ -146,7 +146,15 @@ a.banner:active{transform:scale(.99)}
 .hero{padding:18px 18px 14px}
 .hero .amount{font-size:clamp(30px,10vw,40px);overflow-wrap:anywhere;line-height:1.05;font-weight:700;letter-spacing:-.02em;margin-top:4px}
 .hero .meta{display:flex;flex-wrap:wrap;gap:2px 6px;margin-top:6px;font-size:15px;color:var(--label-2)}
-.hero .meta > span + span::before{content:"·";color:var(--label-3);margin-right:6px;font-weight:400}
+.hero .meta > span + span:not(.win)::before{content:"·";color:var(--label-3);margin-right:6px;font-weight:400}
+.meta .win{margin-left:4px}
+.trend{color:var(--text);font-weight:600}
+.win{display:inline-flex;align-items:center;min-height:26px;padding:2px 10px;border-radius:999px;background:var(--win);color:var(--on-win);font-size:13px;font-weight:600}
+.decisions{margin-bottom:16px}
+.decision{border-top:1px solid var(--sep);padding:12px 0}
+.decision input{max-width:100%}
+.decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.link{color:var(--tint)}
 .up{color:var(--green);font-weight:600}
 .down{color:var(--red);font-weight:600}
 .chart{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:96px;margin-top:18px}
@@ -159,7 +167,7 @@ a.banner:active{transform:scale(.99)}
 .chart.signed .track::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--label-3)}
 .chart.signed .bar{position:absolute;bottom:50%;animation:none;min-height:0}
 .chart.signed .bar.negative{top:50%;bottom:auto;background:#db747d}
-.chart .day{font-size:12px;color:var(--label-3)}
+.chart .day{font-size:13px;color:var(--label-3)}
 .chart .today .day{color:var(--tint);font-weight:700}
 @keyframes grow{from{transform:scaleY(0)}}
 .hero-foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:.5px solid var(--sep);font-size:15px}
@@ -201,7 +209,7 @@ a.row:active{background:var(--fill-2)}
 .row .end small{font-size:13px;color:var(--label-2)}
 .row .chev{color:var(--label-3);flex:none}
 .row .chev .ic{width:14px;height:14px}
-.pill{font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--fill);color:var(--label-2)}
+.pill{font-size:13px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--fill);color:var(--label-2)}
 .pill.open{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint)}
 .pill.fulfilled{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .pill.long{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
@@ -230,7 +238,7 @@ a.row:active{background:var(--fill-2)}
 
 /* Phone tab bar */
 .m-tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 4px var(--safe-b);background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
-.m-tabs a,.m-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;justify-content:center;border:0;background:none;font-size:10.5px;font-weight:500;color:var(--label-3);cursor:pointer}
+.m-tabs a,.m-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;justify-content:center;border:0;background:none;font-size:13px;font-weight:500;color:var(--label-3);cursor:pointer}
 .m-tabs .ic{width:25px;height:25px}
 .m-tabs [aria-current=page]{color:var(--tint)}
 @media (min-width:1024px){ .m-tabs{display:none} }
@@ -273,9 +281,9 @@ a.row:active{background:var(--fill-2)}
       <a href="/executive">{{ icon "chart" }}Reports</a>
     </div>
 
-    <div class="nav-h" id="nav-tools">Business Tools</div>
+    <div class="nav-h" id="nav-tools">Business tools</div>
     <div role="group" aria-labelledby="nav-tools">
-      <a href="/tools/profit-margin-calculator">{{ icon "chart" }}Profit Margin Calculator</a>
+      <a href="/tools/profit-margin-calculator">{{ icon "chart" }}Profit margin calculator</a>
     </div>
 
     <div class="nav-h" id="nav-settings">Settings</div>
@@ -344,13 +352,13 @@ a.row:active{background:var(--fill-2)}
 
   <nav class="actions" aria-label="Quick actions">
     {{ if $manage }}
-    <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New Order</a>
-    <a class="action" href="/addproduct"><span class="dot">{{ icon "box" }}</span>Add Product</a>
-    <a class="action" href="/addcustomer"><span class="dot">{{ icon "person-add" }}</span>Add Customer</a>
-    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock In</a>
+    <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New order</a>
+    <a class="action" href="/addproduct"><span class="dot">{{ icon "box" }}</span>Add product</a>
+    <a class="action" href="/addcustomer"><span class="dot">{{ icon "person-add" }}</span>Add customer</a>
+    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock in</a>
     {{ else }}
-    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock In</a>
-    <a class="action" href="/addtask?next=%2Fdashboard"><span class="dot">{{ icon "plus" }}</span>Add Task</a>
+    <a class="action" href="/timeclock"><span class="dot">{{ icon "clock" }}</span>Clock in</a>
+    <a class="action" href="/addtask?next=%2Fdashboard"><span class="dot">{{ icon "plus" }}</span>Add task</a>
     <a class="action" href="/tasks"><span class="dot">{{ icon "tasks" }}</span>Tasks</a>
     <a class="action" href="/timesheet"><span class="dot">{{ icon "calendar" }}</span>Timesheet</a>
     {{ end }}
@@ -384,18 +392,18 @@ a.row:active{background:var(--fill-2)}
   </div>
   {{ else }}
   {{ if .Dashboard.OwnerDecisions }}
-  <section class="card" aria-labelledby="decision-center" style="margin-bottom:16px">
-    <div class="card-head"><h2 id="decision-center">Owner Decision Center</h2></div>
+  <section class="card decisions" aria-labelledby="decision-center">
+    <div class="card-head"><h2 id="decision-center">Owner decisions</h2></div>
     <p class="note">Review business exceptions. Approval records your decision; no action is executed automatically.</p>
     {{ if .Dashboard.DecisionFailed }}<p role="alert">Some decisions could not be loaded or generated.</p>{{ end }}
     {{ range .Dashboard.Decisions }}
     {{ $decision := . }}
-    <article style="border-top:1px solid var(--sep);padding:12px 0">
+    <article class="decision">
       <strong>{{ with .URL }}<a href="{{ . }}">{{ $decision.Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>
       {{ if eq .Status "pending" }}
       <form method="post" action="/owner-decisions/{{ .ID }}">
-        <label>Decision reason <input name="reason" required maxlength="500" style="max-width:100%"></label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <label>Decision reason <input name="reason" required maxlength="500"></label>
+        <div class="decision-actions">
           <button class="btn" name="status" value="rejected">Reject</button>
           <button class="btn primary" name="status" value="approved">Approve</button>
         </div>
@@ -444,7 +452,7 @@ a.row:active{background:var(--fill-2)}
         <div class="amount num">{{ $d.SalesToday }}</div>
         <div class="meta">
           <span class="num">{{ $d.OrdersToday }} order{{ if ne $d.OrdersToday 1 }}s{{ end }}</span>
-          {{ with $d.TodayTrend }}<span class="{{ if .Up }}up{{ else if .Down }}down{{ end }}">{{ .Text }}</span>{{ end }}
+          {{ with $d.TodayTrend }}<span class="trend">{{ .Text }}</span>{{ end }}{{ if $d.BestDay }}<span class="win">Best day this week</span>{{ end }}
         </div>
         <div class="chart{{ if $d.WeekHasNegative }} signed{{ end }}" role="img" aria-label="Net sales in the last 7 days:{{ range $d.Week }} {{ .Label }} {{ .Amount }}.{{ end }}">
           {{ range $d.Week }}
@@ -462,19 +470,14 @@ a.row:active{background:var(--fill-2)}
 
       <div class="tiles">
         <a class="tile" href="/invoices">
-          <div class="label">Collections today</div>
+          <div class="label">Collected today</div>
           <div class="value num">{{ $d.CollectedToday }}</div>
-          <div class="sub">Net payments recorded, after refunds</div>
-        </a>
-        <a class="tile" href="/invoices">
-          <div class="label">Collections this month</div>
-          <div class="value num">{{ $d.CollectedMonth }}</div>
-          <div class="sub">Net payments recorded, after refunds</div>
+          <div class="sub"><span class="num">{{ $d.CollectedMonth }}</span> this month, after refunds</div>
         </a>
         <a class="tile" href="/orders">
           <div class="label">Sales this month</div>
           <div class="value num">{{ $d.SalesMonth }}</div>
-          <div class="sub">{{ with $d.MonthTrend.Text }}<span class="{{ if $d.MonthTrend.Up }}up{{ else if $d.MonthTrend.Down }}down{{ end }}">{{ . }}</span>{{ else }}{{ $d.OrdersMonth }} order{{ if ne $d.OrdersMonth 1 }}s{{ end }}{{ end }}</div>
+          <div class="sub">{{ with $d.MonthTrend.Text }}<span class="trend">{{ . }}</span>{{ else }}{{ $d.OrdersMonth }} order{{ if ne $d.OrdersMonth 1 }}s{{ end }}{{ end }}</div>
         </a>
         <div class="tile">
           <div class="label">Estimated gross profit this month</div>
@@ -494,7 +497,7 @@ a.row:active{background:var(--fill-2)}
 
       {{ if and $manage (not $d.MoneyFailed) }}
       <section class="card" aria-labelledby="recent-orders">
-        <div class="card-head"><h2 id="recent-orders">Recent orders</h2>{{ if $d.RecentOrders }}<a href="/orders">See All</a>{{ end }}</div>
+        <div class="card-head"><h2 id="recent-orders">Recent orders</h2>{{ if $d.RecentOrders }}<a href="/orders">See all</a>{{ end }}</div>
         {{ if $d.RecentOrders }}
         <div class="list plain">
           {{ range $d.RecentOrders }}
@@ -505,7 +508,7 @@ a.row:active{background:var(--fill-2)}
           {{ end }}
         </div>
         {{ else }}
-        <p class="note">No orders yet. <a href="/addorder" style="color:var(--tint)">Create your first order</a>.</p>
+        <p class="note">No orders yet. <a class="link" href="/addorder">Create your first order</a>.</p>
         {{ end }}
       </section>
       {{ end }}

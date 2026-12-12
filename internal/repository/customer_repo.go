@@ -31,6 +31,13 @@ type CustomerRepository interface {
 	// Activity sums up each customer's orders and invoices, keyed by
 	// customer ID, with up to recent of their latest orders.
 	Activity(ctx context.Context, workspaceID, recent int) (map[int]domain.CustomerActivity, error)
+	// SetPhoto stores a customer's photo, replacing any earlier one.
+	// ErrNotFound if the customer is not in the workspace.
+	SetPhoto(ctx context.Context, workspaceID, customerID int, data []byte) (time.Time, error)
+	// Photo returns a customer's photo, or ErrNotFound.
+	Photo(ctx context.Context, workspaceID, customerID int) ([]byte, time.Time, error)
+	// PhotoVersions maps customer IDs that have a photo to when it changed.
+	PhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error)
 }
 
 type customerRepository struct {
@@ -234,6 +241,58 @@ func (r *customerRepository) List(ctx context.Context, workspaceID int) ([]domai
 			return nil, fmt.Errorf("scan customer: %w", err)
 		}
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *customerRepository) SetPhoto(ctx context.Context, workspaceID, customerID int, data []byte) (time.Time, error) {
+	var at time.Time
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO customer_photos (customer_id, workspace_id, data)
+		SELECT c.id, c.workspace_id, $3 FROM customers c WHERE c.id = $2 AND c.workspace_id = $1
+		ON CONFLICT (customer_id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+		RETURNING updated_at
+	`, workspaceID, customerID, data).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("set customer photo: %w", err)
+	}
+	return at, nil
+}
+
+func (r *customerRepository) Photo(ctx context.Context, workspaceID, customerID int) ([]byte, time.Time, error) {
+	var data []byte
+	var at time.Time
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT data, updated_at FROM customer_photos WHERE workspace_id = $1 AND customer_id = $2
+	`, workspaceID, customerID).Scan(&data, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("customer photo: %w", err)
+	}
+	return data, at, nil
+}
+
+func (r *customerRepository) PhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT customer_id, updated_at FROM customer_photos WHERE workspace_id = $1
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("customer photo versions: %w", err)
+	}
+	defer rows.Close()
+	out := map[int]time.Time{}
+	for rows.Next() {
+		var id int
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan customer photo versions: %w", err)
+		}
+		out[id] = at
 	}
 	return out, rows.Err()
 }

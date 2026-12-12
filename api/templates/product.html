@@ -22,7 +22,7 @@
     --tint:#3d8bff; --tint-press:#2a74e6; --tint-soft:#14243f; --green:#30d158; --green-soft:#0f2a1c; --orange:#ff9f0a; --red:#ff453a}
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--label);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--label);font:16px/1.4 var(--font);-webkit-font-smoothing:antialiased}
 a{color:var(--tint);text-decoration:none}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 55%,transparent);outline-offset:2px;border-radius:8px}
@@ -90,7 +90,7 @@ details.pack>summary .p{text-align:right}
 details.pack>summary .p b{display:block}
 details.pack .body{padding:0 14px 14px;border-top:1px solid var(--sep)}
 details.pack .body h3{font-size:15px;margin:14px 0 8px}
-.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--fill);color:var(--label-2)}
+.chip{display:inline-block;font-size:13px;padding:2px 8px;border-radius:999px;background:var(--fill);color:var(--label-2)}
 .chip.off{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red)}
 .sales{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media (max-width:640px){ .sales{grid-template-columns:1fr} }

@@ -30,7 +30,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
 form{margin:0}
@@ -138,11 +138,11 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .person .av .dot{width:22px;height:22px;border-radius:11px;border-width:4px;right:2px;bottom:2px}
 .person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
 .person .role{color:var(--label-2);font-size:15px}
-.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
 
 /* Contact buttons */
 .contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
-.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:13px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
 .contact a:active{transform:scale(.96)}
 .contact span{color:var(--label-3)}
 .contact .ic{width:22px;height:22px}
@@ -227,8 +227,8 @@ a.fact span{color:var(--tint)}
   <div class="head">
     <h1 id="title">Staff</h1>
     <div class="head-actions">
-      <a class="btn" href="/addstaff">Add Staff</a>
-      <a class="btn primary" href="/addtask?next=%2Fstaffs">Add Task</a>
+      <a class="btn" href="/addstaff">Add staff</a>
+      <a class="btn primary" href="/addtask?next=%2Fstaffs">Add task</a>
     </div>
   </div>
 
@@ -293,12 +293,12 @@ a.fact span{color:var(--tint)}
           {{ if .OnClock }}
           <div class="clock on{{ if .Long }} long{{ end }}">
             <div class="txt"><strong>On the clock · {{ .OnFor }}</strong>since {{ .OnSince }}{{ if .Long }}. Forgot to clock out?{{ end }}</div>
-            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock Out</button></form>
+            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock out</button></form>
           </div>
           {{ else if eq .Status "active" }}
           <div class="clock">
             <div class="txt"><strong>Not clocked in</strong>Start a shift for {{ .Name }}.</div>
-            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock In</button></form>
+            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock in</button></form>
           </div>
           {{ end }}
 
@@ -345,7 +345,7 @@ a.fact span{color:var(--tint)}
             {{ with .Email }}<a class="fact" href="mailto:{{ . }}"><small>Email</small><span>{{ . }}</span></a>{{ end }}
           </div>
           {{ end }}
-          <a class="btn edit-link" href="/staffs/{{ .ID }}/edit">{{ icon "edit" }}Edit Details</a>
+          <a class="btn edit-link" href="/staffs/{{ .ID }}/edit">{{ icon "edit" }}Edit details</a>
         </section>
         {{ end }}
       </div>
@@ -359,15 +359,15 @@ a.fact span{color:var(--tint)}
     {{ else }}
     <h2>No staff yet</h2>
     <p>Add your first team member to track working hours and assign responsibilities.</p>
-    <a class="btn primary" href="/addstaff">Add Staff</a>
+    <a class="btn primary" href="/addstaff">Add staff</a>
     {{ end }}
   </div>
   {{ end }}
 </main>
 
 <nav class="toolbar" aria-label="Actions">
-  <a class="btn" href="/addstaff">Add Staff</a>
-  <a class="btn primary" href="/addtask?next=%2Fstaffs">{{ icon "plus" }}Add Task</a>
+  <a class="btn" href="/addstaff">Add staff</a>
+  <a class="btn primary" href="/addtask?next=%2Fstaffs">{{ icon "plus" }}Add task</a>
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

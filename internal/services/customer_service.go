@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -221,4 +222,46 @@ func (s *CustomerService) CustomerActivity(ctx context.Context, workspaceID int)
 		return nil, ErrNoWorkspace
 	}
 	return s.repo.Activity(ctx, workspaceID, CustomerRecentOrders)
+}
+
+// CustomerPhotoSide is the longest edge, in pixels, of a stored customer photo.
+const CustomerPhotoSide = 480
+
+// SetCustomerPhoto checks data and stores it, resized, as the customer's
+// photo, replacing any earlier one.
+func (s *CustomerService) SetCustomerPhoto(ctx context.Context, workspaceID, customerID int, data []byte) error {
+	if workspaceID <= 0 || customerID <= 0 {
+		return ErrCustomerNotFound
+	}
+	if _, err := CheckProductImage(data); err != nil {
+		return err
+	}
+	small, err := shrinkJPEG(data, CustomerPhotoSide)
+	if err != nil {
+		return &ImageError{"This picture could not be read. Try saving it again as a JPEG or PNG."}
+	}
+	if _, err := s.repo.SetPhoto(ctx, workspaceID, customerID, small); errors.Is(err, repository.ErrNotFound) {
+		return ErrCustomerNotFound
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// CustomerPhoto returns a customer's photo (a JPEG) and when it was set.
+// ErrPhotoNotFound if the customer has none.
+func (s *CustomerService) CustomerPhoto(ctx context.Context, workspaceID, customerID int) ([]byte, time.Time, error) {
+	if workspaceID <= 0 || customerID <= 0 {
+		return nil, time.Time{}, ErrPhotoNotFound
+	}
+	data, at, err := s.repo.Photo(ctx, workspaceID, customerID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, time.Time{}, ErrPhotoNotFound
+	}
+	return data, at, err
+}
+
+// CustomerPhotoVersions maps customer IDs with a photo to when it changed.
+func (s *CustomerService) CustomerPhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error) {
+	return s.repo.PhotoVersions(ctx, workspaceID)
 }

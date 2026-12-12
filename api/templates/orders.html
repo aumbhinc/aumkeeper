@@ -26,7 +26,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
 form{margin:0}
@@ -122,11 +122,11 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .person .av{width:88px;height:88px;border-radius:44px;font-size:34px;margin:0 auto}
 .person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
 .person .role{color:var(--label-2);font-size:15px}
-.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
 
 /* Contact buttons */
 .contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
-.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:13px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
 .contact a:active{transform:scale(.96)}
 .contact span{color:var(--label-3)}
 .contact .ic{width:22px;height:22px}
@@ -162,7 +162,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .order.cancelled .code,.order.cancelled .amt{color:var(--label-3);text-decoration:line-through}
 .order .inv{display:block;font-size:13px;color:var(--tint);padding:0 14px 11px;margin-top:-6px}
 .st{font-weight:600}
-.st.open{color:var(--tint)}
+.st.open{color:var(--orange)}
 .st.fulfilled{color:var(--green)}
 .inv .unpaid{color:var(--orange);font-weight:600}
 .more-note{font-size:13px;color:var(--label-2);margin:8px 2px 0}
@@ -210,13 +210,15 @@ a.fact span{color:var(--tint)}
 .amt-col{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
 .amt-col b{font-size:16px;font-weight:600;color:var(--label)}
 .st{font-size:13px;font-weight:600}
-.st.open{color:var(--tint)}
+.st.open{color:var(--orange)}
 .st.fulfilled,.st.paid{color:var(--green)}
 .st.unpaid{color:var(--orange)}
 .st.overdue{color:var(--red)}
 .st.cancelled,.st.void{color:var(--label-3)}
 .item.cancelled .name,.item.void .name{color:var(--label-2)}
-.badge.open{background:color-mix(in srgb,var(--tint) 14%,transparent);color:var(--tint)}
+.tag-online{display:inline-block;padding:0 7px;margin-right:2px;border-radius:999px;background:var(--fill);border:1px solid var(--sep);color:var(--label);font-weight:600}
+.badge.online{background:var(--fill);color:var(--label);border:1px solid var(--sep)}
+.badge.open{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .badge.fulfilled,.badge.paid{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .badge.unpaid{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .badge.overdue{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
@@ -237,7 +239,7 @@ a.fact span{color:var(--tint)}
 
 /* Bill to / details */
 .doc-meta{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0 6px;font-size:15px}
-.doc-meta small{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label-3);margin-bottom:4px}
+.doc-meta small{display:block;font-size:13px;font-weight:600;color:var(--label-3);margin-bottom:4px}
 .doc-meta strong{display:block}
 .doc-meta div div{color:var(--label-2);overflow-wrap:break-word}
 @media (max-width:520px){ .doc-meta{grid-template-columns:1fr} }
@@ -247,7 +249,7 @@ a.fact span{color:var(--tint)}
 .acts{display:grid;gap:10px;margin-top:20px}
 .acts form{display:grid}
 .acts .btn{width:100%;min-height:50px;font-size:17px}
-.btn.go{background:var(--green);color:#fff}
+.btn.go{background:var(--tint);color:var(--on-action)}
 .btn.danger{background:none;color:var(--red)}
 
 @media print{
@@ -281,8 +283,7 @@ a.fact span{color:var(--tint)}
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}order{{ else }}orders{{ end }}{{ if $v.Open }} · {{ $v.Open }} to fulfill{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
-      <a class="btn" href="/invoices">Invoices</a>
-      <a class="btn primary" href="/addorder">New Order</a>
+      <a class="btn primary" href="/addorder">New order</a>
     </div>
   </div>
 
@@ -303,7 +304,7 @@ a.fact span{color:var(--tint)}
         <span class="av rec {{ .Status }}" aria-hidden="true">{{ icon "bag" }}</span>
         <span class="body">
           <span class="name">{{ with .Customer }}{{ . }}{{ else }}No customer{{ end }}</span>
-          <span class="sub">{{ .Code }} · {{ .Date }}{{ if .Online }} · Online pickup{{ end }}</span>
+          <span class="sub">{{ if .Online }}<span class="tag-online">Online pickup</span> {{ end }}{{ .Code }} · {{ .Date }}</span>
         </span>
         <span class="end">
           <span class="amt-col"><b class="num">{{ currency .Total }}</b><span class="st {{ .Status }}">{{ .StatusLabel }}</span></span>
@@ -326,7 +327,7 @@ a.fact span{color:var(--tint)}
             <div class="av rec {{ .Status }}" aria-hidden="true">{{ icon "bag" }}</div>
             <h2>{{ .Code }}</h2>
             <div class="role">{{ with .Customer }}{{ . }} · {{ end }}{{ .Date }}</div>
-            <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>
+            <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>{{ if .Online }} <span class="badge online">Online pickup</span>{{ end }}
           </div>
 
           {{ if .Items }}<div class="sec"><h3>Items</h3></div>{{ else }}<div class="sec"></div>{{ end }}
@@ -374,7 +375,7 @@ a.fact span{color:var(--tint)}
     {{ else }}
     <h2>No orders yet</h2>
     <p>Create your first order to record a sale and update inventory.</p>
-    <a class="btn primary" href="/addorder">New Order</a>
+    <a class="btn primary" href="/addorder">New order</a>
     {{ end }}
   </div>
   {{ end }}
@@ -382,7 +383,7 @@ a.fact span{color:var(--tint)}
 
 <nav class="toolbar" aria-label="Actions">
   <a class="btn" href="/invoices">Invoices</a>
-  <a class="btn primary" href="/addorder">New Order</a>
+  <a class="btn primary" href="/addorder">New order</a>
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

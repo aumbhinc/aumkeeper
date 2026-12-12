@@ -24,12 +24,12 @@
 
         <div class="banner-title">
             {{ if .StaffForm.Editing }}
-            <h1>Edit Staff</h1>
+            <h1>Edit staff</h1>
             <p>
                 {{ .FormData.FirstName }} {{ .FormData.LastName }}{{ with .StaffForm.EmployeeCode }} · {{ . }}{{ end }}
             </p>
             {{ else }}
-            <h1>Add Staff</h1>
+            <h1>Add staff</h1>
             <p>
                 Add a staff member for scheduling and payroll
             </p>
@@ -40,6 +40,22 @@
             Back
         </a>
     </header>
+
+    {{ if .StaffForm.PhotoURL }}
+    <section class="card" aria-labelledby="staff-photo-title">
+        <div class="card-header">
+            <h2 class="card-title" id="staff-photo-title">Profile photo</h2>
+            <div class="card-subtitle">Shown on their schedule and performance pages. Optional.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;padding:16px 20px;flex-wrap:wrap">
+            <img src="{{ .StaffForm.PhotoURL }}" alt="" width="96" height="96" style="border-radius:14px;object-fit:cover" loading="lazy" onerror="this.hidden=true">
+            <form method="POST" action="/performance/staff/{{ .StaffForm.ID }}/photo?next=/staffs/{{ .StaffForm.ID }}/edit" enctype="multipart/form-data">
+                <label class="btn" for="staff-photo-input">Change photo</label>
+                <input id="staff-photo-input" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" hidden onchange="this.form.submit()">
+            </form>
+        </div>
+    </section>
+    {{ end }}
 
     {{ if .StaffForm.CanDelete }}
     <form id="deleteStaffForm" method="POST" action="/staffs/{{ .StaffForm.ID }}/delete" hidden></form>
@@ -67,7 +83,7 @@
             <div class="card">
 
                 <div class="card-header">
-                    <h2 class="card-title">Personal Information</h2>
+                    <h2 class="card-title">Personal information</h2>
                     <div class="card-subtitle">
                         Basic employee identity and contact information
                     </div>
@@ -76,7 +92,7 @@
                 <div class="form-grid">
 
                     <div class="form-group">
-                        <label for="firstName">First Name</label>
+                        <label for="firstName">First name</label>
                         <input
                             type="text"
                             id="firstName"
@@ -92,7 +108,7 @@
 
 
                     <div class="form-group">
-                        <label for="middleName">Middle Name</label>
+                        <label for="middleName">Middle name</label>
                         <input
                             type="text"
                             id="middleName"
@@ -108,7 +124,7 @@
 
 
                     <div class="form-group">
-                        <label for="lastName">Last Name</label>
+                        <label for="lastName">Last name</label>
                         <input
                             type="text"
                             id="lastName"
@@ -124,7 +140,7 @@
 
 
                     <div class="form-group">
-                        <label for="role">Job Role</label>
+                        <label for="role">Job role</label>
                         <input
                             type="text"
                             id="role"
@@ -158,7 +174,7 @@
 
 
                     <div class="form-group">
-                        <label for="phoneNumber">Phone Number</label>
+                        <label for="phoneNumber">Phone number</label>
                         <input
                             type="tel"
                             id="phoneNumber"
@@ -181,7 +197,7 @@
             <div class="card">
 
                 <div class="card-header">
-                    <h2 class="card-title">Address Information</h2>
+                    <h2 class="card-title">Address information</h2>
                     <div class="card-subtitle">
                         Residential and mailing address details
                     </div>
@@ -190,7 +206,7 @@
                 <div class="form-grid">
 
                     <div class="form-group form-row-full">
-                        <label for="street">Street Address</label>
+                        <label for="street">Street address</label>
                         <input
                             type="text"
                             id="street"
@@ -224,7 +240,7 @@
                     <div class="form-group">
                         <label for="state">State</label>
                         <select id="state" name="state"{{ with index .Errors "state" }} aria-invalid="true" aria-describedby="state-error"{{ end }}>
-                            <option value="">Select State</option>
+                            <option value="">Select state</option>
                             {{ $state := .FormData.State }}
                             {{ range .StaffForm.States }}
                             <option value="{{ . }}"{{ if eq . $state }} selected{{ end }}>{{ . }}</option>
@@ -237,7 +253,7 @@
 
 
                     <div class="form-group">
-                        <label for="zipCode">ZIP Code</label>
+                        <label for="zipCode">ZIP code</label>
                         <input
                             type="text"
                             id="zipCode"
@@ -272,7 +288,7 @@
 
                     {{ if .StaffForm.CanPay }}
                     <div class="form-group">
-                        <label for="dependentClaims">Dependents Claimed</label>
+                        <label for="dependentClaims">Dependents claimed</label>
                         <input
                             type="number"
                             id="dependentClaims"
@@ -288,7 +304,7 @@
 
 
                     <div class="form-group">
-                        <label for="wage">Wage / Salary</label>
+                        <label for="wage">Wage / salary</label>
                         <input
                             type="number"
                             id="wage"
@@ -304,9 +320,9 @@
 
 
                     <div class="form-group">
-                        <label for="paymentFrequency">Payment Frequency</label>
+                        <label for="paymentFrequency">Payment frequency</label>
                         <select id="paymentFrequency" name="paymentFrequency"{{ with index .Errors "paymentFrequency" }} aria-invalid="true" aria-describedby="paymentFrequency-error"{{ end }}>
-                            <option value="">Select Frequency</option>
+                            <option value="">Select frequency</option>
                             {{ $freq := .FormData.PaymentFrequency }}
                             {{ range .StaffForm.Frequencies }}
                             <option value="{{ .Value }}"{{ if eq .Value $freq }} selected{{ end }}>{{ .Label }}</option>
@@ -332,7 +348,7 @@
                     {{ end }}
 
                     <div class="form-group form-row-full">
-                        <label for="comments">Internal Notes</label>
+                        <label for="comments">Internal notes</label>
                         <textarea
                             id="comments"
                             name="comments"
@@ -386,7 +402,7 @@
             <div class="info-box">
 
                 <h2>
-                    Onboarding Checklist
+                    Onboarding checklist
                 </h2>
 
                 <div class="info-list">

@@ -17,7 +17,7 @@
   --border:#dfe4ea;
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:Inter,Arial,sans-serif;background:var(--bg);color:var(--text)}
+body{font-family:var(--font);background:var(--bg);color:var(--text)}
 a{color:var(--primary);text-decoration:none}
 
 .clock-header{
@@ -33,7 +33,7 @@ h2{font-weight:600}
   background:var(--surface);color:var(--text);font:inherit;font-size:.85rem;cursor:pointer;
 }
 .weeknav a.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-.weeknav input{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:.85rem}
+.weeknav input{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:16px}
 
 #summary{
   background:var(--surface);padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 20px;
@@ -47,14 +47,14 @@ main{padding:14px}
 table{width:100%;border-collapse:collapse;font-size:.9rem;min-width:720px}
 th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
-thead th{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+thead th{font-size:.8125rem;color:var(--muted);font-weight:600}
 td{font-variant-numeric:tabular-nums}
 td.zero{color:var(--muted)}
 td.total{font-weight:600}
 tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
-.badge{display:inline-block;margin-left:6px;font-size:.7rem;font-weight:600;padding:2px 6px;border-radius:999px;background:#e8f8ef;color:var(--in)}
+.badge{display:inline-block;margin-left:6px;font-size:.8125rem;font-weight:600;padding:2px 6px;border-radius:999px;background:#e8f8ef;color:var(--in)}
 .empty{padding:16px;color:var(--muted)}
-.note{margin-top:10px;font-size:.8rem;color:var(--muted)}
+.note{margin-top:10px;font-size:.8125rem;color:var(--muted)}
 
 /* Touch-friendly controls and narrow layouts. */
 .weeknav a,.weeknav button{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
