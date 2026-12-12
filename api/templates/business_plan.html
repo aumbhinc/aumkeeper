@@ -103,7 +103,15 @@
   .stat dd{font-size:22px}
   .verdict{font-size:16.5px;padding:16px}
 }
+#challenge{margin:0 auto 24px}
+#challenge label{display:block;margin:14px 0}
+#challenge select{font:inherit;min-height:44px}
+#share-preview{margin:auto;width:min(94%,480px);max-height:94dvh;padding:20px;border:0;border-radius:20px;background:var(--bg);color:var(--text)}
+#share-preview::backdrop{background:rgba(0,0,0,.55)}
+#share-preview canvas{width:100%;height:auto;border-radius:12px;margin-top:12px}
+#share-preview [hidden],.plan-actions [hidden]{display:none}
 @media print{
+  #challenge,#share-preview{display:none!important}
   .nav,.tool-hero,.tool,.gets,.plan-actions,.closing,footer{display:none!important}
   section.block,.tool-sec{padding:0}
   .plan-sec{margin-top:28px;break-inside:avoid-page}
@@ -127,6 +135,18 @@
 
 <section class="tool-sec{{ if $p.Ready }} has-plan{{ end }}">
   <div class="wrap">
+    <details id="challenge" class="tool tool-card" hidden>
+      <summary>Million Dollar Challenge · What would it take?</summary>
+      <p>Explore $1 million in annual revenue over 250 selling days. This example does not change your plan.</p>
+      <label>Example price per sale
+        <select id="example-price"><option value="20">$20</option><option value="50" selected>$50</option><option value="100">$100</option></select>
+      </label>
+      <strong id="daily-sales" aria-live="polite"></strong>
+      <div class="plan-actions">
+        <button type="button" class="btn ghost" data-preview="challenge" hidden>Preview challenge card</button>
+        <a class="btn ghost" href="#bp-idea">Build my own plan</a>
+      </div>
+    </details>
     <form class="tool tool-card" id="plan-form" method="post" action="/tools/business-plan-generator#plan">
       {{ with $p.Error }}<div class="form-summary" role="alert">{{ icon "alert" }}<span>{{ . }}</span></div>{{ end }}
 
@@ -233,6 +253,8 @@
       </dl>
 
       <div class="plan-actions">
+        <button class="btn ghost" type="button" data-preview="plan" hidden>Preview my plan card</button>
+        {{ with $p.LaunchTasks }}<a class="btn ghost" href="#tasks-h">View launch tasks</a>{{ end }}
         <button class="btn ghost" type="button" data-print hidden>{{ icon "receipt" }}Print or save as PDF</button>
         <a class="btn ghost" href="#numbers">{{ icon "edit" }}Change the numbers</a>
       </div>
@@ -298,6 +320,17 @@
     {{ if $p.Ready }}<p class="keep">Your plan isn't saved to your account. Print it or save it as a PDF to keep a copy.</p>{{ end }}
   </div>
 </section>
+<dialog id="share-preview" aria-labelledby="preview-title">
+  <h2 id="preview-title">Your public card</h2>
+  <p>Your name, plan details and finances stay private. Sharing is optional.</p>
+  <canvas width="1080" height="1080" role="img"></canvas>
+  <p role="status"></p>
+  <form method="dialog" class="plan-actions">
+    <button class="btn primary" type="button" data-share hidden>Share card</button>
+    <a class="btn ghost" download="AumKeeper.png" hidden>Download PNG</a>
+    <button class="btn ghost" type="submit">Close</button>
+  </form>
+</dialog>
 </main>
 
 {{ template "site_footer" . }}
@@ -317,6 +350,102 @@
   if (bad) { bad.focus(); return; }
   const title = document.getElementById("plan-title");
   if (title && location.hash === "#plan") title.focus({ preventScroll: true });
+  // Only public milestones and fixed hypothetical examples belong on cards.
+  // Never capture the page, user inputs, account IDs or the current URL.
+  const dialog = document.getElementById("share-preview");
+  const canvas = dialog.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !dialog.showModal || !canvas.toBlob) return;
+  const message = dialog.querySelector("[role=status]");
+  const share = dialog.querySelector("[data-share]");
+  const download = dialog.querySelector("a[download]");
+  const base = "https://aumkeeper.com/tools/business-plan-generator";
+  const examples = document.getElementById("example-price");
+  const pace = () => Math.ceil(1000000 / (Number(examples.value) * 250));
+  const update = () => {
+    document.getElementById("daily-sales").textContent = pace() + " sales per day";
+  };
+  examples.addEventListener("change", update);
+  update();
+  document.getElementById("challenge").hidden = false;
+  let generation = 0;
+  dialog.addEventListener("close", () => {
+    generation++;
+    if (download.hasAttribute("href")) URL.revokeObjectURL(download.href);
+    download.removeAttribute("href");
+    share.onclick = null;
+  });
+
+  function preview(challenge) {
+    const current = ++generation;
+    const url = base + (challenge ? "#challenge" : "");
+    const heading = challenge ? "The $1M challenge" : "I built my plan";
+    const result = challenge ? pace() + " sales a day" : "90 days";
+    const detail = challenge ? "At $" + examples.value + " per sale over 250 selling days" : "My launch roadmap is ready";
+    const note = challenge ? "Hypothetical annual revenue target, not profit" : "12 months of cash flow estimates";
+    const lines = [heading, result, detail, note];
+    canvas.setAttribute("aria-label", lines.join(". "));
+    ctx.fillStyle = "#112854";
+    ctx.fillRect(0, 0, 1080, 1080);
+    function line(text, y, size, color = "#ffffff") {
+      ctx.fillStyle = color;
+      ctx.font = "bold " + size + "px system-ui, sans-serif";
+      ctx.fillText(text, 72, y, 936);
+    }
+    line("AumKeeper", 115, 48);
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = i === 4 ? "#86efcf" : "#486798";
+      ctx.fillRect(774 + i * 46, 144 - 20 * (i + 1), 32, 20 * (i + 1));
+    }
+    line(heading, 320, 65);
+    line(result, 505, 130, "#86efcf");
+    line(detail, 605, 44);
+    line(note, 675, 38);
+    line("Try it free", 902, 53);
+    line(url.slice(8), 977, 36);
+    share.hidden = download.hidden = true;
+    message.textContent = "Preparing PNG…";
+    dialog.showModal();
+    canvas.toBlob(blob => {
+      if (!dialog.open || current !== generation) return;
+      if (!blob) {
+        message.textContent = "Could not create the PNG. Close and try again.";
+        return;
+      }
+      download.href = URL.createObjectURL(blob);
+      download.hidden = false;
+      message.textContent = "";
+      if (!navigator.share) return;
+      const data = {title: heading, text: lines.join(". "), url};
+      if (navigator.canShare && window.File) {
+        const files = [new File([blob], download.download, {type: "image/png"})];
+        if (navigator.canShare({...data, files})) data.files = files;
+      }
+      share.hidden = false;
+      share.textContent = data.files ? "Share card" : "Share text and link";
+      share.onclick = async () => {
+        try {
+          await navigator.share(data);
+        } catch (err) {
+          if (current === generation && err.name !== "AbortError") {
+            message.textContent = "Sharing unavailable. Download the PNG instead.";
+          }
+        }
+      };
+    }, "image/png");
+  }
+  document.querySelectorAll("[data-preview]").forEach(button => {
+    button.hidden = false;
+    button.addEventListener("click", () => preview(button.dataset.preview === "challenge"));
+  });
+  function openChallenge() {
+    if (location.hash !== "#challenge") return;
+    const challenge = document.getElementById("challenge");
+    challenge.open = true;
+    challenge.scrollIntoView();
+  }
+  addEventListener("hashchange", openChallenge);
+  openChallenge();
 })();
 </script>
 </body>

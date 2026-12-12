@@ -108,3 +108,17 @@ func TestWholeUSD(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanCardOnlyAfterSuccessfulPlan(t *testing.T) {
+	for _, margin := range []string{"50", "101"} {
+		_, body := postPlan(t, planForm(margin))
+		for _, fragment := range []string{`data-preview="plan"`, `href="#tasks-h"`} {
+			if strings.Contains(body, fragment) != (margin == "50") {
+				t.Errorf("unexpected %s for margin %s", fragment, margin)
+			}
+		}
+		if !strings.Contains(body, `data-preview="challenge"`) || !strings.Contains(body, `download="AumKeeper.png"`) {
+			t.Error("missing public challenge or download fallback")
+		}
+	}
+}
