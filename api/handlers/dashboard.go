@@ -307,6 +307,14 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 	}
 	v.WeekTotal = render.USD(total)
 	today := o.Now.Format("2006-01-02")
+	amounts, todayIdx := make([]float64, 0, len(b.Last7)), -1
+	for i, d := range b.Last7 {
+		amounts = append(amounts, d.Amount)
+		if d.Day.Format("2006-01-02") == today {
+			todayIdx = i
+		}
+	}
+	v.BestDay = bestDay(amounts, todayIdx)
 	for _, d := range b.Last7 {
 		bar := render.DashboardBar{
 			Label:    d.Day.Format("Mon"),
