@@ -38,6 +38,26 @@ type OnlinePublishing struct {
 	Shipping   bool
 }
 
+// ProductOnline is how one product appears in its workspace's online store.
+type ProductOnline struct {
+	OnlinePublishing
+	Slug         string // empty until the store is set up
+	StoreEnabled bool
+}
+
+// GetProductOnline requires prior owner authorization.
+func GetProductOnline(ctx context.Context, db CommerceDB, workspaceID, productID int) (ProductOnline, error) {
+	var p ProductOnline
+	err := db.QueryRow(ctx, `
+		SELECT p.online_published, COALESCE((p.online_price*100)::bigint,0),
+		p.online_pickup, p.online_delivery, p.online_shipping,
+		COALESCE(s.slug,''), COALESCE(s.enabled,FALSE)
+		FROM products p LEFT JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE p.workspace_id=$1 AND p.id=$2
+	`, workspaceID, productID).Scan(&p.Published, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Slug, &p.StoreEnabled)
+	return p, err
+}
+
 // SaveOnlinePublishing requires prior owner authorization.
 func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, productID int, p OnlinePublishing) error {
 	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Pickup && !p.Delivery && !p.Shipping) {

@@ -127,7 +127,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </div>
 
   <nav class="jump" aria-label="On this page">
-    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a><a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Online }}<a href="#online">Online</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
   </nav>
 
   <!-- Details -->
@@ -259,6 +259,28 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     </details>
     {{ end }}
   </section>
+
+  {{ with $v.Online }}
+  <!-- Online store -->
+  <section class="card" id="online" aria-labelledby="h-online">
+    <h2 id="h-online">Online store</h2>
+    <p class="lead">What customers see in your online store. The online price is separate from the register price.</p>
+    {{ if and $v.Error (eq $v.Section "online") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    {{ if not .StoreEnabled }}<p class="muted">Your store is not open yet. <a href="/online-store">{{ if .Slug }}Turn it on{{ else }}Set it up{{ end }}</a></p>{{ end }}
+    {{ if not .Active }}<p class="muted">Customers only see active products.</p>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/online" novalidate>
+      <div class="grid">
+        <div><label class="f" for="onlinePrice">Online price ($)</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
+        <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }} style="width:20px;height:20px"> Show in online store</label>
+        <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
+      </div>
+      <div class="actions">
+        {{ if and .Published .StoreEnabled .Active }}<a class="btn plain" href="/shop/{{ .Slug }}">View store</a>{{ end }}
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>
+  </section>
+  {{ end }}
 
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">

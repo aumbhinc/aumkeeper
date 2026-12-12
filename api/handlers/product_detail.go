@@ -11,8 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -24,6 +27,7 @@ import (
 //	POST /products/{id}/packs/{pid}/delete  remove a pack size
 //	POST /products/{id}/tiers               set quantity prices
 //	POST /products/{id}/stock               record a stock change
+//	POST /products/{id}/online              publish to the online store
 //	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
@@ -58,6 +62,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.deletePack(w, r, id, pid)
 	case action == "tiers" && r.Method == http.MethodPost:
 		h.saveTiers(w, r, id)
+	case action == "online" && r.Method == http.MethodPost && h.Online != nil:
+		h.saveOnline(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
 		h.adjustStock(w, r, id)
 	default:
@@ -218,6 +224,23 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Sales = append(v.Sales, row)
 	}
 
+	if v.CanPrice && h.Online != nil {
+		o, err := repository.GetProductOnline(r.Context(), h.Online, ws, p.ID)
+		if err != nil {
+			// The rest of the page still works without the store section.
+			log.Println("❌ GetProductOnline error:", err)
+		} else {
+			price := float64(o.PriceCents) / 100
+			if o.PriceCents == 0 && !o.Published {
+				price = p.Price // not set yet: start from the register price
+			}
+			v.Online = &render.ProductOnlineView{
+				Published: o.Published, Pickup: o.Pickup || !o.Published, Price: moneyText(price),
+				Slug: o.Slug, StoreEnabled: o.StoreEnabled, Active: p.Status == "active",
+			}
+		}
+	}
+
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
@@ -229,6 +252,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Quantity prices saved."
 	case "stock":
 		v.Notice = "Stock updated."
+	case "online":
+		v.Notice = "Online store updated."
 	}
 	v.Error, v.Section = msg, section
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -410,6 +435,53 @@ func (h *ProductsHandler) saveTiers(w http.ResponseWriter, r *http.Request, id i
 		anchor = "packs"
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=tiers#%s", id, anchor), http.StatusSeeOther)
+}
+
+// saveOnline publishes the product to the online store or takes it down.
+// Delivery and shipping are set on /online-store/products and kept as they are.
+func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or admin can change the online store.", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	ws := workspaceID(r)
+	current, err := repository.GetProductOnline(r.Context(), h.Online, ws, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ GetProductOnline error:", err)
+		http.Error(w, "Please try again.", http.StatusInternalServerError)
+		return
+	}
+	price, ok := parseMoney(strings.TrimSpace(r.PostFormValue("onlinePrice")))
+	if !ok || price < 0 || price > 9999999999 {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter the online price in dollars, such as 6.99.")
+		return
+	}
+	p := current.OnlinePublishing
+	p.PriceCents = int64(math.Round(price * 100))
+	p.Published = r.PostFormValue("published") == "1"
+	p.Pickup = r.PostFormValue("pickup") == "1"
+	if p.Published && !p.Pickup && !p.Delivery && !p.Shipping {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Turn on pickup to show this product online.")
+		return
+	}
+	if p.Published && p.PriceCents == 0 {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to show this product online.")
+		return
+	}
+	if err := repository.SaveOnlinePublishing(r.Context(), h.Online, ws, id, p); err != nil {
+		log.Println("❌ SaveOnlinePublishing error:", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "online", "That could not be saved. Please try again.")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=online#online", id), http.StatusSeeOther)
 }
 
 func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id int) {
