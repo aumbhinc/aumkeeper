@@ -46,7 +46,7 @@ func TestPagesRenderWithoutDB(t *testing.T) {
 	}
 	for path, h := range pages {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		h.ServeHTTP(rec, asOwner(httptest.NewRequest(http.MethodGet, path, nil)))
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: status %d: %s", path, rec.Code, rec.Body.String())
 		}

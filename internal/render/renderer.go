@@ -37,6 +37,8 @@ type StaffFormView struct {
 	Action string
 	// CanDelete is set for owners and admins on the edit page.
 	CanDelete bool
+	// CanPay is set for owners and admins: only they see wages and dependents.
+	CanPay bool
 	// Choices for the selects.
 	States      []string
 	Frequencies []Option

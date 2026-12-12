@@ -58,6 +58,10 @@ func (a Account) CanManageTeam() bool {
 	return a.Workspace != nil && (a.Role == RoleOwner || a.Role == RoleAdmin)
 }
 
+// CanManagePay reports whether the account may see wages, dependents and
+// payroll. Members can see staff records but not what anyone is paid.
+func (a Account) CanManagePay() bool { return a.CanManageTeam() }
+
 // Member is a person in a workspace.
 type Member struct {
 	UserID   int
