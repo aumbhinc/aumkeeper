@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +20,7 @@ type guestSubmitDB interface {
 }
 
 // NewGuestSubmitHandler is disabled unless explicitly enabled and configured.
-func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool) http.Handler {
+func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer mail.Mailer, baseURL string) http.Handler {
 	key = append([]byte(nil), key...)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -46,22 +48,42 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool) http.Hand
 			http.Error(w, "Checkout expired or invalid. Review your cart again.", http.StatusBadRequest)
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: r.PostForm.Get("name"), Email: r.PostForm.Get("email"), Phone: r.PostForm.Get("phone"), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
-		_, err = repository.CreateGuestPickup(r.Context(), db, g)
+		o, err := repository.CreateGuestPickup(r.Context(), db, g)
 		var duplicate *repository.ErrAlreadyPlaced
 		switch {
 		case err == nil:
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte("Pickup order received. Payment is due at pickup."))
+			view := orderPlacedView{Store: store, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
+			for _, it := range o.Items {
+				view.Lines = append(view.Lines, cartLine{Name: it.Name, Quantity: it.Quantity, Total: domain.Cents(it.LineTotal)})
+			}
+			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, store, o, g)
+			// The cart has been ordered: empty it.
+			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+			renderOrderPlaced(w, http.StatusCreated, view)
 		case errors.As(err, &duplicate):
-			http.Error(w, "This checkout was already submitted. Contact the store to confirm.", http.StatusConflict)
+			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store})
 		case errors.Is(err, repository.ErrGuestPickup):
 			http.Error(w, "Check your contact details.", http.StatusBadRequest)
 		default:
 			http.Error(w, "Order could not be confirmed. Contact the store before retrying.", http.StatusConflict)
 		}
 	})
+}
+
+type orderPlacedView struct {
+	Store      repository.Storefront
+	Code       string // empty for a repeated submit
+	Lines      []cartLine
+	Tax, Total int64
+	Emailed    bool
+}
+
+func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = commercePages.ExecuteTemplate(w, "order_placed.html", view)
 }
