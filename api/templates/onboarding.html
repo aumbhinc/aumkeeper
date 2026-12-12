@@ -16,7 +16,7 @@
 .chips input:checked+label{border-color:#0284c7;background:var(--action-soft);color:var(--action-hover);font-weight:600}
 .chips input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
 .trial{display:flex;gap:10px;align-items:flex-start;background:#f0fdf4;color:var(--done);border-radius:12px;padding:12px 14px;font-size:14px;margin:22px 0 14px}
-.trial .material-icons{font-size:20px;flex:none}
+.trial .ic{width:20px;height:20px;flex:none}
 .setup .btn-block{min-height:52px;font-size:16px}
 </style>
 </head>
@@ -89,7 +89,7 @@
                 </div>
             </div>
 
-            <div class="trial"><span class="material-icons" aria-hidden="true">verified</span><span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}Your free month starts now: every feature, no card needed. Pay within a week and your first year is $69.{{ end }}</span></div>
+            <div class="trial">{{ icon "check" }}<span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}Your free month starts now: every feature, no card needed. Pay within a week and your first year is $69.{{ end }}</span></div>
             <button class="btn btn-primary btn-block" type="submit">Start using AumKeeper</button>
         </form>
     </div>

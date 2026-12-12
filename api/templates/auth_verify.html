@@ -10,7 +10,7 @@
 <main class="page">
     <div class="card">
         {{ if .Auth.Token }}
-        <div class="card-icon"><span class="material-icons" aria-hidden="true">lock_open</span></div>
+        <div class="card-icon">{{ icon "unlock" }}</div>
 
         <h1>Continue to AumKeeper</h1>
         <p class="lead">One tap signs you in on this device, and you'll stay signed in.</p>
@@ -20,7 +20,7 @@
             <button class="btn btn-primary btn-block" type="submit" data-once>Continue →</button>
         </form>
         {{ else }}
-        <div class="card-icon"><span class="material-icons" aria-hidden="true">link_off</span></div>
+        <div class="card-icon">{{ icon "link-off" }}</div>
 
         <h1>Unable to sign in</h1>
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}

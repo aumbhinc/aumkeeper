@@ -29,7 +29,7 @@
 <section class="card"><h1>Rate</h1><p class="lead">You can't open this page.</p></section>
 {{ else }}
 {{ with .Review }}
-<a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
+<a class="back-link" href="{{ .Next }}">{{ icon "back" }}Back</a>
 <section class="card">
     {{ if .Teammate }}
     <div class="eyebrow">{{ if .Existing }}Update today's rating{{ else }}Rate a teammate{{ end }}</div>

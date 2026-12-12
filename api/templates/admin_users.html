@@ -17,7 +17,7 @@
 <body>
 {{ template "auth_nav" . }}
 <main class="page wide au">
-  <a class="back-link" href="/admin"><span class="material-icons" aria-hidden="true">arrow_back</span>Admin</a>
+  <a class="back-link" href="/admin">{{ icon "back" }}Admin</a>
 {{ with .AdminUsers }}
   <section class="card">
     <h1>Users</h1>

@@ -21,7 +21,7 @@
 
 <main class="page">
     <div class="card signin-card">
-        <div class="card-icon"><span class="material-icons" aria-hidden="true">mark_email_read</span></div>
+        <div class="card-icon">{{ icon "mail" }}</div>
 
         <h1>Check your email</h1>
         {{ if .Auth.Resent }}<div class="alert alert-notice" role="status">New link sent. Use the newest email; older links stop working.</div>{{ end }}

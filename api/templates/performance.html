@@ -25,7 +25,7 @@
     <div class="eyebrow">Performance</div>
     <h1>Rate your team</h1>
     <p class="lead">Honest ratings help everyone get better. Your ratings of teammates are anonymous to them; owners and admins can see who rated.</p>
-    {{ range .Mine }}<a class="btn mine-link" href="/performance/staff/{{ .ID }}"><span class="material-icons" aria-hidden="true">insights</span>See your scorecard</a>{{ end }}
+    {{ range .Mine }}<a class="btn mine-link" href="/performance/staff/{{ .ID }}">{{ icon "chart" }}See your scorecard</a>{{ end }}
     {{ if not .Linked }}<p class="muted small">To see your own scorecard, ask an owner or admin to add your sign-in email to your staff profile.</p>{{ end }}
 </section>
 

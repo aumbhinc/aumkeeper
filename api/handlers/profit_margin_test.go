@@ -28,7 +28,7 @@ func TestCalculateMargin(t *testing.T) {
 func TestProfitMarginPublicPage(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/tools/profit-margin-calculator", nil)
 	w := httptest.NewRecorder()
-	ProfitMarginCalculator(w, req)
+	NewProfitMarginHandler(featureRenderer(t)).ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d", w.Code)
 	}

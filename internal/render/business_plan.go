@@ -56,3 +56,12 @@ func WholeUSD(v int64) string {
 	}
 	return "$" + string(b)
 }
+
+// MarginView is the free profit margin calculator
+// (/tools/profit-margin-calculator).
+type MarginView struct {
+	Cost, Price, Units                     string
+	Error                                  string
+	Ready, HasMarkup                       bool
+	Margin, Markup, Profit, Revenue, Total float64
+}
