@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -159,6 +160,12 @@ func renderStaffForm(rd *render.Renderer, w http.ResponseWriter, r *http.Request
 		view.Action = fmt.Sprintf("/staffs/%d/edit", page.staff.ID)
 		view.CanDelete = page.canDelete
 		title, desc = "Edit Staff", "Update "+strings.TrimSpace(page.staff.FirstName+" "+page.staff.LastName)+"'s record"
+	}
+	if page.staff != nil && page.canPay {
+		view.PhotoURL = fmt.Sprintf("/performance/staff/%d/photo?v=%d", page.staff.ID, time.Now().UnixMilli())
+	}
+	if msg, ok := photoErrors[r.URL.Query().Get("err")]; ok && errs["form"] == "" {
+		errs = map[string]string{"form": msg}
 	}
 	if len(errs) > 0 && errs["form"] == "" {
 		errs["form"] = "Please fix the highlighted fields."
@@ -328,4 +335,11 @@ func parseMoney(s string) (float64, bool) {
 	}
 	v, err := strconv.ParseFloat(s, 64)
 	return v, err == nil && v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v)
+}
+
+// photoErrors explains a failed photo upload from the staff edit page.
+var photoErrors = map[string]string{
+	"photo-large":   "Photos can be up to 5 MB. Choose a smaller one.",
+	"photo-missing": "Choose a photo to upload.",
+	"photo-type":    "Choose a JPEG, PNG, GIF or WebP photo.",
 }

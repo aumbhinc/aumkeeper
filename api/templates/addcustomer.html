@@ -38,6 +38,22 @@
 
     <div class="content">
 
+        {{ if .Customers.Editing }}
+        <section class="card" aria-labelledby="customer-photo-title">
+            <div class="card-header">
+                <h2 class="card-title" id="customer-photo-title">Photo</h2>
+                <div class="card-subtitle">A picture of the person, or the company's logo. Optional.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;padding:16px 20px;flex-wrap:wrap">
+                {{ if .Customers.PhotoURL }}<img src="{{ .Customers.PhotoURL }}" alt="" width="96" height="96" loading="lazy" style="border-radius:14px;object-fit:cover">{{ else }}<span class="avatar lg" aria-hidden="true">{{ .Customers.Form.FirstName }}</span>{{ end }}
+                <form method="POST" action="/customers/{{ .Customers.EditID }}/photo" enctype="multipart/form-data">
+                    <label class="btn" for="customer-photo-input">{{ if .Customers.PhotoURL }}Change photo{{ else }}Add photo{{ end }}</label>
+                    <input id="customer-photo-input" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" hidden onchange="this.form.submit()">
+                </form>
+            </div>
+        </section>
+        {{ end }}
+
         <form
             id="newCustomerForm"
             action="{{ .Customers.Action }}"

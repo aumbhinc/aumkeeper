@@ -41,6 +41,22 @@
         </a>
     </header>
 
+    {{ if .StaffForm.PhotoURL }}
+    <section class="card" aria-labelledby="staff-photo-title">
+        <div class="card-header">
+            <h2 class="card-title" id="staff-photo-title">Profile photo</h2>
+            <div class="card-subtitle">Shown on their schedule and performance pages. Optional.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;padding:16px 20px;flex-wrap:wrap">
+            <img src="{{ .StaffForm.PhotoURL }}" alt="" width="96" height="96" style="border-radius:14px;object-fit:cover" loading="lazy" onerror="this.hidden=true">
+            <form method="POST" action="/performance/staff/{{ .StaffForm.ID }}/photo?next=/staffs/{{ .StaffForm.ID }}/edit" enctype="multipart/form-data">
+                <label class="btn" for="staff-photo-input">Change photo</label>
+                <input id="staff-photo-input" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" hidden onchange="this.form.submit()">
+            </form>
+        </div>
+    </section>
+    {{ end }}
+
     {{ if .StaffForm.CanDelete }}
     <form id="deleteStaffForm" method="POST" action="/staffs/{{ .StaffForm.ID }}/delete" hidden></form>
     {{ end }}
