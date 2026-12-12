@@ -27,6 +27,7 @@ func TestSellWholeCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := newAccount(t, ctx, pool, "catalog-owner@example.test")
+	owner.Role = domain.RoleOwner
 	ws := owner.Workspace.ID
 	products := repository.NewProductRepository(repository.New(pool))
 	add := func(name, status string, price float64) int {
