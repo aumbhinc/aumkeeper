@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
     {{ template "commerce_head" }}
-    <title>Pickup checkout</title>
+    <title>Checkout</title>
 </head>
 <body>
 <main class="commerce-page commerce-narrow">
     <a class="commerce-link" href="/shop/{{ .Slug }}/cart">Back to cart</a>
     <header class="commerce-heading">
         <div>
-            <h1>Pickup checkout</h1>
-            <p>Pickup from {{ .StoreName }}</p>
+            <h1>Checkout</h1>
+            <p>Pickup at {{ .StoreName }}</p>
         </div>
     </header>
 
@@ -27,21 +27,21 @@
             {{ end }}
         </ul>
         <dl class="commerce-totals">
-            <div><dt>Merchandise subtotal</dt><dd>{{ money .Subtotal }}</dd></div>
+            <div><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div>
             <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
+            <div class="commerce-total"><dt>Total due</dt><dd>{{ money .Total }}</dd></div>
         </dl>
     </section>
 
     {{ if .CanSubmit }}
     <form method="post" class="commerce-card commerce-stack" aria-labelledby="contact-heading">
-        <h2 id="contact-heading">Contact information</h2>
-        <p class="commerce-notice">Pay when you pick up. The store will confirm your order using these details.</p>
+        <h2 id="contact-heading">Your details</h2>
         <input type="hidden" name="quote" value="{{ .Quote }}">
         <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name"></label>
         <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
         <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
-        <div class="commerce-actions"><button class="commerce-button" type="submit">Place pickup order</button></div>
+        <button class="commerce-button" type="submit">Place order · {{ money .Total }}</button>
+        <p class="commerce-muted commerce-small commerce-center">No payment now. Pay when your order is ready.</p>
     </form>
     {{ else }}
     <section class="commerce-card commerce-stack" aria-labelledby="contact-heading">

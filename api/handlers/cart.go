@@ -72,7 +72,7 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 			var stock int
 			err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, slug, store.WorkspaceID, id).Scan(&line.Name, &line.Price, &stock)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < qty) {
-				http.Error(w, "An item is unavailable in the requested quantity. Return to the shop and try again.", http.StatusConflict)
+				renderShopMessage(w, http.StatusConflict, "Not enough in stock", "The store doesn't have that many right now. Try a smaller quantity.", "/shop/"+store.Slug, "Back to the store")
 				return
 			}
 			if err != nil {

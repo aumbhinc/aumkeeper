@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>{{ .Title }}</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow commerce-center">
+    <h1>{{ .Title }}</h1>
+    <p class="commerce-muted">{{ .Text }}</p>
+    <a class="commerce-button commerce-wide" href="{{ .Link }}">{{ .Action }}</a>
+</main>
+</body>
+</html>
