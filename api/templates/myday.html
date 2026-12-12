@@ -16,11 +16,11 @@
 .clock .state b{display:block;font-size:20px}
 .clock .state span{color:var(--muted,#5f6672);font-size:15px}
 .clock .dot{width:12px;height:12px;border-radius:50%;background:#9aa1ab;display:inline-block;margin-right:8px}
-.clock.on .dot{background:#11845b}
+.clock.on .dot{background:var(--done)}
 .clock button{min-height:52px;padding:0 24px;font-size:17px}
 .md-sum{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 0}
 .md-sum span{font-size:14px;padding:4px 10px;border-radius:999px;background:var(--surface-2,#f3f4f6)}
-.md-sum .warn{background:#fff1e6;color:#b54e00;font-weight:600}
+.md-sum .warn{background:#fff1e6;color:var(--soon);font-weight:600}
 .md-sum .bad{background:#fde8ea;color:#c4001a;font-weight:600}
 .md-section{margin-top:24px}
 .md-section h2{font-size:18px;margin:0 0 8px}
@@ -32,7 +32,7 @@
 .md-shifts .d{font-weight:650;min-width:96px}
 .md-shifts .t{color:#334155}
 .md-shifts .n{flex-basis:100%;font-size:13px;color:#64748b}
-.md-shifts li.now .d{color:#166534}
+.md-shifts li.now .d{color:var(--done)}
 @media(prefers-color-scheme:dark){.md-shifts li{border-color:#2c2c2e}.md-shifts .t{color:#d1d1d6}.md-shifts .n{color:#a1a1a6}.md-shifts li.now .d{color:#86efac}}
 </style>
 </head>

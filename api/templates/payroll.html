@@ -10,7 +10,7 @@
 :root{
   --bg:#f5f7fb; --surface:#fff; --surface-2:#f8fafc;
   --text:#0f172a; --muted:#475569; --line:#e5e7eb;
-  --blue:#2563eb; --green:#166534; --orange:#9a3412; --red:#dc2626;
+  --blue:var(--action); --green:var(--done); --orange:var(--soon); --red:var(--problem);
   --radius:18px;
 }
 *{box-sizing:border-box}
@@ -44,8 +44,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .badge.low{background:#ffedd5;color:var(--orange);margin-left:6px}
 .empty{padding:32px 18px;text-align:center;color:var(--muted);font-size:13px}
 @media (max-width:720px){ .hide-sm{display:none} }
-.notice{margin:0 20px 14px;padding:10px 14px;border-radius:12px;background:#ecfdf5;color:#047857;font-size:13px}
-.notice.error{background:#fef2f2;color:var(--red)}
+.notice{margin:0 20px 14px;padding:10px 14px;border-radius:12px;background:#ecfdf5;color:var(--done);font-size:13px}
+.notice.error{background:var(--problem-soft);color:var(--red)}
 .layout{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2.4fr);gap:16px;margin:0 20px 20px}
 .layout .panel{margin:0}
 .new-run{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;gap:8px}
