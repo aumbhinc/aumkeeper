@@ -36,28 +36,33 @@ against `#1c1c1e`.
    Mark done all look the same everywhere. One primary button per view; others
    are outlined or ghost buttons. Destructive actions are outlined in
    `--problem`, never filled navy.
-2. **Pomegranate is subtle.** Logo, the 3px brand line at the top of public
+2. **The logo** is a pomegranate rounded square with a white "A" and a
+   sunflower border 1/16 of its width (2px at 32px). Favicons and app icons
+   (`api/static/icons/`) are the only place colors may be written as hex
+   outside `tokens.css`, because browsers draw them outside the page.
+   Regenerate the PNG icons from `icon.svg` when the mark changes.
+3. **Pomegranate is subtle.** Logo, the 3px brand line at the top of public
    and store pages, the selected item in the app menu, headlines on the public
    site. Never on buttons inside the app, never on prices or profit.
-3. **Sunflower is rare.** Only for wins: best seller, best week, goal reached,
+4. **Sunflower is rare.** Only for wins: best seller, best week, goal reached,
    all tasks done, first online order. Always a fill with dark text on it;
    sunflower text on white (1.7:1) is never allowed. Warnings are never yellow.
-4. **Money is ink.** Prices, profit, totals and cash are `--text`. A loss may
+5. **Money is ink.** Prices, profit, totals and cash are `--text`. A loss may
    use `--problem` with a minus sign and the word "loss". Celebrate a good
    number with a sunflower badge beside it, not by coloring the number.
-5. **Red means a problem.** `--problem` is only for errors, overdue work and
+6. **Red means a problem.** `--problem` is only for errors, overdue work and
    failed payments.
-6. **Color is never the only signal** (WCAG 1.4.1). Every status carries an
+7. **Color is never the only signal** (WCAG 1.4.1). Every status carries an
    icon and a word: ✓ Done, clock + Due today, ⚠ Overdue, eye + To check.
-7. **Contrast:** text 4.5:1, large text (24px, or 18.7px bold) 3:1, controls,
+8. **Contrast:** text 4.5:1, large text (24px, or 18.7px bold) 3:1, controls,
    focus rings and icons that carry meaning 3:1 (WCAG 1.4.3 and 1.4.11).
-8. **Every control has every state:** default, hover, pressed, keyboard focus
+9. **Every control has every state:** default, hover, pressed, keyboard focus
    (3px ring, 3:1), disabled (avoid where possible; explain why instead), and
    error.
-9. **Dark mode is designed, not inverted.** Use the dark column. Saturated red
+10. **Dark mode is designed, not inverted.** Use the dark column. Saturated red
    and yellow are softened so they don't vibrate on dark backgrounds; navy
    buttons become light blue with ink text.
-10. **Charts use their own palette,** never the status colors, and must be
+11. **Charts use their own palette,** never the status colors, and must be
     distinguishable with color blindness: `#1e3a8a`, `#0e7490`, `#7c3aed`,
     `#b45309`, `#64748b`, plus pattern or labels for more than five series.
 
