@@ -43,8 +43,8 @@
 
 {{ define "merchant_nav" }}
 <nav class="commerce-nav" aria-label="Workspace">
-    <a href="/dashboard">{{ .WorkspaceName }}</a>
+    <a class="commerce-brand" href="/dashboard"><span class="commerce-logo" aria-hidden="true">A</span>{{ with .WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</a>
     <a href="/products">Products</a>
-    <span class="commerce-muted">{{ .Email }}</span>
+    <a href="/orders">Orders</a>
 </nav>
 {{ end }}

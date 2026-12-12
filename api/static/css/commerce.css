@@ -13,6 +13,8 @@
     --commerce-focus:var(--focus);
     --commerce-error:var(--problem);
     --commerce-error-bg:var(--problem-soft);
+    --commerce-live: var(--done);
+    --commerce-hidden: var(--soon);
     --commerce-radius: 16px;
     --commerce-gap: clamp(14px, 3vw, 24px);
 }
@@ -32,6 +34,8 @@
         --commerce-focus: #a3c9ff;
         --commerce-error: #fecaca;
         --commerce-error-bg: #3f2227;
+        --commerce-live: #86efac;
+        --commerce-hidden: #fdba74;
     }
 }
 
@@ -41,7 +45,7 @@ body {
     margin: 0;
     background: var(--commerce-bg);
     color: var(--commerce-text);
-    font: 1rem/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font:1rem/1.5 var(--font);
     overflow-wrap: anywhere;
 }
 
@@ -222,7 +226,6 @@ legend { padding: 0; font-weight: 650; }
     color: var(--commerce-muted);
     font-size: 3rem;
     font-weight: 700;
-    text-transform: uppercase;
 }
 .commerce-product h3 { font-size: 1rem; }
 .commerce-product .commerce-description {
@@ -294,3 +297,26 @@ legend { padding: 0; font-weight: 650; }
 .commerce-totals div { flex-wrap: nowrap; }
 .commerce-totals dt { flex: 1 1 0; }
 .commerce-lines li > span:first-child { flex: 1 1 8rem; }
+
+/* Owner pages: nav, store status and details (docs/design-directive.md). */
+.commerce-nav { gap: 4px 18px; }
+.commerce-nav a { text-decoration: none; color: var(--commerce-text); font-weight: 600; }
+.commerce-nav a:hover { color: var(--commerce-accent); }
+.commerce-brand { gap: 10px; margin-right: auto; font-weight: 700; }
+.commerce-logo {
+    width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+    background: var(--brand); border: 2px solid var(--win); color: var(--on-action); font-size: 15px; font-weight: 700;
+}
+.commerce-saved { background: var(--commerce-tint); color: var(--commerce-text); }
+.store-state { display: flex; align-items: center; gap: 8px; font-size: 1.125rem; font-weight: 700; }
+.store-state svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.store-state.live { color: var(--commerce-live); }
+.store-state.hidden-store { color: var(--commerce-hidden); }
+.store-address {
+    font-size: clamp(1.125rem, 4vw, 1.375rem); font-weight: 700; color: var(--commerce-text);
+    text-decoration: underline; text-decoration-color: var(--commerce-border); word-break: break-all;
+}
+.store-status form { margin: 0; }
+.store-steps { margin: 0; padding-left: 1.25rem; display: grid; gap: 6px; }
+.store-preview { font-weight: 600; word-break: break-all; }
+.commerce-optional { font-weight: 400; color: var(--commerce-muted); }
