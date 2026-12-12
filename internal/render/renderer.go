@@ -85,6 +85,8 @@ type RenderData struct {
 
 	// Feature is the content of a public feature page (/features/{module}).
 	Feature FeaturePage
+	// BusinessPlan is the free business plan tool.
+	BusinessPlan *BusinessPlanView
 	// Help is the public help page (/help).
 	Help HelpView
 

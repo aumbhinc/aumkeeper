@@ -397,8 +397,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 ` + industrySitemap() + `</urlset>
 `))
 	})
-	mux.HandleFunc("GET /tools/business-plan-generator", handlers.BusinessPlanGenerator)
-	mux.HandleFunc("POST /tools/business-plan-generator", handlers.BusinessPlanWithMetrics(func(ctx context.Context) {
+	businessPlan := handlers.NewBusinessPlanHandler(renderer, func(ctx context.Context) {
 		if pool == nil {
 			return
 		}
@@ -406,7 +405,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if err != nil {
 			log.Print("growth plan counter unavailable")
 		}
-	}))
+	})
+	mux.Handle("GET /tools/business-plan-generator", businessPlan)
+	mux.Handle("POST /tools/business-plan-generator", businessPlan)
 	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	mux.HandleFunc("POST /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
 	// Add to home screen (#65): the app manifest and service worker.
