@@ -30,15 +30,15 @@ func TestProductPagePublishesOnline(t *testing.T) {
 	owner := newAccount(t, ctx, pool, "online-owner@example.test")
 	neighbor := newAccount(t, ctx, pool, "online-neighbor@example.test")
 	products := repository.NewProductRepository(repository.New(pool))
-	create := func(ws int, name string) int {
+	create := func(a domain.Account, name string) int {
 		t.Helper()
-		p, err := products.Create(ctx, domain.Product{WorkspaceID: ws, Name: name, SKU: name, Price: 5, Status: "active"})
+		p, err := products.Create(ctx, domain.Product{WorkspaceID: a.Workspace.ID, Name: name, SKU: name, Price: 5, Status: "active"}, a.User)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return p.ID
 	}
-	apples, theirs := create(owner.Workspace.ID, "Apples"), create(neighbor.Workspace.ID, "Pears")
+	apples, theirs := create(owner, "Apples"), create(neighbor, "Pears")
 	if err := repository.SaveStorefront(ctx, pool, owner.Workspace.ID, repository.Storefront{
 		WorkspaceID: owner.Workspace.ID, Slug: "apple-shop", DisplayName: "Apple Shop", Enabled: true,
 	}); err != nil {
