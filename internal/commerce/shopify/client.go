@@ -62,11 +62,11 @@ func (c *Client) Products(ctx context.Context, cursor *string) (Page, error) {
 	req.Header.Set("X-Shopify-Access-Token", c.token)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return Page{}, errors.New("Shopify request failed")
+		return Page{}, errors.New("shopify: request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Page{}, errors.New("Shopify returned unsuccessful status")
+		return Page{}, errors.New("shopify: returned unsuccessful status")
 	}
 	var result struct {
 		Data struct {

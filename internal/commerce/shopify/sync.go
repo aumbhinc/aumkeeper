@@ -17,7 +17,7 @@ func associatedData(workspaceID int, shop string) []byte {
 
 func seal(key []byte, workspaceID int, shop, token string) ([]byte, error) {
 	if len(key) != 32 {
-		return nil, errors.New("Shopify encryption requires a 32-byte key")
+		return nil, errors.New("shopify: encryption requires a 32-byte key")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -67,7 +67,7 @@ func SaveConnection(ctx context.Context, db *pgxpool.Pool, key []byte, workspace
 SELECT $1, $3, $4 WHERE EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2 AND role='owner')
 ON CONFLICT (workspace_id, shop) DO UPDATE SET encrypted_token=EXCLUDED.encrypted_token`, workspaceID, userID, shop, data)
 	if err == nil && tag.RowsAffected() != 1 {
-		return errors.New("Shopify connection not authorized")
+		return errors.New("shopify: connection not authorized")
 	}
 	return err
 }
@@ -78,11 +78,11 @@ func SyncProducts(ctx context.Context, db *pgxpool.Pool, key []byte, workspaceID
 	err := db.QueryRow(ctx, `SELECT encrypted_token FROM shopify_connections WHERE workspace_id=$1 AND shop=$3
 AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2 AND role='owner')`, workspaceID, userID, shop).Scan(&data)
 	if err != nil {
-		return Page{}, errors.New("Shopify connection unavailable")
+		return Page{}, errors.New("shopify: connection unavailable")
 	}
 	token, err := unseal(key, workspaceID, shop, data)
 	if err != nil {
-		return Page{}, errors.New("Shopify credential unavailable")
+		return Page{}, errors.New("shopify: credential unavailable")
 	}
 	client, err := NewClient(shop, token)
 	if err != nil {
@@ -108,7 +108,7 @@ ON CONFLICT (workspace_id, shop, external_id) DO UPDATE SET title=EXCLUDED.title
 			return Page{}, err
 		}
 		if tag.RowsAffected() != 1 {
-			return Page{}, errors.New("Shopify synchronization not authorized")
+			return Page{}, errors.New("shopify: synchronization not authorized")
 		}
 	}
 	return page, tx.Commit(ctx)
