@@ -65,9 +65,9 @@ func TestGuestPickupIntegration(t *testing.T) {
 	// pickup builds a submission for two coffees at the online price.
 	pickup := func(token string, productID int, unitPrice, expected int64) GuestPickup {
 		return GuestPickup{
-			WorkspaceID: a.ID,
-			Slug:        "shop-a",
-			Name:        "Ana Lee",
+			WorkspaceID:   a.ID,
+			Slug:          "shop-a",
+			Name:          "Ana Lee",
 			Email:         token[:8] + "@example.test",
 			Phone:         "555-0100",
 			Token:         token,
