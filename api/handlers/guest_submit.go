@@ -45,7 +45,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		}
 		q, err := verifyCheckoutQuote(key, r.PostForm.Get("quote"), store.WorkspaceID, slug, time.Now())
 		if err != nil {
-			http.Error(w, "Checkout expired or invalid. Review your cart again.", http.StatusBadRequest)
+			renderShopMessage(w, http.StatusBadRequest, "Let's check the price again", "This checkout page is out of date. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 			return
 		}
 		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices}
@@ -67,9 +67,9 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.As(err, &duplicate):
 			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store})
 		case errors.Is(err, repository.ErrGuestPickup):
-			http.Error(w, "Check your contact details.", http.StatusBadRequest)
+			renderShopMessage(w, http.StatusBadRequest, "Check your details", "Enter your name, a valid email and a phone number. No order was placed.", "/shop/"+store.Slug+"/cart/checkout", "Try again")
 		default:
-			http.Error(w, "Order could not be confirmed. Contact the store before retrying.", http.StatusConflict)
+			renderShopMessage(w, http.StatusConflict, "We couldn't confirm your order", "Contact the store before you try again. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
 		}
 	})
 }

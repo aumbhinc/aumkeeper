@@ -6,18 +6,18 @@
 </head>
 <body>
 <main class="commerce-page">
-    <header class="commerce-heading">
+    <header class="commerce-heading commerce-shop-head">
         <div>
             <h1>{{ .Store.DisplayName }}</h1>
             {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
         </div>
-        <a class="commerce-button commerce-secondary" href="/shop/{{ .Store.Slug }}/cart">View cart</a>
+        <a class="commerce-link" href="/shop/{{ .Store.Slug }}/cart">Cart</a>
     </header>
 
     <form class="commerce-stack" method="post" action="/shop/{{ .Store.Slug }}/cart" aria-labelledby="products-heading">
         <div>
-            <h2 id="products-heading">Shop our products</h2>
-            <p class="commerce-muted">Choose quantities to preview your pickup total.</p>
+            <h2 id="products-heading">Order for pickup</h2>
+            <p class="commerce-muted">Pay when your order is ready.</p>
         </div>
         <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
@@ -27,31 +27,20 @@
                 {{ else }}
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
-                <header>
-                    {{ with .Category }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
-                </header>
-                {{ with .Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+                <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
                 <strong class="commerce-price">{{ money .PriceCents }}</strong>
-                {{ if or .Pickup .Delivery .Shipping }}
-                <ul class="commerce-tags" aria-label="Fulfillment">
-                    {{ if .Pickup }}<li>Pickup</li>{{ end }}
-                    {{ if .Delivery }}<li>Local delivery</li>{{ end }}
-                    {{ if .Shipping }}<li>Shipping</li>{{ end }}
-                </ul>
-                {{ end }}
-                <label class="commerce-field commerce-quantity">
-                    <span id="quantity-{{ .ID }}">Quantity</span>
-                    <input type="number" name="qty_{{ .ID }}" min="0" max="100" value="0"
-                        aria-labelledby="product-{{ .ID }} quantity-{{ .ID }}">
-                </label>
+                <div class="commerce-quantity">
+                    <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
+                        aria-label="Quantity of {{ .Name }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
+                </div>
             </article>
             {{ else }}
-            <p class="commerce-card">No products are currently published.</p>
+            <p class="commerce-card">Nothing is for sale online yet. Please check back soon.</p>
             {{ end }}
         </div>
         {{ if .Products }}
-        <div class="commerce-actions commerce-cartbar"><button class="commerce-button">Review cart</button></div>
+        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart">Add to cart</button></div>
         {{ end }}
     </form>
     {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
@@ -61,5 +50,25 @@
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
     </footer>
 </main>
+{{ template "stepper" }}
+<script>
+(function () {
+    var button = document.getElementById("add-to-cart");
+    if (!button) return;
+    var bar = button.parentNode, inputs = document.querySelectorAll("input[data-cents]");
+    function total() {
+        var count = 0, cents = 0;
+        inputs.forEach(function (i) {
+            var n = parseInt(i.value, 10) || 0;
+            count += n;
+            cents += n * Number(i.getAttribute("data-cents"));
+        });
+        bar.hidden = count === 0;
+        button.textContent = "Add " + count + " to cart · $" + (cents / 100).toFixed(2);
+    }
+    inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
+    total();
+})();
+</script>
 </body>
 </html>

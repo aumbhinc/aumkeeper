@@ -41,7 +41,7 @@ func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.M
 	for _, it := range o.Items {
 		fmt.Fprintf(&lines, "%d × %s: $%.2f\n", it.Quantity, it.Name, it.LineTotal)
 	}
-	fmt.Fprintf(&lines, "Sales tax: $%.2f\nTotal due at pickup: $%.2f\n", o.Tax, o.Total)
+	fmt.Fprintf(&lines, "Sales tax: $%.2f\nTotal due: $%.2f\n", o.Tax, o.Total)
 
 	to := store.ContactEmail
 	if to == "" {
@@ -56,7 +56,7 @@ func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.M
 			To:      to,
 			Subject: "New pickup order " + o.Code(),
 			ReplyTo: g.Email,
-			Body: fmt.Sprintf("New online pickup order %s, to be paid at pickup.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n\n%s\nSee it: %s/orders?id=%d\n",
+			Body: fmt.Sprintf("New online pickup order %s, payment due when the order is ready.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n\n%s\nSee it: %s/orders?id=%d\n",
 				o.Code(), g.Name, g.Email, g.Phone, lines.String(), strings.TrimRight(baseURL, "/"), o.ID),
 		})
 	}
@@ -70,7 +70,7 @@ func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.M
 		FromName: store.DisplayName + " via AumKeeper",
 		ReplyTo:  store.ContactEmail,
 		Subject:  "Your pickup order " + o.Code(),
-		Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when you pick up.\n%s",
+		Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s",
 			store.DisplayName, o.Code(), lines.String(), contact),
 	})
 }

@@ -86,7 +86,7 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	// A returning customer keeps one record. The email is not verified, so
 	// that record is never changed, and what was typed goes on the order.
 	// The workspace lock above stops two checkouts adding the same email.
-	notes := "Online pickup — payment due at pickup"
+	notes := "Online pickup — pay when the order is ready"
 	var customer int
 	err = tx.QueryRow(ctx, `SELECT id FROM customers WHERE workspace_id=$1 AND lower(email)=lower($2) ORDER BY id LIMIT 1`, g.WorkspaceID, g.Email).Scan(&customer)
 	switch {
