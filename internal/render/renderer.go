@@ -85,6 +85,8 @@ type RenderData struct {
 
 	// Feature is the content of a public feature page (/features/{module}).
 	Feature FeaturePage
+	// BusinessPlan is the free business plan tool.
+	BusinessPlan *BusinessPlanView
 	// Help is the public help page (/help).
 	Help HelpView
 
@@ -1161,6 +1163,12 @@ type TasksView struct {
 	// Query is the search text (title or notes), or "".
 	Query string
 	Rows  []TaskRow
+	// Attention counts open tasks that need someone now; Focus narrows
+	// the open list to one of them ("overdue", "today", "check" or
+	// "unassigned") and FocusLabel names it, like "overdue".
+	Attention  TaskAttention
+	Focus      string
+	FocusLabel string
 	// CanDelete is set for owners and admins. They can also cancel tasks
 	// and rate finished ones.
 	CanDelete bool
@@ -1173,6 +1181,17 @@ type TasksView struct {
 	Repeats    []Option
 	// Next is where the form returns after saving (a local path).
 	Next string
+}
+
+// TaskAttention counts the open tasks that need action now. ToCheck and
+// Unassigned are only counted for owners and admins.
+type TaskAttention struct {
+	Overdue, DueToday, ToCheck, Unassigned int
+}
+
+// Any reports whether any task needs attention.
+func (a TaskAttention) Any() bool {
+	return a.Overdue+a.DueToday+a.ToCheck+a.Unassigned > 0
 }
 
 // TaskRow is one task in a list.
@@ -1188,6 +1207,7 @@ type TaskRow struct {
 	StatusLabel   string // "Assigned", "In progress", "Done", "Cancelled"
 	Due           string // "Due today", "Overdue · Dec 3", or ""
 	Overdue       bool
+	DueToday      bool
 	// Training is set for training assigned under an improvement plan.
 	Training bool
 	// CancelReason says why a cancelled task was called off.

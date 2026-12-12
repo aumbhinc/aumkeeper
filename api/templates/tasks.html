@@ -47,12 +47,26 @@
             <noscript><button class="btn" type="submit">Filter</button></noscript>
         </form>
         {{ with .Query }}<p class="task-search-note">Showing tasks matching “{{ . }}”. <a href="/tasks?status={{ $.Tasks.Filter }}{{ with $.Tasks.StaffFilter }}&staff={{ . }}{{ end }}">Clear</a></p>{{ end }}
+        {{ if and (eq .Filter "open") (not .Unavailable) }}
+        {{ $a := .Attention }}{{ $base := printf "/tasks?status=open%s%s" (or (and .StaffFilter (printf "&staff=%d" .StaffFilter)) "") "" }}{{ $q := .Query }}{{ $focus := .Focus }}
+        {{ if $a.Any }}
+        <nav class="attn" aria-label="Needs attention">
+            <span class="attn-label">Needs you</span>
+            {{ if $a.Overdue }}<a class="attn-chip bad" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "overdue" }}&focus=overdue{{ end }}"{{ if eq $focus "overdue" }} aria-current="true"{{ end }}><strong>{{ $a.Overdue }}</strong> overdue</a>{{ end }}
+            {{ if $a.DueToday }}<a class="attn-chip warn" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "today" }}&focus=today{{ end }}"{{ if eq $focus "today" }} aria-current="true"{{ end }}><strong>{{ $a.DueToday }}</strong> due today</a>{{ end }}
+            {{ if $a.ToCheck }}<a class="attn-chip check" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "check" }}&focus=check{{ end }}"{{ if eq $focus "check" }} aria-current="true"{{ end }}><strong>{{ $a.ToCheck }}</strong> to check</a>{{ end }}
+            {{ if $a.Unassigned }}<a class="attn-chip" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}{{ if ne $focus "unassigned" }}&focus=unassigned{{ end }}"{{ if eq $focus "unassigned" }} aria-current="true"{{ end }}><strong>{{ $a.Unassigned }}</strong> unassigned</a>{{ end }}
+            {{ if $focus }}<a class="attn-clear" href="{{ $base }}{{ with $q }}&q={{ . }}{{ end }}">Show all open</a>{{ end }}
+        </nav>
+        {{ else if .Rows }}
+        <p class="attn-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Nothing overdue{{ if .CanDelete }} or waiting on you{{ end }}.</p>
+        {{ end }}
+        {{ end }}
     </section>
 
         {{ if and .CanDelete .Rows (ne .Filter "done") (ne .Filter "cancelled") }}
         <form id="task-bulk" class="task-bulk" method="POST" action="/tasks/bulk">
             <input type="hidden" name="next" value="{{ .Next }}">
-            <input type="hidden" name="reason" value="">
             <span class="task-bulk-label" data-bulk-count aria-live="polite">With selected:</span>
             <label class="sr-only" for="bulkStaff">Assign selected to</label>
             <select id="bulkStaff" name="staff">
@@ -60,7 +74,14 @@
                 {{ range .Staff }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}
             </select>
             <button class="act primary" type="submit" name="action" value="assign">Assign</button>
-            <button class="act" type="submit" name="action" value="cancel" onclick="var r=prompt('Why are these tasks cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel tasks</button>
+            <details class="bulk-cancel">
+                <summary class="act">Cancel tasks</summary>
+                <div class="bulk-cancel-panel">
+                    <label for="bulkReason">Why? <span class="opt">(optional)</span></label>
+                    <input id="bulkReason" name="reason" maxlength="300" autocomplete="off" placeholder="e.g. No longer needed">
+                    <button class="act primary" type="submit" name="action" value="cancel">Cancel selected</button>
+                </div>
+            </details>
         </form>
         {{ end }}
 
@@ -68,15 +89,15 @@
         <p class="empty">Tasks can't be loaded right now. Please refresh in a few seconds.</p>
         {{ else }}
         {{ $next := .Next }}{{ $canDelete := .CanDelete }}
-        {{ with .Rows }}<p class="task-count">{{ len . }} {{ if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}</p>{{ end }}
+        {{ with .Rows }}<p class="task-count">{{ len . }} {{ if $.Tasks.FocusLabel }}{{ else if eq $.Tasks.Filter "open" }}open {{ else if eq $.Tasks.Filter "done" }}finished {{ else if eq $.Tasks.Filter "cancelled" }}cancelled {{ end }}task{{ if ne (len .) 1 }}s{{ end }}{{ with $.Tasks.FocusLabel }} {{ . }}{{ end }}</p>{{ end }}
         <ul class="task-list">
             {{ range .Rows }}
             {{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $canDelete "ShowStaff" true "Select" $canDelete) }}
             {{ else }}
             <li class="task-empty empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-                <p>{{ if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
-                {{ if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
+                <p>{{ if .Focus }}No tasks {{ .FocusLabel }} right now.{{ else if .Query }}No tasks match your search.{{ else if eq .Filter "done" }}No finished tasks yet.{{ else if eq .Filter "cancelled" }}No cancelled tasks.{{ else }}All clear. Nothing to do.{{ end }}</p>
+                {{ if .Focus }}<a class="act" href="/tasks?status=open{{ with .StaffFilter }}&staff={{ . }}{{ end }}">Show all open tasks</a>{{ else if and (not .Query) (ne .Filter "done") (ne .Filter "cancelled") }}<a class="act primary" href="/addtask">Add a task</a>{{ end }}
             </li>
             {{ end }}
         </ul>
@@ -137,11 +158,15 @@
             <input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
             <button class="act primary" type="submit">Approve</button>
         </form>
-        <form method="POST" action="/tasks/{{ $t.ID }}/action">
-            <input type="hidden" name="action" value="sendback"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
-            <input type="hidden" name="note" value="">
-            <button class="act" type="submit" onclick="var r=prompt('What needs fixing?');if(!r)return false;this.form.note.value=r;">Send back</button>
-        </form>
+        <details class="task-inline">
+            <summary class="act">Send back</summary>
+            <form method="POST" action="/tasks/{{ $t.ID }}/action" class="inline-panel">
+                <input type="hidden" name="action" value="sendback"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                <label for="sendback-{{ $t.ID }}">What needs fixing?</label>
+                <textarea id="sendback-{{ $t.ID }}" name="note" rows="2" maxlength="500" required placeholder="e.g. The back shelf still needs facing"></textarea>
+                <button class="act primary" type="submit">Send back to {{ with $t.StaffName }}{{ . }}{{ else }}staff{{ end }}</button>
+            </form>
+        </details>
         {{ end }}
         {{ if and (eq $t.Status "done") $t.StaffID .CanDelete }}
         <a class="act" href="/performance/tasks/{{ $t.ID }}/review?next={{ $next }}">Rate</a>
@@ -158,11 +183,15 @@
             <div class="menu" role="group" aria-label="More actions">
                 {{ if $open }}
                 <a href="/tasks/{{ $t.ID }}/edit?next={{ $next }}" aria-label="Edit task: {{ $t.Title }}">Edit</a>
-                <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
-                    <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
-                    <input type="hidden" name="reason" value="">
-                    <button type="submit" onclick="var r=prompt('Why is this task cancelled? (optional)');if(r===null)return false;this.form.reason.value=r;">Cancel task</button>
-                </form>
+                <details class="menu-sub">
+                    <summary>Cancel task…</summary>
+                    <form method="POST" action="/tasks/{{ $t.ID }}/action" class="cancel-form">
+                        <input type="hidden" name="action" value="cancel"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
+                        <label for="cancel-{{ $t.ID }}">Why? <span class="opt">(optional)</span></label>
+                        <input id="cancel-{{ $t.ID }}" name="reason" maxlength="300" autocomplete="off">
+                        <button type="submit" class="danger confirm">Cancel task</button>
+                    </form>
+                </details>
                 {{ end }}
                 <form method="POST" action="/tasks/{{ $t.ID }}/delete" onsubmit="return confirm('Delete this task? This can\'t be undone.')">
                     <input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
@@ -417,6 +446,39 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;bord
 .task-toolbar .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto}
 .task-toolbar .tabs a{flex:1;white-space:nowrap;padding:6px 10px}
 .task-toolbar select{flex:0 1 auto;min-height:44px}
+.attn{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+.attn-label{font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:#64748b;margin-right:2px}
+.attn-chip{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid #d6dee8;background:#fff;color:#334155;font-size:14px;text-decoration:none;font-variant-numeric:tabular-nums}
+.attn-chip strong{font-size:15px}
+.attn-chip.bad{background:#fef2f2;border-color:#fecaca;color:#b91c1c}
+.attn-chip.warn{background:#fff7ed;border-color:#fed7aa;color:#9a3412}
+.attn-chip.check{background:#f5f3ff;border-color:#ddd6fe;color:#5b21b6}
+.attn-chip:hover{filter:brightness(.97)}
+.attn-chip[aria-current]{box-shadow:0 0 0 2px currentColor}
+.attn-clear{font-size:14px;font-weight:600;color:#0369a1;min-height:40px;display:inline-flex;align-items:center;padding:0 6px}
+.attn-ok{display:flex;align-items:center;gap:8px;margin:14px 0 0;font-size:14px;color:#166534}
+.attn-ok svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.task-inline{display:contents}
+.task-inline > summary{list-style:none}
+.task-inline > summary::-webkit-details-marker{display:none}
+.task-inline[open] > summary{background:#f1f5f9}
+.inline-panel{flex-basis:100%;order:10;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:#f8fafc;border:1px solid #e6ebf2}
+.inline-panel label,.menu-sub label,.bulk-cancel-panel label{font-size:14px;font-weight:600;color:#334155}
+.inline-panel .act{align-self:flex-start}
+.opt{font-weight:400;color:#64748b}
+.menu-sub summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:10px;cursor:pointer;list-style:none;font-size:15px;color:#0f172a}
+.menu-sub summary::-webkit-details-marker{display:none}
+.menu-sub summary:hover{background:#f1f5f9}
+.menu-sub .cancel-form{display:flex;flex-direction:column;gap:6px;padding:4px 12px 10px}
+.menu-sub input{min-height:44px;font-size:16px}
+.task-more .menu .menu-sub button.confirm{justify-content:center;background:#fef2f2;font-weight:600}
+.task-more .menu{min-width:240px}
+.bulk-cancel{position:relative}
+.bulk-cancel > summary{list-style:none}
+.bulk-cancel > summary::-webkit-details-marker{display:none}
+.bulk-cancel-panel{position:absolute;right:0;bottom:56px;width:min(300px,80vw);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:#fff;color:#0f172a;box-shadow:0 12px 32px rgba(15,23,42,.25)}
+.bulk-cancel-panel input{min-height:44px;font-size:16px}
+.task-bulk .bulk-cancel-panel .act.primary{background:#0369a1;color:#fff;border-color:#0369a1}
 .task-empty{list-style:none;text-align:center;padding:36px 16px;color:#64748b}
 .task-empty svg{width:40px;height:40px;fill:none;stroke:#16a34a;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;background:#dcfce7;border-radius:50%;padding:8px}
 .task-empty p{margin:10px 0 14px;font-size:16px}
@@ -472,6 +534,19 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid #d6dee8;bord
   .task-details{border-color:#2c2c2e}
   .task-details > summary{color:#d1d1d6}
   .sec-head,.task-details > summary .muted{color:#a1a1a6}
+  .attn-chip{background:#26262a;border-color:#45454a;color:#d1d1d6}
+  .attn-chip.bad{background:#3a1416;border-color:#5c1d22;color:#fca5a5}
+  .attn-chip.warn{background:#3a2412;border-color:#5a3416;color:#fdba74}
+  .attn-chip.check{background:#2e1f5e;border-color:#43307f;color:#c4b5fd}
+  .attn-label,.opt{color:#a1a1a6}
+  .attn-ok{color:#86efac}
+  .attn-clear{color:#93c5fd}
+  .inline-panel{background:#232326;border-color:#3a3a3c}
+  .inline-panel label,.menu-sub label,.bulk-cancel-panel label{color:#d1d1d6}
+  .task-inline[open] > summary,.menu-sub summary:hover{background:#34343c}
+  .menu-sub summary{color:#f5f5f7}
+  .task-more .menu .menu-sub button.confirm{background:#3a1416}
+  .bulk-cancel-panel{background:#2c2c2e;color:#f5f5f7}
   .task-bulk{background:#2c2c2e}
 }
 </style>

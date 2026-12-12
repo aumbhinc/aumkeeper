@@ -10,7 +10,7 @@ import (
 
 func TestBusinessPlanMetrics(t *testing.T) {
 	count := 0
-	h := BusinessPlanWithMetrics(func(context.Context) { count++ })
+	h := NewBusinessPlanHandler(featureRenderer(t), func(context.Context) { count++ })
 	for _, tc := range []struct {
 		method, body string
 		want         int
