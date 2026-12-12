@@ -68,9 +68,6 @@ func TestGuestPickupIntegration(t *testing.T) {
 			WorkspaceID: a.ID,
 			Slug:        "shop-a",
 			Name:        "Ana Lee",
-			// Each order gets its own customer email. A second customer with
-			// the same email is refused by the database, which is a separate
-			// case from the ones tested here.
 			Email:         token[:8] + "@example.test",
 			Phone:         "555-0100",
 			Token:         token,
@@ -128,6 +125,24 @@ func TestGuestPickupIntegration(t *testing.T) {
 	_, err = CreateGuestPickup(ctx, pool, pickup(token("c"), otherCoffee, 1000, 2000))
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("other workspace's product: got %v, want ErrNotFound", err)
+	}
+
+	// The same email again is the same customer, whose record is unchanged.
+	again := pickup(token("e"), coffee, 1000, 2000)
+	again.Email, again.Name = strings.ToUpper(token("a")[:8])+"@example.test", "Someone Else"
+	second, err := CreateGuestPickup(ctx, pool, again)
+	if err != nil {
+		t.Fatalf("repeat customer: %v", err)
+	}
+	if second.CustomerID != order.CustomerID {
+		t.Errorf("customer = %d, want %d", second.CustomerID, order.CustomerID)
+	}
+	var name, notes string
+	if err := pool.QueryRow(ctx, `SELECT c.first_name, o.notes FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1`, second.ID).Scan(&name, &notes); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Ana Lee" || !strings.Contains(notes, "Someone Else") {
+		t.Errorf("name = %q, notes = %q", name, notes)
 	}
 
 	// With the storefront switched off, orders are refused.
