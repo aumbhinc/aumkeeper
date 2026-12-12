@@ -1,0 +1,138 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// TestGuestPickupIntegration covers online pickup orders against a real
+// database: the happy path, duplicate submits, a changed quote, a disabled
+// storefront, and products from another workspace.
+func TestGuestPickupIntegration(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newWorkspace(t, ctx, pool, "pickup-a@example.test")
+	b := newWorkspace(t, ctx, pool, "pickup-b@example.test")
+	for _, ws := range []domain.Workspace{a, b} {
+		// No tax, so the expected totals below are exact.
+		if _, err := pool.Exec(ctx, `UPDATE workspaces SET sales_tax_rate = 0 WHERE id = $1`, ws.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SaveStorefront(ctx, pool, a.ID, Storefront{WorkspaceID: a.ID, Slug: "shop-a", DisplayName: "Shop A", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Coffee lists at $12.00 in store and $10.00 for online pickup, 5 in stock.
+	var coffee int
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price)
+		VALUES ($1, 'COF', 'Coffee', 12, 5, 'active', true, true, 10) RETURNING id`, a.ID).Scan(&coffee); err != nil {
+		t.Fatal(err)
+	}
+	var otherCoffee int
+	if err := pool.QueryRow(ctx, `INSERT INTO products (workspace_id, sku, name, price, stock_quantity, status, online_published, online_pickup, online_price)
+		VALUES ($1, 'COF', 'Coffee', 12, 5, 'active', true, true, 10) RETURNING id`, b.ID).Scan(&otherCoffee); err != nil {
+		t.Fatal(err)
+	}
+
+	stock := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, coffee).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// pickup builds a submission for two coffees at the online price.
+	pickup := func(token string, productID int, unitPrice, expected int64) GuestPickup {
+		return GuestPickup{
+			WorkspaceID:   a.ID,
+			Slug:          "shop-a",
+			Name:          "Ana Lee",
+			Email:         "ana@example.test",
+			Phone:         "555-0100",
+			Token:         token,
+			ExpectedCents: expected,
+			ExpectedTax:   0,
+			UnitPrices:    []int64{unitPrice},
+			Items:         []domain.OrderItem{{ProductID: productID, Quantity: 2}},
+		}
+	}
+	token := func(s string) string { return strings.Repeat(s, 40) }
+
+	// Happy path: an open, unpaid, online pickup order that holds stock.
+	order, err := CreateGuestPickup(ctx, pool, pickup(token("a"), coffee, 1000, 2000))
+	if err != nil {
+		t.Fatalf("place pickup order: %v", err)
+	}
+	if order.Status != domain.OrderStatusOpen {
+		t.Errorf("status = %q, want open", order.Status)
+	}
+	var channel string
+	if err := pool.QueryRow(ctx, `SELECT channel FROM orders WHERE id = $1`, order.ID).Scan(&channel); err != nil {
+		t.Fatal(err)
+	}
+	if channel != domain.OrderChannelOnlinePickup {
+		t.Errorf("channel = %q, want online_pickup", channel)
+	}
+	if got := domain.Cents(order.Total); got != 2000 {
+		t.Errorf("total = %d cents, want 2000", got)
+	}
+	if got := stock(); got != 3 {
+		t.Errorf("stock after order = %d, want 3", got)
+	}
+
+	// The same token again returns the order it already made.
+	_, err = CreateGuestPickup(ctx, pool, pickup(token("a"), coffee, 1000, 2000))
+	var placed *ErrAlreadyPlaced
+	if !errors.As(err, &placed) || placed.ID != order.ID {
+		t.Errorf("duplicate submit: got %v, want ErrAlreadyPlaced for order %d", err, order.ID)
+	}
+	if got := stock(); got != 3 {
+		t.Errorf("stock after duplicate = %d, want 3 (no second hold)", got)
+	}
+
+	// A quote that no longer matches the price is refused and holds nothing.
+	// The submitted unit price is $12.00, but the online price is $10.00.
+	_, err = CreateGuestPickup(ctx, pool, pickup(token("b"), coffee, 1200, 2400))
+	if !errors.Is(err, ErrQuoteChanged) {
+		t.Errorf("changed price: got %v, want ErrQuoteChanged", err)
+	}
+	if got := stock(); got != 3 {
+		t.Errorf("stock after changed quote = %d, want 3", got)
+	}
+
+	// A product from another workspace is not orderable through this store.
+	_, err = CreateGuestPickup(ctx, pool, pickup(token("c"), otherCoffee, 1000, 2000))
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("other workspace's product: got %v, want ErrNotFound", err)
+	}
+
+	// With the storefront switched off, orders are refused.
+	if _, err := pool.Exec(ctx, `UPDATE storefronts SET enabled = false WHERE workspace_id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = CreateGuestPickup(ctx, pool, pickup(token("d"), coffee, 1000, 2000))
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("disabled storefront: got %v, want ErrNotFound", err)
+	}
+}
