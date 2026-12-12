@@ -19,8 +19,8 @@ type merchantStoreView struct {
 	StoreURL string
 	// StoreAddress is StoreURL as people read it, without https://.
 	StoreAddress string
-	Error    string
-	Ordering bool
+	Error        string
+	Ordering     bool
 	repository.Storefront
 }
 
