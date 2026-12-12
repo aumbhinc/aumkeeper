@@ -14,6 +14,7 @@ import (
 	"github.com/go-pdf/fpdf"
 	"golang.org/x/image/draw"
 
+	"aumkeeper/internal/brand"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -285,15 +286,15 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 
 	newPage := func() {
 		pdf.AddPage()
-		pdf.SetFillColor(37, 99, 235)
-		pdf.Rect(0, 0, pageW, 3, "F")
+		setFillColor(pdf, brand.Brand)
+		pdf.Rect(0, 0, pageW, 2.5, "F")
 		pdf.SetXY(margin, margin)
 		pdf.SetFont("Helvetica", "B", 20)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(0, 9, tr(title), "", 1, "L", false, 0, "")
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(100, 116, 139)
+		setTextColor(pdf, brand.TextMuted)
 		pdf.CellFormat(0, 6, tr(subtitle), "", 1, "L", false, 0, "")
 	}
 
@@ -306,12 +307,12 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		y := margin + header + float64(slot/cols)*(cardH+gap)
 
 		// Card
-		pdf.SetDrawColor(226, 232, 240)
-		pdf.SetFillColor(255, 255, 255)
+		setDrawColor(pdf, brand.Line)
+		setFillColor(pdf, brand.Bg)
 		pdf.RoundedRect(x, y, cardW, cardH, 3, "1234", "D")
 
 		// Picture area
-		pdf.SetFillColor(241, 245, 249)
+		setFillColor(pdf, brand.Bg2)
 		pdf.RoundedRect(x+3, y+3, cardW-6, picH, 2, "1234", "F")
 		if data, ok := pictures[p.ID]; ok {
 			name := fmt.Sprintf("p%d", p.ID)
@@ -325,7 +326,7 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 			}
 		} else {
 			pdf.SetFont("Helvetica", "B", 28)
-			pdf.SetTextColor(199, 210, 254)
+			setTextColor(pdf, brand.TextMuted)
 			pdf.SetXY(x+3, y+3+picH/2-6)
 			pdf.CellFormat(cardW-6, 12, tr(strings.ToUpper(firstRune(p.Name))), "", 0, "C", false, 0, "")
 		}
@@ -335,12 +336,12 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		ty := y + 3 + picH + 4
 		pdf.SetXY(tx, ty)
 		pdf.SetFont("Helvetica", "B", 11.5)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(tw, 6, tr(fit(pdf, tr(oneLine(p.Name, 200)), tw)), "", 1, "L", false, 0, "")
 
 		pdf.SetX(tx)
 		pdf.SetFont("Helvetica", "", 8.5)
-		pdf.SetTextColor(100, 116, 139)
+		setTextColor(pdf, brand.TextMuted)
 		meta := "SKU " + oneLine(p.SKU, 64)
 		if c := oneLine(p.Category, 60); c != "" {
 			meta += "  |  " + c
@@ -350,7 +351,7 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		if d := strings.TrimSpace(p.Description); d != "" {
 			pdf.SetX(tx)
 			pdf.SetFont("Helvetica", "", 9)
-			pdf.SetTextColor(71, 85, 105)
+			setTextColor(pdf, brand.TextMuted)
 			lines := pdf.SplitText(tr(strings.Join(strings.Fields(d), " ")), tw)
 			if len(lines) > 3 {
 				lines = lines[:3]
@@ -366,7 +367,7 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		by := y + cardH - 10
 		pdf.SetXY(tx, by)
 		pdf.SetFont("Helvetica", "B", 14)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		price := money(p.Price)
 		if u := oneLine(p.Unit, 20); u != "" {
 			price += " / " + u
@@ -376,10 +377,10 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 			pdf.SetFont("Helvetica", "", 8.5)
 			stock := fmt.Sprintf("%d in stock", p.StockQuantity)
 			if p.StockQuantity <= 0 {
-				pdf.SetTextColor(185, 28, 28)
+				setTextColor(pdf, brand.Problem)
 				stock = "Out of stock"
 			} else {
-				pdf.SetTextColor(4, 120, 87)
+				setTextColor(pdf, brand.Done)
 			}
 			pdf.CellFormat(tw*0.4, 7, tr(stock), "", 0, "R", false, 0, "")
 		}

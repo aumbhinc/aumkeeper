@@ -1,14 +1,14 @@
 /* Sign-in and onboarding pages. Matches the home page's look. */
 
 :root {
-    --primary: #0369a1;
-    --primary-dark: #075985;
+    --primary:var(--action);
+    --primary-dark:var(--action-hover);
     --bg: #f5f7fb;
     --card: #ffffff;
     --border: #e5eaf1;
     --text: #0f172a;
     --muted: #475569;
-    --danger: #b91c1c;
+    --danger:var(--problem);
     --shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(15, 23, 42, 0.06);
     --radius: 18px;
 }
@@ -49,7 +49,10 @@ body {
     width: 34px;
     height: 34px;
     border-radius: 10px;
-    background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+    background: var(--brand);
+    border: 2px solid var(--win);
+    box-sizing: border-box;
+    font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -96,7 +99,7 @@ body {
     width: 52px;
     height: 52px;
     border-radius: 16px;
-    background: #e0f2fe;
+    background: var(--action-soft);
     color: var(--primary-dark);
     display: flex;
     align-items: center;
@@ -226,7 +229,7 @@ select:focus {
 }
 
 .alert-error {
-    background: #fef2f2;
+    background: var(--problem-soft);
     color: var(--danger);
     border: 1px solid #fecaca;
 }
@@ -287,7 +290,7 @@ h2 {
 
 .alert-notice {
     background: #f0fdf4;
-    color: #15803d;
+    color: var(--done);
     border: 1px solid #bbf7d0;
 }
 
@@ -346,7 +349,7 @@ h2 {
 }
 
 .badge.owner {
-    background: #e0f2fe;
+    background: var(--action-soft);
     color: var(--primary-dark);
 }
 

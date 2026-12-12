@@ -19,7 +19,7 @@ never clash with a page's own styles.
 {{ $tabs := true }}{{ if eq (printf "%v" .Tabs) "false" }}{{ $tabs = false }}{{ end }}
 <style>
 .appnav-side,.appnav-tabs,.appnav-account{
-  --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#5f6672;--an-tint:#0054cc;
+  --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#5f6672;--an-tint:var(--action);
   --an-hover:#f3f4f6;--an-sep:rgba(60,60,67,.14);--an-bar:rgba(246,247,249,.86);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;
 }

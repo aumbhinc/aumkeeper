@@ -6,13 +6,13 @@
     --commerce-muted: #475569;
     --commerce-border: #dbe3ef;
     --commerce-control-border: #64748b;
-    --commerce-accent: #0054cc;
-    --commerce-accent-hover: #003f9b;
-    --commerce-on-accent: #fff;
-    --commerce-tint: #eaf2ff;
-    --commerce-focus: #0054cc;
-    --commerce-error: #991b1b;
-    --commerce-error-bg: #fef2f2;
+    --commerce-accent:var(--action);
+    --commerce-accent-hover:var(--action-hover);
+    --commerce-on-accent:var(--on-action);
+    --commerce-tint:var(--action-soft);
+    --commerce-focus:var(--focus);
+    --commerce-error:var(--problem);
+    --commerce-error-bg:var(--problem-soft);
     --commerce-radius: 16px;
     --commerce-gap: clamp(14px, 3vw, 24px);
 }
