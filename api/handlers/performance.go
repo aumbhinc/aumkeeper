@@ -651,19 +651,29 @@ func (h *PerformanceHandler) staffAction(w http.ResponseWriter, r *http.Request,
 		h.saveRate(w, r, staffID)
 		return
 	case "photo":
+		// Photos can also be added from the staff edit page; only that
+		// exact page is accepted as a return address.
+		editPage := fmt.Sprintf("/staffs/%d/edit", staffID)
+		photoBack := func(perf, edit string) string {
+			if r.URL.Query().Get("next") == editPage {
+				return editPage + "?" + edit
+			}
+			return fmt.Sprintf("/performance/staff/%d?%s", staffID, perf)
+		}
 		data, reason := readUploadedImage(w, r)
 		if reason != "" {
-			http.Redirect(w, r, fmt.Sprintf("/performance/staff/%d?err=photo-%s", staffID, strings.TrimPrefix(reason, "image-")), http.StatusSeeOther)
+			q := "err=photo-" + strings.TrimPrefix(reason, "image-")
+			http.Redirect(w, r, photoBack(q, q), http.StatusSeeOther)
 			return
 		}
 		err = h.Service.SetPhoto(ctx, workspaceID(r), staffID, data)
 		var ie *services.ImageError
 		if errors.As(err, &ie) {
-			http.Redirect(w, r, fmt.Sprintf("/performance/staff/%d?err=photo-type", staffID), http.StatusSeeOther)
+			http.Redirect(w, r, photoBack("err=photo-type", "err=photo-type"), http.StatusSeeOther)
 			return
 		}
 		if err == nil {
-			http.Redirect(w, r, back("photo"), http.StatusSeeOther)
+			http.Redirect(w, r, photoBack("msg=photo", "photo=1"), http.StatusSeeOther)
 			return
 		}
 	case "feedback":

@@ -1,10 +1,14 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -13,6 +17,7 @@ import (
 type fakeCustomerRepo struct {
 	created []domain.Customer
 	err     error
+	photo   []byte
 }
 
 func (f *fakeCustomerRepo) Create(_ context.Context, c domain.Customer) (domain.Customer, error) {
@@ -53,6 +58,22 @@ func (f *fakeCustomerRepo) Update(_ context.Context, c domain.Customer) (domain.
 func (f *fakeCustomerRepo) Delete(context.Context, int, int) error { return f.err }
 
 func (f *fakeCustomerRepo) Activity(context.Context, int, int) (map[int]domain.CustomerActivity, error) {
+	return nil, nil
+}
+
+func (f *fakeCustomerRepo) SetPhoto(_ context.Context, _, _ int, data []byte) (time.Time, error) {
+	f.photo = data
+	return time.Now(), f.err
+}
+
+func (f *fakeCustomerRepo) Photo(context.Context, int, int) ([]byte, time.Time, error) {
+	if f.photo == nil {
+		return nil, time.Time{}, repository.ErrNotFound
+	}
+	return f.photo, time.Now(), nil
+}
+
+func (f *fakeCustomerRepo) PhotoVersions(context.Context, int) (map[int]time.Time, error) {
 	return nil, nil
 }
 
@@ -177,5 +198,32 @@ func TestUpdateAndDeleteCustomer(t *testing.T) {
 	repo.err = repository.ErrNotFound
 	if err := svc.DeleteCustomer(ctx, 1, c.ID); !errors.Is(err, ErrCustomerNotFound) {
 		t.Fatalf("delete missing: got %v", err)
+	}
+}
+
+func TestSetCustomerPhotoChecksAndShrinks(t *testing.T) {
+	svc := NewCustomerService(&fakeCustomerRepo{})
+	ctx := context.Background()
+
+	if err := svc.SetCustomerPhoto(ctx, 1, 1, []byte("not a picture")); err == nil {
+		t.Fatal("a non-image was accepted")
+	}
+
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1200, 900))
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	repo := &fakeCustomerRepo{}
+	svc = NewCustomerService(repo)
+	if err := svc.SetCustomerPhoto(ctx, 1, 1, buf.Bytes()); err != nil {
+		t.Fatalf("valid PNG rejected: %v", err)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(repo.photo))
+	if err != nil {
+		t.Fatalf("stored photo unreadable: %v", err)
+	}
+	if cfg.Width > CustomerPhotoSide || cfg.Height > CustomerPhotoSide {
+		t.Fatalf("photo not shrunk: %dx%d", cfg.Width, cfg.Height)
 	}
 }
