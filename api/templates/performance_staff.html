@@ -12,7 +12,7 @@
 
 <main class="page wide perf">
 {{ with .Performance }}
-<a class="back-link" href="/performance"><span class="material-icons" aria-hidden="true">arrow_back</span>{{ if and .Card .Card.Self }}Rate your team{{ else }}All staff{{ end }}</a>
+<a class="back-link" href="/performance">{{ icon "back" }}{{ if and .Card .Card.Self }}Rate your team{{ else }}All staff{{ end }}</a>
 
 {{ if .Unavailable }}
 <section class="card"><p class="empty">This scorecard can't be loaded right now. Please refresh in a few seconds.</p></section>

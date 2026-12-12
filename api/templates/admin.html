@@ -77,10 +77,10 @@ a.tile:hover{border-color:var(--action)}
     {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     <div class="adm-links">
 <a href="/admin/growth">Mission 100 growth</a>
-      <a href="/admin/users"><span class="material-icons" aria-hidden="true">group</span>Users</a>
-      <a href="/admin/billing"><span class="material-icons" aria-hidden="true">receipt_long</span>Plan orders</a>
-      <a href="/admin/feedback"><span class="material-icons" aria-hidden="true">forum</span>Feedback</a>
-      <a href="/admin/businesses.csv"><span class="material-icons" aria-hidden="true">download</span>Download businesses (CSV)</a>
+      <a href="/admin/users">{{ icon "team" }}Users</a>
+      <a href="/admin/billing">{{ icon "receipt" }}Plan orders</a>
+      <a href="/admin/feedback">{{ icon "message" }}Feedback</a>
+      <a href="/admin/businesses.csv">{{ icon "download" }}Download businesses (CSV)</a>
     </div>
     {{ if .Tiles }}
     <div class="tiles">
@@ -178,7 +178,7 @@ a.tile:hover{border-color:var(--action)}
   <section class="card">
     <h2>Didn't finish signing up</h2>
     <p class="sub">Last {{ len .Chart }} days, newest first. A friendly email often brings them back.</p>
-    <button type="button" class="btn copy" data-copy="{{ .StuckEmails }}"><span class="material-icons" aria-hidden="true">content_copy</span> Copy all {{ len .Stuck }} emails</button>
+    <button type="button" class="btn copy" data-copy="{{ .StuckEmails }}">{{ icon "copy" }} Copy all {{ len .Stuck }} emails</button>
     <div style="margin-top:8px">
       {{ range .Stuck }}
       <div class="stuck">

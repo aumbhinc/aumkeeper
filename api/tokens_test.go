@@ -132,7 +132,7 @@ func TestTokensVersion(t *testing.T) {
 	sum := sha256.Sum256(b)
 	want := hex.EncodeToString(sum[:])[:8]
 	re := regexp.MustCompile(`tokens\.css\?v=([0-9a-f]+)`)
-	for _, f := range []string{"templates/partials/app_meta.html", "templates/partials/site.html", "handlers/commerce_pages/partials.html", "handlers/profit_margin.go"} {
+	for _, f := range []string{"templates/partials/app_meta.html", "templates/partials/site.html", "handlers/commerce_pages/partials.html"} {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

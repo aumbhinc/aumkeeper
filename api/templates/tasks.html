@@ -22,7 +22,7 @@
         <div class="task-head">
             <h1>Tasks</h1>
             <a class="btn btn-primary" href="/addtask{{ with .StaffFilter }}?staff={{ . }}{{ end }}">
-                <span class="material-icons" aria-hidden="true">add</span>Add task
+                {{ icon "plus" }}Add task
             </a>
         </div>
 

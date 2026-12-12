@@ -408,8 +408,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	})
 	mux.Handle("GET /tools/business-plan-generator", businessPlan)
 	mux.Handle("POST /tools/business-plan-generator", businessPlan)
-	mux.HandleFunc("GET /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
-	mux.HandleFunc("POST /tools/profit-margin-calculator", handlers.ProfitMarginCalculator)
+	profitMargin := handlers.NewProfitMarginHandler(renderer)
+	mux.Handle("GET /tools/profit-margin-calculator", profitMargin)
+	mux.Handle("POST /tools/profit-margin-calculator", profitMargin)
 	// Add to home screen (#65): the app manifest and service worker.
 	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
 	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)

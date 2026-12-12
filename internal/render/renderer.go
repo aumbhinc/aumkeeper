@@ -90,6 +90,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// Margin is the free profit margin calculator.
+	Margin *MarginView
 	// Help is the public help page (/help).
 	Help HelpView
 

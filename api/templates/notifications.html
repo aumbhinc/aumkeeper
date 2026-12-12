@@ -17,7 +17,7 @@
 {{ template "auth_nav" . }}
 {{ $v := .Notifications }}
 <main class="page wide">
-    <a class="back-link" href="/dashboard"><span class="material-icons" aria-hidden="true">arrow_back</span>Dashboard</a>
+    <a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>
 
     {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}

@@ -67,7 +67,7 @@
 
 <main class="page add-task">
     {{ with .Tasks }}
-    <a class="back-link" href="{{ .Next }}"><span class="material-icons" aria-hidden="true">arrow_back</span>Back</a>
+    <a class="back-link" href="{{ .Next }}">{{ icon "back" }}Back</a>
 
     <section class="card">
         {{ if .Form.EditID }}
