@@ -127,7 +127,7 @@ const unavailablePage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AumKeeper is briefly unavailable</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#1f2933}a{color:#0b6bcb}</style>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#0b0c0e;border-top:3px solid #b0262f}a{color:#1e3a8a}</style>
 </head><body>
 <h1>We'll be right back</h1>
 <p>AumKeeper can't reach your business data right now. Everything you already saved is safe, and you are still signed in.</p>

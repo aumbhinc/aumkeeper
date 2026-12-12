@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aumkeeper/internal/brand"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
@@ -73,30 +74,30 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	pdf.AddPage()
 
 	// Top band and heading.
-	pdf.SetFillColor(10, 102, 255)
-	pdf.Rect(0, 0, pageW, 4, "F")
+	setFillColor(pdf, brand.Brand)
+	pdf.Rect(0, 0, pageW, 2.5, "F")
 	pdf.SetXY(margin, margin)
 	pdf.SetFont("Helvetica", "B", 18)
-	pdf.SetTextColor(15, 23, 42)
+	setTextColor(pdf, brand.Text)
 	pdf.CellFormat(contentW*0.6, 9, tr(fit(pdf, from, contentW*0.6)), "", 0, "L", false, 0, "")
 	pdf.SetFont("Helvetica", "B", 24)
-	pdf.SetTextColor(10, 102, 255)
+	setTextColor(pdf, brand.Text)
 	pdf.CellFormat(contentW*0.4, 9, "INVOICE", "", 1, "R", false, 0, "")
 
 	// Status stamp for paid and void invoices.
 	pdf.SetFont("Helvetica", "", 10)
-	pdf.SetTextColor(100, 116, 139)
+	setTextColor(pdf, brand.TextMuted)
 	status := ""
 	switch {
 	case inv.Status == domain.InvoiceStatusPaid:
 		status = "PAID " + inv.PaidOn.Format(day)
-		pdf.SetTextColor(17, 132, 91)
+		setTextColor(pdf, brand.Done)
 	case inv.Status == domain.InvoiceStatusVoid:
 		status = "VOID"
-		pdf.SetTextColor(185, 28, 28)
+		setTextColor(pdf, brand.Problem)
 	case inv.PartlyPaid():
 		status = "PARTLY PAID - " + money(inv.AmountPaid) + " received"
-		pdf.SetTextColor(10, 82, 214)
+		setTextColor(pdf, brand.Soon)
 	}
 	pdf.SetX(margin)
 	pdf.CellFormat(contentW, 6, status, "", 1, "R", false, 0, "")
@@ -105,9 +106,9 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	top := pdf.GetY() + 4
 	pdf.SetXY(margin, top)
 	pdf.SetFont("Helvetica", "B", 8)
-	pdf.SetTextColor(100, 116, 139)
+	setTextColor(pdf, brand.TextMuted)
 	pdf.CellFormat(90, 5, "BILL TO", "", 1, "L", false, 0, "")
-	pdf.SetTextColor(15, 23, 42)
+	setTextColor(pdf, brand.Text)
 	c := inv.Customer
 	lines := []string{CustomerName(c)}
 	if c.Company != "" && c.Company != lines[0] {
@@ -143,17 +144,17 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	for _, f := range facts {
 		pdf.SetXY(pageW-margin-70, y)
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(100, 116, 139)
+		setTextColor(pdf, brand.TextMuted)
 		pdf.CellFormat(30, 5.5, f[0], "", 0, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "B", 10)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(40, 5.5, tr(f[1]), "", 0, "R", false, 0, "")
 		y += 5.5
 	}
 	pdf.SetXY(pageW-margin-70, y+2)
-	pdf.SetFillColor(234, 242, 255)
+	setFillColor(pdf, brand.Bg2)
 	pdf.SetFont("Helvetica", "B", 11)
-	pdf.SetTextColor(10, 82, 214)
+	setTextColor(pdf, brand.Text)
 	amountLabel, shown := "Amount due", inv.Balance()
 	if inv.Status != domain.InvoiceStatusUnpaid {
 		amountLabel, shown = "Total", inv.Amount
@@ -179,8 +180,8 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	}
 	header := func() {
 		pdf.SetFont("Helvetica", "B", 8)
-		pdf.SetTextColor(100, 116, 139)
-		pdf.SetDrawColor(226, 232, 240)
+		setTextColor(pdf, brand.TextMuted)
+		setDrawColor(pdf, brand.Line)
 		pdf.SetX(margin)
 		for _, col := range cols {
 			pdf.CellFormat(col.w, 8, strings.ToUpper(col.title), "B", 0, col.align, false, 0, "")
@@ -195,7 +196,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		}
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		name := oneLine(it.Name, 120)
 		if it.Discount > 0 {
 			name += " (-" + money(it.Discount) + " off)"
@@ -220,7 +221,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	// Subtotal, discount and sales tax, when the order had any.
 	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || o.Tax > 0 {
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(51, 65, 85)
+		setTextColor(pdf, brand.Text)
 		row := func(label, amount string) {
 			pdf.SetX(pageW - margin - 110)
 			pdf.CellFormat(70, 7, tr(label), "", 0, "L", false, 0, "")
@@ -236,14 +237,14 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	}
 	pdf.SetX(pageW - margin - 70)
 	pdf.SetFont("Helvetica", "B", 12)
-	pdf.SetTextColor(15, 23, 42)
+	setTextColor(pdf, brand.Text)
 	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
 	pdf.CellFormat(40, 9, money(inv.Amount), "", 1, "R", false, 0, "")
 
 	// Payments received and the balance.
 	if len(inv.Payments) > 0 && inv.Status != domain.InvoiceStatusVoid {
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(51, 65, 85)
+		setTextColor(pdf, brand.Text)
 		for _, p := range inv.Payments {
 			if pdf.GetY()+16 > contentBottom {
 				pdf.AddPage()
@@ -258,7 +259,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		}
 		pdf.SetX(pageW - margin - 70)
 		pdf.SetFont("Helvetica", "B", 12)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(30, 9, "Balance due", "T", 0, "L", false, 0, "")
 		pdf.CellFormat(40, 9, money(inv.Balance()), "T", 1, "R", false, 0, "")
 	}
@@ -267,7 +268,7 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 	if len(outstanding) > 0 && inv.Status != domain.InvoiceStatusVoid {
 		pdf.AddPage()
 		pdf.SetFont("Helvetica", "B", 16)
-		pdf.SetTextColor(15, 23, 42)
+		setTextColor(pdf, brand.Text)
 		pdf.CellFormat(contentW, 9, "Customer account statement", "", 1, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "", 10)
 		pdf.CellFormat(contentW, 6, tr(CustomerName(inv.Customer)), "", 1, "L", false, 0, "")
@@ -308,10 +309,10 @@ func renderInvoice(business string, inv domain.Invoice, today interface{ Format(
 		pdf.Ln(6)
 		pdf.SetX(margin)
 		pdf.SetFont("Helvetica", "B", 8)
-		pdf.SetTextColor(100, 116, 139)
+		setTextColor(pdf, brand.TextMuted)
 		pdf.CellFormat(contentW, 5, "NOTES", "", 1, "L", false, 0, "")
 		pdf.SetFont("Helvetica", "", 10)
-		pdf.SetTextColor(51, 65, 85)
+		setTextColor(pdf, brand.Text)
 		pdf.MultiCell(contentW, 5.5, tr(notes), "", "L", false)
 	}
 
