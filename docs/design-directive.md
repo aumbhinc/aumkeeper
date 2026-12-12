@@ -42,6 +42,12 @@ Don't build pages that only display database fields.
 Every page must answer: *does this make the user's work meaningfully easier
 while helping the business reach its goal?* If not, redesign it.
 
+## Color
+
+All color follows `docs/color.md`: navy for actions, pomegranate (brand)
+and sunflower (wins) as subtle accents, ink for money, and status colors
+that always come with an icon and a word.
+
 ## Commerce and public experiences
 
 Merchant settings, publishing, storefront, cart, checkout and confirmation

@@ -48,6 +48,7 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 ## Repo docs
 
 - `docs/design-directive.md`: UI rules
+- `docs/color.md`: color tokens and rules
 - `docs/tenant-isolation-audit.md`: authorization release matrix
 - `docs/feedback-loop.md`: weekly feedback routine
 - `docs/migrations.md`: deploys and rollback
