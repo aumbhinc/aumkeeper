@@ -31,7 +31,7 @@
         <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div></dl>
         <noscript><button class="commerce-button commerce-secondary">Update cart</button></noscript>
     </form>
-    <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">Checkout</a>
+    <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">{{ if .Ordering }}Checkout{{ else }}Preview checkout{{ end }}</a>
     <p class="commerce-muted commerce-small commerce-center">Sales tax is added at checkout. Pay when your order is ready.</p>
     {{ else }}
     <p class="commerce-card">Your cart is empty.</p>

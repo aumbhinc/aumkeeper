@@ -11,7 +11,7 @@
     <header class="commerce-heading">
         <div>
             <h1>Online store</h1>
-            <p>Sell your products online. Customers order for pickup{{ if not .Ordering }} once ordering is switched on{{ end }}, and each order is emailed to you.</p>
+            <p>{{ if .Ordering }}Pickup orders are emailed to you.{{ else }}Checkout is in preview. Customers can browse, but pickup orders are off.{{ end }}</p>
         </div>
     </header>
 
@@ -19,7 +19,7 @@
 
     {{ if .StoreURL }}
     <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
-        <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>Your store is live</p>
+        <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>{{ if .Ordering }}Your store is live{{ else }}Catalog is live{{ end }}</p>
         <a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>
         <div class="commerce-actions">
             <a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
@@ -65,7 +65,7 @@
             Web address
             <input name="slug" id="store-slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
                 autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
-            <span class="commerce-muted" id="store-url-hint">Short and easy to say, like joes-market. Lowercase letters, numbers and hyphens.</span>
+            <span class="commerce-muted" id="store-url-hint">Use lowercase letters, numbers and hyphens.</span>
             <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
         </label>
         <label class="commerce-field">

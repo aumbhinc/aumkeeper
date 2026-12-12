@@ -349,7 +349,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	)
 	static = cacheControlMiddleware(static)
 	mux.Handle("/static/", static)
+	// Checkout and merchant status must agree on whether orders can be signed.
+	checkoutKey := []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))
+	ordersEnabled := os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true" && len(checkoutKey) >= 32
 	shopMux.Handle("GET "+storefrontStylesheet, static)
+	shopMux.Handle("GET "+storefrontTokens, static)
 
 	// Health check: the process is up. It does not depend on the database,
 	// so a database outage does not make Fly restart the app.
@@ -421,16 +425,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
 		shopMux.Handle("GET /shop/{slug}/photo/{id}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicPhotoHandler(pool)))
-		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
-		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
-		checkoutKey := []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))
-		// Pay-at-pickup orders stay off unless the owner enables them.
-		ordersEnabled := os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true"
+		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool, ordersEnabled)))
+		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
@@ -454,7 +455,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
-		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true"))
+		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
 		publishing := protect(handlers.NewPublishingHandler(pool))
