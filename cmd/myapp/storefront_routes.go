@@ -84,8 +84,10 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		r.URL.Path, r.URL.RawPath = path, ""
 	case storefrontStylesheet, path, path + "/cart", path + "/cart/checkout":
 	default:
-		storefrontNotFound(w, r)
-		return
+		if !strings.HasPrefix(r.URL.EscapedPath(), path+"/photo/") {
+			storefrontNotFound(w, r)
+			return
+		}
 	}
 	shops.ServeHTTP(w, r)
 }
