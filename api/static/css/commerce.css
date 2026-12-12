@@ -231,7 +231,7 @@ legend { padding: 0; font-weight: 650; }
     -webkit-line-clamp: 2;
     overflow: hidden;
 }
-.commerce-product .commerce-quantity { margin-top: auto; }
+.commerce-product .commerce-quantity { width: 100%; margin-top: auto; }
 .commerce-cartbar {
     position: sticky;
     bottom: 0;
@@ -239,3 +239,53 @@ legend { padding: 0; font-weight: 650; }
     background: var(--commerce-bg);
 }
 .commerce-cartbar .commerce-button { flex: 1; }
+
+/* One clear action per screen, sized for a thumb. */
+.commerce-button { min-height: 50px; border-radius: 999px; padding-inline: 22px; }
+.commerce-wide { width: 100%; }
+.commerce-center { text-align: center; justify-items: center; }
+.commerce-heading.commerce-center > div { flex-basis: 100%; }
+.commerce-heading.commerce-center p { margin-inline: auto; }
+.commerce-done {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 12px;
+    border-radius: 50%;
+    background: var(--commerce-accent);
+    color: var(--commerce-on-accent);
+    font-size: 2rem;
+}
+.commerce-quantity input {
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--commerce-control-border);
+    border-radius: 999px;
+    background: var(--commerce-card);
+    color: var(--commerce-text);
+    font: inherit;
+    text-align: center;
+}
+.commerce-stepper { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.commerce-stepper button {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--commerce-tint);
+    color: var(--commerce-accent);
+    font: inherit;
+    font-size: 1.25rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+.commerce-stepper input { min-width: 0; border: 0; appearance: textfield; -moz-appearance: textfield; font-weight: 650; }
+.commerce-stepper input::-webkit-inner-spin-button { display: none; }
+.commerce-stepper.is-empty button:first-child, .commerce-stepper.is-empty input { display: none; }
+.commerce-stepper.is-empty button { width: 100%; font-size: 1rem; }
+.commerce-cartbar[hidden] { display: none; }
+.commerce-lines .commerce-quantity { width: 8.5rem; align-self: center; }
+.commerce-shop-head { flex-wrap: nowrap; align-items: flex-start; }
+.commerce-shop-head > div { flex: 1 1 0; min-width: 0; }

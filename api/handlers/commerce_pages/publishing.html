@@ -11,7 +11,7 @@
     <a class="commerce-link" href="/online-store">Back to online store</a>
     <header class="commerce-heading">
         <div>
-            <h1>Online publishing</h1>
+            <h1>Online products</h1>
             <p>Choose what customers can order online.</p>
         </div>
     </header>
@@ -35,16 +35,13 @@
                 Online price ($)
                 <input name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
-            <fieldset class="commerce-options">
-                <legend>Fulfillment</legend>
-                <label class="commerce-check"><input type="checkbox" name="pickup" {{ if .Pickup }}checked{{ end }}> Pickup</label>
-                <label class="commerce-check"><input type="checkbox" name="delivery" {{ if .Delivery }}checked{{ end }}> Delivery</label>
-                <label class="commerce-check"><input type="checkbox" name="shipping" {{ if .Shipping }}checked{{ end }}> Shipping</label>
-            </fieldset>
+            <input type="hidden" name="pickup" value="on">
+            {{ if .Delivery }}<input type="hidden" name="delivery" value="on">{{ end }}
+            {{ if .Shipping }}<input type="hidden" name="shipping" value="on">{{ end }}
             <label class="commerce-check">
-                <input type="checkbox" name="published" {{ if .Published }}checked{{ end }}> Publish
+                <input type="checkbox" name="published" {{ if .Published }}checked{{ end }}> Sell online
             </label>
-            <div class="commerce-actions"><button class="commerce-button">Save<span class="commerce-sr-only"> {{ .Name }}</span></button></div>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save<span class="commerce-sr-only"> {{ .Name }}</span></button></div>
         </form>
         {{ else }}
         <section class="commerce-card commerce-stack">

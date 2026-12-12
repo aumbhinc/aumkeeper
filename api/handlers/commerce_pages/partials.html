@@ -4,6 +4,42 @@
 <link rel="stylesheet" href="/static/css/commerce.css">
 {{ end }}
 
+{{/* Turns quantity boxes into tap buttons. Without script the boxes still work. */}}
+{{ define "stepper" }}
+<script>
+(function () {
+    document.querySelectorAll("input[data-stepper]").forEach(function (input) {
+        var box = document.createElement("div");
+        box.className = "commerce-stepper";
+        var name = input.getAttribute("data-stepper");
+        function button(text, label, step) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.textContent = text;
+            b.setAttribute("aria-label", label + " " + name);
+            b.addEventListener("click", function () {
+                var n = Math.min(100, Math.max(0, (parseInt(input.value, 10) || 0) + step));
+                input.value = n;
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            return b;
+        }
+        var less = button("−", "Remove one", -1), more = button("+", "Add one", 1);
+        input.parentNode.insertBefore(box, input);
+        box.append(less, input, more);
+        function sync() {
+            var empty = !(parseInt(input.value, 10) > 0);
+            box.classList.toggle("is-empty", empty && input.hasAttribute("data-add"));
+            more.textContent = empty && input.hasAttribute("data-add") ? "Add" : "+";
+        }
+        input.addEventListener("input", sync);
+        input.addEventListener("change", sync);
+        sync();
+    });
+})();
+</script>
+{{ end }}
+
 {{ define "merchant_nav" }}
 <nav class="commerce-nav" aria-label="Workspace">
     <a href="/dashboard">{{ .WorkspaceName }}</a>

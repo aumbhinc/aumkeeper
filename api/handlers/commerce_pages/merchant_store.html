@@ -11,9 +11,9 @@
     <header class="commerce-heading">
         <div>
             <h1>Online store</h1>
-            <p>Choose how customers see your business.</p>
+            <p>Name your store, then share its link.</p>
         </div>
-        <a class="commerce-button commerce-secondary" href="/online-store/products">Manage online products</a>
+        <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
     </header>
 
     <div class="commerce-columns">
@@ -24,43 +24,52 @@
                 <input name="name" required maxlength="120" value="{{ .DisplayName }}">
             </label>
             <label class="commerce-field">
-                Store URL identifier
+                Web address
                 <input name="slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
                     autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint" value="{{ .Slug }}">
-                <span class="commerce-muted" id="store-url-hint">Use lowercase letters, numbers, and hyphens. Start and end with a letter or number.</span>
+                <span class="commerce-muted" id="store-url-hint">Short and easy to say, like joes-market. Lowercase letters, numbers and hyphens.</span>
             </label>
             <label class="commerce-field">
-                Public description
+                About your store (optional)
                 <textarea name="description" maxlength="2000" rows="4">{{ .Description }}</textarea>
             </label>
             <label class="commerce-field">
-                Public contact email
+                Email for orders and questions
                 <input type="email" name="email" maxlength="254" value="{{ .ContactEmail }}">
             </label>
             <label class="commerce-check">
-                <input type="checkbox" name="enabled" value="yes" {{ if .Enabled }}checked{{ end }}>
-                Enable public catalog
+                <input type="checkbox" name="enabled" value="yes" {{ if or .Enabled (not .Slug) }}checked{{ end }}>
+                Show my store to customers
             </label>
-            <div class="commerce-actions"><button class="commerce-button">Save settings</button></div>
+            <div class="commerce-actions"><button class="commerce-button">Save</button></div>
         </form>
 
         <section class="commerce-card commerce-stack" aria-labelledby="customer-experience">
-            <h2 id="customer-experience">Customer experience</h2>
+            <h2 id="customer-experience">Your store link</h2>
             {{ if .StoreURL }}
             <div class="commerce-stack commerce-links">
+                <button type="button" class="commerce-button" id="share" data-url="{{ .StoreURL }}" hidden>Share store link</button>
                 <a href="{{ .StoreURL }}">Open online storefront</a>
-                <a href="{{ .StoreURL }}/cart">View shopping cart</a>
-                <a href="{{ .StoreURL }}/cart/checkout">{{ if .Ordering }}Pickup checkout{{ else }}Preview pickup checkout{{ end }}</a>
             </div>
-            <p>Share the storefront link with your customers.</p>
             {{ else if .Error }}
             <p>Save your changes to see the storefront links.</p>
             {{ else }}
-            <p>Save and enable your public catalog to preview the customer experience.</p>
+            <p>Save with "Show my store to customers" on to get your link.</p>
             {{ end }}
             <p class="commerce-muted">{{ if .Ordering }}Customers order for pickup and pay at your store. Each new order is emailed to you and listed in <a class="commerce-link" href="/orders">Orders</a>.{{ else }}Customers can browse and preview pickup totals. Ordering is not switched on yet.{{ end }}</p>
         </section>
     </div>
 </main>
+<script>
+var share = document.getElementById("share");
+if (share && (navigator.share || navigator.clipboard)) {
+    share.hidden = false;
+    share.addEventListener("click", function () {
+        var url = new URL(share.getAttribute("data-url"), location.href).href;
+        if (navigator.share) { navigator.share({ url: url }).catch(function () {}); return; }
+        navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
+    });
+}
+</script>
 </body>
 </html>

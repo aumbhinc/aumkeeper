@@ -12,36 +12,37 @@
     </header>
 
     {{ if .Lines }}
-    <form class="commerce-card commerce-stack" method="post" action="/shop/{{ .Slug }}/cart?replace=1">
-        <p class="commerce-muted">Set a quantity to zero to remove that product.</p>
+    <form class="commerce-card commerce-stack" id="cart" method="post" action="/shop/{{ .Slug }}/cart?replace=1">
         <ul class="commerce-lines">
             {{ range .Lines }}
             <li>
                 <div>
-                    <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
-                    <p class="commerce-muted">{{ money .Price }} each</p>
+                    <h2>{{ .Name }}</h2>
+                    <p class="commerce-muted commerce-small">{{ money .Price }} each</p>
                 </div>
-                <label class="commerce-field commerce-quantity">
-                    <span id="quantity-{{ .ID }}">Quantity</span>
-                    <input type="number" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
-                        aria-labelledby="product-{{ .ID }} quantity-{{ .ID }}">
-                </label>
+                <div class="commerce-quantity">
+                    <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
+                        aria-label="Quantity of {{ .Name }}" data-stepper="{{ .Name }}">
+                </div>
                 <strong class="commerce-price">{{ money .Total }}</strong>
             </li>
             {{ end }}
         </ul>
-        <div class="commerce-actions"><button class="commerce-button commerce-secondary">Update cart</button></div>
+        <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div></dl>
+        <noscript><button class="commerce-button commerce-secondary">Update cart</button></noscript>
     </form>
-    <section class="commerce-card commerce-stack" aria-labelledby="cart-subtotal">
-        <h2 id="cart-subtotal">Subtotal: <span class="commerce-price">{{ money .Subtotal }}</span></h2>
-        <p class="commerce-muted">Pickup availability and sales tax are checked at checkout.</p>
-        <div class="commerce-actions">
-            <a class="commerce-button" href="/shop/{{ .Slug }}/cart/checkout">Continue to pickup checkout</a>
-        </div>
-    </section>
+    <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">Checkout</a>
+    <p class="commerce-muted commerce-small commerce-center">Sales tax is added at checkout. You pay when you pick up.</p>
     {{ else }}
     <p class="commerce-card">Your cart is empty.</p>
+    <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}">Start shopping</a>
     {{ end }}
 </main>
+{{ template "stepper" }}
+<script>
+// A changed quantity saves itself, so checkout always matches the screen.
+var cart = document.getElementById("cart");
+if (cart) cart.addEventListener("change", function () { cart.requestSubmit(); });
+</script>
 </body>
 </html>

@@ -7,8 +7,9 @@
 </head>
 <body>
 <main class="commerce-page commerce-narrow">
-    <header class="commerce-heading">
+    <header class="commerce-heading commerce-center">
         <div>
+            <div class="commerce-done" aria-hidden="true">✓</div>
             <h1>{{ if .Code }}Order received{{ else }}You already placed this order{{ end }}</h1>
             <p>{{ if .Code }}Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}{{ else }}{{ .Store.DisplayName }} has your order. It was not placed twice.{{ end }}</p>
         </div>
@@ -34,7 +35,7 @@
     {{ end }}
 
     {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
-    <a class="commerce-link" href="/shop/{{ .Store.Slug }}">Back to the store</a>
+    <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
 </main>
 </body>
 </html>

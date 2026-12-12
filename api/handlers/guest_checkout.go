@@ -72,7 +72,7 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 			var stock int
 			err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
-				http.Error(w, "An item is not available for pickup in this quantity. Return to your cart.", http.StatusConflict)
+				renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
 				return
 			}
 			if err != nil {
