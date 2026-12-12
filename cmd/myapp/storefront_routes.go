@@ -31,9 +31,9 @@ func newStorefrontHosts(baseURL, shopDomain string, devMode bool) storefrontHost
 		return hosts
 	}
 	// Leave room for a dot and a maximum-length storefront slug. The app
-	// host must be outside the storefront-only namespace.
+	// host must be the domain itself or outside the storefront namespace.
 	if hosts.app == "" || len(domain) > 189 || !strings.Contains(domain, ".") ||
-		!validDNSName(domain) || inStorefrontDomain(hosts.app, domain) {
+		!validDNSName(domain) || (hosts.app != domain && inStorefrontDomain(hosts.app, domain)) {
 		log.Println("Invalid STOREFRONT_BASE_DOMAIN or BASE_URL; storefront subdomains are disabled")
 		return hosts
 	}
@@ -45,11 +45,27 @@ func inStorefrontDomain(host, domain string) bool {
 	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
+// reservedSlugs are names no storefront can have (the database refuses them
+// too). When shops live directly under the app's domain they stay with the app.
+var reservedSlugs = map[string]bool{
+	"www": true, "api": true, "admin": true, "app": true, "mail": true, "auth": true,
+	"support": true, "shop": true, "dashboard": true, "static": true, "assets": true,
+}
+
+// servesApp reports whether a host inside the storefront domain is the app's.
+func (hosts storefrontHosts) servesApp(host string) bool {
+	if hosts.app != hosts.shopDomain {
+		return false
+	}
+	label, sub := strings.CutSuffix(host, "."+hosts.shopDomain)
+	return host == hosts.app || (sub && reservedSlugs[label])
+}
+
 func (hosts storefrontHosts) route(app, shops http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The edge preserves Host. Forwarded host headers cannot select a shop.
 		host := requestHostname(r.Host)
-		if hosts.shopDomain != "" && inStorefrontDomain(host, hosts.shopDomain) {
+		if hosts.shopDomain != "" && inStorefrontDomain(host, hosts.shopDomain) && !hosts.servesApp(host) {
 			hosts.serveSubdomain(w, r, shops, host)
 			return
 		}
@@ -84,8 +100,10 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		r.URL.Path, r.URL.RawPath = path, ""
 	case storefrontStylesheet, path, path + "/cart", path + "/cart/checkout":
 	default:
-		storefrontNotFound(w, r)
-		return
+		if !strings.HasPrefix(r.URL.EscapedPath(), path+"/photo/") {
+			storefrontNotFound(w, r)
+			return
+		}
 	}
 	shops.ServeHTTP(w, r)
 }

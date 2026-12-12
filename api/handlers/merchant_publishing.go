@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -27,13 +30,23 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
+			if r.PostForm.Get("action") == "all" {
+				added, err := repository.PublishCatalog(r.Context(), db, ws)
+				if err != nil {
+					log.Printf("❌ publish catalog workspace=%d: %v", ws, err)
+					http.Error(w, "Unable to add your products. Please try again.", http.StatusServiceUnavailable)
+					return
+				}
+				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(added, 10), http.StatusSeeOther)
+				return
+			}
 			id, e1 := strconv.Atoi(r.PostForm.Get("id"))
-			price, e2 := strconv.ParseInt(r.PostForm.Get("price"), 10, 64)
-			if e1 != nil || e2 != nil || id <= 0 || price < 0 || price > 999999999999 {
+			dollars, ok := parseMoney(strings.TrimSpace(r.PostForm.Get("price")))
+			if e1 != nil || !ok || id <= 0 || dollars > 9999999999 {
 				http.Error(w, "Invalid product or price", http.StatusBadRequest)
 				return
 			}
-			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: price, Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on"}
+			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: domain.Cents(dollars), Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on"}
 			if err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p); err != nil {
 				http.Error(w, "Unable to save publishing settings", http.StatusBadRequest)
 				return
@@ -50,7 +63,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 		}
-		rows, err := db.Query(r.Context(), `SELECT id,name,COALESCE((online_price*100)::bigint,0),online_published,online_pickup,online_delivery,online_shipping FROM products WHERE workspace_id=$1 AND status='active' AND id>$2 ORDER BY id LIMIT 100`, ws, after)
+		rows, err := db.Query(r.Context(), `SELECT id,name,(COALESCE(NULLIF(online_price,0),price)*100)::bigint,online_published,online_pickup,online_delivery,online_shipping FROM products WHERE workspace_id=$1 AND status='active' AND id>$2 ORDER BY id LIMIT 100`, ws, after)
 		if err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
@@ -65,8 +78,14 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Account render.AccountBar
 			Rows    []row
 			Next    int
+			Waiting int // priced products not yet online
+			Added   string
+			Open    bool // the public catalog is switched on
 		}
 		view.Account = accountBar(acct)
+		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
+			view.Added = strconv.Itoa(n)
+		}
 		for rows.Next() {
 			var p row
 			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping); err != nil {
@@ -81,6 +100,13 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		}
 		if len(view.Rows) == 100 {
 			view.Next = view.Rows[99].ID
+		}
+		rows.Close()
+		if err := db.QueryRow(r.Context(), `SELECT
+			(SELECT count(*) FROM products WHERE workspace_id=$1 AND status='active' AND NOT online_published AND COALESCE(NULLIF(online_price,0),price) > 0),
+			EXISTS (SELECT 1 FROM storefronts WHERE workspace_id=$1 AND enabled)`, ws).Scan(&view.Waiting, &view.Open); err != nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "publishing.html", view)

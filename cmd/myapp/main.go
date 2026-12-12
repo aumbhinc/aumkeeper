@@ -421,6 +421,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
+		// One catalog page asks for up to 100 pictures, so they have their
+		// own, larger allowance.
+		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
+		shopMux.Handle("GET /shop/{slug}/photo/{id}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicPhotoHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
 		checkoutKey := []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))
@@ -430,7 +434,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// Without the flag the checkout stays read-only: POST is not registered,
 		// so the mux answers 405 as it did before orders existed.
 		if ordersEnabled {
-			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled)))
+			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
 		}
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
@@ -449,7 +453,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
-		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain))
+		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, os.Getenv("STOREFRONT_ORDERS_ENABLED") == "true"))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
 		publishing := protect(handlers.NewPublishingHandler(pool))

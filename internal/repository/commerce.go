@@ -74,6 +74,19 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 	return err
 }
 
+// PublishCatalog puts every active, priced product that isn't online yet
+// into the store for pickup, at its online price or else its shop price. It
+// returns how many it added. It requires prior owner authorization.
+func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (int64, error) {
+	tag, err := db.Exec(ctx, `
+		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
+		online_pickup=TRUE, updated_at=now()
+		WHERE workspace_id=$1 AND status='active' AND NOT online_published
+		AND COALESCE(NULLIF(online_price,0), price) > 0
+	`, workspaceID)
+	return tag.RowsAffected(), err
+}
+
 // PublicProduct deliberately excludes costs, stock counts and internal notes.
 type PublicProduct struct {
 	ID          int
@@ -84,14 +97,18 @@ type PublicProduct struct {
 	Pickup      bool
 	Delivery    bool
 	Shipping    bool
+	// PhotoVersion changes when the picture does; 0 means no picture.
+	PhotoVersion int64
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
 func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID int) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
-		p.online_pickup,p.online_delivery,p.online_shipping
+		p.online_pickup,p.online_delivery,p.online_shipping,
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0)
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
 		AND p.online_price IS NOT NULL AND p.id>$2
 		ORDER BY p.id LIMIT 100
@@ -103,10 +120,23 @@ func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// PublicPhoto returns the picture of a product that an enabled store has
+// published: the small copy when there is one. pgx.ErrNoRows otherwise.
+func PublicPhoto(ctx context.Context, db CommerceDB, slug string, productID int) (data []byte, contentType string, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(i.thumb,i.data), CASE WHEN i.thumb IS NULL THEN i.content_type ELSE 'image/jpeg' END
+		FROM product_images i
+		JOIN products p ON p.id=i.product_id AND p.workspace_id=i.workspace_id
+		JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.enabled AND p.id=$2 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+	`, slug, productID).Scan(&data, &contentType)
+	return data, contentType, err
 }
