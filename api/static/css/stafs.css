@@ -22,7 +22,7 @@
    Body
 ---------------------------------*/
 body {
-    font-family: Arial, sans-serif;
+    font-family:var(--font);
     background: var(--color-clouds);
     color: var(--color-midnightblue);
     min-height: 100vh;

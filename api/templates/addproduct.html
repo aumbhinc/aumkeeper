@@ -28,7 +28,7 @@
 {{ $back := "/products" }}{{ if .ProductFromSale }}{{ $back = "/addorder" }}{{ end }}
 <main class="record-form product-form">
   <header class="form-header">
-    <h1>Add Product</h1>
+    <h1>Add product</h1>
     <a class="btn" href="{{ $back }}">Back to {{ if .ProductFromSale }}new sale{{ else }}products{{ end }}</a>
   </header>
 

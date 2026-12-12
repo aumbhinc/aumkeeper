@@ -21,7 +21,7 @@ never clash with a page's own styles.
 .appnav-side,.appnav-tabs,.appnav-account{
   --an-card:#fff;--an-text:#0b0c0e;--an-muted:#5f6672;--an-faint:#5f6672;--an-tint:var(--action);
   --an-hover:#f3f4f6;--an-sep:rgba(60,60,67,.14);--an-bar:rgba(246,247,249,.86);
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;
+  font-family:var(--font);-webkit-font-smoothing:antialiased;
 }
 @media (prefers-color-scheme:dark){
   .appnav-side,.appnav-tabs,.appnav-account{--an-card:#1c1c1e;--an-text:#f5f5f7;--an-muted:#a1a1a6;--an-faint:#a1a1a6;--an-tint:#78adff;--an-hover:#2c2c2e;--an-sep:rgba(84,84,88,.6);--an-bar:rgba(18,18,20,.86)}
@@ -71,11 +71,11 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
 .appnav-tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;display:flex;box-sizing:border-box;
   padding:0 4px env(safe-area-inset-bottom,0px);background:var(--an-bar);border-top:.5px solid var(--an-sep);
   -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
-.appnav-tabs a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px;font-size:10.5px;font-weight:500;color:var(--an-faint);min-width:0}
+.appnav-tabs a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px;font-size:13px;font-weight:500;color:var(--an-faint);min-width:0}
 .appnav-tabs a .ic{width:24px;height:24px}
 .appnav-tabs a[aria-current=page]{color:var(--an-tint)}
 .appnav-tabs a:active{opacity:.6}
-@media (max-height:480px) and (orientation:landscape){.appnav-tabs a{min-height:44px;font-size:10.5px;gap:0}}
+@media (max-height:480px) and (orientation:landscape){.appnav-tabs a{min-height:44px;font-size:13px;gap:0}}
 @media (min-width:1024px){.appnav-tabs{display:none}}
 @media (max-width:1023px){
   /* Room for the tab bar, and lift a page's own bottom toolbar above it. */

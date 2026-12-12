@@ -45,7 +45,7 @@ body {
     margin: 0;
     background: var(--commerce-bg);
     color: var(--commerce-text);
-    font: 1rem/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font:1rem/1.5 var(--font);
     overflow-wrap: anywhere;
 }
 
@@ -226,7 +226,6 @@ legend { padding: 0; font-weight: 650; }
     color: var(--commerce-muted);
     font-size: 3rem;
     font-weight: 700;
-    text-transform: uppercase;
 }
 .commerce-product h3 { font-size: 1rem; }
 .commerce-product .commerce-description {

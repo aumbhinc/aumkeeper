@@ -126,7 +126,7 @@ func TestStaffAddEditDelete(t *testing.T) {
 
 	// The edit page contains supported fields and no legacy identifier.
 	page := do(owner, http.MethodGet, editURL, nil).Body.String()
-	for _, want := range []string{"Edit Staff", "EMP-PRIVACY-TEST", `value="Jane"`, `value="18.50"`, `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
+	for _, want := range []string{"Edit staff", "EMP-PRIVACY-TEST", `value="Jane"`, `value="18.50"`, `action="` + editURL + `"`, `action="` + deleteURL + `"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("edit page missing %q", want)
 		}

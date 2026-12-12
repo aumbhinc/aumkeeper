@@ -19,7 +19,7 @@
 
 *{box-sizing:border-box;margin:0;padding:0}
 body{
-  font-family:Inter,Arial,sans-serif;
+  font-family:var(--font);
   background:var(--bg);
   color:var(--text);
 }
@@ -143,7 +143,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .staff-item .status{
   align-self:center;
   flex-shrink:0;
-  font-size:.75rem;
+  font-size:.8125rem;
   font-weight:600;
   padding:3px 8px;
   border-radius:999px;
@@ -232,8 +232,8 @@ nav.back a{color:var(--primary);text-decoration:none}
   <input type="hidden" name="staff_id" id="staff-id" value="">
   <div id="timer">Shift Time: 00:00:00</div>
   <div class="clock-buttons">
-    <button type="submit" name="action" value="in" id="clock-in" disabled>Clock In</button>
-    <button type="submit" name="action" value="out" id="clock-out" disabled>Clock Out</button>
+    <button type="submit" name="action" value="in" id="clock-in" disabled>Clock in</button>
+    <button type="submit" name="action" value="out" id="clock-out" disabled>Clock out</button>
   </div>
 </form>
 

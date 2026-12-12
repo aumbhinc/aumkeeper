@@ -26,7 +26,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
 form{margin:0}
@@ -122,11 +122,11 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .person .av{width:88px;height:88px;border-radius:44px;font-size:34px;margin:0 auto}
 .person h2{font-size:26px;font-weight:700;margin:12px 0 2px;letter-spacing:.005em}
 .person .role{color:var(--label-2);font-size:15px}
-.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--fill);color:var(--label-2);margin-top:8px}
 
 /* Contact buttons */
 .contact{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:18px 0 14px}
-.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:12.5px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
+.contact a,.contact span{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border-radius:12px;background:var(--fill-2);color:var(--tint);font-size:13px;font-weight:500;min-height:62px;justify-content:center;transition:transform .12s var(--ease)}
 .contact a:active{transform:scale(.96)}
 .contact span{color:var(--label-3)}
 .contact .ic{width:22px;height:22px}
@@ -258,7 +258,7 @@ a.fact span{color:var(--tint)}
 
 /* Bill to / details */
 .doc-meta{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0 6px;font-size:15px}
-.doc-meta small{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label-3);margin-bottom:4px}
+.doc-meta small{display:block;font-size:13px;font-weight:600;color:var(--label-3);margin-bottom:4px}
 .doc-meta strong{display:block}
 .doc-meta div div{color:var(--label-2);overflow-wrap:break-word}
 @media (max-width:520px){ .doc-meta{grid-template-columns:1fr} }
@@ -313,7 +313,7 @@ a.fact span{color:var(--tint)}
     </div>
     <div class="head-actions">
       <a class="btn" href="/orders">Orders</a>
-      <a class="btn primary" href="/addorder">New Order</a>
+      <a class="btn primary" href="/addorder">New order</a>
     </div>
   </div>
 
@@ -484,7 +484,7 @@ a.fact span{color:var(--tint)}
     {{ else }}
     <h2>No invoices yet</h2>
     <p>Create an invoice from an order to track what your customer owes and record payments.</p>
-    <a class="btn primary" href="/orders">Go to Orders</a>
+    <a class="btn primary" href="/orders">Go to orders</a>
     {{ end }}
   </div>
   {{ end }}
@@ -492,7 +492,7 @@ a.fact span{color:var(--tint)}
 
 <nav class="toolbar" aria-label="Actions">
   <a class="btn" href="/orders">Orders</a>
-  <a class="btn primary" href="/addorder">New Order</a>
+  <a class="btn primary" href="/addorder">New order</a>
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
