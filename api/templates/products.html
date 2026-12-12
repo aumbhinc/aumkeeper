@@ -131,6 +131,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
   .item:active{background:var(--card);transform:scale(.985)}
   .pic{width:100%;height:auto;aspect-ratio:1/1;border-radius:0}
   .pic .ph{font-size:56px}
+  .pic:not(:has(img)){aspect-ratio:auto;height:96px}
+  .pic:not(:has(img)) .ph{font-size:36px}
   .text{padding:12px 14px 0}
   .trail{padding:6px 14px 14px;justify-content:space-between}
   .trail-text{flex-direction:row;align-items:baseline;justify-content:space-between;width:100%}
@@ -244,7 +246,6 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   <div class="head">
     <h1 id="title">Products</h1>
     <div class="head-actions">
-      <a class="btn plain" href="/products/catalog">Share catalog</a>
       <a class="btn primary" href="/addproduct">Add product</a>
     </div>
   </div>
