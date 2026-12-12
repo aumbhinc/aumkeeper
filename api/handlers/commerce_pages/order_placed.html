@@ -28,10 +28,10 @@
         </ul>
         <dl class="commerce-totals">
             <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
+            <div class="commerce-total"><dt>Total due</dt><dd>{{ money .Total }}</dd></div>
         </dl>
     </section>
-    <p class="commerce-notice" role="status">Pay when you pick up.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
+    <p class="commerce-notice" role="status">Pay when your order is ready. The store will let you know.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
     {{ end }}
 
     {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
