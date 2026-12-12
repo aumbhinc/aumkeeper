@@ -17,6 +17,8 @@ import (
 type merchantStoreView struct {
 	Account  render.AccountBar
 	StoreURL string
+	// StoreAddress is StoreURL as people read it, without https://.
+	StoreAddress string
 	Error    string
 	Ordering bool
 	repository.Storefront
@@ -94,6 +96,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			if shopDomain != "" {
 				view.StoreURL = "https://" + s.Slug + "." + shopDomain + view.StoreURL
 			}
+			view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
 		}
 		renderPage(http.StatusOK, view)
 	})

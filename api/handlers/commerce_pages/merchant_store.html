@@ -13,7 +13,10 @@
             <h1>Online store</h1>
             <p>Name your store, then share its link.</p>
         </div>
-        <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+        <div class="commerce-actions">
+            {{ if .StoreURL }}<a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ end }}
+            <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+        </div>
     </header>
 
     <div class="commerce-columns">
@@ -47,12 +50,15 @@
         <section class="commerce-card commerce-stack" aria-labelledby="customer-experience">
             <h2 id="customer-experience">Your store link</h2>
             {{ if .StoreURL }}
-            <div class="commerce-stack commerce-links">
-                <button type="button" class="commerce-button" id="share" data-url="{{ .StoreURL }}" hidden>Share store link</button>
-                <a href="{{ .StoreURL }}">Open online storefront</a>
+            <p>Your store is live at <a class="commerce-link" href="{{ .StoreURL }}" target="_blank" rel="noopener"><strong>{{ .StoreAddress }}</strong><span class="commerce-sr-only"> (opens in a new tab)</span></a></p>
+            <div class="commerce-actions">
+                <a class="commerce-button commerce-secondary" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
+                <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share store link</button>
             </div>
             {{ else if .Error }}
             <p>Save your changes to see the storefront links.</p>
+            {{ else if .Slug }}
+            <p>Your store is hidden from customers. Turn on "Show my store to customers" and save to put it live.</p>
             {{ else }}
             <p>Save with "Show my store to customers" on to get your link.</p>
             {{ end }}

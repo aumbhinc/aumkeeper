@@ -102,7 +102,7 @@ func TestStorefrontHostRouting(t *testing.T) {
 		if !strings.Contains(page, `value="Edited storefront"`) || !strings.Contains(page, "Draft description") {
 			t.Fatal("the storefront form lost submitted values")
 		}
-		if strings.Contains(page, "Open online storefront") {
+		if strings.Contains(page, "View live store") {
 			t.Fatal("an unsaved URL should not produce storefront links")
 		}
 	})
