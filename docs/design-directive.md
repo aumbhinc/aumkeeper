@@ -42,6 +42,18 @@ Don't build pages that only display database fields.
 Every page must answer: *does this make the user's work meaningfully easier
 while helping the business reach its goal?* If not, redesign it.
 
+## Color
+
+All color follows `docs/color.md`: navy for actions, pomegranate (brand)
+and sunflower (wins) as subtle accents, ink for money, and status colors
+that always come with an icon and a word.
+
+## Type, spacing and controls
+
+All text, spacing, touch targets, icons and motion follow
+`docs/type-and-layout.md`: the system font, 17px body text (16px minimum),
+50–75 character lines, a 4px spacing scale and 44px tap targets.
+
 ## Commerce and public experiences
 
 Merchant settings, publishing, storefront, cart, checkout and confirmation
