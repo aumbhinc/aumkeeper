@@ -35,7 +35,7 @@ func TestTenantIsolationProductsCustomersAndStock(t *testing.T) {
 
 	secretProduct, err := products.Create(ctx, domain.Product{
 		WorkspaceID: owner.ID,
-		SKU: "ISOLATION-A", Name: "Tenant A secret stock",
+		SKU:         "ISOLATION-A", Name: "Tenant A secret stock",
 		Category: "Grocery", Unit: "each",
 		Price: 12, Cost: 5, StockQuantity: 10,
 		Status: domain.ProductStatusActive,
