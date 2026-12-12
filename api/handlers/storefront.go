@@ -65,3 +65,29 @@ func NewPublicStorefrontHandler(db repository.CommerceDB) http.Handler {
 		_, _ = w.Write(buf.Bytes())
 	})
 }
+
+// NewPublicPhotoHandler serves the pictures of published products.
+func NewPublicPhotoHandler(db repository.CommerceDB) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		data, contentType, err := repository.PublicPhoto(r.Context(), db, r.PathValue("slug"), id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Picture temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		// Short, so a product taken down disappears within the hour.
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(data)
+	})
+}

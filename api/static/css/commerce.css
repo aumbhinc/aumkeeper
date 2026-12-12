@@ -204,3 +204,38 @@ legend { padding: 0; font-weight: 650; }
 .commerce-quantity {
     max-inline-size: 100%;
 }
+
+/* Catalog: photo cards, two across on a phone. */
+.commerce-catalog { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 12px; }
+@media (min-width: 40rem) {
+    .commerce-catalog { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--commerce-gap); }
+}
+.commerce-product { padding: 0 12px 12px; overflow: hidden; gap: 8px; }
+.commerce-photo {
+    display: grid;
+    place-items: center;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    aspect-ratio: 1;
+    object-fit: cover;
+    background: var(--commerce-tint);
+    color: var(--commerce-muted);
+    font-size: 3rem;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+.commerce-product h3 { font-size: 1rem; }
+.commerce-product .commerce-description {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+.commerce-product .commerce-quantity { margin-top: auto; }
+.commerce-cartbar {
+    position: sticky;
+    bottom: 0;
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--commerce-bg);
+}
+.commerce-cartbar .commerce-button { flex: 1; }

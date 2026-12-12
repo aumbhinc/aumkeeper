@@ -421,6 +421,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool)))
+		// One catalog page asks for up to 100 pictures, so they have their
+		// own, larger allowance.
+		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
+		shopMux.Handle("GET /shop/{slug}/photo/{id}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicPhotoHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool)))
 		checkoutKey := []byte(os.Getenv("CHECKOUT_SIGNING_KEY"))
