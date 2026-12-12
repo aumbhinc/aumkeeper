@@ -289,3 +289,8 @@ legend { padding: 0; font-weight: 650; }
 .commerce-lines .commerce-quantity { width: 8.5rem; align-self: center; }
 .commerce-shop-head { flex-wrap: nowrap; align-items: flex-start; }
 .commerce-shop-head > div { flex: 1 1 0; min-width: 0; }
+
+/* Keep each amount beside its label, even on the narrowest phone. */
+.commerce-totals div { flex-wrap: nowrap; }
+.commerce-totals dt { flex: 1 1 0; }
+.commerce-lines li > span:first-child { flex: 1 1 8rem; }

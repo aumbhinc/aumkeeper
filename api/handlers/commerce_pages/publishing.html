@@ -17,7 +17,7 @@
     </header>
 
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
-    {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a class="commerce-link" href="/online-store">Turn on your store</a>.</p>{{ end }}
+    {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
     {{ if .Waiting }}
     <form class="commerce-card commerce-stack" method="post">
         <input type="hidden" name="action" value="all">
