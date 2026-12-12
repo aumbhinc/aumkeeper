@@ -6,65 +6,82 @@
     <title>Online store | AumKeeper</title>
 </head>
 <body>
-<main class="commerce-page">
+<main class="commerce-page commerce-narrow">
     {{ template "merchant_nav" .Account }}
     <header class="commerce-heading">
         <div>
             <h1>Online store</h1>
-            <p>Name your store, then share its link.</p>
-        </div>
-        <div class="commerce-actions">
-            {{ if .StoreURL }}<a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ end }}
-            <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+            <p>Sell your products online. Customers order for pickup{{ if not .Ordering }} once ordering is switched on{{ end }}, and each order is emailed to you.</p>
         </div>
     </header>
 
-    <div class="commerce-columns">
-        <form class="commerce-card commerce-stack" method="post">
-            {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
-            <label class="commerce-field">
-                Store name
-                <input name="name" required maxlength="120" value="{{ .DisplayName }}">
-            </label>
-            <label class="commerce-field">
-                Web address
-                <input name="slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
-                    autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint" value="{{ .Slug }}">
-                <span class="commerce-muted" id="store-url-hint">Short and easy to say, like joes-market. Lowercase letters, numbers and hyphens.</span>
-            </label>
-            <label class="commerce-field">
-                About your store (optional)
-                <textarea name="description" maxlength="2000" rows="4">{{ .Description }}</textarea>
-            </label>
-            <label class="commerce-field">
-                Email for orders and questions
-                <input type="email" name="email" maxlength="254" value="{{ .ContactEmail }}">
-            </label>
-            <label class="commerce-check">
-                <input type="checkbox" name="enabled" value="yes" {{ if or .Enabled (not .Slug) }}checked{{ end }}>
-                Show my store to customers
-            </label>
-            <div class="commerce-actions"><button class="commerce-button">Save</button></div>
-        </form>
+    {{ if .Saved }}<p class="commerce-notice commerce-saved" role="status">Saved.</p>{{ end }}
 
-        <section class="commerce-card commerce-stack" aria-labelledby="customer-experience">
-            <h2 id="customer-experience">Your store link</h2>
-            {{ if .StoreURL }}
-            <p>Your store is live at <a class="commerce-link" href="{{ .StoreURL }}" target="_blank" rel="noopener"><strong>{{ .StoreAddress }}</strong><span class="commerce-sr-only"> (opens in a new tab)</span></a></p>
-            <div class="commerce-actions">
-                <a class="commerce-button commerce-secondary" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
-                <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share store link</button>
-            </div>
-            {{ else if .Error }}
-            <p>Save your changes to see the storefront links.</p>
-            {{ else if .Slug }}
-            <p>Your store is hidden from customers. Turn on "Show my store to customers" and save to put it live.</p>
-            {{ else }}
-            <p>Save with "Show my store to customers" on to get your link.</p>
-            {{ end }}
-            <p class="commerce-muted">{{ if .Ordering }}Customers order for pickup and pay when the order is ready. Contact them when it is. Each new order is emailed to you and listed in <a href="/orders">Orders</a>.{{ else }}Customers can browse and preview pickup totals. Ordering is not switched on yet.{{ end }}</p>
-        </section>
-    </div>
+    {{ if .StoreURL }}
+    <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
+        <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>Your store is live</p>
+        <a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>
+        <div class="commerce-actions">
+            <a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
+            <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share link</button>
+            <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+        </div>
+    </section>
+    {{ else if .Error }}
+    {{ else if .Slug }}
+    <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
+        <p class="store-state hidden-store" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>Your store is hidden</p>
+        <p class="commerce-muted">Customers can't see it yet. Put it live when your products are ready.</p>
+        <div class="commerce-actions">
+            <form method="post">
+                <input type="hidden" name="name" value="{{ .DisplayName }}">
+                <input type="hidden" name="slug" value="{{ .Slug }}">
+                <input type="hidden" name="description" value="{{ .Description }}">
+                <input type="hidden" name="email" value="{{ .ContactEmail }}">
+                <input type="hidden" name="enabled" value="yes">
+                <button class="commerce-button">Put my store live</button>
+            </form>
+            <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+        </div>
+    </section>
+    {{ else }}
+    <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
+        <h2 id="store-state">Get your store online in two steps</h2>
+        <ol class="store-steps">
+            <li>Name your store and pick its web address below, then save.</li>
+            <li>Choose which products customers can order.</li>
+        </ol>
+    </section>
+    {{ end }}
+
+    <form class="commerce-card commerce-stack" method="post" aria-labelledby="store-details">
+        <h2 id="store-details">Store details</h2>
+        {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+        <label class="commerce-field">
+            Store name
+            <input name="name" required maxlength="120" autocomplete="organization" value="{{ .DisplayName }}">
+        </label>
+        <label class="commerce-field">
+            Web address
+            <input name="slug" id="store-slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
+                autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
+            <span class="commerce-muted" id="store-url-hint">Short and easy to say, like joes-market. Lowercase letters, numbers and hyphens.</span>
+            <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
+        </label>
+        <label class="commerce-field">
+            <span>About your store <span class="commerce-optional">(optional)</span></span>
+            <textarea name="description" maxlength="2000" rows="3" placeholder="Fresh coffee, snacks and groceries on Main Street.">{{ .Description }}</textarea>
+        </label>
+        <label class="commerce-field">
+            <span>Email for customer questions <span class="commerce-optional">(optional)</span></span>
+            <input type="email" name="email" maxlength="254" autocomplete="email" value="{{ .ContactEmail }}">
+        </label>
+        <label class="commerce-check">
+            <input type="checkbox" name="enabled" value="yes" {{ if or .Enabled (not .Slug) }}checked{{ end }}>
+            Show my store to customers
+        </label>
+        <div class="commerce-actions"><button class="commerce-button">Save</button></div>
+    </form>
 </main>
 <script>
 var share = document.getElementById("share");
@@ -74,6 +91,13 @@ if (share && (navigator.share || navigator.clipboard)) {
         var url = new URL(share.getAttribute("data-url"), location.href).href;
         if (navigator.share) { navigator.share({ url: url }).catch(function () {}); return; }
         navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
+    });
+}
+var slug = document.getElementById("store-slug"), preview = document.getElementById("store-url-preview");
+if (slug && preview) {
+    slug.addEventListener("input", function () {
+        var v = slug.value.trim().toLowerCase(), d = preview.getAttribute("data-domain");
+        preview.textContent = v ? "Your link: " + (d ? v + "." + d + "/shop/" + v : "/shop/" + v) : "";
     });
 }
 </script>
