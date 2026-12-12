@@ -55,9 +55,8 @@ func (g GuestPickup) validate() error {
 	return nil
 }
 
-// CreateGuestPickup creates a new guest customer and open unpaid order in
-// one transaction. Existing email identities are not silently linked or
-// modified; a conflicting customer email fails closed until verified.
+// CreateGuestPickup creates an open unpaid order in one transaction, adding
+// a guest customer unless the store already has one with that email.
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
@@ -84,12 +83,24 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, err
 	}
+	// A returning customer keeps one record. The email is not verified, so
+	// that record is never changed, and what was typed goes on the order.
+	// The workspace lock above stops two checkouts adding the same email.
+	notes := "Online pickup — payment due at pickup"
 	var customer int
-	if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id,first_name,email,phone_number,status,price_level) VALUES ($1,$2,$3,$4,'active','retail') RETURNING id`, g.WorkspaceID, g.Name, g.Email, g.Phone).Scan(&customer); err != nil {
+	err = tx.QueryRow(ctx, `SELECT id FROM customers WHERE workspace_id=$1 AND lower(email)=lower($2) ORDER BY id LIMIT 1`, g.WorkspaceID, g.Email).Scan(&customer)
+	switch {
+	case err == nil:
+		notes += "\nMatched to an existing customer by email (not verified). Entered at checkout: " + g.Name + ", " + g.Phone
+	case errors.Is(err, pgx.ErrNoRows):
+		if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id,first_name,email,phone_number,status,price_level) VALUES ($1,$2,$3,$4,'active','retail') RETURNING id`, g.WorkspaceID, g.Name, g.Email, g.Phone).Scan(&customer); err != nil {
+			return domain.Order{}, err
+		}
+	default:
 		return domain.Order{}, err
 	}
 	now := time.Now().UTC()
-	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: "Online pickup — payment due at pickup"}
+	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: notes}
 	for _, item := range g.Items {
 		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity})
 	}

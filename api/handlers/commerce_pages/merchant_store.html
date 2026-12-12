@@ -50,15 +50,15 @@
             <div class="commerce-stack commerce-links">
                 <a href="{{ .StoreURL }}">Open online storefront</a>
                 <a href="{{ .StoreURL }}/cart">View shopping cart</a>
-                <a href="{{ .StoreURL }}/cart/checkout">Preview pickup checkout</a>
+                <a href="{{ .StoreURL }}/cart/checkout">{{ if .Ordering }}Pickup checkout{{ else }}Preview pickup checkout{{ end }}</a>
             </div>
-            <p>Add products to your cart before previewing checkout.</p>
+            <p>Share the storefront link with your customers.</p>
             {{ else if .Error }}
             <p>Save your changes to see the storefront links.</p>
             {{ else }}
             <p>Save and enable your public catalog to preview the customer experience.</p>
             {{ end }}
-            <p class="commerce-muted">The public catalog supports browsing and previewing pickup totals.</p>
+            <p class="commerce-muted">{{ if .Ordering }}Customers order for pickup and pay at your store. Each new order is emailed to you and listed in <a class="commerce-link" href="/orders">Orders</a>.{{ else }}Customers can browse and preview pickup totals. Ordering is not switched on yet.{{ end }}</p>
         </section>
     </div>
 </main>
