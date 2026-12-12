@@ -14,7 +14,7 @@
         </div>
     </header>
 
-    {{ if not .CanSubmit }}<p class="commerce-notice" id="preview-note">Checkout is in preview. No contact information is collected and no order can be placed yet.</p>{{ end }}
+    {{ if not .CanSubmit }}<p class="commerce-notice" id="preview-note">Pickup orders are unavailable. You can review your cart, but you can’t enter contact details or place an order yet.</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
@@ -35,7 +35,7 @@
 
     {{ if .CanSubmit }}
     <form method="post" class="commerce-card commerce-stack" aria-labelledby="contact-heading">
-        <h2 id="contact-heading">Your details</h2>
+        <h2 id="contact-heading">Contact information</h2>
         <input type="hidden" name="quote" value="{{ .Quote }}">
         <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name"></label>
         <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
@@ -43,16 +43,6 @@
         <button class="commerce-button" type="submit">Place order · {{ money .Total }}</button>
         <p class="commerce-muted commerce-small commerce-center">No payment now. Pay when your order is ready.</p>
     </form>
-    {{ else }}
-    <section class="commerce-card commerce-stack" aria-labelledby="contact-heading">
-        <h2 id="contact-heading">Contact information</h2>
-        <fieldset class="commerce-stack" disabled aria-describedby="preview-note">
-            <label class="commerce-field">Full name <input autocomplete="name"></label>
-            <label class="commerce-field">Email <input type="email" autocomplete="email"></label>
-            <label class="commerce-field">Phone <input type="tel" autocomplete="tel"></label>
-        </fieldset>
-        <div class="commerce-actions"><button class="commerce-button" disabled aria-describedby="preview-note">Place pickup order</button></div>
-    </section>
     {{ end }}
 </main>
 </body>

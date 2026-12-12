@@ -24,7 +24,7 @@ type cartLine struct {
 
 // Cart quantities persist in a tenant-path cookie; all values remain untrusted.
 // No stock is reserved and no order is created here.
-func NewCartHandler(db repository.CommerceDB) http.Handler {
+func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		slug := r.PathValue("slug")
@@ -51,7 +51,8 @@ func NewCartHandler(db repository.CommerceDB) http.Handler {
 			Slug     string
 			Lines    []cartLine
 			Subtotal int64
-		}{Slug: store.Slug}
+			Ordering bool
+		}{Slug: store.Slug, Ordering: ordering}
 		items, err := parseCartQuantities(r.PostForm)
 		if err != nil {
 			http.Error(w, "Invalid cart quantities", http.StatusBadRequest)

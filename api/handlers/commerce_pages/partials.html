@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/css/tokens.css?v=fa9db4f1">
-<link rel="stylesheet" href="/static/css/commerce.css">
+<link rel="stylesheet" href="/static/css/commerce.css?v=8a0ca4c2">
 {{ end }}
 
 {{/* Turns quantity boxes into tap buttons. Without script the boxes still work. */}}
@@ -43,7 +43,7 @@
 
 {{ define "merchant_nav" }}
 <nav class="commerce-nav" aria-label="Workspace">
-    <a class="commerce-brand" href="/dashboard"><span class="commerce-logo" aria-hidden="true">A</span>{{ with .WorkspaceName }}{{ . }}{{ else }}AumKeeper{{ end }}</a>
+    <a class="commerce-brand" href="/dashboard"><svg width="12" height="20" viewBox="0 0 12 20" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M10 2 2 10l8 8"/></svg>Dashboard</a>
     <a href="/products">Products</a>
     <a href="/orders">Orders</a>
 </nav>

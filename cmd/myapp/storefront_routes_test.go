@@ -29,6 +29,7 @@ func TestStorefrontStylesheetRouting(t *testing.T) {
 	}{
 		{"aumkeeper.test", storefrontStylesheet, http.StatusOK},
 		{"sample.shops.aumkeeper.test", storefrontStylesheet, http.StatusOK},
+		{"sample.shops.aumkeeper.test", storefrontTokens, http.StatusOK},
 		{"sample.shops.aumkeeper.test", "/static/css/auth.css", http.StatusNotFound},
 		{"shops.aumkeeper.test", storefrontStylesheet, http.StatusNotFound},
 	} {
@@ -39,9 +40,13 @@ func TestStorefrontStylesheetRouting(t *testing.T) {
 			if rec.Code != tt.want {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
 			}
+			marker := ".commerce-page"
+			if tt.path == storefrontTokens {
+				marker = "--font:"
+			}
 			if tt.want == http.StatusOK && (!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") ||
-				!strings.Contains(rec.Body.String(), ".commerce-page")) {
-				t.Fatal("response did not contain the commerce stylesheet")
+				!strings.Contains(rec.Body.String(), marker)) {
+				t.Fatal("response did not contain the requested stylesheet")
 			}
 		})
 	}

@@ -12,6 +12,7 @@ import (
 )
 
 const storefrontStylesheet = "/static/css/commerce.css"
+const storefrontTokens = "/static/css/tokens.css"
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -106,7 +107,7 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case storefrontStylesheet, path, path + "/cart", path + "/cart/checkout":
+	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout":
 	default:
 		if !strings.HasPrefix(r.URL.EscapedPath(), path+"/photo/") {
 			storefrontNotFound(w, r)

@@ -8,7 +8,7 @@ import (
 
 func TestCommercePreviewSecurity(t *testing.T) {
 	for name, h := range map[string]http.Handler{
-		"storefront": NewPublicStorefrontHandler(nil),
+		"storefront": NewPublicStorefrontHandler(nil, false),
 		"checkout":   NewGuestCheckoutHandler(nil),
 	} {
 		t.Run(name, func(t *testing.T) {

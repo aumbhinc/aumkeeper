@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func NewPublicStorefrontHandler(db repository.CommerceDB) http.Handler {
+func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -51,8 +51,9 @@ func NewPublicStorefrontHandler(db repository.CommerceDB) http.Handler {
 		view := struct {
 			Store    repository.Storefront
 			Products []repository.PublicProduct
+			Ordering bool
 			Next     int
-		}{Store: store, Products: products}
+		}{Store: store, Products: products, Ordering: ordering}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 		}

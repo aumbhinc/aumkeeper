@@ -24,7 +24,7 @@ func TestGuestCheckoutTemplateOrderForm(t *testing.T) {
 	}
 
 	live := render(true)
-	for _, want := range []string{`<form method="post"`, `name="quote" value="quote-token"`, `name="email" type="email"`, `class="commerce-button" type="submit"`} {
+	for _, want := range []string{`<form method="post"`, `name="quote" value="quote-token"`, `name="name" required`, `name="email" type="email"`, `name="phone" type="tel"`, `class="commerce-button" type="submit"`} {
 		if !strings.Contains(live, want) {
 			t.Errorf("live form missing %q", want)
 		}
@@ -34,7 +34,7 @@ func TestGuestCheckoutTemplateOrderForm(t *testing.T) {
 	}
 
 	preview := render(false)
-	if strings.Contains(preview, `<form method="post"`) || !strings.Contains(preview, `disabled aria-describedby="preview-note"`) {
+	if strings.Contains(preview, `<form method="post"`) || strings.Contains(preview, `<input`) || !strings.Contains(preview, `id="preview-note"`) {
 		t.Error("preview page should not offer a submit form")
 	}
 }
