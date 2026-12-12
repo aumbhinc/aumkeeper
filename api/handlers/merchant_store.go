@@ -19,8 +19,11 @@ type merchantStoreView struct {
 	StoreURL string
 	// StoreAddress is StoreURL as people read it, without https://.
 	StoreAddress string
-	Error        string
-	Ordering     bool
+	// ShopDomain builds the live address preview; Saved confirms a save.
+	ShopDomain string
+	Saved      bool
+	Error      string
+	Ordering   bool
 	repository.Storefront
 }
 
@@ -38,6 +41,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 		renderPage := func(status int, view merchantStoreView) {
 			view.Account = account
 			view.Ordering = len(ordering) > 0 && ordering[0]
+			view.ShopDomain = shopDomain
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(status)
 			_ = commercePages.ExecuteTemplate(w, "merchant_store.html", view)
@@ -81,7 +85,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				showError(http.StatusServiceUnavailable, "Store settings are temporarily unavailable. Please try again or contact support.")
 				return
 			}
-			http.Redirect(w, r, "/online-store", http.StatusSeeOther)
+			http.Redirect(w, r, "/online-store?saved=1", http.StatusSeeOther)
 			return
 		}
 		s := repository.Storefront{WorkspaceID: ws}
@@ -90,7 +94,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := merchantStoreView{Storefront: s}
+		view := merchantStoreView{Storefront: s, Saved: r.URL.Query().Get("saved") == "1"}
 		if s.Enabled {
 			view.StoreURL = "/shop/" + s.Slug
 			if shopDomain != "" {
