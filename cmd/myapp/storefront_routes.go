@@ -65,9 +65,17 @@ func (hosts storefrontHosts) route(app, shops http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The edge preserves Host. Forwarded host headers cannot select a shop.
 		host := requestHostname(r.Host)
-		if hosts.shopDomain != "" && inStorefrontDomain(host, hosts.shopDomain) && !hosts.servesApp(host) {
-			hosts.serveSubdomain(w, r, shops, host)
-			return
+		if hosts.shopDomain != "" && inStorefrontDomain(host, hosts.shopDomain) {
+			if !hosts.servesApp(host) {
+				hosts.serveSubdomain(w, r, shops, host)
+				return
+			}
+			// www and the other reserved names send visitors to the app's
+			// own host, so there is one copy of the app and one sign-in.
+			if host != hosts.app {
+				http.Redirect(w, r, "https://"+hosts.app+r.URL.RequestURI(), http.StatusPermanentRedirect)
+				return
+			}
 		}
 		if r.URL.Path == "/shop" || strings.HasPrefix(r.URL.Path, "/shop/") {
 			if host == "" || (host != hosts.app && !(hosts.devLoopback && isLoopbackHost(host))) {
