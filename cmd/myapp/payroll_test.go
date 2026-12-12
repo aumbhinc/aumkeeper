@@ -12,6 +12,7 @@ import (
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -78,6 +79,7 @@ func TestPayrollFlow(t *testing.T) {
 	mux.Handle("/payroll/", ph)
 	mux.Handle("/ledger", handlers.NewLedgerHandler(r, ledger))
 	owner := newAccount(t, ctx, pool, "owner@example.com")
+	owner.Role = domain.RoleOwner
 	h := asAccount(owner, mux)
 
 	start := svc.LastFullWeek(context.Background())
