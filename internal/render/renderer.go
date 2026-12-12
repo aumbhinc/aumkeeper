@@ -471,6 +471,9 @@ type DashboardView struct {
 	Overdue         string // "" when nothing is past due
 	RecentOrders    []DashboardOrder
 
+	// BestDay: today's net sales are the best of the last 7 days (a win).
+	BestDay bool
+
 	// Attention lists what needs someone today; empty means all caught up.
 	Attention []AttentionItem
 

@@ -143,8 +143,8 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	member := alice
 	member.Role = domain.RoleMember
 	body = view(member)
-	expect("member", body, "Jane Doe", "1 shift open over 12 hours", "Clock In")
-	refuse("member", body, "Sales today", "Owed to you", "Recent orders", "Carl Client", "past due", "New Order")
+	expect("member", body, "Jane Doe", "1 shift open over 12 hours", "Clock in")
+	refuse("member", body, "Sales today", "Owed to you", "Recent orders", "Carl Client", "past due", "New order")
 
 	// Members can't hide the owner's guide; owners can, for good, and the
 	// general checklist comes back.
