@@ -547,7 +547,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))
-	productsHandler := protect(handlers.NewProductsHandler(renderer, productService))
+	products := handlers.NewProductsHandler(renderer, productService)
+	if pool != nil {
+		products.Online = pool
+	}
+	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
 	mux.Handle("/products/", productsHandler)
 	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))

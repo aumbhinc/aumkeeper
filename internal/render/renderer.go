@@ -1418,10 +1418,22 @@ type ProductDetailView struct {
 
 	Sales []SalesRow
 
+	// Online is nil when the viewer can't manage the online store.
+	Online *ProductOnlineView
+
 	Notice string
 	Error  string
 	// Section names the part of the page an error belongs to.
 	Section string
+}
+
+// ProductOnlineView is the product page's online store section.
+type ProductOnlineView struct {
+	Published, Pickup bool
+	Price             string
+	Slug              string // empty until the store is set up
+	StoreEnabled      bool
+	Active            bool // only active products show in the store
 }
 
 // Choice is a choice in a select, and whether it's the current one.

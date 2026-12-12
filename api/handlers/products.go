@@ -15,6 +15,7 @@ import (
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -24,6 +25,8 @@ import (
 type ProductsHandler struct {
 	Renderer       *render.Renderer
 	ProductService *services.ProductService // nil when no database is configured
+	// Online is the online store's database; nil hides it on product pages.
+	Online repository.CommerceDB
 }
 
 func NewProductsHandler(r *render.Renderer, svc *services.ProductService) *ProductsHandler {
