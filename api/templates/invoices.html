@@ -12,7 +12,7 @@
 :root{
   --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
   --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
-  --tint:#0a66ff; --tint-press:#0050d6; --green:#11845b; --orange:#c25400; --red:#d70015;
+  --tint:var(--action); --tint-press:var(--action-hover); --green:var(--done); --orange:var(--soon); --red:var(--problem);
   --bar:rgba(246,247,249,.82); --scrim:rgba(0,0,0,.32); --radius:14px; --ease:cubic-bezier(.32,.72,0,1);
   --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
 }
@@ -84,7 +84,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 @media (min-width:1024px){ .item[aria-current="true"]{background:color-mix(in srgb,var(--tint) 12%,transparent)} }
 .item:focus-visible{outline-offset:-3px;border-radius:var(--radius)}
 .av{position:relative;width:44px;height:44px;border-radius:22px;flex:none;display:grid;place-items:center;font-size:16px;font-weight:600;color:#fff;background:linear-gradient(135deg,#a3aab6,#79808c)}
-.av.active{background:linear-gradient(135deg,#7aa7ff,#3d6fe0)}
+.av.active{background:var(--action)}
 .item.inactive .av{opacity:.45}
 .item .body{flex:1;min-width:0}
 .item .name{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

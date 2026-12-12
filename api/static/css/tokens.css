@@ -1,0 +1,119 @@
+/* AumKeeper design tokens: the one source of colors, type and spacing.
+   Rules and reasons: docs/color.md and docs/type-and-layout.md.
+   Linked as /static/css/tokens.css?v=<first 8 hex of this file's sha256>;
+   api/tokens_test.go fails if a link's version doesn't match. Static files
+   are cached for a week, so the version is what makes changes reach users. */
+:root {
+  /* Action: navy is the only action color. */
+  --action: #1e3a8a;
+  --action-hover: #172e6e;
+  --on-action: #ffffff;
+  --action-soft: #e8edf8;
+
+  /* Brand accents, used sparingly. */
+  --brand: #b0262f;
+  --win: #ffc512;
+  --on-win: #1f1600;
+  --win-soft: #fff6d6;
+  --on-win-soft: #5c4300;
+
+  /* Neutrals. Money and numbers use --text. */
+  --text: #0b0c0e;
+  --text-muted: #5f6672;
+  --bg: #ffffff;
+  --bg-2: #f6f7f9;
+  --line: #e6e8ec;
+  --field-border: #8b929d;
+  --focus: #1e3a8a;
+
+  /* Status: always with an icon and a word. */
+  --problem: #b91c1c;
+  --problem-soft: #fef2f2;
+  --soon: #c2410c;
+  --soon-soft: #fff7ed;
+  --done: #166534;
+  --done-soft: #e3f6ee;
+  --review: #5b21b6;
+  --review-soft: #f5f3ff;
+
+  /* Charts: never the status colors. */
+  --chart-1: #1e3a8a;
+  --chart-2: #0e7490;
+  --chart-3: #7c3aed;
+  --chart-4: #b45309;
+  --chart-5: #64748b;
+
+  /* Type: the device's own font; mono only for codes. */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --text-display: clamp(2.25rem, 6vw, 4rem);
+  --text-h1: 2rem;
+  --text-h2: 1.5rem;
+  --text-h3: 1.25rem;
+  --text-body: 1.0625rem;
+  --text-small: 0.9375rem;
+  --text-caption: 0.8125rem;
+  --leading-body: 1.5;
+  --leading-tight: 1.15;
+  --measure: 66ch;
+
+  /* Spacing: 4px base. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+
+  /* Shape and touch. */
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --tap: 44px;
+
+  /* Motion. */
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  --dur: 200ms;
+}
+
+@media (max-width: 640px) {
+  :root { --text-h1: 1.75rem; }
+}
+
+/* Dark values apply only on pages that opt in with class="dark-ready" on
+   <html>, so pages not yet designed for dark mode never half-switch. */
+@media (prefers-color-scheme: dark) {
+  :root.dark-ready {
+    --action: #b8cfff;
+    --action-hover: #d4e2ff;
+    --on-action: #0b0c0e;
+    --action-soft: #1e2a44;
+    --brand: #ff6b7d;
+    --win: #ffd34d;
+    --on-win: #0b0c0e;
+    --win-soft: #3a2e00;
+    --on-win-soft: #ffd34d;
+    --text: #f5f5f7;
+    --text-muted: #a1a1a6;
+    --bg: #1c1c1e;
+    --bg-2: #2c2c2e;
+    --line: #3a3a3c;
+    --field-border: #8e8e93;
+    --focus: #b8cfff;
+    --problem: #fca5a5;
+    --problem-soft: #3a1416;
+    --soon: #fdba74;
+    --soon-soft: #3a2412;
+    --done: #86efac;
+    --done-soft: #0f2e1a;
+    --review: #c4b5fd;
+    --review-soft: #2e1f5e;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur: 0ms; }
+}
