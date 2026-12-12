@@ -68,7 +68,10 @@ func TestGuestPickupIntegration(t *testing.T) {
 			WorkspaceID:   a.ID,
 			Slug:          "shop-a",
 			Name:          "Ana Lee",
-			Email:         "ana@example.test",
+			// Each order gets its own customer email. A second customer with
+			// the same email is refused by the database, which is a separate
+			// case from the ones tested here.
+			Email:         token[:8] + "@example.test",
 			Phone:         "555-0100",
 			Token:         token,
 			ExpectedCents: expected,
