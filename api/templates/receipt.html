@@ -95,6 +95,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <div class="row2">
       <button type="button" class="secondary" id="print">{{ icon "receipt" }}Print receipt</button>
       {{ with $rc.PDFURL }}<a class="secondary" href="{{ . }}">{{ icon "mail" }}Invoice PDF</a>{{ else }}<a class="secondary" href="/orders?id={{ $o.ID }}">View order</a>{{ end }}
+      <a class="secondary" href="/addorder?repeat={{ $o.ID }}">Repeat order</a>
     </div>
   </div>
 

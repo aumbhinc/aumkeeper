@@ -351,6 +351,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   <div class="note-ok" id="restored" role="status" hidden><span>We kept the sale that was in progress.</span><button type="button" class="btn-quiet" id="discardDraft">Start over</button></div>
 
+        {{ with $v.RepeatNotes }}<div class="note-ok" role="status" id="repeatNotes">{{ range . }}<div>{{ . }}</div>{{ end }}</div>{{ end }}
         {{ if $v.NewProductID }}
         <p class="note-ok" id="newProductNotice" role="status">Product saved. Tap Add to put it in this sale.{{ if $v.ProductImageFailed }} The photo could not be saved.{{ end }}</p>
         {{ end }}

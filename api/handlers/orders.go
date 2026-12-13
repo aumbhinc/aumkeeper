@@ -58,7 +58,8 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("error") == "tax" {
 			errs = map[string]string{"form": "Enter a sales tax rate from 0 to 30, such as 8.25."}
 		}
-		h.renderForm(w, r, http.StatusOK, form, errs)
+		form, repeatNotes := h.repeatOrder(r, form)
+		h.renderFormWithNotes(w, r, http.StatusOK, form, errs, repeatNotes)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
 	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
@@ -555,6 +556,11 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, form render.OrderForm, errs map[string]string) {
+	h.renderFormWithNotes(w, r, status, form, errs, nil)
+}
+
+// renderFormWithNotes is renderForm with notes about a repeated order.
+func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Request, status int, form render.OrderForm, errs map[string]string, notes []string) {
 	data := &render.RenderData{
 		Title:       "New sale",
 		Description: "Ring up a sale or place an order for a customer",
@@ -566,6 +572,7 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 		form.Token = newFormToken()
 	}
 	view.Form = form
+	view.RepeatNotes = notes
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}
