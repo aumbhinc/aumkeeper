@@ -71,13 +71,13 @@ $("file").onchange = async (e) => {
   try {
     let im = await createImageBitmap(f),
       c = document.createElement("canvas"),
-      r = Math.min(1, 2100 / Math.max(im.width, im.height));
+      r = Math.min(1, 1600 / Math.max(im.width, im.height));
     c.width = im.width * r;
     c.height = im.height * r;
     c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-    let res = await fetch("/scan", {
+    let res = await fetch("scan", {
       method: "POST",
-      body: await new Promise((done) => c.toBlob(done, "image/jpeg", 0.94)),
+      body: await new Promise((done) => c.toBlob(done, "image/jpeg", 0.78)),
     });
     if (!res.ok) throw Error();
     closeDraft();

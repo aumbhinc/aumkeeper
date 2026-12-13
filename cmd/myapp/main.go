@@ -496,6 +496,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
+	if os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "" {
+		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
+		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
+		mux.Handle("POST /assistant/guide", httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(guide, budget)))
+	}
+	practice := http.HandlerFunc(handlers.AskPractice)
+	mux.Handle("GET /assistant/practice/", protect(practice))
+	scans := handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "practice-scan")
+	mux.Handle("POST /assistant/practice/scan", protect(httpsec.RateLimit(scans, time.Minute, practice)))
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {

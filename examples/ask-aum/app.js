@@ -1,3 +1,5 @@
+const embeddedShop = location.pathname === "/assistant/practice/";
+$("back").hidden = !embeddedShop;
 const examples = new Map();
 const items = new Map([
   ["Green tea", [8, 350, 600]],
@@ -116,6 +118,7 @@ $("ask").onsubmit = async (e) => {
     const demo = examples.get($("q").value.trim().toLowerCase());
     let data = demo;
     if (!demo) {
+      if (embeddedShop) return answer("Choose a sample command below. Claude is off in the practice shop.");
       const r = await fetch("/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
