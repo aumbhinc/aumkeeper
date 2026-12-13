@@ -116,6 +116,7 @@ func TestPickupMailQueue(t *testing.T) {
 
 	// Checkout queues the store alert and the confirmation with the order.
 	first := place("a", "ana@example.test")
+	now = time.Now().Add(time.Second) // queued rows are due from the database's NOW()
 	var queued int
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM pickup_notifications WHERE order_id = $1 AND status = 'pending'`, first.ID).Scan(&queued); err != nil || queued != 2 {
 		t.Fatalf("queued at checkout: %d, %v", queued, err)
@@ -233,8 +234,8 @@ func TestPickupMailQueue(t *testing.T) {
 	}
 
 	// Cancelling drops the queued confirmation and queues a cancellation.
-	now = time.Now()
 	fifth := place("f", "fi@example.test")
+	now = time.Now().Add(time.Second)
 	orders := repository.NewOrderRepository(repository.New(pool))
 	if err := orders.SetStatus(ctx, ws.ID, fifth.ID, domain.OrderStatusCancelled); err != nil {
 		t.Fatal(err)
