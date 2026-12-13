@@ -4,18 +4,54 @@
 <head>
 {{ template "auth_head" . }}
 <style>
-.drawer-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
-.drawer-actions,.drawer-fields{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
-.drawer-fields label{display:grid;gap:5px;min-width:0}
-.drawer-fields input,.drawer-note{box-sizing:border-box;max-width:100%;min-height:44px;padding:8px;font:inherit}
-.drawer-table{overflow:auto;margin:12px 0}
+.drawer-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4)}
+.drawer-grid h1,.drawer-grid h2{margin-top:0}
+.drawer-heading,.drawer-dates,.drawer-actions,.drawer-fields{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:center}
+.drawer-heading{justify-content:space-between}
+.drawer-heading h1{margin-bottom:0}
+.drawer-status{padding:var(--space-1) var(--space-3);border-radius:var(--radius);background:var(--bg-2);font-weight:600}
+.drawer-status.open{background:var(--action-soft);color:var(--action)}
+.drawer-status.closed{background:var(--done-soft);color:var(--done)}
+.drawer-subtitle,.drawer-meta{color:var(--text-muted)}
+.drawer-dates{margin-top:var(--space-4)}
+.drawer-dates a{color:var(--action);text-decoration:none}
+.drawer-dates a:hover{text-decoration:underline}
+.drawer-fields{align-items:end}
+.drawer-fields label{display:grid;gap:var(--space-1);min-width:0}
+.drawer-fields form{margin:0}
+.drawer-grid input:not([type="hidden"]),.drawer-note{box-sizing:border-box;max-width:100%;min-height:44px;padding:var(--space-2);font:inherit}
+.drawer-grid .btn{min-height:44px}
+.drawer-summary,.drawer-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--space-3)}
+.drawer-summary>div,.drawer-count{padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.drawer-summary dt,.drawer-count small{color:var(--text-muted);font-size:1rem}
+.drawer-summary dd{margin:var(--space-1) 0 0;font-size:var(--text-h2);font-weight:700;font-variant-numeric:tabular-nums}
+.drawer-summary .drawer-expected{background:var(--bg-2)}
+.drawer-counts{grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));margin:var(--space-3) 0}
+.drawer-count{display:grid;gap:var(--space-1);align-content:start}
+.drawer-count strong{overflow-wrap:anywhere}
+.drawer-count small{display:block}
+.drawer-count label{display:grid;gap:var(--space-1);margin-top:var(--space-1)}
+.drawer-count input{width:100%}
+.drawer-table{overflow:auto;margin:var(--space-3) 0}
 .drawer-table table{width:100%;border-collapse:collapse}
-.drawer-table th,.drawer-table td{text-align:left;padding:8px;white-space:nowrap}
-.drawer-table tbody tr+tr{border-top:1px solid #9898a44d}
-.drawer-table input{width:8.5rem;min-height:44px;font:inherit}
-.drawer-note{display:block;width:100%;margin:6px 0 12px}
-.drawer-section h2{margin-top:0}
-.drawer-section summary{cursor:pointer;min-height:44px;align-content:center}
+.drawer-table th,.drawer-table td{text-align:left;padding:var(--space-2);white-space:nowrap}
+.drawer-table tbody tr+tr{border-top:1px solid var(--line)}
+.drawer-table td:not(:first-child){font-variant-numeric:tabular-nums}
+.drawer-note{
+  display:block;width:100%;margin:var(--space-2) 0 var(--space-3);
+  border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text)
+}
+.drawer-reconciliations{list-style:none;margin:var(--space-3) 0;padding:0;display:grid;gap:var(--space-2)}
+.drawer-reconciliation{padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.drawer-reconciliation dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:var(--space-1) 0 0}
+.drawer-reconciliation dt{color:var(--text-muted);font-weight:400;overflow-wrap:anywhere}
+.drawer-reconciliation dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:560px){
+  .drawer-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.drawer-grid summary{cursor:pointer;min-height:44px;align-content:center;font-weight:600}
+.drawer-variance{font-weight:600}
+.drawer-alert{margin-top:var(--space-3)}
 </style>
 </head>
 <body>
@@ -23,82 +59,120 @@
 {{ template "auth_nav" . }}
 {{ $v := .CashDrawer }}
 <main class="page wide drawer-grid">
-    <section class="card">
-        <h1>Cash drawer</h1>
-        <form class="drawer-fields" method="get" action="/cash-drawer">
-            <label>Business date <input type="date" name="date" value="{{ $v.Date }}" max="{{ $v.Today }}" required></label>
-            <button class="btn" type="submit">View day</button>
-        </form>
-        <p>{{ $v.Location }} · {{ if $v.Closed }}Closed{{ else if $v.Opened }}Open{{ else }}Awaiting opening cash{{ end }}</p>
-        {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    <section class="card" aria-labelledby="drawer-title">
+        <div class="drawer-heading">
+            <h1 id="drawer-title">Cash drawer</h1>
+            <span class="drawer-status{{ if $v.Closed }} closed{{ else if $v.Opened }} open{{ end }}">{{ if $v.Closed }}Closed{{ else if $v.Opened }}Open{{ else }}Awaiting opening cash{{ end }}</span>
+        </div>
+        <p class="drawer-subtitle"><time datetime="{{ $v.Date }}">{{ $v.DateLabel }}</time> · {{ $v.Location }}</p>
+        <div class="drawer-dates">
+            <form class="drawer-fields" method="get" action="/cash-drawer">
+                <label>Business date <input type="date" name="date" value="{{ $v.Date }}" max="{{ $v.Today }}" required></label>
+                <button class="btn" type="submit">View day</button>
+            </form>
+            <nav class="drawer-actions" aria-label="Drawer dates">
+                {{ with $v.PreviousDate }}<a class="btn" href="/cash-drawer?date={{ . }}">Previous day</a>{{ end }}
+                {{ with $v.NextDate }}<a class="btn" href="/cash-drawer?date={{ . }}">Next day</a>{{ end }}
+                {{ if ne $v.Date $v.Today }}<a class="btn" href="/cash-drawer">Today</a>{{ end }}
+            </nav>
+        </div>
+        {{ with $v.Error }}<div class="alert alert-error drawer-alert" role="alert">{{ . }}</div>{{ end }}
     </section>
 
     {{ if not $v.Opened }}
-    <section class="card drawer-section">
-        <h2>Opening cash</h2>
+    <section class="card" aria-labelledby="drawer-open">
+        <h2 id="drawer-open">Opening cash</h2>
+        <p>Enter the cash already in the drawer at the start of this business day.</p>
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Cash at opening <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+            <label>Cash at opening ($) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
             <button name="action" value="open" class="btn btn-primary" type="submit">Record opening cash</button>
         </form>
     </section>
-    {{ end }}
-
-    {{ if $v.Opened }}
-    <section class="card drawer-section">
-        <h2>Count tenders</h2>
-        <p>Opening cash {{ $v.Opening }} · Paid in {{ $v.PaidIn }} · Paid out {{ $v.PaidOut }}</p>
-        {{ if $v.Closed }}
-        <p>Closed by {{ $v.Day.ClosedBy }} on {{ $v.ClosedTime }}.</p>
-        {{ with $v.Day.Note }}<p>{{ . }}</p>{{ end }}
-        {{ else }}
-        <p>Enter the physical cash count and the net totals from your other payment records. Leave unused tenders blank. Closing locks this date against new payments, refunds, and cash movements.</p>
-        <form method="post" action="/cash-drawer">
-            <input type="hidden" name="date" value="{{ $v.Date }}">
-            <input type="hidden" name="token" value="{{ $v.Token }}">
-            <input type="hidden" name="review" value="{{ $v.Day.Review }}">
-        {{ end }}
-        <div class="drawer-table" tabindex="0" role="region" aria-label="Tender totals">
-            <table>
-                <thead><tr><th scope="col">Tender</th><th scope="col">Receipts</th><th scope="col">Refunds</th><th scope="col">Expected</th><th scope="col">Counted</th>{{ if $v.Closed }}<th scope="col">Over or short</th>{{ end }}</tr></thead>
-                <tbody>
-                {{ range $v.Tenders }}
-                <tr><th scope="row">{{ .Name }}</th><td>{{ .Receipts }}</td><td>{{ .Refunds }}</td><td>{{ .Expected }}</td>
-                    {{ if $v.Closed }}<td>{{ .Counted }}</td><td>{{ .Diff }}</td>{{ else }}
-                    <td><input aria-label="{{ .Name }} counted" name="counted-{{ .Key }}" type="number" {{ if eq .Key "cash" }}min="0"{{ end }} step="0.01" inputmode="decimal" value="{{ .Input }}" {{ if .Required }}required{{ end }}></td>
-                    {{ end }}
-                </tr>
-                {{ end }}
-                </tbody>
-            </table>
-        </div>
-        {{ if not $v.Closed }}
-            <label for="drawer-note">Reason for any difference</label>
-            <textarea class="drawer-note" id="drawer-note" name="note" maxlength="500" rows="2">{{ $v.SubmittedNote }}</textarea>
-            <button name="action" value="close" class="btn btn-primary" type="submit">Close cash drawer</button>
-        </form>
-        {{ end }}
+    {{ else }}
+    <section class="card" aria-labelledby="drawer-summary">
+        <h2 id="drawer-summary">Cash summary</h2>
+        <dl class="drawer-summary">
+            <div><dt>Opening cash</dt><dd>{{ $v.Opening }}</dd></div>
+            <div><dt>Paid in</dt><dd>{{ $v.PaidIn }}</dd></div>
+            <div><dt>Paid out</dt><dd>{{ $v.PaidOut }}</dd></div>
+            <div class="drawer-expected"><dt>Expected cash</dt><dd>{{ $v.ExpectedCash }}</dd></div>
+        </dl>
+        <p class="drawer-meta">Opened by {{ $v.Day.OpenedBy }} on {{ $v.OpeningTime }}.</p>
     </section>
-    {{ end }}
 
-    {{ if and $v.Opened (not $v.Closed) }}
-    <section class="card drawer-section">
-        <h2>Cash paid in or out</h2>
+    {{ if and (not $v.Closed) (not $v.Reviewing) }}
+    <section class="card" aria-labelledby="drawer-move">
+        <h2 id="drawer-move">Cash paid in or out</h2>
+        <p>Use this for cash added or removed outside a sale or refund.</p>
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Amount <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
-            <label>Reason <input name="note" maxlength="500" required></label>
+            <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
+            <label>Reason <input name="note" maxlength="500" value="{{ $v.MovementNote }}" required></label>
             <button name="action" value="paid_in" class="btn" type="submit">Record paid-in</button>
             <button name="action" value="paid_out" class="btn" type="submit">Record paid-out</button>
         </form>
     </section>
     {{ end }}
 
+    <section class="card" aria-labelledby="drawer-count">
+        <h2 id="drawer-count">{{ if $v.Closed }}Closeout record{{ else if $v.Reviewing }}Review closeout{{ else }}Count tenders{{ end }}</h2>
+        {{ if $v.Closed }}
+        <p>Closed by {{ $v.Day.ClosedBy }} on {{ $v.ClosedTime }}. This business date is locked.</p>
+        {{ with $v.Day.Note }}<p><strong>Closeout note</strong> · {{ . }}</p>{{ end }}
+        {{ end }}
+        {{ if or $v.Closed $v.Reviewing }}
+        <p class="drawer-variance">{{ if $v.HasVariance }}One or more tenders are over or short.{{ else }}All tender counts match.{{ end }}</p>
+        <ul class="drawer-reconciliations" aria-label="Tender reconciliation">
+            {{ range $v.Tenders }}
+            <li class="drawer-reconciliation">
+                <strong>{{ .Name }}</strong>
+                <dl>
+                    <div><dt>Expected</dt><dd>{{ .Expected }}</dd></div>
+                    <div><dt>Counted</dt><dd>{{ .Counted }}</dd></div>
+                    <div><dt>Difference</dt><dd>{{ .Diff }}</dd></div>
+                </dl>
+            </li>
+            {{ end }}
+        </ul>
+        {{ end }}
+        {{ if not $v.Closed }}
+        <form method="post" action="/cash-drawer">
+            <input type="hidden" name="date" value="{{ $v.Date }}">
+            <input type="hidden" name="token" value="{{ $v.Token }}">
+            <input type="hidden" name="review" value="{{ $v.Day.Review }}">
+            {{ if $v.Reviewing }}
+            {{ range $v.Tenders }}{{ if .Input }}<input type="hidden" name="counted-{{ .Key }}" value="{{ .Input }}">{{ end }}{{ end }}
+            <label for="drawer-note">{{ if $v.HasVariance }}Reason for the difference{{ else }}Closeout note (optional){{ end }}</label>
+            <textarea class="drawer-note" id="drawer-note" name="note" maxlength="500" rows="2" {{ if $v.HasVariance }}required{{ end }}>{{ $v.SubmittedNote }}</textarea>
+            <p>Closing locks this date against new payments, refunds, and cash movements.</p>
+            <div class="drawer-actions">
+                <button name="action" value="close" class="btn btn-primary" type="submit">Confirm and close drawer</button>
+                <button name="action" value="edit-counts" class="btn" type="submit" formnovalidate>Edit counts</button>
+            </div>
+            {{ else }}
+            <p>Enter the physical cash count and net totals from your other payment records.</p>
+            <div class="drawer-counts">{{ range $v.Tenders }}{{ template "drawer_count" . }}{{ end }}</div>
+            {{ with $v.UnusedTenders }}
+            <details{{ if $v.ShowUnused }} open{{ end }}>
+                <summary>Other tenders</summary>
+                <p>Enter a count here if you found a payment that hasn’t been recorded.</p>
+                <div class="drawer-counts">{{ range . }}{{ template "drawer_count" . }}{{ end }}</div>
+            </details>
+            {{ end }}
+            <textarea name="note" hidden>{{ $v.SubmittedNote }}</textarea>
+            <button name="action" value="review" class="btn btn-primary" type="submit">Review counts</button>
+            {{ end }}
+        </form>
+        {{ end }}
+    </section>
+    {{ end }}
+
     {{ with $v.Movements }}
-    <details class="card drawer-section">
-        <summary>Cash movements</summary>
+    <details class="card">
+        <summary>Cash movements ({{ len . }})</summary>
         <div class="drawer-table" tabindex="0" role="region" aria-label="Cash movement history">
             <table>
                 <thead><tr><th scope="col">Movement</th><th scope="col">Amount</th><th scope="col">Reason</th><th scope="col">Recorded by</th><th scope="col">Time</th></tr></thead>
@@ -108,8 +182,8 @@
     </details>
     {{ end }}
     {{ with $v.Sources }}
-    <details class="card drawer-section">
-        <summary>Recorded payments and reversals</summary>
+    <details class="card">
+        <summary>Recorded payments and reversals ({{ len . }})</summary>
         <div class="drawer-table" tabindex="0" role="region" aria-label="Source transactions">
             <table>
                 <thead><tr><th scope="col">Invoice</th><th scope="col">Entry</th><th scope="col">Tender</th><th scope="col">Amount</th></tr></thead>
@@ -121,4 +195,15 @@
 </main>
 </body>
 </html>
+{{ end }}
+
+{{ define "drawer_count" }}
+<div class="drawer-count">
+    <strong>{{ .Name }}</strong>
+    <small>Expected {{ .Expected }}</small>
+    {{ if .Required }}<small>Receipts {{ .Receipts }} · Refunds {{ .Refunds }}</small>{{ end }}
+    <label>Counted {{ .Name }} ($)
+        <input name="counted-{{ .Key }}" type="number" {{ if eq .Key "cash" }}min="0"{{ end }} step="0.01" inputmode="decimal" value="{{ .Input }}" {{ if .Required }}required{{ end }}>
+    </label>
+</div>
 {{ end }}
