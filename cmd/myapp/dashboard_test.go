@@ -75,11 +75,14 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	bob.Role = domain.RoleOwner
 	ws := alice.Workspace.ID
 
-	// A new workspace: zeros, all caught up, and the first-run guide to a
-	// staff scorecard in place of the general checklist.
+	// A new workspace: the first sale is the one action, so no $0.00 sales
+	// cards or empty order list (issue 609); all caught up, and the first-run
+	// guide to a staff scorecard, open, in place of the general checklist.
 	body := view(alice)
-	expect("new", body, "Sales today", "$0.00", "Net sales are zero today", "Add your first product",
-		"Nobody is clocked in.", "No orders yet.", "See your first staff scorecard", "0 of 3", `href="/addstaff"`)
+	expect("new", body, "Add your first product",
+		"Nobody is clocked in.", "Set up and grow", "See your first staff scorecard", "0 of 3", `href="/addstaff"`,
+		`<details class="grow" open>`)
+	refuse("new", body, "Net sales are zero today", "No orders yet.", `id="sales-today"`)
 	refuse("new", body, "Getting started", `id="attention"`, "Owner decisions")
 	refuse("new", body, "$2.1M", "Net Worth", "fonts.googleapis.com")
 
@@ -139,6 +142,8 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
         <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
         <div class="amount num">$0.00</div>`)
 	expect("recent order", body, `href="/orders/`+itoa(older.ID)+`/timeline"`)
+	// Once the shop is selling, setup and growth stay folded (issue 609).
+	refuse("owner", body, `<details class="grow" open>`)
 	for _, pair := range [][2]string{
 		{`id="attention"`, `id="sales-today"`},
 		{`id="sales-today"`, `id="business-stage"`},
