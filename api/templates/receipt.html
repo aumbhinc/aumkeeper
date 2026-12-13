@@ -1,6 +1,6 @@
 {{ define "receipt" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -11,57 +11,51 @@
 /* Where a sale lands once it's paid: what to hand back, a receipt to
    print, and the next sale one key away. Prints on receipt paper
    (80 mm) or a normal page. */
-:root{
-  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --label:#0b0c0e; --label-2:#5f6672; --label-3:#8b929c;
-  --sep:rgba(60,60,67,.14); --tint:var(--action); --tint-press:var(--action-hover); --green:var(--done); --green-soft:var(--done-soft);
-}
-@media (prefers-color-scheme: dark){
-  :root{--bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#7c7c82; --sep:rgba(84,84,88,.6); --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --green-soft:#0f2a1c}
-}
+
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--label);font:16px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--canvas);color:var(--text);font:16px/1.4 var(--font);-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 55%,transparent);outline-offset:2px;border-radius:10px}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--action) 55%,transparent);outline-offset:2px;border-radius:10px}
 .ic{width:20px;height:20px;flex:none;display:block}
 .num{font-variant-numeric:tabular-nums}
 .wrap{max-width:460px;margin:0 auto;padding:24px 16px 48px}
 .done{text-align:center;margin-bottom:16px}
-.done .mark{width:56px;height:56px;border-radius:50%;background:var(--green-soft);color:var(--green);display:grid;place-items:center;margin:0 auto 10px}
+.done .mark{width:56px;height:56px;border-radius:50%;background:var(--done-soft);color:var(--done);display:grid;place-items:center;margin:0 auto 10px}
 .done .mark .ic{width:30px;height:30px}
 .done h1{font-size:24px;margin:0}
-.done p{margin:4px 0 0;color:var(--label-2)}
-.change{border-radius:16px;background:var(--green-soft);color:var(--green);padding:16px;text-align:center;margin-bottom:16px}
+.done p{margin:4px 0 0;color:var(--text-muted)}
+.change{border-radius:16px;background:var(--done-soft);color:var(--done);padding:16px;text-align:center;margin-bottom:16px}
 .change small{display:block;font-weight:600}
 .change .big{font-size:40px;font-weight:800;line-height:1.1}
 .again{border-radius:14px;background:var(--fill);padding:12px 14px;margin-bottom:16px;font-size:15px}
 .actions{display:grid;gap:8px;margin-bottom:20px}
-.primary{min-height:56px;border:0;border-radius:14px;background:var(--tint);color:#fff;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
-.primary:hover{background:var(--tint-press)}
+.primary{min-height:56px;border:0;border-radius:14px;background:var(--action);color:var(--on-action);font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.primary:hover{background:var(--action-hover)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.secondary{min-height:48px;border:0;border-radius:12px;background:var(--fill);font:inherit;font-weight:600;color:var(--label);display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.secondary{min-height:48px;border:0;border-radius:12px;background:var(--fill);font:inherit;font-weight:600;color:var(--text);display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
 kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6px;background:rgba(255,255,255,.2)}
-.paper{background:var(--card);border-radius:16px;padding:18px;box-shadow:0 0 0 1px var(--sep)}
-.paper header{text-align:center;padding-bottom:12px;border-bottom:1px dashed var(--sep);margin-bottom:10px}
+.paper{background:var(--surface);border-radius:16px;padding:18px;box-shadow:0 0 0 1px var(--line)}
+.paper header{text-align:center;padding-bottom:12px;border-bottom:1px dashed var(--line);margin-bottom:10px}
 .paper header b{font-size:18px;display:block}
-.paper header span{display:block;font-size:14px;color:var(--label-2)}
+.paper header span{display:block;font-size:14px;color:var(--text-muted)}
 .it{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:6px 0}
-.it .d{font-size:13px;color:var(--label-2)}
-.tot{border-top:1px dashed var(--sep);margin-top:8px;padding-top:8px}
-.r{display:flex;justify-content:space-between;padding:2px 0;font-size:15px;color:var(--label-2)}
-.r.g{font-size:20px;font-weight:700;color:var(--label);padding:6px 0}
-.r .off{color:var(--green)}
-.stock-link{font-size:13px;font-weight:600;color:var(--tint);padding:4px 0;display:inline-block}
-.foot{text-align:center;font-size:13px;color:var(--label-3);margin-top:12px}
+.it .d{font-size:13px;color:var(--text-muted)}
+.tot{border-top:1px dashed var(--line);margin-top:8px;padding-top:8px}
+.r{display:flex;justify-content:space-between;padding:2px 0;font-size:15px;color:var(--text-muted)}
+.r.g{font-size:20px;font-weight:700;color:var(--text);padding:6px 0}
+.r .off{color:var(--done)}
+.stock-link{font-size:13px;font-weight:600;color:var(--action);padding:4px 0;display:inline-block}
+.foot{text-align:center;font-size:13px;color:var(--text-muted);margin-top:12px}
 .links{text-align:center;margin-top:16px}
-.links a{color:var(--tint);font-weight:600;padding:10px;display:inline-block}
+.links a{color:var(--action);font-weight:600;padding:10px;display:inline-block}
 .reverse{margin-top:20px}
 .reverse h2{font-size:19px;margin:0 0 8px}
 .reverse p{margin:8px 0}
 .reverse form,.reverse fieldset,.reverse label{display:grid;gap:8px}
-.reverse fieldset{border:1px solid var(--sep);border-radius:12px;margin:0}
+.reverse fieldset{border:1px solid var(--line);border-radius:12px;margin:0}
 .return-lines{margin:8px 0;padding-left:20px}
-.return-count{margin:0;font-size:14px;color:var(--label-2)}
-.reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--label);background:var(--fill);border:1px solid var(--sep);border-radius:8px;padding:8px}
+.return-count{margin:0;font-size:14px;color:var(--text-muted)}
+.reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--text);background:var(--fill);border:1px solid var(--line);border-radius:8px;padding:8px}
 .reverse label.check{display:flex;align-items:center;min-height:44px}
 .reverse .secondary{padding:0 10px}
 @media print{

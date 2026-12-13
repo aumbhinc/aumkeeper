@@ -21,6 +21,10 @@ If a screen looks colorful, something is competing with the main action.
 | `--text-muted` | Hints, secondary text | `#5f6672` (5.8:1; 5.4:1 on `--bg-2`) | `#a1a1a6` (6.6:1) |
 | `--bg` / `--bg-2` | Page and quiet panels | `#ffffff` / `#f6f7f9` | `#1c1c1e` / `#2c2c2e` |
 | `--line` | Hairlines (decoration only) | `#e6e8ec` | `#3a3a3c` |
+| `--canvas` | App page background, behind cards | `#f6f7f9` | `#000000` |
+| `--surface` | Cards, sheets and inputs on the canvas | `#ffffff` | `#1c1c1e` |
+| `--fill` | Inset fills inside a card: search, segmented controls, quiet badges | `#eef0f3` | `#2c2c2e` |
+| `--on-status` | Words on a filled `--done`, `--problem` or `--soon` button | `#ffffff` | `#0b0c0e` |
 | `--field-border` | Input and control outlines | `#8b929d` (3.1:1) | `#8e8e93` (5.2:1) |
 | `--problem` | Something is wrong | `#b91c1c` on `#fef2f2` (5.9:1) | `#fca5a5` (9.0:1) |
 | `--soon` | Needs attention soon | `#c2410c` on `#fff7ed` (4.9:1) | `#fdba74` (10.1:1) |
@@ -29,6 +33,20 @@ If a screen looks colorful, something is competing with the main action.
 
 Contrast ratios are WCAG 2 and were measured, not estimated. Dark values are
 against `#1c1c1e`.
+
+## App pages and dark mode
+
+App pages use the surface tokens above (plus `--bar`, `--scrim` and `--shadow`
+for sticky headers, sheets and cards) and never define their own palette in a
+`:root` block. A page opts into dark mode with `class="dark-ready"` on
+`<html>` once every colour on it comes from tokens; the dark column is then
+applied for it. Words on a filled action or status colour use `--on-action` or
+`--on-status`, never `#fff`, because those fills turn light in dark mode.
+
+Dark-ready today: Dashboard, New sale, Orders, Invoices, Customers, Staff,
+Time clock, Timesheet, Payroll, Share catalog, Receipt, Business summary and
+Ledger. The screenshot test captures every screen on a phone in dark mode as
+well (docs/screenshots.md).
 
 ## Rules
 

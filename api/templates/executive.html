@@ -1,6 +1,6 @@
 {{ define "executive" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,22 +9,22 @@
 <style>
 .chart{display:flex;gap:2px;height:160px;padding:16px 14px 8px;overflow-x:auto}
 .chart .slot{flex:1;min-width:3px;position:relative}
-.chart .bar{position:absolute;inset-inline:0;bottom:0;background:color-mix(in srgb,var(--tint) 35%,transparent);border-radius:3px 3px 0 0}
-.chart .slot:hover .bar{background:var(--tint)}
-.chart.signed .slot::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--sep)}
+.chart .bar{position:absolute;inset-inline:0;bottom:0;background:color-mix(in srgb,var(--action) 35%,transparent);border-radius:3px 3px 0 0}
+.chart .slot:hover .bar{background:var(--action)}
+.chart.signed .slot::after{content:"";position:absolute;inset-inline:0;top:50%;border-top:1px solid var(--line)}
 .chart.signed .bar{bottom:50%}
-.chart.signed .bar.negative{top:50%;bottom:auto;background:color-mix(in srgb,var(--red) 45%,transparent);border-radius:0 0 3px 3px}
-.axis{display:flex;justify-content:space-between;padding:0 14px 12px;font-size:13px;color:var(--label-2)}
-details.days{border-top:.5px solid var(--sep)}
-details.days summary{display:flex;align-items:center;min-height:48px;padding:0 14px;color:var(--tint);font-size:15px;cursor:pointer;list-style:none}
+.chart.signed .bar.negative{top:50%;bottom:auto;background:color-mix(in srgb,var(--problem) 45%,transparent);border-radius:0 0 3px 3px}
+.axis{display:flex;justify-content:space-between;padding:0 14px 12px;font-size:13px;color:var(--text-muted)}
+details.days{border-top:.5px solid var(--line)}
+details.days summary{display:flex;align-items:center;min-height:48px;padding:0 14px;color:var(--action);font-size:15px;cursor:pointer;list-style:none}
 details.days summary::-webkit-details-marker{display:none}
-details.days summary::after{content:"Show";margin-left:auto;color:var(--label-3);font-size:13px}
+details.days summary::after{content:"Show";margin-left:auto;color:var(--text-muted);font-size:13px}
 details.days[open] summary::after{content:"Hide"}
 details.days table{width:100%;border-collapse:collapse;font-size:15px}
-details.days th{text-align:left;font-size:13px;font-weight:600;color:var(--label-2);padding:6px 14px}
-details.days td{padding:9px 14px;border-top:.5px solid var(--sep)}
+details.days th{text-align:left;font-size:13px;font-weight:600;color:var(--text-muted);padding:6px 14px}
+details.days td{padding:9px 14px;border-top:.5px solid var(--line)}
 details.days .num{text-align:right}
-.low .amt{color:var(--orange)}
+.low .amt{color:var(--soon)}
 .facts .row-i{min-height:52px}
 .facts strong{font-size:17px}
 </style>
