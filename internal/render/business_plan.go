@@ -64,4 +64,13 @@ type MarginView struct {
 	Error                                  string
 	Ready, HasMarkup                       bool
 	Margin, Markup, Profit, Revenue, Total float64
+	UnitPrice                              float64
+
+	// Optional target gross margin: the lowest price that reaches it,
+	// rounded up to the cent, and what that price earns at the same units.
+	Target                         string
+	HasTarget                      bool
+	TargetMargin                   float64
+	MinPrice, MinMargin, MinMarkup float64
+	MinProfit, MinTotal            float64
 }

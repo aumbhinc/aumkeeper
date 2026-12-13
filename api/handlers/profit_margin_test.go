@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,5 +45,85 @@ func TestProfitMarginPublicPage(t *testing.T) {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+}
+
+func TestApplyTarget(t *testing.T) {
+	cases := []struct {
+		name                   string
+		cost, price, units     string
+		target                 string
+		wantErr                bool
+		wantHas                bool
+		wantMin, wantMinMargin float64
+	}{
+		{"rounds up to the cent", "6", "8", "100", "45", false, true, 10.91, 45.00},
+		{"exact price needs no rounding", "5", "8", "10", "50", false, true, 10, 50},
+		{"zero target keeps cost", "6", "10", "100", "0", false, true, 6, 0},
+		{"price below cost", "12", "10", "100", "20", false, true, 15, 20},
+		{"empty target is off", "6", "10", "100", "", false, false, 0, 0},
+		{"zero cost cannot solve", "0", "10", "100", "40", true, false, 0, 0},
+		{"target of 100 is invalid", "6", "10", "100", "100", true, false, 0, 0},
+		{"negative target is invalid", "6", "10", "100", "-5", true, false, 0, 0},
+		{"non-numeric target is invalid", "6", "10", "100", "abc", true, false, 0, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := calculateMargin(c.cost, c.price, c.units)
+			applyTarget(&d, c.target)
+			if (d.Error != "") != c.wantErr {
+				t.Fatalf("error = %q, wantErr %v", d.Error, c.wantErr)
+			}
+			if d.HasTarget != c.wantHas {
+				t.Fatalf("HasTarget = %v, want %v", d.HasTarget, c.wantHas)
+			}
+			if !c.wantHas {
+				return
+			}
+			if math.Abs(d.MinPrice-c.wantMin) > 1e-9 {
+				t.Errorf("MinPrice = %v, want %v", d.MinPrice, c.wantMin)
+			}
+			tgt, _ := strconv.ParseFloat(c.target, 64)
+			if d.MinMargin+1e-9 < tgt || math.Abs(d.MinMargin-c.wantMinMargin) > 0.005 {
+				t.Errorf("MinMargin = %.4f, want %v and at least the target", d.MinMargin, c.wantMinMargin)
+			}
+		})
+	}
+}
+
+func TestTargetMonthlyTotals(t *testing.T) {
+	d := calculateMargin("6", "8", "100")
+	applyTarget(&d, "45")
+	// Current: $2 profit x 100 = $200. Target price $10.91: $4.91 x 100 = $491.
+	if math.Abs(d.Total-200) > 1e-9 || math.Abs(d.MinTotal-491) > 1e-6 {
+		t.Fatalf("totals: current %v, target %v", d.Total, d.MinTotal)
+	}
+}
+
+func TestProfitMarginTargetPage(t *testing.T) {
+	form := url.Values{"cost": {"6"}, "price": {"8"}, "units": {"100"}, "target": {"45"}}
+	req := httptest.NewRequest(http.MethodPost, "/tools/profit-margin-calculator", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	NewProfitMarginHandler(featureRenderer(t)).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"Charge at least <strong>$10.91</strong>", "Price for a 45.00% margin", "Target price"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestProfitMarginTargetErrorStatus(t *testing.T) {
+	form := url.Values{"cost": {"0"}, "price": {"8"}, "units": {"100"}, "target": {"40"}}
+	req := httptest.NewRequest(http.MethodPost, "/tools/profit-margin-calculator", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	NewProfitMarginHandler(featureRenderer(t)).ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unit cost above zero") {
+		t.Fatalf("status %d, body missing error", w.Code)
 	}
 }
