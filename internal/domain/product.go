@@ -46,6 +46,7 @@ const (
 // - orders and invoices
 // - reporting
 type Product struct {
+	ProductMaster
 	ID          int
 	WorkspaceID int
 	SKU         string

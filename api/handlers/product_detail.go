@@ -125,6 +125,7 @@ func tierRows(ts []domain.PriceTier) []render.TierRow {
 
 func productForm(p domain.Product) render.ProductFormData {
 	return render.ProductFormData{
+		Family: p.Family, Variant: p.Variant, Manufacturer: p.Manufacturer, PartNumber: p.PartNumber, Specifications: p.AttributeText(),
 		SKU: p.SKU, Name: p.Name, Brand: p.Brand, Barcodes: strings.Join(p.Barcodes, "\n"),
 		Description: p.Description, Category: p.Category, Unit: p.Unit,
 		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(p.Cost),
@@ -335,6 +336,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		Price: r.PostFormValue("price"), WholesalePrice: r.PostFormValue("wholesalePrice"), Cost: r.PostFormValue("cost"),
 		ReorderLevel: r.PostFormValue("reorderLevel"),
 	}
+	readMaster(r, &f)
 	version, err := time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
 	if err != nil {
 		h.detail(w, r, id, http.StatusBadRequest, &f, "details", "The page was out of date. Please try again.")
@@ -343,6 +345,14 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 	e := services.ProductEdit{
 		SKU: f.SKU, Name: f.Name, Brand: f.Brand, Description: f.Description, Category: f.Category,
 		Unit: f.Unit, Status: f.Status, Barcodes: []string{f.Barcodes},
+	}
+	if r.PostForm.Has("family") {
+		master, err := masterFromForm(f)
+		if err != nil {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", err.Error())
+			return
+		}
+		e.Master = &master
 	}
 	var ok1, ok2, ok3 bool
 	e.Price, ok1 = amount(f.Price)

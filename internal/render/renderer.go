@@ -895,27 +895,29 @@ type OrderOption struct {
 // ProductFormData holds the raw (string) values of the add product form so
 // they can be shown again after a validation error.
 type ProductFormData struct {
-	SKU            string
-	Name           string
-	Brand          string
-	Barcodes       string // one per line
-	WholesalePrice string
-	Description    string
-	Category       string
-	Unit           string
-	Price          string
-	Cost           string
-	StockQuantity  string
-	ReorderLevel   string
-	Status         string
+	Family, Variant, Manufacturer, PartNumber, Specifications string
+	SKU                                                       string
+	Name                                                      string
+	Brand                                                     string
+	Barcodes                                                  string // one per line
+	WholesalePrice                                            string
+	Description                                               string
+	Category                                                  string
+	Unit                                                      string
+	Price                                                     string
+	Cost                                                      string
+	StockQuantity                                             string
+	ReorderLevel                                              string
+	Status                                                    string
 }
 
 // ProductRow is the view model for one catalog entry.
 type ProductRow struct {
-	ID    int
-	SKU   string
-	Name  string
-	Brand string
+	Family, Variant, Specifications string
+	ID                              int
+	SKU                             string
+	Name                            string
+	Brand                           string
 	// Codes are the barcodes and pack SKUs that scan to it, for search.
 	Codes string
 	// Packs describes its pack sizes, e.g. "6-pack · Case of 24".

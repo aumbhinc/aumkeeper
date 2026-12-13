@@ -7,7 +7,41 @@
 <title>{{ .Title }} · AumKeeper</title>
 {{ template "record_form_styles" }}
 <style>
-.product-form{max-width:860px}
+.product-form{max-width:1140px}
+.product-form .form-group label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px}
+.product-form input[type=checkbox]{width:20px;min-height:20px;height:20px;flex:none;margin:0;accent-color:var(--action)}
+.product-form .form-group:has(input[type=checkbox]){align-self:end}
+.product-form .entry-layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:20px;align-items:start}
+.product-form .entry-layout>div{min-width:0}
+.product-form .entry-summary{position:sticky;top:84px}
+.product-form .entry-summary h2{font-size:1.125rem;margin:0 0 4px;overflow-wrap:anywhere}
+.product-form .entry-summary dl{margin:16px 0 0;font-variant-numeric:tabular-nums}
+.product-form .entry-summary dl div{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid var(--border)}
+.product-form .entry-summary dt{color:var(--muted)}
+.product-form .entry-summary dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.product-form .entry-summary .form-actions{margin-top:12px}
+.product-form .entry-summary .btn-primary{flex:1}
+.product-form #summary-meta{overflow-wrap:anywhere}
+.product-form .picture>div:last-child{flex:1 1 230px;min-width:0}
+.product-form .picture .btn-primary{margin-top:10px}
+.product-form .picture .btn-primary:disabled{opacity:.6;cursor:default}
+.product-form .picture .field-hint{margin:8px 0}
+.product-form .picture [role=status]:not(:empty){padding:10px;background:var(--action-soft);color:var(--text);border-radius:10px;margin-top:12px}
+.product-form .card:has(>.master:not([open])){padding-block:10px}
+@media(max-width:930px){
+ .product-form{max-width:800px}
+ .product-form .entry-layout{display:block}
+ .product-form .entry-summary{position:static}
+ .product-form .entry-summary dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+ .product-form .entry-summary dl div{flex-direction:column;gap:4px}
+ .product-form .entry-summary dd{text-align:left}
+}
+@media(max-width:520px){
+ .product-form .picture-box#picture-preview{height:96px;width:100%}
+ .product-form .picture{gap:12px}
+ .product-form .picture-buttons .btn{flex:1;padding-inline:8px}
+ .product-form #barcode-actions .btn{padding-inline:10px}
+}
 .product-form .hint{font-weight:400;color:var(--muted)}
 .product-form .error-msg a{color:inherit}
 .product-form .picture{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
@@ -48,6 +82,7 @@
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
     {{ template "record_form_error" .Errors }}
 
+    <div class="entry-layout"><div>
     <div class="card">
       <div class="card-header"><h2 class="card-title">Product photo <span class="hint">(optional)</span></h2></div>
       <div class="picture">
@@ -119,6 +154,11 @@
     </div>
 
     <div class="card">
+      {{ with index .Errors "master" }}<div role="alert" class="error-msg" tabindex="-1" aria-invalid="true">{{ . }}</div>{{ end }}
+      {{ template "product_master" .ProductForm }}
+    </div>
+
+    <div class="card">
       <div class="card-header"><h2 class="card-title">Pricing &amp; stock</h2></div>
       <div class="form-grid">
         <div class="form-group">
@@ -169,10 +209,21 @@
       </div>
     </div>
 
+    </div>
+    <aside class="card entry-summary" aria-label="Product summary">
+      <h2 id="summary-name">Product summary</h2>
+      <p class="field-hint" id="summary-meta">Review before saving</p>
+      <dl>
+        <div><dt>Retail</dt><dd id="summary-price">—</dd></div>
+        <div><dt>Gross margin</dt><dd id="summary-margin">—</dd></div>
+        <div><dt>On hand</dt><dd id="summary-stock">—</dd></div>
+        <div><dt>Stock cost</dt><dd id="summary-value">—</dd></div>
+      </dl>
     <div class="form-actions">
       <a class="btn" href="{{ $back }}">Cancel</a>
       <button class="btn btn-primary" type="submit">{{ if .ProductFromSale }}Save and return to sale{{ else }}Save product{{ end }}</button>
     </div>
+    </aside></div>
   </form>
 </main>
 <dialog class="barcode-dialog" id="scanner" aria-label="Scan barcode">
@@ -190,6 +241,7 @@
 <div id="label-sheet"></div>
 <script defer src="/static/js/vendor/code128.js"></script>
 <script defer src="/static/js/product-labels.js"></script>
+<script defer src="/static/js/product-summary.js"></script>
 {{ template "image_upload_script" }}
 {{ template "record_form_focus" }}
 <script>

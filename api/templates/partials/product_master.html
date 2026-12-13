@@ -1,0 +1,26 @@
+{{ define "product_master" }}
+<link rel="stylesheet" href="/static/css/product-master.css">
+<details class="master"{{ if or .Family .Variant .Specifications .Manufacturer .PartNumber }} open{{ end }}>
+  <summary>Variants &amp; specifications</summary>
+  <p>Group items sold separately. Each variant keeps its own SKU, price and stock.</p>
+  <div class="master-fields">
+    <div><label class="f" for="family">Product family</label><input class="in" id="family" name="family" maxlength="120" value="{{ .Family }}" placeholder="Classic cotton tee"></div>
+    <div><label class="f" for="variant">Variant</label><input class="in" id="variant" name="variant" maxlength="120" value="{{ .Variant }}" placeholder="Navy / Medium"></div>
+    <div><label class="f" for="manufacturer">Manufacturer</label><input class="in" id="manufacturer" name="manufacturer" maxlength="120" value="{{ .Manufacturer }}"></div>
+    <div><label class="f" for="partNumber">Manufacturer part number</label><input class="in" id="partNumber" name="partNumber" maxlength="80" value="{{ .PartNumber }}" spellcheck="false"></div>
+  </div>
+  <div id="spec-source">
+    <label class="f" for="specifications">Specifications</label>
+    <textarea class="in" id="specifications" name="specifications" rows="4" placeholder="Color: Navy&#10;Size: Medium">{{ .Specifications }}</textarea>
+    <p>Enter one name and value per line, separated by a colon.</p>
+  </div>
+  <div id="spec-editor" hidden>
+    <label class="f" for="spec-set">Add suggested fields</label>
+    <select class="in" id="spec-set"><option value="">Choose an industry</option></select>
+    <div id="spec-rows"></div>
+    <button type="button" id="spec-add" class="btn plain">+ Add specification</button>
+    <span id="spec-count" role="status"></span>
+  </div>
+</details>
+<script defer src="/static/js/product-master.js"></script>
+{{ end }}

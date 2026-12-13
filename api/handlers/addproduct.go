@@ -26,7 +26,21 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 
 	case http.MethodGet:
-		h.render(w, r, http.StatusOK, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}, nil)
+		form := render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive}
+		if raw := r.URL.Query().Get("variantOf"); raw != "" {
+			id, err := strconv.Atoi(raw)
+			if err != nil || id <= 0 || h.ProductService == nil {
+				http.NotFound(w, r)
+				return
+			}
+			base, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
+			if err != nil || base.Family == "" {
+				http.NotFound(w, r)
+				return
+			}
+			form.Family, form.Brand, form.Category, form.Unit, form.Manufacturer = base.Family, base.Brand, base.Category, base.Unit, base.Manufacturer
+		}
+		h.render(w, r, http.StatusOK, form, nil)
 
 	case http.MethodPost:
 		// The form is multipart (it can carry a picture); a plain form
@@ -67,6 +81,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Status:         r.FormValue("status"),
 		}
 
+		readMaster(r, &form)
 		product, fieldErrs := productFromForm(form)
 		fromSale := r.URL.Query().Get("next") == "order"
 		if fromSale {
@@ -145,6 +160,12 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 		Category: f.Category, Unit: f.Unit, Status: f.Status, Barcodes: []string{f.Barcodes},
 	}
 
+	master, err := masterFromForm(f)
+	if err != nil {
+		errs["master"] = err.Error()
+	} else {
+		p.ProductMaster = master
+	}
 	money := func(field, v string) float64 {
 		if v == "" {
 			return 0
@@ -188,4 +209,17 @@ func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, statu
 		ProductPhotoAI:  h.PhotoAI && canDraftPhoto(r),
 		Errors:          errs,
 	})
+}
+
+func readMaster(r *http.Request, f *render.ProductFormData) {
+	f.Family = r.PostFormValue("family")
+	f.Variant = r.PostFormValue("variant")
+	f.Manufacturer = r.PostFormValue("manufacturer")
+	f.PartNumber = r.PostFormValue("partNumber")
+	f.Specifications = r.PostFormValue("specifications")
+}
+
+func masterFromForm(f render.ProductFormData) (domain.ProductMaster, error) {
+	attrs, err := domain.ParseAttributes(f.Specifications)
+	return domain.ProductMaster{Family: f.Family, Variant: f.Variant, Manufacturer: f.Manufacturer, PartNumber: f.PartNumber, Attributes: attrs}, err
 }
