@@ -350,7 +350,7 @@ a.fact span{color:var(--action)}
             <form method="POST" action="/invoices"><input type="hidden" name="order" value="{{ .ID }}"><button class="btn" type="submit">{{ icon "receipt" }}Create invoice</button></form>
             {{ end }}
             {{ if .Open }}
-            <form method="POST" action="/orders/{{ .ID }}/status" data-confirm="Cancel {{ .Code }} and put its stock back?"><input type="hidden" name="status" value="cancelled"><button class="btn danger" type="submit">Cancel order</button></form>
+            <form method="POST" action="/orders/{{ .ID }}/status" data-review="Cancel {{ .Code }}? Its items go back into stock and the order can't be reopened." data-review-confirm="Cancel {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="cancelled"><button class="btn danger" type="submit">Cancel order</button></form>
             {{ end }}
           </div>
         </section>
@@ -408,10 +408,6 @@ a.fact span{color:var(--action)}
       { rootMargin: "-48px 0px 0px 0px" }).observe(title);
   }
 
-  /* Confirm before deleting a task */
-  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
-    f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
-  });
 
   var list = $("list");
   if (!list) return;

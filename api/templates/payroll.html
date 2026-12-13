@@ -170,7 +170,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       </form>
       {{ end }}
     {{ else if .Draft }}
-      <form method="POST" action="/payroll/{{ .ID }}/paid" onsubmit="return confirm('Record this completed payment? The gross amount will appear in the cash ledger.')">
+      <form method="POST" action="/payroll/{{ .ID }}/paid" data-review="Record {{ currency .Total }} gross pay for {{ .Period }} as paid? It goes into the cash ledger as one payment. Only do this after you have paid your team." data-review-confirm="Record {{ currency .Total }} as paid">
         <button class="btn-sm go" type="submit">Record as paid</button>
       </form>
       <form method="POST" action="/payroll/{{ .ID }}/delete" onsubmit="return confirm('Delete this draft pay run?')">
