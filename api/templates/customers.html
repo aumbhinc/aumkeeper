@@ -12,7 +12,7 @@
 /* Customers: a contacts-style list. Tap someone for a card with call,
    text, email, what they bought and what they owe. */
 :root{
-  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
+  --list-bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
   --label:#0b0c0e; --label-2:#5f6672; --label-3:#9aa1ab; --sep:rgba(60,60,67,.14);
   --tint:var(--action); --tint-press:var(--action-hover); --green:var(--done); --orange:var(--soon); --red:var(--problem);
   --bar:rgba(246,247,249,.82); --scrim:rgba(0,0,0,.32); --radius:14px; --ease:cubic-bezier(.32,.72,0,1);
@@ -20,7 +20,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root{
-    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
+    --list-bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
     --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#6e6e73; --sep:rgba(84,84,88,.6);
     --tint:#3d8bff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
     --bar:rgba(18,18,20,.78); --scrim:rgba(0,0,0,.55);
@@ -28,7 +28,7 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
+body{margin:0;background:var(--list-bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased;padding-bottom:calc(88px + var(--safe-b))}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
 form{margin:0}
@@ -64,11 +64,11 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 
 /* Search + segments */
 .search{display:block;position:relative;margin-bottom:10px}
-.search input{width:100%;height:38px;border:0;border-radius:10px;background:var(--fill);color:var(--label);font-size:17px;padding:0 12px 0 34px;outline:none;-webkit-appearance:none;appearance:none}
+.search input{width:100%;min-height:44px;border:0;border-radius:10px;background:var(--fill);color:var(--label);font-size:17px;padding:0 12px 0 34px;outline:none;-webkit-appearance:none;appearance:none}
 .search input::placeholder{color:var(--label-3)}
 .search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:17px;height:17px;color:var(--label-3);pointer-events:none;stroke-width:2.4}
 .segmented{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;position:relative;margin-bottom:12px}
-.segmented button{position:relative;z-index:1;border:0;background:none;height:32px;border-radius:7px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;padding:0 6px}
+.segmented button{position:relative;z-index:1;border:0;background:none;min-height:44px;border-radius:7px;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;padding:0 6px}
 .segmented button .n{color:var(--label-2);font-weight:400;margin-left:3px}
 .segmented button[aria-pressed="true"]{font-weight:600}
 .segmented .thumb{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--card);box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);transition:transform .28s var(--ease),width .28s var(--ease)}
@@ -132,12 +132,12 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .contact a:active{transform:scale(.96)}
 .contact span{color:var(--label-3)}
 .contact .ic{width:22px;height:22px}
-@media (prefers-color-scheme: light){ .contact a,.contact span{background:var(--bg)} }
+@media (prefers-color-scheme: light){ .contact a,.contact span{background:var(--list-bg)} }
 
 /* Money at a glance */
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .stat{border-radius:12px;padding:12px 14px;background:var(--fill-2)}
-@media (prefers-color-scheme: light){ .stat{background:var(--bg)} }
+@media (prefers-color-scheme: light){ .stat{background:var(--list-bg)} }
 .stat small{display:block;font-size:13px;color:var(--label-2)}
 .stat b{display:block;font-size:22px;font-weight:700;letter-spacing:-.01em;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat b.date{font-size:17px;padding:3px 0 2px}
@@ -152,7 +152,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .sec a{color:var(--tint);font-size:15px;display:inline-flex;align-items:center;gap:4px}
 .sec a .ic{width:16px;height:16px;stroke-width:2.4}
 .orders{list-style:none;margin:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill-2)}
-@media (prefers-color-scheme: light){ .orders{background:var(--bg)} }
+@media (prefers-color-scheme: light){ .orders{background:var(--list-bg)} }
 .order{position:relative}
 .order + .order::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
 .order a.row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
@@ -171,14 +171,14 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .more-note{font-size:13px;color:var(--label-2);margin:8px 2px 0}
 .no-orders{font-size:15px;color:var(--label-2);padding:14px;border-radius:12px;background:var(--fill-2)}
 .no-orders a{color:var(--tint)}
-@media (prefers-color-scheme: light){ .no-orders{background:var(--bg)} }
+@media (prefers-color-scheme: light){ .no-orders{background:var(--list-bg)} }
 .fact .pre{white-space:pre-line}
 .fact .muted{color:var(--label-3)}
 .subtitle{font-size:15px;color:var(--label-2);margin-top:4px}
 
 /* Details list */
 .facts{border-radius:12px;overflow:hidden;background:var(--fill-2);margin-top:22px}
-@media (prefers-color-scheme: light){ .facts{background:var(--bg)} }
+@media (prefers-color-scheme: light){ .facts{background:var(--list-bg)} }
 .fact{display:block;padding:10px 14px;position:relative}
 .fact + .fact::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--sep)}
 .fact small{display:block;font-size:13px;color:var(--label-2)}

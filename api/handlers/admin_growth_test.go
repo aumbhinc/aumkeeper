@@ -26,7 +26,8 @@ func TestGrowthView(t *testing.T) {
 	}}
 	w := httptest.NewRecorder()
 	h.growth(w, httptest.NewRequest(http.MethodGet, "/admin/growth", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dd>7</dd>") || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dd>7</dd>") ||
+		!strings.Contains(w.Body.String(), `name="viewport"`) || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unexpected growth response")
 	}
 	h.Growth = nil

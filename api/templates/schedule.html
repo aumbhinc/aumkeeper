@@ -14,10 +14,11 @@
 .sc-head{position:sticky;top:0;z-index:20;margin:0 -16px 12px;padding:10px 16px 8px;background:color-mix(in srgb,var(--bg) 92%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
 .sc-row{display:flex;align-items:center;gap:6px}
 .sc-row h1{margin:0;font-size:22px;margin-right:auto;color:var(--text)}
-.sc-nav{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--tint);text-decoration:none;font-size:24px;line-height:1}
+.sc-week{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.sc-nav{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--tint);text-decoration:none;font-size:24px;line-height:1}
 .sc-nav:active{background:var(--tint-soft)}
-.sc-label{font-size:15px;font-weight:650;color:var(--text);white-space:nowrap}
-.sc-thisweek{font-size:13px;font-weight:650;color:var(--tint);text-decoration:none;padding:6px 10px;border-radius:999px;background:var(--tint-soft);margin-left:4px;white-space:nowrap}
+.sc-label{font-size:15px;font-weight:650;color:var(--text)}
+.sc-thisweek{display:inline-flex;align-items:center;min-height:44px;font-size:13px;font-weight:650;color:var(--tint);text-decoration:none;padding:6px 10px;border-radius:999px;background:var(--tint-soft);white-space:nowrap}
 .sc-more{position:relative}
 .sc-more > summary{list-style:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;cursor:pointer;color:var(--muted)}
 .sc-more > summary::-webkit-details-marker{display:none}
@@ -27,6 +28,11 @@
 .sc-menu form{margin:0}
 .sc-menu button,.sc-menu a{display:flex;align-items:center;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--text);font:inherit;font-size:15px;text-align:left;text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
 .sc-menu button:hover,.sc-menu a:hover{background:var(--tint-soft)}
+@media(max-width:480px){
+  .sc-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .sc-week{grid-column:1/-1;grid-row:2;justify-content:center}
+  .sc-more{grid-column:2;grid-row:1}
+}
 
 .sc-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}
 .sc-strip a{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 0 7px;border-radius:14px;text-decoration:none;color:var(--muted);font-size:13px;font-weight:600}
@@ -57,11 +63,12 @@
 /* Day list (phones). */
 .sc-days{list-style:none;margin:0;padding:0}
 .sc-day{margin:0 0 18px;scroll-margin-top:150px}
+@media(max-width:480px){.sc-day{scroll-margin-top:200px}}
 .sc-day-head{display:flex;align-items:center;gap:8px;margin:0 2px 8px}
 .sc-day-head h2{margin:0;font-size:16px;color:var(--text)}
 .sc-day-head .pill{font-size:13px;font-weight:700;border-radius:999px;padding:3px 8px;background:var(--tint);color:#fff}
 .sc-day-head .hrs{font-size:13px;color:var(--muted)}
-.sc-day-head .add{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:44px;height:36px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:22px;text-decoration:none;line-height:1}
+.sc-day-head .add{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:22px;text-decoration:none;line-height:1}
 .sc-empty-day{margin:0;padding:14px;border:1.5px dashed var(--line);border-radius:16px;color:var(--muted);font-size:14px;text-align:center}
 .sh{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 14px;margin-bottom:8px;border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;box-shadow:0 1px 2px rgba(15,23,42,.04)}
 a.sh:active{transform:scale(.99)}
@@ -84,6 +91,12 @@ a.sh:active{transform:scale(.99)}
 .sc-pub form{margin:0}
 .sc-pub :is(button,a){display:inline-flex;align-items:center;text-decoration:none;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:#fff;color:#0f172a;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 .sc-pub ~ .sc-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
+@media(max-width:1023px){
+  body:has(.sc-fab) .fb-fab{left:16px;right:auto}
+}
+@media(max-width:899px){
+  body:has(.sc-pub) .fb-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
+}
 @media(prefers-color-scheme:dark){
   .sc-fab{background:#0a84ff;box-shadow:0 10px 28px rgba(10,132,255,.35)}
   .sc-pub{background:#2c2c2e;border:1px solid #3a3a3c}
@@ -147,6 +160,10 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .cell-add{display:flex;align-items:center;justify-content:center;min-height:32px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:20px;opacity:0}
 .sc-grid td:hover .cell-add,.cell-add:focus-visible{opacity:1;background:var(--tint-soft)}
 .sc-empty{text-align:center;padding:28px 16px;color:var(--muted)}
+@media(min-width:900px) and (max-width:1023px){
+  .sc-fab,.sc-pub ~ .sc-fab{bottom:72px}
+  .sc-pub{bottom:144px}
+}
 </style>
 </head>
 <body>
@@ -158,10 +175,12 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
   <header class="sc-head">
     <div class="sc-row">
       <h1>Schedule</h1>
-      <a class="sc-nav" href="/schedule?week={{ .PrevWeek }}" aria-label="Previous week">&#8249;</a>
-      <span class="sc-label">{{ .WeekLabel }}</span>
-      <a class="sc-nav" href="/schedule?week={{ .NextWeek }}" aria-label="Next week">&#8250;</a>
-      {{ if not .IsThisWeek }}<a class="sc-thisweek" href="/schedule">Today</a>{{ end }}
+      <nav class="sc-week" aria-label="Schedule week">
+        <a class="sc-nav" href="/schedule?week={{ .PrevWeek }}" aria-label="Previous week">&#8249;</a>
+        <span class="sc-label">{{ .WeekLabel }}</span>
+        <a class="sc-nav" href="/schedule?week={{ .NextWeek }}" aria-label="Next week">&#8250;</a>
+        {{ if not .IsThisWeek }}<a class="sc-thisweek" href="/schedule">Today</a>{{ end }}
+      </nav>
       {{ if .CanEdit }}
       <details class="sc-more">
         <summary aria-label="More schedule actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
