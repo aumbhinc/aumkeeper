@@ -39,8 +39,17 @@ func (h *DashboardHandler) WithService(svc *services.DashboardService) *Dashboar
 const DismissFirstRunPath = "/dashboard/first-run/dismiss"
 
 func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == DismissFirstRunPath {
+	switch r.URL.Path {
+	case DismissFirstRunPath:
 		h.dismissFirstRun(w, r)
+		return
+	case DashboardLifecyclePath:
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		h.saveLifecycle(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -73,8 +82,12 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Dashboard.Unavailable = true
 	} else {
 		fillDashboard(&data.Dashboard, o)
-		if acct.Role == domain.RoleOwner && acct.Workspace != nil && h.Decisions != nil {
-			h.loadDecisions(r, &data.Dashboard, acct)
+		if acct.Role == domain.RoleOwner && acct.Workspace != nil {
+			lifecycle := dashboardLifecycle(o.Counts)
+			data.Dashboard.Lifecycle = &lifecycle
+			if h.Decisions != nil {
+				h.loadDecisions(r, &data.Dashboard, acct)
+			}
 		}
 	}
 	h.Renderer.OK(w, "dashboard", data)
