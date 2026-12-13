@@ -91,7 +91,7 @@ func TestBusinessPlanGET(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unexpected GET response")
 	}
-	for _, want := range []string{`class="nav"`, "Will your business idea make money?", `id="bp-idea"`, "<footer>"} {
+	for _, want := range []string{`class="nav"`, "Will your business idea make money?", `id="bp-idea"`, `<footer class="site-footer">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
