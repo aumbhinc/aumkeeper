@@ -36,10 +36,10 @@
 .form-summary{display:flex;gap:10px;align-items:flex-start;background:var(--problem-soft);color:var(--problem);border-radius:14px;padding:14px 16px;margin-bottom:20px;font-weight:600}
 .results{margin-top:28px}
 .results h2{font-size:24px;letter-spacing:-.02em;margin-bottom:14px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .stat{background:var(--bg-2);border-radius:18px;padding:16px}
 .stat dt{font-size:14px;color:var(--text-muted);font-weight:600}
-.stat dd{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:4px 0 0;font-variant-numeric:tabular-nums}
+.stat dd{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:4px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .stat dd.loss{color:var(--problem)}
 .stat dd.small{font-size:16px;font-weight:600;padding-top:6px}
 .target-form{margin-top:20px}
@@ -54,8 +54,8 @@
 .learn{max-width:720px;margin:0 auto;padding:0 0 64px}
 .learn h2{font-size:24px;letter-spacing:-.02em;margin:28px 0 8px}
 .learn p{color:var(--text-muted);font-size:17px;max-width:66ch}
-@media(max-width:700px){.fields,.stats{grid-template-columns:1fr 1fr}.tool-card{padding:20px 16px}.form-actions .btn{width:100%}}
-@media(max-width:420px){.fields{grid-template-columns:1fr}}
+@media(max-width:700px){.fields,.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-card{padding:20px 16px}.form-actions .btn{width:100%}}
+@media(max-width:420px){.fields,.stats{grid-template-columns:minmax(0,1fr)}}
 </style>
 {{ adsTag }}
 </head>

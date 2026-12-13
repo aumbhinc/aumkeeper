@@ -360,5 +360,31 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Mission 100</title><main><h1>Mission 100</h1><p>Target: 100 paying businesses. Recorded milestones only; historical events are not backfilled.</p><dl><dt>Workspaces created</dt><dd>%d</dd><dt>First paid POS sales</dt><dd>%d</dd><dt>In-person plan activations</dt><dd>%d</dd></dl><p>Plan activations are not independently verified cash receipts.</p><a href=\"/admin\">Back to administration</a></main></html>", counts[0], counts[1], counts[2])
+	fmt.Fprintf(w, `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mission 100</title>
+  <style>
+    body{margin:0;font:1rem/1.5 system-ui,sans-serif;color-scheme:light dark}
+    main{box-sizing:border-box;max-width:46rem;margin:auto;padding:1rem;overflow-wrap:anywhere}
+    dd{margin:0 0 1rem;font-variant-numeric:tabular-nums}
+    a{display:inline-flex;align-items:center;min-height:44px}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Mission 100</h1>
+  <p>Target: 100 paying businesses. Recorded milestones only; historical events are not backfilled.</p>
+  <dl>
+    <dt>Workspaces created</dt><dd>%d</dd>
+    <dt>First paid POS sales</dt><dd>%d</dd>
+    <dt>In-person plan activations</dt><dd>%d</dd>
+  </dl>
+  <p>Plan activations are not independently verified cash receipts.</p>
+  <a href="/admin">Back to administration</a>
+</main>
+</body>
+</html>`, counts[0], counts[1], counts[2])
 }

@@ -303,8 +303,8 @@
 .kpi .value{font-size:1.45rem;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
 .kpi .sub{font-size:13px;color:#64748b;margin-top:2px}
 .kpi.good .value{color:var(--done)}.kpi.warn .value{color:#b45309}.kpi.bad .value{color:var(--problem)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;align-items:start}
-.perf .grid2 > .card{margin:0}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px;align-items:start}
+.perf .grid2 > .card{min-width:0;margin:0}
 .who .name{white-space:nowrap}
 .card-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .people-list{list-style:none;margin:8px 0 0;padding:0}
@@ -350,6 +350,6 @@
 .empty{color:#64748b}
 .btn{display:inline-flex;align-items:center;gap:6px}
 @media(max-width:1000px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:760px){.grid2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.hide-sm{display:none}.hbar{grid-template-columns:100px 1fr 32px}.bars{gap:3px}.bar-val{display:none}}
+@media(max-width:800px){.grid2{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.hide-sm{display:none}.hbar{grid-template-columns:100px 1fr 32px}.bars{gap:3px}.bar-val{display:none}}
 </style>
 {{ end }}
