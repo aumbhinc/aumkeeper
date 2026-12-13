@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,5 +92,62 @@ func TestDashboardActionPriorityAndProfitCoverage(t *testing.T) {
 	fillDashboard(&v, o)
 	if len(v.Attention) != 1 || v.Attention[0].Href != "/tasks" || v.GrossProfit != "" {
 		t.Fatal("financial alerts must not appear without money access")
+	}
+}
+
+func TestDashboardFirstSaleAction(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name     string
+		manage   bool
+		counts   repository.DashboardCounts
+		wantShow bool
+		wantHref string
+	}{
+		{"no products yet goes through the product form", true, repository.DashboardCounts{}, true, "/addproduct?next=order"},
+		{"products but no orders goes to the sale", true, repository.DashboardCounts{Products: 2}, true, "/addorder"},
+		{"a workspace with an order does not repeat it", true, repository.DashboardCounts{Products: 2, Orders: 1}, false, ""},
+		{"staff without manage rights see no first sale", false, repository.DashboardCounts{}, false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var v render.DashboardView
+			v.CanManage = c.manage
+			fillDashboard(&v, services.Overview{Now: now, Counts: c.counts})
+			if v.FirstSaleShow != c.wantShow || v.FirstSaleHref != c.wantHref {
+				t.Fatalf("FirstSaleShow=%v href=%q, want %v %q", v.FirstSaleShow, v.FirstSaleHref, c.wantShow, c.wantHref)
+			}
+		})
+	}
+}
+
+func TestDashboardRendersFirstSaleCard(t *testing.T) {
+	r := featureRenderer(t)
+	for _, tc := range []struct {
+		name string
+		show bool
+		href string
+		want bool
+	}{
+		{"card shown with product link", true, "/addproduct?next=order", true},
+		{"card hidden", false, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			r.OK(rec, "dashboard", &render.RenderData{Dashboard: render.DashboardView{
+				CanManage: true, FirstSaleShow: tc.show, FirstSaleHref: tc.href,
+				FirstSaleLabel: "Add your first product", FirstSaleHint: "Then you'll go straight back to your first sale.",
+			}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			body := rec.Body.String()
+			if got := strings.Contains(body, `aria-labelledby="first-sale"`); got != tc.want {
+				t.Fatalf("first-sale card present = %v, want %v", got, tc.want)
+			}
+			if tc.want && !strings.Contains(body, `href="/addproduct?next=order"`) {
+				t.Fatal("first-sale card does not link to the product form")
+			}
+		})
 	}
 }
