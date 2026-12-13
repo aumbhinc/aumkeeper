@@ -230,7 +230,7 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	invite := latestLink(staffEmail, "/invite")
 	page("invitation confirmation", invite.RequestURI(), nil, "First Sale Shop", staffEmail)
 	accepted := post("/invite", url.Values{"token": {invite.Query().Get("token")}}, nil)
-	redirect("join workspace", accepted, "/dashboard?joined=1")
+	redirect("join workspace", accepted, "/myday?msg=joined")
 	member := session(accepted)
 	if member == nil {
 		t.Fatal("accepting invitation did not start a member session")

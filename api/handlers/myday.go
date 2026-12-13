@@ -85,6 +85,9 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().In(config.BusinessLocation(r.Context(), h.Location))
 	v.Date = now.Format("Monday, January 2")
 	acct, ok := AccountFrom(r.Context())
+	if ok && q.Get("msg") == "joined" && acct.Workspace != nil {
+		v.Notice = "Welcome to " + acct.Workspace.Name + ". Here's your day."
+	}
 	if h.Service == nil || !ok {
 		v.Unavailable = true
 		data.Account = accountFor(r)
