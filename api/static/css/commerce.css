@@ -292,7 +292,6 @@ legend { padding: 0; font-weight: 650; }
 .commerce-button[hidden] { display: none; }
 .commerce-link { text-decoration: none; gap: 6px; }
 .commerce-link:hover { text-decoration: underline; }
-.commerce-shop-head .commerce-link { flex: none; font-weight: 600; }
 .commerce-field { font-size: 1rem; font-weight: 600; }
 .commerce-field input, .commerce-field textarea {
     background: var(--commerce-bg);
@@ -356,8 +355,6 @@ legend { padding: 0; font-weight: 650; }
 .commerce-stepper.is-empty button { width: 100%; font-size: 1rem; }
 .commerce-cartbar[hidden] { display: none; }
 .commerce-lines .commerce-quantity { width: 8.5rem; align-self: center; }
-.commerce-shop-head { flex-wrap: nowrap; align-items: flex-start; }
-.commerce-shop-head > div { flex: 1 1 0; min-width: 0; }
 
 /* Keep each amount beside its label, even on the narrowest phone. */
 .commerce-totals div { flex-wrap: nowrap; }
@@ -391,3 +388,32 @@ legend { padding: 0; font-weight: 650; }
 /* The owner's read-only store preview (issue 391). */
 .store-preview-banner { position: sticky; top: 0; z-index: 10; margin: 0; border-radius: 0; text-align: center; background: var(--soon-soft); color: inherit; border-bottom: 1px solid var(--soon); }
 .store-visibility { padding-top: 4px; border-top: 1px solid var(--line); }
+
+/* Storefront header and pickup explanation (issue 525). */
+.commerce-shop-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding: 6px 4px 0;
+}
+.commerce-shop-head h1 {
+    font-size: clamp(1.5rem, 5.5vw, 2.25rem);
+    line-height: 1.15;
+    overflow-wrap: break-word;
+    hyphens: auto;
+    min-width: 0;
+}
+.commerce-cart-link { flex: none; gap: 6px; min-height: 44px; white-space: nowrap; }
+.shop-intro h2 { font-size: 1.25rem; }
+.shop-intro .commerce-description { margin-top: 6px; }
+.shop-steps { list-style: none; margin: 14px 0 10px; padding: 0; display: grid; gap: 10px; }
+.shop-steps li { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.shop-step-n {
+    flex: none; width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--commerce-tint); color: var(--commerce-accent); font-size: .875rem; font-weight: 700;
+}
+@media (min-width: 720px) {
+    .shop-steps { grid-template-columns: repeat(3, 1fr); }
+}

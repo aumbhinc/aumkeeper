@@ -13,19 +13,32 @@
 </div>
 {{ end }}
 <main class="commerce-page">
-    <header class="commerce-heading commerce-shop-head">
-        <div>
-            <h1>{{ .Store.DisplayName }}</h1>
-            {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
-        </div>
-        {{ if not .Preview }}<a class="commerce-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart</a>{{ end }}
+    <header class="commerce-shop-head">
+        <h1>{{ .Store.DisplayName }}</h1>
+        {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart</a>{{ end }}
     </header>
 
-    <form class="commerce-stack" {{ if not .Preview }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
-        <div>
-            <h2 id="products-heading">{{ if .Ordering }}Order for pickup{{ else }}Products{{ end }}</h2>
-            <p class="commerce-muted">{{ if .Ordering }}Pay when your order is ready.{{ else }}Browse the catalog. Pickup orders are currently off.{{ end }}</p>
-        </div>
+    <section class="commerce-card shop-intro" aria-labelledby="shop-intro-heading">
+        {{ if .Ordering }}
+        <h2 id="shop-intro-heading">Order ahead for pickup</h2>
+        {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        {{ if .Products }}
+        <ol class="shop-steps">
+            <li><span class="shop-step-n" aria-hidden="true">1</span>Place your order</li>
+            <li><span class="shop-step-n" aria-hidden="true">2</span>Wait for the store to confirm it’s ready</li>
+            <li><span class="shop-step-n" aria-hidden="true">3</span>Pick up and pay at the counter</li>
+        </ol>
+        <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>
+        {{ end }}
+        {{ else }}
+        <h2 id="shop-intro-heading">Online ordering is paused</h2>
+        {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        <p class="commerce-muted">You can still browse what this store sells. Check back soon to order for pickup.</p>
+        {{ end }}
+    </section>
+
+    <form class="commerce-stack" {{ if and .Ordering (not .Preview) }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
+        <h2 id="products-heading">{{ if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
         <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
             <article class="commerce-product">
@@ -39,23 +52,25 @@
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <strong class="commerce-price">{{ money .PriceCents }}</strong>
                 </div>
+                {{ if $.Ordering }}
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
                         aria-label="Quantity of {{ .Name }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
                 </div>
+                {{ end }}
             </article>
             {{ else }}
             <p class="commerce-card">Nothing is for sale online yet. Please check back soon.{{ if $.Preview }} <a class="commerce-link" href="/online-store/products">Choose products to sell</a>{{ end }}</p>
             {{ end }}
         </div>
-        {{ if .Products }}
+        {{ if and .Products .Ordering }}
         <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>
     {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
 
     <footer class="commerce-footer">
-        {{ with .Store.ContactEmail }}<p>Contact: {{ . }}</p>{{ end }}
+        {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
     </footer>
 </main>
