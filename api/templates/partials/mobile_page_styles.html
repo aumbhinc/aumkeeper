@@ -25,6 +25,7 @@ main.page .people th:last-child:empty { width:64px }
 {{ end }}
 
 {{ define "finance_page_theme" }}
+{{/* Payroll only. Colours come from tokens.css, which also designs dark mode. */}}
 <style>
 .range :is(a,button), .range input, .action-btn,
 .new-run button, .btn-sm, .btn-go, .entry-form button,
@@ -38,19 +39,5 @@ a.tag { display:inline-flex;align-items:center;min-height:44px;min-width:44px }
 .range form { min-width:0; flex-wrap:wrap }
 .range input { color:var(--text); background:var(--surface) }
 .panel { min-width:0 }
-@media (prefers-color-scheme:dark) {
-  :root { color-scheme:dark; --bg:#121214; --surface:#1c1c1e; --surface-2:#26262a;
-    --text:#f5f5f7; --muted:#b2b2ba; --line:#45454a;
-    --green:#86efac; --orange:#fdba74; --red:#fca5a5 }
-  .page-sub,.note { color:var(--muted) }
-  .range a.on,.runs a.on { background:#233756; color:#bfdbfe; border-color:#476799 }
-  .new-run select,.entry-form input,.entry-form select { background:var(--surface-2); color:var(--text) }
-  .badge.active,.badge.paid { background:#14322a; color:#a7f3d0 }
-  .badge.low { background:#3e2916 }
-  .badge.inactive { background:var(--surface-2) }
-  .btn-sm.go { background:#166534; border-color:#166534 }
-  .notice { background:#14322a; color:#a7f3d0 }
-  .notice.error,.alert { background:#3a1d20; color:var(--red) }
-}
 </style>
 {{ end }}

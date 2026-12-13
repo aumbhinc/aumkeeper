@@ -93,6 +93,11 @@ func TestTokenContrast(t *testing.T) {
 	}{
 		{"--text", "--bg", 4.5}, {"--text", "--bg-2", 4.5},
 		{"--text-muted", "--bg", 4.5}, {"--text-muted", "--bg-2", 4.5},
+		{"--text", "--canvas", 4.5}, {"--text", "--surface", 4.5}, {"--text", "--fill", 4.5},
+		{"--text-muted", "--canvas", 4.5}, {"--text-muted", "--surface", 4.5}, {"--text-muted", "--fill", 4.5},
+		{"--action", "--surface", 4.5}, {"--action", "--canvas", 4.5},
+		{"--problem", "--surface", 4.5}, {"--soon", "--surface", 4.5}, {"--done", "--surface", 4.5},
+		{"--on-status", "--done", 4.5}, {"--on-status", "--problem", 4.5}, {"--on-status", "--soon", 4.5},
 		{"--on-action", "--action", 4.5}, {"--on-action", "--action-hover", 4.5},
 		{"--action", "--bg", 4.5}, {"--action", "--action-soft", 4.5},
 		{"--brand", "--bg", 4.5},

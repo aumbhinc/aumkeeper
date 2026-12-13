@@ -1,6 +1,6 @@
 # Screenshots
 
-Repeatable desktop (1280px) and phone (390px) screenshots of the main screens (#390), for design reviews against the screen inventory in #349.
+Repeatable desktop (1280px), phone (390px) and phone dark-mode screenshots of the main screens (#390), for design reviews against the screen inventory in #349.
 
 ## Get them
 
