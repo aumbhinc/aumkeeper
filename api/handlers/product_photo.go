@@ -23,19 +23,19 @@ func ProductPhotoHandler(draft func(context.Context, domain.ProductImage) (map[s
 		}
 		data, reason := readUploadedImage(w, r)
 		if reason == "image-large" {
-			http.Error(w, "Photo too large", 413)
+			http.Error(w, "Photo too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 		img, err := services.CheckProductImage(data)
 		if err != nil {
-			http.Error(w, "Invalid photo", 400)
+			http.Error(w, "Invalid photo", http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 		defer cancel()
 		fields, err := draft(ctx, img)
 		if err != nil {
-			http.Error(w, "Could not draft product details", 502)
+			http.Error(w, "Could not draft product details", http.StatusBadGateway)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
