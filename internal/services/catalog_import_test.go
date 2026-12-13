@@ -122,3 +122,11 @@ func TestCommitImportCountsSaveFailures(t *testing.T) {
 		t.Fatalf("partial failure counts = %+v", res)
 	}
 }
+
+func TestImportVariants(t *testing.T) {
+	repo := &fakeProductRepo{created: []domain.Product{{WorkspaceID: 1, Name: "Tea", ProductMaster: domain.ProductMaster{Family: "Tea", Variant: "Green"}}}}
+	plan, err := NewProductService(repo).PlanImport(context.Background(), 1, []byte("name,family,variant,specifications\nTea,Tea,Green,\nTea,Tea,White,Weight: 50 g\nTea,tea,WHITE,\nTea,Tea,,\nCup,,,invalid\n"))
+	if err != nil || plan.Create != 1 || plan.Skip != 2 || plan.Errors != 2 || plan.Rows[1].product.Attributes["Weight"] != "50 g" {
+		t.Fatalf("%+v %v", plan, err)
+	}
+}

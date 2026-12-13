@@ -66,7 +66,8 @@
     <h2 id="steps-title">Bring in your catalog</h2>
     <ol>
       <li>Download the <a class="sample" href="/products/import/sample.csv">sample CSV</a>. The first row names the columns. Only <strong>name</strong> is required.</li>
-      <li>Columns we recognise: name, sku, barcode, price, cost, opening stock. Other columns are ignored.</li>
+      <li>Columns we recognise: name, sku, barcode, price, cost, opening stock, family, variant, brand, category, unit, manufacturer, part number, specifications and description. Other columns are ignored.</li>
+      <li>Use family and variant together. In the specifications cell, put one attribute per line, such as “Color: Blue”.</li>
       <li>Choose your file and preview it. Nothing is saved until you add the products.</li>
     </ol>
     <form method="post" action="/products/import" enctype="multipart/form-data">
