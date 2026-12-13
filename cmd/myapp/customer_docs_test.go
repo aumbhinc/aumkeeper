@@ -113,6 +113,9 @@ func TestCustomerDocuments(t *testing.T) {
 	if body := office.page(base); !strings.Contains(body, "No resale certificate on file") || !strings.Contains(body, "Rivera Wholesale") {
 		t.Fatal("the documents page should say no resale certificate is on file")
 	}
+	if body := office.page(base); !strings.Contains(body, "What's needed") || !strings.Contains(body, "Ask the customer to upload it.") {
+		t.Fatal("the documents page should list what is still needed")
+	}
 
 	// Uploads: PDFs and photos only, with a valid state and date.
 	next := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
@@ -137,6 +140,9 @@ func TestCustomerDocuments(t *testing.T) {
 	}
 	doc := base + "/" + strconv.Itoa(docID)
 	page := office.page(base)
+	if !strings.Contains(page, "Received, not checked") {
+		t.Fatal("after an upload the checklist should show the resale certificate as received, not checked")
+	}
 	for _, want := range []string{"Resale certificate needs checking", "California", "#SR-123-456", "Mark verified"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("documents page should show %q", want)
