@@ -694,7 +694,9 @@ type BillingAdminView struct {
 
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
-	Rows []OrderRow
+	// RepeatNotes explain a sale filled from an earlier order.
+	RepeatNotes []string
+	Rows        []OrderRow
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID is the order shown in the detail panel.
