@@ -124,7 +124,7 @@
       {{ range .Tasks }}{{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $can "ShowStaff" false) }}{{ end }}
     </ul>
     {{ else }}
-    <p class="empty">Nothing assigned to you right now.</p>
+    <p class="empty">Nothing assigned to you right now. Tasks from your manager show up here.</p>
     {{ end }}
   </section>
   {{ end }}
