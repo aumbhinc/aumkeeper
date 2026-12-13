@@ -235,8 +235,7 @@ func screenshotScreens(base string) []screen {
 
 		// Staff member.
 		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "My day"},
-		{Name: "staff-timeclock", Group: "staff", As: "member", Path: "/timeclock", Heading: "",
-			Note: "no <h1> yet (#397); set Heading once #400 is merged"},
+		{Name: "staff-timeclock", Group: "staff", As: "member", Path: "/timeclock", Heading: "Timeclock"},
 
 		// Online store, as a customer, through pickup checkout.
 		{Name: "store-catalog", Group: "store", Path: "/shop/corner-shop", Heading: "corner shop"},
