@@ -353,7 +353,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
 			if remaining := item.Quantity - item.Reversed; remaining > 0 {
-				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Available: remaining})
+				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining})
 			}
 		}
 		if len(rc.ReturnItems) != 0 {
@@ -367,6 +367,14 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 				Method: domain.PaymentMethodLabel(tender.Method), Amount: domain.Dollars(tender.Cents),
 			})
 		}
+		// Each item being returned, in sale order, with whether it goes back
+		// to stock. The refund total is shown before anything is recorded.
+		for _, item := range o.Items {
+			if ri, ok := quote.Items[item.ID]; ok && ri.Quantity > 0 {
+				rc.QuoteLines = append(rc.QuoteLines, render.ReturnLine{Name: item.Name, Quantity: ri.Quantity, Restock: ri.Restock})
+			}
+		}
+		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
 	for _, p := range o.Payments {
