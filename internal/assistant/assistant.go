@@ -1,0 +1,155 @@
+// Package assistant turns an owner's typed or spoken command into a
+// validated draft or a read-only query (#565).
+//
+// The contract:
+//
+//   - The business and role come from the session (Actor), never from the
+//     model or the command text.
+//   - Permissions are checked before any record is read or any draft is
+//     built.
+//   - The model's answer is untrusted: it is decoded strictly and checked
+//     against the allowed intents and fields. Anything else becomes a
+//     clarification or a recoverable error.
+//   - Nothing here writes. The Router depends only on read-only interfaces,
+//     so no model answer can commit a sale, a restock or anything else;
+//     committing an approved draft is #567.
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"aumkeeper/internal/domain"
+)
+
+// Actor is who is asking, as the session says. Handlers build it from the
+// signed-in account; it is never filled from request bodies.
+type Actor struct {
+	WorkspaceID int
+	UserID      int
+	Role        string
+}
+
+// seesCost reports whether the actor may see costs and margins: owners and
+// admins, as on product pages (canPrice) and in reports.
+func (a Actor) seesCost() bool {
+	return a.Role == domain.RoleOwner || a.Role == domain.RoleAdmin
+}
+
+// recordsSales reports whether the actor may start a sale: every member of
+// the workspace, as on the add order page.
+func (a Actor) recordsSales() bool {
+	return a.seesCost() || a.Role == domain.RoleMember
+}
+
+// Intent is what the model decided the owner asked for.
+type Intent string
+
+const (
+	IntentSale            Intent = "record_sale"
+	IntentSupplierInvoice Intent = "supplier_invoice"
+	IntentGrossProfit     Intent = "gross_profit"
+	IntentClarify         Intent = "clarify"
+	IntentUnsupported     Intent = "unsupported"
+)
+
+// Kind is the kind of Result the caller gets back.
+type Kind string
+
+const (
+	KindSaleDraft    Kind = "sale_draft"
+	KindInvoiceDraft Kind = "invoice_draft"
+	KindProfitQuery  Kind = "profit_query"
+	KindClarify      Kind = "clarify"
+	KindUnsupported  Kind = "unsupported"
+	KindDenied       Kind = "denied"
+	KindError        Kind = "error"
+)
+
+// Command is one request from the command bar. InvoiceText is text read
+// from a supplier invoice (typed, pasted or from a photo); it is data only.
+type Command struct {
+	Text        string `json:"text"`
+	InvoiceText string `json:"invoice_text,omitempty"`
+}
+
+// Limits on what a command may carry.
+const (
+	MaxCommandRunes = 500
+	MaxInvoiceRunes = 20000
+)
+
+// Result is the router's answer. Exactly one of Sale, Invoice and Profit is
+// set for the draft and query kinds; the others carry only Message. Retry
+// says the same command may work if sent again (timeouts, provider errors,
+// a garbled answer).
+type Result struct {
+	Kind    Kind          `json:"kind"`
+	Message string        `json:"message"`
+	Retry   bool          `json:"retry,omitempty"`
+	Sale    *SaleDraft    `json:"sale,omitempty"`
+	Invoice *InvoiceDraft `json:"invoice,omitempty"`
+	Profit  *ProfitQuery  `json:"profit,omitempty"`
+}
+
+// SaleDraft is a proposed counter sale. It carries no prices: the order
+// service prices it when the owner reviews it (#569), so a preview can
+// never disagree with what would be charged.
+type SaleDraft struct {
+	Lines    []SaleLine `json:"lines"`
+	Customer string     `json:"customer,omitempty"`
+	Payment  string     `json:"payment,omitempty"`
+}
+
+// SaleLine is one product of the workspace's catalog and how many.
+type SaleLine struct {
+	ProductID int    `json:"product_id"`
+	Name      string `json:"name"`
+	Quantity  int    `json:"quantity"`
+}
+
+// InvoiceDraft is a supplier invoice read into lines. Matching lines to
+// catalog products is #572.
+type InvoiceDraft struct {
+	Supplier string        `json:"supplier,omitempty"`
+	Lines    []InvoiceLine `json:"lines"`
+}
+
+// InvoiceLine is one line as printed on the supplier's invoice.
+type InvoiceLine struct {
+	Description string  `json:"description"`
+	Quantity    int     `json:"quantity"`
+	UnitCost    float64 `json:"unit_cost"`
+}
+
+// ProfitQuery is a read-only question about gross profit over a shop-local
+// period [From, To). Answering it is #568.
+type ProfitQuery struct {
+	Period string    `json:"period"`
+	From   time.Time `json:"from"`
+	To     time.Time `json:"to"`
+}
+
+// Interpreter asks a model what a command means. It returns the model's raw
+// JSON answer, which the Router validates. Input.Today is the shop-local
+// date, so "today" means the shop's day.
+type Interpreter interface {
+	Interpret(ctx context.Context, in Input) (json.RawMessage, error)
+}
+
+// Input is what the Interpreter sees.
+type Input struct {
+	Command     string
+	InvoiceText string
+	Today       string // YYYY-MM-DD, shop-local
+}
+
+// ErrRefused is returned by an Interpreter when the model declined.
+var ErrRefused = errors.New("assistant: model declined the request")
+
+// Catalog reads a workspace's products. It is read-only on purpose.
+type Catalog interface {
+	ListProducts(ctx context.Context, workspaceID int) ([]domain.Product, error)
+}

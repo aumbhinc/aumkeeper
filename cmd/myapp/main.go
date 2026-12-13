@@ -18,6 +18,7 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/alerts"
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
@@ -668,6 +669,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
+	// The command bar's server contract (#565). Off unless a Claude API key
+	// is set; it only proposes drafts and queries, it never saves.
+	if pool != nil && os.Getenv("ANTHROPIC_API_KEY") != "" {
+		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
+		router := &assistant.Router{
+			Model:    assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL")),
+			Catalog:  productService,
+			Location: config.Location(),
+		}
+		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, handlers.NewAssistantHandler(router))))
+	}
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
 	if pool != nil {
 		// Email invoices from the page; at most 60 per business an hour.
