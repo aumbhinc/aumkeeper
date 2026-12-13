@@ -233,6 +233,7 @@ func screenshotScreens(base string) []screen {
 		{Name: "owner-schedule", Group: "owner", As: "owner", Path: "/schedule", Heading: "Schedule"},
 		{Name: "owner-invoices", Group: "owner", As: "owner", Path: "/invoices", Heading: "invoices"},
 		{Name: "owner-new-sale", Group: "owner", As: "owner", Path: "/addorder", Heading: "New sale"},
+		{Name: "owner-product", Group: "owner", As: "owner", Path: "/products/1", Heading: "Cold brew"},
 		{Name: "owner-catalog", Group: "owner", As: "owner", Path: "/products/catalog", Heading: "Share your catalog"},
 		{Name: "owner-timesheet", Group: "owner", As: "owner", Path: "/timesheet", Heading: "Timesheet"},
 		{Name: "owner-payroll", Group: "owner", As: "owner", Path: "/payroll", Heading: "Payroll"},

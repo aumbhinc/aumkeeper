@@ -1,7 +1,7 @@
 .master {min-width:0;overflow-wrap:anywhere}
 .master summary {font-weight:600;cursor:pointer;line-height:1.5;padding:10px 0;min-height:44px}
 .master summary::marker {color:var(--action)}
-.master p,#spec-count {color:var(--muted,var(--label-2));font-size:.875rem}
+.master p,#spec-count {color:var(--text-muted);font-size:.875rem}
 .master p {margin:0 0 16px}
 .master-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px}
 .master .spec-row {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) 44px;align-items:end;gap:8px;margin:12px 0}
@@ -11,7 +11,7 @@
 #spec-add {margin:12px 8px 0 0}
 @media(max-width:600px){
  .master-fields{grid-template-columns:minmax(0,1fr)}
- .master .spec-row{grid-template-columns:minmax(0,1fr) 44px;padding-top:12px;border-top:1px solid var(--sep,var(--control-border))}
+ .master .spec-row{grid-template-columns:minmax(0,1fr) 44px;padding-top:12px;border-top:1px solid var(--line)}
  .master .spec-row label:nth-child(2){grid-row:2;grid-column:1/-1}
 }
 .master .in {box-sizing:border-box;min-width:0;width:100%;min-height:44px}

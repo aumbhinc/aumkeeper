@@ -1,6 +1,6 @@
 {{ define "product" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -11,21 +11,11 @@
 /* One product, managed in one place: what it is, what it costs, the ways
    it's sold (single, packs, cases), its stock and where that stock went,
    how it sells, and who changed what. */
-:root{
-  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
-  --label:#0b0c0e; --label-2:#5f6672; --label-3:#8b929c; --sep:rgba(60,60,67,.14);
-  --tint:var(--action); --tint-press:var(--action-hover); --tint-soft:var(--action-soft); --green:var(--done); --green-soft:var(--done-soft); --orange:var(--soon); --red:var(--problem);
-  --radius:16px;
-}
-@media (prefers-color-scheme: dark){
-  :root{--bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#242426; --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#7c7c82; --sep:rgba(84,84,88,.6);
-    --tint:#3d8bff; --tint-press:#2a74e6; --tint-soft:#14243f; --green:#30d158; --green-soft:#0f2a1c; --orange:#ff9f0a; --red:#ff453a}
-}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--label);font:16px/1.4 var(--font);-webkit-font-smoothing:antialiased}
-a{color:var(--tint);text-decoration:none}
+body{margin:0;background:var(--canvas);color:var(--text);font:16px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--action);text-decoration:none}
 button,input,select,textarea{font:inherit;color:inherit}
-:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 55%,transparent);outline-offset:2px;border-radius:8px}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--action) 55%,transparent);outline-offset:2px;border-radius:8px}
 [hidden]{display:none !important}
 .ic{width:20px;height:20px;flex:none;display:block}
 .num{font-variant-numeric:tabular-nums}
@@ -33,17 +23,27 @@ button,input,select,textarea{font:inherit;color:inherit}
 .back{display:inline-flex;align-items:center;gap:2px;min-height:44px}
 .back .ic{transform:rotate(180deg)}
 .top{display:flex;gap:16px;align-items:center;margin:4px 0 12px}
-.pic{width:72px;height:72px;border-radius:14px;background:var(--fill);overflow:hidden;display:grid;place-items:center;font-size:28px;font-weight:700;color:var(--label-3);flex:none}
+.pic{width:72px;height:72px;border-radius:14px;background:var(--fill);overflow:hidden;display:grid;place-items:center;font-size:28px;font-weight:700;color:var(--text-muted);flex:none}
 .pic img{width:100%;height:100%;object-fit:cover}
 .top h1{font-size:26px;line-height:1.15;margin:0}
-.top .sub{color:var(--label-2);font-size:15px;margin-top:4px}
-.badge{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--fill);color:var(--label-2);vertical-align:middle;margin-left:6px}
-.badge.active{background:var(--green-soft);color:var(--green)}
-.badge.low{background:color-mix(in srgb,var(--orange) 14%,var(--card));color:var(--orange)}
-.badge.out{background:color-mix(in srgb,var(--red) 12%,var(--card));color:var(--red)}
+/* Folded "more" sections: essentials first, the rest one tap away (issue 611). */
+.more{margin-top:12px;border-top:1px solid var(--line)}
+.more>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;cursor:pointer;padding:8px 0}
+.more>summary::-webkit-details-marker{display:none}
+.more>summary::after{content:"";width:9px;height:9px;flex:none;border-right:2px solid var(--text-muted);border-bottom:2px solid var(--text-muted);transform:rotate(-45deg);transition:transform var(--dur) var(--ease)}
+.more[open]>summary::after{transform:rotate(45deg)}
+.more-title{font-weight:600;color:var(--text)}
+.more-sub{flex:1;min-width:0;color:var(--text-muted);font-size:15px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status-note{margin-top:4px}
+.margin-out{background:var(--fill);border:0;display:flex;align-items:center}
+.top .sub{color:var(--text-muted);font-size:15px;margin-top:4px}
+.badge{display:inline-block;font-size:13px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--fill);color:var(--text-muted);vertical-align:middle;margin-left:6px}
+.badge.active{background:var(--done-soft);color:var(--done)}
+.badge.low{background:color-mix(in srgb,var(--soon) 14%,var(--surface));color:var(--soon)}
+.badge.out{background:color-mix(in srgb,var(--problem) 12%,var(--surface));color:var(--problem)}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
-.fact{background:var(--card);border-radius:14px;padding:12px 14px}
-#locations .fact{background:var(--fill-2);overflow-wrap:anywhere}
+.fact{background:var(--surface);border-radius:14px;padding:12px 14px}
+#locations .fact{background:var(--fill);overflow-wrap:anywhere}
 #locations .fact small{font-weight:600}
 #locations .fact span{display:inline;margin-left:6px}
 #locations .grid>div{min-width:0}
@@ -51,65 +51,65 @@ button,input,select,textarea{font:inherit;color:inherit}
 #locations summary{margin-bottom:10px}
 #locations summary::after{content:"+"}
 #locations details[open] summary::after{content:"−"}
-#transfer-preview:not(:empty){background:var(--tint-soft);color:var(--label);padding:12px 14px;border-radius:12px;overflow-wrap:anywhere}
-.fact small{display:block;font-size:13px;color:var(--label-2)}
+#transfer-preview:not(:empty){background:var(--action-soft);color:var(--text);padding:12px 14px;border-radius:12px;overflow-wrap:anywhere}
+.fact small{display:block;font-size:13px;color:var(--text-muted)}
 .fact b{font-size:22px}
-.fact span{display:block;font-size:13px;color:var(--label-2)}
-nav.jump{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0;margin-bottom:4px}
-nav.jump a{flex:none;min-height:38px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;background:var(--fill);color:var(--label);font-size:15px;font-weight:500}
-nav.jump a:hover{background:var(--tint-soft)}
-section.card{background:var(--card);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px;scroll-margin-top:60px}
+.fact span{display:block;font-size:13px;color:var(--text-muted)}
+nav.jump{position:sticky;top:0;z-index:5;background:var(--canvas);display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 0;margin-bottom:4px}
+nav.jump a{flex:none;min-height:38px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;background:var(--fill);color:var(--text);font-size:15px;font-weight:500}
+nav.jump a:hover{background:var(--action-soft)}
+section.card{background:var(--surface);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px;scroll-margin-top:60px}
 section.card>h2{font-size:19px;margin:0 0 4px}
-section.card>p.lead{margin:0 0 12px;color:var(--label-2);font-size:14px}
-.notice{background:var(--green-soft);color:var(--green);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:600}
-.alert{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red);border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:15px}
+section.card>p.lead{margin:0 0 12px;color:var(--text-muted);font-size:14px}
+.notice{background:var(--done-soft);color:var(--done);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:600}
+.alert{background:color-mix(in srgb,var(--problem) 10%,var(--surface));color:var(--problem);border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:15px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
 @media (max-width:640px){ .grid{grid-template-columns:1fr} }
 .grid .full{grid-column:1/-1}
 label.f{display:block;font-size:14px;font-weight:600;margin-bottom:5px}
-label.f .hint{font-weight:400;color:var(--label-2)}
-.in{width:100%;min-height:44px;border:1px solid var(--sep);border-radius:10px;background:var(--card);padding:8px 10px;font-size:16px}
-.in:focus{outline:none;border-color:var(--tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 22%,transparent)}
+label.f .hint{font-weight:400;color:var(--text-muted)}
+.in{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:8px 10px;font-size:16px}
+.in:focus{outline:none;border-color:var(--action);box-shadow:0 0 0 3px color-mix(in srgb,var(--action) 22%,transparent)}
 textarea.in{resize:vertical}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .btn{min-height:44px;border:0;border-radius:12px;padding:0 18px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
-.btn.primary{background:var(--tint);color:#fff}
-.btn.primary:hover{background:var(--tint-press)}
+.btn.primary{background:var(--action);color:var(--on-action)}
+.btn.primary:hover{background:var(--action-hover)}
 .btn.plain{background:var(--fill)}
-.btn.danger{background:none;color:var(--red)}
+.btn.danger{background:none;color:var(--problem)}
 .actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .readonly{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
-.readonly div{background:var(--fill-2);border-radius:12px;padding:10px 12px}
-.readonly small{display:block;color:var(--label-2);font-size:13px}
+.readonly div{background:var(--fill);border-radius:12px;padding:10px 12px}
+.readonly small{display:block;color:var(--text-muted);font-size:13px}
 .readonly b{font-size:18px}
 table{width:100%;border-collapse:collapse;font-size:15px}
-th{text-align:left;font-size:13px;font-weight:600;color:var(--label-2);padding:8px 8px;border-bottom:1px solid var(--sep)}
-td{padding:10px 8px;border-bottom:1px solid var(--sep);vertical-align:top}
+th{text-align:left;font-size:13px;font-weight:600;color:var(--text-muted);padding:8px 8px;border-bottom:1px solid var(--line)}
+td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 td.r,th.r{text-align:right}
-.in-chg{color:var(--green);font-weight:600}
-.out-chg{color:var(--label)}
-.muted{color:var(--label-2);font-size:13px}
+.in-chg{color:var(--done);font-weight:600}
+.out-chg{color:var(--text)}
+.muted{color:var(--text-muted);font-size:13px}
 .tablewrap{overflow-x:auto}
-details.pack{border:1px solid var(--sep);border-radius:14px;margin-bottom:10px}
+details.pack{border:1px solid var(--line);border-radius:14px;margin-bottom:10px}
 details.pack>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:56px}
 details.pack>summary::-webkit-details-marker{display:none}
 details.pack>summary .n{flex:1}
 details.pack>summary .n b{display:block}
 details.pack>summary .p{text-align:right}
 details.pack>summary .p b{display:block}
-details.pack .body{padding:0 14px 14px;border-top:1px solid var(--sep)}
+details.pack .body{padding:0 14px 14px;border-top:1px solid var(--line)}
 details.pack .body h3{font-size:15px;margin:14px 0 8px}
-.chip{display:inline-block;font-size:13px;padding:2px 8px;border-radius:999px;background:var(--fill);color:var(--label-2)}
-.chip.off{background:color-mix(in srgb,var(--red) 10%,var(--card));color:var(--red)}
+.chip{display:inline-block;font-size:13px;padding:2px 8px;border-radius:999px;background:var(--fill);color:var(--text-muted)}
+.chip.off{background:color-mix(in srgb,var(--problem) 10%,var(--surface));color:var(--problem)}
 .sales{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media (max-width:640px){ .sales{grid-template-columns:1fr} }
-.sales div{background:var(--fill-2);border-radius:12px;padding:12px 14px}
-.sales h3{font-size:14px;margin:0 0 6px;color:var(--label-2)}
+.sales div{background:var(--fill);border-radius:12px;padding:12px 14px}
+.sales h3{font-size:14px;margin:0 0 6px;color:var(--text-muted)}
 .sales .big{font-size:24px;font-weight:700}
-.events li{padding:8px 0;border-bottom:1px solid var(--sep);list-style:none}
+.events li{padding:8px 0;border-bottom:1px solid var(--line);list-style:none}
 .events{margin:0;padding:0}
 .dup{font-size:14px;margin-top:6px}
-.dup.bad{color:var(--red);font-weight:600}
+.dup.bad{color:var(--problem);font-weight:600}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -154,6 +154,17 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <input type="hidden" name="version" value="{{ $v.Version }}">
       <div class="grid">
         <div class="full"><label class="f" for="name">Name</label><input class="in" id="name" name="name" required maxlength="200" value="{{ $f.Name }}"></div>
+        {{ if $v.CanPrice }}
+        <div><label class="f" for="status">Status</label>
+          <select class="in" id="status" name="status">{{ range $v.Statuses }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+          <div class="muted status-note">Only active products can be sold.</div>
+        </div>
+        {{ end }}
+      </div>
+      {{/* Essentials stay in view; the rest folds (issue 611). A failed save in this section opens it, so an error is never hidden. */}}
+      <details class="more" id="more-details"{{ if and $v.Error (eq $v.Section "details") }} open{{ end }}>
+        <summary><span class="more-title">More details</span><span class="more-sub">{{ with $f.SKU }}SKU {{ . }}{{ else }}Brand, category, SKU, barcodes{{ end }}{{ with $f.Category }} · {{ . }}{{ end }}</span></summary>
+      <div class="grid">
         <div><label class="f" for="brand">Brand</label><input class="in" id="brand" name="brand" maxlength="100" value="{{ $f.Brand }}" autocomplete="off"></div>
         <div><label class="f" for="category">Category</label><input class="in" id="category" name="category" maxlength="100" value="{{ $f.Category }}"></div>
         <div><label class="f" for="sku">SKU</label><input class="in" id="sku" name="sku" maxlength="64" value="{{ $f.SKU }}" autocapitalize="characters" spellcheck="false" data-check-code></div>
@@ -169,13 +180,8 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         </div>
         <div class="full">{{ template "product_master" $f }}</div>
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
-        {{ if $v.CanPrice }}
-        <div><label class="f" for="status">Status</label>
-          <select class="in" id="status" name="status">{{ range $v.Statuses }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
-          <div class="muted" style="margin-top:4px">Only active products can be sold.</div>
-        </div>
-        {{ end }}
       </div>
+      </details>
       <div class="actions"><button class="btn primary" type="submit">Save details</button></div>
     </form>
   </section>
@@ -191,15 +197,18 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <div><label class="f" for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
       <div><label class="f" for="cost">Cost ($) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
       <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
-      <div><label class="f">Margin</label><div class="in num" style="background:var(--fill-2);border:0;display:flex;align-items:center" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
+      <div><label class="f">Margin</label><div class="in num margin-out" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
     <div class="actions"><button class="btn primary" type="submit" form="detailsForm">Save prices</button></div>
-    <form method="POST" action="/products/{{ $v.ID }}/tiers" style="margin-top:16px">
+    <details class="more" id="more-tiers"{{ if or $v.Tiers (eq $v.Section "tiers") }} open{{ end }}>
+      <summary><span class="more-title">Quantity prices</span><span class="more-sub">{{ with $v.Tiers }}{{ len . }} set{{ else }}Lower prices for buying more{{ end }}</span></summary>
+    <form method="POST" action="/products/{{ $v.ID }}/tiers">
       <input type="hidden" name="pack" value="0">
       <label class="f" for="tiers">Quantity prices <span class="hint">(one per line, such as “10+ 1.25”: 10 or more cost $1.25 each)</span></label>
       <textarea class="in num" id="tiers" name="tiers" rows="3" spellcheck="false" placeholder="10+ 1.25&#10;24+ 1.10">{{ $v.TiersText }}</textarea>
       <div class="actions"><button class="btn plain" type="submit">Save quantity prices</button></div>
     </form>
+    </details>
     {{ else }}
     <div class="readonly">
       <div><small>Retail</small><b class="num">{{ currency $v.Price }}</b></div>
@@ -208,6 +217,42 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     </div>
     <p class="muted">Only an owner or admin can change prices.</p>
     {{ end }}
+  </section>
+
+  {{ template "stock_locations" $v }}
+  <!-- Stock -->
+  <section class="card" id="stock" aria-labelledby="h-stock">
+    <h2 id="h-stock">Stock</h2>
+    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
+    {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate>
+      <div class="grid">
+        <div><label class="f" for="reason">What happened</label>
+          <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
+        <div><label class="f" for="quantity" id="qtyLabel">How many {{ $v.Unit }}</label><input class="in num" id="quantity" name="quantity" inputmode="numeric" required>
+          <div class="muted" id="qtyHint"></div></div>
+        <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Record stock change</button></div>
+    </form>
+    <div class="tablewrap" style="margin-top:8px">
+      <table>
+        <thead><tr><th>When</th><th>What</th><th class="r">Change</th><th class="r">Balance</th></tr></thead>
+        <tbody>
+          {{ range $v.Movements }}
+          <tr>
+            <td class="num">{{ .When }}<div class="muted">{{ .Who }}</div></td>
+            <td>{{ .Reason }}{{ if .OrderID }} · <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a>{{ end }}{{ with .Note }}<div class="muted">{{ . }}</div>{{ end }}</td>
+            <td class="r num {{ if .In }}in-chg{{ else }}out-chg{{ end }}">{{ .Change }}</td>
+            <td class="r num">{{ .Balance }}</td>
+          </tr>
+          {{ else }}
+          <tr><td colspan="4" class="muted">No stock changes yet.</td></tr>
+          {{ end }}
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <!-- Pack sizes -->
@@ -261,7 +306,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ end }}
     {{ if $v.CanPrice }}
     <details class="pack" id="pack-new"{{ if eq $v.Section "pack-new" }} open{{ end }}>
-      <summary><span class="n"><b style="color:var(--tint)">+ Add a pack size</b><span class="muted">6-pack, 12-pack, case…</span></span></summary>
+      <summary><span class="n"><b style="color:var(--action)">+ Add a pack size</b><span class="muted">6-pack, 12-pack, case…</span></span></summary>
       <div class="body">
         {{ if and $v.Error (eq $v.Section "pack-new") }}<div class="alert" role="alert" style="margin-top:12px">{{ $v.Error }}</div>{{ end }}
         <form method="POST" action="/products/{{ $v.ID }}/packs" novalidate>
@@ -302,42 +347,6 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     </form>
   </section>
   {{ end }}
-
-  {{ template "stock_locations" $v }}
-  <!-- Stock -->
-  <section class="card" id="stock" aria-labelledby="h-stock">
-    <h2 id="h-stock">Stock</h2>
-    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
-    {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
-    {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
-    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate>
-      <div class="grid">
-        <div><label class="f" for="reason">What happened</label>
-          <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
-        <div><label class="f" for="quantity" id="qtyLabel">How many {{ $v.Unit }}</label><input class="in num" id="quantity" name="quantity" inputmode="numeric" required>
-          <div class="muted" id="qtyHint"></div></div>
-        <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
-      </div>
-      <div class="actions"><button class="btn primary" type="submit">Record stock change</button></div>
-    </form>
-    <div class="tablewrap" style="margin-top:8px">
-      <table>
-        <thead><tr><th>When</th><th>What</th><th class="r">Change</th><th class="r">Balance</th></tr></thead>
-        <tbody>
-          {{ range $v.Movements }}
-          <tr>
-            <td class="num">{{ .When }}<div class="muted">{{ .Who }}</div></td>
-            <td>{{ .Reason }}{{ if .OrderID }} · <a href="/orders?id={{ .OrderID }}">{{ .OrderCode }}</a>{{ end }}{{ with .Note }}<div class="muted">{{ . }}</div>{{ end }}</td>
-            <td class="r num {{ if .In }}in-chg{{ else }}out-chg{{ end }}">{{ .Change }}</td>
-            <td class="r num">{{ .Balance }}</td>
-          </tr>
-          {{ else }}
-          <tr><td colspan="4" class="muted">No stock changes yet.</td></tr>
-          {{ end }}
-        </tbody>
-      </table>
-    </div>
-  </section>
 
   <!-- Sales -->
   <section class="card" id="sales" aria-labelledby="h-sales">
