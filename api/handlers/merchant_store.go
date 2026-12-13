@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
@@ -38,6 +40,36 @@ var onlineStoreNotices = map[string]string{
 	"private": "Your store is now private. Customers can't see it, and you can still preview it.",
 }
 
+var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+// reservedStoreSlugs match the storefronts table's CHECK constraint.
+var reservedStoreSlugs = map[string]bool{"www": true, "api": true, "admin": true, "app": true, "mail": true, "auth": true, "support": true, "shop": true, "dashboard": true, "static": true, "assets": true}
+
+// storeDetailsProblem checks the details form against the storefronts
+// table's limits, so a bad field gets a message naming it instead of a
+// database error (#144). It returns "" when the details can be saved.
+func storeDetailsProblem(s repository.Storefront) string {
+	for _, v := range []string{s.DisplayName, s.Description, s.ContactEmail} {
+		// PostgreSQL rejects NUL bytes and invalid UTF-8 in text.
+		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+			return "Remove unsupported characters from the store details."
+		}
+	}
+	switch {
+	case s.DisplayName == "" || !storeSlugPattern.MatchString(s.Slug):
+		return "Enter a store name and a URL identifier using lowercase letters, numbers or hyphens."
+	case reservedStoreSlugs[s.Slug]:
+		return "That URL identifier is reserved. Choose another."
+	case utf8.RuneCountInString(s.DisplayName) > 120:
+		return "Use a store name of 120 characters or fewer."
+	case utf8.RuneCountInString(s.Description) > 2000:
+		return "Use a description of 2,000 characters or fewer."
+	case utf8.RuneCountInString(s.ContactEmail) > 254:
+		return "Use a contact email of 254 characters or fewer."
+	}
+	return ""
+}
+
 // ordering says whether shoppers can place orders on this server.
 func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, ordering ...bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,9 +91,12 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 		}
 
 		if r.Method == http.MethodPost {
-			// Require browser same-origin form submission; reject missing origin metadata.
-			if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
-				http.Error(w, "Invalid request origin", http.StatusForbidden)
+			// Reject cross-site posts with the same rule as the site-wide
+			// check. Requiring Sec-Fetch-Site blocked every save from
+			// browsers that do not send it, without a log line (#144).
+			if !httpsec.IsSameOrigin(r) {
+				log.Printf("storefront save rejected workspace=%d reason=cross_site", ws)
+				http.Error(w, "This request came from another site and was blocked.", http.StatusForbidden)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 16384)
@@ -92,8 +127,8 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			showError := func(status int, message string) {
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
 			}
-			if s.DisplayName == "" || !regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").MatchString(s.Slug) {
-				showError(http.StatusBadRequest, "Enter a store name and a URL identifier using lowercase letters, numbers or hyphens.")
+			if msg := storeDetailsProblem(s); msg != "" {
+				showError(http.StatusBadRequest, msg)
 				return
 			}
 			if err := repository.SaveStorefrontDetails(r.Context(), db, ws, s); err != nil {
