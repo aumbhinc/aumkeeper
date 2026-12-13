@@ -24,9 +24,13 @@ type ShiftRepository interface {
 	// shift goes back to draft so staff see it only once republished.
 	Update(ctx context.Context, s domain.Shift) error
 	Delete(ctx context.Context, workspaceID, id int) error
-	// Publish marks every draft starting in [from, to) as published and
-	// says how many.
-	Publish(ctx context.Context, workspaceID int, from, to time.Time) (int, error)
+	// Publish marks every draft starting in [from, to) as published, records
+	// the publication (rec.WeekStart, rec.ActorEmail, rec.Acknowledged) when
+	// anything was published, and says how many.
+	Publish(ctx context.Context, workspaceID int, from, to time.Time, rec domain.SchedulePublication, actorID int) (int, error)
+	// LastPublication returns the latest publication of the week starting
+	// weekStart, or nil if it was never published.
+	LastPublication(ctx context.Context, workspaceID int, weekStart time.Time) (*domain.SchedulePublication, error)
 }
 
 type shiftRepository struct{ repos *Repositories }
@@ -120,12 +124,50 @@ func (r *shiftRepository) Delete(ctx context.Context, workspaceID, id int) error
 	return nil
 }
 
-func (r *shiftRepository) Publish(ctx context.Context, workspaceID int, from, to time.Time) (int, error) {
-	tag, err := r.repos.DB.Exec(ctx, `
+func (r *shiftRepository) Publish(ctx context.Context, workspaceID int, from, to time.Time, rec domain.SchedulePublication, actorID int) (int, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		UPDATE shifts SET published_at = NOW()
 		WHERE workspace_id = $1 AND starts_at >= $2 AND starts_at < $3 AND published_at IS NULL`, workspaceID, from, to)
 	if err != nil {
 		return 0, fmt.Errorf("publish shifts: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	n := int(tag.RowsAffected())
+	if n == 0 {
+		return 0, nil // a repeated publish records nothing
+	}
+	var actor *int
+	if actorID > 0 {
+		actor = &actorID
+	}
+	if rec.Acknowledged == nil {
+		rec.Acknowledged = []string{}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO schedule_publications (workspace_id, week_start, actor_user_id, actor_email, shift_count, acknowledged)
+		VALUES ($1, $2::date, $3, $4, (SELECT count(*) FROM shifts WHERE workspace_id = $1 AND starts_at >= $5 AND starts_at < $6), $7)`,
+		workspaceID, rec.WeekStart.Format(time.DateOnly), actor, rec.ActorEmail, from, to, rec.Acknowledged); err != nil {
+		return 0, fmt.Errorf("record publication: %w", err)
+	}
+	return n, tx.Commit(ctx)
+}
+
+func (r *shiftRepository) LastPublication(ctx context.Context, workspaceID int, weekStart time.Time) (*domain.SchedulePublication, error) {
+	p := domain.SchedulePublication{}
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT week_start, published_at, actor_email, shift_count, acknowledged
+		FROM schedule_publications WHERE workspace_id = $1 AND week_start = $2::date
+		ORDER BY id DESC LIMIT 1`, workspaceID, weekStart.Format(time.DateOnly)).
+		Scan(&p.WeekStart, &p.PublishedAt, &p.ActorEmail, &p.Shifts, &p.Acknowledged)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("last publication: %w", err)
+	}
+	return &p, nil
 }

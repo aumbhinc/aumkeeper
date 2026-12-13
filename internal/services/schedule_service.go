@@ -251,11 +251,6 @@ func (s *ScheduleService) Delete(ctx context.Context, workspaceID, id int) error
 	return err
 }
 
-// Publish makes the week's drafts visible to staff.
-func (s *ScheduleService) Publish(ctx context.Context, workspaceID int, start time.Time) (int, error) {
-	return s.repo.Publish(ctx, workspaceID, start, start.AddDate(0, 0, 7))
-}
-
 // CopyPrevious copies last week's shifts into the week starting at start,
 // as drafts, keeping each shift's local times (also across daylight-saving
 // changes) and skipping any already there.

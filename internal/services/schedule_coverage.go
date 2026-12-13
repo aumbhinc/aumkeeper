@@ -1,0 +1,207 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"time"
+
+	"aumkeeper/internal/domain"
+)
+
+// Coverage warnings shown before a week is published (#429).
+const (
+	// WarnOverlap: one person is booked twice at the same time. Must be fixed.
+	WarnOverlap = "overlap"
+	// WarnInactive: a shift belongs to someone no longer on the team, so
+	// nobody will actually work it. Must be fixed.
+	WarnInactive = "inactive"
+	// WarnEmptyDay: nobody is scheduled that day. Fine if the business is
+	// closed, so the manager may acknowledge it.
+	WarnEmptyDay = "empty-day"
+)
+
+// ScheduleWarning is a staffing problem in a week. Blocking warnings must
+// be fixed before publishing; the others must be acknowledged.
+type ScheduleWarning struct {
+	Key      string // stable ID for acknowledging, e.g. "empty-day:2026-12-20"
+	Kind     string
+	Message  string
+	Blocking bool
+	ShiftIDs []int // shifts to edit, for blocking warnings
+}
+
+var (
+	// ErrScheduleBlocked is returned when a week has warnings that must be fixed.
+	ErrScheduleBlocked = errors.New("the schedule has problems to fix before publishing")
+	// ErrScheduleUnacknowledged is returned when a warning was neither fixed
+	// nor acknowledged.
+	ErrScheduleUnacknowledged = errors.New("acknowledge each warning before publishing")
+)
+
+func shiftLabel(sh domain.Shift, loc *time.Location) string {
+	s, e := sh.Start.In(loc), sh.End.In(loc)
+	return s.Format("Mon ") + clockLabel(s) + "–" + clockLabel(e)
+}
+
+func clockLabel(t time.Time) string {
+	if t.Minute() == 0 {
+		return t.Format("3pm")
+	}
+	return t.Format("3:04pm")
+}
+
+// CoverageWarnings checks the week starting at start (a Monday in loc). A
+// shift that starts late Sunday of the previous week and runs past
+// midnight counts for overlaps.
+func (s *ScheduleService) CoverageWarnings(ctx context.Context, workspaceID int, start time.Time, loc *time.Location) ([]ScheduleWarning, error) {
+	// Shifts are at most 24 hours, so one day back catches overnight ones.
+	shifts, err := s.repo.List(ctx, workspaceID, 0, start.AddDate(0, 0, -1), start.AddDate(0, 0, 7), false)
+	if err != nil {
+		return nil, err
+	}
+	staff, err := s.Team(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return coverageWarnings(shifts, staff, start, loc), nil
+}
+
+func coverageWarnings(shifts []domain.Shift, staff []StaffPay, start time.Time, loc *time.Location) []ScheduleWarning {
+	var out []ScheduleWarning
+	active := map[int]bool{}
+	for _, p := range staff {
+		active[p.ID] = p.Active
+	}
+	inWeek := func(sh domain.Shift) bool { return !sh.Start.Before(start) }
+
+	// Overlaps, per person, in start order.
+	byStaff := map[int][]domain.Shift{}
+	var ids []int
+	for _, sh := range shifts {
+		if _, seen := byStaff[sh.StaffID]; !seen {
+			ids = append(ids, sh.StaffID)
+		}
+		byStaff[sh.StaffID] = append(byStaff[sh.StaffID], sh)
+	}
+	sort.Ints(ids)
+	for _, id := range ids {
+		list := byStaff[id]
+		sort.Slice(list, func(i, j int) bool { return list[i].Start.Before(list[j].Start) })
+		for i := range list {
+			for j := i + 1; j < len(list) && list[j].Start.Before(list[i].End); j++ {
+				a, b := list[i], list[j]
+				if !inWeek(a) && !inWeek(b) {
+					continue
+				}
+				out = append(out, ScheduleWarning{
+					Key: "overlap:" + itoa(a.ID) + "-" + itoa(b.ID), Kind: WarnOverlap, Blocking: true,
+					Message:  a.StaffName + " is booked twice: " + shiftLabel(a, loc) + " and " + shiftLabel(b, loc) + ". Change or delete one.",
+					ShiftIDs: []int{a.ID, b.ID},
+				})
+			}
+		}
+	}
+
+	// Shifts for people who have left the team.
+	for _, id := range ids {
+		if active[id] {
+			continue
+		}
+		var gone []int
+		var name string
+		for _, sh := range byStaff[id] {
+			if inWeek(sh) {
+				gone, name = append(gone, sh.ID), sh.StaffName
+			}
+		}
+		if len(gone) > 0 {
+			n := "1 shift"
+			if len(gone) > 1 {
+				n = itoa(len(gone)) + " shifts"
+			}
+			out = append(out, ScheduleWarning{
+				Key: "inactive:" + itoa(id), Kind: WarnInactive, Blocking: true, ShiftIDs: gone,
+				Message: name + " is no longer active but has " + n + " this week, so nobody would work " +
+					map[bool]string{true: "it", false: "them"}[len(gone) == 1] + ". Give them to someone else or delete them.",
+			})
+		}
+	}
+
+	// Days with nobody on, once the week has any shifts at all.
+	var covered [7]bool
+	scheduled := false
+	first := dateOnly(start.In(loc))
+	for _, sh := range shifts {
+		if !inWeek(sh) {
+			continue
+		}
+		scheduled = true
+		day := int(dateOnly(sh.Start.In(loc)).Sub(first).Hours() / 24)
+		if day >= 0 && day < 7 {
+			covered[day] = true
+		}
+	}
+	if scheduled {
+		for i, ok := range covered {
+			if !ok {
+				d := start.AddDate(0, 0, i)
+				out = append(out, ScheduleWarning{
+					Key: WarnEmptyDay + ":" + d.Format(time.DateOnly), Kind: WarnEmptyDay,
+					Message: "Nobody is scheduled on " + d.Format("Monday, Jan 2") + ". Fine if you're closed that day.",
+				})
+			}
+		}
+	}
+	return out
+}
+
+// dateOnly is t's calendar date at midnight UTC, so day differences
+// ignore daylight-saving changes.
+func dateOnly(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// PublishResult says what a publish did.
+type PublishResult struct {
+	Published   int
+	Publication *domain.SchedulePublication
+}
+
+// Publish makes the week's drafts visible to staff and records who
+// published, when, and which warnings they acknowledged. It refuses while
+// a blocking warning remains (ErrScheduleBlocked) or a warning was not
+// acknowledged (ErrScheduleUnacknowledged). Publishing again with nothing
+// new changes and records nothing.
+func (s *ScheduleService) Publish(ctx context.Context, workspaceID int, start time.Time, loc *time.Location, acknowledged []string, actorID int, actorEmail string) (PublishResult, error) {
+	warnings, err := s.CoverageWarnings(ctx, workspaceID, start, loc)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	ack := map[string]bool{}
+	for _, k := range acknowledged {
+		ack[k] = true
+	}
+	var accepted []string
+	for _, w := range warnings {
+		switch {
+		case w.Blocking:
+			return PublishResult{}, ErrScheduleBlocked
+		case !ack[w.Key]:
+			return PublishResult{}, ErrScheduleUnacknowledged
+		}
+		accepted = append(accepted, w.Message)
+	}
+	rec := domain.SchedulePublication{WeekStart: start, ActorEmail: actorEmail, Acknowledged: accepted}
+	n, err := s.repo.Publish(ctx, workspaceID, start, start.AddDate(0, 0, 7), rec, actorID)
+	if err != nil || n == 0 {
+		return PublishResult{Published: n}, err
+	}
+	last, err := s.repo.LastPublication(ctx, workspaceID, start)
+	return PublishResult{Published: n, Publication: last}, err
+}
+
+// LastPublication is the latest publication of the week starting at start.
+func (s *ScheduleService) LastPublication(ctx context.Context, workspaceID int, start time.Time) (*domain.SchedulePublication, error) {
+	return s.repo.LastPublication(ctx, workspaceID, start)
+}

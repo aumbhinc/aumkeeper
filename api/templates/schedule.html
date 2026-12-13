@@ -41,6 +41,18 @@
 .sc-sum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--muted);margin:0 2px 14px}
 .sc-sum b{color:var(--text);font-size:15px}
 .sc-sum .warn{color:var(--draft);font-weight:650}
+.sc-cov{margin:12px 16px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);display:flex;flex-direction:column;gap:10px}
+.sc-cov h2{font-size:17px;font-weight:650}
+.sc-cov ul{list-style:none;display:flex;flex-direction:column;gap:8px;padding:0;margin:0}
+.sc-cov li{padding:10px 12px;border-radius:10px;font-size:15px;line-height:1.45}
+.sc-cov li.must{background:var(--problem-soft);color:var(--problem)}
+.sc-cov li.may{background:var(--soon-soft);color:var(--text)}
+.sc-cov li a{color:inherit;font-weight:650}
+.sc-cov label{display:flex;gap:10px;align-items:flex-start;min-height:44px;cursor:pointer}
+.sc-cov label input{width:22px;height:22px;flex:none;margin-top:1px}
+.sc-cov label span{font-weight:650;white-space:nowrap}
+.sc-cov-last,.sc-cov-note{font-size:15px;color:var(--muted)}
+.sc-cov button{align-self:flex-start;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--action);color:var(--on-action);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 
 /* Day list (phones). */
 .sc-days{list-style:none;margin:0;padding:0}
@@ -70,7 +82,7 @@ a.sh:active{transform:scale(.99)}
 .sc-pub{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:39;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:18px;background:#0f172a;color:#fff;box-shadow:0 12px 32px rgba(15,23,42,.3)}
 .sc-pub span{font-size:15px;font-weight:600;margin-right:auto}
 .sc-pub form{margin:0}
-.sc-pub button{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:#fff;color:#0f172a;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.sc-pub :is(button,a){display:inline-flex;align-items:center;text-decoration:none;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:#fff;color:#0f172a;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 .sc-pub ~ .sc-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
 @media(prefers-color-scheme:dark){
   .sc-fab{background:#0a84ff;box-shadow:0 10px 28px rgba(10,132,255,.35)}
@@ -155,7 +167,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
         <summary aria-label="More schedule actions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
         <div class="sc-menu">
           <form method="POST" action="/schedule/copy"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Copy last week</button></form>
-          {{ if .Drafts }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
+          {{ if and .Drafts (not .Warnings) }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish this week</button></form>{{ end }}
         </div>
       </details>
       {{ end }}
@@ -176,6 +188,28 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
     {{ if .ShowCost }}<span><b>{{ .Cost }}</b> est. labor</span>{{ end }}
     {{ if and .CanEdit .Drafts }}<span class="warn">{{ .Drafts }} not published</span>{{ end }}
   </p>
+
+  {{ if and .CanEdit (or .Warnings .LastPublished) }}
+  <section class="sc-cov" id="coverage" aria-labelledby="coverage-title">
+    <h2 id="coverage-title">{{ if .Warnings }}Before you publish{{ else }}Published{{ end }}</h2>
+    {{ with .LastPublished }}<p class="sc-cov-last" role="status">{{ . }}{{ with $v.PublishedAcknowledged }} Published as is: {{ range $i, $a := . }}{{ if $i }} {{ end }}{{ $a }}{{ end }}{{ end }}</p>{{ end }}
+    {{ if .Warnings }}
+    <form method="POST" action="/schedule/publish">
+      <input type="hidden" name="week" value="{{ .Week }}">
+      <ul>
+        {{ range .Warnings }}
+        <li class="{{ if .Blocking }}must{{ else }}may{{ end }}">
+          {{ if .Blocking }}<strong>Must fix:</strong> {{ .Message }}{{ with .EditURL }} <a href="{{ . }}">Edit shift</a>{{ end }}
+          {{ else }}<label><input type="checkbox" name="ack" value="{{ .Key }}"> {{ .Message }} <span>Publish anyway</span></label>{{ end }}
+        </li>
+        {{ end }}
+      </ul>
+      {{ if .Blocking }}<p class="sc-cov-note">Publishing is paused until {{ if eq .Blocking 1 }}this is{{ else }}these are{{ end }} fixed.</p>
+      {{ else if .Drafts }}<button type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button>{{ end }}
+    </form>
+    {{ end }}
+  </section>
+  {{ end }}
 
   {{ if .Unavailable }}
   <p class="sc-empty">The schedule can't be loaded right now. Please refresh in a few seconds.</p>
@@ -244,7 +278,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
   {{ if .Drafts }}
   <div class="sc-pub" role="region" aria-label="Publish">
     <span>{{ .Drafts }} not published</span>
-    <form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button></form>
+    {{ if .Warnings }}<a href="#coverage">{{ if .Blocking }}Fix {{ .Blocking }} problem{{ if ne .Blocking 1 }}s{{ end }}{{ else }}Review and publish{{ end }}</a>{{ else }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button></form>{{ end }}
   </div>
   {{ end }}
   <a class="sc-fab" href="/schedule?week={{ .Week }}&date={{ .Form.Date }}" data-add="{{ .Form.Date }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add shift</a>

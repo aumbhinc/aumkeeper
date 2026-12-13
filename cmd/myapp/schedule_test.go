@@ -110,8 +110,14 @@ func TestStaffSchedule(t *testing.T) {
 		t.Fatal("drafts and editing should be hidden from staff")
 	}
 	samB.expect(http.MethodPost, "/schedule/publish", url.Values{"week": {week}}, "/schedule", "err", "forbidden")
-	office.expect(http.MethodPost, "/schedule/publish", url.Values{"week": {week}}, "/schedule", "msg", "published")
-	office.expect(http.MethodPost, "/schedule/publish", url.Values{"week": {week}}, "/schedule", "msg", "nothing")
+	// Only Monday and Tuesday are staffed: the other days are acknowledged
+	// as closed (#429).
+	closed := url.Values{"week": {week}}
+	for _, d := range []string{"09", "10", "11", "12", "13"} {
+		closed.Add("ack", "empty-day:2030-01-"+d)
+	}
+	office.expect(http.MethodPost, "/schedule/publish", closed, "/schedule", "msg", "published")
+	office.expect(http.MethodPost, "/schedule/publish", closed, "/schedule", "msg", "nothing")
 	if body := samB.page("/schedule?week=" + week); !strings.Contains(body, "9am – 5pm") || !strings.Contains(body, "10pm – 6am") {
 		t.Fatal("staff should see the published week")
 	}
