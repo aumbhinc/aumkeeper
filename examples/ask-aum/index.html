@@ -1,0 +1,262 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1" /><meta
+  charset="utf-8"
+/><title>Ask Aum | AumKeeper</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: auto;
+    max-width: 860px;
+    padding: 0 4vw 50px;
+    color: #173f36;
+    background: #f4f6f2;
+    font: 16px system-ui;
+  }
+  header,
+  footer,
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  header {
+    padding: 20px 0;
+    font-size: 20px;
+  }
+  small,
+  p {
+    font-size: 14px;
+    color: #536b62;
+  }
+  section {
+    background: white;
+    padding: 22px;
+    border-radius: 20px;
+    margin: 15px 0;
+    border: 1px solid #dfe6df;
+  }
+  main {
+    background:
+      radial-gradient(circle at 100% 0, #346855, transparent 65%), #103e35;
+    color: white;
+    padding: clamp(16px, 4vw, 32px);
+    border-radius: 24px;
+  }
+  h1 {
+    font: 42px Georgia;
+    margin: 0 0 8px;
+  }
+  main p {
+    color: #d0e6d9;
+    margin: 0 0 20px;
+  }
+  button,
+  label,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    min-width: 0;
+    padding: 11px;
+    border-radius: 12px;
+    border: 1px solid #dce6df;
+    background: white;
+    color: #164338;
+  }
+  button,
+  label {
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-block;
+    margin: 3px 0;
+  }
+  button:hover,
+  label:hover {
+    background: #def7dd;
+  }
+  .go {
+    background: #bffa90;
+    border: 0;
+    padding: 13px 20px;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  textarea {
+    width: 100%;
+    resize: vertical;
+    line-height: 1.45;
+  }
+  main button:not(.go) {
+    background: transparent;
+    color: white;
+    border-color: #66887b;
+  }
+  main button:hover {
+    background: #376954;
+  }
+  article,
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 19% 24% 32px;
+    gap: 5px;
+    margin: 8px 0;
+    align-items: center;
+  }
+  article input {
+    width: 100%;
+    padding: 9px 4px;
+  }
+  .grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .grid div {
+    padding: 16px 0;
+  }
+  strong {
+    font-size: 21px;
+    display: block;
+  }
+  footer {
+    margin-top: 15px;
+  }
+  h2 {
+    font-size: 18px;
+    margin: 0 0 14px;
+  }
+  #answer {
+    white-space: pre-line;
+    line-height: 1.7;
+  }
+  #stock .row {
+    border-top: 1px solid #edf1ec;
+    padding: 9px 0;
+  }
+  #msg {
+    color: #895224;
+  }
+  #voice[hidden] {
+    display: none;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: bold;
+  }
+  #edit input,
+  #edit select {
+    width: 100%;
+  }
+  #edit label {
+    padding: 0;
+    border: none;
+    width: 100%;
+    margin: 6px 0;
+  }
+  #edit label > * {
+    margin-top: 6px;
+  }
+</style>
+<header>
+  <b>◈ AumKeeper</b><small>Demo shop · <button id="reset">Reset</button></small>
+</header>
+<main>
+  <h1>✦ Ask Aum</h1>
+  <p>
+    Local samples · Try the sample commands below. You can edit every draft
+    before approval.
+  </p>
+  <form id="ask">
+    <textarea
+      id="q"
+      required
+      rows="2"
+      maxlength="300"
+      aria-label="Shop request"
+      placeholder="Sell 2 green tea"
+    ></textarea>
+    <footer>
+      <button type="button" id="voice">🎙 Speak</button
+      ><button type="button" id="photo">＋ Invoice photo</button
+      ><button class="go">Ask Aum ↗</button>
+    </footer>
+  </form>
+</main>
+<p id="ideas"></p>
+<section id="response" hidden>
+  <h2>✦ Aum</h2>
+  <div id="answer" role="status"></div>
+  <form id="edit" hidden>
+    <label>Product<select id="product"></select></label
+    ><label
+      >Units<input type="number" id="qty" min="1" max="9999" required /></label
+    ><label id="money"
+      >Unit price ($)<input
+        type="number"
+        id="rate"
+        min="0"
+        max="99999"
+        step=".01"
+        required
+    /></label>
+    <footer>
+      <strong id="sum"></strong
+      ><button type="button" id="cancelEdit">Cancel</button
+      ><button class="go" id="approve">Approve</button>
+    </footer>
+  </form>
+</section>
+<div class="grid">
+  <div><small>Sales</small><strong id="sales"></strong></div>
+  <div><small>Gross profit</small><strong id="gross"></strong></div>
+  <div><small>Units</small><strong id="units"></strong></div>
+</div>
+<section>
+  <h2>Inventory</h2>
+  <div id="stock"></div>
+</section>
+<section>
+  <details id="invoice">
+    <summary>Scan a supplier invoice</summary>
+    <p>
+      Use sample data only. Photos go to the preview server for OCR and are
+      discarded. Enter product, quantity and cost per line.
+    </p>
+    <label
+      >Upload photo<input id="file" hidden type="file" accept="image/*"
+    /></label>
+    <button id="sample">Sample invoice</button>
+    <textarea id="raw" rows="4" placeholder="Green tea 12 $3.50"></textarea
+    ><button id="parse">Review draft</button>
+    <div id="msg" role="status"></div>
+  </details>
+</section>
+<section id="draft" hidden>
+  <h2>Review restock</h2>
+  <article>
+    <small>Product</small><small>Qty</small><small>Cost ($)</small>
+  </article>
+  <div id="lines"></div>
+  <button id="add">＋ Add line</button>
+  <footer>
+    <strong id="total"></strong><button id="cancel">Cancel</button
+    ><button class="go" id="save">Add to demo stock</button>
+  </footer>
+</section>
+<section>
+  <h2>Activity</h2>
+  <div id="log">No transactions yet.</div>
+</section>
+<small
+  >Private sandbox · Sample commands run locally. When Claude is enabled, custom
+  requests and product names go to Anthropic. Use demo data only · Refresh to
+  reset. Voice may use your browser’s speech service.</small
+>
+<script src="/invoice.js"></script>
+<script src="/app.js"></script>
