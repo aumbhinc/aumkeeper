@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"os"
 )
 
 type FormData struct {
@@ -1403,7 +1404,18 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	buf.WriteTo(w)
+	// Install once per complete document, including pages without app_nav.
+	body := buf.Bytes()
+	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
+		w.Write(body[:i])
+		mode := "public"
+		if data.Account.Email != "" && !data.Account.Store && data.Account.WorkspaceName != "" {
+			mode = "workspace"
+		}
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=1" data-mode="%s" data-ai="%t"></script>`, mode, !data.Account.Store && os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "")
+		body = body[i:]
+	}
+	w.Write(body)
 }
 
 func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
