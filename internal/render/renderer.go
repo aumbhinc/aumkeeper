@@ -1501,12 +1501,14 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	ID        int
-	Name      string
-	Initial   string
-	ImageURL  string
-	Status    string
-	StatusTag string // draft, active, …: for the badge
+	Locations     []domain.StockLocation
+	LocationError bool
+	ID            int
+	Name          string
+	Initial       string
+	ImageURL      string
+	Status        string
+	StatusTag     string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
