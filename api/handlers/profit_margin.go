@@ -73,6 +73,12 @@ func applyTarget(d *marginResult, target string) {
 	d.MinMargin = profit / minPrice * 100
 	d.MinMarkup = profit / c * 100
 	d.MinTotal = profit * q
+	revenue := math.Round(minPrice * q)
+	if revenue <= planMaxAmount {
+		d.CanHandoff = true
+		d.HandoffMargin = int(math.Round(t))
+		d.HandoffRevenue = int64(revenue)
+	}
 }
 
 // ProfitMarginHandler serves the free profit margin calculator

@@ -127,3 +127,65 @@ func TestProfitMarginTargetErrorStatus(t *testing.T) {
 		t.Fatalf("status %d, body missing error", w.Code)
 	}
 }
+
+func TestApplyTargetHandoff(t *testing.T) {
+	d := calculateMargin("6", "8", "100")
+	applyTarget(&d, "45")
+	if !d.CanHandoff || d.HandoffMargin != 45 || d.HandoffRevenue != 1091 {
+		t.Fatalf("handoff: %+v", d)
+	}
+	d = calculateMargin("6", "8", "100")
+	applyTarget(&d, "45.6")
+	if d.HandoffMargin != 46 {
+		t.Fatalf("margin should round to a whole percent, got %d", d.HandoffMargin)
+	}
+	d = calculateMargin("1000000", "10", "1000000")
+	applyTarget(&d, "50")
+	if d.CanHandoff {
+		t.Fatalf("handoff offered above the generator's limit: %+v", d)
+	}
+	d = calculateMargin("6", "8", "100")
+	if d.CanHandoff {
+		t.Fatal("handoff offered without a target")
+	}
+}
+
+func TestProfitMarginHandoffButton(t *testing.T) {
+	form := url.Values{"cost": {"6"}, "price": {"8"}, "units": {"100"}, "target": {"45"}}
+	req := httptest.NewRequest(http.MethodPost, "/tools/profit-margin-calculator", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	NewProfitMarginHandler(featureRenderer(t)).ServeHTTP(w, req)
+	body := w.Body.String()
+	for _, want := range []string{`formaction="/tools/business-plan-generator"`, `name="margin" value="45"`, `name="revenue" value="1091"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestBusinessPlanHandoffPrefillsWithoutErrors(t *testing.T) {
+	form := url.Values{"handoff": {"1"}, "margin": {"45"}, "revenue": {"1091"}}
+	req := httptest.NewRequest(http.MethodPost, "/tools/business-plan-generator", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	NewBusinessPlanHandler(featureRenderer(t), nil).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{`name="margin"`, `value="45"`, `value="1091"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, `class="form-summary" role="alert"`) {
+		t.Error("handoff showed a validation summary")
+	}
+	// The script also contains aria-invalid, so compare with a plain visit.
+	plain := httptest.NewRecorder()
+	NewBusinessPlanHandler(featureRenderer(t), nil).ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "/tools/business-plan-generator", nil))
+	if got, want := strings.Count(body, `aria-invalid="true"`), strings.Count(plain.Body.String(), `aria-invalid="true"`); got != want {
+		t.Errorf("handoff marks %d fields invalid, a plain visit marks %d", got, want)
+	}
+}

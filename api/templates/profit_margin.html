@@ -44,6 +44,7 @@
 .stat dd.small{font-size:16px;font-weight:600;padding-top:6px}
 .target-form{margin-top:20px}
 .target-form .field{max-width:320px}
+.handoff{margin-top:20px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .compare{width:100%;border-collapse:collapse;margin-top:14px;font-size:16px}
 .compare th,.compare td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
@@ -127,6 +128,15 @@
             </tbody>
           </table>
         </section>
+        {{ if $m.CanHandoff }}
+        <div class="handoff">
+          <input type="hidden" name="handoff" value="1">
+          <input type="hidden" name="margin" value="{{ $m.HandoffMargin }}">
+          <input type="hidden" name="revenue" value="{{ $m.HandoffRevenue }}">
+          <p class="hint">Use this margin and monthly sales in the free business plan generator. You can change them there before it calculates.</p>
+          <button class="btn" type="submit" formaction="/tools/business-plan-generator" formmethod="post">Use in the business plan generator</button>
+        </div>
+        {{ end }}
         {{ end }}
       </section>
       {{ end }}

@@ -73,4 +73,10 @@ type MarginView struct {
 	TargetMargin                   float64
 	MinPrice, MinMargin, MinMarkup float64
 	MinProfit, MinTotal            float64
+
+	// Handoff to the business plan generator: whole-number margin and
+	// monthly sales at the target price, when they fit the generator's limits.
+	CanHandoff     bool
+	HandoffMargin  int
+	HandoffRevenue int64
 }
