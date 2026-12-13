@@ -32,6 +32,8 @@
         </dl>
     </section>
     <p class="commerce-notice" role="status">Pay when your order is ready. The store will let you know.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
+    {{ with .StatusLink }}<a class="commerce-button commerce-wide" href="{{ . }}">Track your order</a>
+    <p class="commerce-muted commerce-small">Bookmark that page to check on your order. Keep the link private.</p>{{ end }}
     {{ end }}
 
     {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}

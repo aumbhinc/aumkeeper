@@ -87,7 +87,17 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			for _, it := range o.Items {
 				view.Lines = append(view.Lines, cartLine{Name: it.Name, Quantity: it.Quantity, Total: domain.Cents(it.LineTotal)})
 			}
-			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, store, o, g)
+			// A private link to follow the order (#526). The order stands
+			// without it; the customer can request one later.
+			statusURL := ""
+			if token, err := repository.IssuePickupStatusLink(r.Context(), db, store.WorkspaceID, o.ID, time.Now()); err != nil {
+				log.Printf("pickup order %d: status link not issued: %v", o.ID, err)
+			} else {
+				view.StatusLink = PickupStatusPath(store.Slug, token)
+				statusURL = pickupStatusURL(baseURL, store.Slug, token)
+			}
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, store, o, g, statusURL)
 			// The cart has been ordered: empty it.
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 			renderOrderPlaced(w, http.StatusCreated, view)
@@ -118,6 +128,7 @@ type orderPlacedView struct {
 	Lines      []cartLine
 	Tax, Total int64
 	Emailed    bool
+	StatusLink string // relative link to the private status page
 }
 
 func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {

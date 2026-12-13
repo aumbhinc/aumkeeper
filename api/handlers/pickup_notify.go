@@ -21,8 +21,9 @@ const pickupMailTimeout = 5 * time.Second
 // only logged: the order is already saved.
 //
 // Anyone can type any address into checkout, so the customer's copy carries
-// nothing else the visitor typed.
-func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, store repository.Storefront, o domain.Order, g repository.GuestPickup) bool {
+// nothing else the visitor typed. statusURL, when set, is the order's private
+// status link; it goes only to the customer, never to the store or the log.
+func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, store repository.Storefront, o domain.Order, g repository.GuestPickup, statusURL string) bool {
 	if mailer == nil {
 		return false
 	}
@@ -62,8 +63,11 @@ func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.M
 	}
 
 	contact := ""
+	if statusURL != "" {
+		contact = "\nCheck your order any time (keep this link private):\n" + statusURL + "\n"
+	}
 	if store.ContactEmail != "" {
-		contact = "\nQuestions? Reply to this email.\n"
+		contact += "\nQuestions? Reply to this email.\n"
 	}
 	return send("customer", mail.Message{
 		To:       g.Email,

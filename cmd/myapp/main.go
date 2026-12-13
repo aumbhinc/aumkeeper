@@ -468,6 +468,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
 		}
+		// A guest's private order status page and link recovery (#526).
+		// Recovery sends email, so it also has a per-address allowance.
+		shopMux.Handle("GET /shop/{slug}/order", browse(handlers.NewPickupStatusHandler(pool, config.Location())))
+		recoverPerAddress := handlers.NewRateLimiter(3, time.Hour).WithStore(rateStore, "shop-order-recover")
+		shopMux.Handle("POST /shop/{slug}/order/recover", write(handlers.NewPickupRecoverHandler(pool, mailer, baseURL, recoverPerAddress)))
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}

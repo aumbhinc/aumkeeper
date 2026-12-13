@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    {{ if .Refresh }}<meta http-equiv="refresh" content="{{ .Refresh }}">{{ end }}
+    <title>{{ .Code }}: {{ .Title }}</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <header class="commerce-heading">
+        <div>
+            <p>Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}</p>
+            <h1 role="status" aria-live="polite">{{ .Title }}</h1>
+            <p>{{ .Message }}</p>
+        </div>
+    </header>
+
+    {{ with .Next }}<p class="commerce-notice">{{ . }}</p>{{ end }}
+
+    {{ if .Step }}
+    <section class="commerce-card commerce-stack" aria-labelledby="progress-heading">
+        <h2 id="progress-heading">Progress</h2>
+        <ol class="commerce-lines">
+            <li><span>Received</span><strong>{{ if ge .Step 1 }}✓<span class="commerce-sr-only"> done</span>{{ end }}</strong></li>
+            <li><span>Being prepared</span><strong>{{ if ge .Step 2 }}✓<span class="commerce-sr-only"> done</span>{{ end }}</strong></li>
+            <li><span>Ready for pickup</span><strong>{{ if ge .Step 3 }}✓<span class="commerce-sr-only"> done</span>{{ end }}</strong></li>
+            <li><span>Picked up</span><strong>{{ if ge .Step 4 }}✓<span class="commerce-sr-only"> done</span>{{ end }}</strong></li>
+        </ol>
+    </section>
+    {{ end }}
+
+    <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
+        <h2 id="order-summary">Order summary</h2>
+        <ul class="commerce-lines">
+            {{ range .Lines }}
+            <li>
+                <span>{{ .Name }} × {{ .Quantity }}</span>
+                <strong class="commerce-price">{{ money .Total }}</strong>
+            </li>
+            {{ end }}
+        </ul>
+        <dl class="commerce-totals">
+            <div><dt>Total</dt><dd>{{ money .Total }}</dd></div>
+            {{ if ne .Stage "cancelled" }}<div class="commerce-total"><dt>Amount due at pickup</dt><dd>{{ money .Due }}</dd></div>{{ end }}
+        </dl>
+    </section>
+
+    <p class="commerce-muted">Placed {{ .PlacedAt }}. Last update {{ .UpdatedAt }}.{{ if .Refresh }} This page checks for updates every minute.{{ end }}</p>
+    {{ if not .Terminal }}<a class="commerce-button commerce-wide" href="{{ .RefreshLink }}">Check for updates</a>{{ end }}
+
+    {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+    <p class="commerce-muted">Keep this link private. Anyone with it can see this order.</p>
+    <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
+</main>
+</body>
+</html>
