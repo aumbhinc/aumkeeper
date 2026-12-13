@@ -126,7 +126,9 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		}
 	}
 	if reviewText == "" || !reviewShown || !buttonHidden {
-		t.Fatalf("review text %q, focused %v, original button hidden %v", reviewText, reviewShown, buttonHidden)
+		var where string
+		_ = chromedp.Run(bctx, chromedp.Evaluate(`(function(){var a=document.activeElement;return "hasFocus="+document.hasFocus()+" active="+(a?(a.tagName+"#"+a.id+"."+a.className+" "+(a.outerHTML||"").slice(0,120)):"none")})()`, &where))
+		t.Fatalf("review text %q, focused %v (%s), original button hidden %v", reviewText, reviewShown, where, buttonHidden)
 	}
 
 	// Keep it backs out and puts the button back.
