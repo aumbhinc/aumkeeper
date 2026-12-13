@@ -27,6 +27,21 @@ type BusinessPlanView struct {
 
 	Market, Pricing, Licensing, Readiness string
 	LaunchTasks                           []string
+
+	// NextSteps are up to three prioritized checks that would make the
+	// plan stronger; the first is the recommended first action.
+	NextSteps []PlanNextStep
+}
+
+// PlanNextStep is one suggested check. Everything in it is derived from
+// the numbers the visitor typed; none of it is stored or sent anywhere.
+type PlanNextStep struct {
+	Title string
+	// Why it matters for this plan, What to do, and Record what to write down.
+	Why, Do, Record string
+	// Field is the form field (without the "bp-" prefix) holding the
+	// assumption to revisit once the visitor has a result.
+	Field, FieldLabel string
 }
 
 // BusinessPlanMonth is one row of the 12-month projection.
