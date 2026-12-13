@@ -1,4 +1,4 @@
-/* Command bar: "Ask or tell AumKeeper" (issue 570). Tokens only (docs/color.md,
+/* Aum on the dashboard: the command bar (issues 570, 604). Tokens only (docs/color.md,
    docs/type-and-layout.md). It sits in the page flow, not fixed, so the
    phone keyboard never covers it. */
 .ak-ask{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-4);margin:0 0 var(--space-4);color:var(--text);font-family:var(--font)}

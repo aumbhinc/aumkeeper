@@ -1,4 +1,4 @@
-// Command bar: "Ask or tell AumKeeper" (#570). See partials/assistant_bar.html.
+// Aum on the dashboard: the command bar (#570, #604). See partials/assistant_bar.html.
 // Server answers are rendered with textContent only, never as HTML.
 (function () {
   "use strict";
@@ -61,6 +61,14 @@
       });
     });
     setupDictation();
+    // Aum's floating button links here to review a sale draft (#604).
+    var draftID = new URLSearchParams(location.search).get("draft");
+    if (endpoint === "/assistant/command" && /^\d+$/.test(draftID || "")) {
+      fetch("/assistant/drafts/" + draftID, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+        .then(function (res) { return res.json(); })
+        .then(show, function () { show({ kind: "error", message: "That draft could not be loaded." }); });
+      root.scrollIntoView({ block: "start" });
+    }
 
     function submit() {
       var text = input.value.trim();

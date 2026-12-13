@@ -423,9 +423,10 @@ a.row:active{background:var(--fill-2)}
   </section>
   {{ end }}
 
-  {{ if and $manage (not .Account.Store) }}
-  <section class="card" id="ask-aum" aria-labelledby="ask-title">
-    <div class="card-head"><h2 id="ask-title">Ask Aum</h2></div>
+  {{ if and $manage (not .Account.Store) (not $d.Assistant) }}
+  {{/* Quick answers without AI. With AI on, the Aum bar above replaces this (#604). */}}
+  <section class="card" id="aum" aria-labelledby="ask-title">
+    <div class="card-head"><h2 id="ask-title">Aum</h2></div>
     {{ if not (or $d.Unavailable $d.MoneyFailed) }}
     <p class="note">Quick answers from this dashboard</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px">
@@ -435,7 +436,7 @@ a.row:active{background:var(--fill-2)}
     </div>
     <p role="status" id="ask-result"></p>
     <script>
-      document.querySelectorAll('#ask-aum [data-answer]').forEach(function(button){
+      document.querySelectorAll('#aum [data-answer]').forEach(function(button){
         button.addEventListener('click', function(){
           document.getElementById('ask-result').textContent = button.dataset.answer;
         });
