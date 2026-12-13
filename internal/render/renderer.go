@@ -720,12 +720,16 @@ type OrderReceipt struct {
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
-	Again            bool
-	ReturnToken      string
-	CanVoid          bool
-	ReturnItems      []ReceiptReturnItem
-	Quote            *domain.SaleReversal
-	QuotePayments    []InvoicePaymentRow
+	Again         bool
+	ReturnToken   string
+	CanVoid       bool
+	ReturnItems   []ReceiptReturnItem
+	Quote         *domain.SaleReversal
+	QuotePayments []InvoicePaymentRow
+	// QuoteLines lists the items in a return under review, and QuoteTotal
+	// is the refund including tax, before anything is recorded (#447).
+	QuoteLines       []ReturnLine
+	QuoteTotal       float64
 	Reversals        []InvoicePaymentRow
 	ReversalRecorded bool
 	ReversalError    string
@@ -734,7 +738,16 @@ type OrderReceipt struct {
 type ReceiptReturnItem struct {
 	ID        int
 	Name      string
-	Available int
+	Sold      int // quantity sold on the original sale
+	Returned  int // already returned in earlier reversals
+	Available int // still returnable
+}
+
+// ReturnLine is one item in a return being reviewed, before it is recorded.
+type ReturnLine struct {
+	Name     string
+	Quantity int
+	Restock  bool
 }
 
 // OrderRow is one order in the list and detail panel.
