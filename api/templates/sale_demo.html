@@ -1,0 +1,95 @@
+{{ define "sale-demo" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ .Title }}</title>
+<meta name="description" content="{{ .Description }}">
+<link rel="canonical" href="https://aumkeeper.com/demo">
+{{ template "site_css" . }}
+{{ template "app_meta" . }}
+<style>
+.sale-demo .demo-body{padding:8px 0 64px}
+.sale-demo .demo-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;max-width:820px;margin:0 auto}
+.sale-demo .demo-stack{display:grid;align-content:start;gap:20px}
+.sale-demo .demo-label{display:block;margin:20px 0 4px;font-weight:600}
+.sale-demo .demo-quantity{width:8rem;min-height:44px;padding:6px 12px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--field-border);border-radius:var(--radius-sm)}
+.sale-demo .demo-total{display:flex;justify-content:space-between;gap:12px;margin:20px 0;padding:12px 0;border-top:1px solid var(--line)}
+.sale-demo .demo-total output{font-weight:700}
+.sale-demo .demo-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sale-demo .demo-complete{background:var(--done-soft);color:var(--done);font-size:14px;font-weight:700;padding:4px 10px;border-radius:999px}
+.sale-demo .demo-stock{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.sale-demo .demo-stock dd{font-size:24px;color:var(--text);font-weight:700}
+.sale-demo .card h2{font-size:22px;margin-bottom:8px}
+.sale-demo .demo-activation{margin-top:16px}
+.sale-demo [hidden]{display:none}
+@media(max-width:720px){.sale-demo .demo-grid{grid-template-columns:1fr}}
+</style>
+<script src="/static/sale-demo.js?v=12f85a8b" defer></script>
+</head>
+<body class="no-js">
+{{ template "site_nav" . }}
+<main class="sale-demo">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Try a sale at Corner Market</h1>
+      <p class="lead">Record a sample cash sale, watch stock update, and open the receipt. No account or payment needed.</p>
+    </div>
+  </section>
+
+  <section class="demo-body" aria-label="Sample checkout">
+    <div class="wrap">
+      <noscript><p>Enable JavaScript to try the sample checkout. You can also <a href="/features/orders">explore orders and invoices</a>.</p></noscript>
+      <div class="demo-grid" id="sample-sale" hidden>
+        <div class="card">
+          <h2>Sample checkout</h2>
+          <p>One sparkling lemonade costs $3.50 in this demo. Tax is set to $0.00.</p>
+          <form id="sample-sale-form" data-stock="12" data-unit-cents="350">
+            <label class="demo-label" for="sample-sale-quantity">Bottles to sell</label>
+            <select class="demo-quantity" id="sample-sale-quantity">
+              <option value="1">1</option>
+              <option value="2" selected>2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select>
+            <div class="demo-total">
+              <label for="sample-sale-total">Cash total</label>
+              <output for="sample-sale-quantity" id="sample-sale-total">$7.00</output>
+            </div>
+            <button type="submit" class="btn primary" id="sample-sale-submit">Record sample sale</button>
+          </form>
+          <p id="sample-sale-status" class="sr-only" role="status"></p>
+        </div>
+        <div class="demo-stack">
+          <article class="card">
+            <h2>Stock on the shelf</h2>
+            <dl class="demo-stock">
+              <div><dt>Starting bottles</dt><dd>12</dd></div>
+              <div><dt>Bottles remaining</dt><dd id="sample-sale-stock">12</dd></div>
+            </dl>
+          </article>
+          <article class="card" id="sample-sale-receipt" hidden>
+            <h2 id="sample-sale-receipt-heading" tabindex="-1">Sample receipt</h2>
+            <p>Corner Market · DEMO-0001</p>
+            <p id="sample-sale-items"></p>
+            <div class="demo-total">
+              <span>Cash recorded</span>
+              <strong id="sample-sale-paid"></strong>
+            </div>
+            <span class="demo-complete">Paid · sample only</span>
+            <div class="demo-actions demo-activation">
+              <a class="btn primary" href="/#start">{{ if earlyAccess }}Start my business workspace{{ else }}Start my free trial{{ end }}</a>
+              <button class="btn ghost" type="reset" form="sample-sale-form">Reset demo</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}
