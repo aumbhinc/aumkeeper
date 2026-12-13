@@ -10,6 +10,11 @@ type TimeEntry struct {
 	StaffName string // filled by queries that join staff; empty otherwise
 	ClockIn   time.Time
 	ClockOut  *time.Time
+	// Version increases on every change; a form carries it so a stale or
+	// repeated submission is refused (#428).
+	Version int
+	// Reviewed is set once a manager has checked the shift for payroll.
+	Reviewed bool
 }
 
 // Open reports whether the shift has not been clocked out yet.
@@ -25,4 +30,25 @@ func (e TimeEntry) Duration(now time.Time) time.Duration {
 		return 0
 	}
 	return end.Sub(e.ClockIn)
+}
+
+// Time entry change kinds.
+const (
+	ShiftAdded     = "added"
+	ShiftCorrected = "corrected"
+	ShiftReviewed  = "reviewed"
+)
+
+// TimeEntryChange is a manager's action on a shift. For a correction,
+// OldClockIn and OldClockOut are the times before it; the first
+// correction's are the employee's original punches.
+type TimeEntryChange struct {
+	Kind        string
+	OldClockIn  *time.Time
+	OldClockOut *time.Time
+	NewClockIn  time.Time
+	NewClockOut *time.Time
+	Reason      string
+	ActorEmail  string
+	At          time.Time
 }

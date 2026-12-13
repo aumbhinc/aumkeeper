@@ -90,6 +90,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// ImportProducts is the spreadsheet product import (/products/import).
+	ImportProducts ImportProductsView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
@@ -110,13 +112,21 @@ type RenderData struct {
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// StockCount is the shelf count pages (#432).
+	StockCount StockCountView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
+	// ShiftReview lists a week's shifts for a manager to check (#428).
+	ShiftReview ShiftReviewView
+	// ShiftEdit corrects one shift or adds a missed one (#428).
+	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
 	// CustomerDocs is a customer's documents page, or the customer's
 	// upload page from a request link.
 	CustomerDocs *CustomerDocsView
+	// CustomerStatement is a customer's account statement.
+	CustomerStatement *CustomerStatementView
 	// Billing is the view model for the billing page.
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
@@ -219,6 +229,9 @@ type PayRunDetail struct {
 	CanSave    bool
 	Blocker    string
 	OpenShifts []string
+	// Unreviewed shifts in the period, and the week to review them (#428).
+	Unreviewed int
+	ReviewWeek string
 }
 
 // PayLineRow is one staff member's pay.
@@ -281,6 +294,8 @@ type LedgerForm struct {
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
+	// AccountantExport offers the sales, tax and payments CSV downloads.
+	AccountantExport bool
 
 	// Range: From / To as YYYY-MM-DD for the form, Label for display.
 	From, To string
@@ -505,6 +520,13 @@ type DashboardView struct {
 	FirstRunDone    int
 	FirstRunPercent int
 	ShowFirstRun    bool
+
+	// FirstSale is the one prominent action for a workspace with no orders
+	// yet (#398). It sends a product-less workspace through the product form
+	// and back to the sale.
+	FirstSaleShow                 bool
+	FirstSaleHref, FirstSaleLabel string
+	FirstSaleHint                 string
 }
 
 // MailApp is a webmail link: "Open Gmail".
@@ -676,7 +698,9 @@ type BillingAdminView struct {
 
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
-	Rows []OrderRow
+	// RepeatNotes explain a sale filled from an earlier order.
+	RepeatNotes []string
+	Rows        []OrderRow
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID is the order shown in the detail panel.
@@ -715,8 +739,12 @@ type OrderReceipt struct {
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
 	Paid     float64
-	Change   float64 // cash handed back, from the cash payment's note
-	Payments []InvoicePaymentRow
+	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
+	// never says a sale is complete or collected unless it is paid.
+	PaymentState string
+	Balance      float64 // still owed; zero once paid
+	Change       float64 // cash handed back, from the cash payment's note
+	Payments     []InvoicePaymentRow
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
@@ -771,6 +799,7 @@ type OrderRow struct {
 
 // OrderItemRow is one product line of an order.
 type OrderItemRow struct {
+	ProductID int
 	SKU       string
 	Name      string
 	Quantity  int
@@ -938,8 +967,12 @@ type CustomerRow struct {
 	Sales       float64 // orders that were not cancelled
 	Unpaid      float64 // unpaid invoices
 	UnpaidCount int
-	LastOrder   string // e.g. "Dec 6, 2026"; empty with no orders
-	Recent      []CustomerOrderRow
+	// NextInvoice* is the oldest unpaid invoice; ID is 0 when nothing is owed.
+	NextInvoiceID      int
+	NextInvoiceCode    string
+	NextInvoiceBalance float64
+	LastOrder          string // e.g. "Dec 6, 2026"; empty with no orders
+	Recent             []CustomerOrderRow
 
 	// Wholesale customers show their resale certificate status (Resale is
 	// a domain.Resale* value; ResaleLabel says it in words).
@@ -948,6 +981,8 @@ type CustomerRow struct {
 	ResaleLabel string
 	// CanDocs: the viewer may open the customer's documents.
 	CanDocs bool
+	// CanStatement: the viewer may open the customer's account statement.
+	CanStatement bool
 }
 
 // CustomerOrderRow is one of a customer's latest orders.
@@ -1087,11 +1122,14 @@ type TimesheetView struct {
 	NextWeek    string
 	ThisWeek    string
 	CSVURL      string
-	Rows        []TimesheetRowView
-	DayTotals   [7]string
-	Total       string
-	Overtime    string
-	AnyOpen     bool
+	// CanReview links owners and admins to Review hours (#428).
+	CanReview bool
+	Week      string // YYYY-MM-DD of the Monday shown
+	Rows      []TimesheetRowView
+	DayTotals [7]string
+	Total     string
+	Overtime  string
+	AnyOpen   bool
 }
 
 // TimesheetRowView is one staff member's week, hours as "7.50".
@@ -1554,6 +1592,14 @@ type MyDayView struct {
 	Next        string
 	// Checklists are today's daily checklists, for anyone in the business.
 	Checklists []ChecklistCard
+	// NextTask is the one task to do first: sent-back work, then the
+	// first open task. Nil when nothing is assigned.
+	NextTask *TaskRow
+	// StaleSince is the day the person is still clocked in from, when
+	// that is an earlier day ("Mon, Dec 8"); otherwise empty.
+	StaleSince string
+	// NoShiftToday is set when shifts are in use and none starts today.
+	NoShiftToday bool
 }
 
 // ChecklistsView is the page where owners and admins set up the daily
@@ -1649,6 +1695,8 @@ type CustomerDocsView struct {
 	Kinds    []Option // document kinds for the forms
 	States   []string
 	Requests []CustomerDocRequestRow
+	// Checklist is each document kind's status, in form order.
+	Checklist []CustomerDocStatusRow
 	// NewLink is an upload link just created, shown once to copy.
 	NewLink string
 	// CanEmail: the customer has an email address and email is set up.
@@ -1671,6 +1719,11 @@ type CustomerDocRow struct {
 	ExpiryState                     string // "", "expiring", "expired"
 	FileName, Size, Added, FileType string
 	FromCustomer, Verified          bool
+}
+
+// CustomerDocStatusRow is one line of the "What's needed" checklist.
+type CustomerDocStatusRow struct {
+	Label, Status, StatusLabel, Action string
 }
 
 // CustomerDocRequestRow is an open upload link.
@@ -1768,4 +1821,65 @@ type ScheduleWarningView struct {
 	Key, Message string
 	Blocking     bool
 	EditURL      string // the shift to fix, for blocking warnings
+}
+
+// ShiftReviewView is a week of shifts for a manager to check before
+// payroll prep (#428).
+type ShiftReviewView struct {
+	Unavailable bool
+	Range       string // e.g. "Dec 7 – Dec 13, 2026"
+	Week        string // YYYY-MM-DD of the Monday
+	PrevWeek    string
+	NextWeek    string
+	Timezone    string
+	Notice      string
+	Error       string
+	Rows        []ShiftRowView
+	NeedsReview int // shifts with a problem or not yet reviewed
+}
+
+// ShiftRowView is one shift on the review page.
+type ShiftRowView struct {
+	ID       int
+	Version  int
+	Name     string
+	In, Out  string // e.g. "Mon Dec 7, 9:00 AM"; Out is "" while open
+	Hours    string // e.g. "7.50"
+	Open     bool
+	Reviewed bool
+	Issues   []string
+}
+
+// ShiftEditView is the form to correct a shift or add a missed one.
+type ShiftEditView struct {
+	New      bool // adding a missed shift
+	ID       int
+	Version  int
+	Name     string
+	Week     string // YYYY-MM-DD, for the way back to the review page
+	Timezone string
+	Open     bool
+	Reviewed bool
+	// Form values: datetime-local "2006-01-02T15:04" in the business zone.
+	StaffID  int
+	In, Out  string
+	Reason   string
+	Error    string
+	Staff    []ShiftStaffOption
+	Changes  []ShiftChangeView
+	Original string // the employee's own punches, when corrected
+}
+
+// ShiftStaffOption is a person a missed shift can be added for.
+type ShiftStaffOption struct {
+	ID   int
+	Name string
+}
+
+// ShiftChangeView is one line of a shift's history.
+type ShiftChangeView struct {
+	What   string // e.g. "Corrected: 9:00 AM – 5:00 PM → 9:00 AM – 5:30 PM"
+	Reason string
+	Who    string
+	When   string
 }

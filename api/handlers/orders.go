@@ -58,7 +58,8 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("error") == "tax" {
 			errs = map[string]string{"form": "Enter a sales tax rate from 0 to 30, such as 8.25."}
 		}
-		h.renderForm(w, r, http.StatusOK, form, errs)
+		form, repeatNotes := h.repeatOrder(r, form)
+		h.renderFormWithNotes(w, r, http.StatusOK, form, errs, repeatNotes)
 	case r.URL.Path == "/addorder" && r.Method == http.MethodPost:
 		h.add(w, r)
 	case r.URL.Path == "/addorder/tax" && r.Method == http.MethodPost:
@@ -286,6 +287,21 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
 // where a sale lands once it is paid, ready to print or start the next.
+// paymentState says how much of a sale has been collected. A sale with
+// nothing owed is paid; otherwise it is partial when some money has come in
+// and unpaid when none has. Balance is what is still owed.
+func paymentState(total, paid float64) (string, float64) {
+	t, p := domain.Cents(total), domain.Cents(paid)
+	switch {
+	case t <= 0 || p >= t:
+		return "paid", 0
+	case p > 0:
+		return "partial", domain.Dollars(t - p)
+	default:
+		return "unpaid", domain.Dollars(t)
+	}
+}
+
 func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 	h.receiptWithReversal(w, r, nil, "")
 }
@@ -319,6 +335,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.Business = acct.Workspace.Name
 	}
 	rc.Paid = o.Paid()
+	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
 	rc.ReversalRecorded = r.URL.Query().Get("reversed") == "1"
 	rc.ReversalError = reversalError
 	rc.Quote = quote
@@ -555,6 +572,11 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, status int, form render.OrderForm, errs map[string]string) {
+	h.renderFormWithNotes(w, r, status, form, errs, nil)
+}
+
+// renderFormWithNotes is renderForm with notes about a repeated order.
+func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Request, status int, form render.OrderForm, errs map[string]string, notes []string) {
 	data := &render.RenderData{
 		Title:       "New sale",
 		Description: "Ring up a sale or place an order for a customer",
@@ -566,6 +588,7 @@ func (h *OrdersHandler) renderForm(w http.ResponseWriter, r *http.Request, statu
 		form.Token = newFormToken()
 	}
 	view.Form = form
+	view.RepeatNotes = notes
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}
@@ -693,7 +716,7 @@ func orderRow(o domain.Order) render.OrderRow {
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
+			ProductID: it.ProductID, SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
 		})
 	}
 	return row

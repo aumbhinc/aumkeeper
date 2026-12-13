@@ -50,6 +50,18 @@ func (h *BusinessPlanHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
+		if r.PostForm.Get("handoff") == "1" {
+			// Handoff from the profit calculator: prefill the form for the
+			// person to edit. Nothing is validated, calculated or recorded yet.
+			prefillBusinessPlan(v, r.PostForm)
+			h.Renderer.RenderStatus(w, http.StatusOK, "business_plan", &render.RenderData{
+				Title:        "Free Business Plan Generator & Startup Calculator | AumKeeper",
+				Page:         "tool-business-plan",
+				Errors:       errs,
+				BusinessPlan: v,
+			})
+			return
+		}
 		if !buildBusinessPlan(v, r.PostForm, errs) {
 			status = http.StatusBadRequest
 		}
@@ -74,6 +86,19 @@ func parsePlanAmount(s string, max int64) (int64, bool) {
 	s = strings.NewReplacer("$", "", ",", "", "%", "", " ", "").Replace(s)
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n >= 0 && n <= max
+}
+
+// prefillBusinessPlan copies the form's values into v without validating
+// them. Used only for the handoff, where the person edits before submitting.
+func prefillBusinessPlan(v *render.BusinessPlanView, f map[string][]string) {
+	get := func(k string) string {
+		if vals := f[k]; len(vals) > 0 {
+			return strings.TrimSpace(vals[0])
+		}
+		return ""
+	}
+	v.Idea, v.Industry, v.Location, v.Audience = get("idea"), get("industry"), get("location"), get("audience")
+	v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin = get("capital"), get("startup"), get("revenue"), get("fixed"), get("margin")
 }
 
 // buildBusinessPlan validates the form into v and errs and, when every
@@ -130,6 +155,7 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 	profit := revenue*margin/100 - fixed
 	v.Market, v.Pricing, v.Licensing, v.Readiness = startupAdvice(v.Industry, profit, cash)
 	v.LaunchTasks = startupLaunchTasks(v.Industry, v.Startup, v.Revenue, v.Fixed)
+	v.NextSteps = startupNextSteps(capital, startup, revenue, fixed, margin)
 
 	switch {
 	case margin > 0:

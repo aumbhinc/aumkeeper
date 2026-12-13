@@ -139,4 +139,8 @@ func TestInvoicePartialPayments(t *testing.T) {
 	if a := acts[cust.ID]; a.Unpaid < 15.97 || a.Unpaid > 15.99 {
 		t.Errorf("customer unpaid should be the balance: %v", a.Unpaid)
 	}
+	// The next step is to collect on the oldest unpaid invoice, for its balance.
+	if a := acts[cust.ID]; a.OldestUnpaidID != inv.ID || a.OldestUnpaidNumber != inv.Number || a.OldestUnpaidBalance < 15.97 || a.OldestUnpaidBalance > 15.99 {
+		t.Errorf("oldest unpaid invoice: %+v (want invoice %d)", a, inv.ID)
+	}
 }

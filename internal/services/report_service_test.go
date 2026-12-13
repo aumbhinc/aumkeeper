@@ -57,19 +57,38 @@ func TestExecutiveUsesWorkspaceDayForShiftWindow(t *testing.T) {
 	repo := &fakeReportRepo{}
 	svc := NewReportService(repo, time.UTC)
 	for _, tc := range []struct {
-		zone string
-		want time.Duration
+		zone                   string
+		springUTC, autumnUTC   int
+		springHours, fallHours int
 	}{
-		{"America/Chicago", 25 * time.Hour},
-		{"Asia/Tokyo", 24 * time.Hour},
+		{"America/New_York", 5, 4, 23, 25},
+		{"America/Chicago", 6, 5, 23, 25},
+		{"America/Denver", 7, 6, 23, 25},
+		{"America/Los_Angeles", 8, 7, 23, 25},
+		{"America/Anchorage", 9, 8, 23, 25},
+		{"Pacific/Honolulu", 10, 10, 24, 24},
+		{"Asia/Tokyo", -9, -9, 24, 24},
 	} {
-		ctx := config.WithBusinessLocation(context.Background(), tc.zone)
-		date := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-		if _, err := svc.Executive(ctx, 1, date, date); err != nil {
-			t.Fatal(err)
-		}
-		if !repo.from.Equal(date) || !repo.to.Equal(date) || repo.end.Sub(repo.start) != tc.want {
-			t.Fatalf("%s: labels %s–%s, window %s–%s", tc.zone, repo.from, repo.to, repo.start, repo.end)
-		}
+		t.Run(tc.zone, func(t *testing.T) {
+			ctx := config.WithBusinessLocation(context.Background(), tc.zone)
+			for _, day := range []struct {
+				date  time.Time
+				hour  int
+				hours int
+			}{
+				{time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC), tc.springUTC, tc.springHours},
+				{time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), tc.autumnUTC, tc.fallHours},
+			} {
+				if _, err := svc.Executive(ctx, 1, day.date, day.date); err != nil {
+					t.Fatal(err)
+				}
+				start := day.date.Add(time.Duration(day.hour) * time.Hour)
+				if !repo.from.Equal(day.date) || !repo.to.Equal(day.date) || !repo.start.Equal(start) ||
+					!repo.end.Equal(start.Add(time.Duration(day.hours)*time.Hour)) {
+					t.Errorf("%s: report labels %s–%s, window %s–%s; want %s–%s", day.date.Format(time.DateOnly),
+						repo.from, repo.to, repo.start, repo.end, start, start.Add(time.Duration(day.hours)*time.Hour))
+				}
+			}
+		})
 	}
 }

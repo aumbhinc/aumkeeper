@@ -1,0 +1,71 @@
+{{ define "customer_statement" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+{{ template "workspace_form_theme" }}
+<style>
+.cs{max-width:820px}
+.cs-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--action);text-decoration:none;font-weight:600}
+.cs h1{margin:4px 0 12px;font-size:var(--text-h1)}
+.cs-range{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:16px}
+.cs-range label{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+.cs-range input{min-height:44px;font:inherit;font-size:16px}
+.cs-btn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.cs-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.cs-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 16px}
+.cs-sum div{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cs-sum dt{font-size:13px;color:var(--text-muted)}
+.cs-sum dd{margin:2px 0 0;font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.cs-sum .owe dd{color:var(--problem)}
+.cs-table-wrap{overflow-x:auto}
+.cs table{width:100%;border-collapse:collapse;font-size:15px}
+.cs th,.cs td{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line)}
+.cs th{font-size:13px;color:var(--text-muted);font-weight:600}
+.cs td.num,.cs th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cs .row-note td{color:var(--text-muted)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "customers" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page cs">
+{{ with .CustomerStatement }}
+  <a class="cs-back" href="/customers?customer={{ .CustomerID }}"><span aria-hidden="true">&larr;</span> Customers</a>
+  <h1>Statement: {{ .CustomerName }}</h1>
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+  <form class="cs-range" method="get" action="/customers/{{ .CustomerID }}/statement">
+    <div><label for="cs-from">From</label><input id="cs-from" name="from" type="date" value="{{ .From }}" required></div>
+    <div><label for="cs-to">To</label><input id="cs-to" name="to" type="date" value="{{ .To }}" required></div>
+    <button class="cs-btn primary" type="submit">Show</button>
+    <a class="cs-btn" href="/customers/{{ .CustomerID }}/statement?from={{ .From }}&amp;to={{ .To }}&amp;format=csv">Download CSV</a>
+  </form>
+
+  <dl class="cs-sum">
+    <div><dt>Opening balance</dt><dd>{{ .Opening }}</dd></div>
+    <div><dt>Invoiced</dt><dd>{{ .Invoiced }}</dd></div>
+    <div><dt>Payments</dt><dd>{{ .Paid }}</dd></div>
+    <div><dt>Returns credited</dt><dd>{{ .Credited }}</dd></div>
+    <div><dt>Refunded</dt><dd>{{ .Refunded }}</dd></div>
+    <div class="{{ if .Owing }}owe{{ end }}"><dt>{{ if .Credit }}Closing balance (credit){{ else }}Closing balance{{ end }}</dt><dd>{{ .Closing }}</dd></div>
+  </dl>
+  <p class="cs-note">Closing balance is what the customer owes you. Opening + invoiced + refunded − payments − returns credited = closing.</p>
+
+  <div class="cs-table-wrap" tabindex="0" role="region" aria-label="Statement lines">
+  <table>
+    <caption class="sr-only">Account activity from {{ .From }} to {{ .To }}</caption>
+    <thead><tr><th scope="col">Date</th><th scope="col">Activity</th><th scope="col" class="num">Charge</th><th scope="col" class="num">Payment or credit</th><th scope="col" class="num">Balance</th></tr></thead>
+    <tbody>
+      <tr class="row-note"><td>{{ .From }}</td><td>Opening balance</td><td></td><td></td><td class="num">{{ .Opening }}</td></tr>
+      {{ range .Lines }}<tr><td>{{ .Date }}</td><td>{{ .Description }}</td><td class="num">{{ .Charge }}</td><td class="num">{{ .Reduction }}</td><td class="num">{{ .Balance }}</td></tr>
+      {{ else }}<tr class="row-note"><td colspan="5">No activity in this range.</td></tr>
+      {{ end }}
+      <tr class="row-note"><td>{{ .To }}</td><td><strong>Closing balance</strong></td><td></td><td></td><td class="num"><strong>{{ .Closing }}</strong></td></tr>
+    </tbody>
+  </table>
+  </div>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

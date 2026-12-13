@@ -170,6 +170,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       <div><label class="f" for="price">Retail price ($)</label><input class="in num" id="price" name="price" form="detailsForm" inputmode="decimal" value="{{ $f.Price }}"></div>
       <div><label class="f" for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = retail)</span></label><input class="in num" id="wholesalePrice" name="wholesalePrice" form="detailsForm" inputmode="decimal" value="{{ $f.WholesalePrice }}"></div>
       <div><label class="f" for="cost">Cost ($) <span class="hint">(what you pay)</span></label><input class="in num" id="cost" name="cost" form="detailsForm" inputmode="decimal" value="{{ $f.Cost }}"></div>
+      <div><label class="f"><input type="checkbox" name="confirmBelowCost" value="1" form="detailsForm"> Allow a selling price below cost</label></div>
       <div><label class="f">Margin</label><div class="in num" style="background:var(--fill-2);border:0;display:flex;align-items:center" id="marginOut">{{ if $v.HasMargin }}{{ $v.Margin }}% retail{{ if $v.HasWMg }} · {{ $v.WMargin }}% wholesale{{ end }}{{ else }}—{{ end }}</div></div>
     </div>
     <div class="actions"><button class="btn primary" type="submit" form="detailsForm">Save prices</button></div>
@@ -287,10 +288,11 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <h2 id="h-stock">Stock</h2>
     <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate>
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
-          <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}">{{ .Label }}</option>{{ end }}</select></div>
+          <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
         <div><label class="f" for="quantity" id="qtyLabel">How many {{ $v.Unit }}</label><input class="in num" id="quantity" name="quantity" inputmode="numeric" required>
           <div class="muted" id="qtyHint"></div></div>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>

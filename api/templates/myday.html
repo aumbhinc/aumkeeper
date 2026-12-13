@@ -22,6 +22,9 @@
 .md-sum span{font-size:14px;padding:4px 10px;border-radius:999px;background:var(--surface-2,#f3f4f6)}
 .md-sum .warn{background:#fff1e6;color:var(--soon);font-weight:600}
 .md-sum .bad{background:#fde8ea;color:#c4001a;font-weight:600}
+.md-next{margin-top:16px;padding:14px 16px;border-radius:14px;border:2px solid var(--action)}
+.md-next h2{font-size:18px;margin:2px 0 4px}
+.md-note{color:var(--muted);margin:10px 0 0}
 .md-section{margin-top:24px}
 .md-section h2{font-size:18px;margin:0 0 8px}
 .md-shifts{margin-top:14px}
@@ -69,11 +72,21 @@
       <input type="hidden" name="action" value="in"><button class="btn btn-primary" type="submit">Clock in</button>
       {{ end }}
     </form>
+    {{ with .StaleSince }}<div class="alert alert-error" role="alert">You're still clocked in from {{ . }}. Clock out when you finish.</div>{{ end }}
+    {{ with .NextTask }}
+    <section class="md-next" aria-labelledby="h-next">
+      <div class="eyebrow">Next up</div>
+      <h2 id="h-next">{{ .Title }}</h2>
+      <p>{{ with .Due }}{{ . }}{{ else }}No due date{{ end }}{{ with .StatusLabel }} · {{ . }}{{ end }}</p>
+      <a href="#h-tasks">See all my tasks</a>
+    </section>
+    {{ end }}
     <div class="md-sum" aria-label="Today">
       <span>{{ len .Tasks }} open task{{ if ne (len .Tasks) 1 }}s{{ end }}</span>
       {{ with .SentBack }}<span class="bad">{{ . }} sent back to fix</span>{{ end }}
       {{ with .Overdue }}<span class="warn">{{ . }} overdue</span>{{ end }}
     </div>
+    {{ if .NoShiftToday }}<p class="md-note">No shift scheduled today.</p>{{ end }}
     {{ if .Shifts }}
     <div class="md-shifts" aria-labelledby="h-shifts">
       <h2 id="h-shifts">Your shifts</h2>
@@ -124,7 +137,7 @@
       {{ range .Tasks }}{{ template "task_item" (dict "Row" . "Next" $next "CanDelete" $can "ShowStaff" false) }}{{ end }}
     </ul>
     {{ else }}
-    <p class="empty">Nothing assigned to you right now.</p>
+    <p class="empty">Nothing assigned to you right now. Tasks from your manager show up here.</p>
     {{ end }}
   </section>
   {{ end }}

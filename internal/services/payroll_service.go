@@ -60,7 +60,10 @@ func (s *PayrollService) LastFullWeek(ctx context.Context) time.Time {
 type PayPreview struct {
 	Run        domain.PayrollRun
 	OpenShifts []string // names of staff still clocked in during the period
-	Ended      bool     // the period is over
+	// Unreviewed counts finished shifts in the period a manager has not
+	// reviewed yet (#428). A shift that crosses into the next week counts once.
+	Unreviewed int
+	Ended      bool // the period is over
 }
 
 // Preview computes gross pay for `weeks` weeks starting Monday `start`
@@ -87,6 +90,7 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 	hours := map[int]*payTally{}
 	names := map[int]string{}
 	open := map[string]bool{}
+	counted := map[int]bool{}
 	for w := 0; w < weeks; w++ {
 		day := start.AddDate(0, 0, 7*w)
 		loc := config.BusinessLocation(ctx, s.loc)
@@ -95,6 +99,12 @@ func (s *PayrollService) Preview(ctx context.Context, workspaceID int, start tim
 		entries, err := s.entries.Overlapping(ctx, workspaceID, wkStart, wkEnd)
 		if err != nil {
 			return PayPreview{}, err
+		}
+		for _, e := range entries {
+			if !counted[e.ID] && !e.Open() && !e.Reviewed {
+				p.Unreviewed++
+			}
+			counted[e.ID] = true
 		}
 		for _, row := range buildTimesheet(entries, wkStart, loc, s.now()).Rows {
 			t := hours[row.StaffID]

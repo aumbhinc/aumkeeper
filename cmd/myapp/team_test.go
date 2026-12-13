@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -45,6 +46,10 @@ func TestTeamInvitations(t *testing.T) {
 	mux.Handle("/onboarding", auth)
 	mux.Handle("/dashboard", protect(handlers.NewDashboardHandler(r)))
 	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(r, staffSvc)))
+	clock := services.NewTimeClockService(repository.NewStaffRepository(repos), repository.NewTimeEntryRepository(repos))
+	tasks := services.NewTaskService(repository.NewTaskRepository(repos))
+	myday := services.NewMyDayService(repository.NewMyDayRepository(repos), tasks, clock, nil)
+	mux.Handle("/myday", protect(handlers.NewMyDayHandler(r, myday, tasks, time.UTC)))
 	mux.Handle("/team", protect(teamH))
 	mux.Handle("/team/", protect(teamH))
 	mux.Handle("/invite", teamH)
@@ -147,14 +152,14 @@ func TestTeamInvitations(t *testing.T) {
 	}
 
 	rec = do(nil, http.MethodPost, "/invite", url.Values{"token": {carolToken}})
-	if loc := rec.Header().Get("Location"); loc != "/dashboard?joined=1" {
+	if loc := rec.Header().Get("Location"); loc != "/myday?msg=joined" {
 		t.Fatalf("accept: %d %q", rec.Code, loc)
 	}
 	carol := sessionOf(rec)
 	if rec := do(nil, http.MethodPost, "/invite", url.Values{"token": {carolToken}}); rec.Code != http.StatusBadRequest {
 		t.Errorf("reused invite: %d", rec.Code)
 	}
-	if body := do(carol, http.MethodGet, "/dashboard?joined=1", nil).Body.String(); !strings.Contains(body, "Welcome to Alice Bakery.") {
+	if body := do(carol, http.MethodGet, "/myday?msg=joined", nil).Body.String(); !strings.Contains(body, "Welcome to Alice Bakery.") {
 		t.Error("dashboard should welcome the new member")
 	}
 	if rec := do(carol, http.MethodGet, "/staffs", nil); rec.Code != http.StatusOK {

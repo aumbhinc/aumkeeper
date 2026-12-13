@@ -519,6 +519,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	if pool != nil && timeClockService != nil {
+		// Owners and admins review and correct punches before payroll (#428).
+		shiftReview := protect(handlers.NewShiftReviewHandler(renderer, pool, timeClockService, config.Location()))
+		for _, p := range []string{"GET /timesheet/review", "GET /timesheet/shifts/new", "POST /timesheet/shifts/new", "GET /timesheet/shifts/{id}", "POST /timesheet/shifts/{id}"} {
+			mux.Handle(p, shiftReview)
+		}
+	}
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
 	mux.Handle("/addtask", tasksHandler)
@@ -541,6 +548,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		customerDocs = services.NewCustomerDocService(repository.NewCustomerDocumentRepository(repository.New(pool)))
 	}
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService).WithDocs(customerDocs)
+	if pool != nil {
+		customersHandler = customersHandler.WithStatements(pool, config.Location())
+	}
 	if customerDocs != nil {
 		docsHandler := handlers.NewCustomerDocsHandler(renderer, customerDocs, customerService, mailer, baseURL, config.Location())
 		owner := protect(docsHandler)
@@ -566,11 +576,23 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
 	mux.Handle("/products/", productsHandler)
+	if pool != nil {
+		// Shelf counts for owners and admins (#432).
+		counts := protect(handlers.NewStockCountHandler(renderer, pool, config.Location()))
+		for _, p := range []string{"GET /products/counts", "POST /products/counts", "GET /products/counts/{id}", "POST /products/counts/{id}"} {
+			mux.Handle(p, counts)
+		}
+	}
 	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))
 	mux.Handle("/products/catalog", catalogHandler)
 	mux.Handle("/products/catalog.pdf", catalogHandler)
 	mux.Handle("/products/catalog/send", catalogHandler)
 	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
+	if productService != nil {
+		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
+		mux.Handle("/products/import", importProducts)
+		mux.Handle("/products/import/", importProducts)
+	}
 	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
 	mux.Handle("/orders", ordersHandler)
 	mux.Handle("/orders/", ordersHandler)
@@ -587,7 +609,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	invoicesHandler := protect(invoices)
 	mux.Handle("/invoices", invoicesHandler)
 	mux.Handle("/invoices/", invoicesHandler)
-	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService)))
+	// Accountant CSV export (#419). ACCOUNTANT_EXPORT_DISABLED=true turns it
+	// off without a deploy; it only reads, so turning it off loses nothing.
+	accountantExport := pool != nil && os.Getenv("ACCOUNTANT_EXPORT_DISABLED") != "true"
+	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)))
+	if accountantExport {
+		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
+	}
 	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
 	mux.Handle("/ledger", ledgerHandler)
 	mux.Handle("/ledger/", ledgerHandler)

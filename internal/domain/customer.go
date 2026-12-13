@@ -48,10 +48,14 @@ type CustomerActivity struct {
 	// Sales is the total of orders that were not cancelled.
 	Sales float64
 	// Unpaid is what the customer owes on unpaid invoices.
-	Unpaid       float64
-	UnpaidCount  int
-	LastOrderOn  *time.Time
-	RecentOrders []CustomerOrder // newest first
+	Unpaid      float64
+	UnpaidCount int
+	// OldestUnpaid is the earliest-ordered unpaid invoice, the one to
+	// collect on first; zero when nothing is owed.
+	OldestUnpaidID, OldestUnpaidNumber int
+	OldestUnpaidBalance                float64
+	LastOrderOn                        *time.Time
+	RecentOrders                       []CustomerOrder // newest first
 }
 
 // CustomerOrder is one order in a customer's history.

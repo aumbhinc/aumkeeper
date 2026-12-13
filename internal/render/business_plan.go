@@ -27,6 +27,21 @@ type BusinessPlanView struct {
 
 	Market, Pricing, Licensing, Readiness string
 	LaunchTasks                           []string
+
+	// NextSteps are up to three prioritized checks that would make the
+	// plan stronger; the first is the recommended first action.
+	NextSteps []PlanNextStep
+}
+
+// PlanNextStep is one suggested check. Everything in it is derived from
+// the numbers the visitor typed; none of it is stored or sent anywhere.
+type PlanNextStep struct {
+	Title string
+	// Why it matters for this plan, What to do, and Record what to write down.
+	Why, Do, Record string
+	// Field is the form field (without the "bp-" prefix) holding the
+	// assumption to revisit once the visitor has a result.
+	Field, FieldLabel string
 }
 
 // BusinessPlanMonth is one row of the 12-month projection.
@@ -64,4 +79,19 @@ type MarginView struct {
 	Error                                  string
 	Ready, HasMarkup                       bool
 	Margin, Markup, Profit, Revenue, Total float64
+	UnitPrice                              float64
+
+	// Optional target gross margin: the lowest price that reaches it,
+	// rounded up to the cent, and what that price earns at the same units.
+	Target                         string
+	HasTarget                      bool
+	TargetMargin                   float64
+	MinPrice, MinMargin, MinMarkup float64
+	MinProfit, MinTotal            float64
+
+	// Handoff to the business plan generator: whole-number margin and
+	// monthly sales at the target price, when they fit the generator's limits.
+	CanHandoff     bool
+	HandoffMargin  int
+	HandoffRevenue int64
 }

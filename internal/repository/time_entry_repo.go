@@ -76,7 +76,7 @@ func (r *timeEntryRepository) ClockOut(ctx context.Context, workspaceID, staffID
 	var out time.Time
 	err := r.repos.DB.QueryRow(ctx, `
 		UPDATE time_entries
-		SET clock_out = GREATEST($2, clock_in), updated_at = NOW()
+		SET clock_out = GREATEST($2, clock_in), version = version + 1, updated_at = NOW()
 		WHERE staff_id = $1 AND clock_out IS NULL
 		  AND staff_id IN (SELECT id FROM staff WHERE workspace_id = $3)
 		RETURNING id, clock_in, clock_out
@@ -122,7 +122,7 @@ func (r *timeEntryRepository) Overlapping(ctx context.Context, workspaceID int, 
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT t.id, t.staff_id,
 		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
-		       t.clock_in, t.clock_out
+		       t.clock_in, t.clock_out, t.version, t.reviewed_at IS NOT NULL
 		FROM time_entries t
 		JOIN staff s ON s.id = t.staff_id
 		WHERE s.workspace_id = $3
@@ -140,7 +140,7 @@ func (r *timeEntryRepository) Recent(ctx context.Context, workspaceID, limit int
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT t.id, t.staff_id,
 		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
-		       t.clock_in, t.clock_out
+		       t.clock_in, t.clock_out, t.version, t.reviewed_at IS NOT NULL
 		FROM time_entries t
 		JOIN staff s ON s.id = t.staff_id
 		WHERE s.workspace_id = $1
@@ -153,14 +153,15 @@ func (r *timeEntryRepository) Recent(ctx context.Context, workspaceID, limit int
 	return scanNamedEntries(rows)
 }
 
-// scanNamedEntries reads rows of (id, staff_id, staff name, clock_in, clock_out).
+// scanNamedEntries reads rows of (id, staff_id, staff name, clock_in,
+// clock_out, version, reviewed).
 func scanNamedEntries(rows pgx.Rows) ([]domain.TimeEntry, error) {
 	defer rows.Close()
 
 	var out []domain.TimeEntry
 	for rows.Next() {
 		var e domain.TimeEntry
-		if err := rows.Scan(&e.ID, &e.StaffID, &e.StaffName, &e.ClockIn, &e.ClockOut); err != nil {
+		if err := rows.Scan(&e.ID, &e.StaffID, &e.StaffName, &e.ClockIn, &e.ClockOut, &e.Version, &e.Reviewed); err != nil {
 			return nil, fmt.Errorf("scan shift: %w", err)
 		}
 		out = append(out, e)

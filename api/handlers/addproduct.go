@@ -82,6 +82,9 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				fieldErrs["image"] = err.Error()
 			}
 		}
+		if belowCost(product.Price, product.Cost) && r.FormValue("confirmBelowCost") != "1" {
+			fieldErrs["confirmBelowCost"] = belowCostMsg
+		}
 		if len(fieldErrs) > 0 {
 			fieldErrs["form"] = "Please fix the highlighted fields."
 			h.render(w, r, http.StatusUnprocessableEntity, form, fieldErrs)

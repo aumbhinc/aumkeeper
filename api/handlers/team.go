@@ -325,7 +325,13 @@ func (h *TeamHandler) accept(w http.ResponseWriter, r *http.Request) {
 
 	setSessionCookie(w, session, secureCookies(h.BaseURL, h.Dev))
 	log.Printf("🤝 user id=%d joined workspace id=%d", acct.User.ID, acct.Workspace.ID)
-	http.Redirect(w, r, "/dashboard?joined=1", http.StatusSeeOther)
+	// Owners and admins start on the dashboard, where the team is set up.
+	// Everyone else starts on their own day: the first thing they can act on.
+	if acct.CanManageTeam() {
+		http.Redirect(w, r, "/dashboard?joined=1", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/myday?msg=joined", http.StatusSeeOther)
 }
 
 func (h *TeamHandler) renderAccept(w http.ResponseWriter, status int, view render.TeamView) {
