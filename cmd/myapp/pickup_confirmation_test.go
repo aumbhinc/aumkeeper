@@ -135,8 +135,17 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		}
 		return body
 	}
-	requireQueue("Ana Lee", "Start preparing", "$20.00 due")
-	if strings.Contains(outsider.page(queue), "Ana Lee") ||
+	var taskID int
+	if err := pool.QueryRow(ctx, "SELECT id FROM tasks WHERE workspace_id = $1 AND pickup_order_id = $2", ws, first).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	taskAnchor := "task-" + strconv.Itoa(taskID)
+	taskLink := "/tasks?status=all#" + taskAnchor
+	requireQueue("Ana Lee", "Start preparing", "$20.00 due", `href="`+taskLink+`"`)
+	if body := office.page("/tasks?status=all"); !strings.Contains(body, `id="`+taskAnchor+`"`) || !strings.Contains(body, "Pick 2 × Coffee") {
+		t.Fatal("fulfillment link did not lead to the order’s checklist")
+	}
+	if strings.Contains(outsider.page(queue), "Ana Lee") || strings.Contains(outsider.page("/tasks?status=all"), `id="`+taskAnchor+`"`) ||
 		outsider.do(http.MethodPost, queue+"/"+strconv.Itoa(first), url.Values{"action": {"prepare"}}).Code != http.StatusNotFound {
 		t.Fatal("neighbor could see or update another workspace's pickup")
 	}
@@ -174,7 +183,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		t.Fatal("duplicate ready email was sent")
 	}
 	apply(office, first, "collect", "")
-	requireQueue("No pickups are waiting.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice")
+	requireQueue("No pickups are waiting.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice", `href="`+taskLink+`"`)
 	timeline := office.page("/orders/" + strconv.Itoa(first) + "/timeline")
 	for _, title := range []string{"Pickup preparation started", "Pickup ready", "Pickup collected"} {
 		if !strings.Contains(timeline, title) {

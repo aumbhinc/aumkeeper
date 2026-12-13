@@ -12,12 +12,12 @@ import (
 )
 
 type PickupWorkflow struct {
-	OrderID, Number, InvoiceID int
-	Customer, Stage, Notice    string
-	Due                        float64
-	CanNotify                  bool
-	PreparingAt, ReadyAt       *time.Time
-	CollectedAt                *time.Time
+	OrderID, Number, InvoiceID, TaskID int
+	Customer, Stage, Notice            string
+	Due                                float64
+	CanNotify                          bool
+	PreparingAt, ReadyAt               *time.Time
+	CollectedAt                        *time.Time
 }
 
 type PickupNotice struct {
@@ -37,7 +37,7 @@ func NewPickupWorkflowRepository(repos *Repositories) *PickupWorkflowRepository 
 func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) ([]PickupWorkflow, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		WITH pickups AS (
-			SELECT o.id, o.number, COALESCE(i.id, 0) AS invoice_id,
+			SELECT o.id, o.number, COALESCE(i.id, 0) AS invoice_id, COALESCE(t.id, 0) AS task_id,
 			       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company) AS customer,
 			       CASE o.status
 			         WHEN 'cancelled' THEN 'cancelled'
@@ -56,9 +56,10 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 			LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
 			LEFT JOIN pickup_workflows p ON p.order_id = o.id
+			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
-		SELECT id, number, invoice_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at
+		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -69,7 +70,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	var queue []PickupWorkflow
 	for rows.Next() {
 		var row PickupWorkflow
-		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.Customer, &row.Stage,
+		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt); err != nil {
 			return nil, err
 		}

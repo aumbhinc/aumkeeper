@@ -6,7 +6,7 @@ type PickupQueueView struct {
 }
 
 type PickupQueueRow struct {
-	ID, InvoiceID                              int
+	ID, InvoiceID, TaskID                      int
 	Code, Customer, Due, Stage, Status, Notice string
 	PreparingAt, ReadyAt, CollectedAt          string
 	NextAction, NextLabel                      string
