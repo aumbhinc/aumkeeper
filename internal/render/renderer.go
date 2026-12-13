@@ -90,6 +90,8 @@ type RenderData struct {
 	Feature FeaturePage
 	// BusinessPlan is the free business plan tool.
 	BusinessPlan *BusinessPlanView
+	// ImportProducts is the spreadsheet product import (/products/import).
+	ImportProducts ImportProductsView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
