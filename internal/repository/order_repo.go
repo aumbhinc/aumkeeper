@@ -676,6 +676,14 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 		`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
 			return fmt.Errorf("cancel pickup task: %w", err)
 		}
+		// Tell an online pickup customer, and drop emails that are now
+		// wrong (#529). Counter orders have no pickup emails.
+		if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
+			return fmt.Errorf("suppress pickup email: %w", err)
+		}
+		if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE orders SET status = $2, updated_at = NOW() WHERE id = $1`, orderID, status); err != nil {
