@@ -25,8 +25,9 @@ type BusinessPlanView struct {
 
 	Months []BusinessPlanMonth
 
-	Market, Pricing, Licensing, Readiness string
-	LaunchTasks                           []string
+	Market, Pricing, Licensing, Readiness PlanRecommendation
+	LaunchTasks                           []PlanRecommendation
+	RoadmapEvidence                       PlanEvidence
 
 	// NextSteps are up to three prioritized checks that would make the
 	// plan stronger; the first is the recommended first action.
@@ -36,7 +37,8 @@ type BusinessPlanView struct {
 // PlanNextStep is one suggested check. Everything in it is derived from
 // the numbers the visitor typed; none of it is stored or sent anywhere.
 type PlanNextStep struct {
-	Title string
+	Title    string
+	Evidence PlanEvidence
 	// Why it matters for this plan, What to do, and Record what to write down.
 	Why, Do, Record string
 	// Field is the form field (without the "bp-" prefix) holding the
