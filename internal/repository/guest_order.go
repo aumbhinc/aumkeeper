@@ -27,10 +27,33 @@ type GuestPickup struct {
 	ExpectedTax   int64
 	UnitPrices    []int64
 	Items         []domain.OrderItem
+	// Caps limits how many online orders are placed per hour. The zero
+	// value places no limit.
+	Caps GuestOrderCaps
+}
+
+// GuestOrderCaps limits online pickup orders over the last hour, counting
+// orders actually placed (repeated submits of one checkout and refused
+// attempts do not count). Zero means no limit.
+type GuestOrderCaps struct {
+	// PerStorePerHour is the most orders one store takes in an hour, so
+	// fake orders cannot hold all of its stock.
+	PerStorePerHour int
+	// PerEmailPerHour is the most orders one email address places in an
+	// hour across every store, so checkout cannot be used to send
+	// confirmation emails to any address in bulk.
+	PerEmailPerHour int
 }
 
 var ErrGuestPickup = errors.New("invalid guest pickup")
 var ErrQuoteChanged = errors.New("checkout total changed")
+
+// ErrStoreOrderLimit and ErrEmailOrderLimit mean a cap in GuestOrderCaps was
+// reached. No order was placed and no stock was held.
+var (
+	ErrStoreOrderLimit = errors.New("store online order limit reached")
+	ErrEmailOrderLimit = errors.New("email online order limit reached")
+)
 
 func (g GuestPickup) validate() error {
 	addr, err := mail.ParseAddress(g.Email)
@@ -82,6 +105,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		return domain.Order{}, &ErrAlreadyPlaced{ID: existing}
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, err
+	}
+	if err := checkGuestOrderCaps(ctx, tx, g); err != nil {
 		return domain.Order{}, err
 	}
 	// A returning online customer keeps one record. The email is not
@@ -145,4 +171,39 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		return domain.Order{}, err
 	}
 	return o, nil
+}
+
+// checkGuestOrderCaps refuses an order over g.Caps. The caller holds the
+// workspace row lock, so the store count cannot race; an advisory lock on
+// the address keeps checkouts at different stores from racing past the
+// email cap together.
+func checkGuestOrderCaps(ctx context.Context, tx pgx.Tx, g GuestPickup) error {
+	if n := g.Caps.PerStorePerHour; n > 0 {
+		var placed int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM orders
+			WHERE workspace_id = $1 AND channel = 'online_pickup' AND created_at > now() - interval '1 hour'`,
+			g.WorkspaceID).Scan(&placed); err != nil {
+			return fmt.Errorf("count store online orders: %w", err)
+		}
+		if placed >= n {
+			return ErrStoreOrderLimit
+		}
+	}
+	if n := g.Caps.PerEmailPerHour; n > 0 {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('guest-email:' || lower($1)))`, g.Email); err != nil {
+			return fmt.Errorf("lock guest email: %w", err)
+		}
+		var placed int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM pickup_workflows p JOIN orders o ON o.id = p.order_id
+			WHERE lower(p.checkout_email) = lower($1) AND o.created_at > now() - interval '1 hour'`,
+			g.Email).Scan(&placed); err != nil {
+			return fmt.Errorf("count email online orders: %w", err)
+		}
+		if placed >= n {
+			return ErrEmailOrderLimit
+		}
+	}
+	return nil
 }
