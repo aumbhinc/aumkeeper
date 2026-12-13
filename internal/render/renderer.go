@@ -491,6 +491,8 @@ type DashboardView struct {
 	// CanManage is set for owners and admins: they see sales and money.
 	CanManage            bool
 	PickupAlertWorkspace int
+	// Assistant shows the "Ask or tell AumKeeper" command bar (#570).
+	Assistant bool
 
 	Greeting string // "Good morning"
 	Date     string // "Tuesday, December 8"

@@ -1,11 +1,17 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/services"
 )
 
 // AssistantHandler serves the command bar's server contract (#565):
@@ -17,6 +23,14 @@ import (
 // error; nothing is saved here.
 type AssistantHandler struct {
 	Router *assistant.Router
+	// Drafts stores sale drafts for review (#569). Nil returns them unsaved.
+	Drafts *services.SaleDrafts
+}
+
+// assistantReply is a Result plus, for a saved sale draft, its review.
+type assistantReply struct {
+	assistant.Result
+	Draft *services.SalePreview `json:"draft,omitempty"`
 }
 
 // NewAssistantHandler returns the command handler.
@@ -59,7 +73,113 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if res.Kind == assistant.KindDenied {
 		status = http.StatusForbidden
 	}
-	writeAssistant(w, status, res)
+	reply := assistantReply{Result: res}
+	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
+		pv, err := h.Drafts.Save(r.Context(), acct.Workspace.ID, acct.User, *res.Sale)
+		if err != nil {
+			log.Printf("⚠️ assistant: save draft (workspace %d): %v", acct.Workspace.ID, err)
+			reply.Result = assistant.Result{Kind: assistant.KindError, Retry: true, Message: "Could not keep that draft. Try again."}
+		} else {
+			reply.Draft = &pv
+			reply.Message = "Check this sale, fix anything, then confirm. Nothing is recorded until you do."
+		}
+	}
+	writeJSON(w, status, reply)
+}
+
+// ServeDraft handles a sale draft's review (#569, #567):
+//
+//	GET  /assistant/drafts/{id}           the current preview
+//	POST /assistant/drafts/{id}           edit {version, lines, payment, customer}
+//	POST /assistant/drafts/{id}/cancel    {version}
+//	POST /assistant/drafts/{id}/confirm   {version}
+//
+// The workspace comes from the session; a draft of another business is
+// "not available". Anyone who may start a sale may finish one.
+func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	acct, ok := AccountFrom(r.Context())
+	if !ok || acct.Workspace == nil || acct.IsStore() || h.Drafts == nil ||
+		!(acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin || acct.Role == domain.RoleMember) {
+		writeAssistant(w, http.StatusForbidden, assistant.Result{Kind: assistant.KindDenied, Message: "Your account cannot do that here."})
+		return
+	}
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeAssistant(w, http.StatusNotFound, assistant.Result{Kind: assistant.KindError, Message: "That draft is not available."})
+		return
+	}
+	ws, ctx := acct.Workspace.ID, r.Context()
+	if r.Method == http.MethodGet {
+		pv, err := h.Drafts.Preview(ctx, ws, id)
+		h.draftReply(w, ws, id, pv, err)
+		return
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeAssistant(w, http.StatusUnsupportedMediaType, assistant.Result{Kind: assistant.KindError, Message: "Send the change as JSON."})
+		return
+	}
+	var body struct {
+		Version  int                  `json:"version"`
+		Lines    []assistant.SaleLine `json:"lines"`
+		Payment  string               `json:"payment"`
+		Customer string               `json:"customer"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || dec.More() || body.Version <= 0 {
+		writeAssistant(w, http.StatusBadRequest, assistant.Result{Kind: assistant.KindError, Message: "That change was not readable. Try again."})
+		return
+	}
+	var pv services.SalePreview
+	switch r.PathValue("action") {
+	case "":
+		pv, err = h.Drafts.Edit(ctx, ws, id, body.Version, assistant.SaleDraft{Lines: body.Lines, Payment: body.Payment, Customer: body.Customer})
+	case "cancel":
+		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version)
+	case "confirm":
+		pv, err = h.Drafts.Confirm(ctx, ws, id, body.Version, acct.User)
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	h.draftReply(w, ws, id, pv, err)
+}
+
+func (h *AssistantHandler) draftReply(w http.ResponseWriter, ws, id int, pv services.SalePreview, err error) {
+	var de *services.DraftError
+	switch {
+	case err == nil:
+		msg := "Check this sale, fix anything, then confirm."
+		switch pv.Status {
+		case "posted":
+			msg = "Sale recorded."
+		case "cancelled":
+			msg = "Draft cancelled. Nothing was recorded."
+		}
+		writeJSON(w, http.StatusOK, assistantReply{Result: assistant.Result{Kind: assistant.KindSaleDraft, Message: msg}, Draft: &pv})
+	case errors.As(err, &de):
+		reply := assistantReply{Result: assistant.Result{Kind: assistant.KindError, Message: de.Message}}
+		status := http.StatusUnprocessableEntity
+		if de.Stale {
+			status = http.StatusConflict
+		}
+		// Show what is true now, so the owner can fix it and confirm.
+		if fresh, ferr := h.Drafts.Preview(context.Background(), ws, id); ferr == nil {
+			reply.Draft = &fresh
+		}
+		writeJSON(w, status, reply)
+	default:
+		log.Printf("⚠️ assistant draft %d (workspace %d): %v", id, ws, err)
+		writeJSON(w, http.StatusServiceUnavailable, assistantReply{Result: assistant.Result{Kind: assistant.KindError, Retry: true,
+			Message: "That didn't go through. Nothing was recorded twice; try again."}})
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func writeAssistant(w http.ResponseWriter, status int, res assistant.Result) {

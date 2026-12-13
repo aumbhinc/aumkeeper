@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 // Actor is who is asking, as the session says. Handlers build it from the
@@ -62,6 +63,7 @@ const (
 	KindSaleDraft    Kind = "sale_draft"
 	KindInvoiceDraft Kind = "invoice_draft"
 	KindProfitQuery  Kind = "profit_query"
+	KindProfitAnswer Kind = "profit_answer"
 	KindClarify      Kind = "clarify"
 	KindUnsupported  Kind = "unsupported"
 	KindDenied       Kind = "denied"
@@ -92,6 +94,8 @@ type Result struct {
 	Sale    *SaleDraft    `json:"sale,omitempty"`
 	Invoice *InvoiceDraft `json:"invoice,omitempty"`
 	Profit  *ProfitQuery  `json:"profit,omitempty"`
+	// Links are pages to read next (public answers).
+	Links []Link `json:"links,omitempty"`
 }
 
 // SaleDraft is a proposed counter sale. It carries no prices: the order
@@ -125,11 +129,35 @@ type InvoiceLine struct {
 }
 
 // ProfitQuery is a read-only question about gross profit over a shop-local
-// period [From, To). Answering it is #568.
+// period: the instants [From, To) and the same days, FirstDay to LastDay
+// inclusive (YYYY-MM-DD). Label names the period for people ("today").
 type ProfitQuery struct {
-	Period string    `json:"period"`
-	From   time.Time `json:"from"`
-	To     time.Time `json:"to"`
+	Period   string    `json:"period"`
+	Label    string    `json:"label"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+	FirstDay string    `json:"first_day"`
+	LastDay  string    `json:"last_day"`
+
+	// The answer (#568), set when the router has a ProfitReader. Figures
+	// are in cents. GrossProfit and Margin are nil when they cannot be
+	// stated: costs are missing, or (for Margin) there are no sales.
+	Answered      bool     `json:"answered"`
+	NetSales      int64    `json:"net_sales"`
+	Cost          int64    `json:"cost"`
+	GrossProfit   *int64   `json:"gross_profit,omitempty"`
+	Margin        *float64 `json:"margin,omitempty"` // percent
+	Sales         int64    `json:"sales"`
+	MissingCosts  int64    `json:"missing_costs"`   // sales with a line lacking a cost
+	MissingReturn int64    `json:"missing_returns"` // returns lacking a cost
+	Note          string   `json:"note,omitempty"`
+	Sources       []Link   `json:"sources,omitempty"`
+}
+
+// Link is a page where the owner can check the records behind an answer.
+type Link struct {
+	Label string `json:"label"`
+	Href  string `json:"href"`
 }
 
 // Interpreter asks a model what a command means. It returns the model's raw
@@ -148,6 +176,13 @@ type Input struct {
 
 // ErrRefused is returned by an Interpreter when the model declined.
 var ErrRefused = errors.New("assistant: model declined the request")
+
+// ProfitReader reads one workspace's gross profit inputs for the days
+// from..to inclusive (civil dates). It is the dashboard's own calculation
+// (repository.ProfitSnapshot), so both always agree.
+type ProfitReader interface {
+	Profit(ctx context.Context, workspaceID int, from, to time.Time) (repository.ProfitSnapshot, error)
+}
 
 // Catalog reads a workspace's products. It is read-only on purpose.
 type Catalog interface {
