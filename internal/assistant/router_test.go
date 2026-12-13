@@ -371,9 +371,7 @@ func TestSchemaMatchesAnswer(t *testing.T) {
 		for k := range props {
 			keys = append(keys, k)
 		}
-		for _, k := range schema["required"].([]string) {
-			req = append(req, k)
-		}
+		req = append(req, schema["required"].([]string)...)
 		sort.Strings(fields)
 		sort.Strings(keys)
 		sort.Strings(req)

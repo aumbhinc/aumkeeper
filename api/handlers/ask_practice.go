@@ -17,7 +17,7 @@ func AskPractice(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	a, ok := AccountFrom(r.Context())
 	if !ok || a.IsStore() || !a.CanManageTeam() {
-		http.Error(w, "Forbidden", 403)
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/assistant/practice/scan" {
@@ -25,7 +25,7 @@ func AskPractice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "Method not allowed", 405)
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -46,12 +46,12 @@ var scanSlot = make(chan struct{}, 1)
 
 func scanPractice(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Content-Type") != "image/jpeg" {
-		http.Error(w, "JPEG required", 415)
+		http.Error(w, "JPEG required", http.StatusUnsupportedMediaType)
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "Use a smaller photo", 413)
+		http.Error(w, "Use a smaller photo", http.StatusRequestEntityTooLarge)
 		return
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
@@ -63,7 +63,7 @@ func scanPractice(w http.ResponseWriter, r *http.Request) {
 	case scanSlot <- struct{}{}:
 		defer func() { <-scanSlot }()
 	default:
-		http.Error(w, "Scanner busy", 429)
+		http.Error(w, "Scanner busy", http.StatusTooManyRequests)
 		return
 	}
 	img, err := jpeg.Decode(bytes.NewReader(raw))
@@ -83,7 +83,7 @@ func scanPractice(w http.ResponseWriter, r *http.Request) {
 	cmd.Stdin = &clean
 	out, err := cmd.Output()
 	if err != nil {
-		http.Error(w, "Scan unavailable", 422)
+		http.Error(w, "Scan unavailable", http.StatusUnprocessableEntity)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
