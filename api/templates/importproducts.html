@@ -1,0 +1,84 @@
+{{ define "importproducts" }}{{ $v := .ImportProducts }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
+<style>
+.import-page{max-width:860px}
+.import-page table{width:100%;border-collapse:collapse;margin-top:12px;font-size:.95rem}
+.import-page th,.import-page td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.import-page th{font-size:.85rem;color:var(--muted)}
+.import-page .sample{font-weight:600}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+<main class="record-form import-page">
+  <header class="form-header">
+    <a href="/products">&larr; Products</a>
+    <h1>Import products from a spreadsheet</h1>
+  </header>
+
+  {{ with $v.Problem }}<div class="error-msg" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if eq $v.Stage "preview" }}
+  <section aria-labelledby="preview-title">
+    <h2 id="preview-title">Preview</h2>
+    <p>{{ $v.Create }} to add &middot; {{ $v.Skip }} skipped &middot; {{ $v.Errors }} with errors. Nothing has been saved yet.</p>
+    <table>
+      <caption class="sr-only">Each row in the file and what will happen to it</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">Name</th><th scope="col">SKU</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        {{ range $v.Rows }}
+        <tr>
+          <td>{{ .Line }}</td>
+          <td>{{ .Name }}</td>
+          <td>{{ .SKU }}</td>
+          <td><strong>{{ .Label }}</strong>{{ with .Reason }}: {{ . }}{{ end }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ if $v.Errors }}<p class="hint">Rows with errors are not added. Fix them in your file and preview again.</p>{{ end }}
+    <div class="actions">
+      <form method="post" action="/products/import/commit">
+        <input type="hidden" name="csv" value="{{ $v.CSV }}">
+        <button class="btn primary" type="submit"{{ if not $v.Create }} disabled{{ end }}>Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}</button>
+      </form>
+      <a href="/products/import">Choose a different file</a>
+    </div>
+  </section>
+  {{ else if eq $v.Stage "done" }}
+  <section aria-labelledby="done-title">
+    <h2 id="done-title">Import finished</h2>
+    <p>{{ $v.Created }} added &middot; {{ $v.Skipped }} skipped &middot; {{ $v.Failed }} failed.</p>
+    <p class="hint">Skipped rows already exist in your catalog and were not changed. Failed rows were not added. Running the same file again only adds what is still missing.</p>
+    <div class="actions"><a class="btn primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
+  </section>
+  {{ else }}
+  <section aria-labelledby="steps-title">
+    <h2 id="steps-title">Bring in your catalog</h2>
+    <ol>
+      <li>Download the <a class="sample" href="/products/import/sample.csv">sample CSV</a>. The first row names the columns. Only <strong>name</strong> is required.</li>
+      <li>Columns we recognise: name, sku, barcode, price, cost, opening stock. Other columns are ignored.</li>
+      <li>Choose your file and preview it. Nothing is saved until you add the products.</li>
+    </ol>
+    <form method="post" action="/products/import" enctype="multipart/form-data">
+      <div class="field">
+        <label for="file">Spreadsheet (CSV, up to 1 MB and 500 products)</label>
+        <input id="file" name="file" type="file" accept=".csv,text/csv" required>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Preview import</button></div>
+    </form>
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

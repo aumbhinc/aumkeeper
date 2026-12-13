@@ -123,11 +123,12 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 		default:
 			d := runDetail(p.Run, true)
 			d.Start, d.Weeks, d.OpenShifts = start.Format(time.DateOnly), v.Weeks, p.OpenShifts
+			d.Unreviewed, d.ReviewWeek = p.Unreviewed, start.Format(time.DateOnly)
 			switch {
 			case !p.Ended:
 				d.Blocker = "This period has not ended yet, so it can't be saved."
 			case len(p.OpenShifts) > 0:
-				d.Blocker = "Some staff are still clocked in during this period. Clock them out on the time clock first."
+				d.Blocker = "Some staff are still clocked in during this period. Clock them out on the time clock, or add the clock-out time in Review hours."
 			default:
 				d.CanSave = true
 			}

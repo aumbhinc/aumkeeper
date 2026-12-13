@@ -294,8 +294,12 @@ func TestPOSUsesEachBusinessDateAtTheSameInstant(t *testing.T) {
 	for _, tc := range []struct {
 		zone, date string
 	}{
+		{"America/New_York", "2026-03-08"},
 		{"America/Chicago", "2026-03-08"},
+		{"America/Denver", "2026-03-07"},
 		{"America/Los_Angeles", "2026-03-07"},
+		{"America/Anchorage", "2026-03-07"},
+		{"Pacific/Honolulu", "2026-03-07"},
 	} {
 		ctx := config.WithBusinessLocation(context.Background(), tc.zone)
 		order := validOrder()

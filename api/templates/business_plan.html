@@ -40,6 +40,8 @@
 .ctl .pre{left:16px}.ctl .suf{right:16px}
 .ctl.narrow{max-width:220px}
 .ctl.money input{padding-left:32px}.ctl.pct input{padding-right:40px}
+.next-steps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.next-steps .card p{margin:6px 0 0}
 .ctl input[aria-invalid="true"],.ctl select[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px rgba(215,0,21,.1)}
 .hint{font-size:14px;color:var(--muted);margin-top:6px;line-height:1.4}
 .field-error{display:flex;gap:6px;align-items:flex-start;font-size:14px;font-weight:600;color:var(--problem);margin-top:6px;line-height:1.4}
@@ -258,6 +260,25 @@
         <button class="btn ghost" type="button" data-print hidden>{{ icon "receipt" }}Print or save as PDF</button>
         <a class="btn ghost" href="#numbers">{{ icon "edit" }}Change the numbers</a>
       </div>
+
+      {{ with $p.NextSteps }}
+      <section class="plan-sec" aria-labelledby="next-h">
+        <h2 id="next-h">Make your plan stronger</h2>
+        <p class="sec-sub">Start with the first one. These checks come from the numbers you entered, which are estimates until you test them. Permits, tax and legal setup: confirm with your local licensing office or a qualified adviser.</p>
+        <ol class="next-steps">
+          {{ range $i, $s := . }}
+          <li class="card">
+            <h3>{{ if eq $i 0 }}<span class="badge">Start here</span> {{ end }}{{ $s.Title }}</h3>
+            <p><strong>Why it matters:</strong> {{ $s.Why }}</p>
+            <p><strong>What to do:</strong> {{ $s.Do }}</p>
+            <p><strong>Write down:</strong> {{ $s.Record }}</p>
+            <p><a href="#bp-{{ $s.Field }}">Revise your {{ $s.FieldLabel }} assumption</a></p>
+          </li>
+          {{ end }}
+        </ol>
+        <p class="fine-print">This preview needs no account and nothing is saved.</p>
+      </section>
+      {{ end }}
 
       <section class="plan-sec" aria-labelledby="advice-h">
         <h2 id="advice-h">What to check before you commit</h2>

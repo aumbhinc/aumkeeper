@@ -159,7 +159,10 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		       COALESCE(sum(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::float8,
 		       COALESCE(sum(i.amount - i.amount_paid) FILTER (WHERE i.status = 'unpaid'), 0)::float8,
 		       count(i.id) FILTER (WHERE i.status = 'unpaid'),
-		       max(o.order_date)
+		       max(o.order_date),
+		       COALESCE((array_agg(i.id ORDER BY o.order_date, o.number) FILTER (WHERE i.status = 'unpaid'))[1], 0),
+		       COALESCE((array_agg(i.number ORDER BY o.order_date, o.number) FILTER (WHERE i.status = 'unpaid'))[1], 0),
+		       COALESCE((array_agg((i.amount - i.amount_paid) ORDER BY o.order_date, o.number) FILTER (WHERE i.status = 'unpaid'))[1], 0)::float8
 		FROM orders o
 		LEFT JOIN invoices i ON i.order_id = o.id
 		WHERE o.workspace_id = $1
@@ -172,7 +175,7 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		var id int
 		var a domain.CustomerActivity
 		var last time.Time
-		if err := rows.Scan(&id, &a.Orders, &a.OpenOrders, &a.Sales, &a.Unpaid, &a.UnpaidCount, &last); err != nil {
+		if err := rows.Scan(&id, &a.Orders, &a.OpenOrders, &a.Sales, &a.Unpaid, &a.UnpaidCount, &last, &a.OldestUnpaidID, &a.OldestUnpaidNumber, &a.OldestUnpaidBalance); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan customer activity: %w", err)
 		}

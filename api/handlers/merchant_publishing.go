@@ -63,7 +63,15 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 		}
-		rows, err := db.Query(r.Context(), `SELECT id,name,(COALESCE(NULLIF(online_price,0),price)*100)::bigint,online_published,online_pickup,online_delivery,online_shipping FROM products WHERE workspace_id=$1 AND status='active' AND id>$2 ORDER BY id LIMIT 100`, ws, after)
+		// ?show=waiting lists only what "Sell all online" would add, so the
+		// owner can review that subset first.
+		waitingOnly := r.URL.Query().Get("show") == "waiting"
+		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,
+			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
+			(SELECT count(*) FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))
+			FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
+			AND (NOT $3 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0))
+			ORDER BY p.id LIMIT 100`, ws, after, waitingOnly)
 		if err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
@@ -73,6 +81,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			ID   int
 			Name string
 			repository.OnlinePublishing
+			Issues []catalogIssue
 		}
 		var view struct {
 			Account render.AccountBar
@@ -81,16 +90,31 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Waiting int // priced products not yet online
 			Added   string
 			Open    bool // the public catalog is switched on
+			// Blocked and Warned count products on this page with issues.
+			Blocked, Warned int
+			WaitingOnly     bool
 		}
+		view.WaitingOnly = waitingOnly
 		view.Account = accountBar(acct)
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
 		}
 		for rows.Next() {
 			var p row
-			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping); err != nil {
+			chk := catalogCheck{}
+			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping,
+				&chk.Stock, &chk.HasPhoto, &chk.SameName); err != nil {
 				http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 				return
+			}
+			chk.ID, chk.PriceCents = p.ID, int64(p.PriceCents)
+			p.Issues = catalogIssues(chk)
+			if len(p.Issues) > 0 {
+				if p.Issues[0].Blocking {
+					view.Blocked++
+				} else {
+					view.Warned++
+				}
 			}
 			view.Rows = append(view.Rows, p)
 		}

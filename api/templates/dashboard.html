@@ -350,6 +350,14 @@ a.row:active{background:var(--fill-2)}
   </div>
   {{ end }}
 
+  {{ if $d.FirstSaleShow }}
+  <section class="card first-sale" aria-labelledby="first-sale">
+    <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
+    <p class="note">{{ $d.FirstSaleHint }}</p>
+    <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
+  </section>
+  {{ end }}
+
   <nav class="actions" aria-label="Quick actions">
     {{ if $manage }}
     <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New order</a>

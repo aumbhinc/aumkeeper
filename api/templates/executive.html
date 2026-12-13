@@ -74,6 +74,21 @@ details.days .num{text-align:right}
   <div class="banner warn">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
   {{ end }}
 
+  {{ if $v.AccountantExport }}
+  <section id="accountant">
+    <div class="sec"><div><h2>For your accountant</h2><p>Spreadsheet files for {{ $v.From }} to {{ $v.To }}. Totals match this page.</p></div></div>
+    <form class="card" method="GET" action="/executive/export.csv">
+      <input type="hidden" name="from" value="{{ $v.From }}">
+      <input type="hidden" name="to" value="{{ $v.To }}">
+      <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" name="names" value="1" style="width:20px;height:20px"> Include customer names</label>
+      <div class="head-actions">
+        <button class="btn" type="submit" name="kind" value="sales">Download sales and tax</button>
+        <button class="btn" type="submit" name="kind" value="payments">Download payments received</button>
+      </div>
+    </form>
+  </section>
+  {{ end }}
+
   <section>
     <div class="sec"><div><h2>Daily sales</h2><p>Fulfilled sales and reversals by business date</p></div></div>
     <div class="card">
