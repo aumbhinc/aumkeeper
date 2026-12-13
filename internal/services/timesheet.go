@@ -135,3 +135,12 @@ func minTime(a, b time.Time) time.Time {
 	}
 	return b
 }
+
+// Shifts returns the workspace's shifts that overlap [from, to), with staff
+// names, oldest first, for reviewing hours (#428).
+func (s *TimeClockService) Shifts(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.TimeEntry, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.entries.Overlapping(ctx, workspaceID, from, to)
+}

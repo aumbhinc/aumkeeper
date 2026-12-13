@@ -112,6 +112,10 @@ type RenderData struct {
 	CashDrawer CashDrawerView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
+	// ShiftReview lists a week's shifts for a manager to check (#428).
+	ShiftReview ShiftReviewView
+	// ShiftEdit corrects one shift or adds a missed one (#428).
+	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
 	Customers CustomersView
 	// CustomerDocs is a customer's documents page, or the customer's
@@ -219,6 +223,9 @@ type PayRunDetail struct {
 	CanSave    bool
 	Blocker    string
 	OpenShifts []string
+	// Unreviewed shifts in the period, and the week to review them (#428).
+	Unreviewed int
+	ReviewWeek string
 }
 
 // PayLineRow is one staff member's pay.
@@ -1101,11 +1108,14 @@ type TimesheetView struct {
 	NextWeek    string
 	ThisWeek    string
 	CSVURL      string
-	Rows        []TimesheetRowView
-	DayTotals   [7]string
-	Total       string
-	Overtime    string
-	AnyOpen     bool
+	// CanReview links owners and admins to Review hours (#428).
+	CanReview bool
+	Week      string // YYYY-MM-DD of the Monday shown
+	Rows      []TimesheetRowView
+	DayTotals [7]string
+	Total     string
+	Overtime  string
+	AnyOpen   bool
 }
 
 // TimesheetRowView is one staff member's week, hours as "7.50".
@@ -1775,4 +1785,65 @@ type ShiftForm struct {
 	StaffID          string
 	Date, Start, End string
 	Position, Notes  string
+}
+
+// ShiftReviewView is a week of shifts for a manager to check before
+// payroll prep (#428).
+type ShiftReviewView struct {
+	Unavailable bool
+	Range       string // e.g. "Dec 7 – Dec 13, 2026"
+	Week        string // YYYY-MM-DD of the Monday
+	PrevWeek    string
+	NextWeek    string
+	Timezone    string
+	Notice      string
+	Error       string
+	Rows        []ShiftRowView
+	NeedsReview int // shifts with a problem or not yet reviewed
+}
+
+// ShiftRowView is one shift on the review page.
+type ShiftRowView struct {
+	ID       int
+	Version  int
+	Name     string
+	In, Out  string // e.g. "Mon Dec 7, 9:00 AM"; Out is "" while open
+	Hours    string // e.g. "7.50"
+	Open     bool
+	Reviewed bool
+	Issues   []string
+}
+
+// ShiftEditView is the form to correct a shift or add a missed one.
+type ShiftEditView struct {
+	New      bool // adding a missed shift
+	ID       int
+	Version  int
+	Name     string
+	Week     string // YYYY-MM-DD, for the way back to the review page
+	Timezone string
+	Open     bool
+	Reviewed bool
+	// Form values: datetime-local "2006-01-02T15:04" in the business zone.
+	StaffID  int
+	In, Out  string
+	Reason   string
+	Error    string
+	Staff    []ShiftStaffOption
+	Changes  []ShiftChangeView
+	Original string // the employee's own punches, when corrected
+}
+
+// ShiftStaffOption is a person a missed shift can be added for.
+type ShiftStaffOption struct {
+	ID   int
+	Name string
+}
+
+// ShiftChangeView is one line of a shift's history.
+type ShiftChangeView struct {
+	What   string // e.g. "Corrected: 9:00 AM – 5:00 PM → 9:00 AM – 5:30 PM"
+	Reason string
+	Who    string
+	When   string
 }

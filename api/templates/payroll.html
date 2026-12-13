@@ -150,6 +150,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
   </div>
   {{ with .Blocker }}<div class="warn" role="alert">{{ . }}</div>{{ end }}
   {{ with .OpenShifts }}<div class="warn">Still clocked in: {{ range $i, $n := . }}{{ if $i }}, {{ end }}{{ $n }}{{ end }}</div>{{ end }}
+  {{ if .Unreviewed }}<div class="warn">{{ .Unreviewed }} shift{{ if ne .Unreviewed 1 }}s{{ end }} in this period {{ if eq .Unreviewed 1 }}hasn't{{ else }}haven't{{ end }} been reviewed. <a href="/timesheet/review?week={{ .ReviewWeek }}">Review hours</a></div>{{ end }}
   {{ if .Lines }}
   <table class="pay-lines">
     <thead><tr><th>Staff</th><th>Pay</th><th class="num">Regular h</th><th class="num">Overtime h</th><th class="num">Gross</th></tr></thead>

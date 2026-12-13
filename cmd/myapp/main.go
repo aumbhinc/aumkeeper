@@ -519,6 +519,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/myday", myDayHandler)
 	mux.Handle("/myday/", myDayHandler)
 	mux.Handle("/timesheet", protect(handlers.NewTimesheetHandler(renderer, timeClockService, config.Location())))
+	if pool != nil && timeClockService != nil {
+		// Owners and admins review and correct punches before payroll (#428).
+		shiftReview := protect(handlers.NewShiftReviewHandler(renderer, pool, timeClockService, config.Location()))
+		for _, p := range []string{"GET /timesheet/review", "GET /timesheet/shifts/new", "POST /timesheet/shifts/new", "GET /timesheet/shifts/{id}", "POST /timesheet/shifts/{id}"} {
+			mux.Handle(p, shiftReview)
+		}
+	}
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
 	mux.Handle("/addtask", tasksHandler)
