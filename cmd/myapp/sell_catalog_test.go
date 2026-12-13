@@ -78,3 +78,63 @@ func TestSellWholeCatalog(t *testing.T) {
 		t.Fatalf("price should show in dollars: %s", body)
 	}
 }
+
+// The page lists what to fix before selling, counts same-name products only
+// inside the workspace, and can show just the products not yet online.
+func TestPublishingReviewsCatalogIssues(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_catalog_review")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	owner := newAccount(t, ctx, pool, "review-owner@example.test")
+	owner.Role = domain.RoleOwner
+	other := newAccount(t, ctx, pool, "review-other@example.test")
+	other.Role = domain.RoleOwner
+	products := repository.NewProductRepository(repository.New(pool))
+	add := func(a domain.Account, name, sku string, price float64) int {
+		t.Helper()
+		p, err := products.Create(ctx, domain.Product{WorkspaceID: a.Workspace.ID, Name: name, SKU: sku, Price: price, Status: "active"}, a.User)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	add(owner, "Mug", "MUG", 8)
+	add(owner, "mug ", "MUG2", 8)
+	add(owner, "Unpriced", "UNP", 0)
+	add(other, "Elsewhere", "ONLY", 0) // a same name in another workspace must not count
+	add(other, "Unique elsewhere", "MUG", 5)
+	add(other, "Live", "LIVE", 5)
+	published := add(owner, "Live", "LIVE", 3)
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_published=true, online_pickup=true WHERE id=$1`, published); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		asAccount(owner, handlers.NewPublishingHandler(pool)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	body := get("/online-store/products")
+	for _, want := range []string{"Review before you sell", "No online price", `href="#price-`, "1 other product share this name", "Rename it"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Elsewhere") {
+		t.Error("another workspace's products leaked into the page")
+	}
+	waiting := get("/online-store/products?show=waiting")
+	if strings.Contains(waiting, ">Live<") || !strings.Contains(waiting, ">Mug<") {
+		t.Errorf("show=waiting must list only products not yet online")
+	}
+}
