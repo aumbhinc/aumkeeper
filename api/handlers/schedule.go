@@ -42,9 +42,11 @@ var scheduleNotices = map[string]string{
 }
 
 var scheduleErrors = map[string]string{
-	"missing":   "That shift was not found.",
-	"failed":    "That didn't work. Please try again.",
-	"forbidden": "Only owners and admins can change the schedule.",
+	"missing":        "That shift was not found.",
+	"failed":         "That didn't work. Please try again.",
+	"forbidden":      "Only owners and admins can change the schedule.",
+	"blocked":        "Fix the problems below before publishing. Nothing was published.",
+	"unacknowledged": "Confirm each warning below, or fix it, before publishing. Nothing was published.",
 }
 
 // shiftClock is "9am" or "5:30pm".
@@ -116,8 +118,16 @@ func (h *ScheduleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err := h.Schedule.Delete(r.Context(), workspaceID(r), id)
 		h.after(w, r, back, err, "deleted")
 	case "POST /schedule/publish":
-		n, err := h.Schedule.Publish(r.Context(), workspaceID(r), start)
-		h.after(w, r, back, err, map[bool]string{true: "published", false: "nothing"}[n > 0])
+		acct, _ := AccountFrom(r.Context())
+		res, err := h.Schedule.Publish(r.Context(), workspaceID(r), start, h.loc(r), r.Form["ack"], acct.User.ID, acct.User.Email)
+		switch {
+		case errors.Is(err, services.ErrScheduleBlocked):
+			http.Redirect(w, r, back+"&err=blocked#coverage", http.StatusSeeOther)
+		case errors.Is(err, services.ErrScheduleUnacknowledged):
+			http.Redirect(w, r, back+"&err=unacknowledged#coverage", http.StatusSeeOther)
+		default:
+			h.after(w, r, back, err, map[bool]string{true: "published", false: "nothing"}[res.Published > 0])
+		}
 	case "POST /schedule/copy":
 		acct, _ := AccountFrom(r.Context())
 		n, err := h.Schedule.CopyPrevious(r.Context(), workspaceID(r), start, h.loc(r), acct.User.ID)
@@ -205,6 +215,9 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 	v.Hours = shiftHours(wk.Hours)
 	v.Cost, v.ShowCost = fmt.Sprintf("$%.0f", wk.Cost), payAllowed(r) && wk.Cost > 0
 	v.Drafts, v.Shifts = wk.Drafts, wk.Shifts
+	if v.CanEdit && !v.Unavailable {
+		h.coverage(r, v, start, loc)
+	}
 	v.OpenSheet = v.CanEdit && (form != nil || q.Get("date") != "" || q.Get("staff") != "")
 	if form != nil {
 		v.Form = *form
@@ -277,5 +290,34 @@ func (h *ScheduleHandler) save(w http.ResponseWriter, r *http.Request, start tim
 	default:
 		log.Println("❌ save shift:", err)
 		http.Redirect(w, r, "/schedule?err=failed", http.StatusSeeOther)
+	}
+}
+
+// coverage adds the week's staffing warnings and its last publication to
+// the manager's view (#429).
+func (h *ScheduleHandler) coverage(r *http.Request, v *render.ScheduleView, start time.Time, loc *time.Location) {
+	warnings, err := h.Schedule.CoverageWarnings(r.Context(), workspaceID(r), start, loc)
+	if err != nil {
+		log.Println("❌ schedule coverage:", err)
+	}
+	for _, w := range warnings {
+		wv := render.ScheduleWarningView{Key: w.Key, Message: w.Message, Blocking: w.Blocking}
+		if len(w.ShiftIDs) > 0 {
+			wv.EditURL = fmt.Sprintf("/schedule/shifts/%d/edit", w.ShiftIDs[0])
+		}
+		if w.Blocking {
+			v.Blocking++
+		}
+		v.Warnings = append(v.Warnings, wv)
+	}
+	last, err := h.Schedule.LastPublication(r.Context(), workspaceID(r), start)
+	if err != nil {
+		log.Println("❌ schedule publication:", err)
+	}
+	if last != nil {
+		p := last.PublishedAt.In(loc)
+		v.LastPublished = fmt.Sprintf("Published %s at %s by %s: %d shift%s.", p.Format("Mon, Jan 2"),
+			strings.ToLower(p.Format("3:04pm")), last.ActorEmail, last.Shifts, map[bool]string{true: "", false: "s"}[last.Shifts == 1])
+		v.PublishedAcknowledged = last.Acknowledged
 	}
 }

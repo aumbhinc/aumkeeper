@@ -1709,6 +1709,14 @@ type ScheduleView struct {
 	OpenSheet bool
 	// DayList is the same week by day, for phones.
 	DayList []ScheduleDayList
+	// Coverage warnings before publishing, for managers (#429). Blocking
+	// counts the ones that must be fixed.
+	Warnings []ScheduleWarningView
+	Blocking int
+	// LastPublished confirms the week's latest publication, with the
+	// warnings acknowledged then.
+	LastPublished         string
+	PublishedAcknowledged []string
 }
 
 // ScheduleDayHead is a day column heading.
@@ -1753,4 +1761,11 @@ type ShiftForm struct {
 	StaffID          string
 	Date, Start, End string
 	Position, Notes  string
+}
+
+// ScheduleWarningView is one coverage warning on the schedule (#429).
+type ScheduleWarningView struct {
+	Key, Message string
+	Blocking     bool
+	EditURL      string // the shift to fix, for blocking warnings
 }
