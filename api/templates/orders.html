@@ -279,18 +279,18 @@ a.fact span{color:var(--tint)}
   {{ if .Account.CanManageCash }}<div class="actions"><a class="btn" href="/cash-drawer">Cash drawer</a></div>{{ end }}
   <div class="head">
     <div>
-      <h1 id="title">Orders</h1>
+      <h1 id="title">{{ if $v.PickupOnly }}Open pickup orders{{ else }}Orders{{ end }}</h1>
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}order{{ else }}orders{{ end }}{{ if $v.Open }} · {{ $v.Open }} to fulfill{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
-      <a class="btn primary" href="/addorder">New order</a>
+      {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>
 
   {{ if $v.Rows }}
   <label class="search">{{ icon "search" }}<input type="search" id="q" placeholder="Search" aria-label="Search orders" autocomplete="off" enterkeyhint="search"></label>
 
-  <div class="segmented" role="group" aria-label="Show">
+  <div class="segmented" role="group" aria-label="Show"{{ if $v.PickupOnly }} hidden{{ end }}>
     <span class="thumb" aria-hidden="true"></span>
     <button type="button" data-seg="open" aria-pressed="{{ if $v.Open }}true{{ else }}false{{ end }}">Open<span class="n num">{{ $v.Open }}</span></button>
     <button type="button" data-seg="fulfilled" aria-pressed="false">Fulfilled<span class="n num">{{ $v.Fulfilled }}</span></button>
@@ -373,9 +373,11 @@ a.fact span{color:var(--tint)}
     <h2>Orders are unavailable right now</h2>
     <p>Please try again in a moment.</p>
     {{ else }}
+    {{ if $v.PickupOnly }}<h2>No open pickup orders</h2><p>New online pickup orders will appear here.</p>{{ else }}
     <h2>No orders yet</h2>
     <p>Create your first order to record a sale and update inventory.</p>
     <a class="btn primary" href="/addorder">New order</a>
+    {{ end }}
     {{ end }}
   </div>
   {{ end }}

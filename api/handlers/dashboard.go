@@ -94,7 +94,6 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardView, acct domain.Account) {
-	v.OwnerDecisions = true
 	ws := acct.Workspace.ID
 	rows, err := h.Decisions.List(r.Context(), ws, acct.User.ID)
 	if err != nil {
@@ -122,7 +121,11 @@ func (h *DashboardHandler) loadDecisions(r *http.Request, v *render.DashboardVie
 		if d.DecidedAt != nil {
 			item.Date = d.DecidedAt.In(config.BusinessLocation(r.Context(), config.Location())).Format("Jan 2, 2006 · 3:04 PM MST")
 		}
-		v.Decisions = append(v.Decisions, item)
+		if d.Status == "pending" {
+			v.PendingDecisions = append(v.PendingDecisions, item)
+		} else {
+			v.DecisionHistory = append(v.DecisionHistory, item)
+		}
 	}
 }
 
@@ -260,8 +263,6 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	for _, s := range v.Setup {
 		if s.Done {
 			v.SetupDone++
-		} else if v.NextStep.Href == "" {
-			v.NextStep = s
 		}
 	}
 	v.SetupPercent = 100 * v.SetupDone / len(v.Setup)
@@ -279,19 +280,13 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 
 	if v.CanManage {
 		v.FirstRun = firstRunSteps(c)
-		var next render.SetupStep
 		for _, s := range v.FirstRun {
 			if s.Done {
 				v.FirstRunDone++
-			} else if next.Href == "" {
-				next = s
 			}
 		}
 		v.FirstRunPercent = 100 * v.FirstRunDone / len(v.FirstRun)
 		v.ShowFirstRun = !c.FirstRunDismissed && v.FirstRunDone < len(v.FirstRun)
-		if v.ShowFirstRun {
-			v.NextStep = next // the welcome banner points at the guide
-		}
 	}
 }
 
@@ -359,6 +354,7 @@ func fillMoney(v *render.DashboardView, o services.Overview) {
 
 	for _, r := range o.RecentOrders {
 		v.RecentOrders = append(v.RecentOrders, render.DashboardOrder{
+			ID:          r.ID,
 			Number:      domain.Order{Number: r.Number}.Code(),
 			Customer:    r.Customer,
 			Date:        relativeDay(r.Date, o.Now),
