@@ -460,6 +460,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
 		shopMux.Handle("GET /shop/{slug}/photo/{id}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicPhotoHandler(pool)))
+		shopMux.Handle("GET /shop/{slug}/branding/{kind}", httpsec.RateLimit(shopPhotos, time.Minute, handlers.NewPublicStorefrontBrandHandler(pool)))
 		shopMux.Handle("POST /shop/{slug}/cart", write(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart", browse(handlers.NewCartHandler(pool, ordersEnabled)))
 		shopMux.Handle("GET /shop/{slug}/cart/checkout", write(handlers.NewGuestCheckoutHandlerWithOrders(pool, ordersEnabled, checkoutKey)))
@@ -496,6 +497,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))
 		mux.Handle("GET /online-store/preview", preview)
 		mux.Handle("GET /online-store/preview/photo/{id}", preview)
+		branding := protect(handlers.NewMerchantStorefrontBrandHandler(pool))
+		mux.Handle("GET /online-store/preview/branding/{kind}", branding)
+		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
 	} else {

@@ -8,14 +8,8 @@ import (
 
 func TestGuestCheckoutTemplateOrderForm(t *testing.T) {
 	render := func(canSubmit bool) string {
-		view := struct {
-			Slug, StoreName string
-			Lines           []cartLine
-			Subtotal, Tax   int64
-			Total           int64
-			Quote           string
-			CanSubmit       bool
-		}{Slug: "shop", StoreName: "Shop", Total: 500, Quote: "quote-token", CanSubmit: canSubmit}
+		view := guestCheckoutView{Slug: "shop", StoreName: "Shop", Total: 500, Quote: "quote-token", CanSubmit: canSubmit}
+		view.Pickup.Address = "12 Main St"
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "guest_checkout.html", view); err != nil {
 			t.Fatal(err)
@@ -24,7 +18,7 @@ func TestGuestCheckoutTemplateOrderForm(t *testing.T) {
 	}
 
 	live := render(true)
-	for _, want := range []string{`<form method="post"`, `name="quote" value="quote-token"`, `name="name" required`, `name="email" type="email"`, `name="phone" type="tel"`, `class="commerce-button" type="submit"`} {
+	for _, want := range []string{`<form method="post"`, `name="quote" value="quote-token"`, `name="name" required`, `name="email" type="email"`, `name="phone" type="tel"`, `class="commerce-button" type="submit"`, "12 Main St"} {
 		if !strings.Contains(live, want) {
 			t.Errorf("live form missing %q", want)
 		}

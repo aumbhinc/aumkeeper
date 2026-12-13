@@ -78,11 +78,15 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		var soldOut *repository.ErrInsufficientStock
 		switch {
 		case err == nil:
-			view := orderPlacedView{Store: store, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
+			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
+			if o.PickupDetails != nil {
+				view.Store.DisplayName = o.PickupDetails.StoreName
+				view.Store.ContactEmail = o.PickupDetails.ContactEmail
+			}
 			for _, it := range o.Items {
 				view.Lines = append(view.Lines, cartLine{Name: it.Name, Quantity: it.Quantity, Total: domain.Cents(it.LineTotal)})
 			}
-			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, store, o, g)
+			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, view.Store, o, g)
 			// The cart has been ordered: empty it.
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 			renderOrderPlaced(w, http.StatusCreated, view)
@@ -91,6 +95,8 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.As(err, &soldOut):
 			// Another shopper took the last units first.
 			renderShopMessage(w, http.StatusConflict, "Some items just sold out", "There isn't enough "+soldOut.Product+" left for your order. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.Is(err, repository.ErrPickupAddressRequired):
+			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
 			renderShopMessage(w, http.StatusConflict, "Let's check the price again", "A price changed since you opened checkout. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
@@ -103,6 +109,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 
 type orderPlacedView struct {
 	Store      repository.Storefront
+	Pickup     *domain.PickupDetails
 	Code       string // empty for a repeated submit
 	Lines      []cartLine
 	Tax, Total int64

@@ -48,3 +48,15 @@
     <a href="/orders">Orders</a>
 </nav>
 {{ end }}
+
+{{ define "pickup_location" }}
+{{ if or .Address .Phone .Instructions }}
+<section class="commerce-card commerce-stack" aria-label="Pickup details">
+    <h2>Pickup details</h2>
+    {{ with .Address }}<address style="white-space:pre-line;font-style:normal">{{ . }}</address>{{ end }}
+    {{ with .DirectionsURL }}<a class="commerce-link" href="{{ . }}">Get directions</a>{{ end }}
+    {{ with .Instructions }}<p class="commerce-description">{{ . }}</p>{{ end }}
+    {{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">Call {{ . }}</a>{{ end }}
+</section>
+{{ end }}
+{{ end }}

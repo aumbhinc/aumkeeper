@@ -325,7 +325,7 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 		VALUES ($1, 'Jordan', 'Rivera', 'jordan@example.test', '555-0142', 'active', 'retail')`, ws)
 	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "corner-shop",
 		DisplayName: "Corner Shop", Description: "Coffee, bagels and pantry basics on Main Street.",
-		ContactEmail: "hello@corner-shop.example", Enabled: true}); err != nil {
+		ContactEmail: "hello@corner-shop.example", PickupAddress: "12 Main St", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repository.CreateGuestPickup(ctx, pool, repository.GuestPickup{WorkspaceID: ws, Slug: "corner-shop",

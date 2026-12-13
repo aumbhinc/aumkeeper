@@ -1,5 +1,7 @@
 package render
 
+import "aumkeeper/internal/domain"
+
 // OrderFindView is the order lookup page.
 type OrderFindView struct {
 	Unavailable bool
@@ -27,16 +29,17 @@ type OrderFindRow struct {
 
 // OrderTimelineView is one order's history.
 type OrderTimelineView struct {
-	Unavailable bool
-	NotFound    bool
-	ID          int
-	Code        string
-	Customer    string
-	Date        string
-	Status      string
-	Channel     string
-	Total       string
-	Events      []OrderEventRow
+	PickupDetails *domain.PickupDetails
+	Unavailable   bool
+	NotFound      bool
+	ID            int
+	Code          string
+	Customer      string
+	Date          string
+	Status        string
+	Channel       string
+	Total         string
+	Events        []OrderEventRow
 }
 
 // OrderEventRow is one step of the history, in words.

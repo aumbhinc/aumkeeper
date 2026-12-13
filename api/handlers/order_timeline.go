@@ -108,6 +108,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	}
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v.ID, v.Code = o.ID, o.Code()
+	v.PickupDetails = o.PickupDetails
 	v.Customer, v.Date = o.CustomerName, o.OrderDate.Format("Jan 2, 2006")
 	v.Status, v.Channel, v.Total = o.Status, o.Channel, render.USD(o.Total)
 	for _, e := range events {

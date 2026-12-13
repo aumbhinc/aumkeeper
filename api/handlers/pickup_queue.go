@@ -85,7 +85,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	}
 	item := render.PickupQueueRow{
 		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
-		Customer: row.Customer, Stage: row.Stage, Due: render.USD(row.Due), Outstanding: row.Due > 0,
+		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 	}
@@ -173,13 +173,20 @@ func (h *PickupQueueHandler) sendNotice(ctx context.Context, workspaceID, id int
 	sendCtx, cancel := context.WithTimeout(ctx, pickupMailTimeout)
 	defer cancel()
 	code := domain.Order{Number: notice.Number}.Code()
+	body := fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.", code, notice.Store)
+	if notice.Address != "" {
+		body += "\nPickup address: " + notice.Address
+	}
+	if notice.Instructions != "" {
+		body += "\nArrival instructions: " + notice.Instructions
+	}
 	result := "sent"
 	if err := h.mailer.Send(sendCtx, mail.Message{
 		To:       notice.To,
 		ReplyTo:  notice.ReplyTo,
 		FromName: notice.Store + " via AumKeeper",
 		Subject:  "Pickup ready: " + code,
-		Body:     fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.", code, notice.Store),
+		Body:     body,
 	}); err != nil {
 		log.Printf("pickup order %d: ready email delivery unconfirmed", id)
 		result = "unconfirmed"

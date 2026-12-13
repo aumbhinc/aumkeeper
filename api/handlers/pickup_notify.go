@@ -65,12 +65,21 @@ func sendPickupMail(ctx context.Context, db repository.CommerceDB, mailer mail.M
 	if store.ContactEmail != "" {
 		contact = "\nQuestions? Reply to this email.\n"
 	}
+	pickup := ""
+	if d := o.PickupDetails; d != nil {
+		if d.Address != "" {
+			pickup += "\nPickup address: " + d.Address + "\n"
+		}
+		if d.Instructions != "" {
+			pickup += "Arrival instructions: " + d.Instructions + "\n"
+		}
+	}
 	return send("customer", mail.Message{
 		To:       g.Email,
 		FromName: store.DisplayName + " via AumKeeper",
 		ReplyTo:  store.ContactEmail,
 		Subject:  "Your pickup order " + o.Code(),
-		Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s",
-			store.DisplayName, o.Code(), lines.String(), contact),
+		Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s",
+			store.DisplayName, o.Code(), lines.String(), pickup, contact),
 	})
 }

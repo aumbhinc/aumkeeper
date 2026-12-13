@@ -12,17 +12,18 @@ import (
 )
 
 type PickupWorkflow struct {
-	OrderID, Number, InvoiceID, TaskID int
-	Customer, Stage, Notice            string
-	Due                                float64
-	CanNotify                          bool
-	PreparingAt, ReadyAt               *time.Time
-	CollectedAt                        *time.Time
+	OrderID, Number, InvoiceID, TaskID     int
+	Customer, Stage, Notice, CheckoutEmail string
+	Details                                *domain.PickupDetails
+	Due                                    float64
+	CanNotify                              bool
+	PreparingAt, ReadyAt                   *time.Time
+	CollectedAt                            *time.Time
 }
 
 type PickupNotice struct {
-	To, ReplyTo, Store string
-	Number             int
+	To, ReplyTo, Store, Address, Instructions string
+	Number                                    int
 }
 
 type PickupWorkflowRepository struct {
@@ -48,7 +49,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			       COALESCE(p.checkout_email <> '' AND p.notice_attempted_at IS NULL, false) AS can_notify,
 			       COALESCE(p.notice_result,
 			           CASE WHEN p.notice_attempted_at IS NOT NULL THEN 'attempted' ELSE '' END) AS notice,
-			       p.preparing_at, p.ready_at, p.collected_at,
+			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -59,7 +60,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
-		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at
+		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at, checkout_email, pickup_details
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -71,7 +72,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	for rows.Next() {
 		var row PickupWorkflow
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
-			&row.Due, &row.CanNotify, &row.Notice, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt); err != nil {
+			&row.Due, &row.CanNotify, &row.Notice, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details); err != nil {
 			return nil, err
 		}
 		queue = append(queue, row)
@@ -121,11 +122,14 @@ func (r *PickupWorkflowRepository) Apply(ctx context.Context, workspaceID, order
 		// mail response must never cause a second send on a retry.
 		err := tx.QueryRow(ctx, `
 			UPDATE pickup_workflows p SET notice_attempted_at = NOW()
-			FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id = w.id
-			WHERE p.order_id = $1 AND w.id = $2 AND p.stage = 'ready'
+			FROM orders o LEFT JOIN storefronts s ON s.workspace_id = o.workspace_id
+			WHERE p.order_id = $1 AND o.id = p.order_id AND o.workspace_id = $2 AND p.stage = 'ready'
 			  AND p.checkout_email <> '' AND p.notice_attempted_at IS NULL
-			RETURNING p.checkout_email, COALESCE(s.contact_email, ''), COALESCE(NULLIF(s.display_name, ''), w.name)
-		`, orderID, workspaceID).Scan(&notice.To, &notice.ReplyTo, &notice.Store)
+			RETURNING p.checkout_email,
+				COALESCE(p.pickup_details->>'contact_email', s.contact_email, ''),
+				COALESCE(p.pickup_details->>'store_name', NULLIF(s.display_name, ''), 'the store'),
+				COALESCE(p.pickup_details->>'address', ''), COALESCE(p.pickup_details->>'instructions', '')
+		`, orderID, workspaceID).Scan(&notice.To, &notice.ReplyTo, &notice.Store, &notice.Address, &notice.Instructions)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notice, ErrStatusChange
 		}

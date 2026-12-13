@@ -17,6 +17,8 @@
 
     {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
 
+    {{ if .PublishError }}<p class="commerce-notice commerce-error" role="alert">Add a public pickup address before putting the store live for orders.</p>{{ end }}
+
     {{ if .Error }}
     {{ else if .Slug }}
     <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
@@ -28,6 +30,9 @@
         <p class="commerce-muted">{{ if .Enabled }}Address:{{ else }}When it's live, it will be at:{{ end }}
             {{ if .Enabled }}<a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ else }}<span class="store-address">{{ .StoreAddress }}</span>{{ end }}</p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
+        {{ if and .Ordering (not .PickupAddress) }}
+        <p class="commerce-notice">{{ if and .Enabled .LegacyPickup }}Existing pickup stays on while you add a public address.{{ else }}Add a public pickup address before accepting pickup orders.{{ end }}</p>
+        {{ end }}
         <div class="commerce-actions">
             <a class="commerce-button{{ if .Enabled }} commerce-secondary{{ end }}" href="/online-store/preview" target="_blank" rel="noopener">Preview as a customer<span class="commerce-sr-only"> (opens in a new tab)</span></a>
             {{ if .Enabled }}
@@ -79,9 +84,49 @@
             <span>Email for customer questions <span class="commerce-optional">(optional)</span></span>
             <input type="email" name="email" maxlength="254" autocomplete="email" value="{{ .ContactEmail }}">
         </label>
-        <p class="commerce-muted">Saving these details doesn't change whether customers can see your store.</p>
+        <label class="commerce-field">
+            <span>Public pickup address</span>
+            <textarea name="pickup-address" maxlength="320" rows="2" autocomplete="street-address">{{ .PickupAddress }}</textarea>
+            <span class="commerce-muted">Published on your store and included with new pickup orders.</span>
+        </label>
+        <label class="commerce-field">
+            <span>Public phone <span class="commerce-optional">(optional)</span></span>
+            <input type="tel" name="phone" maxlength="40" autocomplete="tel" value="{{ .PublicPhone }}">
+        </label>
+        <label class="commerce-field">
+            <span>Arrival instructions <span class="commerce-optional">(optional)</span></span>
+            <textarea name="arrival-instructions" maxlength="1000" rows="3" placeholder="Use the side entrance and show your order number at the counter.">{{ .ArrivalInstructions }}</textarea>
+        </label>
+        <p class="commerce-muted">Saving details keeps your current visibility. New pickup orders receive the updated details.</p>
         <div class="commerce-actions"><button class="commerce-button">Save details</button></div>
     </form>
+    {{ if and .Slug (not .Error) }}
+    <section class="commerce-card commerce-stack" id="store-branding" aria-labelledby="store-branding-heading">
+        <h2 id="store-branding-heading">Store logo and banner</h2>
+        {{ with .BrandError }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+        <p class="commerce-muted">Optional. Upload a JPEG, PNG, GIF, or WebP picture up to 5 MB.</p>
+        {{ if .HasLogo }}
+        <img src="/online-store/preview/branding/logo" alt="Current store logo" width="72" height="72" style="object-fit:contain">
+        <form method="post" action="/online-store/branding/logo?action=remove">
+            <button class="commerce-button commerce-secondary">Remove logo</button>
+        </form>
+        {{ end }}
+        <form method="post" enctype="multipart/form-data" action="/online-store/branding/logo" class="commerce-stack">
+            <label class="commerce-field">Store logo <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required></label>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save logo</button></div>
+        </form>
+        {{ if .HasBanner }}
+        <img src="/online-store/preview/branding/banner" alt="Current store banner" style="display:block;width:100%;max-height:180px;object-fit:cover">
+        <form method="post" action="/online-store/branding/banner?action=remove">
+            <button class="commerce-button commerce-secondary">Remove banner</button>
+        </form>
+        {{ end }}
+        <form method="post" enctype="multipart/form-data" action="/online-store/branding/banner" class="commerce-stack">
+            <label class="commerce-field">Store banner <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required></label>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save banner</button></div>
+        </form>
+    </section>
+    {{ end }}
 </main>
 <script>
 var share = document.getElementById("share");

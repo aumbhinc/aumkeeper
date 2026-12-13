@@ -69,6 +69,15 @@
     {{ with .CollectedAt }}<div><dt>Collected</dt><dd>{{ . }}</dd></div>{{ end }}
   </dl>
   {{ end }}
+  {{ with .Details }}
+  <details>
+    <summary>Pickup details sent with this order</summary>
+    {{ with .Address }}<p style="white-space:pre-line">{{ . }}</p>{{ else }}<p>No address was provided at checkout.</p>{{ end }}
+    {{ with .Instructions }}<p style="white-space:pre-line">{{ . }}</p>{{ end }}
+    {{ with .Phone }}<p>{{ . }}</p>{{ end }}
+  </details>
+  {{ end }}
+  {{ if .CheckoutEmail }}<p><a href="mailto:{{ .CheckoutEmail }}?subject=Pickup%20update%20{{ .Code }}">Email a pickup correction</a></p>{{ end }}
   {{ if .Notice }}<p>{{ .Notice }}</p>{{ end }}
   {{ $needsInvoice := and .Outstanding (or (eq .Stage "ready") (eq .Stage "collected")) }}
   {{ if or .NextAction .TaskID .InvoiceID $needsInvoice }}

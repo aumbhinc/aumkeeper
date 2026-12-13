@@ -52,7 +52,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			Lines    []cartLine
 			Subtotal int64
 			Ordering bool
-		}{Slug: store.Slug, Ordering: ordering}
+		}{Slug: store.Slug, Ordering: ordering && store.PickupLocationReady()}
 		items, err := parseCartQuantities(r.PostForm)
 		if err != nil {
 			http.Error(w, "Invalid cart quantities", http.StatusBadRequest)

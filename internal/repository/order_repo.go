@@ -429,15 +429,16 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
 		       o.order_date, o.status, o.notes, o.channel, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
-		       COALESCE(i.id, 0), COALESCE(i.number, 0)
+		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details
 		FROM orders o
 		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id
+		LEFT JOIN pickup_workflows pw ON pw.order_id = o.id
 		WHERE o.id = $1 AND o.workspace_id = $2`, orderID, workspaceID,
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
 		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Subtotal, &o.Discount, &o.TaxRate,
 		&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
-		&o.InvoiceID, &o.InvoiceNumber)
+		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
 	}

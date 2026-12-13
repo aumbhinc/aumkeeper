@@ -16,6 +16,7 @@
     </header>
 
     {{ if .Code }}
+    {{ with .Pickup }}{{ template "pickup_location" . }}{{ end }}
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
         <ul class="commerce-lines">

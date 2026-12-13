@@ -24,6 +24,16 @@ func NewGuestCheckoutHandlerWithOrders(db repository.CommerceDB, submit bool, ke
 	return newGuestCheckout(db, submit, key)
 }
 
+type guestCheckoutView struct {
+	Slug, StoreName string
+	Pickup          domain.PickupDetails
+	Lines           []cartLine
+	Subtotal, Tax   int64
+	Total           int64
+	Quote           string
+	CanSubmit       bool
+}
+
 func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]byte) http.Handler {
 	var key []byte
 	if len(signingKeys) == 1 {
@@ -57,16 +67,10 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 			http.Redirect(w, r, "/shop/"+slug+"/cart", http.StatusSeeOther)
 			return
 		}
-		view := struct {
-			Slug      string
-			StoreName string
-			Lines     []cartLine
-			Subtotal  int64
-			Tax       int64
-			Total     int64
-			Quote     string
-			CanSubmit bool
-		}{Slug: slug, StoreName: store.DisplayName, CanSubmit: submit && len(key) >= 32}
+		view := guestCheckoutView{
+			Slug: slug, StoreName: store.DisplayName, Pickup: store.PickupDetails(),
+			CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
+		}
 		for _, item := range items {
 			line := cartLine{ID: item.ID, Quantity: item.Quantity}
 			var stock int

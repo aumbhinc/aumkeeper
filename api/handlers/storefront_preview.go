@@ -78,8 +78,8 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := storefrontView{Store: store, Products: products, Ordering: ordering, Preview: true,
-			PhotoBase: "/online-store/preview/photo/"}
+		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Preview: true,
+			PhotoBase: "/online-store/preview/photo/", BrandBase: "/online-store/preview/branding/"}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 		}

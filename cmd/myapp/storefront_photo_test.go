@@ -42,7 +42,7 @@ func TestStorefrontPhotos(t *testing.T) {
 		}
 	}
 	publish(true)
-	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "coffee-shop", DisplayName: "Coffee Shop", Enabled: true}); err != nil {
+	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "coffee-shop", DisplayName: "Coffee Shop", PickupAddress: "12 Main St", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO product_images (product_id, workspace_id, content_type, data, width, height, thumb)
