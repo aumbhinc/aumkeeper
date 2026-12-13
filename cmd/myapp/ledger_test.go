@@ -72,7 +72,12 @@ func TestLedgerFlow(t *testing.T) {
 	svc := services.NewLedgerService(repository.NewLedgerRepository(repository.New(pool)), nil)
 	h := handlers.NewLedgerHandler(render.NewRenderer(loadTemplates(t), false), svc)
 	owner := newAccount(t, ctx, pool, "owner@example.com")
+	owner.Role = domain.RoleOwner
 	other := newAccount(t, ctx, pool, "other@example.com")
+	other.Role = domain.RoleOwner
+	// A member of the owner's own workspace.
+	member := owner
+	member.Role = domain.RoleMember
 	today := svc.Today(context.Background()).Format("2006-01-02")
 
 	do := func(acct domain.Account, method, target string, form url.Values) *httptest.ResponseRecorder {
@@ -113,6 +118,25 @@ func TestLedgerFlow(t *testing.T) {
 
 	i := strings.Index(body, `action="/ledger/`)
 	id := strings.Split(body[i+len(`action="/ledger/`):], "/")[0]
+
+	// A member of the same workspace cannot read, export, add or delete.
+	for _, c := range []struct {
+		method, target string
+		form           url.Values
+	}{
+		{http.MethodGet, "/ledger", nil},
+		{http.MethodGet, "/ledger?from=" + today + "&to=" + today + "&format=csv", nil},
+		{http.MethodPost, "/ledger", url.Values{"kind": {"income"}, "date": {today}, "category": {"Sales"}, "amount": {"5"}}},
+		{http.MethodPost, "/ledger/" + id + "/delete", url.Values{}},
+	} {
+		rec := do(member, c.method, c.target, c.form)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "1200.50") {
+			t.Errorf("member %s %s: status %d", c.method, c.target, rec.Code)
+		}
+	}
+	if body := do(owner, http.MethodGet, "/ledger", nil).Body.String(); !strings.Contains(body, "−$1,200.50") || strings.Contains(body, "−$5.00") || strings.Contains(body, "$5.00") {
+		t.Fatal("member requests must leave the ledger unchanged")
+	}
 	if rec := do(other, http.MethodPost, "/ledger/"+id+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
 		t.Fatalf("other workspace delete: %d", rec.Code)
 	}
