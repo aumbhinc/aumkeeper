@@ -576,6 +576,12 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrPickupHandoffRequired):
+		if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() {
+			http.Redirect(w, r, fmt.Sprintf("%s#pickup-%d", PickupQueuePath, id), http.StatusSeeOther)
+		} else {
+			http.Error(w, "A manager must collect this order in the pickup queue.", http.StatusForbidden)
+		}
 	case errors.Is(err, services.ErrOrderStatus):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=status", id), http.StatusSeeOther)
 	case errors.Is(err, services.ErrOrderInvoiced):
