@@ -488,7 +488,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
+	// The command assistant (#565, #570) is on when a Claude API key is set.
+	assistantOn := pool != nil && os.Getenv("ANTHROPIC_API_KEY") != ""
 	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
+	dashboard.Assistant = assistantOn
 	if pool != nil {
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
@@ -671,12 +674,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// The command bar's server contract (#565). Off unless a Claude API key
 	// is set; it only proposes drafts and queries, it never saves.
-	if pool != nil && os.Getenv("ANTHROPIC_API_KEY") != "" {
+	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
 		router := &assistant.Router{
-			Model:    assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL")),
+			Model:    newAssistantModel(),
 			Catalog:  productService,
 			Location: config.Location(),
+		}
+		// Profit answers use the dashboard's own calculation (#568).
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			router.Profits = p
 		}
 		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, handlers.NewAssistantHandler(router))))
 	}
@@ -821,6 +828,12 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 		log.Println("⚠️ STRIPE_WEBHOOK_SECRET not set: payments will not activate workspaces")
 	}
 	return svc
+}
+
+// newAssistantModel builds the assistant's model; tests swap it for a
+// scripted one.
+var newAssistantModel = func() assistant.Interpreter {
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

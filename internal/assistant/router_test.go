@@ -13,6 +13,7 @@ import (
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 // fakeModel returns a canned answer and records what it was asked.
@@ -331,14 +332,20 @@ func TestProfitRangeIsShopLocal(t *testing.T) {
 
 // The router must not be able to write: its only data dependency reads.
 func TestRouterHasNoWriteDependency(t *testing.T) {
-	ct := reflect.TypeOf((*Catalog)(nil)).Elem()
-	if ct.NumMethod() != 1 || ct.Method(0).Name != "ListProducts" {
-		t.Fatalf("Catalog has methods beyond ListProducts; the router must stay read-only")
+	readOnly := map[reflect.Type]string{
+		reflect.TypeOf((*Catalog)(nil)).Elem():      "ListProducts",
+		reflect.TypeOf((*ProfitReader)(nil)).Elem(): "Profit",
+		reflect.TypeOf((*Interpreter)(nil)).Elem():  "Interpret",
+	}
+	for it, method := range readOnly {
+		if it.NumMethod() != 1 || it.Method(0).Name != method {
+			t.Fatalf("%v has methods beyond %s; the router must stay read-only", it, method)
+		}
 	}
 	rt := reflect.TypeOf(Router{})
 	for i := 0; i < rt.NumField(); i++ {
 		f := rt.Field(i)
-		if f.Type.Kind() == reflect.Interface && f.Type != ct && f.Type != reflect.TypeOf((*Interpreter)(nil)).Elem() {
+		if _, ok := readOnly[f.Type]; f.Type.Kind() == reflect.Interface && !ok {
 			t.Fatalf("Router field %s is a new dependency (%v); check it cannot write", f.Name, f.Type)
 		}
 	}
@@ -396,4 +403,100 @@ func TestUserPromptKeepsTextAsData(t *testing.T) {
 	if strings.Count(p, "</command>") != 1 || strings.Count(p, "</invoice>") != 1 || strings.Count(p, "<command>") != 1 {
 		t.Fatalf("user text escaped its wrapper:\n%s", p)
 	}
+}
+
+type fakeProfits struct {
+	snap     repository.ProfitSnapshot
+	err      error
+	ws       []int
+	from, to time.Time
+}
+
+func (f *fakeProfits) Profit(_ context.Context, ws int, from, to time.Time) (repository.ProfitSnapshot, error) {
+	f.ws = append(f.ws, ws)
+	f.from, f.to = from, to
+	return f.snap, f.err
+}
+
+func TestProfitAnswers(t *testing.T) {
+	today := ans(t, map[string]any{"intent": "gross_profit", "period": "today"})
+	for _, tc := range []struct {
+		name      string
+		snap      repository.ProfitSnapshot
+		wantGross *int64
+		wantMarg  *float64
+		wantIn    string
+	}{
+		{"35 percent", repository.ProfitSnapshot{RevenueCents: 10000, KnownCostCents: 6500, TotalOrders: 3},
+			ptr(int64(3500)), ptr(35.0), "Gross profit today: $35.00 on $100.00 of net sales (35.0% margin)."},
+		{"missing cost", repository.ProfitSnapshot{RevenueCents: 10000, KnownCostCents: 4000, TotalOrders: 3, MissingOrders: 1},
+			nil, nil, "1 sale or return has no cost recorded"},
+		{"missing return cost", repository.ProfitSnapshot{RevenueCents: 10000, KnownCostCents: 6500, TotalOrders: 3, MissingReversals: 2},
+			nil, nil, "2 sales or returns have no cost"},
+		{"no sales", repository.ProfitSnapshot{},
+			ptr(int64(0)), nil, "No completed sales today"},
+		{"loss", repository.ProfitSnapshot{RevenueCents: 1000, KnownCostCents: 1500, TotalOrders: 1},
+			ptr(int64(-500)), ptr(-50.0), "-$5.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &fakeProfits{snap: tc.snap}
+			r := router(&fakeModel{answer: today}, twoShops())
+			r.Profits = p
+			got := r.Route(context.Background(), owner, Command{Text: "what was my gross profit today?"})
+			if got.Kind != KindProfitAnswer || !strings.Contains(got.Message, tc.wantIn) {
+				t.Fatalf("got %s %q, want profit answer containing %q", got.Kind, got.Message, tc.wantIn)
+			}
+			q := got.Profit
+			if !reflect.DeepEqual(q.GrossProfit, tc.wantGross) || !reflect.DeepEqual(q.Margin, tc.wantMarg) {
+				t.Fatalf("gross %v margin %v, want %v %v", deref(q.GrossProfit), deref(q.Margin), deref(tc.wantGross), deref(tc.wantMarg))
+			}
+			if !strings.Contains(q.Note, "not net income") {
+				t.Fatalf("note = %q", q.Note)
+			}
+			if q.FirstDay != "2026-12-10" || q.LastDay != "2026-12-10" || len(q.Sources) == 0 ||
+				!strings.Contains(q.Sources[0].Href, "from=2026-12-10&to=2026-12-10") {
+				t.Fatalf("range or sources wrong: %+v", q)
+			}
+			if !reflect.DeepEqual(p.ws, []int{shopA}) || p.from.Format(time.DateOnly) != "2026-12-10" || p.to.Format(time.DateOnly) != "2026-12-10" {
+				t.Fatalf("read %v %v..%v", p.ws, p.from, p.to)
+			}
+		})
+	}
+
+	t.Run("member is denied before reading", func(t *testing.T) {
+		p := &fakeProfits{}
+		r := router(&fakeModel{answer: today}, twoShops())
+		r.Profits = p
+		if got := r.Route(context.Background(), member, Command{Text: "profit today?"}); got.Kind != KindDenied || got.Profit != nil {
+			t.Fatalf("got %+v", got)
+		}
+		if len(p.ws) != 0 {
+			t.Fatal("read profit for a member")
+		}
+	})
+	t.Run("read fails", func(t *testing.T) {
+		r := router(&fakeModel{answer: today}, twoShops())
+		r.Profits = &fakeProfits{err: errors.New("db down")}
+		if got := r.Route(context.Background(), owner, Command{Text: "profit today?"}); got.Kind != KindError || !got.Retry || got.Profit != nil {
+			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("last month spans whole days", func(t *testing.T) {
+		p := &fakeProfits{}
+		r := router(&fakeModel{answer: ans(t, map[string]any{"intent": "gross_profit", "period": "last_month"})}, twoShops())
+		r.Profits = p
+		r.Route(context.Background(), owner, Command{Text: "profit last month?"})
+		if p.from.Format(time.DateOnly) != "2026-11-01" || p.to.Format(time.DateOnly) != "2026-11-30" {
+			t.Fatalf("read %v..%v", p.from, p.to)
+		}
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func deref[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }

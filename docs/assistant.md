@@ -18,11 +18,18 @@ The response is always JSON with a `kind`:
 |---|---|---|
 | `sale_draft` | products matched in this business's catalog, quantities, optional customer and payment | `sale` |
 | `invoice_draft` | supplier invoice lines (description, quantity, unit cost) | `invoice` |
-| `profit_query` | a shop-local `[from, to)` range for a gross profit question | `profit` |
+| `profit_query` | a shop-local `[from, to)` range for a gross profit question (no figures) | `profit` |
+| `profit_answer` | the same, answered from the dashboard's own profit calculation: net sales, cost, gross profit and margin, with links to the report, the sales CSV and the ledger for those days | `profit` |
 | `clarify` | something is missing or ambiguous; `message` is the question | |
 | `unsupported` | not something the assistant does | |
 | `denied` (HTTP 403) | the role may not do this | |
 | `error` | `retry: true` means sending the same command again may work | |
+
+## On the dashboard
+
+The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
+
+Profit answers never guess. With any sale or return missing a cost there is no gross profit figure, only the count of records to fix; with no sales the margin is left out. Every answer says gross profit is not net income.
 
 ## Rules
 
@@ -45,4 +52,4 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- The command bar UI and dictation (#570), draft review (#569), posting (#567), profit answers (#568).
+- Photo entry (#566), draft review (#569) and posting (#567).
