@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -19,6 +21,23 @@ type guestSubmitDB interface {
 	Begin(context.Context) (pgx.Tx, error)
 }
 
+// guestCheckoutSameOrigin accepts an order only from a page on the same
+// store address. Current browsers say so with Sec-Fetch-Site; older ones
+// (Safari before 16.4, some in-app browsers) send only Origin, which must
+// then match the host. Unlike the site-wide check, a request with neither
+// header is refused: placing an order always comes from the checkout page.
+func guestCheckoutSameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin":
+		return true
+	case "":
+	default:
+		return false
+	}
+	u, err := url.Parse(r.Header.Get("Origin"))
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+}
+
 // NewGuestSubmitHandler is disabled unless explicitly enabled and configured.
 func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer mail.Mailer, baseURL string) http.Handler {
 	key = append([]byte(nil), key...)
@@ -28,7 +47,9 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Checkout is in preview", http.StatusServiceUnavailable)
 			return
 		}
-		if r.Method != http.MethodPost || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		if r.Method != http.MethodPost || !guestCheckoutSameOrigin(r) {
+			log.Printf("guest checkout refused: method=%s sec-fetch-site=%q origin-present=%t path=%s",
+				r.Method, r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Origin") != "", r.URL.Path)
 			http.Error(w, "Invalid request", http.StatusForbidden)
 			return
 		}

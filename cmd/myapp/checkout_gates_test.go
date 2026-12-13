@@ -109,17 +109,24 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		}
 		return html.UnescapeString(match[1])
 	}
-	// submit places an order as visitor ip; site is the Sec-Fetch-Site value.
-	submit := func(ip, slug, signed, email, site string) *httptest.ResponseRecorder {
+	// submitFrom places an order as visitor ip; site and origin are the
+	// Sec-Fetch-Site and Origin headers, each left out when empty.
+	submitFrom := func(ip, slug, signed, email, site, origin string) *httptest.ResponseRecorder {
 		form := url.Values{"quote": {signed}, "name": {"Ana Lee"}, "email": {email}, "phone": {"555-0100"}}
 		req := httptest.NewRequest(http.MethodPost, "https://app.test/shop/"+slug+"/cart/checkout", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Origin", "https://app.test")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
 		if site != "" {
 			req.Header.Set("Sec-Fetch-Site", site)
 		}
 		req.RemoteAddr = ip + ":1234"
 		return serve(req)
+	}
+	// submit places an order from the store's own page.
+	submit := func(ip, slug, signed, email, site string) *httptest.ResponseRecorder {
+		return submitFrom(ip, slug, signed, email, site, "https://app.test")
 	}
 	count := func(query string, args ...any) int {
 		t.Helper()
@@ -138,9 +145,15 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 
 	t.Run("cross-site submit is refused", func(t *testing.T) {
 		signed := quote("192.0.2.10", "shop-a", coffee, 1)
-		for _, site := range []string{"cross-site", "same-site", ""} {
-			if rec := submit("192.0.2.10", "shop-a", signed, "ana@example.test", site); rec.Code != http.StatusForbidden {
-				t.Errorf("Sec-Fetch-Site %q: status %d, want 403", site, rec.Code)
+		for _, c := range []struct{ site, origin string }{
+			{"cross-site", "https://app.test"},
+			{"same-site", "https://app.test"},
+			{"", "https://evil.test"}, // older browser on another site
+			{"", "null"},
+			{"", ""}, // no browser headers at all
+		} {
+			if rec := submitFrom("192.0.2.10", "shop-a", signed, "ana@example.test", c.site, c.origin); rec.Code != http.StatusForbidden {
+				t.Errorf("Sec-Fetch-Site %q, Origin %q: status %d, want 403", c.site, c.origin, rec.Code)
 			}
 		}
 		if n := orders(ownerA); n != 0 {
@@ -290,6 +303,19 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		}
 		if n := count(`SELECT count(*) FROM order_items WHERE product_id = $1`, loaf); n != 1 {
 			t.Errorf("order lines for the last loaf = %d, want 1", n)
+		}
+	})
+
+	// Safari before 16.4 and some in-app browsers send Origin but not
+	// Sec-Fetch-Site. Their shoppers must still be able to order (#144).
+	t.Run("older browser without Sec-Fetch-Site can order", func(t *testing.T) {
+		const visitor = "192.0.2.40"
+		signed := quote(visitor, "shop-b", tea, 1)
+		if rec := submitFrom(visitor, "shop-b", signed, "safari@example.test", "", "https://app.test"); rec.Code != http.StatusCreated {
+			t.Fatalf("order with matching Origin only: status %d, want 201", rec.Code)
+		}
+		if n := orders(ownerB); n != 1 || stock(tea) != 9 {
+			t.Errorf("shop B: %d orders, tea stock %d; want 1 order, stock 9", n, stock(tea))
 		}
 	})
 }
