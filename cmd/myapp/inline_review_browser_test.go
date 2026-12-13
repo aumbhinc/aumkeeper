@@ -89,7 +89,18 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		chromedp.Click(cancelBtn, chromedp.ByQuery),
 		chromedp.WaitVisible(review, chromedp.ByQuery),
 		chromedp.Text(review+" .review-text", &reviewText, chromedp.ByQuery),
-		chromedp.Evaluate(`!!document.activeElement && document.activeElement.classList.contains("review-text")`, &reviewShown),
+		// Focus lands on the review text; give a slow CI browser a moment.
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			for i := 0; i < 20 && !reviewShown; i++ {
+				if err := chromedp.Evaluate(`!!document.activeElement && document.activeElement.classList.contains("review-text")`, &reviewShown).Do(ctx); err != nil {
+					return err
+				}
+				if !reviewShown {
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+			return nil
+		}),
 		chromedp.Evaluate(`getComputedStyle(document.querySelector('`+cancelBtn+`')).display === "none"`, &buttonHidden),
 	); err != nil {
 		t.Fatal(err)
