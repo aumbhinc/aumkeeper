@@ -24,6 +24,22 @@ func TestAudienceDirectory(t *testing.T) {
 
 	home := get("/")
 	directory := get("/for")
+	for _, path := range []string{"/", "/for", "/features/orders"} {
+		body := get(path)
+		header, _, hasHeader := strings.Cut(body, "</header>")
+		_, afterFooter, hasFooter := strings.Cut(body, "<footer>")
+		footer, _, footerClosed := strings.Cut(afterFooter, "</footer>")
+		if !hasHeader || strings.Contains(header, `href="/for"`) {
+			t.Errorf("%s: public header should omit the audience directory", path)
+		}
+		link := `<a href="/for">Who it’s for</a>`
+		if path == "/for" {
+			link = `<a href="/for" aria-current="page">Who it’s for</a>`
+		}
+		if !hasFooter || !footerClosed || !strings.Contains(footer, link) {
+			t.Errorf("%s: missing audience directory link in the footer", path)
+		}
+	}
 	for _, section := range []string{"business-types", "founders", "team-roles", "educators"} {
 		if !strings.Contains(home, `href="/for#`+section+`"`) || !strings.Contains(directory, `id="`+section+`"`) {
 			t.Errorf("missing homepage path to %s", section)
