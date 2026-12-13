@@ -59,6 +59,8 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .reverse p{margin:8px 0}
 .reverse form,.reverse fieldset,.reverse label{display:grid;gap:8px}
 .reverse fieldset{border:1px solid var(--sep);border-radius:12px;margin:0}
+.return-lines{margin:8px 0;padding-left:20px}
+.return-count{margin:0;font-size:14px;color:var(--label-2)}
 .reverse input[type=number],.reverse textarea{min-height:44px;width:100%;font:inherit;color:var(--label);background:var(--fill);border:1px solid var(--sep);border-radius:8px;padding:8px}
 .reverse label.check{display:flex;align-items:center;min-height:44px}
 .reverse .secondary{padding:0 10px}
@@ -149,6 +151,14 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <div class="r"><span>{{ .Method }}</span><span class="num">{{ currency .Amount }}</span></div>
     {{ else }}<p>No payment needs to be returned.</p>{{ end }}
     <p>{{ .Reason }}</p>
+    {{ if $rc.QuoteLines }}
+    <ul class="return-lines">
+      {{ range $rc.QuoteLines }}
+      <li>{{ .Quantity }} × {{ .Name }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
+      {{ end }}
+    </ul>
+    <div class="r g"><span>Refund total</span><span class="num">{{ currency $rc.QuoteTotal }}</span></div>
+    {{ end }}
     <form method="post" action="/orders/{{ $o.ID }}/receipt">
       <input type="hidden" name="token" value="{{ .Token }}">
       <input type="hidden" name="kind" value="{{ .Kind }}">
@@ -174,6 +184,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ range $rc.ReturnItems }}
       <fieldset>
         <legend>{{ .Name }}</legend>
+        <p class="return-count">Sold {{ .Sold }} · returned {{ .Returned }} earlier · can return {{ .Available }}</p>
         <label>Quantity to refund <input name="quantity-{{ .ID }}" type="number" min="0" max="{{ .Available }}" value="0"></label>
         <label class="check"><input type="checkbox" name="restock-{{ .ID }}" value="1"> Put returned items back in stock</label>
       </fieldset>
