@@ -110,6 +110,8 @@ type RenderData struct {
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// StockCount is the shelf count pages (#432).
+	StockCount StockCountView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.

@@ -249,6 +249,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
   <div class="head">
     <h1 id="title">Products</h1>
     <div class="head-actions">
+      {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
       <a class="btn primary" href="/addproduct">Add product</a>
     </div>
   </div>
@@ -371,6 +372,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 
 <nav class="toolbar" aria-label="Actions">
   <a class="btn plain" href="/products/catalog">Share</a>
+  {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count</a>{{ end }}
   <a class="btn primary" href="/addproduct">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     Add product
