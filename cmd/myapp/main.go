@@ -389,6 +389,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /for/{slug}", handlers.NewIndustriesHandler(renderer))
+	mux.HandleFunc("GET /demo", func(w http.ResponseWriter, r *http.Request) {
+		renderer.OK(w, "sale-demo", &render.RenderData{
+			Title:       "Try a sample sale · AumKeeper",
+			Description: "Try a sample cash sale, see stock update, and view a receipt without signing up.",
+			Page:        "sale-demo",
+		})
+	})
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -400,6 +407,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://aumkeeper.com/</loc></url>
   <url><loc>https://aumkeeper.com/for</loc></url>
+  <url><loc>https://aumkeeper.com/demo</loc></url>
   <url><loc>https://aumkeeper.com/features/orders</loc></url>
   <url><loc>https://aumkeeper.com/features/products</loc></url>
   <url><loc>https://aumkeeper.com/features/customers</loc></url>
