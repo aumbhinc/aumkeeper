@@ -150,6 +150,13 @@ a.banner:active{transform:scale(.99)}
 .dashboard-followup{display:grid;gap:12px;margin-top:12px}
 .trial-info{margin-top:12px}
 .dashboard-followup .card{margin-bottom:0}
+.grow>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;cursor:pointer}
+.grow>summary::-webkit-details-marker{display:none}
+.grow-title{display:grid;gap:2px;min-width:0}
+.grow-sub{font-size:15px;color:var(--text-muted);overflow-wrap:anywhere}
+.grow>summary .chev{display:flex;color:var(--text-muted);transition:transform var(--dur) var(--ease)}
+.grow[open]>summary .chev{transform:rotate(90deg)}
+.grow-body{display:grid;gap:12px;margin-top:12px}
 .decision-history summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
 .history-entry p{overflow-wrap:anywhere}
 .first-run .card-head .count{white-space:nowrap}
@@ -465,7 +472,8 @@ a.row:active{background:var(--fill)}
         <span class="label">Sales</span>
         <p class="note">Sales can't be loaded right now. The rest of your dashboard is up to date.</p>
       </div>
-      {{ else }}
+      {{ else if not $d.FirstSaleShow }}
+      {{/* Before the first sale there is nothing to count: the first-sale card above is the one action (issue 609). */}}
       <section class="card hero" aria-labelledby="sales-today">
         <div class="label" id="sales-today">Sales today</div>
         <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
@@ -515,7 +523,7 @@ a.row:active{background:var(--fill)}
 
 
 
-      {{ if and $manage (not $d.MoneyFailed) }}
+      {{ if and $manage (not $d.MoneyFailed) (not $d.FirstSaleShow) }}
       <section class="card" aria-labelledby="recent-orders">
         <div class="card-head"><h2 id="recent-orders">Recent orders</h2>{{ if $d.RecentOrders }}<a href="/orders">See all</a>{{ end }}</div>
         {{ if $d.RecentOrders }}
@@ -618,6 +626,16 @@ a.row:active{background:var(--fill)}
     </section>
     {{ end }}
 
+  {{ if or $d.Lifecycle $d.ShowFirstRun }}
+  {{/* Setup and growth, not daily work: one folded section, open until the first sale (issue 609). */}}
+  <details class="grow"{{ if or $d.FirstSaleShow $planning }} open{{ end }}>
+    <summary class="card grow-head">
+      <span class="grow-title"><strong>Set up and grow</strong>
+        <span class="grow-sub">{{ with $d.Lifecycle }}Stage: {{ .Stage.Label }}{{ end }}{{ if and $d.Lifecycle $d.ShowFirstRun }} · {{ end }}{{ if $d.ShowFirstRun }}Staff scorecard {{ $d.FirstRunDone }} of {{ len $d.FirstRun }}{{ end }}</span>
+      </span>
+      <span class="chev" aria-hidden="true">{{ icon "chevron" }}</span>
+    </summary>
+    <div class="grow-body">
   {{ with $d.Lifecycle }}
   <section class="card business-stage" id="business-stage" aria-labelledby="business-stage-h">
     <div class="card-head"><h2 id="business-stage-h">Business stage · {{ .Stage.Label }}</h2></div>
@@ -660,6 +678,9 @@ a.row:active{background:var(--fill)}
     </div>
     <form class="foot" method="POST" action="/dashboard/first-run/dismiss"><button type="submit">Hide this guide</button></form>
   </section>
+  {{ end }}
+    </div>
+  </details>
   {{ end }}
 
   </div>
