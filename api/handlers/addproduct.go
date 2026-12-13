@@ -162,7 +162,7 @@ func productFromForm(f render.ProductFormData) (domain.Product, map[string]strin
 
 	master, err := masterFromForm(f)
 	if err != nil {
-		errs["master"] = err.Error()
+		errs["master"] = "Please " + err.Error() + "."
 	} else {
 		p.ProductMaster = master
 	}

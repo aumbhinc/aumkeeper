@@ -349,7 +349,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 	if r.PostForm.Has("family") {
 		master, err := masterFromForm(f)
 		if err != nil {
-			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", err.Error())
+			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Please "+err.Error()+".")
 			return
 		}
 		e.Master = &master

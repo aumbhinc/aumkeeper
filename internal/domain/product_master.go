@@ -1,7 +1,7 @@
 package domain
 
 import (
-	"fmt"
+	"errors"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -33,13 +33,13 @@ func ParseAttributes(raw string) (map[string]string, error) {
 		k = strings.Join(strings.Fields(k), " ")
 		v = strings.TrimSpace(v)
 		if k == "" || v == "" || utf8.RuneCountInString(k) > 60 || utf8.RuneCountInString(v) > 250 || strings.ContainsAny(k+v, "\x00\r") {
-			return nil, fmt.Errorf("Enter one attribute per line, such as Color: Blue. Use up to 60 characters per name and 250 per value.")
+			return nil, errors.New("enter one attribute per line, such as Color: Blue (up to 60 characters per name and 250 per value)")
 		}
 		if seen[strings.ToLower(k)] {
-			return nil, fmt.Errorf("Use each attribute name only once.")
+			return nil, errors.New("use each attribute name only once")
 		}
 		if len(values) >= 40 {
-			return nil, fmt.Errorf("Enter up to 40 attributes.")
+			return nil, errors.New("enter up to 40 attributes")
 		}
 		seen[strings.ToLower(k)] = true
 		values[k] = v
