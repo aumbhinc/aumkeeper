@@ -319,3 +319,16 @@ func TestPOSUsesEachBusinessDateAtTheSameInstant(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterCashChange(t *testing.T) {
+	repo := &fakeOrderRepo{}
+	_, err := NewOrderService(repo, time.UTC).CreateSale(context.Background(), validOrder(), SaleInput{
+		Payments: []PaymentInput{{Amount: 18.90, Method: "cash"}}, Tendered: 20,
+	}, domain.User{ID: 4, Email: "cashier@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := repo.sales[0][0]; p.Amount != 18.90 || p.Note != "Cash handed over $20.00, change $1.10" {
+		t.Fatalf("payment %+v", p)
+	}
+}
