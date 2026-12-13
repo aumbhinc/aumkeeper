@@ -366,7 +366,7 @@ func TaskRows(tasks []domain.Task, now time.Time, loc *time.Location) []render.T
 	var rows []render.TaskRow
 	for _, t := range tasks {
 		row := render.TaskRow{
-			ID: t.ID, Title: t.Title, Notes: t.Notes,
+			ID: t.ID, Title: t.Title, Notes: t.Notes, PickupOrderID: t.PickupOrderID,
 			StaffID: t.StaffID, StaffName: t.StaffName,
 			Priority: t.Priority, PriorityLabel: priorityLabel(t.Priority),
 			Status: t.Status, StatusLabel: statusLabel(t.Status),

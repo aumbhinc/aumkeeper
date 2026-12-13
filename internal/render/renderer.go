@@ -1273,6 +1273,7 @@ func (a TaskAttention) Any() bool {
 
 // TaskRow is one task in a list.
 type TaskRow struct {
+	PickupOrderID int
 	ID            int
 	Title         string
 	Notes         string

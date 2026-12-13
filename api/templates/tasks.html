@@ -132,7 +132,7 @@
             {{ if $t.Issues }}
             <div class="task-progress" aria-hidden="true">
                 <span class="tp-bar"><span style="width:{{ $t.IssueProgress }}%"></span></span>
-                <span class="tp-text">{{ $t.IssuesResolved }}/{{ len $t.Issues }} issues</span>
+                <span class="tp-text">{{ $t.IssuesResolved }}/{{ len $t.Issues }} {{ if $t.PickupOrderID }}steps{{ else }}issues{{ end }}</span>
             </div>
             {{ end }}
     {{ with $t.Notes }}<p class="task-notes">{{ . }}</p>{{ end }}
@@ -141,6 +141,7 @@
     {{ if eq $t.Status "cancelled" }}<p class="task-note">Cancelled{{ with $t.CancelReason }}: {{ . }}{{ end }} · not counted in performance</p>{{ end }}
 
     <div class="task-bar">
+        {{ with $t.PickupOrderID }}<a class="act" href="/orders/{{ . }}/receipt">Open pickup order</a>{{ end }}
         {{ if and (eq $t.Status "todo") $t.CanWork }}
         <form method="POST" action="/tasks/{{ $t.ID }}/action">
             <input type="hidden" name="action" value="start"><input type="hidden" name="next" value="{{ $next }}"><input type="hidden" name="staff" value="{{ $t.StaffID }}">
@@ -210,15 +211,15 @@
         <summary>
             <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             {{ if $hasMore }}
-            <span>{{ if $t.Issues }}{{ len $t.Issues }} issue{{ if ne (len $t.Issues) 1 }}s{{ end }}{{ end }}{{ if and $t.Issues (or $t.Comments $t.Media) }} · {{ end }}{{ with $t.Comments }}{{ len . }} comment{{ if ne (len .) 1 }}s{{ end }}{{ end }}{{ if and $t.Comments $t.Media }} · {{ end }}{{ with $t.Media }}{{ len . }} how-to{{ end }}</span>
+            <span>{{ if $t.Issues }}{{ len $t.Issues }} {{ if $t.PickupOrderID }}step{{ else }}issue{{ end }}{{ if ne (len $t.Issues) 1 }}s{{ end }}{{ end }}{{ if and $t.Issues (or $t.Comments $t.Media) }} · {{ end }}{{ with $t.Comments }}{{ len . }} comment{{ if ne (len .) 1 }}s{{ end }}{{ end }}{{ if and $t.Comments $t.Media }} · {{ end }}{{ with $t.Media }}{{ len . }} how-to{{ end }}</span>
             {{ else }}
             <span class="muted">Add issues, comments or photos</span>
             {{ end }}
         </summary>
 
         {{ if or $t.Issues $t.CanEditIssues }}
-        <section class="task-issues" aria-label="Issues">
-            <div class="sec-head"><span class="issue-head">Issues</span>{{ if $t.Issues }}<span class="issue-count" id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>{{ end }}</div>
+        <section class="task-issues" aria-label="{{ if $t.PickupOrderID }}Pickup steps{{ else }}Issues{{ end }}">
+            <div class="sec-head"><span class="issue-head">{{ if $t.PickupOrderID }}Pickup steps{{ else }}Issues{{ end }}</span>{{ if $t.Issues }}<span class="issue-count" id="issue-progress-{{ $t.ID }}">{{ $t.IssuesResolved }} of {{ len $t.Issues }} resolved</span>{{ end }}</div>
             {{ if $t.Issues }}
             <progress class="issue-bar" max="100" value="{{ $t.IssueProgress }}" aria-labelledby="issue-progress-{{ $t.ID }}"></progress>
             <ul class="issue-list">

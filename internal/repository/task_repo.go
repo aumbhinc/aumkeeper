@@ -153,7 +153,7 @@ const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
 		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,
-		       t.needs_check, t.submitted_at, t.check_note, t.repeat`
+		       t.needs_check, t.submitted_at, t.check_note, t.repeat, COALESCE(t.pickup_order_id, 0)`
 
 func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 	var t domain.Task
@@ -161,7 +161,7 @@ func scanTask(row interface{ Scan(...any) error }) (domain.Task, error) {
 		&t.Title, &t.Notes, &t.Priority, &t.Status, &t.DueDate,
 		&t.CreatedBy, &t.CreatedAt, &t.CompletedAt,
 		&t.Kind, &t.PlanID, &t.CancelReason,
-		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat); err != nil {
+		&t.NeedsCheck, &t.SubmittedAt, &t.CheckNote, &t.Repeat, &t.PickupOrderID); err != nil {
 		return domain.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	return t, nil
