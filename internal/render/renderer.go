@@ -157,6 +157,7 @@ type RenderData struct {
 	// ProductForm holds submitted values for the add product page.
 	ProductForm     ProductFormData
 	ProductFromSale bool
+	ProductPhotoAI  bool
 	// Products is the catalog list for the products page.
 	Products []ProductRow
 	// ProductsUnavailable is set when the catalog could not be loaded.

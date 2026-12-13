@@ -1,0 +1,44 @@
+package handlers
+
+import (
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/services"
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+func canDraftPhoto(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return ok && acct.Workspace != nil && !acct.IsStore()
+}
+
+func ProductPhotoHandler(draft func(context.Context, domain.ProductImage) (map[string]string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !canDraftPhoto(r) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		data, reason := readUploadedImage(w, r)
+		if reason == "image-large" {
+			http.Error(w, "Photo too large", 413)
+			return
+		}
+		img, err := services.CheckProductImage(data)
+		if err != nil {
+			http.Error(w, "Invalid photo", 400)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		fields, err := draft(ctx, img)
+		if err != nil {
+			http.Error(w, "Could not draft product details", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fields)
+	}
+}

@@ -13,6 +13,7 @@ import (
 )
 
 type AddProductHandler struct {
+	PhotoAI        bool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService
 }
@@ -184,6 +185,7 @@ func (h *AddProductHandler) render(w http.ResponseWriter, r *http.Request, statu
 		Page:            "addproduct",
 		ProductForm:     form,
 		ProductFromSale: r.URL.Query().Get("next") == "order",
+		ProductPhotoAI:  h.PhotoAI && canDraftPhoto(r),
 		Errors:          errs,
 	})
 }
