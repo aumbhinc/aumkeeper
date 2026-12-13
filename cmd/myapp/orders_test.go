@@ -400,6 +400,20 @@ func TestPOSSaleFlow(t *testing.T) {
 		t.Fatal("a refused sale must not take stock")
 	}
 
+	// A request cancelled before commit leaves the token available for retry.
+	request := httptest.NewRequest(http.MethodPost, "/addorder", strings.NewReader(sale.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	disconnected, cancel := context.WithCancel(request.Context())
+	cancel()
+	asAccount(owner, mux).ServeHTTP(httptest.NewRecorder(), request.WithContext(disconnected))
+	lookup := func() *httptest.ResponseRecorder {
+		return send(owner, http.MethodGet, "/addorder/placed?token=tok-1", nil, "application/json")
+	}
+	if status := lookup(); status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"id":0`) {
+		t.Fatalf("lookup after a disconnect before commit: %d %s", status.Code, status.Body)
+	}
+
+	// Lose the successful response at the client and recover by token.
 	rec := send(owner, http.MethodPost, "/addorder", sale, "")
 	if rec.Code != http.StatusSeeOther || !strings.HasSuffix(rec.Header().Get("Location"), "/receipt") {
 		t.Fatalf("sale: %d %s %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
@@ -417,8 +431,9 @@ func TestPOSSaleFlow(t *testing.T) {
 	if rec.Header().Get("Location") != receipt+"?again=1" {
 		t.Fatalf("resubmit: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	if body := send(owner, http.MethodGet, "/addorder/placed?token=tok-1", nil, "").Body.String(); !strings.Contains(body, `"code":"ORD-0001"`) {
-		t.Fatalf("placed lookup: %s", body)
+	if status := lookup(); status.Code != http.StatusOK || status.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(status.Body.String(), `"code":"ORD-0001"`) {
+		t.Fatalf("lookup after a disconnect after commit: %d %s", status.Code, status.Body)
 	}
 	list, _ := orders.ListOrders(ctx, ws)
 	if len(list) != 1 {
@@ -435,6 +450,48 @@ func TestPOSSaleFlow(t *testing.T) {
 	if len(invs) != 1 || invs[0].Status != domain.InvoiceStatusPaid || invs[0].Amount != 40.19 || len(invs[0].Payments) != 2 ||
 		!strings.Contains(invs[0].Payments[1].Note, "change $19.81") {
 		t.Fatalf("invoice: %+v", invs)
+	}
+
+	// A double tap while a fresh submission is in flight must converge on
+	// the same receipt, even though both requests can reach the server.
+	concurrent := url.Values{
+		"token": {"concurrent-sale"}, "customer": {"walkin"}, "action": {"charge"},
+		"product": {itoa(tea.ID)}, "quantity": {"1"},
+		"payMethod": {"cash"}, "payAmount": {"6.77"},
+	}
+	replies := make(chan *httptest.ResponseRecorder, 4)
+	start := make(chan struct{})
+	for range cap(replies) {
+		go func() {
+			<-start
+			replies <- send(owner, http.MethodPost, "/addorder", concurrent, "")
+		}()
+	}
+	close(start)
+	var concurrentReceipt string
+	writes := 0
+	for range cap(replies) {
+		reply := <-replies
+		path, duplicate := strings.CutSuffix(reply.Header().Get("Location"), "?again=1")
+		if reply.Code != http.StatusSeeOther || !strings.HasSuffix(path, "/receipt") ||
+			(concurrentReceipt != "" && path != concurrentReceipt) {
+			t.Fatalf("concurrent sale response: %d %q %s", reply.Code, path, reply.Body)
+		}
+		concurrentReceipt = path
+		if !duplicate {
+			writes++
+		}
+	}
+	var sales, payments, movements int
+	err := pool.QueryRow(ctx, `
+		SELECT COUNT(*),
+			(SELECT COUNT(*) FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
+			 JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1 AND o.client_token = $2),
+			(SELECT COUNT(*) FROM stock_movements s JOIN orders o ON o.id = s.order_id
+			 WHERE o.workspace_id = $1 AND o.client_token = $2)
+		FROM orders WHERE workspace_id = $1 AND client_token = $2`, ws, "concurrent-sale").Scan(&sales, &payments, &movements)
+	if err != nil || writes != 1 || sales != 1 || payments != 1 || movements != 1 {
+		t.Fatalf("concurrent sale: %d writes, %d orders, %d payments, %d movements, err %v", writes, sales, payments, movements, err)
 	}
 
 	// A second walk-in sale reuses the one walk-in customer; it's hidden
