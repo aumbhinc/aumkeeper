@@ -107,6 +107,7 @@ body.nav-open{overflow:hidden}
 .banner.warn .badge-ic{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .banner.ended .badge-ic{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
 .banner .btn{flex:none}
+#pickup-alert .btn{min-height:44px}
 a.banner:active{transform:scale(.99)}
 @media (max-width:520px){ .banner.stack{flex-wrap:wrap} .banner.stack .btn{width:100%} }
 
@@ -312,6 +313,18 @@ a.row:active{background:var(--fill-2)}
     {{ with $d.Date }}<div class="date">{{ . }}</div>{{ end }}
     <h1 id="hello">{{ with $d.Greeting }}{{ . }}{{ else }}Hello{{ end }}{{ with .Account.FirstName }}, {{ . }}{{ end }}</h1>
   </header>
+
+  {{ with $d.PickupAlertWorkspace }}
+  <section class="banner stack" id="pickup-alert" data-workspace="{{ . }}" hidden aria-label="Pickup order alerts">
+    <div class="txt">
+      <strong>Pickup order sound</strong>
+      <span id="pickup-alert-status" role="status">Enable sound while this dashboard is open.</span>
+      <a class="btn" id="pickup-alert-link" href="/orders" hidden>View orders</a>
+    </div>
+    <button class="btn" id="pickup-alert-toggle" type="button">Enable sound</button>
+  </section>
+  <script src="/static/js/pickup-alert.js" defer></script>
+  {{ end }}
 
   {{ with .Account }}
   {{ if .PlanEnded }}
