@@ -151,3 +151,27 @@ func TestDashboardRendersFirstSaleCard(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardKeepsDecisionHistoryCollapsed(t *testing.T) {
+	rec := httptest.NewRecorder()
+	featureRenderer(t).OK(rec, "dashboard", &render.RenderData{Dashboard: render.DashboardView{
+		CanManage: true,
+		PendingDecisions: []render.DashboardDecision{
+			{ID: "pending-1", Title: "Restock the shelf", Status: "pending"},
+		},
+		DecisionHistory: []render.DashboardDecision{
+			{ID: "history-1", Title: "Review the drawer", Status: "approved"},
+		},
+	}})
+	body := rec.Body.String()
+	sales := strings.Index(body, `id="sales-today"`)
+	decisions := strings.Index(body, `id="decision-center"`)
+	history := strings.Index(body, `<details class="decision-history">`)
+	if sales < 0 || decisions <= sales || history <= decisions {
+		t.Fatal("sales should appear before the owner decisions and collapsed history")
+	}
+	if !strings.Contains(body, `action="/owner-decisions/pending-1"`) ||
+		strings.Contains(body, `action="/owner-decisions/history-1"`) {
+		t.Fatal("only pending decisions should have decision controls")
+	}
+}

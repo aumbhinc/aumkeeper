@@ -78,9 +78,9 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	// A new workspace: zeros, all caught up, and the first-run guide to a
 	// staff scorecard in place of the general checklist.
 	body := view(alice)
-	expect("new", body, "Sales today", "$0.00", "Net sales are zero today", "No outstanding alerts from the checks shown here.",
+	expect("new", body, "Sales today", "$0.00", "Net sales are zero today", "Add your first product",
 		"Nobody is clocked in.", "No orders yet.", "See your first staff scorecard", "0 of 3", `href="/addstaff"`)
-	refuse("new", body, "Getting started")
+	refuse("new", body, "Getting started", `id="attention"`, "Owner decisions")
 	refuse("new", body, "$2.1M", "Net Worth", "fonts.googleapis.com")
 
 	// Some business: two open orders (today and a week ago), the older one
@@ -138,7 +138,17 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	expect("owner sales tile", body, `id="sales-today">Sales today</div>
         <p class="note">Fulfilled sales less refunds, excluding sales tax.</p>
         <div class="amount num">$0.00</div>`)
-	refuse("owner", body, "No outstanding alerts from the checks shown here.")
+	expect("recent order", body, `href="/orders/`+itoa(older.ID)+`/timeline"`)
+	for _, pair := range [][2]string{
+		{`id="attention"`, `id="sales-today"`},
+		{`id="sales-today"`, `id="business-stage"`},
+		{`id="sales-today"`, `id="first-run"`},
+	} {
+		first, second := strings.Index(body, pair[0]), strings.Index(body, pair[1])
+		if first < 0 || second <= first {
+			t.Errorf("dashboard should put %s before %s", pair[0], pair[1])
+		}
+	}
 
 	// A member of the same workspace sees the team side, not the money.
 	member := alice
@@ -165,6 +175,25 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	body = view(alice)
 	expect("after dismiss", body, "Getting started", "4 of 5")
 	refuse("after dismiss", body, "See your first staff scorecard")
+
+	// The pickup destination shows only open pickups in the active workspace.
+	if _, err := pool.Exec(ctx, "UPDATE orders SET channel = $1 WHERE id = $2", domain.OrderChannelOnlinePickup, older.ID); err != nil {
+		t.Fatal(err)
+	}
+	pickupList := func(acct domain.Account) string {
+		t.Helper()
+		h := asAccount(acct, handlers.NewOrdersHandler(renderer, orders, customers, products, nil))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders?show=pickup", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("pickup list: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	pickups := pickupList(alice)
+	expect("pickup list", pickups, "Open pickup orders", "ORD-0001", "Online pickup")
+	refuse("pickup list", pickups, "ORD-0002")
+	refuse("other workspace pickup list", pickupList(bob), "ORD-0001", "Carl Client")
 
 	// Bob's workspace sees none of Alice's data, and still has its guide.
 	body = view(bob)
@@ -224,6 +253,10 @@ func TestDashboardLifecycleOverride(t *testing.T) {
 	}
 	if got := save(owner, "unsupported"); got != http.StatusBadRequest {
 		t.Errorf("unsupported stage status = %d, want 400", got)
+	}
+	if got := save(owner, "plan"); got != http.StatusSeeOther ||
+		!dashboardHas(owner, "Continue planning your business") || dashboardHas(owner, `id="first-sale"`) {
+		t.Fatalf("manual plan should show only the planning action, status %d", got)
 	}
 	if got := save(owner, "growth"); got != http.StatusSeeOther || !dashboardHas(owner, "Business stage · Growth") {
 		t.Fatalf("could not save and reload override, status = %d", got)

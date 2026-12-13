@@ -70,6 +70,10 @@ func (f *fakeOrderRepo) Create(_ context.Context, o domain.Order) (domain.Order,
 	return o, nil
 }
 
+func (f *fakeOrderRepo) ListOpenPickup(context.Context, int, int) ([]domain.Order, error) {
+	panic("unexpected ListOpenPickup call")
+}
+
 func (f *fakeOrderRepo) List(context.Context, int, int) ([]domain.Order, error) {
 	return f.created, nil
 }

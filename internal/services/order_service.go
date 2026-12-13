@@ -270,6 +270,14 @@ func (s *OrderService) ListOrders(ctx context.Context, workspaceID int) ([]domai
 	return s.repo.List(ctx, workspaceID, 200)
 }
 
+// ListOpenPickupOrders returns the workspace's open online pickup orders.
+func (s *OrderService) ListOpenPickupOrders(ctx context.Context, workspaceID int) ([]domain.Order, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.ListOpenPickup(ctx, workspaceID, 200)
+}
+
 // ErrOrderStatus is returned by SetOrderStatus for a status change that is
 // not allowed.
 var ErrOrderStatus = errors.New("only open orders can be fulfilled or cancelled")

@@ -83,10 +83,17 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	data := &render.RenderData{Title: "Orders", Description: "Customer orders", Page: "orders"}
 	view := &data.Orders
+	q := r.URL.Query()
+	view.PickupOnly = q.Get("show") == "pickup"
+	list := h.Orders.ListOrders
+	if view.PickupOnly {
+		data.Title = "Open pickup orders"
+		list = h.Orders.ListOpenPickupOrders
+	}
 
 	if h.Orders == nil {
 		view.Unavailable = true
-	} else if orders, err := h.Orders.ListOrders(r.Context(), workspaceID(r)); err != nil {
+	} else if orders, err := list(r.Context(), workspaceID(r)); err != nil {
 		log.Println("❌ ListOrders error:", err)
 		view.Unavailable = true
 	} else {
@@ -103,7 +110,6 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	q := r.URL.Query()
 	if id, err := strconv.Atoi(q.Get("id")); err == nil {
 		for i, row := range view.Rows {
 			if row.ID == id {

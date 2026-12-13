@@ -74,6 +74,7 @@ type OrderRepository interface {
 	// List returns a workspace's most recent orders (newest first), with
 	// customer names and items.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.Order, error)
+	ListOpenPickup(ctx context.Context, workspaceID, limit int) ([]domain.Order, error)
 
 	// SetStatus moves an open order to fulfilled or cancelled. Cancelling
 	// puts its quantities back into stock. ErrNotFound for an unknown
@@ -542,6 +543,14 @@ func (r *orderRepository) SetTaxRate(ctx context.Context, workspaceID int, rate 
 }
 
 func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]domain.Order, error) {
+	return r.list(ctx, workspaceID, limit, false)
+}
+
+func (r *orderRepository) ListOpenPickup(ctx context.Context, workspaceID, limit int) ([]domain.Order, error) {
+	return r.list(ctx, workspaceID, limit, true)
+}
+
+func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pickupOnly bool) ([]domain.Order, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
@@ -551,9 +560,9 @@ func (r *orderRepository) List(ctx context.Context, workspaceID, limit int) ([]d
 		FROM orders o
 		JOIN customers c ON c.id = o.customer_id
 		LEFT JOIN invoices i ON i.order_id = o.id
-		WHERE o.workspace_id = $1
+		WHERE o.workspace_id = $1 AND (NOT $3 OR (o.channel = $4 AND o.status = $5))
 		ORDER BY o.number DESC
-		LIMIT $2`, workspaceID, limit)
+		LIMIT $2`, workspaceID, limit, pickupOnly, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen)
 	if err != nil {
 		return nil, fmt.Errorf("list orders: %w", err)
 	}

@@ -60,7 +60,7 @@ func dashboardLifecycle(c repository.DashboardCounts) render.DashboardLifecycle 
 	if stage.Key == "selling" && c.Orders > 0 {
 		stage.Action, stage.Href = "Review your orders", "/orders"
 	}
-	return render.DashboardLifecycle{Stage: stage, Options: lifecycleStages, Manual: manual}
+	return render.DashboardLifecycle{Stage: stage, Options: lifecycleStages, Manual: manual, Planning: manual && stage.Href == businessPlanURL}
 }
 
 func (h *DashboardHandler) saveLifecycle(w http.ResponseWriter, r *http.Request) {

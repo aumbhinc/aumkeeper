@@ -468,16 +468,17 @@ type LifecycleStage struct {
 }
 
 type DashboardLifecycle struct {
-	Stage   LifecycleStage
-	Options []LifecycleStage
-	Manual  bool
+	Stage    LifecycleStage
+	Options  []LifecycleStage
+	Manual   bool
+	Planning bool
 }
 
 type DashboardView struct {
-	Lifecycle      *DashboardLifecycle
-	OwnerDecisions bool
-	DecisionFailed bool
-	Decisions      []DashboardDecision
+	Lifecycle        *DashboardLifecycle
+	DecisionFailed   bool
+	PendingDecisions []DashboardDecision
+	DecisionHistory  []DashboardDecision
 
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
@@ -527,8 +528,6 @@ type DashboardView struct {
 	Setup        []SetupStep
 	SetupDone    int
 	SetupPercent int
-	// NextStep is the first unfinished setup step (zero when all done).
-	NextStep SetupStep
 
 	// FirstRun is the 3-step guide to a first staff scorecard (#50):
 	// shown to owners and admins until every step is done or it is hidden.
@@ -585,6 +584,7 @@ type DashboardOnClock struct {
 
 // DashboardOrder is one recent order.
 type DashboardOrder struct {
+	ID          int
 	Number      string // "ORD-0012"
 	Customer    string
 	Date        string // "Today", "Yesterday" or "Dec 3"
@@ -717,6 +717,7 @@ type OrdersView struct {
 	// RepeatNotes explain a sale filled from an earlier order.
 	RepeatNotes []string
 	Rows        []OrderRow
+	PickupOnly  bool
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID is the order shown in the detail panel.

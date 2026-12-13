@@ -1,6 +1,6 @@
 {{ define "dashboard" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -17,31 +17,28 @@
    page where it's handled.
 ------------------------------------------------------------------- */
 :root{
-  --bg:#f6f7f9; --card:#fff; --fill:#eef0f3; --fill-2:#f3f4f6;
-  --label:#0b0c0e; --label-2:#5f6672; --label-3:#5f6672; --sep:rgba(60,60,67,.14);
+  --dashboard-bg:var(--bg-2); --card:var(--bg); --fill:var(--bg-2); --fill-2:var(--bg-2);
+  --label:var(--text); --label-2:var(--text-muted); --label-3:var(--text-muted); --sep:var(--line);
   --tint:var(--action); --tint-press:var(--action-hover); --green:var(--done); --orange:var(--soon); --red:var(--problem);
-  --bar:rgba(246,247,249,.82); --radius:16px; --ease:cubic-bezier(.32,.72,0,1);
+  --bar:color-mix(in srgb,var(--dashboard-bg) 92%,transparent); --ease:cubic-bezier(.32,.72,0,1);
   --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
   --side:248px;
 }
 @media (prefers-color-scheme: dark){
   :root{
-    --bg:#000; --card:#1c1c1e; --fill:#2c2c2e; --fill-2:#2c2c2e;
-    --label:#f5f5f7; --label-2:#a1a1a6; --label-3:#a1a1a6; --sep:rgba(84,84,88,.6);
-    --tint:#78adff; --tint-press:#2a74e6; --green:#30d158; --orange:#ff9f0a; --red:#ff453a;
-    --bar:rgba(18,18,20,.78);
+    --dashboard-bg:var(--bg); --card:var(--bg-2); --fill:var(--bg); --fill-2:var(--line);
   }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--dashboard-bg);color:var(--label);font:17px/1.35 var(--font);-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 /* No double-tap zoom or tap delay on things you press. */
 a,button,label,summary,.tile,.row,.action{touch-action:manipulation;-webkit-user-select:none;user-select:none}
 .row .t,.row .d,.note{-webkit-user-select:text;user-select:text}
 button{font:inherit;color:inherit}
 [hidden]{display:none !important}
-:focus-visible{outline:3px solid color-mix(in srgb,var(--tint) 45%,transparent);outline-offset:2px;border-radius:10px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:10px}
 .ic{width:22px;height:22px;flex:none;display:block}
 .num{font-variant-numeric:tabular-nums}
 
@@ -122,13 +119,13 @@ a.banner:active{transform:scale(.99)}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border-radius:12px;border:0;font-weight:600;font-size:15px;cursor:pointer;background:var(--fill);color:var(--tint);transition:transform .12s var(--ease)}
 .btn:active{transform:scale(.97)}
-.btn.primary{background:var(--tint);color:#fff}
+.btn.primary{background:var(--tint);color:var(--on-action)}
 
 /* Quick actions: four round buttons within thumb reach. */
 .actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 18px}
 .action{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:min(12.5px,3.2vw);font-weight:500;color:var(--label);text-align:center;white-space:nowrap;min-height:44px}
 .action .dot{width:56px;height:56px;border-radius:28px;background:var(--card);display:grid;place-items:center;color:var(--tint);box-shadow:0 1px 2px rgba(0,0,0,.04);transition:transform .15s var(--ease),background .15s}
-.action:first-child .dot{background:var(--tint);color:#fff}
+.actions:not(.subdued) .action:first-child .dot{background:var(--tint);color:var(--on-action)}
 .action:active .dot{transform:scale(.92)}
 @media (min-width:768px){
   .actions{display:flex;gap:10px}
@@ -160,7 +157,14 @@ a.banner:active{transform:scale(.99)}
 .meta .win{margin-left:4px}
 .trend{color:var(--text);font-weight:600}
 .win{display:inline-flex;align-items:center;min-height:26px;padding:2px 10px;border-radius:999px;background:var(--win);color:var(--on-win);font-size:13px;font-weight:600}
-.decisions{margin-bottom:16px}
+.dashboard-priority,.next-action{margin-bottom:12px}
+.dashboard-priority .row .d{white-space:normal;overflow:visible;text-overflow:clip}
+.dashboard-followup{display:grid;gap:12px;margin-top:12px}
+.trial-info{margin-top:12px}
+.dashboard-followup .card{margin-bottom:0}
+.decision-history summary{min-height:44px;align-content:center;cursor:pointer;font-weight:600}
+.history-entry p{overflow-wrap:anywhere}
+.first-run .card-head .count{white-space:nowrap}
 .decision{border-top:1px solid var(--sep);padding:12px 0}
 .decision input{max-width:100%}
 .decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -209,8 +213,8 @@ a.row:active{background:var(--fill-2)}
 .lead.orange{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .lead.blue{background:color-mix(in srgb,var(--tint) 12%,transparent);color:var(--tint)}
 .lead.green{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
-.avatar{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;flex:none;font-size:14px;font-weight:600;color:#fff;background:var(--action)}
-.avatar.long{background:linear-gradient(135deg,#ffb347,#e07a10)}
+.avatar{width:36px;height:36px;border-radius:18px;display:grid;place-items:center;flex:none;font-size:14px;font-weight:600;color:var(--on-action);background:var(--action)}
+.avatar.long{background:var(--soon-soft);color:var(--soon)}
 .row .body{flex:1;min-width:0}
 .row .t{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .d{display:block;font-size:14px;color:var(--label-2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -224,9 +228,6 @@ a.row:active{background:var(--fill-2)}
 .pill.fulfilled{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .pill.long{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 
-.caught{display:flex;align-items:center;gap:12px;color:var(--label-2);font-size:15px}
-.caught .lead{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none}
-.caught .lead .ic{width:20px;height:20px}
 .count{font-size:15px;color:var(--label-2);font-weight:500}
 
 /* Getting started */
@@ -234,7 +235,7 @@ a.row:active{background:var(--fill-2)}
 .progress span{display:block;height:100%;background:var(--green);border-radius:3px}
 .step.done .t{color:var(--label-3);text-decoration:line-through;font-weight:500}
 .step .circle{width:24px;height:24px;border-radius:12px;border:1.8px solid var(--label-3);flex:none;display:grid;place-items:center}
-.step.done .circle{border-color:var(--green);background:var(--green);color:#fff}
+.step.done .circle{border-color:var(--green);background:var(--done-soft);color:var(--green)}
 .step .circle .ic{width:14px;height:14px;stroke-width:2.6}
 .list.steps .row + .row::before{left:54px}
 .first-run{margin-bottom:16px}
@@ -341,9 +342,9 @@ a.row:active{background:var(--fill-2)}
 
   {{ with $d.PickupAlertWorkspace }}
   <div id="pickup-action-status" aria-live="polite">
-    <a class="banner pickup-action" id="pickup-action" href="/orders" hidden>
+    <a class="banner pickup-action" id="pickup-action" href="/orders?show=pickup" hidden>
       <span class="badge-ic" aria-hidden="true">{{ icon "bag" }}</span>
-      <div class="txt"><strong>Action required</strong><span id="pickup-action-count"></span></div>
+      <div class="txt"><strong>Open pickup orders</strong><span id="pickup-action-count"></span></div>
       <span class="go" aria-hidden="true">{{ icon "chevron" }}</span>
     </a>
   </div>
@@ -363,8 +364,8 @@ a.row:active{background:var(--fill-2)}
     <div class="txt"><strong>Your last payment didn't go through.</strong> <span>Everything still works while we retry. Please update your payment method.</span></div>
     <a class="btn" href="/billing">Update payment</a>
   </div>
-  {{ else if .TrialDaysLeft }}
-  <a class="banner{{ if le .TrialDaysLeft 3 }} warn{{ end }}" href="/billing">
+  {{ else if and .TrialDaysLeft (le .TrialDaysLeft 3) }}
+  <a class="banner warn" href="/billing">
     <span class="badge-ic">{{ icon "clock" }}</span>
     <div class="txt"><strong>Free trial: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left.</strong> <span>Everything is unlocked while you try AumKeeper.</span></div>
     <span class="go">{{ icon "chevron" }}</span>
@@ -382,44 +383,45 @@ a.row:active{background:var(--fill-2)}
   {{ if .Welcome }}
   <div class="banner welcome" role="status">
     <span class="badge-ic">{{ icon "check" }}</span>
-    <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong> <span>Getting started takes about 10 minutes.{{ with .Dashboard.NextStep.Label }} First up: {{ . }}.{{ end }}</span></div>
-    {{ with .Dashboard.NextStep.Href }}<a class="btn" href="{{ . }}">{{ $.Dashboard.NextStep.Label }}</a>{{ end }}
+    <div class="txt"><strong>Welcome! {{ .Account.WorkspaceName }} is ready.</strong></div>
   </div>
   {{ end }}
 
-  {{ if and $d.FirstSaleShow (or (not $d.Lifecycle) (eq $d.Lifecycle.Stage.Key "idea")) }}
-  <section class="card first-sale" aria-labelledby="first-sale">
+  {{ if or $d.Attention $d.MoneyFailed $d.ClockFailed }}
+  <section class="card dashboard-priority" aria-labelledby="attention">
+    <div class="card-head"><h2 id="attention">Needs attention</h2></div>
+    {{ if or $d.MoneyFailed $d.ClockFailed }}
+    <p class="note" role="status">Some checks are unavailable. Review the available alerts and refresh to check again.</p>
+    {{ end }}
+    {{ if $d.Attention }}
+    <div class="list">
+      {{ range $d.Attention }}
+      <a class="row" href="{{ .Href }}">
+        <span class="lead {{ .Tone }}">{{ icon .Icon }}</span>
+        <span class="body"><span class="t">{{ .Title }}</span><span class="d">{{ .Detail }}</span></span>
+        <span class="chev">{{ icon "chevron" }}</span>
+      </a>
+      {{ end }}
+    </div>
+    {{ end }}
+  </section>
+  {{ end }}
+
+  {{ $planning := and $d.Lifecycle $d.Lifecycle.Planning }}
+  {{ if $planning }}
+  <section class="card next-action" aria-labelledby="planning-step">
+    <div class="card-head"><h2 id="planning-step">Continue planning your business</h2></div>
+    <p><a class="btn primary" href="{{ $d.Lifecycle.Stage.Href }}">{{ $d.Lifecycle.Stage.Action }}</a></p>
+  </section>
+  {{ else if $d.FirstSaleShow }}
+  <section class="card first-sale next-action" aria-labelledby="first-sale">
     <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
     <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
   </section>
   {{ end }}
 
-  {{ with $d.Lifecycle }}
-  <section class="card first-sale business-stage" id="business-stage" aria-labelledby="business-stage-h">
-    <div class="card-head"><h2 id="business-stage-h">Business stage · {{ .Stage.Label }}</h2></div>
-    {{ if and $d.FirstSaleShow (eq .Stage.Href $d.FirstSaleHref) }}
-    <p class="note">{{ $d.FirstSaleHint }}</p>
-    {{ end }}
-    <p><a class="btn primary" href="{{ .Stage.Href }}">{{ .Stage.Action }}</a></p>
-    <details>
-      <summary>Change business stage</summary>
-      <form method="POST" action="/dashboard/lifecycle">
-        <label>Business stage
-          <select name="stage">
-            <option value="">Use workspace activity</option>
-            {{ range .Options }}
-            <option value="{{ .Key }}"{{ if and $d.Lifecycle.Manual (eq .Key $d.Lifecycle.Stage.Key) }} selected{{ end }}>{{ .Label }}</option>
-            {{ end }}
-          </select>
-        </label>
-        <button class="btn" type="submit">Save stage</button>
-      </form>
-    </details>
-  </section>
-  {{ end }}
-
-  <nav class="actions" aria-label="Quick actions">
+  <nav class="actions{{ if or $planning $d.FirstSaleShow }} subdued{{ end }}" aria-label="Quick actions">
     {{ if $manage }}
     <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New order</a>
     <a class="action" href="/addproduct"><span class="dot">{{ icon "box" }}</span>Add product</a>
@@ -433,80 +435,14 @@ a.row:active{background:var(--fill-2)}
     {{ end }}
   </nav>
 
-  {{ if $d.ShowFirstRun }}
-  <section class="card first-run" aria-labelledby="first-run">
-    <div class="card-head"><h2 id="first-run">See your first staff scorecard</h2><span class="count">{{ $d.FirstRunDone }} of {{ len $d.FirstRun }}</span></div>
-    <p class="lead">Three steps, about 5 minutes. Then you'll see how your team is doing at a glance.</p>
-    <div class="progress" role="progressbar" aria-label="First scorecard · {{ $d.FirstRunDone }} of {{ len $d.FirstRun }}" aria-valuemin="0" aria-valuemax="{{ len $d.FirstRun }}" aria-valuenow="{{ $d.FirstRunDone }}"><span style="width:{{ $d.FirstRunPercent }}%"></span></div>
-    <div class="list steps flush">
-      {{ $nextShown := false }}
-      {{ range $d.FirstRun }}
-      {{ if .Done }}
-      <div class="row step done"><span class="circle">{{ icon "check" }}</span><span class="body"><span class="t">{{ .Label }}</span></span></div>
-      {{ else if not $nextShown }}{{ $nextShown = true }}
-      <a class="row step next" href="{{ .Href }}"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span>{{ with .Hint }}<span class="hint">{{ . }}</span>{{ end }}</span><span class="chev">{{ icon "chevron" }}</span></a>
-      {{ else }}
-      <div class="row step"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span></span></div>
-      {{ end }}
-      {{ end }}
-    </div>
-    <form class="foot" method="POST" action="/dashboard/first-run/dismiss"><button type="submit">Hide this guide</button></form>
-  </section>
-  {{ end }}
-
   {{ if $d.Unavailable }}
   <div class="card" role="status">
     <strong>Your numbers can't be loaded right now.</strong>
     <p class="note">Please refresh in a few seconds.</p>
   </div>
   {{ else }}
-  {{ if .Dashboard.OwnerDecisions }}
-  <section class="card decisions" aria-labelledby="decision-center">
-    <div class="card-head"><h2 id="decision-center">Owner decisions</h2></div>
-    <p class="note">Review business exceptions. Approval records your decision; no action is executed automatically.</p>
-    {{ if .Dashboard.DecisionFailed }}<p role="alert">Some decisions could not be loaded or generated.</p>{{ end }}
-    {{ range .Dashboard.Decisions }}
-    {{ $decision := . }}
-    <article class="decision">
-      <strong>{{ with .URL }}<a href="{{ . }}">{{ $decision.Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>
-      {{ if eq .Status "pending" }}
-      <form method="post" action="/owner-decisions/{{ .ID }}">
-        <label>Decision reason <input name="reason" required maxlength="500"></label>
-        <div class="decision-actions">
-          <button class="btn" name="status" value="rejected">Reject</button>
-          <button class="btn primary" name="status" value="approved">Approve</button>
-        </div>
-      </form>
-      {{ else }}
-      <p>{{ if eq .Status "approved" }}Approved for follow-up{{ else }}Rejected{{ end }} · Owner #{{ .ActorID }} · {{ .Date }}</p><p class="note">{{ .Reason }}</p>
-      {{ end }}
-    </article>
-    {{ else }}<p class="note">No decisions recorded.</p>{{ end }}
-  </section>
-  {{ end }}
   <div class="grid">
     <div class="col">
-
-      <section class="card" aria-labelledby="attention">
-        <div class="card-head"><h2 id="attention">Needs attention</h2></div>
-        {{ if or $d.MoneyFailed $d.ClockFailed }}
-        <p class="note" role="status">Some checks are unavailable. Review the available alerts below and refresh to check again.</p>
-        {{ end }}
-        {{ if $d.Attention }}
-        <p class="note">Review the highest-priority items first. No changes are made automatically.</p>
-        <div class="list">
-          {{ range $d.Attention }}
-          <a class="row" href="{{ .Href }}">
-            <span class="lead {{ .Tone }}">{{ icon .Icon }}</span>
-            <span class="body"><span class="t">{{ .Title }}</span><span class="d">{{ .Detail }}</span></span>
-            <span class="chev">{{ icon "chevron" }}</span>
-          </a>
-          {{ end }}
-        </div>
-        {{ else if not (or $d.MoneyFailed $d.ClockFailed) }}
-        <div class="caught"><span class="lead green">{{ icon "check" }}</span>No outstanding alerts from the checks shown here.</div>
-        {{ end }}
-      </section>
 
       {{ if $manage }}
       {{ if $d.MoneyFailed }}
@@ -570,7 +506,7 @@ a.row:active{background:var(--fill-2)}
         {{ if $d.RecentOrders }}
         <div class="list plain">
           {{ range $d.RecentOrders }}
-          <a class="row" href="/orders">
+          <a class="row" href="/orders/{{ .ID }}/timeline">
             <span class="body"><span class="t">{{ .Customer }}</span><span class="d">{{ .Number }} · {{ .Date }}</span></span>
             <span class="end"><strong class="num">{{ .Total }}</strong><span class="pill {{ .Status }}">{{ .StatusLabel }}</span></span>
           </a>
@@ -631,6 +567,98 @@ a.row:active{background:var(--fill-2)}
       </section>
     </div>
   </div>
+  {{ if or $d.Lifecycle $d.ShowFirstRun $d.PendingDecisions $d.DecisionHistory $d.DecisionFailed }}
+  <div class="dashboard-followup">
+    {{ if or $d.PendingDecisions $d.DecisionHistory $d.DecisionFailed }}
+    <section class="card decisions" aria-labelledby="decision-center">
+      <div class="card-head"><h2 id="decision-center">Owner decisions</h2></div>
+      {{ if $d.DecisionFailed }}<p role="alert">Some decisions could not be loaded.</p>{{ end }}
+      {{ if $d.PendingDecisions }}
+      <p class="note">Record which exceptions to follow up on.</p>
+      {{ range $d.PendingDecisions }}
+      <article class="decision">
+        <strong>{{ if .URL }}<a href="{{ .URL }}">{{ .Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong><p class="note">{{ .Summary }}</p>
+        <form method="post" action="/owner-decisions/{{ .ID }}">
+          <label>Decision reason <input name="reason" required maxlength="500"></label>
+          <div class="decision-actions">
+            <button class="btn" name="status" value="rejected">Reject</button>
+            <button class="btn primary" name="status" value="approved">Approve for follow-up</button>
+          </div>
+        </form>
+      </article>
+      {{ end }}
+      {{ end }}
+      {{ if $d.DecisionHistory }}
+      <details class="decision-history">
+        <summary>Decision history ({{ len $d.DecisionHistory }})</summary>
+        {{ range $d.DecisionHistory }}
+        <article class="decision history-entry">
+          <strong>{{ if .URL }}<a href="{{ .URL }}">{{ .Title }}</a>{{ else }}{{ .Title }}{{ end }}</strong>
+          <p class="note">{{ .Summary }}</p>
+          <p>{{ if eq .Status "approved" }}Approved for follow-up{{ else }}Rejected{{ end }} · Owner #{{ .ActorID }} · {{ .Date }}</p><p class="note">{{ .Reason }}</p>
+        </article>
+        {{ end }}
+      </details>
+      {{ end }}
+    </section>
+    {{ end }}
+
+  {{ with $d.Lifecycle }}
+  <section class="card business-stage" id="business-stage" aria-labelledby="business-stage-h">
+    <div class="card-head"><h2 id="business-stage-h">Business stage · {{ .Stage.Label }}</h2></div>
+    {{ if not (or .Planning (and $d.FirstSaleShow (eq .Stage.Href $d.FirstSaleHref))) }}
+    <p><a class="btn" href="{{ .Stage.Href }}">{{ .Stage.Action }}</a></p>
+    {{ end }}
+    <details>
+      <summary>Change business stage</summary>
+      <form method="POST" action="/dashboard/lifecycle">
+        <label>Business stage
+          <select name="stage">
+            <option value="">Use workspace activity</option>
+            {{ range .Options }}
+            <option value="{{ .Key }}"{{ if and $d.Lifecycle.Manual (eq .Key $d.Lifecycle.Stage.Key) }} selected{{ end }}>{{ .Label }}</option>
+            {{ end }}
+          </select>
+        </label>
+        <button class="btn" type="submit">Save stage</button>
+      </form>
+    </details>
+  </section>
+  {{ end }}
+
+  {{ if $d.ShowFirstRun }}
+  <section class="card first-run" aria-labelledby="first-run">
+    <div class="card-head"><h2 id="first-run">See your first staff scorecard</h2><span class="count">{{ $d.FirstRunDone }} of {{ len $d.FirstRun }}</span></div>
+    <p class="lead">Three steps, about 5 minutes. Then you'll see how your team is doing at a glance.</p>
+    <div class="progress" role="progressbar" aria-label="First scorecard · {{ $d.FirstRunDone }} of {{ len $d.FirstRun }}" aria-valuemin="0" aria-valuemax="{{ len $d.FirstRun }}" aria-valuenow="{{ $d.FirstRunDone }}"><span style="width:{{ $d.FirstRunPercent }}%"></span></div>
+    <div class="list steps flush">
+      {{ $nextShown := false }}
+      {{ range $d.FirstRun }}
+      {{ if .Done }}
+      <div class="row step done"><span class="circle">{{ icon "check" }}</span><span class="body"><span class="t">{{ .Label }}</span></span></div>
+      {{ else if not $nextShown }}{{ $nextShown = true }}
+      <a class="row step next" href="{{ .Href }}"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span>{{ with .Hint }}<span class="hint">{{ . }}</span>{{ end }}</span><span class="chev">{{ icon "chevron" }}</span></a>
+      {{ else }}
+      <div class="row step"><span class="circle"></span><span class="body"><span class="t">{{ .Label }}</span></span></div>
+      {{ end }}
+      {{ end }}
+    </div>
+    <form class="foot" method="POST" action="/dashboard/first-run/dismiss"><button type="submit">Hide this guide</button></form>
+  </section>
+  {{ end }}
+
+  </div>
+  {{ end }}
+  {{ end }}
+
+  {{ with .Account }}
+  {{ if and (not .PlanEnded) (not .PaymentDue) (gt .TrialDaysLeft 3) }}
+  <a class="banner trial-info" href="/billing">
+    <span class="badge-ic">{{ icon "clock" }}</span>
+    <div class="txt"><strong>Free trial: {{ .TrialDaysLeft }} days left.</strong></div>
+    <span class="go">{{ icon "chevron" }}</span>
+  </a>
+  {{ end }}
   {{ end }}
 
 </div>

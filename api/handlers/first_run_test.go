@@ -21,8 +21,8 @@ func TestFirstRunGuide(t *testing.T) {
 	if !v.ShowFirstRun || v.FirstRunDone != 0 || len(v.FirstRun) != 3 || v.FirstRun[0].Href != "/addstaff" {
 		t.Fatalf("new workspace %+v", v.FirstRun)
 	}
-	if v.NextStep.Href != "/addstaff" {
-		t.Errorf("welcome banner should point at the guide, got %q", v.NextStep.Href)
+	if !v.FirstSaleShow || v.FirstSaleHref != "/addproduct?next=order" {
+		t.Errorf("new shop should start with its first product, got %q", v.FirstSaleHref)
 	}
 
 	v = view(repository.DashboardCounts{Staff: 1, AssignedTasks: 1})
