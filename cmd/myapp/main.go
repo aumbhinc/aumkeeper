@@ -466,10 +466,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
 	if pool != nil {
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
-		if ordersEnabled {
-			dashboard.PickupAlerts = true
-			mux.Handle("GET /dashboard/pickup-alert", protect(handlers.NewPickupAlertHandler(pool)))
-		}
+		dashboard.PickupAlerts = true
+		mux.Handle("GET /dashboard/pickup-alert", protect(handlers.NewPickupAlertHandler(pool)))
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)

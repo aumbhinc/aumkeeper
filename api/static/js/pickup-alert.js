@@ -1,16 +1,16 @@
 (() => {
     const panel = document.getElementById("pickup-alert");
+    if (!panel) return;
+
     const button = document.getElementById("pickup-alert-toggle");
     const status = document.getElementById("pickup-alert-status");
-    const orders = document.getElementById("pickup-alert-link");
+    const action = document.getElementById("pickup-action");
+    const count = document.getElementById("pickup-action-count");
     const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!panel || !Audio) return;
-
-    const endpoint = "/dashboard/pickup-alert?workspace=" + encodeURIComponent(panel.dataset.workspace);
-    let audio, timer, latest;
-    let generation = 0;
+    const endpoint = "/dashboard/pickup-alert?summary=1&workspace=" + encodeURIComponent(panel.dataset.workspace);
+    let audio, latest;
     let enabled = false;
-    panel.hidden = false;
+    panel.hidden = !Audio;
 
     function chime() {
         [660, 880].forEach((frequency, index) => {
@@ -27,16 +27,13 @@
         });
     }
 
-    function stop(message) {
-        enabled = false;
-        generation++;
-        latest = undefined;
-        clearTimeout(timer);
-        button.textContent = "Enable sound";
+    function setSound(on, message) {
+        enabled = on;
+        button.textContent = on ? "Turn sound off" : "Enable sound";
         status.textContent = message;
     }
 
-    async function poll(current) {
+    async function poll() {
         const request = new AbortController();
         const timeout = setTimeout(() => request.abort(), 8000);
         try {
@@ -44,45 +41,46 @@
                 headers: { Accept: "application/json" },
                 signal: request.signal
             });
-            if (current !== generation) return;
             if (response.redirected || response.status === 401 || response.status === 403) {
-                stop("Reload the dashboard to enable pickup sounds.");
+                action.hidden = true;
+                setSound(false, "Reload the dashboard to resume pickup alerts.");
+                button.disabled = true;
                 return;
             }
             if (!response.ok) throw new Error("Unable to check for orders");
-            const number = await response.json();
-            if (current !== generation) return;
-            if (latest !== undefined && number > latest) {
-                orders.hidden = false;
-                if (audio.state === "running") chime();
+            const alert = await response.json();
+            const message = alert.open === 1 ? "1 pickup order needs attention" : alert.open + " pickup orders need attention";
+            if (count.textContent !== message) count.textContent = message;
+            action.hidden = alert.open === 0;
+            const hasNewOrder = latest !== undefined && alert.latest > latest;
+            latest = alert.latest;
+            if (enabled) {
+                status.textContent = "Listening for new pickup orders.";
+                if (hasNewOrder && audio.state === "running") chime();
             }
-            latest = number;
-            status.textContent = orders.hidden ? "Listening for new pickup orders." : "New pickup order received.";
         } catch {
-            if (current === generation) status.textContent = "Unable to check for orders. Retrying…";
+            if (enabled) status.textContent = "Unable to check for orders. Retrying…";
         } finally {
             clearTimeout(timeout);
         }
-        if (current === generation) timer = setTimeout(() => poll(current), 10000);
+        setTimeout(poll, 10000);
     }
 
     button.addEventListener("click", async () => {
         if (enabled) {
-            stop("Pickup order sound is off.");
+            setSound(false, "Pickup order sound is off.");
             return;
         }
         button.disabled = true;
         try {
             audio ??= new Audio();
             await audio.resume();
-            enabled = true;
-            button.textContent = "Turn sound off";
-            status.textContent = "Checking for pickup orders…";
-            await poll(generation);
+            setSound(true, "Listening for new pickup orders.");
         } catch {
-            stop("Sound is unavailable in this browser.");
+            setSound(false, "Sound is unavailable in this browser.");
         } finally {
             button.disabled = false;
         }
     });
+    poll();
 })();

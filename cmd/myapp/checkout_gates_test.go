@@ -77,7 +77,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 	ownerA, ownerB := newStore("shop-a"), newStore("shop-b")
 	alert := func(acct domain.Account, ws int, wantCode int, wantBody string) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/dashboard/pickup-alert?workspace="+strconv.Itoa(ws), nil)
+		req := httptest.NewRequest(http.MethodGet, "/dashboard/pickup-alert?summary=1&workspace="+strconv.Itoa(ws), nil)
 		rec := httptest.NewRecorder()
 		asAccount(acct, handlers.NewPickupAlertHandler(pool)).ServeHTTP(rec, req)
 		if rec.Code != wantCode || strings.TrimSpace(rec.Body.String()) != wantBody || rec.Header().Get("Cache-Control") != "no-store" {
@@ -85,7 +85,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		}
 	}
 	ownerA.Role, ownerB.Role = domain.RoleOwner, domain.RoleOwner
-	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, "0")
+	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":0,"open":0}`)
 	alert(ownerB, ownerA.Workspace.ID, http.StatusForbidden, "Forbidden")
 	member := ownerA
 	member.Role = domain.RoleMember
@@ -334,7 +334,6 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 			t.Errorf("shop B: %d orders, tea stock %d; want 1 order, stock 9", n, stock(tea))
 		}
 	})
-	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, "2")
-	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, "1")
-
+	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2}`)
+	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
 }
