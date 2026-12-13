@@ -351,7 +351,11 @@ a.fact span{color:var(--tint)}
 
           <div class="acts">
             {{ if .Open }}
-            <form method="POST" action="/orders/{{ .ID }}/status"><input type="hidden" name="status" value="fulfilled"><button class="btn go" type="submit">{{ icon "check" }}Mark fulfilled</button></form>
+            {{ if .Online }}
+              {{ if $v.CanManagePickup }}<a class="btn go" href="/orders/pickups#pickup-{{ .ID }}">{{ icon "cart" }}Open pickup queue</a>{{ end }}
+            {{ else }}
+              <form method="POST" action="/orders/{{ .ID }}/status"><input type="hidden" name="status" value="fulfilled"><button class="btn go" type="submit">{{ icon "check" }}Mark fulfilled</button></form>
+            {{ end }}
             {{ end }}
             {{ if .InvoiceID }}
             <a class="btn" href="/invoices?id={{ .InvoiceID }}">{{ icon "receipt" }}View {{ .InvoiceCode }}</a>

@@ -28,6 +28,9 @@ func (e *ErrInsufficientStock) Error() string {
 // change, e.g. because it is already final.
 var ErrStatusChange = errors.New("status cannot change")
 
+// ErrPickupHandoffRequired directs online fulfillment through the pickup workflow.
+var ErrPickupHandoffRequired = errors.New("online pickups must be collected in the pickup queue")
+
 // ErrOrderInvoiced is returned when cancelling an order that has an
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
@@ -618,16 +621,19 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 	defer tx.Rollback(ctx)
 
-	var current string
+	var current, channel string
 	if err := tx.QueryRow(ctx,
-		`SELECT status FROM orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
-		orderID, workspaceID).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
+		`SELECT status, channel FROM orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
+		orderID, workspaceID).Scan(&current, &channel); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return fmt.Errorf("lock order: %w", err)
 	}
 	if current != domain.OrderStatusOpen {
 		return ErrStatusChange
+	}
+	if status == domain.OrderStatusFulfilled && channel == domain.OrderChannelOnlinePickup {
+		return ErrPickupHandoffRequired
 	}
 
 	if status == domain.OrderStatusCancelled {
