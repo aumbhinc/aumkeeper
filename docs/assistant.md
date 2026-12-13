@@ -31,6 +31,19 @@ The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assis
 
 Profit answers never guess. With any sale or return missing a cost there is no gross profit figure, only the count of records to fix; with no sales the margin is left out. Every answer says gross profit is not net income.
 
+## Reviewing and recording a sale (#569, #567)
+
+A sale draft is saved (`assistant_drafts`) and shown as a review card: each product with its current price and stock before → after, a "Paid by" choice, and the server's totals. Changing a quantity or the payment turns Confirm off until **Update totals** reprices it on the server; each edit bumps the draft's version, so an old preview can't be confirmed. **Cancel draft** changes no business records.
+
+**Record sale** places the sale through `OrderService.CreateSale`, the same path as the order page, using the draft's one-time order key:
+
+- The draft is locked (`posting`) first, so it can't be edited mid-confirmation. A confirmation interrupted after that resumes safely.
+- Repeated or simultaneous confirmations return the same order; only one is ever placed.
+- If prices or stock changed, nothing is placed: the card shows the new figures and the draft stays open.
+- The order's creator is the signed-in user; the draft records who confirmed it, when, and the order it placed.
+
+Endpoints (session workspace only): `GET /assistant/drafts/{id}`, `POST /assistant/drafts/{id}` (edit), `POST /assistant/drafts/{id}/cancel`, `POST /assistant/drafts/{id}/confirm`, each with the draft's `version`.
+
 ## Rules
 
 - Business and role come from the session. The body cannot name a workspace; unknown fields are rejected.
@@ -52,7 +65,7 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Photo entry (#566), draft review (#569) and posting (#567).
+- Photo entry (#566); supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
 
 ## Website helper (public pages)
 

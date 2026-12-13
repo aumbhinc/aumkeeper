@@ -50,3 +50,12 @@
 .ak-dialog .ak-ask{margin:0;border:0}
 .ak-dialog-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-2)}
 .ak-close{min-width:var(--tap);padding:0;border:0;background:none;color:var(--text-muted)}
+/* Draft review (issue 569). */
+.ak-review{margin-top:var(--space-3)}
+.ak-line{align-items:center}
+.ak-line-name{flex:1;min-width:0}
+.ak-qty-input{width:88px;min-height:var(--tap);font:inherit;font-size:var(--text-body);padding:0 var(--space-2);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums}
+.ak-totals li:last-child{font-weight:700}
+.ak-missing{color:var(--problem);font-weight:600}
+.ak-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ak-review select.ak-input{margin-bottom:var(--space-3)}

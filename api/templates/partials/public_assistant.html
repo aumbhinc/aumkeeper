@@ -6,7 +6,7 @@ command bar (assistant.js), posting to /assistant/ask. No sign-in, no
 business data; questions are not stored.
 */}}
 {{ define "public_assistant" }}
-<link rel="stylesheet" href="/static/css/assistant.css?v=2">
+<link rel="stylesheet" href="/static/css/assistant.css?v=3">
 <button type="button" class="ak-fab" data-ak-open aria-haspopup="dialog">{{ icon "message" }}<span>Ask</span></button>
 <dialog class="ak-dialog" aria-labelledby="ak-pub-h">
   <section class="ak-ask" data-assistant data-endpoint="/assistant/ask">
@@ -32,5 +32,5 @@ business data; questions are not stored.
     <div class="ak-result" aria-live="polite" tabindex="-1"></div>
   </section>
 </dialog>
-<script src="/static/js/assistant.js?v=2" defer></script>
+<script src="/static/js/assistant.js?v=3" defer></script>
 {{ end }}

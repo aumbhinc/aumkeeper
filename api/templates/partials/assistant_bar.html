@@ -10,7 +10,7 @@ the same. Results come from POST /assistant/command (docs/assistant.md); the
 script is /static/js/assistant.js.
 */}}
 {{ define "assistant_bar" }}
-<link rel="stylesheet" href="/static/css/assistant.css?v=1">
+<link rel="stylesheet" href="/static/css/assistant.css?v=3">
 <section class="ak-ask" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
   <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Ask or tell AumKeeper</h2>
   <form class="ak-ask-form" novalidate>
@@ -32,5 +32,5 @@ script is /static/js/assistant.js.
   </div>
   <div class="ak-result" aria-live="polite" tabindex="-1"></div>
 </section>
-<script src="/static/js/assistant.js?v=1" defer></script>
+<script src="/static/js/assistant.js?v=3" defer></script>
 {{ end }}

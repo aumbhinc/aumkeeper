@@ -685,7 +685,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
 			router.Profits = p
 		}
-		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, handlers.NewAssistantHandler(router))))
+		assistantHandler := handlers.NewAssistantHandler(router)
+		assistantHandler.Drafts = &services.SaleDrafts{
+			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
+		}
+		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
+		mux.Handle("GET /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}/{action}", drafts)
 	}
 	// The website helper on public pages (issue 595): no sign-in, no
 	// business data, strict per-visitor and site-wide limits.

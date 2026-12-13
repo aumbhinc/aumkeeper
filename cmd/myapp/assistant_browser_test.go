@@ -24,6 +24,7 @@ import (
 	"aumkeeper/internal/render"
 
 	"github.com/chromedp/cdproto/network"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -101,6 +102,22 @@ func TestAssistantBarInBrowser(t *testing.T) {
 		defer cancel()
 		bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
 		defer cancelT()
+		// Any script error fails the test.
+		var jsErrs []string
+		chromedp.ListenTarget(bctx, func(ev any) {
+			if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
+				msg := e.ExceptionDetails.Text
+				if e.ExceptionDetails.Exception != nil {
+					msg += " " + e.ExceptionDetails.Exception.Description
+				}
+				jsErrs = append(jsErrs, msg)
+			}
+		})
+		defer func() {
+			if len(jsErrs) > 0 {
+				t.Errorf("script errors: %v", jsErrs)
+			}
+		}()
 		view := chromedp.EmulateViewport(1280, 900)
 		if mobile {
 			view = chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile)
@@ -130,7 +147,10 @@ func TestAssistantBarInBrowser(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			return errors.New("result never showed " + want + "; got " + got)
+			var html, src string
+			_ = chromedp.Evaluate(`document.querySelector(".ak-result").innerHTML`, &html).Do(ctx)
+			_ = chromedp.Evaluate(`[...document.scripts].map(s=>s.src).join(" ")`, &src).Do(ctx)
+			return errors.New("result never showed " + want + "; got " + got + "\nHTML: " + html + "\nscripts: " + src)
 		})
 	}
 
@@ -153,8 +173,7 @@ func TestAssistantBarInBrowser(t *testing.T) {
 				chromedp.SendKeys("#ak-ask-text", "sell 2 cold brew for cash", chromedp.ByQuery),
 				chromedp.KeyEvent(kb.Enter),
 				resultText("Cold brew coffee"),
-				resultText("× 2"),
-				resultText("Nothing has been recorded yet."),
+				resultText("Record sale · $9.00"),
 				chromedp.Value("#ak-ask-text", &value, chromedp.ByQuery),
 				chromedp.Evaluate(`getComputedStyle(document.querySelector(".ak-ask")).position`, &position),
 			)
@@ -163,6 +182,32 @@ func TestAssistantBarInBrowser(t *testing.T) {
 			}
 			if position == "fixed" || position == "sticky" {
 				t.Fatalf("bar is %s; the phone keyboard could cover it", position)
+			}
+		})
+		t.Run(name+"/owner edits and records a sale", func(t *testing.T) {
+			var before, after int
+			count := func(n *int) chromedp.Action {
+				return chromedp.ActionFunc(func(ctx context.Context) error {
+					return pool.QueryRow(ctx, `SELECT COUNT(*) FROM orders WHERE client_token LIKE 'ai-%'`).Scan(n)
+				})
+			}
+			browse(t, "owner", mobile,
+				count(&before),
+				chromedp.SendKeys("#ak-ask-text", "sell 2 cold brew for cash", chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("Stock "),
+				chromedp.SetValue(".ak-qty-input", "3", chromedp.ByQuery),
+				chromedp.Evaluate(`document.querySelector(".ak-qty-input").dispatchEvent(new Event("input"))`, nil),
+				resultText("Update totals first"),
+				chromedp.Click(`//button[text()="Update totals"]`, chromedp.BySearch),
+				resultText("Record sale · $13.50"),
+				chromedp.Click(`//button[starts-with(text(),"Record sale")]`, chromedp.BySearch),
+				resultText("Sale recorded."),
+				resultText("View the sale"),
+				count(&after),
+			)
+			if after != before+1 {
+				t.Fatalf("orders %d → %d, want one more", before, after)
 			}
 		})
 		t.Run(name+"/retry keeps the words", func(t *testing.T) {

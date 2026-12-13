@@ -108,7 +108,8 @@
       out.classList.toggle("ak-bad", bad);
       out.appendChild(p(r.message || "", "ak-msg"));
       if (r.kind === "profit_answer" && r.profit) profit(r.profit);
-      if (r.kind === "sale_draft" && r.sale) sale(r.sale);
+      if (r.draft) review(r.draft);
+      else if (r.kind === "sale_draft" && r.sale) sale(r.sale);
       if (r.kind === "invoice_draft" && r.invoice) invoice(r.invoice);
       links(r.links);
       if (r.retry) {
@@ -142,6 +143,137 @@
       if (s.payment) extra.push("Paid by: " + s.payment);
       if (extra.length) out.appendChild(p(extra.join(" · "), "ak-note"));
       out.appendChild(p("Nothing has been recorded yet.", "ak-note"));
+    }
+
+    // review shows a saved sale draft (#569): edit quantities and payment,
+    // refresh server totals, then confirm or cancel. Confirm stays off
+    // while edits are not yet priced by the server.
+    function review(d) {
+      if (d.status === "posted") {
+        if (d.order_href && d.order_href.charAt(0) === "/") {
+          var a = document.createElement("a");
+          a.href = d.order_href;
+          a.textContent = "View the sale";
+          var nav = el("div", "ak-links");
+          nav.appendChild(a);
+          out.appendChild(nav);
+        }
+        return;
+      }
+      if (d.status === "cancelled") return;
+      var form = el("div", "ak-review");
+      var ul = el("ul", "ak-lines");
+      var qtys = [];
+      d.lines.forEach(function (l, i) {
+        var li = el("li", "ak-line");
+        var name = el("span", "ak-line-name");
+        name.textContent = l.name + " · " + usd(l.unit) + " each";
+        var stockNote = el("span", "ak-note");
+        stockNote.textContent = "Stock " + l.stock_before + " → " + l.stock_after;
+        name.appendChild(document.createElement("br"));
+        name.appendChild(stockNote);
+        var lab = el("label", "ak-qty");
+        var hid = el("span", "ak-sr");
+        hid.textContent = "Quantity of " + l.name;
+        var q = document.createElement("input");
+        q.type = "number"; q.min = "0"; q.max = "10000"; q.step = "1"; q.inputMode = "numeric";
+        q.value = l.quantity; q.className = "ak-qty-input";
+        q.addEventListener("input", dirty);
+        qtys.push({ id: l.product_id, input: q });
+        lab.appendChild(hid);
+        lab.appendChild(q);
+        var net = el("span", "num");
+        net.textContent = usd(l.net);
+        li.appendChild(name);
+        li.appendChild(lab);
+        li.appendChild(net);
+        ul.appendChild(li);
+      });
+      form.appendChild(ul);
+
+      var payLab = el("label", "ak-label");
+      payLab.textContent = "Paid by";
+      var pay = document.createElement("select");
+      pay.className = "ak-input";
+      pay.id = "ak-pay-" + d.id;
+      payLab.htmlFor = pay.id;
+      [""].concat(d.payments || []).forEach(function (k) {
+        var o = document.createElement("option");
+        o.value = k;
+        o.textContent = k ? k.charAt(0).toUpperCase() + k.slice(1) : "Choose how they paid";
+        if (k === d.payment) o.selected = true;
+        pay.appendChild(o);
+      });
+      pay.addEventListener("change", dirty);
+      form.appendChild(payLab);
+      form.appendChild(pay);
+
+      var totals = el("ul", "ak-lines ak-totals");
+      totals.appendChild(row("Subtotal", usd(d.subtotal)));
+      if (d.tax) totals.appendChild(row("Sales tax", usd(d.tax)));
+      totals.appendChild(row("Total", usd(d.total)));
+      form.appendChild(totals);
+      (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
+
+      var acts = el("div", "ak-actions");
+      var update = button("Update totals", "ak-btn");
+      update.hidden = true;
+      var confirm = button("Record sale · " + usd(d.total), "ak-btn ak-send");
+      confirm.disabled = !d.can_confirm;
+      var cancel = button("Cancel draft", "ak-btn");
+      acts.appendChild(update);
+      acts.appendChild(confirm);
+      acts.appendChild(cancel);
+      form.appendChild(acts);
+      out.appendChild(form);
+
+      function dirty() {
+        update.hidden = false;
+        confirm.disabled = true;
+        confirm.textContent = "Update totals first";
+      }
+      update.addEventListener("click", function () {
+        post(d.id, "", {
+          version: d.version, payment: pay.value, customer: d.customer || "",
+          lines: qtys.map(function (x) { return { product_id: x.id, name: "", quantity: parseInt(x.input.value, 10) || 0 }; })
+        }, update, "Updating…");
+      });
+      confirm.addEventListener("click", function () { post(d.id, "/confirm", { version: d.version }, confirm, "Recording…"); });
+      cancel.addEventListener("click", function () { post(d.id, "/cancel", { version: d.version }, cancel, "Cancelling…"); });
+    }
+
+    function post(id, action, body, btn, working) {
+      if (busy) return;
+      busy = true;
+      out.querySelectorAll("button, input, select").forEach(function (x) { x.disabled = true; });
+      btn.textContent = working;
+      fetch("/assistant/drafts/" + id + action, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (res) {
+        return res.json().catch(function () { return null; });
+      }, function () { return null; }).then(function (r) {
+        busy = false;
+        if (!r) {
+          // The sale may or may not have gone through; confirming again is
+          // safe because the server places it at most once.
+          var keep = out.querySelector(".ak-review");
+          out.querySelectorAll("button, input, select").forEach(function (x) { x.disabled = false; });
+          btn.textContent = "Try again";
+          if (keep) keep.insertBefore(p("No connection. Nothing will be recorded twice; try again.", "ak-missing"), keep.firstChild);
+          return;
+        }
+        show(r);
+      });
+    }
+
+    function button(text, cls) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = text;
+      return b;
     }
 
     function invoice(inv) {
