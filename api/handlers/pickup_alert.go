@@ -10,7 +10,7 @@ import (
 	"aumkeeper/internal/repository"
 )
 
-// NewPickupAlertHandler reports the latest pickup order number for the active workspace.
+// NewPickupAlertHandler reports the latest pickup order and the open count for the active workspace.
 func NewPickupAlertHandler(db repository.StorefrontQueryer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -22,11 +22,14 @@ func NewPickupAlertHandler(db repository.StorefrontQueryer) http.Handler {
 			return
 		}
 
-		var latest int
+		var alert struct {
+			Latest int `json:"latest"`
+			Open   int `json:"open"`
+		}
 		err := db.QueryRow(r.Context(), `
-			SELECT COALESCE(MAX(number), 0)
+			SELECT COALESCE(MAX(number), 0), COUNT(*) FILTER (WHERE status = $3)
 			FROM orders WHERE workspace_id = $1 AND channel = $2
-		`, ws, domain.OrderChannelOnlinePickup).Scan(&latest)
+		`, ws, domain.OrderChannelOnlinePickup, domain.OrderStatusOpen).Scan(&alert.Latest, &alert.Open)
 		if err != nil {
 			log.Printf("pickup alert for workspace %d: %v", ws, err)
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
@@ -34,6 +37,11 @@ func NewPickupAlertHandler(db repository.StorefrontQueryer) http.Handler {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(latest)
+		if r.URL.Query().Get("summary") == "1" {
+			_ = json.NewEncoder(w).Encode(alert)
+			return
+		}
+		// An already-open dashboard may still be running the sound-only script.
+		_ = json.NewEncoder(w).Encode(alert.Latest)
 	})
 }

@@ -108,6 +108,9 @@ body.nav-open{overflow:hidden}
 .banner.ended .badge-ic{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
 .banner .btn{flex:none}
 #pickup-alert .btn{min-height:44px}
+.pickup-action .badge-ic{background:color-mix(in srgb,var(--problem) 12%,var(--card));color:var(--problem)}
+.pickup-action strong{color:var(--problem)}
+.pickup-action .txt span{display:block}
 a.banner:active{transform:scale(.99)}
 @media (max-width:520px){ .banner.stack{flex-wrap:wrap} .banner.stack .btn{width:100%} }
 
@@ -315,15 +318,21 @@ a.row:active{background:var(--fill-2)}
   </header>
 
   {{ with $d.PickupAlertWorkspace }}
+  <div id="pickup-action-status" aria-live="polite">
+    <a class="banner pickup-action" id="pickup-action" href="/orders" hidden>
+      <span class="badge-ic" aria-hidden="true">{{ icon "bag" }}</span>
+      <div class="txt"><strong>Action required</strong><span id="pickup-action-count"></span></div>
+      <span class="go" aria-hidden="true">{{ icon "chevron" }}</span>
+    </a>
+  </div>
   <section class="banner stack" id="pickup-alert" data-workspace="{{ . }}" hidden aria-label="Pickup order alerts">
     <div class="txt">
       <strong>Pickup order sound</strong>
       <span id="pickup-alert-status" role="status">Enable sound while this dashboard is open.</span>
-      <a class="btn" id="pickup-alert-link" href="/orders" hidden>View orders</a>
     </div>
     <button class="btn" id="pickup-alert-toggle" type="button">Enable sound</button>
   </section>
-  <script src="/static/js/pickup-alert.js" defer></script>
+  <script src="/static/js/pickup-alert.js?v=2" defer></script>
   {{ end }}
 
   {{ with .Account }}
