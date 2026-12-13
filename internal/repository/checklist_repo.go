@@ -29,7 +29,20 @@ type ChecklistRepository interface {
 	// SetTick ticks (done) or unticks an active item for day. ErrNotFound
 	// when the item is not an active item of the workspace.
 	SetTick(ctx context.Context, workspaceID, itemID int, day time.Time, done bool, userID int, name string) error
+	// Handoff passes an unticked active item to the next shift. It returns
+	// false, and changes nothing, when that item already has an open
+	// handoff. ErrNotFound for an item that is not active in the workspace;
+	// ErrAlreadyDone when the item is ticked for day.
+	Handoff(ctx context.Context, workspaceID, itemID int, day time.Time, note string, userID int, name string) (bool, error)
+	// OpenHandoffs lists the workspace's unresolved handoffs, oldest first.
+	OpenHandoffs(ctx context.Context, workspaceID int) ([]domain.Handoff, error)
+	// ResolveHandoff marks an open handoff resolved. ErrNotFound when it is
+	// another workspace's or already resolved.
+	ResolveHandoff(ctx context.Context, workspaceID, id int, userID int, name string) error
 }
+
+// ErrAlreadyDone means the checklist item was already ticked for the day.
+var ErrAlreadyDone = errors.New("already done")
 
 type checklistRepository struct{ repos *Repositories }
 

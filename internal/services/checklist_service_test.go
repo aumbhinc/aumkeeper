@@ -32,6 +32,13 @@ func (f *fakeChecklists) Save(_ context.Context, _, id int, name string, titles 
 	return 7, nil
 }
 func (f *fakeChecklists) Archive(context.Context, int, int) error { return nil }
+func (f *fakeChecklists) Handoff(context.Context, int, int, time.Time, string, int, string) (bool, error) {
+	return true, nil
+}
+func (f *fakeChecklists) OpenHandoffs(context.Context, int) ([]domain.Handoff, error) {
+	return nil, nil
+}
+func (f *fakeChecklists) ResolveHandoff(context.Context, int, int, int, string) error { return nil }
 func (f *fakeChecklists) SetTick(_ context.Context, _, _ int, day time.Time, _ bool, _ int, name string) error {
 	if f.missing {
 		return repository.ErrNotFound

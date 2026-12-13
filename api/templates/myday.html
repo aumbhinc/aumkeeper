@@ -88,6 +88,23 @@
   </section>
 
   {{ if not .Unavailable }}
+  {{ if .Handoffs }}
+  <section class="card md-section" id="handoffs" aria-labelledby="h-handoffs">
+    <h2 id="h-handoffs">Handed to the next shift</h2>
+    <ul class="ho-list">
+      {{ range .Handoffs }}
+      <li class="ho">
+        <p class="ho-step"><b>{{ .Item }}</b> <span class="ho-from">{{ .Checklist }}</span></p>
+        <p class="ho-note">{{ .Note }}</p>
+        <p class="ho-who">Handed off by {{ .By }} · {{ .When }}</p>
+        <form method="POST" action="/handoffs/{{ .ID }}/resolve">
+          <button class="btn btn-primary" type="submit">Mark resolved</button>
+        </form>
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
   {{ if .Checklists }}
   <section class="card md-section" aria-labelledby="h-checklists">
     <div class="md-head">

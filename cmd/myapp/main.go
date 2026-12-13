@@ -503,6 +503,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/checklists", checklistsHandler)
 	mux.Handle("POST /checklists/tick", checklistsHandler)
 	mux.Handle("POST /checklists/{id}/archive", checklistsHandler)
+	handoffsHandler := protect(handlers.NewHandoffsHandler(checklistService))
+	mux.Handle("POST /checklists/handoff", handoffsHandler)
+	mux.Handle("POST /handoffs/{id}/resolve", handoffsHandler)
 	var scheduleService *services.ScheduleService
 	if pool != nil {
 		scheduleService = services.NewScheduleService(repository.NewShiftRepository(repository.New(pool)), repository.NewPayrollRepository(repository.New(pool)))
