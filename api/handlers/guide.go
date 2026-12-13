@@ -31,14 +31,14 @@ func GuideHandler(model GuideModel, budget *RateLimiter) http.HandlerFunc {
 			return
 		}
 		if !budget.Allow("all") {
-			http.Error(w, "Daily limit reached", 429)
+			http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		answer, err := model.Guide(ctx, input.Question, input.Draft)
 		if err != nil {
-			http.Error(w, "Guide unavailable", 503)
+			http.Error(w, "Guide unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
