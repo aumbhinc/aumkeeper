@@ -1,0 +1,134 @@
+package handlers
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// ImportProductsHandler is the spreadsheet product import
+// (/products/import): upload, preview, then add what is new.
+type ImportProductsHandler struct {
+	Renderer *render.Renderer
+	Service  *services.ProductService
+}
+
+func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *ImportProductsHandler {
+	return &ImportProductsHandler{Renderer: r, Service: s}
+}
+
+// importSampleCSV shows the columns and one row per kind of product.
+const importSampleCSV = "name,sku,barcode,price,cost,opening stock\r\n" +
+	"House blend coffee 12 oz,COF-012,0123456789012,12.50,7.20,24\r\n" +
+	"Ceramic mug,MUG-01,,9.00,3.50,12\r\n"
+
+func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	switch {
+	case r.URL.Path == "/products/import/sample.csv" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-products-sample.csv"`)
+		io.WriteString(w, importSampleCSV)
+	case r.URL.Path == "/products/import" && r.Method == http.MethodGet:
+		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form"})
+	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
+		h.preview(w, r)
+	case r.URL.Path == "/products/import/commit" && r.Method == http.MethodPost:
+		h.commit(w, r)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *ImportProductsHandler) show(w http.ResponseWriter, status int, v render.ImportProductsView) {
+	if h.Renderer == nil {
+		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	h.Renderer.RenderStatus(w, status, "importproducts", &render.RenderData{
+		Title: "Import products • AumKeeper", Page: "importproducts", ImportProducts: v,
+	})
+}
+
+// readUpload reads the chosen CSV file, refusing anything over the limit.
+func readUpload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, services.MaxImportBytes+64<<10)
+	if err := r.ParseMultipartForm(services.MaxImportBytes); err != nil {
+		return nil, err
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, services.MaxImportBytes+1))
+}
+
+func (h *ImportProductsHandler) preview(w http.ResponseWriter, r *http.Request) {
+	if h.Service == nil {
+		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	data, err := readUpload(w, r)
+	if err != nil {
+		h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: "Choose a CSV file to preview."})
+		return
+	}
+	plan, err := h.Service.PlanImport(r.Context(), workspaceID(r), data)
+	if err != nil {
+		h.failFile(w, err)
+		return
+	}
+	h.show(w, http.StatusOK, previewView(plan, string(data)))
+}
+
+func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
+	if h.Service == nil {
+		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, services.MaxImportBytes+64<<10)
+	if err := r.ParseForm(); err != nil {
+		h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: "The import was too large. Preview the file again."})
+		return
+	}
+	data := []byte(r.PostForm.Get("csv"))
+	res, err := h.Service.CommitImport(r.Context(), workspaceID(r), data, actor(r))
+	if err != nil {
+		h.failFile(w, err)
+		return
+	}
+	h.show(w, http.StatusOK, render.ImportProductsView{
+		Stage: "done", Created: res.Created, Skipped: res.Skipped, Failed: res.Failed,
+	})
+}
+
+// failFile shows a file-level problem on the upload form.
+func (h *ImportProductsHandler) failFile(w http.ResponseWriter, err error) {
+	msg := "The file could not be imported. Check it and try again."
+	if errors.Is(err, services.ErrImportFile) {
+		msg = err.Error()
+	}
+	h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: msg})
+}
+
+func previewView(plan services.ImportPreview, csv string) render.ImportProductsView {
+	v := render.ImportProductsView{
+		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv,
+	}
+	for _, row := range plan.Rows {
+		label := map[string]string{
+			services.ImportCreate: "Will add",
+			services.ImportSkip:   "Skipped",
+			services.ImportError:  "Fix this row",
+		}[row.Outcome]
+		v.Rows = append(v.Rows, render.ImportProductsRow{
+			Line: row.Line, Name: row.Name, SKU: row.SKU, Label: label, Reason: row.Reason,
+		})
+	}
+	return v
+}
