@@ -676,13 +676,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
     if (!line) { line = { id, pack, qty: 0, disc: "" }; S.lines.push(line); }
     line.qty = Math.min(MAX, Math.max(0, want));
-    if (!line.qty) S.lines = S.lines.filter(l => l !== line);
+    if (!line.qty) { S.lines = S.lines.filter(l => l !== line); toast("Removed " + label); }
     if (n > 0) { flashId = lineKey(line); toast("Added " + label + (line.qty > 1 ? " · " + line.qty + " in sale" : "")); if (navigator.vibrate) navigator.vibrate(8); }
     render();
   };
   const setQty = (line, q) => {
     q = Math.min(MAX, Math.max(0, q | 0));
-    if (!q) S.lines = S.lines.filter(l => l !== line); else line.qty = q;
+    if (!q) { S.lines = S.lines.filter(l => l !== line); const p = product(line.id); if (p) toast("Removed " + p.name); } else line.qty = q;
     render();
   };
   // Switch a line between single units and a pack (merging with a line
