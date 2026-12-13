@@ -10,6 +10,7 @@ import (
 
 	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
 )
 
 type stubInterpreter struct {
@@ -128,5 +129,37 @@ func TestAssistantRefusals(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
 		t.Fatalf("GET: %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+func TestDashboardShowsCommandBar(t *testing.T) {
+	r := featureRenderer(t)
+	for _, tc := range []struct {
+		name                string
+		on, manage          bool
+		wantBar, wantProfit bool
+	}{
+		{"off", false, true, false, false},
+		{"owner", true, true, true, true},
+		{"member", true, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			r.OK(rec, "dashboard", &render.RenderData{Dashboard: render.DashboardView{Assistant: tc.on, CanManage: tc.manage}})
+			body := rec.Body.String()
+			if got := strings.Contains(body, `data-endpoint="/assistant/command"`); got != tc.wantBar {
+				t.Fatalf("bar present = %v, want %v", got, tc.wantBar)
+			}
+			if got := strings.Contains(body, `data-example="What was my gross profit today?"`); got != tc.wantProfit {
+				t.Fatalf("profit example = %v, want %v", got, tc.wantProfit)
+			}
+			if tc.wantBar {
+				for _, want := range []string{`<label class="ak-label" for="ak-ask-text">`, `class="ak-btn ak-mic" aria-pressed="false" hidden`, `/static/js/assistant.js`, `aria-live="polite"`} {
+					if !strings.Contains(body, want) {
+						t.Fatalf("bar is missing %s", want)
+					}
+				}
+			}
+		})
 	}
 }

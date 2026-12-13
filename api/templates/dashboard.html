@@ -340,6 +340,8 @@ a.row:active{background:var(--fill-2)}
     <h1 id="hello">{{ with $d.Greeting }}{{ . }}{{ else }}Hello{{ end }}{{ with .Account.FirstName }}, {{ . }}{{ end }}</h1>
   </header>
 
+  {{ if $d.Assistant }}{{ template "assistant_bar" $d }}{{ end }}
+
   {{ with $d.PickupAlertWorkspace }}
   <div id="pickup-action-status" aria-live="polite">
     <a class="banner pickup-action" id="pickup-action" href="/orders/pickups" hidden>

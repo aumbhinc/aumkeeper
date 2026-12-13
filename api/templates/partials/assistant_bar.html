@@ -1,0 +1,36 @@
+{{/*
+assistant_bar: "Ask or tell AumKeeper", the command bar (issue 570).
+
+  {{ template "assistant_bar" .Dashboard }}
+
+Type or dictate a sale, a delivery or a profit question. Dictated words land
+in the text box and are never sent until the owner presses Send, so they can
+be corrected first. Without a microphone (or permission) the text box works
+the same. Results come from POST /assistant/command (docs/assistant.md); the
+script is /static/js/assistant.js.
+*/}}
+{{ define "assistant_bar" }}
+<link rel="stylesheet" href="/static/css/assistant.css?v=1">
+<section class="ak-ask" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
+  <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Ask or tell AumKeeper</h2>
+  <form class="ak-ask-form" novalidate>
+    <label class="ak-label" for="ak-ask-text">What do you need?</label>
+    <textarea id="ak-ask-text" class="ak-input" name="text" rows="2" maxlength="500" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" aria-describedby="ak-ask-hint ak-ask-mic-status"></textarea>
+    <p id="ak-ask-hint" class="ak-hint">Type, or tap Speak and check the words before you send. Enter sends; Shift+Enter starts a new line.</p>
+    <p id="ak-ask-mic-status" class="ak-mic-status" role="status" aria-live="polite"></p>
+    <div class="ak-actions">
+      <button type="button" class="ak-btn ak-mic" aria-pressed="false" hidden>{{ icon "mic" }}<span class="ak-mic-label">Speak</span></button>
+      <button type="submit" class="ak-btn ak-send">Send</button>
+    </div>
+  </form>
+  <div class="ak-examples" role="group" aria-label="Try an example">
+    <button type="button" class="ak-chip" data-example="Sell 2 green tea for cash">Sell 2 green tea for cash</button>
+    {{ if .CanManage }}
+    <button type="button" class="ak-chip" data-example="Received 12 boxes of coffee beans from Rivera Wholesale at $6.50 each">Enter a supplier delivery</button>
+    <button type="button" class="ak-chip" data-example="What was my gross profit today?">What was my gross profit today?</button>
+    {{ end }}
+  </div>
+  <div class="ak-result" aria-live="polite" tabindex="-1"></div>
+</section>
+<script src="/static/js/assistant.js?v=1" defer></script>
+{{ end }}
