@@ -20,6 +20,19 @@
 .product-form .picture .field-hint{display:block}
 .product-form .camera-only{display:none}
 @media (pointer:coarse){.product-form .camera-only{display:inline-flex}}
+#barcode-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.barcode-dialog{width:min(92vw,420px);box-sizing:border-box;border:1px solid var(--control-border);border-radius:14px;padding:20px}
+.barcode-dialog::backdrop{background:#0007}
+#camera-feed{width:100%;max-height:50vh}
+.product-label{box-sizing:border-box;width:80mm;max-width:100%;padding:3mm;text-align:center;color:black;background:white;font:11pt Arial;overflow-wrap:anywhere;break-inside:avoid}
+.product-label svg{display:block;width:100%;height:17mm}
+#label-sheet{display:none}
+@media print{
+ body.print-labels > :not(#label-sheet){display:none!important}
+ body.print-labels{display:block!important;background:white;margin:0;padding:0}
+ body.print-labels #label-sheet{display:block}
+ #label-sheet .product-label{display:inline-block;vertical-align:top}
+}
 </style>
 {{ template "app_meta" . }}
 </head>
@@ -46,6 +59,12 @@
         <div class="form-group">
           <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
           <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if and (not .ProductFromSale) (not .Errors) }} autofocus="autofocus"{{ end }}{{ if index .Errors "barcodes" }} aria-invalid="true" aria-describedby="barcode-error"{{ end }}>
+          <div id="barcode-actions">
+            <button class="btn" type="button" id="scan-code">Scan</button>
+            <button class="btn" type="button" id="generate-code">Generate</button>
+            <button class="btn" type="button" id="create-labels">Create labels</button>
+          </div>
+          <div role="status" id="barcode-status"></div>
           {{ with index .Errors "barcodes" }}<div class="error-msg" id="barcode-error">{{ . }}</div>{{ end }}
         </div>
         <div class="form-group">
@@ -150,6 +169,21 @@
     </div>
   </form>
 </main>
+<dialog class="barcode-dialog" id="scanner" aria-label="Scan barcode">
+  <p>Center the barcode in the camera view.</p>
+  <video id="camera-feed" muted playsinline></video>
+  <button class="btn" type="button" id="stop-scan">Cancel</button>
+</dialog>
+<dialog class="barcode-dialog" id="labels" aria-label="Product labels">
+  <div class="product-label" id="label-preview"><strong></strong><div></div><svg preserveAspectRatio="none"></svg><span></span></div>
+  <p>Uses the first barcode. Printing does not save the product.</p>
+  <p><label>Copies <input type="number" id="label-count" min="1" max="200" value="1" required></label></p>
+  <button class="btn" type="button" id="close-labels">Close</button>
+  <button class="btn btn-primary" type="button" id="print-labels">Print labels</button>
+</dialog>
+<div id="label-sheet"></div>
+<script defer src="/static/js/vendor/code128.js"></script>
+<script defer src="/static/js/product-labels.js"></script>
 {{ template "image_upload_script" }}
 {{ template "record_form_focus" }}
 <script>
@@ -165,7 +199,7 @@
       fetch("/products/lookup?code=" + encodeURIComponent(code), { headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : { found: false }; })
         .then(function (j) {
-          if (!j.found) return;
+          if (!j.found || el.value.trim().split(/[\s,]+/)[0] !== code) return;
           out.textContent = code + " already belongs to " + j.name + (j.pack ? " (" + j.pack + ")" : "") + ". ";
           var a = document.createElement("a"); a.href = j.url; a.textContent = "Open it instead"; out.appendChild(a);
           out.hidden = false;
