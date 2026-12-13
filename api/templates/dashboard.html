@@ -423,6 +423,30 @@ a.row:active{background:var(--fill-2)}
   </section>
   {{ end }}
 
+  {{ if and $manage (not .Account.Store) }}
+  <section class="card" id="ask-aum" aria-labelledby="ask-title">
+    <div class="card-head"><h2 id="ask-title">Ask Aum</h2></div>
+    {{ if not (or $d.Unavailable $d.MoneyFailed) }}
+    <p class="note">Quick answers from this dashboard</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <button type="button" class="btn" data-answer="Sales today after refunds, excluding tax: {{ $d.SalesToday }}">Sales today</button>
+      <button type="button" class="btn" data-answer="Estimated gross profit this month: {{ $d.GrossProfit }}. {{ $d.ProfitNote }}">Gross profit this month</button>
+      <button type="button" class="btn" data-answer="Collected today: {{ $d.CollectedToday }}. Outstanding: {{ $d.Owed }}.">Collections and balances</button>
+    </div>
+    <p role="status" id="ask-result"></p>
+    <script>
+      document.querySelectorAll('#ask-aum [data-answer]').forEach(function(button){
+        button.addEventListener('click', function(){
+          document.getElementById('ask-result').textContent = button.dataset.answer;
+        });
+      });
+    </script>
+    {{ end }}
+    <a class="btn primary" href="/assistant/practice/">Practice sales and invoice scans</a>
+    <p class="note">Practice uses sample inventory. Your records stay unchanged.</p>
+  </section>
+  {{ end }}
+
   <nav class="actions{{ if or $planning $d.FirstSaleShow }} subdued{{ end }}" aria-label="Quick actions">
     {{ if $manage }}
     <a class="action" href="/addorder"><span class="dot">{{ icon "bag" }}</span>New order</a>

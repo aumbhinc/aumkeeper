@@ -1,0 +1,40 @@
+{{ define "stock_locations" }}
+{{ if .LocationError }}
+<p class="alert" role="alert">Location balances unavailable. Refresh before moving stock.</p>
+{{ else if .Locations }}
+<section id="locations" class="card" aria-labelledby="location-heading">
+  <h2 id="location-heading">Stock by location</h2>
+  <p class="lead">Main receives deliveries and returns. Sales and other reductions use Main first, then the locations below in order.</p>
+  <div class="facts">
+    {{ range .Locations }}
+    <div class="fact"><small>{{ .Name }}</small><b class="num">{{ .Quantity }}</b><span>{{ if eq $.Unit "each" }}units{{ else }}{{ $.Unit }}{{ end }}</span></div>
+    {{ end }}
+  </div>
+  {{ if and .Error (eq .Section "transfer") }}<div class="alert" role="alert">{{ .Error }}</div>{{ end }}
+  {{ if and .CanPrice (gt .Stock 0) }}
+  <details{{ if eq .Section "transfer" }} open{{ end }}>
+    <summary class="btn plain">Transfer stock</summary>
+    <form method="POST" action="/products/{{ .ID }}/transfer#locations" id="transfer-form">
+      <input type="hidden" name="version" value="{{ .Version }}">
+      <p class="lead">Total on hand stays at {{ .Stock }}.</p>
+      <div class="grid">
+        <div><label class="f" for="transfer-from">From</label>
+          <select class="in" id="transfer-from" name="from">{{ range .Locations }}{{ if gt .Quantity 0 }}<option value="{{ .ID }}" data-available="{{ .Quantity }}">{{ .Name }} · {{ .Quantity }} available</option>{{ end }}{{ end }}</select></div>
+        <div><label class="f" for="transfer-to">To</label>
+          <select class="in" id="transfer-to" name="to" required>
+            {{ if gt (len .Locations) 1 }}<option value="">Choose destination</option>{{ end }}
+            {{ range .Locations }}<option value="{{ .ID }}" data-balance="{{ .Quantity }}">{{ .Name }}</option>{{ end }}
+            <option value="-1"{{ if eq (len .Locations) 1 }} selected{{ end }}>New location</option>
+          </select></div>
+        <div id="new-location-row"><label class="f" for="new-location">New location name</label><input class="in" name="newLocation" id="new-location" maxlength="80" placeholder="Back room"></div>
+        <div><label class="f" for="transfer-units">Units to move</label><input class="in" type="number" min="1" step="1" inputmode="numeric" required id="transfer-units" name="units"></div>
+      </div>
+      <p id="transfer-preview" role="status" class="muted"></p>
+      <div class="actions"><button class="btn primary" type="submit">Confirm transfer</button></div>
+    </form>
+  </details>
+  <script defer src="/static/js/stock-locations.js"></script>
+  {{ end }}
+</section>
+{{ end }}
+{{ end }}
