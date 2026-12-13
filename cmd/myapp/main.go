@@ -612,6 +612,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
 		mux.Handle("POST /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
 	}
+	// Review possible duplicates and merge them (#437): owners and admins.
+	customerMerge := protect(handlers.NewCustomerMergeHandler(renderer, pool))
+	mux.Handle("GET /customers/duplicates", customerMerge)
+	mux.Handle("GET /customers/merge", customerMerge)
+	mux.Handle("POST /customers/merge", customerMerge)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))

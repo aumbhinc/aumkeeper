@@ -1,0 +1,59 @@
+{{ define "customer_duplicates" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.dup-list{list-style:none;padding:0;margin:0}
+.dup-list>li{padding:16px 0;border-top:1px solid var(--line)}
+.dup-why{margin:0 0 10px;color:var(--text-muted);font-size:15px}
+.dup-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px}
+.dup-card{border:1px solid var(--line);border-radius:var(--radius-lg);padding:12px 14px;overflow-wrap:anywhere}
+.dup-card h3{margin:0 0 4px;font-size:17px}
+.dup-card p{margin:2px 0;font-size:15px}
+.dup-muted{color:var(--text-muted)}
+.dup-actions{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:10px}
+.dup-actions a{color:var(--action);min-height:44px;display:inline-flex;align-items:center}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "customers" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+  <a class="back-link" href="/customers">Customers</a>
+  <section class="card" aria-labelledby="dup-heading">
+    <h1 id="dup-heading">Possible duplicate customers</h1>
+    <p class="dup-muted">These records share a phone number, a name or a company. They may be different people. Nothing is merged until you review a pair and confirm.</p>
+    {{ with .CustomerMerge.Error }}<p class="alert alert-error" role="alert">{{ . }}</p>{{ end }}
+    {{ with .CustomerMerge.Notice }}<p class="alert alert-notice" role="status">{{ . }}</p>{{ end }}
+    {{ with .CustomerMerge.Pairs }}
+    <ul class="dup-list">
+      {{ range . }}
+      <li>
+        <p class="dup-why">Why: {{ .Reasons }}</p>
+        <div class="dup-pair">
+          {{ template "dup_card" .A }}
+          {{ template "dup_card" .B }}
+        </div>
+        <div class="dup-actions">
+          <a href="/customers/merge?keep={{ .A.ID }}&amp;drop={{ .B.ID }}">Review: keep {{ .A.Name }}</a>
+          <a href="/customers/merge?keep={{ .B.ID }}&amp;drop={{ .A.ID }}">Review: keep {{ .B.Name }}</a>
+        </div>
+      </li>
+      {{ end }}
+    </ul>
+    {{ else }}{{ if not .CustomerMerge.Error }}<p>No possible duplicates found.</p>{{ end }}{{ end }}
+  </section>
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "dup_card" }}
+<div class="dup-card">
+  <h3>{{ .Name }}</h3>
+  {{ with .Email }}<p>{{ . }}</p>{{ end }}
+  {{ with .Phone }}<p>{{ . }}</p>{{ end }}
+  <p class="dup-muted">{{ .Orders }} order{{ if ne .Orders 1 }}s{{ end }} · {{ .Sales }} in sales · customer since {{ .Since }}</p>
+</div>
+{{ end }}
