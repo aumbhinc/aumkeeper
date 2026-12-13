@@ -26,6 +26,7 @@ import (
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -160,6 +161,11 @@ func main() {
 			if !domain.EarlyAccess { // no trial ends during early access
 				go trials.Run(ctx, time.Minute, time.Hour)
 			}
+
+			// Pickup order emails that couldn't go out at once (#529):
+			// retried with backoff every minute. Safe on every machine.
+			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
+			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
 		}()
 
 	} else {
@@ -648,7 +654,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		pickupRepo = repository.NewPickupWorkflowRepository(repository.New(pool))
 	}
-	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()))
+	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)

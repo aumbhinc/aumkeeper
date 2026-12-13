@@ -97,7 +97,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 				statusURL = pickupStatusURL(baseURL, store.Slug, token)
 			}
 			w.Header().Set("Referrer-Policy", "no-referrer")
-			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, store, o, g, statusURL)
+			view.Emailed = sendCheckoutMail(r.Context(), db, mailer, baseURL, store.WorkspaceID, o.ID, statusURL)
 			// The cart has been ordered: empty it.
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 			renderOrderPlaced(w, http.StatusCreated, view)

@@ -164,6 +164,11 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email) VALUES ($1, $2)`, o.ID, g.Email); err != nil {
 		return domain.Order{}, fmt.Errorf("save pickup contact: %w", err)
 	}
+	// The store alert and the customer's confirmation commit with the
+	// order and are delivered from the queue (#529).
+	if _, err := EnqueuePickupMail(ctx, tx, o.ID, PickupEventStoreReceived, PickupEventReceived); err != nil {
+		return domain.Order{}, err
+	}
 	if err := createPickupOrderTask(ctx, tx, o); err != nil {
 		return domain.Order{}, err
 	}

@@ -71,7 +71,7 @@
   {{ end }}
   {{ if .Notice }}<p>{{ .Notice }}</p>{{ end }}
   {{ $needsInvoice := and .Outstanding (or (eq .Stage "ready") (eq .Stage "collected")) }}
-  {{ if or .NextAction .TaskID .InvoiceID $needsInvoice }}
+  {{ if or .NextAction .TaskID .InvoiceID $needsInvoice .CanResend }}
   <div class="pickup-actions">
     {{ if .NextAction }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
@@ -82,6 +82,11 @@
     {{ if .CanNotify }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <button class="btn" name="action" value="notify">Send ready email</button>
+    </form>
+    {{ end }}
+    {{ if .CanResend }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <button class="btn" name="action" value="resend" aria-label="Resend undelivered email for {{ .Code }}">Resend email</button>
     </form>
     {{ end }}
     {{ if eq .Stage "ready" }}
