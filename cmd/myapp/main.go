@@ -499,7 +499,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
-	if os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "" {
+	// Aum drafts field values on every page (#604): on whenever a Claude key
+	// is set, unless AUM_GUIDE=off. Tight per-visitor and daily limits.
+	if render.AumDrafting() {
 		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")

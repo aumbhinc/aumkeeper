@@ -1,5 +1,5 @@
 {{/*
-assistant_bar: "Ask or tell AumKeeper", the command bar (issue 570).
+assistant_bar: Aum on the dashboard, the command bar (issues 570, 604).
 
   {{ template "assistant_bar" .Dashboard }}
 
@@ -11,8 +11,8 @@ script is /static/js/assistant.js.
 */}}
 {{ define "assistant_bar" }}
 <link rel="stylesheet" href="/static/css/assistant.css?v=3">
-<section class="ak-ask" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
-  <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Ask or tell AumKeeper</h2>
+<section class="ak-ask" id="aum" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
+  <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Aum</h2>
   <form class="ak-ask-form" novalidate>
     <label class="ak-label" for="ak-ask-text">What do you need?</label>
     <textarea id="ak-ask-text" class="ak-input" name="text" rows="2" maxlength="500" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" aria-describedby="ak-ask-hint ak-ask-mic-status"></textarea>
@@ -31,6 +31,7 @@ script is /static/js/assistant.js.
     {{ end }}
   </div>
   <div class="ak-result" aria-live="polite" tabindex="-1"></div>
+  {{ if .CanManage }}<p class="ak-hint"><a href="/assistant/practice/">Practice sales and invoice scans</a> with sample data.</p>{{ end }}
 </section>
 <script src="/static/js/assistant.js?v=3" defer></script>
 {{ end }}

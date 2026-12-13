@@ -1,301 +1,505 @@
+// Aum: the one assistant on every page (#604).
+//
+// One round button. Focus any field and Aum works on that field: it drafts,
+// tidies or takes dictation into a suggestion, and nothing reaches the field
+// until the person taps Use. With no field focused, Aum answers: the
+// website helper on public pages (/assistant/ask), the command router in a
+// workspace (/assistant/command), local help in a shop.
+//
+// Saying "Aum" wakes it, only after the person turns that on, only while
+// the page is visible, with a visible listening dot.
+//
+// Attributes on this script tag: data-mode (public, workspace, shop),
+// data-ai ("true" when field drafting may call /assistant/guide) and
+// data-endpoint (where general questions go; empty for local help).
+// Answers are written with textContent only, never as HTML.
 (() => {
   if (document.querySelector("aum-guide")) return;
-  const ai = document.currentScript.dataset.ai === "true";
-  const mode = document.currentScript.dataset.mode;
+  const script = document.currentScript;
+  const mode = script?.dataset.mode || "public";
+  const ai = script?.dataset.ai === "true";
+  const endpoint = script?.dataset.endpoint || "";
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const WAKE_KEY = "aum-wake";
+
   const host = document.createElement("aum-guide");
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
- :host{all:initial;font:16px/1.45 system-ui;color:#153e36}
+ :host{all:initial;font-family:var(--font,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);font-size:17px;line-height:1.45;color:var(--text,#0b0c0e)}
  *{box-sizing:border-box}
- button,textarea{font:inherit;color:inherit;border:1px solid #bbcfc8;border-radius:12px;background:white;padding:10px 14px}
- button{min-height:44px;cursor:pointer;font-weight:600;font-size:15px}
- button:hover{background:#e9f8ee}
- .primary{background:#105343;color:white;border:0}
- .primary:hover{background:#196852}
- #open{position:fixed;bottom:calc(88px + env(safe-area-inset-bottom));right:14px;z-index:9999;border-radius:24px;box-shadow:0 3px 14px #102d3430}
- dialog{width:min(390px,94vw);max-height:88dvh;overflow:auto;border:0;border-radius:22px;background:#fff;color:inherit;padding:18px;box-shadow:0 15px 50px #12231c38}
- dialog::backdrop{background:#0c292b55}
- header,footer{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
- strong{font-size:21px}
- p{margin:10px 0}
- textarea{width:100%;margin:8px 0;resize:vertical}
- small{display:block;color:#516660}
- a{color:#115846}
- #chat{max-height:26dvh;overflow:auto;overflow-wrap:anywhere}
- #chat p{background:#eef5f1;border-radius:14px;padding:10px;white-space:pre-wrap}
- #chat .user{background:#153e36;color:white;margin-left:22px}
- [hidden]{display:none}
- @media print{ :host{display:none} }
+ button,textarea{font:inherit;color:inherit}
+ button{min-height:44px;border-radius:999px;border:1px solid var(--line,#e6e8ec);background:var(--bg,#fff);padding:0 18px;cursor:pointer;font-weight:600;font-size:15px}
+ button:hover{background:var(--action-soft,#e8edf8)}
+ button:focus-visible,textarea:focus-visible{outline:3px solid var(--focus,#1e3a8a);outline-offset:2px}
+ .primary{background:var(--action,#1e3a8a);color:var(--on-action,#fff);border-color:transparent}
+ .primary:hover{background:var(--action-hover,#172e6e)}
+ #open{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483000;width:60px;height:60px;padding:0;border-radius:50%;
+   background:var(--action,#1e3a8a);color:var(--on-action,#fff);border:3px solid var(--win,#ffc512);box-shadow:0 6px 20px rgba(15,23,42,.22);
+   font-size:17px;letter-spacing:.02em;transition:transform var(--dur,200ms) var(--ease,ease)}
+ #open:hover{transform:scale(1.05)}
+ #open .dot{position:absolute;top:2px;right:2px;width:12px;height:12px;border-radius:50%;background:var(--brand,#b0262f);border:2px solid var(--bg,#fff)}
+ #open.field::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--action,#1e3a8a);opacity:.35}
+ dialog{width:min(420px,94vw);max-height:88dvh;overflow:auto;border:0;border-radius:var(--radius-lg,20px);padding:20px;background:var(--bg,#fff);color:inherit;box-shadow:0 20px 60px rgba(15,23,42,.28)}
+ dialog::backdrop{background:rgba(15,23,42,.35)}
+ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+ h2{margin:0;font-size:22px;letter-spacing:-.01em}
+ .ctx{margin:4px 0 12px;color:var(--text-muted,#5f6672);font-size:15px}
+ #log{display:grid;gap:8px;max-height:34dvh;overflow:auto;overflow-wrap:anywhere}
+ #log p{margin:0;padding:10px 12px;border-radius:14px;background:var(--action-soft,#e8edf8);white-space:pre-wrap}
+ #log p.me{background:var(--action,#1e3a8a);color:var(--on-action,#fff);margin-left:32px}
+ #log p.bad{background:var(--problem-soft,#fef2f2);color:var(--problem,#b91c1c)}
+ #log a{color:var(--action,#1e3a8a);font-weight:600;display:inline-flex;min-height:44px;align-items:center;margin-right:14px}
+ .jobs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+ .jobs button{font-weight:500}
+ form{margin-top:12px}
+ .box{display:flex;gap:8px;align-items:flex-end;border:1px solid var(--field-border,#8b929d);border-radius:18px;padding:6px 6px 6px 14px}
+ .box:focus-within{outline:3px solid var(--focus,#1e3a8a);outline-offset:1px}
+ textarea{flex:1;border:0;outline:0;resize:none;background:transparent;font-size:17px;padding:8px 0;min-height:44px;max-height:30dvh}
+ textarea:focus-visible{outline:0}
+ #mic,#send{width:44px;padding:0;flex:none}
+ #mic[aria-pressed="true"]{background:var(--brand,#b0262f);color:#fff;border-color:transparent}
+ .hint{margin:8px 2px 0;font-size:15px;color:var(--text-muted,#5f6672);min-height:1.2em}
+ #draft{margin-top:12px;padding:12px;border-radius:16px;background:var(--win-soft,#fff6d6)}
+ #draft textarea{width:100%;background:var(--bg,#fff);border:1px solid var(--field-border,#8b929d);border-radius:12px;padding:10px;margin:6px 0 10px}
+ .row{display:flex;flex-wrap:wrap;gap:8px}
+ footer{margin-top:14px;padding-top:12px;border-top:1px solid var(--line,#e6e8ec);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}
+ label.wake{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+ label.wake input{width:22px;height:22px}
+ small{color:var(--text-muted,#5f6672);font-size:15px}
+ [hidden]{display:none!important}
+ .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ @media (prefers-reduced-motion:reduce){#open{transition:none}#open:hover{transform:none}}
+ @media print{:host{display:none}}
  </style>
- <button id="open" class="primary" aria-haspopup="dialog">✦ Ask Aum</button>
- <dialog aria-labelledby="title"><header><strong id="title">Ask Aum</strong><button id="close">Close</button></header>
- <p id="context"></p><small id="privacy">Local help. No form data is sent.</small>
- <div id="chat" role="log" aria-live="polite"></div>
- <form><textarea id="question" rows="2" maxlength="600" required aria-label="Question" placeholder="How can I get started?"></textarea>
- <footer><button type="button" id="tidy">Tidy text</button><button class="primary">Ask</button></footer></form>
- <div id="draft" hidden><textarea id="suggestion" rows="3" aria-label="Review suggestion"></textarea><button id="apply" class="primary">Use in field</button></div>
+ <button id="open" aria-haspopup="dialog" aria-label="Open Aum">Aum<span class="dot" hidden></span></button>
+ <dialog aria-labelledby="t">
+  <header><h2 id="t">Aum</h2><button id="close" aria-label="Close Aum">Done</button></header>
+  <p class="ctx" id="ctx"></p>
+  <div id="log" role="log" aria-live="polite"></div>
+  <div id="draft" hidden>
+   <label for="sugg"><strong id="sugg-label">Suggestion</strong></label>
+   <textarea id="sugg" rows="3"></textarea>
+   <div class="row"><button id="use" class="primary">Use</button><button id="discard">Discard</button></div>
+  </div>
+  <div class="jobs" id="jobs" role="group" aria-label="Suggestions"></div>
+  <form>
+   <div class="box">
+    <label class="sr" for="q" id="q-label">Ask Aum</label>
+    <textarea id="q" rows="1" maxlength="500" autocomplete="off" enterkeyhint="send"></textarea>
+    <button type="button" id="mic" aria-pressed="false" aria-label="Speak" hidden>🎙</button>
+    <button id="send" class="primary" aria-label="Send">↑</button>
+   </div>
+   <p class="hint" id="hint" role="status"></p>
+  </form>
+  <footer>
+   <label class="wake" id="wake-row" hidden><input type="checkbox" id="wake"> Wake with “Aum”</label>
+   <small id="privacy"></small>
+  </footer>
  </dialog>`;
-  const get = (id) => root.getElementById(id),
-    modal = root.querySelector("dialog"),
-    open = get("open"),
-    q = get("question");
-  let field, original, controller;
-  if (ai) {
-    get("privacy").textContent =
-      "Local help stays here. Ask Claude sends only your question to Anthropic. Leave out private details.";
-    const send = document.createElement("button");
-    send.type = "button";
-    send.textContent = "Ask Claude";
-    root.querySelector("footer").append(send);
-    send.onclick = async () => {
-      const question = q.value.trim();
-      if (!question) return q.focus();
-      controller?.abort();
-      const call = (controller = new AbortController());
-      const draft = !!canApply() && /^draft\s/i.test(question);
-      say(question, true);
-      q.value = "";
-      get("draft").hidden = true;
-      send.disabled = true;
-      send.textContent = "Thinking…";
-      try {
-        const res = await fetch("/assistant/guide", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question, draft }),
-          signal: call.signal,
-        });
-        if (
-          !res.ok ||
-          !res.headers.get("Content-Type")?.startsWith("text/plain")
-        )
-          throw Error();
-        const reply = await res.text();
-        if (!call.signal.aborted) {
-          if (draft) propose(reply);
-          else say(reply);
-        }
-      } catch {
-        if (!call.signal.aborted)
-          say("Claude is unavailable. Try local help or return later.");
-      } finally {
-        send.disabled = false;
-        send.textContent = "Ask Claude";
-      }
-    };
-  }
 
-  function eligible(el) {
-    if (
-      !el?.matches("textarea,input,select") ||
-      el.matches(":disabled,[readonly],[hidden]") ||
-      el.closest("[data-no-assistant]")
-    )
-      return false;
-    if (
-      el.tagName === "INPUT" &&
-      ![
-        "text",
-        "search",
-        "url",
-        "tel",
-        "email",
-        "number",
-        "date",
-        "time",
-        "datetime-local",
-        "month",
-        "week",
-      ].includes(el.type)
-    )
-      return false;
-    const meta = [
-      el.id,
-      el.name,
-      el.autocomplete,
-      el.placeholder,
-      el.getAttribute("aria-label"),
-      el.labels?.[0]?.textContent,
-    ].join(" ");
-    return !/passw|passcode|(?:^|[^a-z])pin(?:[^a-z]|$)|otp|one.time|credit|debit|card|cc-|cvv|cvc|security.code|secret|token|ssn|social.security|tax.?id|routing|bank|account.number|api.?key|verification/i.test(
-      meta,
-    );
-  }
-  function canApply() {
+  const $ = (id) => root.getElementById(id);
+  const modal = root.querySelector("dialog");
+  const open = $("open");
+  const q = $("q");
+  const log = $("log");
+  let field = null; // the input Aum is working on
+  let original = null; // its value when Aum opened
+  let busy = null; // AbortController of the request in flight
+
+  // ---- Which fields Aum may help with ----
+  const SENSITIVE =
+    /passw|passcode|(?:^|[^a-z])pin(?:[^a-z]|$)|otp|one.time|credit|debit|card|cc-|cvv|cvc|security.code|secret|token|ssn|social.security|tax.?id|routing|bank|account.number|api.?key|verification/i;
+  const TEXT_TYPES = ["text", "search", "url", "tel", "email", "number", "date", "time", "datetime-local", "month", "week"];
+  function label(el) {
     return (
-      field &&
-      field.isConnected &&
-      eligible(field) &&
-      field.value === original &&
-      field.tagName !== "SELECT"
+      el.getAttribute("aria-label") ||
+      el.labels?.[0]?.textContent.replace(/\s+/g, " ").trim().slice(0, 60) ||
+      el.placeholder ||
+      el.name ||
+      "this field"
     );
   }
-  function focus(e) {
+  function eligible(el) {
+    if (!el?.matches?.("textarea,input") || el.matches(":disabled,[readonly],[hidden]") || el.closest("[data-no-assistant]"))
+      return false;
+    if (el.tagName === "INPUT" && !TEXT_TYPES.includes(el.type)) return false;
+    return !SENSITIVE.test([el.id, el.name, el.autocomplete, el.placeholder, el.getAttribute("aria-label"), el.labels?.[0]?.textContent].join(" "));
+  }
+  const writable = () => field && field.isConnected && eligible(field) && field.value === original;
+  const prose = () => field && (field.tagName === "TEXTAREA" || ["text", "search"].includes(field.type));
+
+  function track(e) {
     if (e.target === host || modal.open) return;
     field = eligible(e.target) ? e.target : null;
-    open.textContent = field ? "✦ Ask Aum · Field help" : "✦ Ask Aum";
-    open.style.top = "";
-    open.style.bottom = "";
+    open.classList.toggle("field", !!field);
+    open.setAttribute("aria-label", field ? "Open Aum for " + label(field) : "Open Aum");
+    // Never cover the field being typed in.
+    open.style.top = open.style.bottom = "";
     if (field) {
-      const rect = field.getBoundingClientRect(),
-        button = open.getBoundingClientRect();
-      if (rect.bottom >= button.top && rect.top <= button.bottom) {
+      const f = field.getBoundingClientRect(), b = open.getBoundingClientRect();
+      if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left) {
         open.style.top = "12px";
         open.style.bottom = "auto";
       }
     }
   }
-  document.addEventListener("focusin", focus);
-  document.addEventListener("pointerdown", (e) => {
-    if (e.target !== host && !e.target.closest("label")) focus(e);
-  });
-  function say(text, user = false, link) {
+  document.addEventListener("focusin", track);
+
+  // ---- The job each page exists for (jobs to be done) ----
+  function jobs() {
+    const path = location.pathname;
+    if (field) {
+      const name = label(field).toLowerCase();
+      const list = [];
+      if (ai && prose()) list.push(field.value.trim() ? "Improve this" : /descr|note|message|about/.test(name) ? "Write it for me" : "Suggest a value");
+      if (prose() && field.value.trim()) list.push("Tidy");
+      return list;
+    }
+    if (mode === "shop") return ["How does pickup work?", "When do I pay?"];
+    if (mode === "workspace") {
+      if (path.startsWith("/dashboard")) return ["What was my gross profit today?", "Sell 2 green tea for cash"];
+      if (path.startsWith("/addproduct")) return ["How should I price this?"];
+      if (path.startsWith("/addorder")) return ["Sell 2 green tea for cash"];
+      return ["What was my gross profit today?"];
+    }
+    if (path.startsWith("/pricing")) return ["What's included?", "Can I pay in person?"];
+    return ["What does AumKeeper cost?", "Does it fit my shop?", "How do I start?"];
+  }
+  function showJobs() {
+    const box = $("jobs");
+    box.replaceChildren();
+    for (const text of jobs()) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.onclick = () => {
+        if (text === "Tidy") return propose(original.trim().replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n"));
+        if (field) return draft(text === "Improve this" ? "Improve this text. Keep its meaning and facts." : "Write a good value for this field.");
+        q.value = text;
+        ask();
+      };
+      box.append(b);
+    }
+  }
+
+  // ---- Conversation ----
+  function say(text, who) {
     const p = document.createElement("p");
     p.textContent = text;
-    if (user) p.className = "user";
-    if (link) {
-      const a = document.createElement("a");
-      a.href = link[0];
-      a.textContent = link[1];
-      p.append(" ", a);
-    }
-    const log = get("chat");
+    if (who) p.className = who;
     log.append(p);
     log.scrollTop = log.scrollHeight;
+    return p;
   }
-  open.onclick = () => {
-    if (!eligible(field) || !field.isConnected) field = null;
-    original = field?.value;
-    const name =
-      field?.getAttribute("aria-label") ||
-      field?.labels?.[0]?.textContent.trim().slice(0, 60) ||
-      field?.placeholder ||
-      field?.name ||
-      "this field";
-    get("context").textContent = field
-      ? "Help with " + name
+  function links(list) {
+    const safe = (list || []).filter((l) => typeof l?.href === "string" && l.href[0] === "/" && l.href[1] !== "/");
+    if (!safe.length) return;
+    const p = document.createElement("p");
+    for (const l of safe) {
+      const a = document.createElement("a");
+      a.href = l.href;
+      a.textContent = l.label;
+      p.append(a);
+    }
+    log.append(p);
+  }
+  function hint(text) {
+    $("hint").textContent = text || "";
+  }
+
+  function openAum(viaWake) {
+    if (!eligible(field) || !field?.isConnected) field = null;
+    original = field ? field.value : null;
+    log.replaceChildren();
+    $("draft").hidden = true;
+    $("ctx").textContent = field
+      ? "Working on " + label(field) + ". You review before anything changes."
       : mode === "shop"
-        ? "Shopping and checkout help"
-        : "What would you like to do?";
-    get("tidy").hidden =
-      !canApply() || !["text", "textarea", "search"].includes(field.type);
-    get("draft").hidden = true;
-    get("chat").replaceChildren();
+        ? "Help with shopping and pickup."
+        : mode === "workspace"
+          ? "Ask a question or tell me what to record."
+          : "Ask anything about AumKeeper.";
+    $("q-label").textContent = field ? "What should Aum write for " + label(field) + "?" : "Ask Aum";
+    q.placeholder = field ? (ai ? "Say what you want here" : "Say or type the value") : "Ask or tell Aum…";
     q.value = "";
-    q.placeholder = field
-      ? "Ask about this field or draft a value"
-      : "Ask about sales, products or getting started";
-    if (ai && canApply())
-      say("For an editable suggestion, start with “Draft” and tap Ask Claude.");
-    if (field)
-      say(
-        field.tagName === "SELECT"
-          ? "Choose one of the available options."
-          : field.validationMessage ||
-              "Review a suggested value before applying it. You control when the form is saved.",
-      );
-    modal.showModal();
+    hint("");
+    showJobs();
+    if (!modal.open) modal.showModal();
+    q.focus();
+    if (viaWake) {
+      chime();
+      listen();
+    }
+  }
+  function closeAum() {
+    stopListening();
+    busy?.abort();
+    if (modal.open) modal.close();
+    const back = field;
+    field = original = null;
+    open.classList.remove("field");
+    open.style.top = open.style.bottom = "";
+    if (back?.isConnected) back.focus();
+    else open.focus();
+    wakeResume();
+  }
+  open.onclick = () => openAum(false);
+  $("close").onclick = closeAum;
+  modal.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeAum();
+  });
+
+  // ---- Suggestions for a field: nothing changes until Use ----
+  function propose(value) {
+    if (!writable()) return say("The field changed or is gone. Close Aum and try again.", "bad");
+    $("sugg-label").textContent = "Suggestion for " + label(field);
+    $("sugg").value = value;
+    $("draft").hidden = false;
+    $("sugg").focus();
+  }
+  $("discard").onclick = () => {
+    $("draft").hidden = true;
     q.focus();
   };
-  get("close").onclick = closeGuide;
-  modal.oncancel = (event) => {
-    event.preventDefault();
-    closeGuide();
-  };
-  function closeGuide() {
-    modal.close();
-    controller?.abort();
-    get("suggestion").value = "";
-    get("draft").hidden = true;
-    get("chat").replaceChildren();
-    q.value = "";
-    original = null;
-    field = null;
-    open.textContent = "✦ Ask Aum";
-    open.style.top = "";
-    open.style.bottom = "";
-  };
-  function propose(value) {
-    if (!canApply())
-      return say("Reopen Ask Aum on the field you want to edit.");
-    get("suggestion").value = value;
-    get("draft").hidden = false;
-  }
-  get("tidy").onclick = () => propose(original.trim().replace(/[ \t]+/g, " "));
-  get("apply").onclick = () => {
-    if (!canApply()) return say("The field changed. Close and reopen Ask Aum.");
-    const test = field.cloneNode(false),
-      value = get("suggestion").value;
+  $("use").onclick = () => {
+    if (!writable()) return say("The field changed. Close Aum and open it again.", "bad");
+    const value = $("sugg").value;
+    const test = field.cloneNode(false);
     test.value = value;
-    if (
-      !value.trim() ||
-      !test.value ||
-      !test.checkValidity() ||
-      (field.maxLength >= 0 && value.length > field.maxLength)
-    )
-      return say("Check the format and length before applying.");
+    if (!value.trim() || !test.value || !test.checkValidity() || (field.maxLength >= 0 && value.length > field.maxLength))
+      return say("That doesn't fit this field. Check the format and length.", "bad");
     const target = field;
-    closeGuide();
     target.value = test.value;
     target.dispatchEvent(new Event("input", { bubbles: true }));
-    target.focus();
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    field = target;
+    closeAum();
   };
-  root.querySelector("form").onsubmit = async (e) => {
-    e.preventDefault();
-    const text = q.value.trim();
-    if (!text) return;
-    controller?.abort();
-    get("draft").hidden = true;
-    q.value = "";
-    say(text, true);
-    if (/^use |^enter /i.test(text) && canApply())
-      return propose(text.replace(/^\S+\s+/, ""));
-    if (mode === "shop")
-      return say(
-        "Choose an item and quantity, review the cart, then follow the checkout instructions. For changes to an existing order, contact the shop directly.",
-      );
-    if (mode === "workspace") {
-      if (/sale|order/i.test(text))
-        return say(
-          "Review products and quantities before saving a sale.",
-          false,
-          ["/addorder", "New order"],
-        );
-      if (/inventory|product|stock/i.test(text))
-        return say("Check your catalog and available stock.", false, [
-          "/products",
-          "Products",
-        ]);
-      if (/profit|revenue|balance/i.test(text))
-        return say(
-          "Owners and admins can check current figures under Ask Aum.",
-          false,
-          ["/dashboard#ask-aum", "Dashboard"],
-        );
+
+  async function post(url, body) {
+    busy?.abort();
+    const call = (busy = new AbortController());
+    const timer = setTimeout(() => call.abort(), 30000);
+    $("send").disabled = true;
+    const thinking = say("…");
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/plain" },
+        body: JSON.stringify(body),
+        signal: call.signal,
+      });
+      if (res.status === 429) throw Object.assign(Error(), { kind: "busy" });
+      return res;
+    } finally {
+      clearTimeout(timer);
+      thinking.remove();
+      $("send").disabled = false;
     }
-    if (/profit|margin/i.test(text))
-      return say("Estimate margin from your selling price and cost.", false, [
-        "/tools/profit-margin-calculator",
-        "Margin calculator",
-      ]);
-    if (/plan|start/i.test(text))
-      return say("Outline your business and build a plan.", false, [
-        "/tools/business-plan-generator",
-        "Business plan",
-      ]);
-    if (/who|industr|business/i.test(text))
-      return say("Explore examples by business type.", false, [
-        "/for",
-        "Who AumKeeper helps",
-      ]);
-    if (canApply())
-      return say(
-        "Type “Use ” followed by a value to preview it here. No form will be submitted.",
-      );
-    say("Find setup instructions and answers about AumKeeper.", false, [
-      "/help",
-      "Help center",
-    ]);
+  }
+
+  async function draft(request) {
+    if (!writable()) return say("The field changed or is gone. Close Aum and try again.", "bad");
+    if (!ai) return propose(request); // dictation and typing become the suggestion
+    const context = "Field: " + label(field) + ".\nCurrent value: " + (original || "(empty)") + "\nRequest: " + request;
+    try {
+      const res = await post("/assistant/guide", { question: context.slice(0, 600), draft: true });
+      const text = res.ok ? (await res.text()).trim() : "";
+      if (!text) return say("I need a little more to go on. Say what it's for, or type it yourself.");
+      propose(text);
+    } catch (e) {
+      if (e.name !== "AbortError") say(e.kind === "busy" ? "That's a lot at once. Wait a minute." : "Aum can't reach AI right now. You can still type or dictate.", "bad");
+    }
+  }
+
+  async function ask() {
+    const text = q.value.trim();
+    if (!text) return q.focus();
+    q.value = "";
+    say(text, "me");
+    if (field) return draft(text);
+    if (!endpoint) return local(text);
+    try {
+      const res = await post(endpoint, { text });
+      const r = await res.json().catch(() => ({ kind: "error", message: "Something went wrong on our side. Try again." }));
+      const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
+      if (!r.message) p.remove();
+      const extra = [...(r.links || []), ...(r.profit?.sources || [])];
+      if (r.draft?.id) extra.unshift({ label: "Review and confirm", href: "/dashboard?draft=" + encodeURIComponent(r.draft.id) + "#aum" });
+      else if (r.kind === "sale_draft" || r.kind === "invoice_draft") extra.unshift({ label: "Open in Aum on the dashboard", href: "/dashboard#aum" });
+      links(extra);
+    } catch (e) {
+      if (e.name !== "AbortError") say(e.kind === "busy" ? "That's a lot of questions. Wait a minute." : "No connection, or it took too long. Try again.", "bad");
+    }
+  }
+  root.querySelector("form").onsubmit = (e) => {
+    e.preventDefault();
+    stopListening();
+    ask();
   };
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      root.querySelector("form").requestSubmit();
+    }
+  });
+
+  // Local answers when there is no AI endpoint (and always in a shop).
+  function local(text) {
+    const t = text.toLowerCase();
+    if (mode === "shop") {
+      if (/pay|price|cost|card|cash/.test(t)) return say("You pay the store when you pick up your order. Nothing is charged online.");
+      return say("Choose items, review your cart, then place the order for pickup. To change an order, contact the store.");
+    }
+    if (/cost|price|plan/.test(t)) return say("Pricing has the plans."), links([{ label: "See pricing", href: "/pricing" }]);
+    if (/margin|profit/.test(t)) return say("Work out margin from price and cost."), links([{ label: "Margin calculator", href: "/tools/profit-margin-calculator" }]);
+    if (/sale|order|sell/.test(t) && mode === "workspace") return say("Start a sale here."), links([{ label: "New order", href: "/addorder" }]);
+    say("Help has setup guides and answers.");
+    links([{ label: "Help", href: "/help" }]);
+  }
+
+  // ---- Voice: dictation, and the optional "Aum" wake word ----
+  let rec = null; // dictation
+  function listen() {
+    if (!Rec || rec) return;
+    stopWake();
+    rec = new Rec();
+    rec.lang = document.documentElement.lang || "en-US";
+    rec.interimResults = true;
+    const base = q.value.trim();
+    rec.onresult = (e) => {
+      let said = "";
+      for (const r of e.results) said += r[0].transcript;
+      q.value = (base ? base + " " : "") + said.trim();
+    };
+    rec.onerror = (e) =>
+      hint(
+        {
+          "not-allowed": "The microphone is off for this site. You can type instead.",
+          "no-speech": "I didn't hear anything. Tap the mic to try again.",
+          "audio-capture": "No microphone found. You can type instead.",
+          network: "Voice needs a connection. You can type instead.",
+        }[e.error] || "Voice stopped. You can type instead.",
+      );
+    rec.onend = () => {
+      rec = null;
+      $("mic").setAttribute("aria-pressed", "false");
+      if ($("hint").textContent === "Listening…") hint(q.value.trim() ? "Check the words, then send." : "");
+    };
+    $("mic").setAttribute("aria-pressed", "true");
+    hint("Listening…");
+    try {
+      rec.start();
+    } catch {
+      rec.onend();
+    }
+  }
+  function stopListening() {
+    rec?.stop();
+  }
+  if (Rec) {
+    $("mic").hidden = false;
+    $("mic").onclick = () => (rec ? stopListening() : listen());
+  }
+
+  // A soft "Aum" tone: a low fundamental with gentle overtones.
+  function chime() {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext;
+      if (!A) return;
+      const ctx = new A(), now = ctx.currentTime, out = ctx.createGain();
+      ctx.resume?.();
+      out.gain.setValueAtTime(0.0001, now);
+      out.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
+      out.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+      out.connect(ctx.destination);
+      for (const [f, g] of [[136.1, 1], [272.2, 0.5], [408.3, 0.25]]) {
+        const o = ctx.createOscillator(), v = ctx.createGain();
+        o.frequency.value = f;
+        v.gain.value = g;
+        o.connect(v).connect(out);
+        o.start(now);
+        o.stop(now + 1.15);
+      }
+      setTimeout(() => ctx.close(), 1400);
+    } catch {}
+  }
+
+  let wake = null;
+  const WAKE = /(?:^|\s)(?:hey\s+|ok\s+)?(?:aum|om|ohm|aom|aum\.)(?=\s|$|[,.!?])/i;
+  const wakeOn = () => {
+    try {
+      return localStorage.getItem(WAKE_KEY) === "on";
+    } catch {
+      return false;
+    }
+  };
+  function startWake() {
+    if (!Rec || wake || rec || modal.open || document.hidden || !wakeOn()) return;
+    wake = new Rec();
+    wake.lang = document.documentElement.lang || "en-US";
+    wake.continuous = true;
+    wake.interimResults = true;
+    wake.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const said = e.results[i][0].transcript;
+        if (WAKE.test(said)) {
+          const rest = said.replace(WAKE, " ").trim();
+          stopWake();
+          field = eligible(document.activeElement) ? document.activeElement : field;
+          openAum(true);
+          if (rest) q.value = rest;
+          return;
+        }
+      }
+    };
+    wake.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") setWake(false);
+    };
+    wake.onend = () => {
+      wake = null;
+      open.querySelector(".dot").hidden = true;
+      setTimeout(startWake, 800); // keep listening while the page is open
+    };
+    try {
+      wake.start();
+      open.querySelector(".dot").hidden = false;
+      open.title = "Aum is listening for its name";
+    } catch {
+      wake = null;
+    }
+  }
+  function stopWake() {
+    if (!wake) return;
+    const w = wake;
+    wake = null;
+    w.onend = null;
+    w.abort();
+    open.querySelector(".dot").hidden = true;
+    open.title = "";
+  }
+  const wakeResume = () => setTimeout(startWake, 400);
+  function setWake(on) {
+    try {
+      localStorage.setItem(WAKE_KEY, on ? "on" : "off");
+    } catch {}
+    $("wake").checked = on;
+    if (!on) stopWake();
+  }
+  if (Rec && mode !== "shop") {
+    $("wake-row").hidden = false;
+    $("wake").checked = wakeOn();
+    $("wake").onchange = () => {
+      setWake($("wake").checked);
+      hint($("wake").checked ? "Say “Aum” any time this page is open. The red dot shows Aum is listening." : "Aum no longer listens for its name.");
+    };
+    document.addEventListener("visibilitychange", () => (document.hidden ? stopWake() : wakeResume()));
+    wakeResume();
+  }
+
+  $("privacy").textContent =
+    endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.";
 })();

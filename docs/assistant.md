@@ -67,26 +67,25 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 - Per-business usage metering and limits for billing.
 - Photo entry (#566); supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
 
-## Website helper (public pages)
+## Aum: one assistant on every page (#604)
 
-Tracking: #595. An **Ask** button on every page that uses the shared site footer (home, features, who it's for, tools, help). It never appears on merchant storefronts or app pages. It opens the same text-and-dictation box and posts to `POST /assistant/ask` with `{"text": "..."}`.
+There is one assistant, **Aum**. `static/js/ask-aum.js` puts one round Aum button on every page: public, workspace and storefront. The shared renderer adds it to every full page, and the commerce templates load it in shop mode.
 
-- No sign-in and no business data. Answers come only from a fact sheet built from the same feature, industry and plan data as the public pages (`handlers.PublicFacts`), so they can't drift apart. Links may only be public pages from `handlers.PublicPages`.
-- Questions are not stored or logged. The box asks visitors not to share personal details.
-- Limits: 300-character questions, short answers, 6 per minute and 40 per day per visitor, and 2,000 a day site-wide. Over the cap, it points to Help.
-- On when `ANTHROPIC_API_KEY` is set; turn it off alone with `PUBLIC_ASSISTANT=off`. `PUBLIC_ASSISTANT_MODEL` picks the model (default `claude-opus-5-5`). The prompt and fact sheet are cached between visitors.
+- **On a field.** Focus an input and open Aum. It works on that field: it can draft a value (AI), improve or tidy the existing text, or take dictation. The result appears as a suggestion, and nothing reaches the field until the person taps **Use**. Use checks the field's own validation and length, then fires `input` and `change`. Passwords, card, bank, tax ID, PIN and similar fields are excluded, and so is anything inside `data-no-assistant`.
+- **No field focused.**
+  - Public pages: questions go to the website helper (`POST /assistant/ask`). It has no sign-in, no business data, and per-visitor and site-wide limits.
+  - Workspace: questions go to the command router (`POST /assistant/command`). A sale draft links to `/dashboard?draft=ID#aum`, where the dashboard's Aum bar opens it for review and confirmation.
+  - Storefronts: local shopping help only.
+  - With no AI key: local help everywhere.
+- **Jobs first.** Aum opens with two or three suggestions for the job of the page (Christensen's jobs to be done), not a blank chat. A field gets "Write it for me" or "Improve this" and "Tidy". The dashboard gets "What was my gross profit today?". Public pages get "What does AumKeeper cost?".
+- **Voice.** The mic dictates into the box, and the person checks the words before sending.
+- **Wake word.** "Wake with “Aum”" is off by default and saved per browser. When on, Aum listens for its name only while the page is visible, and shows a red dot while listening. When it hears "Aum", it plays a soft Aum tone, opens on the focused field (if any) and starts dictation. Browser speech recognition may send audio to the browser maker (Chrome does), which is why it is opt-in. Shops don't offer it.
+- **Dashboard.** The command bar is titled Aum (`#aum`) and is the only ask box. The quick-answer card shows only when AI is off.
 
+### Drafting with AI
 
-## Ask Aum launcher
+`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
 
-Full HTML pages rendered through the shared renderer load the floating guide. Storefront and checkout templates load a local shopping guide. The launcher switches to field help on focus. Add `data-no-assistant` to a control or an ancestor to exclude it. Passwords, hidden inputs and recognized sensitive fields are excluded. Select menus get guidance only. Field edits require a separate review and apply step. Applying dispatches an input event, so normal page validation and any existing input handlers still run.
-
-Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`. Its stock and money values exist in the browser tab until reload. Test invoice images are resized by the browser and processed by Tesseract on the server. The Docker image includes English OCR. Use synthetic data.
-
-### Optional Claude guide
-
-Leave `ENABLE_AUM_GUIDE` unset for local help. When both `ENABLE_AUM_GUIDE=1` and `ANTHROPIC_API_KEY` are set, the public guide endpoint accepts up to 600 characters per question. The guide uses the existing ASSISTANT_MODEL setting. Each explicit Ask Claude request sends only the question and a draft flag to the server. There is no conversation history, page content or automatic field upload. The server passes the question to Claude with a fixed instruction and has no business tools. Do not enter private data. Replies are plain text. Start with “Draft” while editing a supported field to request an editable value.
-
-Enabling this public endpoint incurs provider costs. Limits are five requests per address per minute and 500 per 24-hour window across the rate limiter store. The existing workspace command endpoint has separate activation rules. The practice shop, store PIN sessions marked as store accounts and commerce templates use local help only.
+Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`.
 
 Run `python examples/ask-aum/check_guide.py` with Playwright and Chromium to test the launcher with intercepted network calls.

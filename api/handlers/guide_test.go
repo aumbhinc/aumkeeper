@@ -38,7 +38,7 @@ func TestGuideBudgetAndInput(t *testing.T) {
 	}
 }
 func TestGuideDocuments(t *testing.T) {
-	t.Setenv("ENABLE_AUM_GUIDE", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	r := featureRenderer(t)
 	for _, page := range []string{"home", "dashboard", "addproduct"} {
 		rec := httptest.NewRecorder()
@@ -49,5 +49,38 @@ func TestGuideDocuments(t *testing.T) {
 		if page == "dashboard" && !strings.Contains(rec.Body.String(), "/assistant/practice/") {
 			t.Error("missing practice link")
 		}
+		if !strings.Contains(rec.Body.String(), `data-endpoint=""`) {
+			t.Errorf("%s: without a key Aum must use local help", page)
+		}
+	}
+}
+
+// With a key, Aum asks the command router in a workspace, the website
+// helper on public pages, and nothing for store logins (#604).
+func TestAumEndpoints(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	t.Setenv("PUBLIC_ASSISTANT", "")
+	t.Setenv("AUM_GUIDE", "")
+	r := featureRenderer(t)
+	for _, tc := range []struct {
+		name    string
+		account render.AccountBar
+		want    string
+	}{
+		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop"}, `data-mode="workspace" data-ai="true" data-endpoint="/assistant/command"`},
+		{"public", render.AccountBar{}, `data-mode="public" data-ai="true" data-endpoint="/assistant/ask"`},
+		{"store login", render.AccountBar{Email: "s@example.org", WorkspaceName: "Shop", Store: true}, `data-ai="false" data-endpoint=""`},
+	} {
+		rec := httptest.NewRecorder()
+		r.OK(rec, "home", &render.RenderData{Account: tc.account})
+		if body := rec.Body.String(); strings.Count(body, "ask-aum.js") != 1 || !strings.Contains(body, tc.want) {
+			t.Errorf("%s: want %s", tc.name, tc.want)
+		}
+	}
+	t.Setenv("PUBLIC_ASSISTANT", "off")
+	rec := httptest.NewRecorder()
+	r.OK(rec, "home", &render.RenderData{})
+	if !strings.Contains(rec.Body.String(), `data-mode="public" data-ai="true" data-endpoint=""`) {
+		t.Error("PUBLIC_ASSISTANT=off should keep public questions local")
 	}
 }
