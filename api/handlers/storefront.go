@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// storefrontView is the catalog page, for customers or the owner's preview.
+type storefrontView struct {
+	Store    repository.Storefront
+	Products []repository.PublicProduct
+	Ordering bool
+	Next     int
+	// Preview is the owner's read-only preview: no cart, and a banner
+	// saying whether customers can see the store.
+	Preview bool
+	// PhotoBase is the path product pictures are served under.
+	PhotoBase string
+}
+
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -48,12 +61,8 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := struct {
-			Store    repository.Storefront
-			Products []repository.PublicProduct
-			Ordering bool
-			Next     int
-		}{Store: store, Products: products, Ordering: ordering}
+		view := storefrontView{Store: store, Products: products, Ordering: ordering,
+			PhotoBase: "/shop/" + store.Slug + "/photo/"}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 		}

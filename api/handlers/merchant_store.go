@@ -21,10 +21,21 @@ type merchantStoreView struct {
 	StoreAddress string
 	// ShopDomain builds the live address preview; Saved confirms a save.
 	ShopDomain string
-	Saved      bool
-	Error      string
-	Ordering   bool
+	// Notice confirms what the last action did ("Saved.", "Your store
+	// is live.", "Your store is now private.").
+	Notice   string
+	Error    string
+	Ordering bool
+	// Products is how many products customers would see.
+	Products int
 	repository.Storefront
+}
+
+// onlineStoreNotices confirm the resulting state after each action.
+var onlineStoreNotices = map[string]string{
+	"1":       "Saved. Whether customers can see your store has not changed.",
+	"live":    "Your store is live. Customers can see it now.",
+	"private": "Your store is now private. Customers can't see it, and you can still preview it.",
 }
 
 // ordering says whether shoppers can place orders on this server.
@@ -58,7 +69,25 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
-			s := repository.Storefront{WorkspaceID: ws, Slug: strings.TrimSpace(r.PostForm.Get("slug")), DisplayName: strings.TrimSpace(r.PostForm.Get("name")), Description: r.PostForm.Get("description"), ContactEmail: strings.TrimSpace(r.PostForm.Get("email")), Enabled: r.PostForm.Get("enabled") == "yes"}
+			// Going live and making private are their own actions, so
+			// saving the details below never changes what customers see.
+			if action := r.PostForm.Get("action"); action == "publish" || action == "unpublish" {
+				live := action == "publish"
+				err := repository.SetStorefrontLive(r.Context(), db, ws, live)
+				switch {
+				case errors.Is(err, pgx.ErrNoRows):
+					http.Redirect(w, r, "/online-store", http.StatusSeeOther)
+				case err != nil:
+					log.Printf("storefront publish failed workspace=%d error_type=%T", ws, err)
+					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+				case live:
+					http.Redirect(w, r, "/online-store?saved=live", http.StatusSeeOther)
+				default:
+					http.Redirect(w, r, "/online-store?saved=private", http.StatusSeeOther)
+				}
+				return
+			}
+			s := repository.Storefront{WorkspaceID: ws, Slug: strings.TrimSpace(r.PostForm.Get("slug")), DisplayName: strings.TrimSpace(r.PostForm.Get("name")), Description: r.PostForm.Get("description"), ContactEmail: strings.TrimSpace(r.PostForm.Get("email"))}
 			s.Slug = strings.ToLower(s.Slug)
 			showError := func(status int, message string) {
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
@@ -67,7 +96,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				showError(http.StatusBadRequest, "Enter a store name and a URL identifier using lowercase letters, numbers or hyphens.")
 				return
 			}
-			if err := repository.SaveStorefront(r.Context(), db, ws, s); err != nil {
+			if err := repository.SaveStorefrontDetails(r.Context(), db, ws, s); err != nil {
 				var pgErr *pgconn.PgError
 				if errors.As(err, &pgErr) {
 					log.Printf("storefront save failed workspace=%d sqlstate=%s constraint=%s", ws, pgErr.Code, pgErr.ConstraintName)
@@ -88,19 +117,27 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			http.Redirect(w, r, "/online-store?saved=1", http.StatusSeeOther)
 			return
 		}
-		s := repository.Storefront{WorkspaceID: ws}
-		err := db.QueryRow(r.Context(), `SELECT slug,display_name,description,contact_email,enabled FROM storefronts WHERE workspace_id=$1`, ws).Scan(&s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s, err := repository.OwnerStorefront(r.Context(), db, ws)
+		if errors.Is(err, pgx.ErrNoRows) {
+			s, err = repository.Storefront{WorkspaceID: ws}, nil
+		}
+		if err != nil {
 			http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := merchantStoreView{Storefront: s, Saved: r.URL.Query().Get("saved") == "1"}
-		if s.Enabled {
+		view := merchantStoreView{Storefront: s, Notice: onlineStoreNotices[r.URL.Query().Get("saved")]}
+		if s.Slug != "" {
+			// The address is shown while hidden too, so the owner knows
+			// where the store will be.
 			view.StoreURL = "/shop/" + s.Slug
 			if shopDomain != "" {
 				view.StoreURL = "https://" + s.Slug + "." + shopDomain + view.StoreURL
 			}
 			view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
+			if view.Products, err = repository.StorefrontProductCount(r.Context(), db, ws); err != nil {
+				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		renderPage(http.StatusOK, view)
 	})

@@ -15,41 +15,44 @@
         </div>
     </header>
 
-    {{ if .Saved }}<p class="commerce-notice commerce-saved" role="status">Saved.</p>{{ end }}
+    {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
 
-    {{ if .StoreURL }}
-    <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
-        <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>{{ if .Ordering }}Your store is live{{ else }}Catalog is live{{ end }}</p>
-        <a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>
-        <div class="commerce-actions">
-            <a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
-            <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share link</button>
-            <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
-        </div>
-    </section>
-    {{ else if .Error }}
+    {{ if .Error }}
     {{ else if .Slug }}
     <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
-        <p class="store-state hidden-store" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>Your store is hidden</p>
-        <p class="commerce-muted">Customers can't see it yet. Put it live when your products are ready.</p>
+        {{ if .Enabled }}
+        <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>Live: customers can see your store</p>
+        {{ else }}
+        <p class="store-state hidden-store" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>Private: only you can see your store</p>
+        {{ end }}
+        <p class="commerce-muted">{{ if .Enabled }}Address:{{ else }}When it's live, it will be at:{{ end }}
+            {{ if .Enabled }}<a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ else }}<span class="store-address">{{ .StoreAddress }}</span>{{ end }}</p>
+        <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
         <div class="commerce-actions">
-            <form method="post">
-                <input type="hidden" name="name" value="{{ .DisplayName }}">
-                <input type="hidden" name="slug" value="{{ .Slug }}">
-                <input type="hidden" name="description" value="{{ .Description }}">
-                <input type="hidden" name="email" value="{{ .ContactEmail }}">
-                <input type="hidden" name="enabled" value="yes">
-                <button class="commerce-button">Put my store live</button>
-            </form>
+            <a class="commerce-button{{ if .Enabled }} commerce-secondary{{ end }}" href="/online-store/preview" target="_blank" rel="noopener">Preview as a customer<span class="commerce-sr-only"> (opens in a new tab)</span></a>
+            {{ if .Enabled }}
+            <a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
+            <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share link</button>
+            {{ end }}
             <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
         </div>
+        <form method="post" class="store-visibility">
+            {{ if .Enabled }}
+            <input type="hidden" name="action" value="unpublish">
+            <button class="commerce-button commerce-secondary" data-confirm="Make your store private? Customers won't be able to see it or order until you put it live again.">Make store private</button>
+            {{ else }}
+            <input type="hidden" name="action" value="publish">
+            <button class="commerce-button" data-confirm="{{ if .Products }}Put your store live? Customers will be able to see it at {{ .StoreAddress }}.{{ else }}Put your store live with no products? Customers will see an empty store.{{ end }}">Put my store live</button>
+            {{ end }}
+        </form>
     </section>
     {{ else }}
     <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
-        <h2 id="store-state">Get your store online in two steps</h2>
+        <h2 id="store-state">Get your store online in three steps</h2>
         <ol class="store-steps">
-            <li>Name your store and pick its web address below, then save.</li>
-            <li>Choose which products customers can order.</li>
+            <li>Name your store and pick its web address below, then save. It stays private.</li>
+            <li>Choose which products customers can order, and preview the store.</li>
+            <li>Put it live when you're ready.</li>
         </ol>
     </section>
     {{ end }}
@@ -76,11 +79,8 @@
             <span>Email for customer questions <span class="commerce-optional">(optional)</span></span>
             <input type="email" name="email" maxlength="254" autocomplete="email" value="{{ .ContactEmail }}">
         </label>
-        <label class="commerce-check">
-            <input type="checkbox" name="enabled" value="yes" {{ if or .Enabled (not .Slug) }}checked{{ end }}>
-            Show my store to customers
-        </label>
-        <div class="commerce-actions"><button class="commerce-button">Save</button></div>
+        <p class="commerce-muted">Saving these details doesn't change whether customers can see your store.</p>
+        <div class="commerce-actions"><button class="commerce-button">Save details</button></div>
     </form>
 </main>
 <script>
@@ -93,6 +93,11 @@ if (share && (navigator.share || navigator.clipboard)) {
         navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
     });
 }
+document.querySelectorAll("button[data-confirm]").forEach(function (b) {
+    b.form.addEventListener("submit", function (e) {
+        if (!window.confirm(b.getAttribute("data-confirm"))) e.preventDefault();
+    });
+});
 var slug = document.getElementById("store-slug"), preview = document.getElementById("store-url-preview");
 if (slug && preview) {
     slug.addEventListener("input", function () {

@@ -1,0 +1,105 @@
+package repository
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The functions in this file serve the owner's own store pages. They take a
+// workspace ID from an authorized owner session, never from a public
+// request, and work whether or not the store is live.
+
+// SaveStorefrontDetails saves the store's name, address, description and
+// contact email without changing whether it is live. A new store starts
+// hidden, so saving details never publishes it.
+func SaveStorefrontDetails(ctx context.Context, db CommerceDB, workspaceID int, s Storefront) error {
+	if workspaceID <= 0 || s.WorkspaceID != workspaceID {
+		return errors.New("invalid storefront workspace")
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email, enabled)
+		VALUES ($1,$2,$3,$4,$5,FALSE)
+		ON CONFLICT (workspace_id) DO UPDATE SET slug=EXCLUDED.slug,
+		display_name=EXCLUDED.display_name, description=EXCLUDED.description,
+		contact_email=EXCLUDED.contact_email, updated_at=now()
+	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail)
+	return err
+}
+
+// SetStorefrontLive puts the workspace's store live or makes it private.
+// It returns pgx.ErrNoRows if the workspace has no store yet.
+func SetStorefrontLive(ctx context.Context, db CommerceDB, workspaceID int, live bool) error {
+	if workspaceID <= 0 {
+		return errors.New("invalid storefront workspace")
+	}
+	tag, err := db.Exec(ctx, `UPDATE storefronts SET enabled=$2, updated_at=now() WHERE workspace_id=$1`, workspaceID, live)
+	if err == nil && tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return err
+}
+
+// OwnerStorefront returns the workspace's store, live or hidden
+// (pgx.ErrNoRows if there is none).
+func OwnerStorefront(ctx context.Context, db StorefrontQueryer, workspaceID int) (Storefront, error) {
+	var s Storefront
+	err := db.QueryRow(ctx, `
+		SELECT workspace_id, slug, display_name, description, contact_email, enabled
+		FROM storefronts WHERE workspace_id = $1
+	`, workspaceID).Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled)
+	return s, err
+}
+
+// StorefrontProductCount is how many products customers would see in the
+// workspace's store.
+func StorefrontProductCount(ctx context.Context, db StorefrontQueryer, workspaceID int) (int, error) {
+	var n int
+	err := db.QueryRow(ctx, `
+		SELECT count(*) FROM products
+		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
+	`, workspaceID).Scan(&n)
+	return n, err
+}
+
+// PreviewCatalog is PublicCatalog for the owner's preview: the same
+// products, prices and pickup details, also while the store is hidden.
+func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int) ([]PublicProduct, error) {
+	rows, err := db.Query(ctx, `
+		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
+		p.online_pickup,p.online_delivery,p.online_shipping,
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0)
+		FROM products p
+		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
+		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'
+		AND p.online_price IS NOT NULL AND p.id>$2
+		ORDER BY p.id LIMIT 100
+	`, workspaceID, afterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PublicProduct, 0)
+	for rows.Next() {
+		var p PublicProduct
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// PreviewPhoto is PublicPhoto for the owner's preview: a published
+// product's picture in the owner's own workspace, also while the store is
+// hidden. pgx.ErrNoRows otherwise.
+func PreviewPhoto(ctx context.Context, db CommerceDB, workspaceID, productID int) (data []byte, contentType string, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(i.thumb,i.data), CASE WHEN i.thumb IS NULL THEN i.content_type ELSE 'image/jpeg' END
+		FROM product_images i
+		JOIN products p ON p.id=i.product_id AND p.workspace_id=i.workspace_id
+		WHERE p.workspace_id=$1 AND p.id=$2 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+	`, workspaceID, productID).Scan(&data, &contentType)
+	return data, contentType, err
+}

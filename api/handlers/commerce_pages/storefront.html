@@ -2,19 +2,26 @@
 <html lang="en">
 <head>
     {{ template "commerce_head" }}
-    <title>{{ .Store.DisplayName }} | Online store</title>
+    <title>{{ if .Preview }}Preview: {{ end }}{{ .Store.DisplayName }} | Online store</title>
+    {{ if .Preview }}<meta name="robots" content="noindex">{{ end }}
 </head>
 <body>
+{{ if .Preview }}
+<div class="commerce-notice store-preview-banner" role="status">
+    <strong>Preview.</strong> {{ if .Store.Enabled }}This is what customers see now.{{ else }}Only you can see this. Your store is private until you put it live.{{ end }}
+    Nothing can be ordered from the preview. <a class="commerce-link" href="/online-store">Back to store settings</a>
+</div>
+{{ end }}
 <main class="commerce-page">
     <header class="commerce-heading commerce-shop-head">
         <div>
             <h1>{{ .Store.DisplayName }}</h1>
             {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
         </div>
-        <a class="commerce-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart</a>
+        {{ if not .Preview }}<a class="commerce-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart</a>{{ end }}
     </header>
 
-    <form class="commerce-stack" method="post" action="/shop/{{ .Store.Slug }}/cart" aria-labelledby="products-heading">
+    <form class="commerce-stack" {{ if not .Preview }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
         <div>
             <h2 id="products-heading">{{ if .Ordering }}Order for pickup{{ else }}Products{{ end }}</h2>
             <p class="commerce-muted">{{ if .Ordering }}Pay when your order is ready.{{ else }}Browse the catalog. Pickup orders are currently off.{{ end }}</p>
@@ -23,7 +30,7 @@
             {{ range .Products }}
             <article class="commerce-product">
                 {{ if .PhotoVersion }}
-                <img class="commerce-photo" src="/shop/{{ $.Store.Slug }}/photo/{{ .ID }}?v={{ .PhotoVersion }}" alt="" loading="lazy" decoding="async">
+                <img class="commerce-photo" src="{{ $.PhotoBase }}{{ .ID }}?v={{ .PhotoVersion }}" alt="" loading="lazy" decoding="async">
                 {{ else }}
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
@@ -38,11 +45,11 @@
                 </div>
             </article>
             {{ else }}
-            <p class="commerce-card">Nothing is for sale online yet. Please check back soon.</p>
+            <p class="commerce-card">Nothing is for sale online yet. Please check back soon.{{ if $.Preview }} <a class="commerce-link" href="/online-store/products">Choose products to sell</a>{{ end }}</p>
             {{ end }}
         </div>
         {{ if .Products }}
-        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart">Add to cart</button></div>
+        <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>
     {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
