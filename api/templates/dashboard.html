@@ -107,7 +107,13 @@ body.nav-open{overflow:hidden}
 .banner.warn .badge-ic{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
 .banner.ended .badge-ic{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
 .banner .btn{flex:none}
-#pickup-alert .btn{min-height:44px}
+.order-alert-settings summary{display:flex;min-height:44px;align-items:center;gap:12px;padding:0 12px;border-radius:10px;cursor:pointer}
+.order-alert-settings summary:hover{background:var(--fill-2)}
+.order-alert-settings summary::-webkit-details-marker{display:none}
+.order-alert-settings summary .ic{color:var(--label-2)}
+.order-alert-controls{display:grid;gap:8px;padding:0 12px 8px}
+.order-alert-controls p{font-size:14px;margin:0;color:var(--label-2)}
+.order-alert-controls .btn{min-height:44px}
 .pickup-action .badge-ic{background:color-mix(in srgb,var(--problem) 12%,var(--card));color:var(--problem)}
 .pickup-action strong{color:var(--problem)}
 .pickup-action .txt span{display:block}
@@ -248,6 +254,8 @@ a.row:active{background:var(--fill-2)}
 .m-tabs{position:fixed;z-index:30;left:0;right:0;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 4px var(--safe-b);background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep)}
 .m-tabs a,.m-tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;justify-content:center;border:0;background:none;font-size:13px;font-weight:500;color:var(--label-3);cursor:pointer}
 .m-tabs .ic{width:25px;height:25px}
+.orders-nav-icon{position:relative;display:inline-flex}
+.orders-nav-count{position:absolute;top:-7px;left:calc(100% - 5px);min-width:18px;height:18px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--problem-soft);color:var(--problem);border:1px solid var(--problem);font:700 11px/1 var(--font);font-variant-numeric:tabular-nums}
 .m-tabs [aria-current=page]{color:var(--tint)}
 @media (min-width:1024px){ .m-tabs{display:none} }
 @media (max-height:480px) and (orientation:landscape){ .m-tabs a,.m-tabs button{min-height:40px;font-size:0;gap:0} .m-tabs .ic{width:22px;height:22px} }
@@ -280,7 +288,7 @@ a.row:active{background:var(--fill-2)}
       <a href="/products">{{ icon "box" }}Products</a>
       <a href="/customers">{{ icon "customers" }}Customers</a>
       <a href="/staffs">{{ icon "staff" }}Staff</a>
-      <a href="/orders">{{ icon "cart" }}Orders</a>
+      <a href="/orders"><span class="orders-nav-icon">{{ icon "cart" }}{{ if $d.PickupAlertWorkspace }}<span class="orders-nav-count" data-pickup-count hidden aria-hidden="true"></span>{{ end }}</span>Orders</a>
     </div>
 
     <div class="nav-h" id="nav-finance">Finance</div>
@@ -299,6 +307,16 @@ a.row:active{background:var(--fill-2)}
       <a href="/team">{{ icon "team" }}Team</a>
       <a href="/billing">{{ icon "card" }}Billing</a>
       <a href="/notifications">{{ icon "mail" }}Daily email</a>
+      {{ with $d.PickupAlertWorkspace }}
+      <details class="order-alert-settings" id="pickup-alert" data-workspace="{{ . }}" hidden>
+        <summary>{{ icon "cart" }}Order alerts</summary>
+        <div class="order-alert-controls">
+          <p id="pickup-alert-status" role="status">Sound starts after you interact with the dashboard.</p>
+          <button class="btn" id="pickup-alert-test" type="button">Test sound</button>
+          <button class="btn" id="pickup-alert-toggle" type="button">Turn sound off</button>
+        </div>
+      </details>
+      {{ end }}
       <a href="/data">{{ icon "box" }}Your data</a>
       <a href="/help">{{ icon "help" }}Help</a>
       <a href="/help#whats-new">{{ icon "calendar" }}What's new</a>
@@ -329,15 +347,7 @@ a.row:active{background:var(--fill-2)}
       <span class="go" aria-hidden="true">{{ icon "chevron" }}</span>
     </a>
   </div>
-  <section class="banner stack" id="pickup-alert" data-workspace="{{ . }}" hidden aria-label="Pickup order alerts">
-    <div class="txt">
-      <strong>Pickup order sound</strong>
-      <span id="pickup-alert-status" role="status">Enable sound while this dashboard is open.</span>
-    </div>
-    <button class="btn" id="pickup-alert-test" type="button" hidden>Test sound</button>
-    <button class="btn" id="pickup-alert-toggle" type="button">Enable sound</button>
-  </section>
-  <script src="/static/js/pickup-alert.js?v=3" defer></script>
+  <script src="/static/js/pickup-alert.js?v=4" defer></script>
   {{ end }}
 
   {{ with .Account }}
@@ -632,7 +642,7 @@ a.row:active{background:var(--fill-2)}
   <a href="/products">{{ icon "box" }}Products</a>
   <a href="/customers">{{ icon "customers" }}Customers</a>
   <a href="/staffs">{{ icon "staff" }}Staff</a>
-  <a href="/orders">{{ icon "cart" }}Orders</a>
+  <a href="/orders"><span class="orders-nav-icon">{{ icon "cart" }}{{ if $d.PickupAlertWorkspace }}<span class="orders-nav-count" data-pickup-count hidden aria-hidden="true"></span>{{ end }}</span>Orders</a>
 </nav>
 
 <script>
