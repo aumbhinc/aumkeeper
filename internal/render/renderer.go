@@ -1685,6 +1685,8 @@ type CustomerDocsView struct {
 	Kinds    []Option // document kinds for the forms
 	States   []string
 	Requests []CustomerDocRequestRow
+	// Checklist is each document kind's status, in form order.
+	Checklist []CustomerDocStatusRow
 	// NewLink is an upload link just created, shown once to copy.
 	NewLink string
 	// CanEmail: the customer has an email address and email is set up.
@@ -1707,6 +1709,11 @@ type CustomerDocRow struct {
 	ExpiryState                     string // "", "expiring", "expired"
 	FileName, Size, Added, FileType string
 	FromCustomer, Verified          bool
+}
+
+// CustomerDocStatusRow is one line of the "What's needed" checklist.
+type CustomerDocStatusRow struct {
+	Label, Status, StatusLabel, Action string
 }
 
 // CustomerDocRequestRow is an open upload link.

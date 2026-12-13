@@ -30,6 +30,7 @@
 .cd-title{font-weight:650;color:#0f172a;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cd-meta{font-size:14px;color:#64748b;margin-top:2px;overflow-wrap:anywhere}
 .cd-meta .expired{color:var(--problem);font-weight:650}.cd-meta .expiring{color:#b45309;font-weight:650}
+.cd-checklist{list-style:none;margin:0;padding:0}.cd-checklist li{padding:8px 0}
 .cd-tag{font-size:13px;font-weight:650;border-radius:999px;padding:2px 8px;background:#f1f5f9;color:#475569}
 .cd-tag.ok{background:#dcfce7;color:var(--done)}
 .cd-tag.new{background:#ede9fe;color:#5b21b6}
@@ -95,6 +96,13 @@
     <div class="cd-link"><input id="cd-link" value="{{ . }}" readonly aria-label="Upload link" onfocus="this.select()"><button class="cd-btn primary" type="button" data-copy="#cd-link">Copy</button></div>
   </section>
   {{ end }}
+
+  <section class="card cd-sec" aria-labelledby="h-checklist">
+    <h2 id="h-checklist">What's needed</h2>
+    <ul class="cd-checklist">
+      {{ range .Checklist }}<li><span>{{ .Label }}</span> <strong>{{ .StatusLabel }}</strong>{{ with .Action }}<div class="cd-meta">{{ . }}</div>{{ end }}</li>{{ end }}
+    </ul>
+  </section>
 
   <section class="card cd-sec" aria-labelledby="h-docs">
     <h2 id="h-docs">Documents on file</h2>
