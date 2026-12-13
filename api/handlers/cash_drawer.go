@@ -35,7 +35,7 @@ func NewCashDrawerHandler(r *render.Renderer, store CashDrawerStore, fallback *t
 
 func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || !acct.CanManageTeam() {
+	if !ok || acct.Workspace == nil || !acct.CanManageTeam() {
 		http.Error(w, "Only an owner or administrator can manage the cash drawer.", http.StatusForbidden)
 		return
 	}
@@ -48,9 +48,10 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	day := today
 	var action domain.DrawerAction
 	var message string
+	var reviewing, editing bool
 	status := http.StatusOK
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		if date := r.URL.Query().Get("date"); date != "" {
 			var err error
 			day, err = time.Parse(time.DateOnly, date)
@@ -60,6 +61,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid cash drawer form.", http.StatusBadRequest)
 			return
@@ -71,13 +73,17 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		action, err = drawerAction(r)
-		if err == nil {
+		reviewing = action.Kind == "review"
+		editing = action.Kind == "edit-counts"
+		if err == nil && !reviewing && !editing {
 			err = h.store.Record(r.Context(), acct.Workspace.ID, acct.User.ID, day, action)
 		}
 		switch {
 		case err == nil:
-			http.Redirect(w, r, "/cash-drawer?date="+day.Format(time.DateOnly), http.StatusSeeOther)
-			return
+			if !reviewing && !editing {
+				http.Redirect(w, r, "/cash-drawer?date="+day.Format(time.DateOnly), http.StatusSeeOther)
+				return
+			}
 		case errors.Is(err, repository.ErrDrawerRole):
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -95,7 +101,7 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		w.Header().Set("Allow", "GET, POST")
+		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
@@ -105,8 +111,27 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The cash drawer could not be loaded.", http.StatusInternalServerError)
 		return
 	}
-	view := drawerView(drawer, today, loc, action)
+	if status == http.StatusOK && (reviewing || editing) {
+		if err := repository.CheckDrawerCounts(drawer, action); err != nil {
+			message, status = err.Error(), http.StatusUnprocessableEntity
+			if errors.Is(err, repository.ErrDrawerChanged) {
+				action.Counted = nil
+				status = http.StatusConflict
+			}
+		}
+	}
+	if action.Kind == "close" && status == http.StatusUnprocessableEntity && action.Counted != nil &&
+		repository.CheckDrawerCounts(drawer, action) == nil {
+		reviewing = true
+	}
+	view := drawerView(drawer, today, loc, action, reviewing && (status == http.StatusOK || action.Kind == "close"))
 	view.Error = message
+	switch action.Kind {
+	case "open":
+		view.OpeningInput = r.PostForm.Get("amount")
+	case "paid_in", "paid_out":
+		view.MovementInput, view.MovementNote = r.PostForm.Get("amount"), action.Note
+	}
 	h.renderer.RenderStatus(w, status, "cash_drawer", &render.RenderData{
 		Account: accountBar(acct), Title: "Cash drawer", Description: "Count and reconcile tenders",
 		Page: "cash-drawer", CashDrawer: view,
@@ -135,7 +160,7 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		Kind: r.PostForm.Get("action"), Token: r.PostForm.Get("token"), Review: r.PostForm.Get("review"),
 		Note: strings.TrimSpace(r.PostForm.Get("note")),
 	}
-	if a.Kind != "close" {
+	if a.Kind != "close" && a.Kind != "review" && a.Kind != "edit-counts" {
 		cents, ok := drawerCents(r.PostForm.Get("amount"))
 		if !ok {
 			return a, repository.ErrDrawerAmount
@@ -144,6 +169,7 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		return a, nil
 	}
 	a.Counted = make(map[string]int64)
+	var countErr error
 	for _, m := range domain.PaymentMethods {
 		values := r.PostForm["counted-"+m.Key]
 		if len(values) == 0 {
@@ -154,35 +180,72 @@ func drawerAction(r *http.Request) (domain.DrawerAction, error) {
 		}
 		cents, ok := drawerCents(values[0])
 		if !ok || len(values) != 1 {
-			return a, repository.ErrDrawerCounts
+			countErr = repository.ErrDrawerCounts
+			continue
 		}
 		a.Counted[m.Key] = cents
 	}
-	return a, nil
+	return a, countErr
 }
 
-func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction) render.CashDrawerView {
+func drawerView(d domain.CashDrawer, today time.Time, loc *time.Location, action domain.DrawerAction, reviewing bool) render.CashDrawerView {
 	money := func(amount int64) string { return render.USD(domain.Dollars(amount)) }
 	v := render.CashDrawerView{
-		Day: d, Date: d.Date.Format(time.DateOnly), Today: today.Format(time.DateOnly), Location: loc.String(),
+		Day: d, Date: d.Date.Format(time.DateOnly), DateLabel: d.Date.Format("Monday, Jan 2, 2006"),
+		Today: today.Format(time.DateOnly), Location: loc.String(), Reviewing: reviewing,
 		Opened: !d.OpenedAt.IsZero(), Closed: !d.ClosedAt.IsZero(), Token: newFormToken(),
 		Opening: money(d.OpeningCents), PaidIn: money(d.CashPaidIn), PaidOut: money(d.CashPaidOut),
-		SubmittedNote: action.Note,
+	}
+	if action.Kind == "close" || action.Kind == "review" || action.Kind == "edit-counts" {
+		v.SubmittedNote = action.Note
+	}
+	if previous := d.Date.AddDate(0, 0, -1); previous.Year() > 0 {
+		v.PreviousDate = previous.Format(time.DateOnly)
+	}
+	if d.Date.Before(today) {
+		v.NextDate = d.Date.AddDate(0, 0, 1).Format(time.DateOnly)
+	}
+	if v.Opened {
+		v.OpeningTime = d.OpenedAt.In(loc).Format("Jan 2, 2006, 3:04 PM MST")
 	}
 	if v.Closed {
 		v.ClosedTime = d.ClosedAt.In(loc).Format("Jan 2, 2006, 3:04 PM MST")
 	}
 	for _, t := range d.Tenders {
+		required := t.Method == domain.PayCash || t.Receipts != 0 || t.Refunds != 0
+		if t.Method == domain.PayCash {
+			v.ExpectedCash = money(t.Expected)
+		}
+		counted, hasInput := action.Counted[t.Method]
+		if reviewing {
+			if !required && counted == 0 {
+				continue
+			}
+			t.Counted = counted
+		}
 		row := render.CashDrawerTender{
-			Required: t.Method == domain.PayCash || t.Receipts != 0 || t.Refunds != 0,
-			Key:      t.Method, Name: domain.PaymentMethodLabel(t.Method), Expected: money(t.Expected),
-			Receipts: money(t.Receipts), Refunds: money(t.Refunds), Counted: money(t.Counted),
-			Diff: money(t.Counted - t.Expected),
+			Required: required, Key: t.Method, Name: domain.PaymentMethodLabel(t.Method),
+			Expected: money(t.Expected), Receipts: money(t.Receipts), Refunds: money(t.Refunds),
+			Counted: money(t.Counted), Diff: "Balanced",
 		}
-		if n, ok := action.Counted[t.Method]; ok {
-			row.Input = domain.DecimalString(n)
+		if difference := t.Counted - t.Expected; v.Closed || reviewing {
+			switch {
+			case difference < 0:
+				row.Diff = money(-difference) + " short"
+			case difference > 0:
+				row.Diff = money(difference) + " over"
+			}
+			v.HasVariance = v.HasVariance || difference != 0
 		}
-		v.Tenders = append(v.Tenders, row)
+		if hasInput {
+			row.Input = domain.DecimalString(counted)
+		}
+		if !v.Closed && !reviewing && !required {
+			v.UnusedTenders = append(v.UnusedTenders, row)
+			v.ShowUnused = v.ShowUnused || hasInput
+		} else {
+			v.Tenders = append(v.Tenders, row)
+		}
 	}
 	for _, s := range d.Sources {
 		row := render.CashDrawerSource{

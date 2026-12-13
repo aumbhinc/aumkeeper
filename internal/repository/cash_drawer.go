@@ -248,6 +248,28 @@ func recordDrawerMovement(ctx context.Context, tx pgx.Tx, ws int, day time.Time,
 	return nil
 }
 
+// CheckDrawerCounts validates a count against the current open drawer.
+// Record checks it again under the workspace lock before closing the day.
+func CheckDrawerCounts(d domain.CashDrawer, a domain.DrawerAction) error {
+	if !d.ClosedAt.IsZero() {
+		return ErrDrawerClosed
+	}
+	if d.OpenedAt.IsZero() {
+		return ErrDrawerNotOpen
+	}
+	if a.Review != d.Review {
+		return ErrDrawerChanged
+	}
+	for _, t := range d.Tenders {
+		counted, ok := a.Counted[t.Method]
+		if (!ok && (t.Method == domain.PayCash || t.Receipts != 0 || t.Refunds != 0)) || counted < -maxDrawerCents || counted > maxDrawerCents ||
+			(t.Method == domain.PayCash && counted < 0) {
+			return ErrDrawerCounts
+		}
+	}
+	return nil
+}
+
 func closeDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, a domain.DrawerAction, email string) error {
 	d, err := readDrawer(ctx, tx, ws, day)
 	if err != nil {
@@ -267,23 +289,15 @@ func closeDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, a domain
 		}
 		return ErrDrawerClosed
 	}
-	if d.OpenedAt.IsZero() {
-		return ErrDrawerNotOpen
-	}
-	if a.Review != d.Review {
-		return ErrDrawerChanged
+	if err := CheckDrawerCounts(d, a); err != nil {
+		return err
 	}
 	for i := range d.Tenders {
 		t := &d.Tenders[i]
-		counted, ok := a.Counted[t.Method]
-		if (!ok && (t.Method == domain.PayCash || t.Receipts != 0 || t.Refunds != 0)) || counted < -maxDrawerCents || counted > maxDrawerCents ||
-			(t.Method == domain.PayCash && counted < 0) {
-			return ErrDrawerCounts
-		}
-		if counted != t.Expected && strings.TrimSpace(a.Note) == "" {
+		t.Counted = a.Counted[t.Method]
+		if t.Counted != t.Expected && strings.TrimSpace(a.Note) == "" {
 			return ErrDrawerNote
 		}
-		t.Counted = counted
 	}
 	visible := d.Tenders[:0]
 	for _, t := range d.Tenders {
