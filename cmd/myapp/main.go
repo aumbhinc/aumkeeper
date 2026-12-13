@@ -500,7 +500,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
 	if os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "" {
-		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		claude := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		// Answers come from the public fact sheet, with links to the pages.
+		guide := assistant.FactGuide{Drafter: claude, Visitor: &assistant.Visitor{
+			Model: claude, Facts: handlers.PublicFacts(api.SupportEmail()), Pages: handlers.PublicPages(),
+		}}
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
 		mux.Handle("POST /assistant/guide", httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(guide, budget)))
@@ -706,20 +710,6 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assistant/drafts/{id}", drafts)
 		mux.Handle("POST /assistant/drafts/{id}/{action}", drafts)
 	}
-	// The website helper on public pages (issue 595): no sign-in, no
-	// business data, strict per-visitor and site-wide limits.
-	if api.PublicAssistantEnabled() {
-		mux.Handle("POST /assistant/ask", &handlers.PublicAssistantHandler{
-			Visitor: &assistant.Visitor{
-				Model: newVisitorModel(),
-				Facts: handlers.PublicFacts(api.SupportEmail()),
-				Pages: handlers.PublicPages(),
-			},
-			PerMinute: handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "ask-minute"),
-			PerDay:    handlers.NewRateLimiter(40, 24*time.Hour).WithStore(rateStore, "ask-day"),
-			Sitewide:  handlers.NewRateLimiter(2000, 24*time.Hour).WithStore(rateStore, "ask-site"),
-		})
-	}
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
 	if pool != nil {
 		// Email invoices from the page; at most 60 per business an hour.
@@ -867,11 +857,6 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
 	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
-}
-
-// newVisitorModel builds the website helper's model; tests swap it.
-var newVisitorModel = func() assistant.VisitorModel {
-	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

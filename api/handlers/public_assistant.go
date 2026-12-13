@@ -1,77 +1,15 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
-	"mime"
-	"net/http"
 	"strings"
 
-	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
 
-// PublicAssistantHandler serves the website helper (issue 595):
-//
-//	POST /assistant/ask   {"text": "..."}  → assistant.Result (kind "answer")
-//
-// It needs no sign-in, sees no business data and saves nothing. Questions
-// are never stored or logged. Limits: per visitor per minute and per day,
-// and a site-wide daily cap that bounds the Claude bill.
-type PublicAssistantHandler struct {
-	Visitor *assistant.Visitor
-	// PerMinute and PerDay are keyed by the visitor's address; Sitewide
-	// by one key for everyone. Any may be nil.
-	PerMinute, PerDay, Sitewide *RateLimiter
-}
-
-const maxQuestionBody = 4*assistant.MaxQuestionRunes + 256
-
-func (h *PublicAssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		writeAssistant(w, http.StatusMethodNotAllowed, assistant.Result{Kind: assistant.KindError, Message: "Use POST."})
-		return
-	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		writeAssistant(w, http.StatusUnsupportedMediaType, assistant.Result{Kind: assistant.KindError, Message: "Send the question as JSON."})
-		return
-	}
-	var body struct {
-		Text string `json:"text"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQuestionBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil || dec.More() {
-		writeAssistant(w, http.StatusBadRequest, assistant.Result{Kind: assistant.KindError, Message: "That question was not readable. Try again."})
-		return
-	}
-	// Count only questions that will reach the model.
-	if strings.TrimSpace(body.Text) != "" {
-		ip := clientIP(r)
-		if (h.PerMinute != nil && !h.PerMinute.Allow(ip)) || (h.PerDay != nil && !h.PerDay.Allow(ip)) {
-			w.Header().Set("Retry-After", "60")
-			writeAssistant(w, http.StatusTooManyRequests, assistant.Result{Kind: assistant.KindError, Retry: true,
-				Message: "That's a lot of questions. Wait a little, or read the Help page.", Links: helpLink(h.Visitor)})
-			return
-		}
-		if h.Sitewide != nil && !h.Sitewide.Allow("all") {
-			writeAssistant(w, http.StatusServiceUnavailable, assistant.Result{Kind: assistant.KindError,
-				Message: "The helper is resting for today. The Help page answers most questions.", Links: helpLink(h.Visitor)})
-			return
-		}
-	}
-	writeAssistant(w, http.StatusOK, h.Visitor.Ask(r.Context(), body.Text))
-}
-
-func helpLink(v *assistant.Visitor) []assistant.Link {
-	if label, ok := v.Pages["/help"]; ok {
-		return []assistant.Link{{Label: label, Href: "/help"}}
-	}
-	return nil
-}
+// The public fact sheet (issue 595): what Ask Aum may say about AumKeeper,
+// and the pages it may point to. Used by assistant.FactGuide.
 
 // PublicPages are the pages the helper may link to, with their labels.
 func PublicPages() map[string]string {

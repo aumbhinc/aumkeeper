@@ -1,5 +1,7 @@
 {{/*
-assistant_bar: "Ask or tell AumKeeper", the command bar (issue 570).
+assistant_bar: the dashboard's "Ask Aum" card (issue 570). It is the one
+place on the dashboard to ask or tell Aum something; the floating Ask Aum
+launcher (ask-aum.js) stays for help on any field.
 
   {{ template "assistant_bar" .Dashboard }}
 
@@ -10,11 +12,11 @@ the same. Results come from POST /assistant/command (docs/assistant.md); the
 script is /static/js/assistant.js.
 */}}
 {{ define "assistant_bar" }}
-<link rel="stylesheet" href="/static/css/assistant.css?v=3">
+<link rel="stylesheet" href="/static/css/assistant.css?v=4">
 <section class="ak-ask" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
-  <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Ask or tell AumKeeper</h2>
+  <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Ask Aum</h2>
   <form class="ak-ask-form" novalidate>
-    <label class="ak-label" for="ak-ask-text">What do you need?</label>
+    <label class="ak-label" for="ak-ask-text">Ask a question or tell Aum what to do</label>
     <textarea id="ak-ask-text" class="ak-input" name="text" rows="2" maxlength="500" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" aria-describedby="ak-ask-hint ak-ask-mic-status"></textarea>
     <p id="ak-ask-hint" class="ak-hint">Type, or tap Speak and check the words before you send. Enter sends; Shift+Enter starts a new line.</p>
     <p id="ak-ask-mic-status" class="ak-mic-status" role="status" aria-live="polite"></p>
@@ -30,7 +32,17 @@ script is /static/js/assistant.js.
     <button type="button" class="ak-chip" data-example="What was my gross profit today?">What was my gross profit today?</button>
     {{ end }}
   </div>
+  {{ if and .CanManage (not (or .Unavailable .MoneyFailed)) }}
+  <div class="ak-examples" role="group" aria-label="Quick answers from this dashboard">
+    <button type="button" class="ak-chip" data-answer="Sales today after refunds, excluding tax: {{ .SalesToday }}">Sales today</button>
+    <button type="button" class="ak-chip" data-answer="Estimated gross profit this month: {{ .GrossProfit }}. {{ .ProfitNote }}">Gross profit this month</button>
+    <button type="button" class="ak-chip" data-answer="Collected today: {{ .CollectedToday }}. Outstanding: {{ .Owed }}.">Collections and balances</button>
+  </div>
+  {{ end }}
   <div class="ak-result" aria-live="polite" tabindex="-1"></div>
+  {{ if .CanManage }}
+  <p class="ak-hint"><a class="ak-practice" href="/assistant/practice/">Practice sales and invoice scans</a> with sample inventory; your records stay unchanged.</p>
+  {{ end }}
 </section>
-<script src="/static/js/assistant.js?v=3" defer></script>
+<script src="/static/js/assistant.js?v=4" defer></script>
 {{ end }}

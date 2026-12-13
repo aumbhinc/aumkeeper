@@ -3,19 +3,6 @@
 (function () {
   "use strict";
   document.querySelectorAll("[data-assistant]").forEach(setup);
-  // Public pages: the Ask button opens the helper's dialog.
-  document.querySelectorAll("[data-ak-open]").forEach(function (b) {
-    var dlg = document.querySelector(".ak-dialog");
-    if (!dlg || !dlg.showModal) { b.hidden = true; return; }
-    b.addEventListener("click", function () {
-      dlg.showModal();
-      var t = dlg.querySelector("textarea");
-      if (t) t.focus();
-    });
-    dlg.querySelectorAll("[data-ak-close]").forEach(function (c) {
-      c.addEventListener("click", function () { dlg.close(); b.focus(); });
-    });
-  });
 
   function setup(root) {
     var endpoint = root.getAttribute("data-endpoint");
@@ -53,6 +40,12 @@
     // On phones, keep the box above the keyboard.
     input.addEventListener("focus", function () {
       setTimeout(function () { input.scrollIntoView({ block: "center", behavior: "auto" }); }, 300);
+    });
+    // Quick answers already on the page: no request needed.
+    root.querySelectorAll("[data-answer]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        show({ kind: "answer", message: b.getAttribute("data-answer") });
+      });
     });
     root.querySelectorAll("[data-example]").forEach(function (b) {
       b.addEventListener("click", function () {

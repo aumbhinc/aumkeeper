@@ -27,7 +27,7 @@ The response is always JSON with a `kind`:
 
 ## On the dashboard
 
-The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
+The Ask Aum card (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
 
 Profit answers never guess. With any sale or return missing a cost there is no gross profit figure, only the count of records to fix; with no sales the margin is left out. Every answer says gross profit is not net income.
 
@@ -67,15 +67,14 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 - Per-business usage metering and limits for billing.
 - Photo entry (#566); supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
 
-## Website helper (public pages)
+## One helper, two places
 
-Tracking: #595. An **Ask** button on every page that uses the shared site footer (home, features, who it's for, tools, help). It never appears on merchant storefronts or app pages. It opens the same text-and-dictation box and posts to `POST /assistant/ask` with `{"text": "..."}`.
+There is one helper, **Ask Aum**, in two forms. They don't compete:
 
-- No sign-in and no business data. Answers come only from a fact sheet built from the same feature, industry and plan data as the public pages (`handlers.PublicFacts`), so they can't drift apart. Links may only be public pages from `handlers.PublicPages`.
-- Questions are not stored or logged. The box asks visitors not to share personal details.
-- Limits: 300-character questions, short answers, 6 per minute and 40 per day per visitor, and 2,000 a day site-wide. Over the cap, it points to Help.
-- On when `ANTHROPIC_API_KEY` is set; turn it off alone with `PUBLIC_ASSISTANT=off`. `PUBLIC_ASSISTANT_MODEL` picks the model (default `claude-opus-5-5`). The prompt and fact sheet are cached between visitors.
+- **On the dashboard**, the Ask Aum card under the greeting is where an owner asks questions or tells Aum to do something (record a sale, draft a delivery, check profit). It also holds the instant answers that need no model (sales today, gross profit, collections) and the link to the practice shop. The simpler local-only Ask Aum card shows instead when the AI card is off.
+- **Everywhere else**, the floating ✦ Ask Aum button gives help on the page and on any field. It sits just above the feedback button: it measures where that button is, because some pages move it.
 
+The separate public **Ask** button and `POST /assistant/ask` (tracking #595) were removed so visitors see only one helper. What they did now runs inside Ask Aum (next section).
 
 ## Ask Aum launcher
 
@@ -85,7 +84,7 @@ Local help, dashboard summaries and the practice shop work without a model. Only
 
 ### Optional Claude guide
 
-Leave `ENABLE_AUM_GUIDE` unset for local help. When both `ENABLE_AUM_GUIDE=1` and `ANTHROPIC_API_KEY` are set, the public guide endpoint accepts up to 600 characters per question. The guide uses the existing ASSISTANT_MODEL setting. Each explicit Ask Claude request sends only the question and a draft flag to the server. There is no conversation history, page content or automatic field upload. The server passes the question to Claude with a fixed instruction and has no business tools. Do not enter private data. Replies are plain text. Start with “Draft” while editing a supported field to request an editable value.
+Leave `ENABLE_AUM_GUIDE` unset for local help. When both `ENABLE_AUM_GUIDE=1` and `ANTHROPIC_API_KEY` are set, the public guide endpoint accepts up to 600 characters per question. The guide uses the existing ASSISTANT_MODEL setting. Each explicit Ask Claude request sends only the question and a draft flag to the server. There is no conversation history, page content or automatic field upload. Plain questions are answered from the public fact sheet (`handlers.PublicFacts`, built from the same feature, industry and plan data as the public pages, so they can't drift apart), with links limited to public pages (`handlers.PublicPages`); see `assistant.FactGuide`. Draft requests go to the field-draft prompt. Neither has business tools. Do not enter private data. Replies are plain text. Start with “Draft” while editing a supported field to request an editable value.
 
 Enabling this public endpoint incurs provider costs. Limits are five requests per address per minute and 500 per 24-hour window across the rate limiter store. The existing workspace command endpoint has separate activation rules. The practice shop, store PIN sessions marked as store accounts and commerce templates use local help only.
 

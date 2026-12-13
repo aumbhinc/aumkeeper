@@ -130,7 +130,7 @@ func TestAssistantBarInBrowser(t *testing.T) {
 		all = append(all, steps...)
 		if shots != "" {
 			var png []byte
-			all = append(all, chromedp.FullScreenshot(&png, 90), chromedp.ActionFunc(func(context.Context) error {
+			all = append(all, chromedp.CaptureScreenshot(&png), chromedp.ActionFunc(func(context.Context) error {
 				return os.WriteFile(filepath.Join(shots, strings.ReplaceAll(t.Name(), "/", "_")+".png"), png, 0o644)
 			}))
 		}

@@ -40,16 +40,6 @@
 .ak-links{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);margin-top:var(--space-2)}
 .ak-links a{display:inline-flex;align-items:center;min-height:var(--tap);color:var(--action);font-weight:600;text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.ak-ask *{transition:none !important;animation:none !important}}
-/* Public pages: floating Ask button and dialog (issue 595). */
-.ak-fab{position:fixed;z-index:40;right:var(--space-4);bottom:calc(var(--space-4) + env(safe-area-inset-bottom,0px));display:inline-flex;align-items:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-5);border:0;border-radius:999px;background:var(--action);color:var(--on-action);font:inherit;font-size:var(--text-body);font-weight:600;cursor:pointer;box-shadow:0 6px 18px color-mix(in srgb,var(--text) 25%,transparent)}
-.ak-fab svg{width:24px;height:24px}
-.ak-fab:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-@media print{.ak-fab{display:none}}
-.ak-dialog{border:0;padding:0;border-radius:var(--radius-lg);width:min(520px,calc(100vw - var(--space-5)));max-height:calc(100dvh - var(--space-5));overflow:auto;background:var(--bg);color:var(--text)}
-.ak-dialog::backdrop{background:color-mix(in srgb,var(--text) 40%,transparent)}
-.ak-dialog .ak-ask{margin:0;border:0}
-.ak-dialog-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-2)}
-.ak-close{min-width:var(--tap);padding:0;border:0;background:none;color:var(--text-muted)}
 /* Draft review (issue 569). */
 .ak-review{margin-top:var(--space-3)}
 .ak-line{align-items:center}
@@ -59,3 +49,4 @@
 .ak-missing{color:var(--problem);font-weight:600}
 .ak-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ak-review select.ak-input{margin-bottom:var(--space-3)}
+.ak-practice{color:var(--action);font-weight:600;text-decoration:underline}

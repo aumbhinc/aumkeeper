@@ -423,7 +423,7 @@ a.row:active{background:var(--fill-2)}
   </section>
   {{ end }}
 
-  {{ if and $manage (not .Account.Store) }}
+  {{ if and $manage (not .Account.Store) (not $d.Assistant) }}
   <section class="card" id="ask-aum" aria-labelledby="ask-title">
     <div class="card-head"><h2 id="ask-title">Ask Aum</h2></div>
     {{ if not (or $d.Unavailable $d.MoneyFailed) }}

@@ -41,6 +41,15 @@
     open = get("open"),
     q = get("question");
   let field, original, controller;
+  // Sit just above the feedback button instead of on top of it. Pages move
+  // that button (sale bars, schedules), so measure it rather than guess.
+  const place = () => {
+    const fab = document.querySelector(".fb-fab");
+    const box = fab && fab.getBoundingClientRect();
+    open.style.bottom = box && box.height ? `${Math.round(innerHeight - box.top + 10)}px` : "";
+  };
+  addEventListener("resize", place);
+  requestAnimationFrame(place);
   if (ai) {
     get("privacy").textContent =
       "Local help stays here. Ask Claude sends only your question to Anthropic. Leave out private details.";

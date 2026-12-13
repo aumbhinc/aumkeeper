@@ -1411,7 +1411,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		if data.Account.Email != "" && !data.Account.Store && data.Account.WorkspaceName != "" {
 			mode = "workspace"
 		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=1" data-mode="%s" data-ai="%t"></script>`, mode, !data.Account.Store && os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "")
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t"></script>`, mode, !data.Account.Store && os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "")
 		body = body[i:]
 	}
 	w.Write(body)
