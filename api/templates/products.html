@@ -146,6 +146,9 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .empty svg{color:var(--label-3)}
 .empty h2{color:var(--label);font-size:22px;margin:14px 0 6px}
 .empty p{margin:0 auto 20px;max-width:320px;font-size:15px}
+.restock-only{display:none}
+body.show-restock .restock-only{display:inline}
+.restock-note{margin:8px 16px 0;font-size:13px;color:var(--label-2)}
 .no-match{display:none;text-align:center;padding:48px 24px;color:var(--label-2);font-size:15px}
 .no-match button{border:0;background:none;color:var(--tint);font-weight:600;cursor:pointer;min-height:44px}
 
@@ -334,7 +337,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
           {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
-          {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left</span>
+          {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
         </span>
         <svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5"/></svg>
@@ -342,6 +345,10 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     </button>
     {{ end }}
   </section>
+  <p class="restock-note" id="restock-note" hidden>
+    Out of stock first, then products at or below their reorder level.{{ if $s.NoReorderLevel }}
+    {{ $s.NoReorderLevel }} active product{{ if ne $s.NoReorderLevel 1 }}s have{{ else }} has{{ end }} no reorder level, so {{ if ne $s.NoReorderLevel 1 }}they{{ else }}it{{ end }} will not appear here. Open a product and set “Reorder at” to track it.{{ end }}
+  </p>
   <div class="no-match" id="no-match" role="status">
     <div id="no-match-text">No products</div>
     <button type="button" id="reset">Show all products</button>
@@ -488,6 +495,11 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     }
     function setSeg(v) {
       state.seg = v;
+      document.body.classList.toggle("show-restock", v === "restock");
+      $("restock-note").hidden = v !== "restock";
+      /* Most urgent first: zero stock, then lowest stock. */
+      state.sort = v === "restock" ? "stock-asc" : (state.sort === "stock-asc" ? "name" : state.sort);
+      $("sort").value = state.sort; sortItems();
       segBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.seg === v ? "true" : "false"); });
       moveThumb(); apply();
     }
