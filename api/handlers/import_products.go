@@ -21,9 +21,9 @@ func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *I
 }
 
 // importSampleCSV shows the columns and one row per kind of product.
-const importSampleCSV = "name,sku,barcode,price,cost,opening stock\r\n" +
-	"House blend coffee 12 oz,COF-012,0123456789012,12.50,7.20,24\r\n" +
-	"Ceramic mug,MUG-01,,9.00,3.50,12\r\n"
+const importSampleCSV = "name,sku,barcode,price,cost,opening stock,family,variant,brand,category,unit,manufacturer,part number,specifications,description\r\n" +
+	"House blend coffee 12 oz,COF-012,0123456789012,12.50,7.20,24,House blend,12 oz,Sample Roasters,Coffee,bag,,,Roast: Medium,Whole bean coffee\r\n" +
+	"Ceramic mug,MUG-01,,9.00,3.50,12,,,Sample Ceramics,Kitchen,each,,,Color: Blue,Glazed mug\r\n"
 
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

@@ -677,10 +677,14 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				view.ProductImageFailed = r.URL.Query().Get("error") == "image-type"
 			}
 			sell, codes, packNames := sellJSON(p)
+			displayName := p.Name
+			if p.Variant != "" && !strings.HasSuffix(strings.ToLower(p.Name), " "+strings.ToLower(p.Variant)) {
+				displayName += " · " + p.Variant
+			}
 			view.Products = append(view.Products, render.OrderOption{
-				ID: p.ID, Label: p.Name + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
-				Name: p.Name, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
-				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, codes}, " ")),
+				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+				Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
+				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
 				Sell:   sell, Packs: packNames,
 			})
 		}

@@ -52,6 +52,7 @@ type ImportResult struct {
 
 // importColumns maps each recognised header (lower case) to a field.
 var importColumns = map[string]string{
+	"family": "family", "variant": "variant", "brand": "brand", "category": "category", "unit": "unit", "manufacturer": "manufacturer", "part number": "part", "specifications": "specifications", "description": "description",
 	"name": "name", "product name": "name", "product": "name",
 	"sku":     "sku",
 	"barcode": "barcode", "upc": "barcode", "ean": "barcode",
@@ -111,9 +112,16 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	variants := map[[2]string]bool{}
+	variantKey := func(p domain.Product) [2]string {
+		return [2]string{strings.ToLower(p.Family), strings.ToLower(p.Variant)}
+	}
 	skuOwner := map[string]string{}
 	codeOwner := map[string]string{}
 	for _, p := range existing {
+		if p.Family != "" {
+			variants[variantKey(p)] = true
+		}
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
 		for _, b := range p.Barcodes {
 			codeOwner[strings.ToLower(b)] = p.Name
@@ -134,8 +142,14 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		row.Name, row.SKU = cell("name"), cell("sku")
 		barcode := cell("barcode")
 		p := domain.Product{
-			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Unit: "each", Status: domain.ProductStatusActive,
+			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: cell("brand"), Category: cell("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
 		}
+		p.Family, p.Variant, p.Manufacturer, p.PartNumber = cell("family"), cell("variant"), cell("manufacturer"), cell("part")
+		if p.Variant != "" {
+			row.Name += " · " + p.Variant
+		}
+		attrs, attrErr := domain.ParseAttributes(cell("specifications"))
+		p.Attributes = attrs
 		if barcode != "" {
 			p.Barcodes = []string{barcode}
 		}
@@ -156,6 +170,8 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		row.product = p
 
 		switch {
+		case attrErr != nil:
+			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
 			row.Outcome, row.Reason = ImportError, parseErr
 		default:
@@ -167,6 +183,8 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			sku := strings.ToLower(row.product.SKU)
 			code := strings.ToLower(barcode)
 			switch {
+			case row.product.Family != "" && variants[variantKey(row.product)]:
+				row.Outcome, row.Reason = ImportSkip, "This family already has that variant."
 			case sku != "" && seenSKU[sku]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
 			case code != "" && seenCode[code]:
@@ -177,6 +195,9 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+codeOwner[code]+". Existing products are not changed."
 			default:
 				row.Outcome = ImportCreate
+				if row.product.Family != "" {
+					variants[variantKey(row.product)] = true
+				}
 			}
 			if sku != "" {
 				seenSKU[sku] = true

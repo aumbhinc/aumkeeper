@@ -126,6 +126,12 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     </div>
   </div>
 
+  {{ if $f.Family }}
+  <nav class="jump" aria-label="Product family">
+    <a href="/products?family={{ $f.Family }}">View {{ $f.Family }} · {{ $f.Variant }}</a>
+    <a href="/addproduct?variantOf={{ $v.ID }}">+ Add variant</a>
+  </nav>
+  {{ end }}
   {{ with $v.Notice }}<div class="notice" role="status">{{ . }}</div>{{ end }}
 
   <div class="facts">
@@ -161,6 +167,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           <textarea class="in" id="description" name="description" rows="3">{{ $f.Description }}</textarea>
           {{ template "product_description_draft" }}
         </div>
+        <div class="full">{{ template "product_master" $f }}</div>
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
         {{ if $v.CanPrice }}
         <div><label class="f" for="status">Status</label>

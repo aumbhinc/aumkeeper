@@ -329,16 +329,16 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}"
       data-id="{{ .ID }}" data-name="{{ .Name }}" data-sku="{{ .SKU }}" data-category="{{ .Category }}"
       data-desc="{{ .Description }}" data-unit="{{ .Unit }}" data-status="{{ .Status }}" data-status-label="{{ .StatusLabel }}"
-      data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
+      data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
       data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $.ProductsCanSeeCost .Cost }}{{ currency .Cost }}{{ end }}"
       data-margin="{{ if and $.ProductsCanSeeCost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
       data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
-      data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }}">
+      data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
       <span class="text">
         <span class="name">{{ .Name }}</span>
-        <span class="sub">{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
+        <span class="sub">{{ if .Family }}{{ .Family }} · {{ .Variant }} · {{ end }}{{ with .Brand }}{{ . }} · {{ end }}{{ if .Category }}{{ .Category }}{{ else }}{{ .SKU }}{{ end }}{{ with .Packs }} · {{ . }}{{ end }}</span>
       </span>
       <span class="trail">
         <span class="trail-text">
@@ -475,6 +475,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
         if (state.seg === "inactive" && d.status === "active") ok = false;
         if (state.seg === "restock" && !(d.status === "active" && (d.low || d.out))) ok = false;
         if (state.cat && d.category.toLowerCase() !== state.cat) ok = false;
+        if (state.family && d.family.toLowerCase() !== state.family) ok = false;
         if (state.q && d.search.toLowerCase().indexOf(state.q) < 0) ok = false;
         el.hidden = !ok;
         if (ok) shown++;
@@ -533,15 +534,16 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 
     var q = $("q"), qWrap = $("search-wrap");
     q.addEventListener("input", function () {
-      state.q = q.value.trim().toLowerCase();
+      state.family = ""; state.q = q.value.trim().toLowerCase();
       qWrap.classList.toggle("has-text", q.value !== "");
       apply();
     });
     q.addEventListener("keydown", function (e) { if (e.key === "Enter") q.blur(); });
+    if (params.get("family")) { q.value=params.get("family"); state.q=q.value.toLowerCase(); state.family=state.q; qWrap.classList.add("has-text"); apply(); }
     $("q-clear").addEventListener("click", function () { q.value = ""; q.dispatchEvent(new Event("input")); q.focus(); });
     $("sort").addEventListener("change", function (e) { state.sort = e.target.value; sortItems(); });
     $("reset").addEventListener("click", function () {
-      q.value = ""; qWrap.classList.remove("has-text"); state.q = ""; state.cat = "";
+      q.value = ""; qWrap.classList.remove("has-text"); state.family = ""; state.q = ""; state.cat = "";
       document.querySelectorAll(".cats button").forEach(function (o, i) { o.setAttribute("aria-pressed", i === 0 ? "true" : "false"); });
       setSeg("active");
     });

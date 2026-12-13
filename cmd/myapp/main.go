@@ -659,7 +659,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog", catalogHandler)
 	mux.Handle("/products/catalog.pdf", catalogHandler)
 	mux.Handle("/products/catalog/send", catalogHandler)
-	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
+	addProduct := handlers.NewAddProductHandler(renderer, productService)
+	mux.Handle("/addproduct", protect(addProduct))
 	if productService != nil {
 		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
 		mux.Handle("/products/import", importProducts)
@@ -689,6 +690,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
+		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		addProduct.PhotoAI = true
+		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
 		router := &assistant.Router{
 			Model:    newAssistantModel(),
 			Catalog:  productService,

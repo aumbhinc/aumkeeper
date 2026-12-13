@@ -81,3 +81,56 @@ func TestProductRepositoryIntegration(t *testing.T) {
 		t.Fatal("database CHECK should reject a negative price")
 	}
 }
+
+func TestProductFamilyIsolation(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE products, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	a := newWorkspace(t, ctx, pool, "master-a@example.com")
+	b := newWorkspace(t, ctx, pool, "master-b@example.com")
+	repo := NewProductRepository(New(pool))
+	p := domain.Product{WorkspaceID: a.ID, SKU: "A1", Name: "Tea", Status: "active", Unit: "each", StockQuantity: 8, ProductMaster: domain.ProductMaster{Family: "Tea", Variant: "Green", Manufacturer: "Tea Co", PartNumber: "0004", Attributes: map[string]string{"Size": "100 g"}}}
+	first, err := repo.Create(ctx, p, domain.User{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SKU, p.Family, p.Variant = "A2", "tea", "GREEN"
+	if _, err := repo.Create(ctx, p, domain.User{}); !errors.Is(err, ErrVariantTaken) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	p.WorkspaceID = b.ID
+	other, err := repo.Create(ctx, p, domain.User{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE products SET family_id=(SELECT family_id FROM products WHERE id=$1) WHERE id=$2", first.ID, other.ID); err == nil {
+		t.Fatal("cross-workspace family allowed")
+	}
+	p.WorkspaceID, p.Variant = a.ID, "Black"
+	second, err := repo.Create(ctx, p, domain.User{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Variant = "green"
+	if _, err := repo.Update(ctx, second, second.UpdatedAt, domain.User{}, nil); !errors.Is(err, ErrVariantTaken) {
+		t.Fatalf("duplicate edit: %v", err)
+	}
+	second.Variant = "White"
+	if _, err := repo.Update(ctx, second, second.UpdatedAt, domain.User{}, []string{"Changed variant"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.Get(ctx, a.ID, second.ID)
+	if err != nil || got.Family != "Tea" || got.Variant != "White" || got.PartNumber != "0004" || got.Attributes["Size"] != "100 g" || got.StockQuantity != 8 {
+		t.Fatalf("round trip: %+v %v", got, err)
+	}
+}
