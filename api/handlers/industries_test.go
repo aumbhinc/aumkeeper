@@ -51,6 +51,21 @@ func TestIndustryPagesRender(t *testing.T) {
 			t.Fatalf("%s: status %d", slug, rec.Code)
 		}
 		body := rec.Body.String()
+		workflow := slug == "convenience-stores" || slug == "grocery-stores"
+		if strings.Contains(body, `id="industry-workflow-heading"`) != workflow {
+			t.Errorf("%s: unexpected workflow visibility", slug)
+		}
+		if workflow {
+			for _, marker := range []string{
+				`href="/demo" data-industry-click="/for/` + slug + `/workflow-click/demo"`,
+				`href="/tools/profit-margin-calculator" data-industry-click="/for/` + slug + `/workflow-click/tool"`,
+				`src="/static/images/sample-checkout.png?`,
+			} {
+				if !strings.Contains(body, marker) {
+					t.Errorf("%s: missing workflow marker %q", slug, marker)
+				}
+			}
+		}
 		for _, want := range []string{template.HTMLEscapeString(page.Headline), `action="/auth/start"`, `href="/features/staff"`, "<title>" + template.HTMLEscapeString(page.MetaTitle)} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: page is missing %q", slug, want)

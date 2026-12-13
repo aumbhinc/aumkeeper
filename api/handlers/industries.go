@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"aumkeeper/internal/domain"
@@ -30,6 +31,22 @@ func (h *IndustriesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Description: page.MetaDescription,
 		Page:        "industry-" + page.Slug,
 		Feature:     page,
+	})
+}
+
+// NewIndustryWorkflowClicks counts only clicks for published workflows and
+// accepts no visitor data. Counting is independent of link navigation.
+func NewIndustryWorkflowClicks(record func(context.Context, string, string)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slug, action := r.PathValue("slug"), r.PathValue("action")
+		if industryPages[slug].Workflow == nil || (action != "demo" && action != "tool") {
+			http.NotFound(w, r)
+			return
+		}
+		if record != nil {
+			record(r.Context(), slug, action)
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
@@ -80,6 +97,11 @@ var (
 
 var industryPages = map[string]render.FeaturePage{
 	"convenience-stores": {
+		Workflow: &render.IndustryWorkflow{
+			Title:       "From the counter to the shelf",
+			Description: "Ring up two bottles, check how many are left in the cooler, and see the cash total on the receipt. Use the margin calculator to see how much of the selling price is left after product cost.",
+			ToolLabel:   "Check your product margin",
+		},
 		Name:            "For convenience stores",
 		Icon:            iconCart,
 		MetaTitle:       "Software for convenience stores · AumKeeper",
@@ -171,6 +193,11 @@ var industryPages = map[string]render.FeaturePage{
 		Closing: "Stay stocked, stay staffed, stay in control.",
 	},
 	"grocery-stores": {
+		Workflow: &render.IndustryWorkflow{
+			Title:       "See stock change as you sell",
+			Description: "Follow a packaged item from the shelf to the receipt. The sample sale takes two bottles out of stock. Use the margin calculator to compare what you paid for an item with what you sell it for.",
+			ToolLabel:   "Compare cost and selling price",
+		},
 		Name:            "For small grocery stores",
 		Icon:            iconCart,
 		MetaTitle:       "Software for small grocery stores · AumKeeper",
