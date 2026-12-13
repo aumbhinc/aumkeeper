@@ -192,8 +192,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	// "Receive a delivery" from the reorder list opens the stock form on
+	// the received reason, so staff only enter the quantity.
+	preselect := ""
+	if r.URL.Query().Get("receive") == "1" {
+		preselect = domain.StockReceived
+	}
 	for _, rs := range domain.StockReasons {
-		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label})
+		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
 	for _, m := range act.Movements {
