@@ -1609,6 +1609,8 @@ type MyDayView struct {
 	Next        string
 	// Checklists are today's daily checklists, for anyone in the business.
 	Checklists []ChecklistCard
+	// Handoffs are unfinished checklist steps waiting for the next shift.
+	Handoffs []HandoffCard
 	// NextTask is the one task to do first: sent-back work, then the
 	// first open task. Nil when nothing is assigned.
 	NextTask *TaskRow
@@ -1617,6 +1619,16 @@ type MyDayView struct {
 	StaleSince string
 	// NoShiftToday is set when shifts are in use and none starts today.
 	NoShiftToday bool
+}
+
+// HandoffCard is one unresolved handoff: the step, who passed it on, and why.
+type HandoffCard struct {
+	ID        int
+	Checklist string
+	Item      string
+	Note      string
+	By        string
+	When      string // "Dec 12, 4:10 PM"
 }
 
 // ChecklistsView is the page where owners and admins set up the daily

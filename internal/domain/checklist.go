@@ -59,3 +59,17 @@ var StarterChecklists = []Checklist{
 		{Title: "Lights off, doors locked"},
 	}},
 }
+
+// HandoffNoteMax is the longest note a handoff can carry.
+const HandoffNoteMax = 280
+
+// Handoff is an unfinished checklist step passed to the next shift until
+// someone resolves it.
+type Handoff struct {
+	ID            int
+	ChecklistName string
+	ItemTitle     string
+	Note          string
+	ByName        string // who handed it off
+	CreatedAt     time.Time
+}

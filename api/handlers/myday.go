@@ -48,16 +48,22 @@ var myDayNotices = map[string]string{
 	"in":  "You're clocked in.",
 	"out": "You're clocked out. Thanks!",
 	// After a PIN sign-in on a store device.
-	"store_hi":  "You're signed in. Tap Done when you're finished.",
-	"store_pin": "Your new PIN is saved.",
+	"store_hi":         "You're signed in. Tap Done when you're finished.",
+	"store_pin":        "Your new PIN is saved.",
+	"handed_off":       "Handed off. It stays on My Day until someone resolves it.",
+	"handoff_dup":      "That step is already handed off and waiting for the next shift.",
+	"handoff_resolved": "Handoff resolved.",
 }
 
 var myDayErrors = map[string]string{
-	"norecord":  "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
-	"already":   "You were already clocked in.",
-	"notin":     "You weren't clocked in.",
-	"failed":    "That didn't work. Please try again.",
-	"checklist": "That checklist item was changed or removed. Here is the current list.",
+	"norecord":        "Your login isn't linked to a staff record yet. Ask an owner to add you on the Staff page with this email address.",
+	"already":         "You were already clocked in.",
+	"notin":           "You weren't clocked in.",
+	"failed":          "That didn't work. Please try again.",
+	"checklist":       "That checklist item was changed or removed. Here is the current list.",
+	"handoff_note":    "Write a note of 1 to 280 characters so the next shift knows what to do.",
+	"handoff_done":    "That step is already ticked for today, so there is nothing to hand off.",
+	"handoff_missing": "That handoff was already resolved.",
 }
 
 func (h *MyDayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +106,11 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 			log.Println("❌ MyDay checklists:", err)
 		} else {
 			v.Checklists = ChecklistCards(lists, config.BusinessLocation(r.Context(), h.Location))
+		}
+		if handoffs, err := h.Checklists.Handoffs(r.Context(), acct); err != nil {
+			log.Println("❌ MyDay handoffs:", err)
+		} else {
+			v.Handoffs = HandoffCards(handoffs, config.BusinessLocation(r.Context(), h.Location))
 		}
 	}
 	d, err := h.Service.Day(r.Context(), acct)
