@@ -398,7 +398,7 @@ a.fact span{color:var(--action)}
               <div class="lbody"><div class="lname">Paid {{ .Date }} · {{ .Method }}</div><div class="lmeta">{{ with .Reference }}{{ . }}{{ end }}{{ if and .Reference .Note }} · {{ end }}{{ with .Note }}{{ . }}{{ end }}</div></div>
               <div class="lamt num">−{{ currency .Amount }}</div>
               {{ if ne $inv.Status "void" }}
-              <form method="POST" action="/invoices/{{ $inv.ID }}/payments/{{ .ID }}/delete" data-confirm="Remove this {{ currency .Amount }} payment? Use this only for a payment recorded by mistake."><button class="rm" type="submit" aria-label="Remove payment of {{ currency .Amount }} on {{ .Date }}">Remove</button></form>
+              <form method="POST" action="/invoices/{{ $inv.ID }}/payments/{{ .ID }}/delete" data-review="Remove the {{ currency .Amount }} payment from {{ .Date }}? Use this only for a payment recorded by mistake; the balance due goes back up by {{ currency .Amount }}." data-review-confirm="Remove {{ currency .Amount }} payment" data-review-tone="danger"><button class="rm" type="submit" aria-label="Remove payment of {{ currency .Amount }} on {{ .Date }}">Remove</button></form>
               {{ end }}
             </li>
             {{ end }}
@@ -449,12 +449,12 @@ a.fact span{color:var(--action)}
 
           <div class="acts">
             {{ if .Open }}
-            <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment."><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
+            <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Mark {{ .Code }} paid in full? This records the {{ currency .Balance }} balance as one payment received today." data-review-confirm="Record {{ currency .Balance }} payment"><input type="hidden" name="status" value="paid"><button class="btn" type="submit">{{ icon "check" }}Mark paid</button></form>
             {{ end }}
             <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
             <button class="btn" type="button" data-print>Print</button>
             {{ if .Voidable }}
-            <form method="POST" action="/invoices/{{ .ID }}/status" data-confirm="Void {{ .Code }}? This cannot be undone."><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
+            <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Void {{ .Code }}? It stays on record as void and can't be undone or paid." data-review-confirm="Void {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
             {{ end }}
           </div>
         </section>
@@ -509,10 +509,6 @@ a.fact span{color:var(--action)}
 
   document.querySelectorAll("[data-print]").forEach(function (b) { b.addEventListener("click", function () { window.print(); }); });
 
-  /* Confirm before deleting a task */
-  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
-    f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
-  });
 
   var list = $("list");
   if (!list) return;

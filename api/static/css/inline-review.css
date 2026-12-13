@@ -1,0 +1,34 @@
+/* Inline review for money and stock decisions (issue 608).
+   Behaviour: /static/js/inline-review.js. Colours: tokens.css only. */
+.reviewing > button,
+.reviewing > .btn,
+.reviewing > [type="submit"] { display: none !important; }
+
+.review {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--action-soft);
+  color: var(--text);
+  text-align: left;
+}
+.review.danger { background: var(--problem-soft); }
+.review-text { margin: 0; font-size: var(--text-small); line-height: 1.4; outline: none; }
+.review-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.review-actions button {
+  min-height: var(--tap);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.review-no { background: var(--surface); color: var(--text); border: 1px solid var(--field-border); }
+.review-ok { background: var(--action); color: var(--on-action); border: 0; }
+.review.danger .review-ok { background: var(--surface); color: var(--problem); border: 2px solid var(--problem); }
+.review-actions button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.review-actions button:disabled { opacity: .6; cursor: progress; }
