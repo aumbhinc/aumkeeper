@@ -169,7 +169,7 @@ type RenderData struct {
 	ProductDetail ProductDetailView
 	// MyDay is the My day page.
 	MyDay MyDayView
-	// Checklists is the daily checklists setup page (/checklists).
+	// Checklists is the daily checklist progress and management page (/checklists).
 	Checklists ChecklistsView
 	// Catalog is the view model for the catalog page.
 	Catalog CatalogView
@@ -1644,12 +1644,13 @@ type HandoffCard struct {
 	When      string // "Dec 12, 4:10 PM"
 }
 
-// ChecklistsView is the page where owners and admins set up the daily
-// checklists.
+// ChecklistsView shows today's completion and lets managers edit the daily lists.
 type ChecklistsView struct {
-	Unavailable bool
-	Notice      string
-	Error       string
+	Today                     []ChecklistCard
+	StepsDone, StepsRemaining int
+	Unavailable               bool
+	Notice                    string
+	Error                     string
 	// ErrorID is the checklist the error belongs to (-1 for the new one).
 	ErrorID  int
 	Lists    []ChecklistEdit

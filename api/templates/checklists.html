@@ -3,11 +3,12 @@
 <html lang="en">
 <head>
 {{ template "auth_head" . }}
+{{ template "checklist_styles" . }}
 <style>
-/* Daily checklists setup: the job is "my team does the same steps every
-   day without me checking". One list per card, items one per line. */
+/* Keep daily progress above the checklist setup forms. */
 .cls-lead{color:var(--muted,#475569);margin:6px 0 0;max-width:60ch}
-.cls-list{display:grid;gap:16px;margin-top:16px}
+.cls-list{display:grid;gap:16px;margin-top:24px}
+.cls-list>h2{margin:0;font-size:18px}
 .cls-form{display:grid;gap:10px}
 .cls-form label{font-weight:600;font-size:14px}
 .cls-form input[type=text],.cls-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--border,#d6dee8);border-radius:12px;background:var(--surface,#fff);color:inherit}
@@ -22,6 +23,13 @@
 .cls-new summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
 .cls-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .cls-head h2{margin:0;font-size:18px}
+.cls-today{margin-top:16px}
+.cls-today .cls-head{margin-bottom:12px;flex-wrap:wrap}
+.cls-today .cls-meta{margin:0}
+.cls-today .cls-complete{color:var(--done);font-weight:600}
+.cls-edit summary{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:600;cursor:pointer}
+.cls-edit[open] summary{margin-bottom:12px}
+.cls-edit .cls-meta{font-weight:400}
 .cls-meta{font-size:13px;color:var(--muted,#475569)}
 @media (prefers-color-scheme:dark){.cls-form input[type=text],.cls-form textarea{background:#2c2c2e;border-color:#3a3a3c}}
 </style>
@@ -37,12 +45,22 @@
 
   <section class="card">
     <h1>Daily checklists</h1>
-    <p class="cls-lead">The same short list every day, like opening and closing the shop. Your team ticks each step in My Day, and you see who did it and when. Lists start fresh each morning; past days are kept.</p>
+    <p class="cls-lead">Track today’s work and manage recurring checklists. Updates here also appear in My Day.</p>
   </section>
 
   {{ if .Unavailable }}
   <section class="card"><p class="empty">Checklists can't be loaded right now. Please refresh in a few seconds.</p></section>
   {{ else }}
+
+  {{ if .Today }}
+  <section class="card cls-today" aria-labelledby="checklist-today">
+    <div class="cls-head">
+      <h2 id="checklist-today">Today’s completion</h2>
+      <p class="cls-meta{{ if not .StepsRemaining }} cls-complete{{ end }}">{{ .StepsDone }} complete · {{ .StepsRemaining }} remaining</p>
+    </div>
+    {{ template "checklist_cards" (dict "Cards" .Today "Next" "/checklists" "HideHandoff" true) }}
+  </section>
+  {{ end }}
 
   {{ if .Starters }}
   <h2 style="margin:24px 0 0;font-size:18px">Start with one of these</h2>
@@ -66,9 +84,10 @@
   {{ $err := .Error }}{{ $errID := .ErrorID }}
   {{ if .Lists }}
   <div class="cls-list">
+    <h2 class="cls-head">Manage checklists</h2>
     {{ range .Lists }}
-    <section class="card" id="list-{{ .ID }}" aria-labelledby="list-h-{{ .ID }}">
-      <div class="cls-head"><h2 id="list-h-{{ .ID }}">{{ .Name }}</h2><span class="cls-meta">{{ .Count }} step{{ if ne .Count 1 }}s{{ end }}</span></div>
+    <details class="card cls-edit" id="list-{{ .ID }}"{{ if and $err (eq $errID .ID) }} open{{ end }}>
+      <summary><span>{{ .Name }}</span><span class="cls-meta">{{ .Count }} step{{ if ne .Count 1 }}s{{ end }}</span></summary>
       {{ if and $err (eq $errID .ID) }}<div class="alert alert-error" role="alert">{{ $err }}</div>{{ end }}
       <form class="cls-form" method="POST" action="/checklists">
         <input type="hidden" name="id" value="{{ .ID }}">
@@ -82,7 +101,7 @@
       <form class="cls-actions cls-remove" method="POST" action="/checklists/{{ .ID }}/archive" onsubmit="return confirm('Remove this checklist? Past ticks are kept.')">
         <button type="submit">Remove checklist</button>
       </form>
-    </section>
+    </details>
     {{ end }}
   </div>
   {{ end }}
