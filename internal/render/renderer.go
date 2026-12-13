@@ -471,7 +471,8 @@ type DashboardView struct {
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// CanManage is set for owners and admins: they see sales and money.
-	CanManage bool
+	CanManage            bool
+	PickupAlertWorkspace int
 
 	Greeting string // "Good morning"
 	Date     string // "Tuesday, December 8"

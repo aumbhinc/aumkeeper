@@ -19,9 +19,10 @@ import (
 
 // DashboardHandler serves GET /dashboard: the workspace overview.
 type DashboardHandler struct {
-	Renderer  *render.Renderer
-	Service   *services.DashboardService // nil when no database is configured
-	Decisions *repository.OwnerDecisionRepository
+	Renderer     *render.Renderer
+	Service      *services.DashboardService // nil when no database is configured
+	Decisions    *repository.OwnerDecisionRepository
+	PickupAlerts bool
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -60,6 +61,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Joined = r.URL.Query().Get("joined") == "1"
 		data.Account.SaveBlocked = data.Account.PlanEnded && r.URL.Query().Get("plan") == "ended"
 		data.Dashboard.CanManage = acct.CanManageTeam()
+		if h.PickupAlerts && data.Dashboard.CanManage {
+			data.Dashboard.PickupAlertWorkspace = workspaceID(r)
+		}
 	}
 
 	if h.Service == nil || !signedIn {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
@@ -74,6 +75,21 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		return p.ID
 	}
 	ownerA, ownerB := newStore("shop-a"), newStore("shop-b")
+	alert := func(acct domain.Account, ws int, wantCode int, wantBody string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/dashboard/pickup-alert?workspace="+strconv.Itoa(ws), nil)
+		rec := httptest.NewRecorder()
+		asAccount(acct, handlers.NewPickupAlertHandler(pool)).ServeHTTP(rec, req)
+		if rec.Code != wantCode || strings.TrimSpace(rec.Body.String()) != wantBody || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("pickup alert returned %d %q, want %d %q", rec.Code, rec.Body.String(), wantCode, wantBody)
+		}
+	}
+	ownerA.Role, ownerB.Role = domain.RoleOwner, domain.RoleOwner
+	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, "0")
+	alert(ownerB, ownerA.Workspace.ID, http.StatusForbidden, "Forbidden")
+	member := ownerA
+	member.Role = domain.RoleMember
+	alert(member, ownerA.Workspace.ID, http.StatusForbidden, "Forbidden")
 	coffee := newProduct(ownerA, "Coffee", 10)
 	loaf := newProduct(ownerA, "Last loaf", 1)
 	tea := newProduct(ownerB, "Tea", 10)
@@ -318,4 +334,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 			t.Errorf("shop B: %d orders, tea stock %d; want 1 order, stock 9", n, stock(tea))
 		}
 	})
+	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, "2")
+	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, "1")
+
 }
