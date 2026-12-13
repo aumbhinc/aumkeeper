@@ -7,10 +7,17 @@
     const status = document.getElementById("pickup-alert-status");
     const action = document.getElementById("pickup-action");
     const count = document.getElementById("pickup-action-count");
+    const orderBadges = document.querySelectorAll("[data-pickup-count]");
     const Audio = window.AudioContext || window.webkitAudioContext;
     const endpoint = "/dashboard/pickup-alert?summary=1&workspace=" + encodeURIComponent(panel.dataset.workspace);
+    const preference = "aumkeeper.pickupSound." + panel.dataset.workspace;
     let audio, latest, timer;
-    let enabled = false;
+    let enabled = true;
+    try {
+        enabled = localStorage.getItem(preference) !== "off";
+    } catch {
+        // Keep the default when browser storage is unavailable.
+    }
     let pending = false;
     let polling = false;
     let expired = false;
@@ -18,19 +25,44 @@
     panel.hidden = !Audio;
 
     function chime() {
-        [660, 880, 1047].forEach((frequency, index) => {
-            const start = audio.currentTime + 0.02 + index * 0.22;
-            const tone = audio.createOscillator();
-            const volume = audio.createGain();
-            tone.frequency.value = frequency;
-            volume.gain.setValueAtTime(0, start);
-            volume.gain.linearRampToValueAtTime(0.3, start + 0.025);
-            volume.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
-            tone.connect(volume);
-            volume.connect(audio.destination);
-            tone.start(start);
-            tone.stop(start + 0.25);
-        });
+        const start = audio.currentTime + 0.02;
+        // An ascending bell phrase with a longer final ring.
+        const notes = [
+            [587.33, 0, 0.38], [739.99, 0.15, 0.38], [880, 0.30, 0.40],
+            [1108.73, 0.45, 0.44], [1174.66, 0.64, 0.75]
+        ];
+        const bellPartials = [
+            [1, 0.54, 1], [2.76, 0.12, 0.48], [4.08, 0.045, 0.28]
+        ];
+
+        for (const [frequency, delay, duration] of notes) {
+            for (const [ratio, peak, decay] of bellPartials) {
+                const strike = start + delay;
+                const stop = strike + duration * decay;
+                const tone = audio.createOscillator();
+                const volume = audio.createGain();
+                tone.frequency.value = frequency * ratio;
+                volume.gain.setValueAtTime(0, strike);
+                volume.gain.linearRampToValueAtTime(peak, strike + 0.012);
+                volume.gain.exponentialRampToValueAtTime(0.001, stop);
+                tone.connect(volume);
+                volume.connect(audio.destination);
+                tone.start(strike);
+                tone.stop(stop + 0.01);
+            }
+        }
+    }
+
+    function updateOrderBadges(open, message) {
+        for (const badge of orderBadges) {
+            badge.textContent = open > 99 ? "99+" : String(open);
+            badge.hidden = open === 0;
+            if (open > 0) {
+                badge.closest("a").setAttribute("aria-label", "Orders, " + message);
+            } else {
+                badge.closest("a").removeAttribute("aria-label");
+            }
+        }
     }
 
     function setSound(on, message) {
@@ -43,6 +75,10 @@
 
     function updateSound() {
         if (!enabled || unlocking) return;
+        if (!audio) {
+            status.textContent = "Sound is on. Interact with the dashboard or select Test sound to start it.";
+            return;
+        }
         if (audio.state !== "running") {
             status.textContent = "Sound is paused. Tap Test sound to resume it.";
             return;
@@ -68,6 +104,7 @@
             if (response.redirected || response.status === 401 || response.status === 403) {
                 expired = true;
                 action.hidden = true;
+                updateOrderBadges(0, "");
                 setSound(false, "Reload the dashboard to resume pickup alerts.");
                 button.disabled = true;
                 return;
@@ -77,6 +114,7 @@
             const message = alert.open === 1 ? "1 pickup order needs attention" : alert.open + " pickup orders need attention";
             if (count.textContent !== message) count.textContent = message;
             action.hidden = alert.open === 0;
+            updateOrderBadges(alert.open, message);
             const hasNewOrder = latest !== undefined && alert.latest > latest;
             latest = alert.latest;
             if (enabled && hasNewOrder) pending = true;
@@ -90,7 +128,17 @@
         timer = setTimeout(poll, 10000);
     }
 
-    async function playTest() {
+    function saveSoundPreference(on) {
+        setSound(on, on ? "Starting pickup sound…" : "Pickup order sound is off.");
+        try {
+            localStorage.setItem(preference, on ? "on" : "off");
+        } catch {
+            // The preference still applies to this dashboard.
+        }
+    }
+
+    async function startSound(playSample) {
+        if (!enabled || unlocking || expired) return;
         button.disabled = true;
         test.disabled = true;
         unlocking = true;
@@ -101,26 +149,29 @@
             }
             await audio.resume();
             if (expired) return;
-            setSound(true, "Listening for new pickup orders.");
-            pending = true;
+            if (playSample) pending = true;
         } catch {
-            if (!expired) setSound(false, "Sound is unavailable in this browser.");
+            if (!expired) status.textContent = "Sound could not start. Try Test sound.";
         } finally {
             unlocking = false;
-            updateSound();
+            if (audio) updateSound();
             button.disabled = expired;
             test.disabled = expired;
         }
     }
 
+    setSound(enabled, enabled ? "Sound is on. Interact with the dashboard to start it." : "Pickup order sound is off.");
     button.addEventListener("click", () => {
-        if (enabled) {
-            setSound(false, "Pickup order sound is off.");
-        } else {
-            playTest();
-        }
+        saveSoundPreference(!enabled);
+        if (enabled) startSound(true);
     });
-    test.addEventListener("click", playTest);
+    test.addEventListener("click", () => startSound(true));
+    document.addEventListener("click", (event) => {
+        if (Audio && enabled && audio?.state !== "running" &&
+            !event.target.closest("#pickup-alert-toggle, #pickup-alert-test")) {
+            startSound(false);
+        }
+    }, true);
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
             updateSound();
