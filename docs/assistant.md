@@ -18,11 +18,31 @@ The response is always JSON with a `kind`:
 |---|---|---|
 | `sale_draft` | products matched in this business's catalog, quantities, optional customer and payment | `sale` |
 | `invoice_draft` | supplier invoice lines (description, quantity, unit cost) | `invoice` |
-| `profit_query` | a shop-local `[from, to)` range for a gross profit question | `profit` |
+| `profit_query` | a shop-local `[from, to)` range for a gross profit question (no figures) | `profit` |
+| `profit_answer` | the same, answered from the dashboard's own profit calculation: net sales, cost, gross profit and margin, with links to the report, the sales CSV and the ledger for those days | `profit` |
 | `clarify` | something is missing or ambiguous; `message` is the question | |
 | `unsupported` | not something the assistant does | |
 | `denied` (HTTP 403) | the role may not do this | |
 | `error` | `retry: true` means sending the same command again may work | |
+
+## On the dashboard
+
+The "Ask or tell AumKeeper" bar (`partials/assistant_bar.html`, `static/js/assistant.js`) sits under the greeting when the assistant is on. Typing works everywhere; **Speak** appears only where the browser offers dictation. Dictated words go into the text box and are never sent until Send (or Enter) is pressed, so they can be corrected first. If the microphone is blocked or missing, the bar says so and typing keeps working. Errors keep the words in the box and offer **Try again**. Example buttons fill the box without sending. Staff see only the sale example.
+
+Profit answers never guess. With any sale or return missing a cost there is no gross profit figure, only the count of records to fix; with no sales the margin is left out. Every answer says gross profit is not net income.
+
+## Reviewing and recording a sale (#569, #567)
+
+A sale draft is saved (`assistant_drafts`) and shown as a review card: each product with its current price and stock before → after, a "Paid by" choice, and the server's totals. Changing a quantity or the payment turns Confirm off until **Update totals** reprices it on the server; each edit bumps the draft's version, so an old preview can't be confirmed. **Cancel draft** changes no business records.
+
+**Record sale** places the sale through `OrderService.CreateSale`, the same path as the order page, using the draft's one-time order key:
+
+- The draft is locked (`posting`) first, so it can't be edited mid-confirmation. A confirmation interrupted after that resumes safely.
+- Repeated or simultaneous confirmations return the same order; only one is ever placed.
+- If prices or stock changed, nothing is placed: the card shows the new figures and the draft stays open.
+- The order's creator is the signed-in user; the draft records who confirmed it, when, and the order it placed.
+
+Endpoints (session workspace only): `GET /assistant/drafts/{id}`, `POST /assistant/drafts/{id}` (edit), `POST /assistant/drafts/{id}/cancel`, `POST /assistant/drafts/{id}/confirm`, each with the draft's `version`.
 
 ## Rules
 
@@ -45,18 +65,27 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- The command bar UI and dictation (#570), draft review (#569), posting (#567), profit answers (#568).
+- Photo entry (#566); supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
 
-## Ask Aum launcher
+## Aum: one assistant on every page (#604)
 
-Full HTML pages rendered through the shared renderer load the floating guide. Storefront and checkout templates load a local shopping guide. The launcher switches to field help on focus. Add `data-no-assistant` to a control or an ancestor to exclude it. Passwords, hidden inputs and recognized sensitive fields are excluded. Select menus get guidance only. Field edits require a separate review and apply step. Applying dispatches an input event, so normal page validation and any existing input handlers still run.
+There is one assistant, **Aum**. `static/js/ask-aum.js` puts one round Aum button on every page: public, workspace and storefront. The shared renderer adds it to every full page, and the commerce templates load it in shop mode.
 
-Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`. Its stock and money values exist in the browser tab until reload. Test invoice images are resized by the browser and processed by Tesseract on the server. The Docker image includes English OCR. Use synthetic data.
+- **On a field.** Focus an input and open Aum. It works on that field: it can draft a value (AI), improve or tidy the existing text, or take dictation. The result appears as a suggestion, and nothing reaches the field until the person taps **Use**. Use checks the field's own validation and length, then fires `input` and `change`. Passwords, card, bank, tax ID, PIN and similar fields are excluded, and so is anything inside `data-no-assistant`.
+- **No field focused.**
+  - Public pages: questions go to the website helper (`POST /assistant/ask`). It has no sign-in, no business data, and per-visitor and site-wide limits.
+  - Workspace: questions go to the command router (`POST /assistant/command`). A sale draft links to `/dashboard?draft=ID#aum`, where the dashboard's Aum bar opens it for review and confirmation.
+  - Storefronts: local shopping help only.
+  - With no AI key: local help everywhere.
+- **Jobs first.** Aum opens with two or three suggestions for the job of the page (Christensen's jobs to be done), not a blank chat. A field gets "Write it for me" or "Improve this" and "Tidy". The dashboard gets "What was my gross profit today?". Public pages get "What does AumKeeper cost?".
+- **Voice.** The mic dictates into the box, and the person checks the words before sending.
+- **Wake word.** "Wake with “Aum”" is off by default and saved per browser. When on, Aum listens for its name only while the page is visible, and shows a red dot while listening. When it hears "Aum", it plays a soft Aum tone, opens on the focused field (if any) and starts dictation. Browser speech recognition may send audio to the browser maker (Chrome does), which is why it is opt-in. Shops don't offer it.
+- **Dashboard.** The command bar is titled Aum (`#aum`) and is the only ask box. The quick-answer card shows only when AI is off.
 
-### Optional Claude guide
+### Drafting with AI
 
-Leave `ENABLE_AUM_GUIDE` unset for local help. When both `ENABLE_AUM_GUIDE=1` and `ANTHROPIC_API_KEY` are set, the public guide endpoint accepts up to 600 characters per question. The guide uses the existing ASSISTANT_MODEL setting. Each explicit Ask Claude request sends only the question and a draft flag to the server. There is no conversation history, page content or automatic field upload. The server passes the question to Claude with a fixed instruction and has no business tools. Do not enter private data. Replies are plain text. Start with “Draft” while editing a supported field to request an editable value.
+`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
 
-Enabling this public endpoint incurs provider costs. Limits are five requests per address per minute and 500 per 24-hour window across the rate limiter store. The existing workspace command endpoint has separate activation rules. The practice shop, store PIN sessions marked as store accounts and commerce templates use local help only.
+Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`.
 
 Run `python examples/ask-aum/check_guide.py` with Playwright and Chromium to test the launcher with intercepted network calls.

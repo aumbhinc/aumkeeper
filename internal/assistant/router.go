@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/money"
 )
 
 // Router validates commands, asks the Interpreter what they mean, checks
@@ -23,6 +25,8 @@ import (
 type Router struct {
 	Model   Interpreter
 	Catalog Catalog
+	// Profits answers profit questions (#568). Nil leaves them as queries.
+	Profits ProfitReader
 	// Timeout bounds the model call. Zero means DefaultTimeout.
 	Timeout time.Duration
 	// Location is the shop's time zone when the request context has none.
@@ -130,7 +134,11 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		if !actor.seesCost() {
 			return Result{Kind: KindDenied, Message: msgDeniedCost}
 		}
-		return profitQuery(a.Period, now, loc)
+		res := profitQuery(a.Period, now, loc)
+		if res.Kind == KindProfitQuery && rt.Profits != nil {
+			return rt.answerProfit(ctx, actor, res.Profit)
+		}
+		return res
 	}
 	// decodeAnswer only lets known intents through.
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
@@ -356,11 +364,71 @@ func profitQuery(period string, now time.Time, loc *time.Location) Result {
 		to = time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 		from = to.AddDate(0, -1, 0)
 	}
-	return Result{Kind: KindProfitQuery, Message: "Gross profit, " + strings.ReplaceAll(period, "_", " ") + ".", Profit: &ProfitQuery{
-		Period: period,
-		From:   config.BusinessDayStart(from, loc),
-		To:     config.BusinessDayStart(to, loc),
+	label := strings.ReplaceAll(period, "_", " ")
+	return Result{Kind: KindProfitQuery, Message: "Gross profit, " + label + ".", Profit: &ProfitQuery{
+		Period:   period,
+		Label:    label,
+		From:     config.BusinessDayStart(from, loc),
+		To:       config.BusinessDayStart(to, loc),
+		FirstDay: from.Format(time.DateOnly),
+		LastDay:  to.AddDate(0, 0, -1).Format(time.DateOnly),
 	}}
+}
+
+// grossProfitNote keeps gross profit from being read as take-home money.
+const grossProfitNote = "Gross profit is net sales minus the cost of the goods sold. It is not net income: rent, wages and other expenses are not taken off."
+
+// answerProfit fills q from the dashboard's profit calculation. It states
+// only what the records show: with a missing cost there is no figure, and
+// with no sales there is no margin.
+func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery) Result {
+	first, _ := time.Parse(time.DateOnly, q.FirstDay)
+	last, _ := time.Parse(time.DateOnly, q.LastDay)
+	snap, err := rt.Profits.Profit(ctx, actor.WorkspaceID, first, last)
+	if err != nil {
+		log.Printf("⚠️ assistant: profit (workspace %d): %v", actor.WorkspaceID, err)
+		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+	}
+	q.Answered = true
+	q.NetSales, q.Cost = snap.RevenueCents, snap.KnownCostCents
+	q.Sales, q.MissingCosts, q.MissingReturn = snap.TotalOrders, snap.MissingOrders, snap.MissingReversals
+	q.Note = grossProfitNote
+	span := url.Values{"from": {q.FirstDay}, "to": {q.LastDay}}.Encode()
+	q.Sources = []Link{
+		{Label: "Sales and costs report", Href: "/executive?" + span},
+		{Label: "Sales records (CSV)", Href: "/executive/export.csv?kind=sales&" + span},
+		{Label: "Ledger", Href: "/ledger?" + span},
+	}
+
+	var msg string
+	gp, ok := snap.GrossProfit()
+	switch {
+	case !ok:
+		n := snap.MissingOrders + snap.MissingReversals
+		msg = fmt.Sprintf("I can't give a gross profit for %s: %d %s no cost recorded. Add the missing costs, then ask again.",
+			q.Label, n, plural(n, "sale or return has", "sales or returns have"))
+	case snap.TotalOrders == 0 && snap.RevenueCents == 0:
+		zero := int64(0)
+		q.GrossProfit = &zero
+		msg = fmt.Sprintf("No completed sales %s, so there is no gross profit yet.", q.Label)
+	default:
+		q.GrossProfit = &gp
+		msg = fmt.Sprintf("Gross profit %s: %s on %s of net sales", q.Label, money.Cents(gp), money.Cents(snap.RevenueCents))
+		if snap.RevenueCents > 0 {
+			m := math.Round(float64(gp)/float64(snap.RevenueCents)*1000) / 10
+			q.Margin = &m
+			msg += fmt.Sprintf(" (%.1f%% margin)", m)
+		}
+		msg += "."
+	}
+	return Result{Kind: KindProfitAnswer, Message: msg, Profit: q}
+}
+
+func plural(n int64, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // cleanText collapses whitespace, drops control characters and cuts s to

@@ -43,6 +43,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .badge.out{background:color-mix(in srgb,var(--red) 12%,var(--card));color:var(--red)}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
 .fact{background:var(--card);border-radius:14px;padding:12px 14px}
+#locations .fact{background:var(--fill-2);overflow-wrap:anywhere}
+#locations .fact small{font-weight:600}
+#locations .fact span{display:inline;margin-left:6px}
+#locations .grid>div{min-width:0}
+#locations .in{min-width:0;max-width:100%}
+#locations summary{margin-bottom:10px}
+#locations summary::after{content:"+"}
+#locations details[open] summary::after{content:"−"}
+#transfer-preview:not(:empty){background:var(--tint-soft);color:var(--label);padding:12px 14px;border-radius:12px;overflow-wrap:anywhere}
 .fact small{display:block;font-size:13px;color:var(--label-2)}
 .fact b{font-size:22px}
 .fact span{display:block;font-size:13px;color:var(--label-2)}
@@ -133,7 +142,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </div>
 
   <nav class="jump" aria-label="On this page">
-    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Online }}<a href="#online">Online</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
   </nav>
 
   <!-- Details -->
@@ -294,6 +303,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </section>
   {{ end }}
 
+  {{ template "stock_locations" $v }}
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">
     <h2 id="h-stock">Stock</h2>

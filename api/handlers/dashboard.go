@@ -23,6 +23,8 @@ type DashboardHandler struct {
 	Service      *services.DashboardService // nil when no database is configured
 	Decisions    *repository.OwnerDecisionRepository
 	PickupAlerts bool
+	// Assistant shows the command bar; set when the assistant route is on.
+	Assistant bool
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -90,6 +92,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	data.Dashboard.Assistant = h.Assistant && signedIn && !acct.IsStore()
 	h.Renderer.OK(w, "dashboard", data)
 }
 

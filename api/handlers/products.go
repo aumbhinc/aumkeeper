@@ -17,12 +17,14 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ProductsHandler serves the catalog (/products) and product pictures:
 // GET /products/{id}/image shows one, POST /products/{id}/image uploads or
 // replaces it, and POST /products/{id}/image/delete removes it.
 type ProductsHandler struct {
+	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.

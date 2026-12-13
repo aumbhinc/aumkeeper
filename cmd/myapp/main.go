@@ -488,7 +488,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
+	// The command assistant (#565, #570) is on when a Claude API key is set.
+	assistantOn := pool != nil && os.Getenv("ANTHROPIC_API_KEY") != ""
 	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
+	dashboard.Assistant = assistantOn
 	if pool != nil {
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
@@ -496,7 +499,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
-	if os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "" {
+	// Aum drafts field values on every page (#604): on whenever a Claude key
+	// is set, unless AUM_GUIDE=off. Tight per-visitor and daily limits.
+	if render.AumDrafting() {
 		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
@@ -638,6 +643,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
+		products.Locations = pool
 	}
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
@@ -682,17 +688,43 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// The command bar's server contract (#565). Off unless a Claude API key
 	// is set; it only proposes drafts and queries, it never saves.
-	if pool != nil && os.Getenv("ANTHROPIC_API_KEY") != "" {
+	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
 		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 		addProduct.PhotoAI = true
 		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
 		router := &assistant.Router{
-			Model:    model,
+			Model:    newAssistantModel(),
 			Catalog:  productService,
 			Location: config.Location(),
 		}
-		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, handlers.NewAssistantHandler(router))))
+		// Profit answers use the dashboard's own calculation (#568).
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			router.Profits = p
+		}
+		assistantHandler := handlers.NewAssistantHandler(router)
+		assistantHandler.Drafts = &services.SaleDrafts{
+			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
+		}
+		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
+		mux.Handle("GET /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}/{action}", drafts)
+	}
+	// The website helper on public pages (issue 595): no sign-in, no
+	// business data, strict per-visitor and site-wide limits.
+	if api.PublicAssistantEnabled() {
+		mux.Handle("POST /assistant/ask", &handlers.PublicAssistantHandler{
+			Visitor: &assistant.Visitor{
+				Model: newVisitorModel(),
+				Facts: handlers.PublicFacts(api.SupportEmail()),
+				Pages: handlers.PublicPages(),
+			},
+			PerMinute: handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "ask-minute"),
+			PerDay:    handlers.NewRateLimiter(40, 24*time.Hour).WithStore(rateStore, "ask-day"),
+			Sitewide:  handlers.NewRateLimiter(2000, 24*time.Hour).WithStore(rateStore, "ask-site"),
+		})
 	}
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
 	if pool != nil {
@@ -835,6 +867,17 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 		log.Println("⚠️ STRIPE_WEBHOOK_SECRET not set: payments will not activate workspaces")
 	}
 	return svc
+}
+
+// newAssistantModel builds the assistant's model; tests swap it for a
+// scripted one.
+var newAssistantModel = func() assistant.Interpreter {
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+}
+
+// newVisitorModel builds the website helper's model; tests swap it.
+var newVisitorModel = func() assistant.VisitorModel {
+	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

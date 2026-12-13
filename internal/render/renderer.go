@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 )
 
 type FormData struct {
@@ -492,6 +493,8 @@ type DashboardView struct {
 	// CanManage is set for owners and admins: they see sales and money.
 	CanManage            bool
 	PickupAlertWorkspace int
+	// Assistant shows Aum, the command bar (#570, #604).
+	Assistant bool
 
 	Greeting string // "Good morning"
 	Date     string // "Tuesday, December 8"
@@ -1408,11 +1411,10 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	body := buf.Bytes()
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
-		mode := "public"
-		if data.Account.Email != "" && !data.Account.Store && data.Account.WorkspaceName != "" {
-			mode = "workspace"
-		}
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=1" data-mode="%s" data-ai="%t"></script>`, mode, !data.Account.Store && os.Getenv("ENABLE_AUM_GUIDE") == "1" && os.Getenv("ANTHROPIC_API_KEY") != "")
+		// Aum, the one assistant on every page (#604).
+		mode, endpoint := aumSetup(data.Account)
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+			mode, AumDrafting() && !data.Account.Store, endpoint)
 		body = body[i:]
 	}
 	w.Write(body)
@@ -1504,12 +1506,14 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	ID        int
-	Name      string
-	Initial   string
-	ImageURL  string
-	Status    string
-	StatusTag string // draft, active, …: for the badge
+	Locations     []domain.StockLocation
+	LocationError bool
+	ID            int
+	Name          string
+	Initial       string
+	ImageURL      string
+	Status        string
+	StatusTag     string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
@@ -1947,4 +1951,30 @@ type ShiftChangeView struct {
 	Reason string
 	Who    string
 	When   string
+}
+
+// AumDrafting reports whether Aum may draft field values with AI: a Claude
+// API key is set and AUM_GUIDE is not "off".
+func AumDrafting() bool {
+	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("AUM_GUIDE") != "off"
+}
+
+// aumSetup picks Aum's mode and where its general questions go: the command
+// router in a workspace, the website helper on public pages, or nowhere
+// (local help) when AI is off or for store logins.
+func aumSetup(acct AccountBar) (mode, endpoint string) {
+	key := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != ""
+	if acct.Email != "" && !acct.Store && acct.WorkspaceName != "" {
+		if key {
+			return "workspace", "/assistant/command"
+		}
+		return "workspace", ""
+	}
+	if acct.Store {
+		return "workspace", ""
+	}
+	if key && os.Getenv("PUBLIC_ASSISTANT") != "off" {
+		return "public", "/assistant/ask"
+	}
+	return "public", ""
 }
