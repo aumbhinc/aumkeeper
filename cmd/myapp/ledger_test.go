@@ -147,3 +147,24 @@ func TestLedgerFlow(t *testing.T) {
 		t.Fatal("deleted entry still listed")
 	}
 }
+
+// Only owners and administrators see the Ledger link in the side menu
+// (#558); local mode, with no account, keeps it.
+func TestLedgerLinkOnlyForManagers(t *testing.T) {
+	r := render.NewRenderer(loadTemplates(t), false)
+	for _, c := range []struct {
+		name    string
+		account render.AccountBar
+		want    bool
+	}{
+		{"owner", render.AccountBar{Email: "owner@example.test", CanManageCash: true}, true},
+		{"member", render.AccountBar{Email: "member@example.test"}, false},
+		{"local mode", render.AccountBar{}, true},
+	} {
+		rec := httptest.NewRecorder()
+		r.OK(rec, "notifications", &render.RenderData{Title: "Daily email", Page: "notifications", Account: c.account})
+		if got := strings.Contains(rec.Body.String(), `<a href="/ledger"`); got != c.want {
+			t.Errorf("%s: Ledger link shown = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
