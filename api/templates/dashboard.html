@@ -334,9 +334,10 @@ a.row:active{background:var(--fill-2)}
       <strong>Pickup order sound</strong>
       <span id="pickup-alert-status" role="status">Enable sound while this dashboard is open.</span>
     </div>
+    <button class="btn" id="pickup-alert-test" type="button" hidden>Test sound</button>
     <button class="btn" id="pickup-alert-toggle" type="button">Enable sound</button>
   </section>
-  <script src="/static/js/pickup-alert.js?v=2" defer></script>
+  <script src="/static/js/pickup-alert.js?v=3" defer></script>
   {{ end }}
 
   {{ with .Account }}
