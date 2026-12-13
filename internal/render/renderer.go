@@ -715,8 +715,12 @@ type OrderReceipt struct {
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
 	Paid     float64
-	Change   float64 // cash handed back, from the cash payment's note
-	Payments []InvoicePaymentRow
+	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
+	// never says a sale is complete or collected unless it is paid.
+	PaymentState string
+	Balance      float64 // still owed; zero once paid
+	Change       float64 // cash handed back, from the cash payment's note
+	Payments     []InvoicePaymentRow
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
@@ -771,6 +775,7 @@ type OrderRow struct {
 
 // OrderItemRow is one product line of an order.
 type OrderItemRow struct {
+	ProductID int
 	SKU       string
 	Name      string
 	Quantity  int

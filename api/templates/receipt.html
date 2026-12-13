@@ -50,6 +50,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .r{display:flex;justify-content:space-between;padding:2px 0;font-size:15px;color:var(--label-2)}
 .r.g{font-size:20px;font-weight:700;color:var(--label);padding:6px 0}
 .r .off{color:var(--green)}
+.stock-link{font-size:13px;font-weight:600;color:var(--tint);padding:4px 0;display:inline-block}
 .foot{text-align:center;font-size:13px;color:var(--label-3);margin-top:12px}
 .links{text-align:center;margin-top:16px}
 .links a{color:var(--tint);font-weight:600;padding:10px;display:inline-block}
@@ -64,7 +65,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 @media print{
   @page{margin:6mm}
   body{background:#fff;color:#000}
-  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab{display:none !important}
+  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab,.stock-link{display:none !important}
   body{margin-left:0 !important}
   .wrap{max-width:80mm;padding:0}
   .paper{box-shadow:none;padding:0;border-radius:0}
@@ -79,8 +80,16 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 <main class="wrap">
   <div class="done">
     <span class="mark">{{ icon "check" }}</span>
-    <h1>{{ if $rc.Payments }}Sale complete{{ else if eq $o.Total 0.0 }}Sale complete{{ else }}{{ $o.Code }} placed{{ end }}</h1>
-    <p><span class="num">{{ currency $o.Total }}</span>{{ if $rc.Payments }} paid{{ end }} · {{ $o.Customer }}</p>
+    {{ if eq $rc.PaymentState "paid" }}
+    <h1>Sale complete</h1>
+    <p><span class="num">{{ currency $o.Total }}</span> paid · {{ $o.Customer }}</p>
+    {{ else if eq $rc.PaymentState "partial" }}
+    <h1>{{ $o.Code }} partly paid</h1>
+    <p><span class="num">{{ currency $rc.Paid }}</span> of <span class="num">{{ currency $o.Total }}</span> paid · <strong class="num">{{ currency $rc.Balance }} still due</strong> · {{ $o.Customer }}</p>
+    {{ else }}
+    <h1>{{ $o.Code }} placed, not paid</h1>
+    <p><span class="num">{{ currency $o.Total }}</span> due · {{ $o.Customer }}</p>
+    {{ end }}
   </div>
 
   {{ if $rc.Again }}
@@ -106,7 +115,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     </header>
     {{ range $o.Items }}
     <div class="it">
-      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span></span>
+      <span>{{ .Name }}<span class="d"><br>{{ .Quantity }} × {{ currency .UnitPrice }}{{ with .Note }} · {{ . }}{{ end }}{{ if gt .Discount 0.0 }} · −{{ currency .Discount }} off{{ end }}</span>{{ if .ProductID }}<br><a class="stock-link" href="/products/{{ .ProductID }}#stock">Check stock</a>{{ end }}</span>
       <span class="num">{{ currency .LineTotal }}</span>
     </div>
     {{ end }}

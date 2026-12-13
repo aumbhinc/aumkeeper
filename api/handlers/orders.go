@@ -286,6 +286,21 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
 // where a sale lands once it is paid, ready to print or start the next.
+// paymentState says how much of a sale has been collected. A sale with
+// nothing owed is paid; otherwise it is partial when some money has come in
+// and unpaid when none has. Balance is what is still owed.
+func paymentState(total, paid float64) (string, float64) {
+	t, p := domain.Cents(total), domain.Cents(paid)
+	switch {
+	case t <= 0 || p >= t:
+		return "paid", 0
+	case p > 0:
+		return "partial", domain.Dollars(t - p)
+	default:
+		return "unpaid", domain.Dollars(t)
+	}
+}
+
 func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 	h.receiptWithReversal(w, r, nil, "")
 }
@@ -319,6 +334,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.Business = acct.Workspace.Name
 	}
 	rc.Paid = o.Paid()
+	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
 	rc.ReversalRecorded = r.URL.Query().Get("reversed") == "1"
 	rc.ReversalError = reversalError
 	rc.Quote = quote
@@ -693,7 +709,7 @@ func orderRow(o domain.Order) render.OrderRow {
 	for _, it := range o.Items {
 		row.ItemCount += it.Quantity
 		row.Items = append(row.Items, render.OrderItemRow{
-			SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
+			ProductID: it.ProductID, SKU: it.SKU, Name: it.Name, Quantity: it.Quantity, UnitPrice: it.UnitPrice, Discount: it.Discount, LineTotal: it.LineTotal, Note: it.PriceNote,
 		})
 	}
 	return row
