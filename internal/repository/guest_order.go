@@ -56,7 +56,8 @@ func (g GuestPickup) validate() error {
 }
 
 // CreateGuestPickup creates an open unpaid order in one transaction, adding
-// a guest customer unless the store already has one with that email.
+// a guest customer unless an earlier online order already made one with
+// that email.
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
@@ -83,17 +84,35 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, err
 	}
-	// A returning customer keeps one record. The email is not verified, so
-	// that record is never changed, and what was typed goes on the order.
+	// A returning online customer keeps one record. The email is not
+	// verified, so only a customer that online checkout created (online
+	// orders only, never the walk-in record) is reused, and that record is
+	// never changed: what was typed goes on the order. A customer the owner
+	// set up is never linked by email; the order gets its own guest record.
 	// The workspace lock above stops two checkouts adding the same email.
 	notes := "Online pickup — pay when the order is ready"
 	var customer int
-	err = tx.QueryRow(ctx, `SELECT id FROM customers WHERE workspace_id=$1 AND lower(email)=lower($2) ORDER BY id LIMIT 1`, g.WorkspaceID, g.Email).Scan(&customer)
+	var online bool
+	err = tx.QueryRow(ctx, `
+		SELECT c.id,
+		       NOT c.is_walk_in
+		       AND EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.channel = 'online_pickup')
+		       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.channel <> 'online_pickup')
+		FROM customers c WHERE c.workspace_id=$1 AND lower(c.email)=lower($2) ORDER BY c.id LIMIT 1`,
+		g.WorkspaceID, g.Email).Scan(&customer, &online)
 	switch {
-	case err == nil:
-		notes += "\nMatched to an existing customer by email (not verified). Entered at checkout: " + g.Name + ", " + g.Phone
-	case errors.Is(err, pgx.ErrNoRows):
-		if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id,first_name,email,phone_number,status,price_level) VALUES ($1,$2,$3,$4,'active','retail') RETURNING id`, g.WorkspaceID, g.Name, g.Email, g.Phone).Scan(&customer); err != nil {
+	case err == nil && online:
+		notes += "\nMatched to an earlier online customer by email (not verified). Entered at checkout: " + g.Name + ", " + g.Phone
+	case err == nil || errors.Is(err, pgx.ErrNoRows):
+		email := g.Email
+		if err == nil {
+			// The email belongs to a customer the owner set up. Keep it
+			// off this guest record (emails are unique per store) and
+			// flag it, so the owner decides whether it is the same person.
+			email = ""
+			notes += "\nEmail " + g.Email + " matches one of your customers, but it is not verified, so this order is not linked to them. Phone: " + g.Phone
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id,first_name,email,phone_number,status,price_level) VALUES ($1,$2,$3,$4,'active','retail') RETURNING id`, g.WorkspaceID, g.Name, email, g.Phone).Scan(&customer); err != nil {
 			return domain.Order{}, err
 		}
 	default:
