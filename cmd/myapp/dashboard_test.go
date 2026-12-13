@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -169,4 +170,71 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 	body = view(bob)
 	refuse("other workspace", body, "Jane Doe", "Carl Client", "$20.00", "past due")
 	expect("other workspace", body, "See your first staff scorecard", "0 of 3")
+}
+
+func TestDashboardLifecycleOverride(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_lifecycle")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	repos := repository.New(pool)
+	clock := services.NewTimeClockService(repository.NewStaffRepository(repos), repository.NewTimeEntryRepository(repos))
+	dash := services.NewDashboardService(repository.NewDashboardRepository(repos), clock, time.UTC)
+	handler := handlers.NewDashboardHandler(render.NewRenderer(loadTemplates(t), false)).WithService(dash)
+	owner := newAccount(t, ctx, pool, "lifecycle-owner@example.com")
+	owner.Role = domain.RoleOwner
+	other := newAccount(t, ctx, pool, "lifecycle-other@example.com")
+	other.Role = domain.RoleOwner
+
+	save := func(acct domain.Account, stage string) int {
+		t.Helper()
+		form := url.Values{"stage": {stage}}
+		request := httptest.NewRequest(http.MethodPost, handlers.DashboardLifecyclePath, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		asAccount(acct, handler).ServeHTTP(rec, request)
+		return rec.Code
+	}
+	dashboardHas := func(acct domain.Account, content string) bool {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		asAccount(acct, handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+		return strings.Contains(rec.Body.String(), content)
+	}
+
+	if !dashboardHas(owner, "Business stage · Idea") {
+		t.Fatal("empty workspace should start at idea")
+	}
+	if _, err := repository.SaveStartupPlan(ctx, repos, owner.Workspace.ID, owner.User.ID, "Test idea", []string{"Check demand"}); err != nil {
+		t.Fatal(err)
+	}
+	if !dashboardHas(owner, "Business stage · Launch") {
+		t.Fatal("saved plan should move the owner to launch")
+	}
+	member := owner
+	member.Role = domain.RoleMember
+	if got := save(member, "growth"); got != http.StatusForbidden {
+		t.Errorf("member save status = %d, want 403", got)
+	}
+	if got := save(owner, "unsupported"); got != http.StatusBadRequest {
+		t.Errorf("unsupported stage status = %d, want 400", got)
+	}
+	if got := save(owner, "growth"); got != http.StatusSeeOther || !dashboardHas(owner, "Business stage · Growth") {
+		t.Fatalf("could not save and reload override, status = %d", got)
+	}
+	if dashboardHas(member, "Business stage ·") || !dashboardHas(other, "Business stage · Idea") {
+		t.Fatal("stage was exposed to a member or affected another workspace")
+	}
+	if err := dash.SetLifecycleStage(ctx, other.Workspace.ID, owner.User.ID, "growth"); err != repository.ErrNotFound {
+		t.Fatalf("cross-workspace stage update error = %v, want ErrNotFound", err)
+	}
+	if got := save(owner, ""); got != http.StatusSeeOther || !dashboardHas(owner, "Business stage · Launch") {
+		t.Fatalf("could not restore automatic stage, status = %d", got)
+	}
 }

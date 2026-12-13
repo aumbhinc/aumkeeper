@@ -19,6 +19,11 @@ type DashboardCounts struct {
 	OpenTasks      int
 	OverdueTasks   int // unfinished and due before today
 
+	LifecycleStage    string
+	HasStartupPlan    bool
+	HasSale           bool
+	HasPublishedStore bool
+
 	// First-run guide (#50): add staff, assign a task, rate it.
 	AssignedTasks     int  // tasks ever given to a staff member
 	Reviews           int  // task ratings ever saved
@@ -70,6 +75,7 @@ type DashboardRepository interface {
 	Counts(ctx context.Context, workspaceID int, today time.Time) (DashboardCounts, error)
 	// DismissFirstRun hides the first-run guide for the whole workspace.
 	DismissFirstRun(ctx context.Context, workspaceID int) error
+	SetLifecycleStage(ctx context.Context, workspaceID, userID int, stage string) error
 	// Business reads sales and money owed. today and monthStart are
 	// dates in the workspace's time zone; prevStart and prevEnd bound the
 	// same days of the previous month.
@@ -116,11 +122,16 @@ func readDashboardCounts(ctx context.Context, db db, workspaceID int, today time
 			  WHERE t.workspace_id = $1 AND t.staff_id IS NOT NULL AND t.status = 'done'
 			    AND NOT EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_id = t.id AND v.workspace_id = t.workspace_id)
 			  ORDER BY t.completed_at DESC NULLS LAST, t.id DESC LIMIT 1), 0),
-			COALESCE((SELECT first_run_dismissed_at IS NOT NULL FROM workspaces WHERE id = $1), false)
+			COALESCE((SELECT first_run_dismissed_at IS NOT NULL FROM workspaces WHERE id = $1), false),
+			COALESCE((SELECT lifecycle_stage FROM workspaces WHERE id = $1), ''),
+			EXISTS (SELECT 1 FROM startup_plans WHERE workspace_id = $1),
+			EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status = 'fulfilled'),
+			EXISTS (SELECT 1 FROM storefronts WHERE workspace_id = $1 AND enabled)
 	`, workspaceID, today.Format("2006-01-02")).Scan(
 		&c.Staff, &c.ActiveStaff, &c.Customers, &c.Products, &c.Orders,
 		&c.Members, &c.PendingInvites, &c.HasShifts, &c.OpenTasks, &c.OverdueTasks,
 		&c.AssignedTasks, &c.Reviews, &c.TaskToRate, &c.TaskToRateStaff, &c.FirstRunDismissed,
+		&c.LifecycleStage, &c.HasStartupPlan, &c.HasSale, &c.HasPublishedStore,
 	)
 	if err != nil {
 		return DashboardCounts{}, fmt.Errorf("dashboard counts: %w", err)
@@ -133,6 +144,22 @@ func (r *dashboardRepository) DismissFirstRun(ctx context.Context, workspaceID i
 		`UPDATE workspaces SET first_run_dismissed_at = COALESCE(first_run_dismissed_at, NOW()) WHERE id = $1`, workspaceID)
 	if err != nil {
 		return fmt.Errorf("dismiss first run: %w", err)
+	}
+	return nil
+}
+
+func (r *dashboardRepository) SetLifecycleStage(ctx context.Context, workspaceID, userID int, stage string) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE workspaces SET lifecycle_stage = $3
+		WHERE id = $1 AND EXISTS (
+			SELECT 1 FROM workspace_members
+			WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'
+		)`, workspaceID, userID, stage)
+	if err != nil {
+		return fmt.Errorf("save lifecycle stage: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
 	}
 	return nil
 }

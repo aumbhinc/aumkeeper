@@ -463,7 +463,18 @@ type DashboardDecision struct {
 	ActorID                                       int
 }
 
+type LifecycleStage struct {
+	Key, Label, Action, Href string
+}
+
+type DashboardLifecycle struct {
+	Stage   LifecycleStage
+	Options []LifecycleStage
+	Manual  bool
+}
+
 type DashboardView struct {
+	Lifecycle      *DashboardLifecycle
 	OwnerDecisions bool
 	DecisionFailed bool
 	Decisions      []DashboardDecision

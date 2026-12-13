@@ -64,6 +64,15 @@ func (s *DashboardService) DismissFirstRun(ctx context.Context, workspaceID int)
 	return s.repo.DismissFirstRun(ctx, workspaceID)
 }
 
+// SetLifecycleStage saves the owner's explicit business stage or clears it
+// when an empty stage is provided.
+func (s *DashboardService) SetLifecycleStage(ctx context.Context, workspaceID, userID int, stage string) error {
+	if workspaceID <= 0 {
+		return ErrNoWorkspace
+	}
+	return s.repo.SetLifecycleStage(ctx, workspaceID, userID, stage)
+}
+
 // Overview loads the dashboard. withMoney adds sales, invoices and recent
 // orders. Only the counts are required: if they fail, so does the call.
 func (s *DashboardService) Overview(ctx context.Context, workspaceID int, withMoney bool) (Overview, error) {

@@ -232,6 +232,10 @@ a.row:active{background:var(--fill-2)}
 .step .circle .ic{width:14px;height:14px;stroke-width:2.6}
 .list.steps .row + .row::before{left:54px}
 .first-run{margin-bottom:16px}
+.business-stage summary{min-height:44px;align-content:center}
+.business-stage form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:8px}
+.business-stage label{display:grid;gap:4px}
+.business-stage select{font:inherit;min-height:44px;max-width:100%;padding:0 8px;border:1px solid var(--sep);border-radius:8px;background:var(--card);color:var(--label)}
 .first-run .lead{margin:-4px 0 8px;color:var(--label-2);font-size:15px}
 .first-run .step.next .t{font-weight:700}
 .first-run .step .hint{display:block;color:var(--label-2);font-size:13px;margin-top:2px}
@@ -372,11 +376,35 @@ a.row:active{background:var(--fill-2)}
   </div>
   {{ end }}
 
-  {{ if $d.FirstSaleShow }}
+  {{ if and $d.FirstSaleShow (or (not $d.Lifecycle) (eq $d.Lifecycle.Stage.Key "idea")) }}
   <section class="card first-sale" aria-labelledby="first-sale">
     <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
     <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
+  </section>
+  {{ end }}
+
+  {{ with $d.Lifecycle }}
+  <section class="card first-sale business-stage" id="business-stage" aria-labelledby="business-stage-h">
+    <div class="card-head"><h2 id="business-stage-h">Business stage · {{ .Stage.Label }}</h2></div>
+    {{ if and $d.FirstSaleShow (eq .Stage.Href $d.FirstSaleHref) }}
+    <p class="note">{{ $d.FirstSaleHint }}</p>
+    {{ end }}
+    <p><a class="btn primary" href="{{ .Stage.Href }}">{{ .Stage.Action }}</a></p>
+    <details>
+      <summary>Change business stage</summary>
+      <form method="POST" action="/dashboard/lifecycle">
+        <label>Business stage
+          <select name="stage">
+            <option value="">Use workspace activity</option>
+            {{ range .Options }}
+            <option value="{{ .Key }}"{{ if and $d.Lifecycle.Manual (eq .Key $d.Lifecycle.Stage.Key) }} selected{{ end }}>{{ .Label }}</option>
+            {{ end }}
+          </select>
+        </label>
+        <button class="btn" type="submit">Save stage</button>
+      </form>
+    </details>
   </section>
   {{ end }}
 
