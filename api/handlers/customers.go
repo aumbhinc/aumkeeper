@@ -458,6 +458,10 @@ func customerRow(c domain.Customer) render.CustomerRow {
 func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 	row.Orders, row.OpenOrders = a.Orders, a.OpenOrders
 	row.Sales, row.Unpaid, row.UnpaidCount = a.Sales, a.Unpaid, a.UnpaidCount
+	row.NextInvoiceID, row.NextInvoiceBalance = a.OldestUnpaidID, a.OldestUnpaidBalance
+	if a.OldestUnpaidID != 0 {
+		row.NextInvoiceCode = domain.Invoice{Number: a.OldestUnpaidNumber}.Code()
+	}
 	if a.LastOrderOn != nil {
 		row.LastOrder = a.LastOrderOn.Format("Jan 2, 2006")
 	}

@@ -291,7 +291,10 @@ a.fact span{color:var(--tint)}
             <div class="stat"><small>Orders</small><b class="num">{{ .Orders }}</b><span>{{ if .OpenOrders }}{{ .OpenOrders }} open{{ else }}none open{{ end }}</span></div>
             <div class="stat"><small>Last order</small><b class="date">{{ with .LastOrder }}{{ . }}{{ else }}—{{ end }}</b><span>&nbsp;</span></div>
           </div>
-          {{ if eq .Status "active" }}<a class="btn primary new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New order</a>{{ end }}
+          {{ if .NextInvoiceID }}
+          <a class="btn primary new-order" href="/invoices?id={{ .NextInvoiceID }}">{{ icon "receipt" }}Collect {{ currency .NextInvoiceBalance }} on invoice {{ .NextInvoiceCode }}</a>
+          {{ if eq .Status "active" }}<a class="btn new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New order</a>{{ end }}
+          {{ else if eq .Status "active" }}<a class="btn primary new-order" href="/addorder?customer={{ .ID }}">{{ icon "bag" }}New order</a>{{ end }}
 
           {{ if .CanDocs }}
           <a class="docs-row{{ if .Wholesale }} r-{{ .Resale }}{{ end }}" href="/customers/{{ .ID }}/documents">
