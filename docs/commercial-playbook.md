@@ -33,6 +33,10 @@ Standard contribution = $69 minus actual payment fees, allocated hosting/storage
 
 Ask: "What takes the most time to keep your business under control?" Show one end-to-end workflow and its resulting record. Ask what would make that workflow valuable enough to pay $69 monthly. Set the next action together. Never guarantee profit improvement or claim live checkout, accounting accuracy, payment processing or automation beyond verified capabilities.
 
+## After onboarding
+
+Use the [customer first-value playbook](customer-first-value.md) for assisted setup, weekly check-ins, and evidence of customer outcomes.
+
 ## Release gate
 
 Owner approves offer scope, pricing and claims; verify billing, security, recovery, support and onboarding before paid launch. Attach pilot outcomes (#149), actual cost model, demo rehearsal and paid conversion evidence. Close #150 only after acceptance criteria and relevant CI pass. No unsolicited bulk messaging or fabricated testimonials.
