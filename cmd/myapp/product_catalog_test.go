@@ -68,6 +68,7 @@ func TestProductCatalogFlow(t *testing.T) {
 
 	// Add a product with a barcode; a second one can't reuse it.
 	if rec := send(owner, http.MethodPost, "/addproduct", url.Values{
+		"family": {"Cola range"}, "variant": {"12 oz"}, "specifications": {"Flavor: Original"}, "manufacturer": {"Cola factory"}, "partNumber": {"MP-401"},
 		"name": {"Cola 12 oz"}, "sku": {"COLA"}, "barcodes": {"049000028911"}, "brand": {"Coca-Cola"},
 		"price": {"1.50"}, "wholesalePrice": {"1.10"}, "cost": {"0.60"}, "stockQuantity": {"48"}, "unit": {"can"}, "status": {"active"},
 	}); rec.Code != http.StatusSeeOther {
@@ -85,6 +86,15 @@ func TestProductCatalogFlow(t *testing.T) {
 		t.Fatalf("saved product: %+v", cola)
 	}
 
+	if cola.Attributes["Flavor"] != "Original" || cola.PartNumber != "MP-401" {
+		t.Fatalf("missing specifications: %+v", cola)
+	}
+	if rec := send(owner, http.MethodGet, "/addproduct?variantOf="+id, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `value="Cola range"`) || !strings.Contains(rec.Body.String(), `value="Cola factory"`) || strings.Contains(rec.Body.String(), "049000028911") || strings.Contains(rec.Body.String(), "MP-401") {
+		t.Fatal("new variant must only inherit shared product fields")
+	}
+	if rec := send(owner, http.MethodPost, "/addproduct", url.Values{"family": {"COLA  RANGE"}, "variant": {"12 OZ"}, "name": {"Duplicate"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "variant already exists") {
+		t.Fatalf("duplicate variant status %d", rec.Code)
+	}
 	// A case of 24 with its own barcode; members can't add packs.
 	pack := url.Values{"packId": {"0"}, "units": {"24"}, "packName": {"Case"}, "packPrice": {"30"}, "packWholesale": {"24"}, "packBarcodes": {"10049000028918"}}
 	if rec := send(member, http.MethodPost, "/products/"+id+"/packs", pack); rec.Code != http.StatusForbidden {
