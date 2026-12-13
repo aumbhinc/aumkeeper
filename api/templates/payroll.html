@@ -19,7 +19,7 @@ a{color:inherit}
 
 .topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:18px 20px 14px}
 .eyebrow{font-size:13px;color:var(--muted)}
-.page-title{font-size:1.4rem;font-weight:650;margin-top:2px}
+.page-title{font-size:1.4rem;font-weight:650;margin:2px 0 0}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
 .action-btn{border:1px solid var(--line);background:var(--surface);color:var(--text);padding:8px 14px;border-radius:999px;font-size:13px;font-weight:500;text-decoration:none;transition:.18s ease}
 .action-btn:hover{transform:translateY(-1px);border-color:#cbd5e1;box-shadow:0 6px 16px rgba(15,23,42,.06)}
@@ -61,7 +61,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .badge.paid{background:#dcfce7;color:var(--green)}
 .badge.preview{background:#e0e7ff;color:#4338ca}
 .detail-head{padding:18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
-.detail-head h3{margin:0;font-size:1.05rem}
+.detail-head h2{margin:0;font-size:1.05rem}
 .detail-head .meta{font-size:13px;color:var(--muted);margin-top:4px}
 .total{font-size:1.3rem;font-weight:650;font-variant-numeric:tabular-nums;text-align:right}
 .warn{margin:12px 18px 0;padding:10px 14px;border-radius:12px;background:#fffbeb;color:#92400e;font-size:13px}
@@ -98,7 +98,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 <section class="topbar">
   <div>
     <div class="eyebrow">Staff</div>
-    <div class="page-title">Payroll prep</div>
+    <h1 class="page-title">Payroll prep</h1>
     <div class="page-sub">Gross pay from clocked hours and wages. Taxes and deductions are not included: hand these totals to your payroll provider or accountant.</div>
   </div>
   <div class="actions">
@@ -140,7 +140,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
   {{ with $v.Detail }}
   <div class="detail-head">
     <div>
-      <h3>{{ .Period }}</h3>
+      <h2>{{ .Period }}</h2>
       <div class="meta">
         {{ if .Preview }}<span class="badge preview">preview</span>{{ else }}<span class="badge {{ .Status }}">{{ .Status }}</span>{{ end }}
         {{ with .PaidOn }} · paid {{ . }}{{ end }}

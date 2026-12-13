@@ -25,7 +25,7 @@ a{color:var(--primary);text-decoration:none}
   display:flex;flex-direction:column;align-items:center;gap:8px;
 }
 nav.back{width:100%;max-width:900px;font-size:.85rem}
-h2{font-weight:600}
+h1{font-size:1.5rem;font-weight:600;margin:0}
 .range{color:var(--primary);font-weight:600}
 .weeknav{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .weeknav a, .weeknav button{
@@ -84,7 +84,7 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
 {{ $ts := .Timesheet }}
 {{ template "staff_tabs" "timesheet" }}
 <header class="clock-header">
-  <h2>Timesheet — <span class="range">{{ $ts.Range }}</span></h2>
+  <h1>Timesheet — <span class="range">{{ $ts.Range }}</span></h1>
   <form class="weeknav" method="get" action="/timesheet">
     <a href="/timesheet?week={{ $ts.PrevWeek }}" aria-label="Previous week">&larr; Prev</a>
     <a href="/timesheet?week={{ $ts.ThisWeek }}">This week</a>
