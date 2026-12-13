@@ -576,6 +576,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
 	mux.Handle("/products/", productsHandler)
+	if pool != nil {
+		// Shelf counts for owners and admins (#432).
+		counts := protect(handlers.NewStockCountHandler(renderer, pool, config.Location()))
+		for _, p := range []string{"GET /products/counts", "POST /products/counts", "GET /products/counts/{id}", "POST /products/counts/{id}"} {
+			mux.Handle(p, counts)
+		}
+	}
 	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))
 	mux.Handle("/products/catalog", catalogHandler)
 	mux.Handle("/products/catalog.pdf", catalogHandler)
