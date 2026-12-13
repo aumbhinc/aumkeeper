@@ -916,6 +916,8 @@ type CustomerRow struct {
 	ID       int
 	Name     string
 	Initials string
+	// PhotoURL is the customer's photo, shown in place of the initials.
+	PhotoURL string
 	// PhoneURI and SMSURI are tel: and sms: links; empty when the phone
 	// number has too few digits.
 	PhoneURI template.URL
@@ -1138,6 +1140,8 @@ type StaffRow struct {
 	ID       int
 	Name     string
 	Initials string
+	// PhotoURL is the profile photo; set only for owners and admins.
+	PhotoURL string
 	Role     string
 	Status   string
 	Code     string // employee code

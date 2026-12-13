@@ -915,6 +915,11 @@ func (s *PerformanceService) SetPhoto(ctx context.Context, workspaceID, staffID 
 	return nil
 }
 
+// PhotoVersions maps staff IDs with a profile photo to when it changed.
+func (s *PerformanceService) PhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error) {
+	return s.repo.PhotoVersions(ctx, workspaceID)
+}
+
 // Photo returns a staff member's profile photo (a JPEG).
 func (s *PerformanceService) Photo(ctx context.Context, workspaceID, staffID int) ([]byte, time.Time, error) {
 	if workspaceID <= 0 || staffID <= 0 {

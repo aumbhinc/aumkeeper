@@ -80,6 +80,12 @@ func TestCustomerPhotoRoundTrip(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
+	owner.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/customers", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/customers/"+strconv.Itoa(c.ID)+"/photo?v=") {
+		t.Fatalf("customer list does not show the photo (status %d)", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
 	other.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/customers/"+strconv.Itoa(c.ID)+"/photo", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("another workspace saw the photo: %d", rec.Code)

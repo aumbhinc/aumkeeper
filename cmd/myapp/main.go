@@ -466,7 +466,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.HandleFunc("GET /online-store/products", dbUnavailable)
 		mux.HandleFunc("POST /online-store/products", dbUnavailable)
 	}
-	mux.Handle("/staffs", protect(handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)))
+	staffsHandler := handlers.NewStaffsHandler(renderer, staffService).WithTasks(taskService, config.Location()).WithClock(timeClockService)
+	if performanceService != nil {
+		staffsHandler.WithPhotos(performanceService)
+	}
+	mux.Handle("/staffs", protect(staffsHandler))
 	mux.Handle("/timeclock", protect(handlers.NewTimeClockHandler(renderer, timeClockService)))
 	var checklistService *services.ChecklistService
 	if pool != nil {

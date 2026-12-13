@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -19,8 +21,20 @@ type StaffsHandler struct {
 	StaffService *services.StaffService     // nil when no database is configured
 	Tasks        *services.TaskService      // nil: no task feed
 	Clock        *services.TimeClockService // nil: no clock status
-	Location     *time.Location
-	now          func() time.Time
+	// Photos gives profile photo times; nil: no photos on the list.
+	Photos interface {
+		PhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error)
+	}
+	Location *time.Location
+	now      func() time.Time
+}
+
+// WithPhotos shows profile photos on the list, for owners and admins.
+func (h *StaffsHandler) WithPhotos(photos interface {
+	PhotoVersions(ctx context.Context, workspaceID int) (map[int]time.Time, error)
+}) *StaffsHandler {
+	h.Photos = photos
+	return h
 }
 
 func NewStaffsHandler(r *render.Renderer, svc *services.StaffService) *StaffsHandler {
@@ -68,6 +82,14 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		byStaff := h.tasksByStaff(r, data)
 		open := h.openShifts(r)
 		now := h.now()
+		var photos map[int]time.Time
+		if acct, ok := AccountFrom(r.Context()); h.Photos != nil && ok && acct.CanManagePay() {
+			pv, perr := h.Photos.PhotoVersions(r.Context(), workspaceID(r))
+			if perr != nil {
+				log.Println("❌ staff photo versions:", perr)
+			}
+			photos = pv
+		}
 		selected, _ := strconv.Atoi(r.URL.Query().Get("staff"))
 		for _, s := range staff {
 			name := strings.Join(strings.Fields(s.FirstName+" "+s.MiddleName+" "+s.LastName), " ")
@@ -83,6 +105,9 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// html/template blocks tel: and sms: links unless marked safe;
 				// these are built from digits and + only.
 				row.PhoneURI, row.SMSURI = template.URL("tel:"+digits), template.URL("sms:"+digits)
+			}
+			if at, ok := photos[s.ID]; ok {
+				row.PhotoURL = fmt.Sprintf("/performance/staff/%d/photo?v=%d", s.ID, at.UnixMilli())
 			}
 			if shift, ok := open[s.ID]; ok {
 				d := shift.Duration(now)

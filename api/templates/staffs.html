@@ -255,7 +255,7 @@ a.fact span{color:var(--tint)}
     <section class="list" id="list" aria-label="Staff">
       {{ range .Staff }}
       <button type="button" class="item{{ if ne .Status "active" }} inactive{{ end }}" data-id="{{ .ID }}" data-status="{{ .Status }}"{{ if .OnClock }} data-on="1"{{ end }} data-search="{{ .Name }} {{ .Role }} {{ .Email }} {{ .Code }}" aria-current="false">
-        <span class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</span>
+        {{ if .PhotoURL }}<img class="av photo{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" src="{{ .PhotoURL }}" alt="" width="44" height="44" loading="lazy">{{ else }}<span class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</span>{{ end }}
         <span class="body">
           <span class="name">{{ .Name }}</span>
           <span class="sub">{{ if .OnClock }}<span class="{{ if .Long }}long-text{{ else }}on-text{{ end }}">On · {{ .OnFor }}</span>{{ with .Role }} · {{ . }}{{ end }}{{ else }}{{ with .Role }}{{ . }}{{ else }}No role set{{ end }}{{ end }}</span>
@@ -279,7 +279,7 @@ a.fact span{color:var(--tint)}
         {{ range .Staff }}
         <section class="person" data-id="{{ .ID }}"{{ if .Selected }} data-selected="1"{{ end }} hidden aria-label="{{ .Name }}">
           <div class="top">
-            <div class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</div>
+            {{ if .PhotoURL }}<img class="av photo{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" src="{{ .PhotoURL }}" alt="" width="44" height="44">{{ else }}<div class="av{{ if .OnClock }} on{{ end }}{{ if .Long }} long{{ end }}" aria-hidden="true">{{ .Initials }}{{ if .OnClock }}<span class="dot"></span>{{ end }}</div>{{ end }}
             <h2>{{ .Name }}</h2>
             <div class="role">{{ with .Role }}{{ . }}{{ else }}No role set{{ end }}{{ with .Code }} · {{ . }}{{ end }}</div>
             {{ if ne .Status "active" }}<span class="pill">Inactive</span>{{ end }}

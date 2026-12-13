@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -193,8 +194,16 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 				resale = map[int]string{}
 			}
 		}
+		photos, err := h.Service.CustomerPhotoVersions(r.Context(), ws)
+		if err != nil {
+			log.Println("❌ customer photo versions:", err)
+			photos = map[int]time.Time{}
+		}
 		for _, c := range customers {
 			row := customerRow(c)
+			if at, ok := photos[c.ID]; ok {
+				row.PhotoURL = fmt.Sprintf("/customers/%d/photo?v=%d", c.ID, at.UnixMilli())
+			}
 			addActivity(&row, activity[c.ID])
 			row.CanDocs = canDocs
 			if row.Wholesale = c.PriceLevel == domain.PriceLevelWholesale; row.Wholesale && canDocs {
