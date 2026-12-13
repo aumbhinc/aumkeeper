@@ -281,6 +281,8 @@ type LedgerForm struct {
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
+	// AccountantExport offers the sales, tax and payments CSV downloads.
+	AccountantExport bool
 
 	// Range: From / To as YYYY-MM-DD for the form, Label for display.
 	From, To string
