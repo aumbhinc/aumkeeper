@@ -145,6 +145,52 @@ func TestGuestPickupIntegration(t *testing.T) {
 		t.Errorf("name = %q, notes = %q", name, notes)
 	}
 
+	// A customer the owner set up is never linked by an unverified email:
+	// the order gets its own guest record, flagged for the owner.
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 100 WHERE id = $1`, coffee); err != nil {
+		t.Fatal(err)
+	}
+	var regular int
+	if err := pool.QueryRow(ctx, `INSERT INTO customers (workspace_id, first_name, email, status, price_level)
+		VALUES ($1, 'Wholesale Buyer', 'buyer@example.test', 'active', 'wholesale') RETURNING id`, a.ID).Scan(&regular); err != nil {
+		t.Fatal(err)
+	}
+	impostor := pickup(token("f"), coffee, 1000, 2000)
+	impostor.Email, impostor.Name = "Buyer@Example.test", "Not The Buyer"
+	third, err := CreateGuestPickup(ctx, pool, impostor)
+	if err != nil {
+		t.Fatalf("order with an owner customer's email: %v", err)
+	}
+	if third.CustomerID == regular {
+		t.Fatal("online order was linked to the owner's customer by unverified email")
+	}
+	var guestEmail string
+	if err := pool.QueryRow(ctx, `SELECT c.email, o.notes FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1`, third.ID).Scan(&guestEmail, &notes); err != nil {
+		t.Fatal(err)
+	}
+	if guestEmail != "" || !strings.Contains(notes, "Buyer@Example.test") || !strings.Contains(notes, "not linked") {
+		t.Errorf("guest email = %q, notes = %q", guestEmail, notes)
+	}
+	var regularOrders int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM orders WHERE customer_id = $1`, regular).Scan(&regularOrders); err != nil || regularOrders != 0 {
+		t.Errorf("owner's customer has %d orders (%v), want 0", regularOrders, err)
+	}
+
+	// An online customer the owner has since served at the counter is no
+	// longer reused by email either.
+	if _, err := pool.Exec(ctx, `UPDATE orders SET channel = 'counter' WHERE id = $1`, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	returning := pickup(token("g"), coffee, 1000, 2000)
+	returning.Email = token("a")[:8] + "@example.test"
+	fourth, err := CreateGuestPickup(ctx, pool, returning)
+	if err != nil {
+		t.Fatalf("returning customer after a counter order: %v", err)
+	}
+	if fourth.CustomerID == order.CustomerID {
+		t.Error("customer with a counter order was reused by unverified email")
+	}
+
 	// With the storefront switched off, orders are refused.
 	if _, err := pool.Exec(ctx, `UPDATE storefronts SET enabled = false WHERE workspace_id = $1`, a.ID); err != nil {
 		t.Fatal(err)
