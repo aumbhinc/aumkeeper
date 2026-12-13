@@ -1336,8 +1336,11 @@ func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
 type ProductsSummary struct {
 	Total, Active, Inactive int
 	LowStock, OutOfStock    int
-	CostValue, RetailValue  float64 // stock on hand at cost / at price
-	Categories              []string
+	// NoReorderLevel counts active products with no reorder level set;
+	// they can run out without ever appearing in the restock list.
+	NoReorderLevel         int
+	CostValue, RetailValue float64 // stock on hand at cost / at price
+	Categories             []string
 	// LowNames lists a few low-stock products for the alert.
 	LowNames []string
 }
