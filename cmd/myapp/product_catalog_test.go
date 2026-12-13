@@ -122,6 +122,16 @@ func TestProductCatalogFlow(t *testing.T) {
 	if rec := send(member, http.MethodPost, "/products/"+id+"/stock", url.Values{"reason": {"received"}, "quantity": {"48"}, "note": {"PO 77"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("receive: %d %s", rec.Code, rec.Body.String())
 	}
+	// The stock form preselects "received" only when opened from the
+	// reorder list (?receive=1), and the receive link appears only when low.
+	withReceive := send(owner, http.MethodGet, "/products/"+id+"?receive=1", nil).Body.String()
+	if !strings.Contains(withReceive, `value="received" selected`) {
+		t.Fatalf("receive=1 should preselect received")
+	}
+	plain := send(owner, http.MethodGet, "/products/"+id, nil).Body.String()
+	if strings.Contains(plain, `value="received" selected`) || strings.Contains(plain, "Receive a delivery") {
+		t.Fatalf("plain product page should not preselect or show the receive link at 96 in stock")
+	}
 
 	// A wholesale customer buys 2 cases and 12 singles.
 	deli, err := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, Company: "Deli", PriceLevel: domain.PriceLevelWholesale})
