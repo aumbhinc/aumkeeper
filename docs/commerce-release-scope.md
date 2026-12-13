@@ -27,7 +27,9 @@ Delivery, shipping and online card payments remain separate gates. Picayune G Ma
 
 ## Preview regression checks (#117)
 
-`TestStorefrontHostRouting` uses two PostgreSQL-backed shops to verify storefront host routing, cart and checkout isolation, same-origin cart updates, read-only checkout and the shared cart/checkout rate limit. The release gate still requires staging smoke tests and a rollback plan. Order submission requires additional checks for retries and concurrent stock changes.
+`TestStorefrontHostRouting` uses two PostgreSQL-backed shops to verify storefront host routing, cart and checkout isolation, same-origin cart updates, read-only checkout and the shared cart/checkout rate limit. The release gate still requires staging smoke tests and a rollback plan.
+
+With `STOREFRONT_ORDERS_ENABLED`, `TestGuestCheckoutReleaseGates` submits pickup orders through the public routes. It verifies that cross-site submits are refused, that a quote only works at the store that signed it and fails if tampered with, that invalid contact details are refused, and that submits share the cart/checkout rate limit. It also verifies that eight simultaneous submits of one quote place one order, take stock once and create one guest customer, and that six shoppers racing for the last unit produce one order and zero stock, while the others see a sold-out message. `TestGuestPickupIntegration` and `TestCheckoutQuoteSecurity` cover the same rules at the repository and quote level.
 
 ## Default storefront domains
 

@@ -54,6 +54,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		}
 		o, err := repository.CreateGuestPickup(r.Context(), db, g)
 		var duplicate *repository.ErrAlreadyPlaced
+		var soldOut *repository.ErrInsufficientStock
 		switch {
 		case err == nil:
 			view := orderPlacedView{Store: store, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
@@ -66,6 +67,11 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			renderOrderPlaced(w, http.StatusCreated, view)
 		case errors.As(err, &duplicate):
 			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store})
+		case errors.As(err, &soldOut):
+			// Another shopper took the last units first.
+			renderShopMessage(w, http.StatusConflict, "Some items just sold out", "There isn't enough "+soldOut.Product+" left for your order. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.Is(err, repository.ErrQuoteChanged):
+			renderShopMessage(w, http.StatusConflict, "Let's check the price again", "A price changed since you opened checkout. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
 			renderShopMessage(w, http.StatusBadRequest, "Check your details", "Enter your name, a valid email and a phone number. No order was placed.", "/shop/"+store.Slug+"/cart/checkout", "Try again")
 		default:
