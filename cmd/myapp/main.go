@@ -548,6 +548,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		customerDocs = services.NewCustomerDocService(repository.NewCustomerDocumentRepository(repository.New(pool)))
 	}
 	customersHandler := handlers.NewCustomersHandler(renderer, customerService).WithDocs(customerDocs)
+	if pool != nil {
+		customersHandler = customersHandler.WithStatements(pool, config.Location())
+	}
 	if customerDocs != nil {
 		docsHandler := handlers.NewCustomerDocsHandler(renderer, customerDocs, customerService, mailer, baseURL, config.Location())
 		owner := protect(docsHandler)
