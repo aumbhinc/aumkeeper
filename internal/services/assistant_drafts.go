@@ -1,0 +1,336 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+)
+
+// SaleDrafts reviews, edits, cancels and confirms the command assistant's
+// sale drafts (#569, #567). Confirming places the sale through
+// OrderService.CreateSale, the same path as the order page, with the
+// draft's one-time key, so a sale is placed once however often it is
+// confirmed.
+type SaleDrafts struct {
+	Drafts   DraftStore
+	Orders   *OrderService
+	Products interface {
+		ListProducts(ctx context.Context, workspaceID int) ([]domain.Product, error)
+	}
+}
+
+// DraftStore is where drafts live (repository.AssistantDrafts).
+type DraftStore interface {
+	Create(ctx context.Context, ws, by int, kind string, payload json.RawMessage) (repository.AssistantDraft, error)
+	Get(ctx context.Context, ws, id int) (repository.AssistantDraft, error)
+	Update(ctx context.Context, ws, id, version int, payload json.RawMessage) (repository.AssistantDraft, error)
+	Cancel(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
+	Claim(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
+	Release(ctx context.Context, ws, id, version int) error
+	MarkPosted(ctx context.Context, ws, id, version, orderID, by int) (repository.AssistantDraft, error)
+}
+
+// SalePreview is what the owner reviews: every line with its server price
+// and stock change, the totals, and what is missing before it can be
+// confirmed.
+type SalePreview struct {
+	ID       int           `json:"id"`
+	Version  int           `json:"version"`
+	Status   string        `json:"status"`
+	Lines    []PreviewLine `json:"lines"`
+	Customer string        `json:"customer,omitempty"`
+	Payment  string        `json:"payment"`
+	Subtotal int64         `json:"subtotal"` // cents
+	Tax      int64         `json:"tax"`
+	Total    int64         `json:"total"`
+	// Missing lists what must be fixed before confirming.
+	Missing    []string `json:"missing,omitempty"`
+	CanConfirm bool     `json:"can_confirm"`
+	OrderID    int      `json:"order_id,omitempty"`
+	OrderHref  string   `json:"order_href,omitempty"`
+	Payments   []string `json:"payments"` // allowed payment keys
+}
+
+// PreviewLine is one product line.
+type PreviewLine struct {
+	ProductID   int    `json:"product_id"`
+	Name        string `json:"name"`
+	Quantity    int    `json:"quantity"`
+	Unit        int64  `json:"unit"` // cents
+	Net         int64  `json:"net"`
+	PriceNote   string `json:"price_note,omitempty"`
+	StockBefore int    `json:"stock_before"`
+	StockAfter  int    `json:"stock_after"`
+}
+
+// DraftError is a problem the owner can act on; Message says what to do.
+// Stale means the draft or prices changed and the preview was refreshed.
+type DraftError struct {
+	Message string
+	Stale   bool
+}
+
+func (e *DraftError) Error() string { return e.Message }
+
+var (
+	errDraftGone    = &DraftError{Message: "That draft is not available any more. Ask again to start a new one."}
+	errDraftChanged = &DraftError{Message: "This draft changed since you looked. Check it again, then confirm.", Stale: true}
+)
+
+// Save stores a router's sale draft and returns its preview.
+func (s *SaleDrafts) Save(ctx context.Context, ws int, by domain.User, d assistant.SaleDraft) (SalePreview, error) {
+	payload, err := json.Marshal(d)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	row, err := s.Drafts.Create(ctx, ws, by.ID, "sale", payload)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, row)
+}
+
+// Preview returns a draft's current preview, priced now.
+func (s *SaleDrafts) Preview(ctx context.Context, ws, id int) (SalePreview, error) {
+	row, err := s.get(ctx, ws, id)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, row)
+}
+
+// Edit replaces the lines, customer and payment of a pending draft at
+// version. Every product must be one of the workspace's active products.
+// The returned preview has the next version; the old one can no longer be
+// confirmed.
+func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.SaleDraft) (SalePreview, error) {
+	products, err := s.Products.ListProducts(ctx, ws)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	byID := map[int]domain.Product{}
+	for _, p := range products {
+		byID[p.ID] = p
+	}
+	clean := assistant.SaleDraft{Customer: strings.TrimSpace(d.Customer), Payment: d.Payment}
+	if len([]rune(clean.Customer)) > 100 {
+		return SalePreview{}, &DraftError{Message: "Keep the customer name under 100 characters."}
+	}
+	if clean.Payment != "" && !validPaymentKey(clean.Payment) {
+		return SalePreview{}, &DraftError{Message: "Choose how they paid."}
+	}
+	seen := map[int]int{}
+	for _, l := range d.Lines {
+		if l.Quantity == 0 {
+			continue // removed
+		}
+		p, ok := byID[l.ProductID]
+		if !ok || p.Status != domain.ProductStatusActive {
+			return SalePreview{}, &DraftError{Message: "One of those products is not for sale any more. Remove it and try again."}
+		}
+		if l.Quantity < 1 || l.Quantity > MaxOrderQuantity {
+			return SalePreview{}, &DraftError{Message: fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
+		}
+		if i, ok := seen[p.ID]; ok {
+			clean.Lines[i].Quantity += l.Quantity
+			continue
+		}
+		seen[p.ID] = len(clean.Lines)
+		clean.Lines = append(clean.Lines, assistant.SaleLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity})
+	}
+	payload, err := json.Marshal(clean)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	row, err := s.Drafts.Update(ctx, ws, id, version, payload)
+	if errors.Is(err, repository.ErrDraftChanged) {
+		return SalePreview{}, errDraftChanged
+	}
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, row)
+}
+
+// Cancel cancels a pending draft at version. Business records are not
+// touched; cancelling twice is fine.
+func (s *SaleDrafts) Cancel(ctx context.Context, ws, id, version int) (SalePreview, error) {
+	row, err := s.Drafts.Cancel(ctx, ws, id, version)
+	if errors.Is(err, repository.ErrDraftChanged) {
+		return SalePreview{}, errDraftChanged
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return SalePreview{}, errDraftGone
+	}
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, row)
+}
+
+// Confirm places the sale for the exact draft version the owner approved.
+// by is the signed-in user, checked again by the caller's session. A draft
+// already posted returns its order: retries and double taps get one sale.
+// Stale prices, short stock or an edit meanwhile return a *DraftError and
+// leave the draft pending.
+func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain.User) (SalePreview, error) {
+	row, err := s.get(ctx, ws, id)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	switch {
+	case row.Status == repository.DraftPosted:
+		return s.preview(ctx, row) // already done: same result
+	case row.Status == repository.DraftCancelled:
+		return SalePreview{}, &DraftError{Message: "This draft was cancelled. Ask again to start a new one."}
+	case row.Version != version:
+		return SalePreview{}, errDraftChanged
+	}
+	pv, err := s.preview(ctx, row)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	if len(pv.Missing) > 0 {
+		return SalePreview{}, &DraftError{Message: strings.Join(pv.Missing, " ")}
+	}
+	// Lock the draft against edits while the sale is placed.
+	row, err = s.Drafts.Claim(ctx, ws, id, version)
+	if errors.Is(err, repository.ErrDraftChanged) {
+		return s.settled(ctx, ws, id)
+	}
+	if err != nil {
+		return SalePreview{}, err
+	}
+	var d assistant.SaleDraft
+	if err := json.Unmarshal(row.Payload, &d); err != nil {
+		return SalePreview{}, err
+	}
+	order := domain.Order{WorkspaceID: ws, WalkIn: true, ClientToken: row.ClientToken, Notes: "Recorded with the assistant"}
+	for _, l := range d.Lines {
+		order.Items = append(order.Items, domain.OrderItem{ProductID: l.ProductID, Quantity: l.Quantity})
+	}
+	in := SaleInput{Payments: []PaymentInput{{Amount: domain.Dollars(pv.Total), Method: d.Payment}}}
+	orderID := 0
+	created, err := s.Orders.CreateSale(ctx, order, in, by)
+	var placed *AlreadyPlacedError
+	var field *FieldError
+	switch {
+	case err == nil:
+		orderID = created.ID
+	case errors.As(err, &placed):
+		orderID = placed.OrderID
+	case errors.As(err, &field):
+		// Nothing was placed: prices, stock or products changed.
+		if rerr := s.Drafts.Release(ctx, ws, id, version); rerr != nil {
+			return SalePreview{}, rerr
+		}
+		return SalePreview{}, &DraftError{Message: field.Msg, Stale: true}
+	default:
+		// Unknown outcome (for example a timeout): the draft stays locked
+		// and confirming again resumes safely with the same one-time key.
+		return SalePreview{}, err
+	}
+	row, err = s.Drafts.MarkPosted(ctx, ws, id, version, orderID, by.ID)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, row)
+}
+
+// settled answers a confirmation that lost a race: the draft is posted
+// (same result), or it changed and must be reviewed again.
+func (s *SaleDrafts) settled(ctx context.Context, ws, id int) (SalePreview, error) {
+	row, err := s.get(ctx, ws, id)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	if row.Status == repository.DraftPosted {
+		return s.preview(ctx, row)
+	}
+	return SalePreview{}, errDraftChanged
+}
+
+func (s *SaleDrafts) get(ctx context.Context, ws, id int) (repository.AssistantDraft, error) {
+	row, err := s.Drafts.Get(ctx, ws, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return row, errDraftGone
+	}
+	if err == nil && row.Kind != "sale" {
+		return row, errDraftGone
+	}
+	return row, err
+}
+
+// preview prices the draft with the catalog's current prices, the way the
+// sale will be priced (walk-in, retail level, the workspace's tax rate).
+func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft) (SalePreview, error) {
+	var d assistant.SaleDraft
+	if err := json.Unmarshal(row.Payload, &d); err != nil {
+		return SalePreview{}, err
+	}
+	pv := SalePreview{ID: row.ID, Version: row.Version, Status: row.Status, Customer: d.Customer, Payment: d.Payment,
+		OrderID: row.OrderID, Payments: paymentMethodKeys()}
+	if row.OrderID != 0 {
+		pv.OrderHref = fmt.Sprintf("/orders?id=%d", row.OrderID)
+	}
+	products, err := s.Products.ListProducts(ctx, row.WorkspaceID)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	byID := map[int]domain.Product{}
+	for _, p := range products {
+		byID[p.ID] = p
+	}
+	var lines []domain.PriceLine
+	for _, l := range d.Lines {
+		p, ok := byID[l.ProductID]
+		if !ok || p.Status != domain.ProductStatusActive {
+			pv.Missing = append(pv.Missing, fmt.Sprintf("%s is not for sale any more; remove it.", l.Name))
+			pv.Lines = append(pv.Lines, PreviewLine{ProductID: l.ProductID, Name: l.Name, Quantity: l.Quantity})
+			continue
+		}
+		unit, note := domain.SellPrice(p.Price, p.WholesalePrice, p.Tiers, domain.PriceLevelRetail, l.Quantity)
+		lines = append(lines, domain.PriceLine{UnitCents: unit, Quantity: l.Quantity})
+		pl := PreviewLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity, Unit: unit, Net: unit * int64(l.Quantity),
+			PriceNote: note, StockBefore: p.StockQuantity, StockAfter: p.StockQuantity - l.Quantity}
+		if pl.StockAfter < 0 && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
+			pv.Missing = append(pv.Missing, fmt.Sprintf("Not enough stock: only %d of %s left.", p.StockQuantity, p.Name))
+		}
+		pv.Lines = append(pv.Lines, pl)
+	}
+	if len(d.Lines) == 0 {
+		pv.Missing = append(pv.Missing, "Add at least one product.")
+	}
+	if d.Payment == "" {
+		pv.Missing = append(pv.Missing, "Choose how they paid.")
+	}
+	rate, err := s.Orders.TaxRate(ctx, row.WorkspaceID)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	if len(lines) > 0 {
+		_, totals, err := domain.PriceSale(lines, domain.Discount{}, rate, false)
+		if err != nil {
+			pv.Missing = append(pv.Missing, err.Error())
+		} else {
+			pv.Subtotal, pv.Tax, pv.Total = totals.Subtotal, totals.Tax, totals.Total
+		}
+	}
+	pv.CanConfirm = row.Status == repository.DraftPending && len(pv.Missing) == 0
+	return pv, nil
+}
+
+func validPaymentKey(key string) bool {
+	for _, k := range paymentMethodKeys() {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}

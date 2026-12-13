@@ -23,6 +23,12 @@ func CardPaymentsEnabled() bool {
 	return true
 }
 
+// PublicAssistantEnabled reports whether the website helper is on: a
+// Claude API key is set and PUBLIC_ASSISTANT is not "off".
+func PublicAssistantEnabled() bool {
+	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("PUBLIC_ASSISTANT") != "off"
+}
+
 // FuncMap returns reusable template helpers for all templates.
 func FuncMap() template.FuncMap {
 	return template.FuncMap{
@@ -35,6 +41,8 @@ func FuncMap() template.FuncMap {
 		"supportEmail":        SupportEmail,
 		// cardPayments: online card checkout (Stripe) is configured.
 		"cardPayments": CardPaymentsEnabled,
+		// publicAssistant: the website helper is on (issue 595).
+		"publicAssistant": PublicAssistantEnabled,
 		// earlyAccess hides trial and pricing text while AumKeeper is free.
 		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// supportReplyTime is the promised reply time, e.g. "one business

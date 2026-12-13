@@ -1,0 +1,238 @@
+package main
+
+// Browser test for the dashboard command bar (issues 565, 568, 570): the
+// real app, a real database and Chrome, with a scripted model in place of
+// Claude. It runs when TEST_DATABASE_URL is set and Chrome is installed
+// (CHROME_PATH picks a binary); otherwise it is skipped. Set
+// ASSISTANT_SHOT_DIR to also save pictures.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/render"
+
+	"github.com/chromedp/cdproto/network"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+)
+
+// scriptedModel answers by keyword, like a well-behaved model would.
+type scriptedModel struct{}
+
+func (scriptedModel) Interpret(_ context.Context, in assistant.Input) (json.RawMessage, error) {
+	empty := `"sale":{"lines":[],"customer":"","payment":""},"invoice":{"supplier":"","lines":[]}`
+	switch c := strings.ToLower(in.Command); {
+	case strings.Contains(c, "fail"):
+		return nil, errors.New("provider down")
+	case strings.Contains(c, "profit"):
+		return json.RawMessage(`{"intent":"gross_profit","question":"",` + empty + `,"period":"today"}`), nil
+	case strings.Contains(c, "sell"):
+		return json.RawMessage(`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"cold brew","quantity":2}],"customer":"","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`), nil
+	}
+	return json.RawMessage(`{"intent":"unsupported","question":"",` + empty + `,"period":""}`), nil
+}
+
+func chromePath() string {
+	if p := os.Getenv("CHROME_PATH"); p != "" {
+		return p
+	}
+	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"} {
+		if _, err := exec.LookPath(p); err == nil {
+			return p
+		}
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func TestAssistantBarInBrowser(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	chrome := chromePath()
+	if dbURL == "" || chrome == "" {
+		t.Skip("needs TEST_DATABASE_URL and Chrome")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + ln.Addr().String()
+	t.Setenv("BASE_URL", base)
+	t.Setenv("ANTHROPIC_API_KEY", "test-not-used")
+	old := newAssistantModel
+	newAssistantModel = func() assistant.Interpreter { return scriptedModel{} }
+	t.Cleanup(func() { newAssistantModel = old })
+
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_assistant")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	sessions := seedScreenshotData(t, ctx, pool)
+	templates := loadTemplates(t)
+	t.Chdir("../..")
+	srv := httptest.NewUnstartedServer(secureHandler(buildRoutes(render.NewRenderer(templates, false), pool), true))
+	srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
+	defer srv.Close()
+
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	defer cancelAlloc()
+	shots := os.Getenv("ASSISTANT_SHOT_DIR")
+
+	browse := func(t *testing.T, as string, mobile bool, steps ...chromedp.Action) {
+		t.Helper()
+		bctx, cancel := chromedp.NewContext(allocCtx)
+		defer cancel()
+		bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
+		defer cancelT()
+		// Any script error fails the test.
+		var jsErrs []string
+		chromedp.ListenTarget(bctx, func(ev any) {
+			if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
+				msg := e.ExceptionDetails.Text
+				if e.ExceptionDetails.Exception != nil {
+					msg += " " + e.ExceptionDetails.Exception.Description
+				}
+				jsErrs = append(jsErrs, msg)
+			}
+		})
+		defer func() {
+			if len(jsErrs) > 0 {
+				t.Errorf("script errors: %v", jsErrs)
+			}
+		}()
+		view := chromedp.EmulateViewport(1280, 900)
+		if mobile {
+			view = chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile)
+		}
+		all := []chromedp.Action{view,
+			network.SetCookie("aumkeeper_session", sessions[as]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
+			chromedp.Navigate(base + "/dashboard"),
+			chromedp.WaitVisible(".ak-ask", chromedp.ByQuery),
+		}
+		all = append(all, steps...)
+		if shots != "" {
+			var png []byte
+			all = append(all, chromedp.FullScreenshot(&png, 90), chromedp.ActionFunc(func(context.Context) error {
+				return os.WriteFile(filepath.Join(shots, strings.ReplaceAll(t.Name(), "/", "_")+".png"), png, 0o644)
+			}))
+		}
+		if err := chromedp.Run(bctx, all...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resultText := func(want string) chromedp.Action {
+		return chromedp.ActionFunc(func(ctx context.Context) error {
+			var got string
+			for i := 0; i < 50; i++ {
+				if err := chromedp.Text(".ak-result", &got, chromedp.ByQuery, chromedp.AtLeast(0)).Do(ctx); err == nil && strings.Contains(got, want) {
+					return nil
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			var html, src string
+			_ = chromedp.Evaluate(`document.querySelector(".ak-result").innerHTML`, &html).Do(ctx)
+			_ = chromedp.Evaluate(`[...document.scripts].map(s=>s.src).join(" ")`, &src).Do(ctx)
+			return errors.New("result never showed " + want + "; got " + got + "\nHTML: " + html + "\nscripts: " + src)
+		})
+	}
+
+	for _, mobile := range []bool{false, true} {
+		name := "desktop"
+		if mobile {
+			name = "mobile"
+		}
+		t.Run(name+"/owner profit", func(t *testing.T) {
+			browse(t, "owner", mobile,
+				chromedp.Click(`[data-example="What was my gross profit today?"]`, chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("not net income"),
+				resultText("Sales and costs report"),
+			)
+		})
+		t.Run(name+"/owner sale by keyboard", func(t *testing.T) {
+			var value, position string
+			browse(t, "owner", mobile,
+				chromedp.SendKeys("#ak-ask-text", "sell 2 cold brew for cash", chromedp.ByQuery),
+				chromedp.KeyEvent(kb.Enter),
+				resultText("Cold brew coffee"),
+				resultText("Record sale · $9.00"),
+				chromedp.Value("#ak-ask-text", &value, chromedp.ByQuery),
+				chromedp.Evaluate(`getComputedStyle(document.querySelector(".ak-ask")).position`, &position),
+			)
+			if value != "sell 2 cold brew for cash" {
+				t.Fatalf("input after send = %q", value)
+			}
+			if position == "fixed" || position == "sticky" {
+				t.Fatalf("bar is %s; the phone keyboard could cover it", position)
+			}
+		})
+		t.Run(name+"/owner edits and records a sale", func(t *testing.T) {
+			var before, after int
+			count := func(n *int) chromedp.Action {
+				return chromedp.ActionFunc(func(ctx context.Context) error {
+					return pool.QueryRow(ctx, `SELECT COUNT(*) FROM orders WHERE client_token LIKE 'ai-%'`).Scan(n)
+				})
+			}
+			browse(t, "owner", mobile,
+				count(&before),
+				chromedp.SendKeys("#ak-ask-text", "sell 2 cold brew for cash", chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("Stock "),
+				chromedp.SetValue(".ak-qty-input", "3", chromedp.ByQuery),
+				chromedp.Evaluate(`document.querySelector(".ak-qty-input").dispatchEvent(new Event("input"))`, nil),
+				resultText("Update totals first"),
+				chromedp.Click(`//button[text()="Update totals"]`, chromedp.BySearch),
+				resultText("Record sale · $13.50"),
+				chromedp.Click(`//button[starts-with(text(),"Record sale")]`, chromedp.BySearch),
+				resultText("Sale recorded."),
+				resultText("View the sale"),
+				count(&after),
+			)
+			if after != before+1 {
+				t.Fatalf("orders %d → %d, want one more", before, after)
+			}
+		})
+		t.Run(name+"/retry keeps the words", func(t *testing.T) {
+			var value string
+			browse(t, "owner", mobile,
+				chromedp.SendKeys("#ak-ask-text", "this will fail", chromedp.ByQuery),
+				chromedp.Click(".ak-send", chromedp.ByQuery),
+				resultText("Try again"),
+				chromedp.Value("#ak-ask-text", &value, chromedp.ByQuery),
+			)
+			if value != "this will fail" {
+				t.Fatalf("input after error = %q", value)
+			}
+		})
+		t.Run(name+"/member is told no", func(t *testing.T) {
+			var chips int
+			browse(t, "member", mobile,
+				chromedp.Evaluate(`document.querySelectorAll('[data-example="What was my gross profit today?"]').length`, &chips),
+				chromedp.SendKeys("#ak-ask-text", "what was my profit today?", chromedp.ByQuery),
+				chromedp.KeyEvent(kb.Enter),
+				resultText("Only owners and admins"),
+			)
+			if chips != 0 {
+				t.Fatal("member sees the profit example")
+			}
+		})
+	}
+}

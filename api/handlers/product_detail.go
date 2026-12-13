@@ -64,6 +64,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveTiers(w, r, id)
 	case action == "online" && r.Method == http.MethodPost && h.Online != nil:
 		h.saveOnline(w, r, id)
+	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
+		h.transferStock(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
 		h.adjustStock(w, r, id)
 	default:
@@ -169,6 +171,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	v.Version = p.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	v.CanPrice = canPrice(r)
+	if h.Locations != nil {
+		v.Locations, err = repository.LocationBalances(r.Context(), h.Locations, p)
+		v.LocationError = err != nil
+	}
 	data.ProductsCanSeeCost = v.CanPrice
 	for _, s := range domain.ProductStatuses {
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
@@ -256,6 +262,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Pack size removed."
 	case "tiers":
 		v.Notice = "Quantity prices saved."
+	case "transfer":
+		v.Notice = "Stock transferred. The total is unchanged."
 	case "stock":
 		v.Notice = "Stock updated."
 	case "online":
@@ -519,4 +527,48 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=stock#stock", id), http.StatusSeeOther)
+}
+
+func (h *ProductsHandler) transferStock(w http.ResponseWriter, r *http.Request, id int) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || !acct.CanManageTeam() || acct.IsStore() {
+		http.Error(w, "Only owners and admins can transfer stock.", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid transfer", http.StatusBadRequest)
+		return
+	}
+	from, a := strconv.ParseInt(r.PostForm.Get("from"), 10, 64)
+	to, b := strconv.ParseInt(r.PostForm.Get("to"), 10, 64)
+	qty, c := strconv.Atoi(r.PostForm.Get("units"))
+	version, d := time.Parse(time.RFC3339Nano, r.PostForm.Get("version"))
+	newName := ""
+	if to == -1 {
+		newName = strings.TrimSpace(r.PostForm.Get("newLocation"))
+		if newName != "" {
+			to = 0
+		}
+	}
+	if a != nil || b != nil || c != nil || d != nil || to < 0 {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "transfer", "Choose both locations and enter a whole quantity. Name the new location if creating one.")
+		return
+	}
+	err := repository.TransferStock(r.Context(), h.Locations, workspaceID(r), id, repository.Transfer{From: from, To: to, NewLocation: newName, Quantity: qty, Version: version}, actor(r))
+	switch {
+	case err == nil:
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=transfer#locations", id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrDuplicate):
+		h.detail(w, r, id, http.StatusConflict, nil, "transfer", "That location exists. Select it from the destination list.")
+	case errors.Is(err, repository.ErrTransfer):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "transfer", "Choose different locations and a positive quantity available at the source. Main is reserved.")
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrEditConflict):
+		h.detail(w, r, id, http.StatusConflict, nil, "transfer", "Stock or product details changed. Review the latest balances before transferring again.")
+	default:
+		log.Printf("stock transfer: %v", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "transfer", "Could not confirm this transfer. Check the balances and history before trying again.")
+	}
 }
