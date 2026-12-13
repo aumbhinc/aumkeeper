@@ -1,0 +1,181 @@
+{{ define "audiences" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ .Title }}</title>
+<meta name="description" content="{{ .Description }}">
+<link rel="canonical" href="https://aumkeeper.com/for">
+{{ template "site_css" . }}
+{{ template "app_meta" . }}
+{{ adsTag }}
+<style>
+.audience-directory [id]{scroll-margin-top:8rem}
+.audience-directory .section-links{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.audience-directory .card{display:flex;flex-direction:column}
+.audience-directory .card .more{align-self:flex-start;margin-top:auto}
+.audience-directory .card p{margin-bottom:12px}
+.audience-directory .faq{margin-top:24px}
+.audience-directory .faq details[open] .market-toggle{transform:rotate(45deg)}
+.audience-directory .market-list{padding-inline-start:24px;margin:0 20px 16px;color:var(--muted)}
+.audience-directory .market-list li+li{margin-top:8px}
+.audience-directory .details p{margin-bottom:4px}
+.audience-directory .details a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
+</style>
+</head>
+<body class="no-js">
+{{ template "site_nav" . }}
+<main class="audience-directory">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Find your place in AumKeeper</h1>
+      <p class="lead">Find a starting point for the business you run, the idea you want to launch, or the work you do on a team.</p>
+      <nav class="section-links" aria-label="Explore by audience">
+        <a class="btn ghost small" href="#business-types">Business types</a>
+        <a class="btn ghost small" href="#founders">Founders and students</a>
+        <a class="btn ghost small" href="#team-roles">Team roles</a>
+        <a class="btn ghost small" href="#educators">Educators and advisers</a>
+      </nav>
+    </div>
+  </section>
+
+  <section class="block alt" id="business-types" aria-labelledby="business-types-heading">
+    <div class="wrap">
+      <div class="head"><h2 id="business-types-heading">Find your business type</h2></div>
+      <div class="cards2">
+        <article class="card">
+          <h3>Convenience and gas station stores</h3>
+          <p>For corner stores, bodegas, mini-marts, gas station markets, and truck stop stores. Ring up inside-store sales, see what’s running low, and check who closed.</p>
+          <a class="more" href="/for/convenience-stores">Explore convenience store workflows</a>
+        </article>
+        <article class="card">
+          <h3>Grocery and specialty food</h3>
+          <p>For independent grocers, international and farm markets, frozen-food shops, and packaged-food delis. Sell by the unit or case and assign daily checks.</p>
+          <a class="more" href="/for/grocery-stores">Explore grocery workflows</a>
+        </article>
+        <article class="card">
+          <h3>Beer, wine, and liquor</h3>
+          <p>For liquor stores, bottle shops, and beer and wine specialists. Count singles and cases, find what to reorder, and reconcile the drawer.</p>
+          <a class="more" href="/for/liquor-stores">Explore liquor store workflows</a>
+        </article>
+        <article class="card">
+          <h3>Smoke, vape, and tobacco</h3>
+          <p>For smoke shops, vape shops, tobacconists, and cigar and accessory stores. Scan sales, check fast-moving inventory, and standardize closing tasks.</p>
+          <a class="more" href="/for/smoke-shops">Explore smoke shop workflows</a>
+        </article>
+        <article class="card">
+          <h3>Discount and general merchandise</h3>
+          <p>For dollar stores, variety stores, and independent discount shops. Look up products by barcode, monitor stock, and keep cashier handoffs consistent.</p>
+          <a class="more" href="/features/products">See product and stock tools</a>
+        </article>
+        <article class="card">
+          <h3>Specialty retail</h3>
+          <p>For beauty, pet, party, hardware, workwear, phone accessories, sporting goods, craft, school supply, and gift stores. Track products and see what sells.</p>
+          <a class="more" href="/features/products">See catalog tools for specialty stores</a>
+        </article>
+        <article class="card">
+          <h3>Wholesale and distribution</h3>
+          <p>For cash-and-carry shops, local food and beverage distributors, packaged-goods importers, and restaurant, packaging, or building suppliers. Sell by the case and track business accounts.</p>
+          <a class="more" href="/for/wholesale-distributors">Explore wholesale workflows</a>
+        </article>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>Other small-business markets <span class="market-toggle" aria-hidden="true">+</span></summary>
+          <p>Explore shared tools for invoicing, stock, and team operations. Confirm requirements such as booking, dispatch, kitchen orders, and job costing for your business.</p>
+          <ul class="market-list">
+            <li><strong>Property services, trades, and repair.</strong> Cleaning crews, landscapers, contractors, phone repair, and auto shops.</li>
+            <li><strong>Food, hospitality, and personal services.</strong> Bakeries, coffee shops, food trucks, caterers, inns, salons, and groomers.</li>
+            <li><strong>Professional, creative, and technology services.</strong> Accountants, design studios, photographers, agencies, IT support, media, and independent insurance firms.</li>
+            <li><strong>Production, logistics, and rentals.</strong> Print shops, makers, farms, nurseries, couriers, movers, warehouses, equipment rentals, and venues.</li>
+            <li><strong>Education, recreation, and care.</strong> Tutoring centers, studios, gyms, camps, childcare, clinics, and home care. Check privacy and recordkeeping requirements before storing sensitive records.</li>
+          </ul>
+          <div class="section-links">
+            <a class="btn ghost small" href="/features/orders">Orders and invoices</a>
+            <a class="btn ghost small" href="/features/staff">Schedules and checklists</a>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="founders" aria-labelledby="founders-heading">
+    <div class="wrap">
+      <div class="head"><h2 id="founders-heading">Start a business and test your first offer</h2></div>
+      <div class="cards2">
+        <article class="card">
+          <h3>Aspiring and first-time founders</h3>
+          <p>Define a customer, work through expenses and pricing, and estimate monthly cash flow before making your first sale.</p>
+          <a class="more" href="/tools/business-plan-generator">Build a free business plan</a>
+        </article>
+        <article class="card">
+          <h3>Student startup founders</h3>
+          <p>Turn an idea into a plan, decide what to test with customers, and use the plan’s estimates to prepare a pitch or funding application.</p>
+          <a class="more" href="/tools/business-plan-generator">Start a student business plan</a>
+        </article>
+        <article class="card">
+          <h3>Makers, resellers, and pop-up vendors</h3>
+          <p>For student brands, side hustles, campus vendors, and clubs selling merch or running a fundraiser. See how much you keep from each sale after product cost.</p>
+          <a class="more" href="/tools/profit-margin-calculator">Calculate gross margin</a>
+        </article>
+        <article class="card">
+          <h3>Student suppliers and owners testing a new offer</h3>
+          <p>Plan a bulk merch order for a club, or price a new product before adding it to an existing business. Record orders, invoice buyers, and follow unpaid balances.</p>
+          <a class="more" href="/features/orders">See orders and invoices</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="block alt" id="team-roles" aria-labelledby="team-roles-heading">
+    <div class="wrap">
+      <div class="head"><h2 id="team-roles-heading">Find tools for your role</h2></div>
+      <div class="details">
+        <div class="detail"><h3>Owners, partners, and administrators</h3><p>Review sales, invoices, stock, and staff activity. Manage access for your team.</p><a href="/features/customers">See account and balance tools</a></div>
+        <div class="detail"><h3>Store managers, shift leads, and payroll administrators</h3><p>Plan shifts, assign tasks, review hours, and prepare timesheets for payroll.</p><a href="/features/staff">See team management tools</a></div>
+        <div class="detail"><h3>Cashiers and counter staff</h3><p>Scan items, record tenders, and open a receipt after a sale.</p><a href="/features/orders">See counter sales</a></div>
+        <div class="detail"><h3>Receiving, stock, catalog, and pricing teams</h3><p>Track quantities, maintain barcodes and packs, and see which products are running low.</p><a href="/features/products">See inventory tools</a></div>
+        <div class="detail"><h3>Wholesale sales, order, and collections teams</h3><p>Apply customer pricing, invoice orders, and record payments or check what’s overdue.</p><a href="/for/wholesale-distributors">See the wholesale workflow</a></div>
+        <div class="detail"><h3>Staff, crews, and volunteers</h3><p>Clock in, see assigned work, and check off the jobs that need to get done.</p><a href="/features/staff">See staff workflows</a></div>
+        <div class="detail"><h3>Storefront operators</h3><p>Share a product catalog and handle pickup orders where enabled.</p><a href="/features/products">See catalog sharing</a></div>
+        <div class="detail"><h3>Shoppers and wholesale buyers</h3><p>Use the catalog, pickup page, invoice, or document request your merchant shares with you.</p><a href="/help">Get help using AumKeeper</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="educators" aria-labelledby="educators-heading">
+    <div class="wrap">
+      <div class="head"><h2 id="educators-heading">Teach or support a business</h2></div>
+      <div class="cards2">
+        <article class="card">
+          <h3>Students, teachers, and entrepreneurship classes</h3>
+          <p>Use a sample idea to estimate costs, pricing, and cash flow. For a market day, use the margin calculator to compare what each sale brings in with what the item costs.</p>
+          <a class="more" href="/tools/business-plan-generator">Open the planning exercise</a>
+        </article>
+        <article class="card">
+          <h3>Incubators, mentors, and competition organizers</h3>
+          <p>Use a business plan to discuss a founder’s assumptions, what customers have confirmed, and what a pilot should accomplish before they seek funding.</p>
+          <a class="more" href="/tools/business-plan-generator">Explore the business plan tool</a>
+        </article>
+        <article class="card">
+          <h3>Bookkeepers and accountants</h3>
+          <p>Review the sales, tax, and payment records a business owner shares with you.</p>
+          <a class="more" href="/features/orders">See how sales and payments are recorded</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="closing alt">
+    <div class="wrap">
+      <h2>Ready to set up your business?</h2>
+      <a class="btn primary" href="/#start">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</a>
+    </div>
+  </section>
+</main>
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}

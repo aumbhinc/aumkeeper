@@ -215,9 +215,10 @@ footer a:hover{color:var(--text)}
       <a href="/features/products"{{ if eq .Page "feature-products" }} aria-current="page"{{ end }}>Products</a>
       <a href="/features/customers"{{ if eq .Page "feature-customers" }} aria-current="page"{{ end }}>Customers</a>
       <a href="/features/staff"{{ if eq .Page "feature-staff" }} aria-current="page"{{ end }}>Staff</a>
+      <a href="/for"{{ if eq .Page "audiences" }} aria-current="page"{{ end }}>Who it’s for</a>
       <a href="/#pricing">Pricing</a>
     </nav>
-    <a class="btn ghost small" href="#start">Sign in</a>
+    <a class="btn ghost small" href="{{ if eq .Page "audiences" }}/{{ end }}#start">Sign in</a>
   </div>
 </header>
 {{ end }}
