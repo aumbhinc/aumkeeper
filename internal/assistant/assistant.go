@@ -94,6 +94,8 @@ type Result struct {
 	Sale    *SaleDraft    `json:"sale,omitempty"`
 	Invoice *InvoiceDraft `json:"invoice,omitempty"`
 	Profit  *ProfitQuery  `json:"profit,omitempty"`
+	// Links are pages to read next (public answers).
+	Links []Link `json:"links,omitempty"`
 }
 
 // SaleDraft is a proposed counter sale. It carries no prices: the order

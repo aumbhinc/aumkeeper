@@ -53,3 +53,12 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 
 - Per-business usage metering and limits for billing.
 - Photo entry (#566), draft review (#569) and posting (#567).
+
+## Website helper (public pages)
+
+Tracking: #595. An **Ask** button on every page that uses the shared site footer (home, features, who it's for, tools, help). It never appears on merchant storefronts or app pages. It opens the same text-and-dictation box and posts to `POST /assistant/ask` with `{"text": "..."}`.
+
+- No sign-in and no business data. Answers come only from a fact sheet built from the same feature, industry and plan data as the public pages (`handlers.PublicFacts`), so they can't drift apart. Links may only be public pages from `handlers.PublicPages`.
+- Questions are not stored or logged. The box asks visitors not to share personal details.
+- Limits: 300-character questions, short answers, 6 per minute and 40 per day per visitor, and 2,000 a day site-wide. Over the cap, it points to Help.
+- On when `ANTHROPIC_API_KEY` is set; turn it off alone with `PUBLIC_ASSISTANT=off`. `PUBLIC_ASSISTANT_MODEL` picks the model (default `claude-opus-5-5`). The prompt and fact sheet are cached between visitors.

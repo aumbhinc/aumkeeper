@@ -1,0 +1,36 @@
+{{/*
+public_assistant: the website helper on every public page (issue 595).
+Included by site_footer when publicAssistant is on. A floating "Ask"
+button opens a dialog with the same text and dictation box as the app's
+command bar (assistant.js), posting to /assistant/ask. No sign-in, no
+business data; questions are not stored.
+*/}}
+{{ define "public_assistant" }}
+<link rel="stylesheet" href="/static/css/assistant.css?v=2">
+<button type="button" class="ak-fab" data-ak-open aria-haspopup="dialog">{{ icon "message" }}<span>Ask</span></button>
+<dialog class="ak-dialog" aria-labelledby="ak-pub-h">
+  <section class="ak-ask" data-assistant data-endpoint="/assistant/ask">
+    <div class="ak-dialog-head">
+      <h2 id="ak-pub-h" class="ak-ask-h">{{ icon "message" }}Ask about AumKeeper</h2>
+      <button type="button" class="ak-btn ak-close" data-ak-close aria-label="Close">{{ icon "close" }}</button>
+    </div>
+    <form class="ak-ask-form" novalidate>
+      <label class="ak-label" for="ak-pub-text">Your question</label>
+      <textarea id="ak-pub-text" class="ak-input" name="text" rows="2" maxlength="300" autocomplete="off" enterkeyhint="send" aria-describedby="ak-pub-hint ak-pub-mic"></textarea>
+      <p id="ak-pub-hint" class="ak-hint">Type, or tap Speak and check the words before you send. Answers come from AI and can be wrong; please don't share personal details.</p>
+      <p id="ak-pub-mic" class="ak-mic-status" role="status" aria-live="polite"></p>
+      <div class="ak-actions">
+        <button type="button" class="ak-btn ak-mic" aria-pressed="false" hidden>{{ icon "mic" }}<span class="ak-mic-label">Speak</span></button>
+        <button type="submit" class="ak-btn ak-send">Send</button>
+      </div>
+    </form>
+    <div class="ak-examples" role="group" aria-label="Try a question">
+      <button type="button" class="ak-chip" data-example="What does AumKeeper cost?">What does it cost?</button>
+      <button type="button" class="ak-chip" data-example="Can customers pay an invoice in parts?">Can customers pay in parts?</button>
+      <button type="button" class="ak-chip" data-example="Does it work for a convenience store?">Does it fit my shop?</button>
+    </div>
+    <div class="ak-result" aria-live="polite" tabindex="-1"></div>
+  </section>
+</dialog>
+<script src="/static/js/assistant.js?v=2" defer></script>
+{{ end }}
