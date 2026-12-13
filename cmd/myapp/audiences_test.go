@@ -27,7 +27,7 @@ func TestAudienceDirectory(t *testing.T) {
 	for _, path := range []string{"/", "/for", "/features/orders"} {
 		body := get(path)
 		header, _, hasHeader := strings.Cut(body, "</header>")
-		_, afterFooter, hasFooter := strings.Cut(body, "<footer>")
+		_, afterFooter, hasFooter := strings.Cut(body, `<footer class="site-footer">`)
 		footer, _, footerClosed := strings.Cut(afterFooter, "</footer>")
 		if !hasHeader || strings.Contains(header, `href="/for"`) {
 			t.Errorf("%s: public header should omit the audience directory", path)
