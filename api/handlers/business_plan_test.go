@@ -173,3 +173,40 @@ func TestBusinessPlanShowsNextStepsOnlyWhenReady(t *testing.T) {
 		t.Error("an incomplete plan must not show next steps")
 	}
 }
+
+func TestBusinessPlanRecommendationEvidence(t *testing.T) {
+	for _, industry := range []string{"", "retail", "food", "service", "online"} {
+		form := planForm("50")
+		form.Set("industry", industry)
+		code, body := postPlan(t, form)
+		if code != 200 {
+			t.Fatalf("industry %q got status %d", industry, code)
+		}
+		sections := []struct {
+			id    string
+			count int
+		}{
+			{"next-h", 3},
+			{"advice-h", 4},
+			{"road-h", 1},
+			{"tasks-h", 7},
+		}
+		for _, section := range sections {
+			_, rest, found := strings.Cut(body, `aria-labelledby="`+section.id+`"`)
+			content, _, closed := strings.Cut(rest, "</section>")
+			if got := strings.Count(content, `class="plan-evidence"`); !found || !closed || got != section.count {
+				t.Errorf("industry %q, section %s: found %d evidence labels, want %d", industry, section.id, got, section.count)
+			}
+		}
+		for _, label := range []string{"Practitioner method", "AumKeeper estimate", "Untested assumption"} {
+			if !strings.Contains(body, "<strong>"+label+"</strong>") {
+				t.Errorf("industry %q: missing evidence label %q", industry, label)
+			}
+		}
+		for _, claim := range []string{"proven to work", "guaranteed to work", "guaranteed results", "scientifically proven"} {
+			if strings.Contains(strings.ToLower(body), claim) {
+				t.Errorf("industry %q: unsupported claim %q", industry, claim)
+			}
+		}
+	}
+}

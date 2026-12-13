@@ -74,6 +74,7 @@
 .plan-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
 .plan-sec{margin-top:56px}
 .plan-sec>h2{font-size:clamp(24px,3.4vw,30px);letter-spacing:-.02em;line-height:1.15;font-weight:800}
+.plan-evidence{color:var(--muted);font-size:16px;margin:6px 0}
 .plan-sec>.sec-sub{color:var(--muted);margin:6px 0 20px}
 .plan-sec .cards2 .card h3{display:flex;align-items:center;gap:10px}
 .plan-sec .card .badge{margin:0;background:var(--tint-soft);color:var(--tint);width:36px;height:36px}
@@ -92,7 +93,7 @@
 .proj tbody tr:last-child td{font-weight:700}
 .checklist{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px}
 .checklist li{display:flex;gap:10px;padding:8px 0;font-size:16px;border-bottom:1px solid var(--line)}
-.checklist .ic{width:18px;height:18px;color:var(--green);margin-top:3px}
+.checklist .ic{flex:none;width:18px;height:18px;color:var(--green);margin-top:3px}
 .fine-print{color:var(--muted);font-size:14px;margin-top:28px}
 .closing .keep{font-size:15px;margin:14px auto 0;max-width:520px}
 
@@ -243,7 +244,8 @@
   <div class="wrap">
     <article class="bp-plan" id="plan" aria-labelledby="plan-title">
       <h2 class="plan-title" id="plan-title" tabindex="-1">Your plan: {{ $p.Idea }}</h2>
-      <p class="plan-sub">Based on the numbers above.{{ with $p.Location }} Location: {{ . }}.{{ end }}</p>
+      {{ with $p.Location }}<p class="plan-sub">Location: {{ . }}.</p>{{ end }}
+      {{ template "plan_evidence" $p.Readiness.Evidence }}
 
       <div class="verdict {{ $p.Tone }}" role="status">{{ if eq $p.Tone "good" }}{{ icon "check" }}{{ else }}{{ icon "alert" }}{{ end }}<span>{{ $p.Verdict }}</span></div>
 
@@ -269,6 +271,7 @@
           {{ range $i, $s := . }}
           <li class="card">
             <h3>{{ if eq $i 0 }}<span class="badge">Start here</span> {{ end }}{{ $s.Title }}</h3>
+            {{ template "plan_evidence" $s.Evidence }}
             <p><strong>Why it matters:</strong> {{ $s.Why }}</p>
             <p><strong>What to do:</strong> {{ $s.Do }}</p>
             <p><strong>Write down:</strong> {{ $s.Record }}</p>
@@ -284,16 +287,17 @@
         <h2 id="advice-h">What to check before you commit</h2>
         <p class="sec-sub">Rule-based guidance for your kind of business. Not market research or legal advice.</p>
         <div class="cards2">
-          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "customers" }}</span>Demand</h3><p>{{ $p.Market }}</p>{{ with $p.Audience }}<p>Start by talking to: {{ . }}.</p>{{ end }}</div>
-          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "receipt" }}</span>Pricing</h3><p>{{ $p.Pricing }}</p></div>
-          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "bank" }}</span>Licenses and permits</h3><p>{{ $p.Licensing }}</p>{{ with $p.Location }}<p>Confirm the rules with local authorities in {{ . }} before opening.</p>{{ end }}</div>
-          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "chart" }}</span>Money</h3><p>{{ $p.Readiness }}</p></div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "customers" }}</span>Demand</h3>{{ template "plan_evidence" $p.Market.Evidence }}<p>{{ $p.Market.Text }}</p>{{ with $p.Audience }}<p>Start by talking to: {{ . }}.</p>{{ end }}</div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "receipt" }}</span>Pricing</h3>{{ template "plan_evidence" $p.Pricing.Evidence }}<p>{{ $p.Pricing.Text }}</p></div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "bank" }}</span>Licenses and permits</h3>{{ template "plan_evidence" $p.Licensing.Evidence }}<p>{{ $p.Licensing.Text }}</p>{{ with $p.Location }}<p>Confirm the rules with local authorities in {{ . }} before opening.</p>{{ end }}</div>
+          <div class="card"><h3><span class="badge" aria-hidden="true">{{ icon "chart" }}</span>Money</h3>{{ template "plan_evidence" $p.Readiness.Evidence }}<p>{{ $p.Readiness.Text }}</p></div>
         </div>
       </section>
 
       <section class="plan-sec" aria-labelledby="road-h">
         <h2 id="road-h">Your first 90 days</h2>
-        <p class="sec-sub">Spend little until real customers prove the numbers.</p>
+        <p class="sec-sub">Start with small tests and use customer feedback and actual sales to update your numbers.</p>
+        {{ template "plan_evidence" $p.RoadmapEvidence }}
         <ol class="road">
           <li><span class="when">Days 1–30</span><h3>Validate</h3><p>Interview customers, compare competitors, get supplier quotes and confirm permits.</p></li>
           <li><span class="when">Days 31–60</span><h3>Pilot</h3><p>Test pricing, set a budget, set up your inventory or service list and run a small pilot.</p></li>
@@ -321,7 +325,7 @@
         <h2 id="tasks-h">Launch checklist</h2>
         <p class="sec-sub">Suggested tasks for your launch. Nothing is created for you.</p>
         <ul class="checklist">
-          {{ range . }}<li>{{ icon "check" }}<span>{{ . }}</span></li>
+          {{ range . }}<li>{{ icon "check" }}<div>{{ .Text }}{{ template "plan_evidence" .Evidence }}</div></li>
           {{ end }}
         </ul>
       </section>
@@ -471,4 +475,8 @@
 </script>
 </body>
 </html>
+{{ end }}
+
+{{ define "plan_evidence" }}
+<p class="plan-evidence"><strong>{{ . }}</strong> · {{ .Explanation }}</p>
 {{ end }}

@@ -155,6 +155,7 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 	profit := revenue*margin/100 - fixed
 	v.Market, v.Pricing, v.Licensing, v.Readiness = startupAdvice(v.Industry, profit, cash)
 	v.LaunchTasks = startupLaunchTasks(v.Industry, v.Startup, v.Revenue, v.Fixed)
+	v.RoadmapEvidence = render.PractitionerMethod
 	v.NextSteps = startupNextSteps(capital, startup, revenue, fixed, margin)
 
 	switch {
