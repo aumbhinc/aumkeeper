@@ -43,6 +43,7 @@
 
 {{ define "checklist_cards" }}
 {{ $next := .Next }}
+{{ $hideHandoff := .HideHandoff }}
 <div class="cl-grid">
   {{ range .Cards }}
   <article class="cl{{ if .Complete }} done{{ end }}" id="cl-{{ .ID }}" aria-labelledby="cl-h-{{ .ID }}">
@@ -63,7 +64,7 @@
             <span class="cl-text"><b>{{ .Title }}</b>{{ if .Done }}<span class="cl-who">{{ .DoneBy }} · {{ .DoneAt }}</span>{{ end }}</span>
           </button>
         </form>
-        {{ if not .Done }}
+        {{ if and (not .Done) (not $hideHandoff) }}
         <details class="cl-hand">
           <summary>Hand off to the next shift</summary>
           <form method="POST" action="/checklists/handoff">

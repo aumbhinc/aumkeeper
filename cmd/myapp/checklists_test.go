@@ -142,6 +142,20 @@ func TestChecklistsFlow(t *testing.T) {
 	if body := page(stranger, "/checklists"); strings.Contains(body, "Check the espresso grinder") {
 		t.Fatal("stranger sees another business's checklist")
 	}
+	if body := page(owner, "/checklists"); !strings.Contains(body, "1 complete · 2 remaining") ||
+		!strings.Contains(body, "sam@example.com ·") || !strings.Contains(body, `name="next" value="/checklists"`) {
+		t.Fatal("Daily Checklists should show today's progress and accept updates there")
+	}
+	if loc := send(owner, http.MethodPost, "/checklists/tick", url.Values{"item": {m[1]}, "done": {"0"}, "next": {"/checklists"}}).Header().Get("Location"); loc != "/checklists#item-"+m[1] {
+		t.Fatalf("undo from Daily Checklists redirected to %s", loc)
+	}
+	if body := page(owner, "/checklists"); !strings.Contains(body, "0 complete · 3 remaining") {
+		t.Fatal("Daily Checklists did not refresh after undo")
+	}
+	if body := page(member, "/myday"); !strings.Contains(body, "0 of 3") {
+		t.Fatal("Daily Checklists undo was not reflected in My Day")
+	}
+
 	// An off-site next is ignored.
 	if loc := send(member, http.MethodPost, "/checklists/tick", url.Values{"item": {m[1]}, "done": {"0"}, "next": {"//evil.example"}}).Header().Get("Location"); !strings.HasPrefix(loc, "/myday") {
 		t.Fatalf("open redirect: %s", loc)

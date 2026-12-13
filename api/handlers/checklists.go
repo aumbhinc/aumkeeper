@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -15,7 +16,7 @@ import (
 
 // ChecklistsHandler serves the daily checklists:
 //
-//	GET  /checklists                set up the lists (owners and admins)
+//	GET  /checklists                see today’s progress and manage lists (owners and admins)
 //	POST /checklists                create or update a list
 //	POST /checklists/{id}/archive   remove a list (its history is kept)
 //	POST /checklists/tick           tick or untick an item today (anyone)
@@ -36,7 +37,14 @@ var checklistNotices = map[string]string{
 func (h *ChecklistsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/checklists" && r.Method == http.MethodGet:
-		h.show(w, r, http.StatusOK, render.ChecklistsView{Notice: checklistNotices[r.URL.Query().Get("msg")]})
+		v := render.ChecklistsView{Notice: checklistNotices[r.URL.Query().Get("msg")]}
+		switch r.URL.Query().Get("err") {
+		case "checklist":
+			v.Error = "That step is no longer on the checklist."
+		case "failed":
+			v.Error = "The step could not be updated. Please try again."
+		}
+		h.show(w, r, http.StatusOK, v)
 	case r.URL.Path == "/checklists" && r.Method == http.MethodPost:
 		h.save(w, r)
 	case r.URL.Path == "/checklists/tick" && r.Method == http.MethodPost:
@@ -61,6 +69,11 @@ func (h *ChecklistsHandler) show(w http.ResponseWriter, r *http.Request, status 
 		log.Println("❌ checklists:", err)
 		v.Unavailable = true
 	} else {
+		v.Today = ChecklistCards(lists, config.BusinessLocation(r.Context(), config.Location()))
+		for _, card := range v.Today {
+			v.StepsDone += card.Done
+			v.StepsRemaining += card.Total - card.Done
+		}
 		for _, c := range lists {
 			e := render.ChecklistEdit{ID: c.ID, Name: c.Name, Count: len(c.Items)}
 			if v.ErrorID == c.ID && v.New.ID == c.ID && v.Error != "" {
@@ -166,7 +179,7 @@ func (h *ChecklistsHandler) tick(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ChecklistCards turns today's checklists into the cards My Day shows.
+// ChecklistCards turns today's checklists into the shared progress cards.
 func ChecklistCards(lists []domain.Checklist, loc *time.Location) []render.ChecklistCard {
 	if loc == nil {
 		loc = time.UTC
