@@ -86,21 +86,14 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		network.SetCookie("aumkeeper_session", sessions["owner"]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(fmt.Sprintf("%s/orders?id=%d", base, orderID)),
 		chromedp.WaitVisible(cancelBtn, chromedp.ByQuery),
+		// Opening the order pane moves focus to its Close button 50 ms later
+		// (orders.html). Wait for that, as a person would, or that timer
+		// takes focus back from the review on a fast click.
+		chromedp.Poll(`document.activeElement && document.activeElement.id === "pane-close"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Click(cancelBtn, chromedp.ByQuery),
 		chromedp.WaitVisible(review, chromedp.ByQuery),
 		chromedp.Text(review+" .review-text", &reviewText, chromedp.ByQuery),
-		// Focus lands on the review text; give a slow CI browser a moment.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			for i := 0; i < 20 && !reviewShown; i++ {
-				if err := chromedp.Evaluate(`!!document.activeElement && document.activeElement.classList.contains("review-text")`, &reviewShown).Do(ctx); err != nil {
-					return err
-				}
-				if !reviewShown {
-					time.Sleep(100 * time.Millisecond)
-				}
-			}
-			return nil
-		}),
+		chromedp.Evaluate(`!!document.activeElement && document.activeElement.classList.contains("review-text")`, &reviewShown),
 		chromedp.Evaluate(`getComputedStyle(document.querySelector('`+cancelBtn+`')).display === "none"`, &buttonHidden),
 	); err != nil {
 		t.Fatal(err)
