@@ -89,6 +89,11 @@ func safeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }
 
+// IsSameOrigin reports whether SameOrigin would let r through: a handler
+// that checks again must use this, not Sec-Fetch-Site alone, or browsers
+// that do not send that header are blocked from the page (#144).
+func IsSameOrigin(r *http.Request) bool { return sameOrigin(r) }
+
 func sameOrigin(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
