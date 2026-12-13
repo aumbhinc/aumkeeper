@@ -116,6 +116,7 @@ type RenderData struct {
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
 	OrderTimeline OrderTimelineView
+	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
 	// Timesheet is the view model for the weekly timesheet page.
@@ -715,9 +716,10 @@ type BillingAdminView struct {
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
 	// RepeatNotes explain a sale filled from an earlier order.
-	RepeatNotes []string
-	Rows        []OrderRow
-	PickupOnly  bool
+	RepeatNotes     []string
+	Rows            []OrderRow
+	PickupOnly      bool
+	CanManagePickup bool
 	// Unavailable is set when there is no database or loading failed.
 	Unavailable bool
 	// SelectedID is the order shown in the detail panel.

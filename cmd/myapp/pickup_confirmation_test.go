@@ -11,12 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 type sentMail []mail.Message
@@ -100,5 +103,126 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	rec = submit()
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already placed") || len(*sent) != 2 {
 		t.Fatalf("repeat submit: status %d, %d emails", rec.Code, len(*sent))
+	}
+
+	repos := repository.New(pool)
+	accounts := repository.NewAccountRepository(repos)
+	signedIn := func(acct domain.Account, token string) *browser {
+		t.Helper()
+		if err := accounts.CreateSession(ctx, acct.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: token}}
+	}
+	office := signedIn(owner, strings.Repeat("o", 43))
+	outsider := signedIn(newAccount(t, ctx, pool, "neighbor@example.test"), strings.Repeat("n", 43))
+	const queue = handlers.PickupQueuePath
+	var first int
+	if err := pool.QueryRow(ctx, "SELECT id FROM orders WHERE workspace_id = $1", ws).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(b *browser, id int, action, outcome string) {
+		t.Helper()
+		b.expect(http.MethodPost, queue+"/"+strconv.Itoa(id), url.Values{"action": {action}}, queue, "notice", outcome)
+	}
+	requireQueue := func(want ...string) string {
+		t.Helper()
+		body := office.page(queue)
+		for _, value := range want {
+			if !strings.Contains(body, value) {
+				t.Fatalf("queue missing %q", value)
+			}
+		}
+		return body
+	}
+	requireQueue("Ana Lee", "Start preparing", "$20.00 due")
+	if strings.Contains(outsider.page(queue), "Ana Lee") ||
+		outsider.do(http.MethodPost, queue+"/"+strconv.Itoa(first), url.Values{"action": {"prepare"}}).Code != http.StatusNotFound {
+		t.Fatal("neighbor could see or update another workspace's pickup")
+	}
+	member := owner
+	member.Role = domain.RoleMember
+	noAccess := asAccount(member, handlers.NewPickupQueueHandler(render.NewRenderer(loadTemplates(t), false),
+		repository.NewPickupWorkflowRepository(repos), sent, time.UTC))
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		r := httptest.NewRecorder()
+		noAccess.ServeHTTP(r, httptest.NewRequest(method, queue, nil))
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("member %s pickup queue: %d, want 403", method, r.Code)
+		}
+	}
+
+	apply(office, first, "collect", "changed")
+	apply(office, first, "prepare", "")
+	requireQueue("Preparing", "Mark ready", "<dt>Started</dt>")
+	apply(office, first, "ready", "")
+	requireQueue("Mark collected", "Send ready email", "<dt>Marked ready</dt>", "$20.00 due")
+	if len(*sent) != 2 {
+		t.Fatal("marking ready sent an email automatically")
+	}
+	apply(office, first, "notify", "sent")
+	if len(*sent) != 3 || (*sent)[2].To != "ana@example.test" || !strings.Contains((*sent)[2].Subject, "Pickup ready") {
+		t.Fatalf("unexpected ready email: %+v", *sent)
+	}
+	apply(office, first, "prepare", "")
+	apply(office, first, "ready", "")
+	if strings.Contains(requireQueue("Ready email sent."), "Send ready email") {
+		t.Fatal("correcting readiness made the email available again")
+	}
+	apply(office, first, "notify", "changed")
+	if len(*sent) != 3 {
+		t.Fatal("duplicate ready email was sent")
+	}
+	apply(office, first, "collect", "")
+	requireQueue("No pickups are waiting.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice")
+	timeline := office.page("/orders/" + strconv.Itoa(first) + "/timeline")
+	for _, title := range []string{"Pickup preparation started", "Pickup ready", "Pickup collected"} {
+		if !strings.Contains(timeline, title) {
+			t.Errorf("timeline missing %q", title)
+		}
+	}
+
+	var status string
+	var invoiceCount int
+	if err := pool.QueryRow(ctx, `SELECT o.status, COUNT(i.id) FROM orders o LEFT JOIN invoices i ON i.order_id = o.id
+		WHERE o.id = $1 GROUP BY o.id`, first).Scan(&status, &invoiceCount); err != nil || status != "fulfilled" || invoiceCount != 0 {
+		t.Fatalf("unpaid handoff changed payment state: status %q, invoices %d, err %v", status, invoiceCount, err)
+	}
+
+	place := func(token, name, email string) domain.Order {
+		t.Helper()
+		order, err := repository.CreateGuestPickup(ctx, pool, repository.GuestPickup{
+			WorkspaceID: ws, Slug: "coffee-shop", Token: token, Name: name, Email: email, Phone: "555-0100",
+			Items: []domain.OrderItem{{ProductID: p.ID, Quantity: 1}}, ExpectedCents: 1000, UnitPrices: []int64{1000},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return order
+	}
+	paid := place(strings.Repeat("p", 32), "Paid buyer", "paid@example.test")
+	apply(office, paid.ID, "prepare", "")
+	apply(office, paid.ID, "ready", "")
+	invoices := services.NewInvoiceService(repository.NewInvoiceRepository(repos), time.UTC)
+	invoice, err := invoices.CreateInvoice(ctx, ws, paid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := invoices.SetInvoiceStatus(ctx, ws, invoice.ID, domain.InvoiceStatusPaid); err != nil {
+		t.Fatal(err)
+	}
+	requireQueue("Paid buyer", "No balance due")
+	apply(office, paid.ID, "collect", "")
+	requireQueue("Paid buyer", "No balance due", "View invoice")
+
+	cancelled := place(strings.Repeat("c", 32), "Cancelled buyer", "cancelled@example.test")
+	apply(office, cancelled.ID, "prepare", "")
+	cancelledPath := "/orders/" + strconv.Itoa(cancelled.ID) + "/status"
+	office.expect(http.MethodPost, cancelledPath, url.Values{"status": {"cancelled"}}, "/orders", "done", "cancelled")
+	apply(office, cancelled.ID, "ready", "changed")
+	requireQueue("No pickups are waiting.", "Cancelled buyer", "Cancelled")
+	storedProduct, err := repository.NewProductRepository(repos).Get(ctx, ws, p.ID)
+	if err != nil || storedProduct.StockQuantity != 2 {
+		t.Fatalf("stock after two handoffs and a cancellation: %+v, %v", storedProduct, err)
 	}
 }

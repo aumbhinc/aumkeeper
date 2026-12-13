@@ -639,6 +639,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	timelineHandler := protect(handlers.NewOrderTimelineHandler(renderer, orderTimelineService, config.Location()))
 	mux.Handle("GET /orders/find", timelineHandler)
 	mux.Handle("GET /orders/{id}/timeline", timelineHandler)
+	var pickupRepo *repository.PickupWorkflowRepository
+	if pool != nil {
+		pickupRepo = repository.NewPickupWorkflowRepository(repository.New(pool))
+	}
+	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()))
+	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
+	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)

@@ -342,7 +342,7 @@ a.row:active{background:var(--fill-2)}
 
   {{ with $d.PickupAlertWorkspace }}
   <div id="pickup-action-status" aria-live="polite">
-    <a class="banner pickup-action" id="pickup-action" href="/orders?show=pickup" hidden>
+    <a class="banner pickup-action" id="pickup-action" href="/orders/pickups" hidden>
       <span class="badge-ic" aria-hidden="true">{{ icon "bag" }}</span>
       <div class="txt"><strong>Open pickup orders</strong><span id="pickup-action-count"></span></div>
       <span class="go" aria-hidden="true">{{ icon "chevron" }}</span>
