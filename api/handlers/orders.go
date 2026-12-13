@@ -83,6 +83,9 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	data := &render.RenderData{Title: "Orders", Description: "Customer orders", Page: "orders"}
 	view := &data.Orders
+	if account, ok := AccountFrom(r.Context()); ok {
+		view.CanManagePickup = account.CanManageTeam()
+	}
 	q := r.URL.Query()
 	view.PickupOnly = q.Get("show") == "pickup"
 	list := h.Orders.ListOrders

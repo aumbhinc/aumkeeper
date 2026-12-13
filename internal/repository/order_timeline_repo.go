@@ -174,18 +174,46 @@ func (r *orderTimelineRepository) Events(ctx context.Context, workspaceID, order
 		return nil, fmt.Errorf("reversal history: %w", err)
 	}
 
+	var pickupCollectedAt *time.Time
+	if channel == domain.OrderChannelOnlinePickup {
+		var preparingAt, readyAt *time.Time
+		err := r.repos.DB.QueryRow(ctx, `
+			SELECT p.preparing_at, p.ready_at, p.collected_at
+			FROM pickup_workflows p JOIN orders o ON o.id = p.order_id
+			WHERE p.order_id = $1 AND o.workspace_id = $2
+		`, orderID, workspaceID).Scan(&preparingAt, &readyAt, &pickupCollectedAt)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("pickup history: %w", err)
+		}
+		for _, step := range []struct {
+			at    *time.Time
+			title string
+		}{
+			{preparingAt, "Pickup preparation started"},
+			{readyAt, "Pickup ready"},
+			{pickupCollectedAt, "Pickup collected"},
+		} {
+			if step.at != nil {
+				events = append(events, domain.OrderEvent{At: *step.at, Timed: true, Kind: domain.OrderEventStatus, Title: step.title})
+			}
+		}
+	}
+
 	hasPayment := false
 	for _, e := range events {
 		if e.Kind == domain.OrderEventPayment {
 			hasPayment = true
 		}
 	}
-	// Status changes are not logged, so the time of a change is only known
-	// when the order was never touched after it was placed. A counter sale
-	// is placed as fulfilled in one step, and its time is the sale's time.
+	// For legacy status changes, the timestamp is only known when the order
+	// was never touched after it was placed. A counter sale is placed as
+	// fulfilled in one step, and its time is the sale’s time.
 	untouched := changedAt.Sub(placedAt) < time.Second
 	switch status {
 	case domain.OrderStatusFulfilled:
+		if pickupCollectedAt != nil {
+			break // The timed handoff event already records fulfillment.
+		}
 		if untouched {
 			events = append(events, domain.OrderEvent{At: placedAt, Timed: true, Kind: domain.OrderEventStatus, Title: "Fulfilled", Detail: "Recorded with the sale."})
 		} else {

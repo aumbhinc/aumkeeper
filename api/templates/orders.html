@@ -283,6 +283,7 @@ a.fact span{color:var(--tint)}
       {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}order{{ else }}orders{{ end }}{{ if $v.Open }} · {{ $v.Open }} to fulfill{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
+      {{ if $v.CanManagePickup }}<a class="btn" href="/orders/pickups">Pickup queue</a>{{ end }}
       {{ if $v.PickupOnly }}<a class="btn" href="/orders">All orders</a>{{ else }}<a class="btn primary" href="/addorder">New order</a>{{ end }}
     </div>
   </div>

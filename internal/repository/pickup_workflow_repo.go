@@ -1,0 +1,163 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type PickupWorkflow struct {
+	OrderID, Number, InvoiceID int
+	Customer, Stage, Notice    string
+	Due                        float64
+	CanNotify                  bool
+	PreparingAt, ReadyAt       *time.Time
+	CollectedAt                *time.Time
+}
+
+type PickupNotice struct {
+	To, ReplyTo, Store string
+	Number             int
+}
+
+type PickupWorkflowRepository struct {
+	repos *Repositories
+}
+
+func NewPickupWorkflowRepository(repos *Repositories) *PickupWorkflowRepository {
+	return &PickupWorkflowRepository{repos: repos}
+}
+
+// Queue keeps new and in-progress work visible and includes a bounded handoff history.
+func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) ([]PickupWorkflow, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		WITH pickups AS (
+			SELECT o.id, o.number, COALESCE(i.id, 0) AS invoice_id,
+			       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company) AS customer,
+			       CASE o.status
+			         WHEN 'cancelled' THEN 'cancelled'
+			         WHEN 'fulfilled' THEN 'collected'
+			         ELSE COALESCE(p.stage, 'new')
+			       END AS stage,
+			       GREATEST(0, COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0))::float8 AS due,
+			       COALESCE(p.checkout_email <> '' AND p.notice_attempted_at IS NULL, false) AS can_notify,
+			       COALESCE(p.notice_result,
+			           CASE WHEN p.notice_attempted_at IS NOT NULL THEN 'attempted' ELSE '' END) AS notice,
+			       p.preparing_at, p.ready_at, p.collected_at,
+			       o.status = 'open' AS active,
+			       row_number() OVER (PARTITION BY (o.status = 'open')
+			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
+			FROM orders o
+			JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
+			LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
+			LEFT JOIN pickup_workflows p ON p.order_id = o.id
+			WHERE o.workspace_id = $1 AND o.channel = $2
+		)
+		SELECT id, number, invoice_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at
+		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
+		ORDER BY active DESC, position
+	`, workspaceID, domain.OrderChannelOnlinePickup)
+	if err != nil {
+		return nil, fmt.Errorf("read pickup queue: %w", err)
+	}
+	defer rows.Close()
+	var queue []PickupWorkflow
+	for rows.Next() {
+		var row PickupWorkflow
+		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.Customer, &row.Stage,
+			&row.Due, &row.CanNotify, &row.Notice, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt); err != nil {
+			return nil, err
+		}
+		queue = append(queue, row)
+	}
+	return queue, rows.Err()
+}
+
+// Apply serializes pickup actions with the existing order status changes.
+func (r *PickupWorkflowRepository) Apply(ctx context.Context, workspaceID, orderID int, action string) (PickupNotice, error) {
+	var notice PickupNotice
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return notice, err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT status, number FROM orders
+		WHERE id = $1 AND workspace_id = $2 AND channel = $3 FOR UPDATE
+	`, orderID, workspaceID, domain.OrderChannelOnlinePickup).Scan(&status, &notice.Number)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notice, ErrNotFound
+	}
+	if err != nil {
+		return notice, err
+	}
+	if status != domain.OrderStatusOpen {
+		return notice, ErrStatusChange
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id) VALUES ($1) ON CONFLICT DO NOTHING`, orderID); err != nil {
+		return notice, err
+	}
+
+	var query string
+	switch action {
+	case "prepare":
+		query = `UPDATE pickup_workflows SET stage = 'preparing', preparing_at = COALESCE(preparing_at, NOW())
+			WHERE order_id = $1 AND stage IN ('new', 'ready')`
+	case "ready":
+		query = `UPDATE pickup_workflows SET stage = 'ready', ready_at = NOW()
+			WHERE order_id = $1 AND stage = 'preparing'`
+	case "collect":
+		query = `UPDATE pickup_workflows SET stage = 'collected', collected_at = NOW()
+			WHERE order_id = $1 AND stage = 'ready'`
+	case "notify":
+		// Reserve one attempt before handing off to the mailer. An uncertain
+		// mail response must never cause a second send on a retry.
+		err := tx.QueryRow(ctx, `
+			UPDATE pickup_workflows p SET notice_attempted_at = NOW()
+			FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id = w.id
+			WHERE p.order_id = $1 AND w.id = $2 AND p.stage = 'ready'
+			  AND p.checkout_email <> '' AND p.notice_attempted_at IS NULL
+			RETURNING p.checkout_email, COALESCE(s.contact_email, ''), COALESCE(NULLIF(s.display_name, ''), w.name)
+		`, orderID, workspaceID).Scan(&notice.To, &notice.ReplyTo, &notice.Store)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return notice, ErrStatusChange
+		}
+		if err != nil {
+			return notice, err
+		}
+		return notice, tx.Commit(ctx)
+	default:
+		return notice, ErrStatusChange
+	}
+
+	result, err := tx.Exec(ctx, query, orderID)
+	if err != nil {
+		return notice, err
+	}
+	if result.RowsAffected() == 0 {
+		return notice, ErrStatusChange
+	}
+	if action == "collect" {
+		// Handoff records fulfillment. Invoice and tender state remain separate.
+		if _, err := tx.Exec(ctx, `UPDATE orders SET status = $3, updated_at = NOW() WHERE id = $1 AND workspace_id = $2`,
+			orderID, workspaceID, domain.OrderStatusFulfilled); err != nil {
+			return notice, err
+		}
+	}
+	return notice, tx.Commit(ctx)
+}
+
+func (r *PickupWorkflowRepository) FinishNotice(ctx context.Context, workspaceID, orderID int, result string) error {
+	_, err := r.repos.DB.Exec(ctx, `
+		UPDATE pickup_workflows p SET notice_result = $3 FROM orders o
+		WHERE o.id = p.order_id AND o.workspace_id = $1 AND o.id = $2
+		  AND p.notice_attempted_at IS NOT NULL AND p.notice_result IS NULL
+	`, workspaceID, orderID, result)
+	return err
+}

@@ -1,0 +1,95 @@
+{{ define "pickup_queue" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.pickup-sections{display:grid;gap:20px}
+.pickup-list{list-style:none;padding:0;margin:0}
+.pickup-list li{padding:16px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.pickup-list p{margin:6px 0}
+.pickup-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pickup-head h3{margin:0;font-size:17px}
+.pickup-head a,.pickup-actions a{color:var(--action)}
+.pickup-stage{background:var(--bg-2);padding:3px 10px;border-radius:var(--radius-lg);font-size:14px;font-weight:600}
+.pickup-stage.ready{background:var(--done-soft);color:var(--done)}
+.pickup-times{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0;font-size:14px;color:var(--text-muted)}
+.pickup-times div{display:flex;gap:4px;flex-wrap:wrap}
+.pickup-times dd{margin:0}
+.pickup-actions{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px}
+.pickup-actions form{margin:0}
+.pickup-actions a,.pickup-actions button{min-height:44px;display:inline-flex;align-items:center}
+.pickup-actions button.primary{background:var(--action);color:var(--on-action);border-color:var(--action)}
+.pickup-actions button.primary:hover{background:var(--action-hover)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+  <a class="back-link" href="/orders">All orders</a>
+  <div class="pickup-sections">
+    <section class="card" aria-labelledby="pickup-heading">
+      <h1 id="pickup-heading">Pickup queue</h1>
+      {{ with .PickupQueue.Error }}<p role="alert">{{ . }}</p>{{ end }}
+      {{ with .PickupQueue.Notice }}<p role="status">{{ . }}</p>{{ end }}
+      {{ with .PickupQueue.Active }}
+      <ul class="pickup-list" aria-label="Open pickup orders">
+        {{ range . }}{{ template "pickup_queue_row" . }}{{ end }}
+      </ul>
+      {{ else }}<p>No pickups are waiting.</p>{{ end }}
+    </section>
+    {{ with .PickupQueue.Recent }}
+    <section class="card" aria-labelledby="pickup-history">
+      <h2 id="pickup-history">Recent handoffs and cancellations</h2>
+      <ul class="pickup-list">
+        {{ range . }}{{ template "pickup_queue_row" . }}{{ end }}
+      </ul>
+    </section>
+    {{ end }}
+  </div>
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "pickup_queue_row" }}
+<li id="pickup-{{ .ID }}">
+  <div class="pickup-head">
+    <h3><a href="/orders?id={{ .ID }}">{{ .Code }}</a> · {{ .Customer }}</h3>
+    <span class="pickup-stage {{ .Stage }}">{{ .Status }}</span>
+  </div>
+  {{ if ne .Stage "cancelled" }}
+  <p>{{ if .Outstanding }}<strong>{{ .Due }} due</strong>{{ if ne .Stage "collected" }} at pickup{{ end }}{{ else }}<strong>No balance due</strong>{{ end }}</p>
+  {{ end }}
+  {{ if or .PreparingAt .ReadyAt .CollectedAt }}
+  <dl class="pickup-times">
+    {{ with .PreparingAt }}<div><dt>Started</dt><dd>{{ . }}</dd></div>{{ end }}
+    {{ with .ReadyAt }}<div><dt>Marked ready</dt><dd>{{ . }}</dd></div>{{ end }}
+    {{ with .CollectedAt }}<div><dt>Collected</dt><dd>{{ . }}</dd></div>{{ end }}
+  </dl>
+  {{ end }}
+  {{ if .Notice }}<p>{{ .Notice }}</p>{{ end }}
+  {{ $needsInvoice := and .Outstanding (or (eq .Stage "ready") (eq .Stage "collected")) }}
+  {{ if or .NextAction .InvoiceID $needsInvoice }}
+  <div class="pickup-actions">
+    {{ if .NextAction }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
+    </form>
+    {{ end }}
+    {{ if .CanNotify }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <button class="btn" name="action" value="notify">Send ready email</button>
+    </form>
+    {{ end }}
+    {{ if eq .Stage "ready" }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <button class="btn" name="action" value="prepare">Return to preparing</button>
+    </form>
+    {{ end }}
+    {{ if .InvoiceID }}<a href="/invoices?id={{ .InvoiceID }}">View invoice</a>{{ else if $needsInvoice }}<a href="/orders?id={{ .ID }}">Open order to invoice</a>{{ end }}
+  </div>
+  {{ end }}
+</li>
+{{ end }}

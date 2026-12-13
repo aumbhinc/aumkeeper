@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"strings"
 	"time"
@@ -133,6 +134,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		if item.ProductID != g.Items[i].ProductID || item.Quantity != g.Items[i].Quantity || domain.Cents(item.UnitPrice) != g.UnitPrices[i] {
 			return domain.Order{}, ErrQuoteChanged
 		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email) VALUES ($1, $2)`, o.ID, g.Email); err != nil {
+		return domain.Order{}, fmt.Errorf("save pickup contact: %w", err)
 	}
 	if err := createPickupOrderTask(ctx, tx, o); err != nil {
 		return domain.Order{}, err
