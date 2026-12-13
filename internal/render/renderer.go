@@ -938,8 +938,12 @@ type CustomerRow struct {
 	Sales       float64 // orders that were not cancelled
 	Unpaid      float64 // unpaid invoices
 	UnpaidCount int
-	LastOrder   string // e.g. "Dec 6, 2026"; empty with no orders
-	Recent      []CustomerOrderRow
+	// NextInvoice* is the oldest unpaid invoice; ID is 0 when nothing is owed.
+	NextInvoiceID      int
+	NextInvoiceCode    string
+	NextInvoiceBalance float64
+	LastOrder          string // e.g. "Dec 6, 2026"; empty with no orders
+	Recent             []CustomerOrderRow
 
 	// Wholesale customers show their resale certificate status (Resale is
 	// a domain.Resale* value; ResaleLabel says it in words).
