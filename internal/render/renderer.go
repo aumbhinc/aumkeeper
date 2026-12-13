@@ -107,9 +107,13 @@ type RenderData struct {
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
 	// YourData is the export and delete page.
-	YourData   DataView
-	Audit      AuditView
-	CashDrawer CashDrawerView
+	YourData DataView
+	Audit    AuditView
+	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
+	// order's history (/orders/{id}/timeline).
+	OrderFind     OrderFindView
+	OrderTimeline OrderTimelineView
+	CashDrawer    CashDrawerView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// Customers is the view model for the customer list and add form.

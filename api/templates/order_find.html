@@ -1,0 +1,70 @@
+{{ define "order_find" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.of-form{display:grid;gap:12px;margin:16px 0}
+.of-form label{display:grid;gap:4px}
+.of-form input,.of-form select{font:inherit;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;max-width:100%}
+.of-filters{display:grid;gap:12px;grid-template-columns:1fr 1fr}
+@media (max-width:640px){.of-filters{grid-template-columns:1fr}}
+.of-list{list-style:none;padding:0;margin:0}
+.of-list li{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.of-list p{margin:.25rem 0}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+    <a class="back-link" href="/orders">Orders</a>
+    <section class="card">
+        <h1>Find an order</h1>
+        {{ if .OrderFind.Unavailable }}
+        <p>Orders can't be searched right now. Please try again in a moment.</p>
+        {{ else }}
+        <form class="of-form" method="GET" action="/orders/find" role="search">
+            <label>Receipt number, order date or customer name
+                <input type="search" name="q" value="{{ .OrderFind.Query }}" placeholder="ORD-0042, 2026-12-01 or Maria" autocomplete="off">
+            </label>
+            <div class="of-filters">
+                <label>Status
+                    <select name="status">
+                        <option value="" {{ if eq .OrderFind.Status "" }}selected{{ end }}>Any status</option>
+                        <option value="open" {{ if eq .OrderFind.Status "open" }}selected{{ end }}>Open</option>
+                        <option value="fulfilled" {{ if eq .OrderFind.Status "fulfilled" }}selected{{ end }}>Fulfilled</option>
+                        <option value="cancelled" {{ if eq .OrderFind.Status "cancelled" }}selected{{ end }}>Cancelled</option>
+                    </select>
+                </label>
+                <label>Channel
+                    <select name="channel">
+                        <option value="" {{ if eq .OrderFind.Channel "" }}selected{{ end }}>Any channel</option>
+                        <option value="counter" {{ if eq .OrderFind.Channel "counter" }}selected{{ end }}>In store</option>
+                        <option value="online_pickup" {{ if eq .OrderFind.Channel "online_pickup" }}selected{{ end }}>Online pickup</option>
+                    </select>
+                </label>
+            </div>
+            <button class="btn primary" type="submit">Search</button>
+        </form>
+        {{ with .OrderFind.Error }}<p role="alert">{{ . }}</p>{{ end }}
+        {{ if .OrderFind.Searched }}
+            {{ with .OrderFind.Rows }}
+            <ul class="of-list" aria-label="Matching orders">
+                {{ range . }}
+                <li>
+                    <p><a href="/orders/{{ .ID }}/timeline"><strong>{{ .Code }}</strong> · {{ .Customer }}</a></p>
+                    <p>{{ .Date }} · {{ .Status }} · {{ .Channel }} · {{ .Total }}</p>
+                </li>
+                {{ end }}
+            </ul>
+            {{ else }}
+            <p>No orders match. Check the spelling, or try a different date or filter.</p>
+            {{ end }}
+        {{ end }}
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

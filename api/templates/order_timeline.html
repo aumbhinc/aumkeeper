@@ -1,0 +1,54 @@
+{{ define "order_timeline" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.tl{list-style:none;padding:0;margin:16px 0}
+.tl li{position:relative;padding:12px 0 12px 22px;border-left:2px solid var(--line);overflow-wrap:anywhere}
+.tl li::before{content:"";position:absolute;left:-7px;top:18px;width:12px;height:12px;border-radius:50%;background:var(--action)}
+.tl li.untimed{border-left-style:dashed}
+.tl li.untimed::before,.tl li.missing::before{background:var(--text-muted)}
+.tl p{margin:.25rem 0}
+.tl time{display:block;font-size:.88rem}
+.tl .who{font-size:.88rem}
+.ot-facts{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+    <a class="back-link" href="/orders/find">Find an order</a>
+    <section class="card">
+        {{ if .OrderTimeline.Unavailable }}
+        <h1>Order history</h1>
+        <p>This order's history can't be loaded right now. Please try again in a moment.</p>
+        {{ else if .OrderTimeline.NotFound }}
+        <h1>Order not found</h1>
+        <p>That order isn't in this business. <a href="/orders/find">Search for it</a>.</p>
+        {{ else }}
+        <h1>{{ .OrderTimeline.Code }} · {{ .OrderTimeline.Customer }}</h1>
+        <div class="ot-facts">
+            <span>{{ .OrderTimeline.Date }}</span>
+            <span>{{ .OrderTimeline.Status }}</span>
+            <span>{{ .OrderTimeline.Channel }}</span>
+            <span>{{ .OrderTimeline.Total }}</span>
+        </div>
+        <ol class="tl" aria-label="Order history">
+            {{ range .OrderTimeline.Events }}
+            <li class="{{ if not .Timed }}untimed{{ end }} {{ .Kind }}">
+                <strong>{{ .Title }}</strong>
+                {{ if .Detail }}<p>{{ .Detail }}</p>{{ end }}
+                <time>{{ .When }}</time>
+                {{ if .Actor }}<p class="who">{{ .Actor }}</p>{{ end }}
+            </li>
+            {{ end }}
+        </ol>
+        <p><a href="/orders/{{ .OrderTimeline.ID }}/receipt">Receipt</a></p>
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}
