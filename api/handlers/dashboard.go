@@ -249,6 +249,17 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	}
 	v.SetupPercent = 100 * v.SetupDone / len(v.Setup)
 
+	if v.CanManage && c.Orders == 0 {
+		v.FirstSaleShow = true
+		if c.Products == 0 {
+			v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
+			v.FirstSaleHint = "Then you'll go straight back to your first sale."
+		} else {
+			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", "Make your first sale"
+			v.FirstSaleHint = "Ring up a sale. Your receipt appears once it's placed."
+		}
+	}
+
 	if v.CanManage {
 		v.FirstRun = firstRunSteps(c)
 		var next render.SetupStep

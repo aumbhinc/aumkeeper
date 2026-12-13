@@ -505,6 +505,13 @@ type DashboardView struct {
 	FirstRunDone    int
 	FirstRunPercent int
 	ShowFirstRun    bool
+
+	// FirstSale is the one prominent action for a workspace with no orders
+	// yet (#398). It sends a product-less workspace through the product form
+	// and back to the sale.
+	FirstSaleShow                 bool
+	FirstSaleHref, FirstSaleLabel string
+	FirstSaleHint                 string
 }
 
 // MailApp is a webmail link: "Open Gmail".
