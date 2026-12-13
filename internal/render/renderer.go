@@ -112,6 +112,10 @@ type RenderData struct {
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
+	// order's history (/orders/{id}/timeline).
+	OrderFind     OrderFindView
+	OrderTimeline OrderTimelineView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
 	// Timesheet is the view model for the weekly timesheet page.

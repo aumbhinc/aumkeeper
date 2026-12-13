@@ -596,6 +596,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
 	mux.Handle("/orders", ordersHandler)
 	mux.Handle("/orders/", ordersHandler)
+	// Order lookup and history: more specific than /orders/, so it is routed first.
+	var orderTimelineService *services.OrderTimelineService
+	if pool != nil {
+		orderTimelineService = services.NewOrderTimelineService(repository.NewOrderRepository(repository.New(pool)), repository.NewOrderTimelineRepository(repository.New(pool)))
+	}
+	timelineHandler := protect(handlers.NewOrderTimelineHandler(renderer, orderTimelineService, config.Location()))
+	mux.Handle("GET /orders/find", timelineHandler)
+	mux.Handle("GET /orders/{id}/timeline", timelineHandler)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
