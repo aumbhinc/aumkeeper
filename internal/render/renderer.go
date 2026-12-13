@@ -1566,6 +1566,14 @@ type MyDayView struct {
 	Next        string
 	// Checklists are today's daily checklists, for anyone in the business.
 	Checklists []ChecklistCard
+	// NextTask is the one task to do first: sent-back work, then the
+	// first open task. Nil when nothing is assigned.
+	NextTask *TaskRow
+	// StaleSince is the day the person is still clocked in from, when
+	// that is an earlier day ("Mon, Dec 8"); otherwise empty.
+	StaleSince string
+	// NoShiftToday is set when shifts are in use and none starts today.
+	NoShiftToday bool
 }
 
 // ChecklistsView is the page where owners and admins set up the daily
