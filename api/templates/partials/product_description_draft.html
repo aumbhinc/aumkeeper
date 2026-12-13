@@ -1,0 +1,11 @@
+{{ define "product_description_draft" }}
+<div data-description-draft hidden>
+  <button class="btn" type="button" data-draft-generate>Draft description</button>
+  <p role="status" data-draft-status></p>
+  <div data-draft-preview hidden>
+    <p data-draft-text></p>
+    <button class="btn" type="button" data-draft-apply>Use draft</button>
+  </div>
+</div>
+<script src="/static/js/product-description-draft.js?v=1" defer></script>
+{{ end }}

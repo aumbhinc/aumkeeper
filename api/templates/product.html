@@ -147,7 +147,11 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           <label class="f" for="barcodes">Barcodes <span class="hint">(scan or type, one per line)</span></label>
           <textarea class="in" id="barcodes" name="barcodes" rows="2" spellcheck="false" data-check-code>{{ $f.Barcodes }}</textarea>
         </div>
-        <div class="full"><label class="f" for="description">Description</label><textarea class="in" id="description" name="description" rows="3">{{ $f.Description }}</textarea></div>
+        <div class="full">
+          <label class="f" for="description">Description</label>
+          <textarea class="in" id="description" name="description" rows="3">{{ $f.Description }}</textarea>
+          {{ template "product_description_draft" }}
+        </div>
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
         {{ if $v.CanPrice }}
         <div><label class="f" for="status">Status</label>
