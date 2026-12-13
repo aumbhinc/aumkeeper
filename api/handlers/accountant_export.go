@@ -1,0 +1,195 @@
+package handlers
+
+import (
+	"encoding/csv"
+	"fmt"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// AccountantExportHandler serves GET /executive/export.csv, which downloads
+// a date range's sales and tax (kind=sales) or payments received
+// (kind=payments) for the business's accountant. Owners and admins only.
+// Customer names are included only with names=1. The export reads the same
+// records as the executive report and never writes.
+type AccountantExportHandler struct {
+	DB repository.AccountantQueryer
+}
+
+func NewAccountantExportHandler(db repository.AccountantQueryer) *AccountantExportHandler {
+	return &AccountantExportHandler{DB: db}
+}
+
+func (h *AccountantExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	acct, ok := AccountFrom(r.Context())
+	if !ok || acct.Workspace == nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if !acct.CanManageTeam() {
+		http.Error(w, "Only owners and admins can download reports for the accountant.", http.StatusForbidden)
+		return
+	}
+	q := r.URL.Query()
+	from, err1 := time.Parse(time.DateOnly, q.Get("from"))
+	to, err2 := time.Parse(time.DateOnly, q.Get("to"))
+	if err1 != nil || err2 != nil {
+		http.Error(w, "Enter dates such as 2026-12-01.", http.StatusBadRequest)
+		return
+	}
+	if to.Before(from) || to.Sub(from) > (services.MaxReportDays-1)*24*time.Hour {
+		http.Error(w, "Choose a start date on or before the end date, at most a year apart.", http.StatusBadRequest)
+		return
+	}
+	withNames := q.Get("names") == "1"
+	ws := acct.Workspace.ID
+
+	var write func(*csv.Writer) error
+	switch q.Get("kind") {
+	case "sales":
+		sales, err := repository.AccountantSales(r.Context(), h.DB, ws, from, to, withNames)
+		if err != nil {
+			log.Println("❌ Accountant sales export error:", err)
+			http.Error(w, "The report could not be downloaded. Please try again.", http.StatusInternalServerError)
+			return
+		}
+		write = func(cw *csv.Writer) error { return writeAccountantSales(cw, sales, withNames) }
+	case "payments":
+		payments, err := repository.AccountantPayments(r.Context(), h.DB, ws, from, to, withNames)
+		if err != nil {
+			log.Println("❌ Accountant payments export error:", err)
+			http.Error(w, "The report could not be downloaded. Please try again.", http.StatusInternalServerError)
+			return
+		}
+		write = func(cw *csv.Writer) error { return writeAccountantPayments(cw, payments, withNames) }
+	default:
+		http.Error(w, "Choose sales and tax, or payments received.", http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s-to-%s.csv"`,
+		q.Get("kind"), from.Format(time.DateOnly), to.Format(time.DateOnly)))
+	cw := csv.NewWriter(w)
+	if err := write(cw); err != nil {
+		log.Println("❌ Accountant export write error:", err)
+	}
+}
+
+// csvMoney formats cents as dollars with two decimals, e.g. -1250 → "-12.50".
+func csvMoney(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign, cents = "-", -cents
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
+}
+
+var accountantKinds = map[string]string{"sale": "Sale", "refund": "Refund", "void": "Void", "payment": "Payment"}
+
+func accountantKind(k string) string {
+	if label, ok := accountantKinds[k]; ok {
+		return label
+	}
+	return k
+}
+
+func methodLabels(keys []string) string {
+	labels := make([]string, len(keys))
+	for i, k := range keys {
+		labels[i] = domain.PaymentMethodLabel(k)
+	}
+	return strings.Join(labels, "; ")
+}
+
+// writeAccountantSales writes one row per sale, refund and void, oldest
+// first, then the totals and the tax collected at each rate. Net and tax
+// totals equal the executive report's net sales and net sales tax.
+func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool) error {
+	row := func(cells ...string) []string {
+		if withNames {
+			return cells
+		}
+		return append(cells[:4:4], cells[5:]...) // drop Customer
+	}
+	cw.Write(row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by"))
+
+	type rateTotal struct{ net, tax int64 }
+	byRate := map[string]*rateTotal{}
+	var subtotal, discount, net, tax int64
+	for _, s := range sales {
+		invoice := ""
+		if s.InvoiceNumber > 0 {
+			invoice = domain.Invoice{Number: s.InvoiceNumber}.Code()
+		}
+		sub, disc := "", ""
+		if s.Kind == "sale" {
+			sub, disc = csvMoney(s.SubtotalCents), csvMoney(s.DiscountCents)
+		}
+		cw.Write(row(s.Date.Format(time.DateOnly), accountantKind(s.Kind),
+			domain.Order{Number: s.OrderNumber}.Code(), invoice, csvSafe(s.Customer),
+			sub, disc, csvMoney(s.NetCents), s.TaxRate, csvMoney(s.TaxCents),
+			csvMoney(s.NetCents+s.TaxCents), methodLabels(s.Methods)))
+		subtotal += s.SubtotalCents
+		discount += s.DiscountCents
+		net += s.NetCents
+		tax += s.TaxCents
+		t := byRate[s.TaxRate]
+		if t == nil {
+			t = &rateTotal{}
+			byRate[s.TaxRate] = t
+		}
+		t.net += s.NetCents
+		t.tax += s.TaxCents
+	}
+
+	cw.Write(nil)
+	cw.Write(row("", "Total", "", "", "", csvMoney(subtotal), csvMoney(discount), csvMoney(net), "", csvMoney(tax), csvMoney(net+tax), ""))
+	rates := make([]string, 0, len(byRate))
+	for r := range byRate {
+		rates = append(rates, r)
+	}
+	sort.Strings(rates)
+	for _, r := range rates {
+		t := byRate[r]
+		cw.Write(row("", "Tax at rate", "", "", "", "", "", csvMoney(t.net), r, csvMoney(t.tax), csvMoney(t.net+t.tax), ""))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// writeAccountantPayments writes one row per payment received and per
+// refund or void paid back, oldest first, then the total, which equals
+// the executive report's net collections.
+func writeAccountantPayments(cw *csv.Writer, payments []repository.AccountantPayment, withNames bool) error {
+	row := func(cells ...string) []string {
+		if withNames {
+			return cells
+		}
+		return cells[:6]
+	}
+	cw.Write(row("Date", "Type", "Method", "Amount", "Invoice", "Order", "Customer"))
+	var total int64
+	for _, p := range payments {
+		cw.Write(row(p.Date.Format(time.DateOnly), accountantKind(p.Kind), domain.PaymentMethodLabel(p.Method),
+			csvMoney(p.Cents), domain.Invoice{Number: p.InvoiceNumber}.Code(),
+			domain.Order{Number: p.OrderNumber}.Code(), csvSafe(p.Customer)))
+		total += p.Cents
+	}
+	cw.Write(nil)
+	cw.Write(row("", "Total", "", csvMoney(total), "", "", ""))
+	cw.Flush()
+	return cw.Error()
+}

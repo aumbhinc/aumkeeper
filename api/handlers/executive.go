@@ -18,10 +18,19 @@ import (
 type ExecutiveHandler struct {
 	Renderer *render.Renderer
 	Reports  *services.ReportService // nil when no database is configured
+	// accountantExport shows owners and admins the CSV downloads for
+	// the accountant (#419).
+	accountantExport bool
 }
 
 func NewExecutiveHandler(r *render.Renderer, svc *services.ReportService) *ExecutiveHandler {
 	return &ExecutiveHandler{Renderer: r, Reports: svc}
+}
+
+// WithAccountantExport offers the accountant CSV downloads when on is set.
+func (h *ExecutiveHandler) WithAccountantExport(on bool) *ExecutiveHandler {
+	h.accountantExport = on
+	return h
 }
 
 func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +72,9 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			view.Unavailable = true
 		default:
 			fillExecutive(view, summary)
+			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanManageTeam() {
+				view.AccountantExport = true
+			}
 		}
 	}
 

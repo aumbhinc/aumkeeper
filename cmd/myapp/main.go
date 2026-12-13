@@ -587,7 +587,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	invoicesHandler := protect(invoices)
 	mux.Handle("/invoices", invoicesHandler)
 	mux.Handle("/invoices/", invoicesHandler)
-	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService)))
+	// Accountant CSV export (#419). ACCOUNTANT_EXPORT_DISABLED=true turns it
+	// off without a deploy; it only reads, so turning it off loses nothing.
+	accountantExport := pool != nil && os.Getenv("ACCOUNTANT_EXPORT_DISABLED") != "true"
+	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)))
+	if accountantExport {
+		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
+	}
 	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
 	mux.Handle("/ledger", ledgerHandler)
 	mux.Handle("/ledger/", ledgerHandler)
