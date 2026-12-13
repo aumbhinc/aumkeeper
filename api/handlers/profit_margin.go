@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"aumkeeper/internal/render"
 )
@@ -20,6 +21,7 @@ func calculateMargin(cost, price, units string) marginResult {
 		d.Error = "Enter a nonnegative cost, positive price and whole number of units (each at most one billion)."
 		return d
 	}
+	d.UnitPrice = p
 	d.Profit = p - c
 	d.Margin = d.Profit / p * 100
 	d.HasMarkup = c > 0
@@ -34,6 +36,49 @@ func calculateMargin(cost, price, units string) marginResult {
 	}
 	d.Ready = true
 	return d
+}
+
+// applyTarget solves for the lowest price that reaches the target gross
+// margin (price = cost / (1 - target)), rounded up to the cent so the
+// realized margin is never below the target. It runs only on a valid
+// calculation; an empty target leaves the result unchanged.
+func applyTarget(d *marginResult, target string) {
+	target = strings.TrimSpace(target)
+	d.Target = target
+	if target == "" || !d.Ready {
+		return
+	}
+	fail := func(msg string) { d.Error, d.Ready, d.HasTarget = msg, false, false }
+	t, err := strconv.ParseFloat(target, 64)
+	if err != nil || math.IsNaN(t) || t < 0 || t >= 100 {
+		fail("Enter a target gross margin from 0 up to 100 (not including 100), or leave it empty.")
+		return
+	}
+	c, _ := strconv.ParseFloat(d.Cost, 64)
+	q, _ := strconv.ParseFloat(d.Units, 64)
+	if c <= 0 {
+		fail("Enter a unit cost above zero to find a price for a target margin.")
+		return
+	}
+	minPrice := math.Ceil(c/(1-t/100)*100-1e-6) / 100
+	if minPrice > 1e9 || math.IsInf(minPrice, 0) {
+		fail("Enter a target margin and cost within a reasonable range.")
+		return
+	}
+	profit := minPrice - c
+	d.HasTarget = true
+	d.TargetMargin = t
+	d.MinPrice = minPrice
+	d.MinProfit = profit
+	d.MinMargin = profit / minPrice * 100
+	d.MinMarkup = profit / c * 100
+	d.MinTotal = profit * q
+	revenue := math.Round(minPrice * q)
+	if revenue <= planMaxAmount {
+		d.CanHandoff = true
+		d.HandoffMargin = int(math.Round(t))
+		d.HandoffRevenue = int64(revenue)
+	}
 }
 
 // ProfitMarginHandler serves the free profit margin calculator
@@ -54,6 +99,7 @@ func (h *ProfitMarginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		d = calculateMargin(r.PostForm.Get("cost"), r.PostForm.Get("price"), r.PostForm.Get("units"))
+		applyTarget(&d, r.PostForm.Get("target"))
 		if d.Error != "" {
 			status = http.StatusBadRequest
 		}

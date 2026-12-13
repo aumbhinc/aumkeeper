@@ -92,6 +92,7 @@ tfoot td{font-weight:600;background:#fafbfc;border-bottom:none}
     <input type="date" name="week" aria-label="Go to week containing date">
     <button type="submit">Go</button>
     {{ if not $ts.Unavailable }}<a class="primary" href="{{ $ts.CSVURL }}">Download CSV</a>{{ end }}
+    {{ if $ts.CanReview }}<a href="/timesheet/review?week={{ $ts.Week }}">Review hours</a>{{ end }}
   </form>
 </header>
 

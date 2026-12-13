@@ -192,8 +192,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
 	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	// "Receive a delivery" from the reorder list opens the stock form on
+	// the received reason, so staff only enter the quantity.
+	preselect := ""
+	if r.URL.Query().Get("receive") == "1" {
+		preselect = domain.StockReceived
+	}
 	for _, rs := range domain.StockReasons {
-		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label})
+		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
 	for _, m := range act.Movements {
@@ -350,6 +356,19 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 	if !ok1 || !ok2 || !ok3 || err != nil {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
+	}
+	if canPrice(r) && belowCost(e.Price, e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
+		// Only a change to the price or cost needs confirming; saving
+		// other details of a product already priced below cost does not.
+		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)
+		if err != nil {
+			h.productError(w, r, id, &f, "details", err)
+			return
+		}
+		if domain.Cents(cur.Price) != domain.Cents(e.Price) || domain.Cents(cur.Cost) != domain.Cents(e.Cost) {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", belowCostMsg)
+			return
+		}
 	}
 	if !canPrice(r) {
 		// Fields a member can't change come from the saved product (the

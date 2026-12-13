@@ -42,6 +42,15 @@
 .stat dd{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:4px 0 0;font-variant-numeric:tabular-nums}
 .stat dd.loss{color:var(--problem)}
 .stat dd.small{font-size:16px;font-weight:600;padding-top:6px}
+.target-form{margin-top:20px}
+.target-form .field{max-width:320px}
+.handoff{margin-top:20px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.compare{width:100%;border-collapse:collapse;margin-top:14px;font-size:16px}
+.compare th,.compare td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.compare th{font-size:14px;color:var(--text-muted);font-weight:600}
+.compare td.loss{color:var(--problem)}
+.compare td:nth-child(n+2),.compare th:nth-child(n+2){text-align:right}
 .learn{max-width:720px;margin:0 auto;padding:0 0 64px}
 .learn h2{font-size:24px;letter-spacing:-.02em;margin:28px 0 8px}
 .learn p{color:var(--text-muted);font-size:17px;max-width:66ch}
@@ -83,6 +92,11 @@
           <div class="ctl"><input id="units" name="units" type="number" inputmode="numeric" min="0" step="1" required value="{{ $m.Units }}"></div>
         </div>
       </div>
+      <div class="field target-form">
+        <label for="target">Target gross margin (optional)</label>
+        <div class="ctl"><input id="target" name="target" type="number" inputmode="decimal" min="0" max="99.99" step="any" value="{{ $m.Target }}" aria-describedby="target-hint"></div>
+        <p class="hint" id="target-hint">A percent, such as 45. We show the lowest price that reaches it.</p>
+      </div>
       <div class="form-actions">
         <button class="btn primary" type="submit">Calculate profit</button>
         <span class="fine">Free. Nothing you enter is saved.</span>
@@ -98,6 +112,32 @@
           <div class="stat"><dt>Monthly revenue</dt><dd>{{ currency $m.Revenue }}</dd></div>
           <div class="stat"><dt>Monthly gross profit</dt><dd{{ if lt $m.Total 0.0 }} class="loss"{{ end }}>{{ currency $m.Total }}{{ if lt $m.Total 0.0 }} loss{{ end }}</dd></div>
         </dl>
+        {{ if $m.HasTarget }}
+        <section class="target-result" aria-labelledby="target-h">
+          <h2 id="target-h">Price for a {{ printf "%.2f" $m.TargetMargin }}% margin</h2>
+          <p>Charge at least <strong>{{ currency $m.MinPrice }}</strong> per unit. At that price the gross profit margin is {{ printf "%.2f" $m.MinMargin }}%.</p>
+          <table class="compare">
+            <caption class="sr-only">Current price compared with the target price, at the same units a month</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Current price</th><th scope="col">Target price</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Price per unit</th><td>{{ currency $m.UnitPrice }}</td><td>{{ currency $m.MinPrice }}</td></tr>
+              <tr><th scope="row">Gross profit margin</th><td{{ if lt $m.Margin 0.0 }} class="loss"{{ end }}>{{ printf "%.2f" $m.Margin }}%</td><td>{{ printf "%.2f" $m.MinMargin }}%</td></tr>
+              <tr><th scope="row">Markup on cost</th><td{{ if lt $m.Markup 0.0 }} class="loss"{{ end }}>{{ if $m.HasMarkup }}{{ printf "%.2f" $m.Markup }}%{{ else }}n/a{{ end }}</td><td>{{ printf "%.2f" $m.MinMarkup }}%</td></tr>
+              <tr><th scope="row">Gross profit per unit</th><td{{ if lt $m.Profit 0.0 }} class="loss"{{ end }}>{{ currency $m.Profit }}</td><td>{{ currency $m.MinProfit }}</td></tr>
+              <tr><th scope="row">Monthly gross profit</th><td{{ if lt $m.Total 0.0 }} class="loss"{{ end }}>{{ currency $m.Total }}</td><td>{{ currency $m.MinTotal }}</td></tr>
+            </tbody>
+          </table>
+        </section>
+        {{ if $m.CanHandoff }}
+        <div class="handoff">
+          <input type="hidden" name="handoff" value="1">
+          <input type="hidden" name="margin" value="{{ $m.HandoffMargin }}">
+          <input type="hidden" name="revenue" value="{{ $m.HandoffRevenue }}">
+          <p class="hint">Use this margin and monthly sales in the free business plan generator. You can change them there before it calculates.</p>
+          <button class="btn" type="submit" formaction="/tools/business-plan-generator" formmethod="post">Use in the business plan generator</button>
+        </div>
+        {{ end }}
+        {{ end }}
       </section>
       {{ end }}
     </form>

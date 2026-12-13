@@ -91,6 +91,9 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().In(config.BusinessLocation(r.Context(), h.Location))
 	v.Date = now.Format("Monday, January 2")
 	acct, ok := AccountFrom(r.Context())
+	if ok && q.Get("msg") == "joined" && acct.Workspace != nil {
+		v.Notice = "Welcome to " + acct.Workspace.Name + ". Here's your day."
+	}
 	if h.Service == nil || !ok {
 		v.Unavailable = true
 		data.Account = accountFor(r)
@@ -124,11 +127,16 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 		if shifts, err := h.Schedule.Upcoming(r.Context(), acct.Workspace.ID, d.StaffID, 7); err != nil {
 			log.Println("❌ MyDay shifts:", err)
 		} else {
+			startsToday := false
 			for _, sh := range shifts {
 				chip := shiftChip(sh, loc)
 				chip.Now = !sh.Start.After(now)
 				v.Shifts = append(v.Shifts, chip)
+				if config.BusinessDate(sh.Start, loc).Equal(d.Today) {
+					startsToday = true
+				}
 			}
+			v.NoShiftToday = !startsToday
 		}
 	}
 	if d.OnClock {
@@ -143,6 +151,11 @@ func (h *MyDayHandler) show(w http.ResponseWriter, r *http.Request) {
 			v.SentBack++
 		}
 	}
+	if len(v.Tasks) > 0 {
+		next := v.Tasks[0]
+		v.NextTask = &next
+	}
+	v.StaleSince = staleSince(d.OnClock, d.Since, d.Today, config.BusinessLocation(r.Context(), h.Location))
 	v.ToCheck = TaskRows(d.ToCheck, now, config.BusinessLocation(r.Context(), h.Location))
 	if h.Tasks != nil {
 		AttachTaskMedia(r, h.Tasks, v.Tasks)
@@ -184,4 +197,17 @@ func (h *MyDayHandler) clock(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Redirect(w, r, "/myday?msg=out", http.StatusSeeOther)
 	}
+}
+
+// staleSince names the day someone is still clocked in from, when that is
+// an earlier day than today. A clock-in from today is not stale.
+func staleSince(onClock bool, since, today time.Time, loc *time.Location) string {
+	if !onClock || since.IsZero() {
+		return ""
+	}
+	day := config.BusinessDate(since, loc)
+	if !day.Before(today) {
+		return ""
+	}
+	return day.Format("Mon, Jan 2")
 }

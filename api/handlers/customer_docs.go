@@ -222,11 +222,13 @@ func (h *CustomerDocsHandler) page(w http.ResponseWriter, r *http.Request, c dom
 		}
 		view.Docs = append(view.Docs, row)
 	}
+	requested := map[string]bool{}
 	if reqs, err := h.Docs.Requests(r.Context(), c.WorkspaceID, c.ID); err == nil {
 		for _, rq := range reqs {
 			var labels []string
 			for _, k := range rq.Kinds {
 				labels = append(labels, domain.CustomerDocLabel(k))
+				requested[k] = true
 			}
 			row := render.CustomerDocRequestRow{ID: rq.ID, Kinds: strings.Join(labels, ", "),
 				Sent: rq.CreatedAt.In(loc).Format("Jan 2"), Expires: rq.ExpiresAt.In(loc).Format("Jan 2")}
@@ -237,6 +239,12 @@ func (h *CustomerDocsHandler) page(w http.ResponseWriter, r *http.Request, c dom
 		}
 	} else {
 		log.Println("❌ customer documents: requests:", err)
+	}
+	for _, s := range domain.KindStatuses(docs, requested, today) {
+		view.Checklist = append(view.Checklist, render.CustomerDocStatusRow{
+			Label: domain.CustomerDocLabel(s.Kind), Status: s.Status,
+			StatusLabel: kindStatusLabel(s.Status), Action: domain.NextAction(s.Status),
+		})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	h.Renderer.RenderStatus(w, status, "customer_documents", &render.RenderData{
@@ -436,4 +444,19 @@ func orElse(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// kindStatusLabel names a document kind's status for the checklist.
+func kindStatusLabel(status string) string {
+	switch status {
+	case domain.KindVerified:
+		return "Verified"
+	case domain.KindReceived:
+		return "Received, not checked"
+	case domain.KindRequested:
+		return "Requested"
+	case domain.KindExpired:
+		return "Expired"
+	}
+	return "Missing"
 }

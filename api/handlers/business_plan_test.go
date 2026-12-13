@@ -122,3 +122,54 @@ func TestPlanCardOnlyAfterSuccessfulPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestBusinessPlanNextSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name                                     string
+		capital, startup, revenue, fixed, margin int64
+		first                                    string
+		wantFields                               []string
+	}{
+		{"healthy", 5000, 1000, 4000, 500, 50, "revenue", []string{"revenue", "startup", "margin"}},
+		{"thin margin", 5000, 1000, 4000, 500, 20, "revenue", []string{"revenue", "margin", "startup"}},
+		{"loss", 5000, 1000, 1000, 800, 40, "margin", []string{"margin", "fixed", "revenue"}},
+		{"short on cash", 500, 1000, 4000, 500, 50, "fixed", []string{"fixed", "startup", "revenue"}},
+		{"no startup cost", 0, 0, 4000, 500, 50, "revenue", []string{"revenue", "margin"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := startupNextSteps(tc.capital, tc.startup, tc.revenue, tc.fixed, tc.margin)
+			if len(got) == 0 || len(got) > 3 {
+				t.Fatalf("want 1-3 steps, got %d", len(got))
+			}
+			if got[0].Field != tc.first {
+				t.Errorf("first step = %q, want %q", got[0].Field, tc.first)
+			}
+			seen := map[string]bool{}
+			for i, s := range got {
+				if seen[s.Field] {
+					t.Errorf("duplicate step for %q", s.Field)
+				}
+				seen[s.Field] = true
+				if s.Why == "" || s.Do == "" || s.Record == "" {
+					t.Errorf("step %d is missing why, what to do or what to record", i)
+				}
+				if i < len(tc.wantFields) && s.Field != tc.wantFields[i] {
+					t.Errorf("step %d = %q, want %q", i, s.Field, tc.wantFields[i])
+				}
+			}
+		})
+	}
+}
+
+func TestBusinessPlanShowsNextStepsOnlyWhenReady(t *testing.T) {
+	_, body := postPlan(t, planForm("50"))
+	for _, want := range []string{"Make your plan stronger", "Start here", `href="#bp-revenue"`, "Write down:"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("plan missing %q", want)
+		}
+	}
+	_, bad := postPlan(t, planForm("101"))
+	if strings.Contains(bad, "Make your plan stronger") {
+		t.Error("an incomplete plan must not show next steps")
+	}
+}

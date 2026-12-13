@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -23,6 +25,9 @@ type CustomersHandler struct {
 	Service  *services.CustomerService // nil when no database is configured
 	// Docs, when set, shows wholesale customers' resale certificate status.
 	Docs *services.CustomerDocService
+	// Statements, when set, serves /customers/{id}/statement.
+	Statements   repository.CommerceDB
+	StatementLoc *time.Location
 }
 
 // WithDocs shows resale certificate status and links to documents.
@@ -108,7 +113,7 @@ func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/customers/")
 	idPart, action, _ := strings.Cut(rest, "/")
 	id, err := strconv.Atoi(idPart)
-	if err != nil || id <= 0 || (action != "edit" && action != "delete" && action != "photo") {
+	if err != nil || id <= 0 || (action != "edit" && action != "delete" && action != "photo" && action != "statement") {
 		http.NotFound(w, r)
 		return
 	}
@@ -133,6 +138,8 @@ func (h *CustomersHandler) one(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case action == "statement":
+		h.statement(w, r, saved)
 	case action == "photo":
 		h.photo(w, r, saved)
 	case action == "delete":
@@ -197,6 +204,7 @@ func (h *CustomersHandler) list(w http.ResponseWriter, r *http.Request) {
 			row := customerRow(c)
 			addActivity(&row, activity[c.ID])
 			row.CanDocs = canDocs
+			row.CanStatement = h.Statements != nil && canManage(r)
 			if row.Wholesale = c.PriceLevel == domain.PriceLevelWholesale; row.Wholesale && canDocs {
 				row.Resale = resale[c.ID]
 				row.ResaleLabel = map[string]string{
@@ -458,6 +466,10 @@ func customerRow(c domain.Customer) render.CustomerRow {
 func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 	row.Orders, row.OpenOrders = a.Orders, a.OpenOrders
 	row.Sales, row.Unpaid, row.UnpaidCount = a.Sales, a.Unpaid, a.UnpaidCount
+	row.NextInvoiceID, row.NextInvoiceBalance = a.OldestUnpaidID, a.OldestUnpaidBalance
+	if a.OldestUnpaidID != 0 {
+		row.NextInvoiceCode = domain.Invoice{Number: a.OldestUnpaidNumber}.Code()
+	}
 	if a.LastOrderOn != nil {
 		row.LastOrder = a.LastOrderOn.Format("Jan 2, 2006")
 	}

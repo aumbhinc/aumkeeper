@@ -1,0 +1,168 @@
+{{ define "shift_review_styles" }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.rv-head{max-width:900px;margin:0 auto;padding:16px 16px 8px;display:flex;flex-direction:column;gap:10px}
+.rv-head h1{font-size:1.5rem;font-weight:600}
+.rv-head p{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.rv-nav{display:flex;flex-wrap:wrap;gap:8px}
+.rv-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:8px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;cursor:pointer;text-decoration:none}
+.rv-btn.primary{background:var(--action);border-color:var(--action);color:var(--bg)}
+main.rv{max-width:900px;margin:0 auto;padding:8px 16px 32px;display:flex;flex-direction:column;gap:12px}
+.rv-banner{padding:12px 14px;border-radius:8px;font-size:.9375rem;line-height:1.45}
+.rv-banner.ok{background:var(--done-soft);color:var(--done)}
+.rv-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.rv-card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.rv-card.attn{border-color:var(--soon)}
+.rv-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;align-items:baseline}
+.rv-name{font-weight:600}
+.rv-hours{font-variant-numeric:tabular-nums;font-weight:600}
+.rv-when{color:var(--text-muted);font-size:.9375rem}
+.rv-tag{display:inline-block;font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px}
+.rv-tag.done{background:var(--done-soft);color:var(--done)}
+.rv-tag.wait{background:var(--review-soft);color:var(--review)}
+.rv-tag.open{background:var(--soon-soft);color:var(--soon)}
+.rv-issues{list-style:none;display:flex;flex-direction:column;gap:4px}
+.rv-issues li{color:var(--soon);font-size:.9375rem}
+.rv-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rv-empty{color:var(--text-muted);padding:8px 0}
+.rv-note{color:var(--text-muted);font-size:.8125rem;line-height:1.45}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+input,select,textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:1px solid var(--field-border);
+  border-radius:8px;background:var(--bg);color:var(--text);width:100%}
+textarea{min-height:88px;resize:vertical}
+.rv-form{display:flex;flex-direction:column;gap:14px}
+.rv-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.rv-hint{font-weight:400;color:var(--text-muted);font-size:.8125rem}
+.rv-history{list-style:none;display:flex;flex-direction:column;gap:10px}
+.rv-history li{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:2px;font-size:.9375rem}
+</style>
+{{ end }}
+
+{{ define "timesheet_review" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review hours · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "shift_review_styles" }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ $v := .ShiftReview }}
+{{ template "staff_tabs" "timesheet" }}
+<header class="rv-head">
+  <h1>Review hours</h1>
+  <p>{{ $v.Range }}. Fix missed or wrong punches before payroll prep. Every change keeps the original punches and your reason.</p>
+  <nav class="rv-nav" aria-label="Week">
+    <a class="rv-btn" href="/timesheet/review?week={{ $v.PrevWeek }}">&larr; Previous week</a>
+    <a class="rv-btn" href="/timesheet/review?week={{ $v.NextWeek }}">Next week &rarr;</a>
+    <a class="rv-btn" href="/timesheet?week={{ $v.Week }}">Timesheet</a>
+    <a class="rv-btn primary" href="/timesheet/shifts/new?week={{ $v.Week }}">Add a missed shift</a>
+  </nav>
+</header>
+<main class="rv">
+  {{ with $v.Notice }}<div class="rv-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ if $v.Unavailable }}
+  <div class="rv-banner problem" role="alert">Shifts are unavailable right now. Please try again.</div>
+  {{ else if not $v.Rows }}
+  <p class="rv-empty">No shifts this week. If someone worked and forgot to clock in, add a missed shift.</p>
+  {{ else }}
+  <p>{{ if $v.NeedsReview }}<strong>{{ $v.NeedsReview }}</strong> shift{{ if ne $v.NeedsReview 1 }}s{{ end }} to check.{{ else }}Every finished shift this week is reviewed.{{ end }}</p>
+  {{ range $v.Rows }}
+  <section class="rv-card{{ if .Issues }} attn{{ end }}" aria-label="{{ .Name }}, {{ .In }}">
+    <div class="rv-row">
+      <span class="rv-name">{{ .Name }}</span>
+      <span class="rv-hours">{{ .Hours }} h</span>
+    </div>
+    <div class="rv-row">
+      <span class="rv-when">{{ .In }} – {{ if .Open }}still clocked in{{ else }}{{ .Out }}{{ end }}</span>
+      {{ if .Open }}<span class="rv-tag open">On shift</span>{{ else if .Reviewed }}<span class="rv-tag done">Reviewed</span>{{ else }}<span class="rv-tag wait">Not reviewed</span>{{ end }}
+    </div>
+    {{ with .Issues }}<ul class="rv-issues">{{ range . }}<li>{{ . }}</li>{{ end }}</ul>{{ end }}
+    <div class="rv-actions">
+      <a class="rv-btn" href="/timesheet/shifts/{{ .ID }}">Correct</a>
+      {{ if and (not .Open) (not .Reviewed) }}
+      <form method="post" action="/timesheet/shifts/{{ .ID }}">
+        <input type="hidden" name="action" value="review">
+        <input type="hidden" name="version" value="{{ .Version }}">
+        <input type="hidden" name="week" value="{{ $v.Week }}">
+        <button class="rv-btn" type="submit">Mark reviewed</button>
+      </form>
+      {{ end }}
+    </div>
+  </section>
+  {{ end }}
+  {{ end }}
+  <p class="rv-note">Times are in {{ $v.Timezone }}. Check any shift over 12 hours. Overlapping shifts must be corrected before they can be marked reviewed, so no hours are paid twice. Payroll prep shows how many shifts in the pay period are not reviewed.</p>
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "shift_edit" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "shift_review_styles" }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ $v := .ShiftEdit }}
+{{ template "staff_tabs" "timesheet" }}
+<header class="rv-head">
+  <h1>{{ if $v.New }}Add a missed shift{{ else }}Correct {{ $v.Name }}'s shift{{ end }}</h1>
+  <p>{{ if $v.New }}For a shift someone worked but forgot to punch.{{ else }}The original punches stay in the history below.{{ end }} Times are in {{ $v.Timezone }}.</p>
+  <nav class="rv-nav"><a class="rv-btn" href="/timesheet/review?week={{ $v.Week }}">&larr; Review hours</a></nav>
+</header>
+<main class="rv">
+  {{ with $v.Error }}<div class="rv-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <form class="rv-card rv-form" method="post" action="{{ if $v.New }}/timesheet/shifts/new{{ else }}/timesheet/shifts/{{ $v.ID }}{{ end }}">
+    <input type="hidden" name="week" value="{{ $v.Week }}">
+    {{ if $v.New }}
+    <label>Who worked
+      <select name="staff" required>
+        <option value="">Choose a person</option>
+        {{ range $v.Staff }}<option value="{{ .ID }}"{{ if eq .ID $v.StaffID }} selected{{ end }}>{{ .Name }}</option>{{ end }}
+      </select>
+    </label>
+    {{ else }}
+    <input type="hidden" name="action" value="correct">
+    <input type="hidden" name="version" value="{{ $v.Version }}">
+    {{ end }}
+    <div class="rv-two">
+      <label>Clock in<input type="datetime-local" name="clock_in" value="{{ $v.In }}" required></label>
+      <label>Clock out
+        <input type="datetime-local" name="clock_out" value="{{ $v.Out }}"{{ if not $v.Open }} required{{ end }}>
+        {{ if $v.Open }}<span class="rv-hint">Leave empty if they are still working.</span>{{ end }}
+      </label>
+    </div>
+    <label>Reason
+      <textarea name="reason" maxlength="500" required placeholder="For example: Forgot to clock out, left at 5:30 PM">{{ $v.Reason }}</textarea>
+      <span class="rv-hint">Kept with the shift for payroll and audits.</span>
+    </label>
+    <div class="rv-actions"><button class="rv-btn primary" type="submit">{{ if $v.New }}Add shift{{ else }}Save correction{{ end }}</button></div>
+  </form>
+  {{ if not $v.New }}
+  <section class="rv-card" aria-labelledby="history">
+    <h2 id="history" style="font-size:1.0625rem">History</h2>
+    {{ with $v.Original }}<p class="rv-when">Original punches: {{ . }}</p>{{ end }}
+    {{ if $v.Changes }}
+    <ul class="rv-history">
+      {{ range $v.Changes }}<li><span>{{ .What }}</span>{{ with .Reason }}<span class="rv-when">Reason: {{ . }}</span>{{ end }}<span class="rv-when">{{ .Who }} · {{ .When }}</span></li>{{ end }}
+    </ul>
+    {{ else }}<p class="rv-empty">No changes. These are the punches as recorded.</p>{{ end }}
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

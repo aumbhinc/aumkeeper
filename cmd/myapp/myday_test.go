@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -107,6 +108,10 @@ func TestMyDayFlow(t *testing.T) {
 	if !strings.Contains(page(member), "On the clock") {
 		t.Fatal("should show on the clock")
 	}
+	// Nothing assigned yet: the empty state, and no next task.
+	if body := page(member); !strings.Contains(body, "Nothing assigned to you right now") || strings.Contains(body, `id="h-next"`) {
+		t.Fatal("empty day should say nothing is assigned and offer no next task")
+	}
 
 	// A task that needs checking.
 	task, err := tasks.CreateTask(ctx, domain.Task{WorkspaceID: ws, StaffID: sam.ID, Title: "Face the shelves", Priority: "medium", NeedsCheck: true})
@@ -149,5 +154,62 @@ func TestMyDayFlow(t *testing.T) {
 	// Clock out.
 	if rec := send(member, http.MethodPost, "/myday/clock", url.Values{"action": {"out"}}); rec.Header().Get("Location") != "/myday?msg=out" {
 		t.Fatalf("clock out: %s", rec.Header().Get("Location"))
+	}
+}
+
+// The next-task card goes to the first open task on the page, and a
+// clock-in from an earlier day is flagged (#427).
+func TestMyDayNextTaskAndStaleClock(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_myday_next")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	staffRepo := repository.NewStaffRepository(repos)
+	staffSvc := services.NewStaffService(staffRepo)
+	clock := services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos))
+	tasks := services.NewTaskService(repository.NewTaskRepository(repos))
+	myday := services.NewMyDayService(repository.NewMyDayRepository(repos), tasks, clock, nil)
+	r := render.NewRenderer(loadTemplates(t), false)
+	owner := newAccount(t, ctx, pool, "next-owner@example.com")
+	owner.Role = domain.RoleOwner
+	ws := owner.Workspace.ID
+	accounts := repository.NewAccountRepository(repos)
+	u, err := accounts.UpsertUser(ctx, "next-sam@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	member := domain.Account{User: u, Workspace: owner.Workspace, Role: domain.RoleMember}
+	sam, err := staffSvc.CreateStaff(ctx, domain.Staff{WorkspaceID: ws, FirstName: "Sam", LastName: "Lee", Role: "Cook", Email: "next-sam@example.com", PhoneNumber: "555-123-4567"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.CreateTask(ctx, domain.Task{WorkspaceID: ws, StaffID: sam.ID, Title: "Restock the cooler", Priority: "medium"}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/myday", asAccount(member, handlers.NewMyDayHandler(r, myday, tasks, time.UTC)))
+	body := func() string {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/myday", nil))
+		return rec.Body.String()
+	}
+	if b := body(); !strings.Contains(b, `id="h-next"`) || !strings.Contains(b, "Restock the cooler") {
+		t.Fatal("first open task should be the next task")
+	}
+	// Clocked in from two days ago and never clocked out: flagged.
+	if _, err := pool.Exec(ctx, `INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, NOW() - INTERVAL '50 hours')`, sam.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(); !strings.Contains(b, "still clocked in from") {
+		t.Fatal("a clock-in from an earlier day should be flagged")
 	}
 }

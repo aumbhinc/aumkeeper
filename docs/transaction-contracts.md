@@ -1,0 +1,51 @@
+# Cross-module transaction and reconciliation contracts
+
+Design for [#471](https://github.com/aumbhinc/aumkeeper/issues/471), checked against main at `b1db283`. The [Business OS inventory](https://github.com/aumbhinc/aumkeeper/pull/480) is the companion requirements document.
+
+## Current transaction boundaries
+
+| Workflow | Entry point and authoritative records | Commit and retry behavior |
+|---|---|---|
+| Staff sale | [Orders handler](../api/handlers/orders.go) → [order repository](../internal/repository/order_repo.go). Authenticated workspace context scopes the customer, catalog and order. Orders and their line snapshots hold the commercial terms. | An ordinary order starts open and reserves tracked stock. It can be fulfilled or cancelled from open. Cancellation restores tracked quantities. Point-of-sale checkout commits the fulfilled order, stock movements, invoice and applicable tenders together. Reuse the workspace and client token to look up the existing order after an interrupted response. |
+| Guest pickup | [Guest checkout](../api/handlers/guest_checkout.go) → [guest order repository](../internal/repository/guest_order.go). The storefront determines the workspace and the server validates the cart against that workspace's catalog. | Order placement and tracked stock changes share a transaction. Email is attempted in the request after commit. A replay with the same valid quote token receives a conflict and does not place or email a second order. The current replay page does not recover the original receipt. A future recovery link must be scoped to the original storefront and authorized confirmation token. |
+| Invoice payment | [Invoices handler](../api/handlers/invoices.go) → [invoice repository](../internal/repository/invoice_repo.go). The invoice and tender rows are workspace scoped. | Invoice locking serializes collection. The tender and invoice balance/status commit together. Partial payments leave a balance and full collection marks the invoice paid. An unpaid invoice with no tenders may be voided. A permitted tender removal recalculates the balance and can reopen a paid invoice. A standalone payment has no submission identity, so after losing the response the operator must check existing tenders before submitting it again. |
+| Refund or void | [Orders handler](../api/handlers/orders.go) → [sale reversal repository](../internal/repository/sale_reversal.go). Owners and admins initiate reversals against a fulfilled sale. Reversal headers and lines reference the original sale and preserve the reason and actor. | Use the reversal token for retries. A quote does not write records. Committed reversals record the financial effects and any requested restocking under one transaction. Reconcile against the original line snapshots and prior reversals so quantities and amounts cannot be reversed twice. |
+| Stock receipt | [Product catalog repository](../internal/repository/product_catalog_repo.go) applies a workspace-scoped adjustment to a product. The movement stores the signed base-unit quantity, resulting balance, reason and actor. | The product balance and movement commit together. The low-stock link preselects the receiving reason. Supplier receiving needs its own stable receipt-line identity before it can safely replay a quantity adjustment. |
+| Plan to task | The [business plan generator](../api/handlers/business_plan.go) builds a plan from form input. It does not persist a plan-to-task link in this snapshot. Workspace tasks have their own [handler](../api/handlers/tasks.go). The [prioritized next steps](../api/handlers/startup_next_steps.go) are generated from the submitted plan inputs. | Proposed contract. Task creation must use the receiving workspace's permissions and validate the assignee in that workspace. If a persistent plan action is introduced, record its task link in the same transaction and return the task on a repeated request. |
+
+Retain workspace ownership on every lookup and join. Where a child row inherits ownership from its parent, verify the parent belongs to the authenticated workspace before reading or changing the child.
+
+## Authorization and recovery
+
+Authenticated app routes use the signed-in workspace and apply the writable-plan guard to mutations. A manager role is specifically required for sale reversals and changing sales tax. Task approval, cancellation, and deletion have manager checks. For plan-to-task, carry over the task service's workspace and assignee checks. A plan generated outside the authenticated workspace must not convey task-write authority.
+
+For an interrupted staff sale, reuse its original client token. The existing [sale recovery route](../api/handlers/orders.go) uses the workspace and token to locate the committed sale. Recover the receipt before issuing a new token. For a reversal, the existing token returns the persisted reversal and confirmation for that order. For receipts without a stable submission ID, compare the recorded movement to the operator's receipt reference before retrying.
+
+Callbacks that change state must record the event identity in the same transaction as the transition. The current Stripe subscription handler implements this with a unique Stripe event ID. A duplicate skips application, while a failed transition rolls back the event insert so delivery can retry. The proposed retail callback contract also requires a stable payment attempt tied to the order. Reconcile an interrupted confirmation against that attempt and provider reference before requesting another charge.
+
+## Reconciliation sources
+
+- Use [financial sales and tender events](../db/migrations/000046_financial_events.up.sql) and their originating order, invoice, payment and reversal records. Sales and cash collection can occur on different business dates. Use the recorded date for the event being reported.
+- Use sale-line price, discount, tax and cost snapshots for historical reporting. Apply reversals on their own dates and respect the original cost and quantities, including pack quantities. Current catalog values serve current operations.
+- Reconcile tracked stock from posted movements, including sales, cancellations, receipts and restocked returns. Verify the ending balance against the product quantity before introducing location balances.
+- The [accountant export](../internal/repository/accountant_export.go) reads fulfilled order and reversal events for sales and the tender event view for payments. Tie exported sales and tender amounts back to those records by workspace and business date.
+- The [executive report repository](../internal/repository/report_repo.go) combines financial events with current operational sources such as products and staff. Keep dated financial totals distinct from current balances and counts.
+- Billing checkout and retail collection have separate records. [Stripe subscription checkout](../internal/repository/stripe_checkout.go) reserves a workspace-scoped attempt and [subscription processing](../internal/repository/subscription_repo.go) records Stripe event identities. Future retail provider integrations should persist a provider event identity with the transition it applies, and resolve interrupted confirmations against the existing payment and order.
+
+## Dependency and verification matrix
+
+| Issue | Contract to carry forward | Verification |
+|---|---|---|
+| #455 Financial statements | Financial events, recorded costs, reversals, and invoice/tender reconciliation | Reuse the known totals in [financial reconciliation](../internal/repository/financial_reconciliation_integration_test.go). Add period close and balance-sheet tie-out cases. |
+| #457 Supplier receiving | A receipt line creates a durable stock movement in the same transaction. Preserve historical sale costs when receiving changes current cost. | Test duplicate submissions, partial receipts, rollback and tenant isolation. |
+| #458 Stock locations | Each transfer references paired movements with a single transfer identity. A completed transfer preserves workspace-wide stock. | Test interrupted and repeated transfers, concurrent sale/transfer and cross-workspace location rejection. |
+| #464 Executive view | Use dated sales and tender events plus explicitly current operational measures. | Reuse [executive reporting tests](../internal/repository/report_repo_test.go) and compare totals to the same underlying records. |
+| #469 Lifecycle guidance | Infer progress from committed workspace records. Treat owner overrides and task creation as explicit workspace actions. | Test existing workspaces, owner-only override, repeated actions and tenant isolation. |
+
+Reuse the [commercial release gate](commercial-release-gate.md) for first sale, collection, inventory and billing retry evidence. Extend it with standalone payment replay, interrupted pickup confirmation, and stock receipt replay once those contracts are implemented.
+
+## Existing verification
+
+- [First cash sale](../cmd/myapp/first_sale_test.go) exercises the router, sale, invoice collection and reconciled reports. Include this path in the [#145 release evidence](https://github.com/aumbhinc/aumkeeper/issues/145).
+- [Financial reconciliation](../internal/repository/financial_reconciliation_integration_test.go) covers discounts, tax, split tenders, partial returns, historical cost and date-scoped totals. [Invoice collection](../internal/repository/invoice_payments_test.go) and [sale reversals](../internal/repository/sale_reversal_test.go) cover their individual state transitions.
+- [Pickup confirmation](../cmd/myapp/pickup_confirmation_test.go) and [Stripe checkout and event retries](../internal/repository/stripe_checkout_test.go) cover post-commit confirmation and callback replay. Extend pickup coverage to an authorized recovery of the original confirmation if #442 adds that path.
