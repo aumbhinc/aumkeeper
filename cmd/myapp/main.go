@@ -572,6 +572,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			mux.Handle(p, shiftReview)
 		}
 	}
+	if scheduleService != nil && timeClockService != nil {
+		// What to fix and whom to coach this week; owners and admins (#430).
+		mux.Handle("GET /staff/review", protect(handlers.NewStaffReviewHandler(renderer, scheduleService, timeClockService, checklistService, taskService, config.Location())))
+	}
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
 	mux.Handle("/addtask", tasksHandler)

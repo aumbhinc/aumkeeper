@@ -1,0 +1,121 @@
+{{ define "staff_review" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Weekly review · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+{{ template "shift_review_styles" }}
+<style>
+.sr-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.sr-stat{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.sr-stat b{font-size:1.25rem;font-variant-numeric:tabular-nums}
+.sr-stat span{color:var(--text-muted);font-size:.875rem}
+.sr-h2{font-size:1.0625rem;font-weight:600;margin-top:8px}
+.sr-list{list-style:none;display:flex;flex-direction:column;gap:8px}
+.sr-exc{background:var(--bg);border:1px solid var(--soon);border-radius:10px;padding:12px 14px;display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:space-between;align-items:center}
+.sr-exc p{flex:1 1 260px;line-height:1.45}
+.sr-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:4px 12px;font-size:.9375rem}
+.sr-facts dt{color:var(--text-muted);font-size:.8125rem}
+.sr-facts dd{font-variant-numeric:tabular-nums}
+.sr-days{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.sr-day{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;font-size:.9375rem}
+.sr-day b{font-weight:600}
+.sr-quiet{color:var(--text-muted)}
+.sr-ok{color:var(--done)}
+.sr-warn{color:var(--soon)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ $v := .StaffReview }}
+{{ template "staff_tabs" "review" }}
+<header class="rv-head">
+  <h1>Weekly review</h1>
+  <p>{{ $v.Range }}. What to fix and whom to coach, from the schedule, the time clock, checklists and tasks. Nothing here changes a record.</p>
+  <nav class="rv-nav" aria-label="Week">
+    <a class="rv-btn" href="/staff/review?week={{ $v.PrevWeek }}">&larr; Previous week</a>
+    <a class="rv-btn" href="/staff/review?week={{ $v.NextWeek }}">Next week &rarr;</a>
+    {{ if ne $v.Week $v.ThisWeek }}<a class="rv-btn" href="/staff/review">This week</a>{{ end }}
+  </nav>
+</header>
+<main class="rv">
+  {{ if $v.Unavailable }}
+  <div class="rv-banner problem" role="alert">The schedule and time clock are unavailable right now, so the review can't be built. Please try again.</div>
+  {{ else }}
+
+  <section class="sr-stats" aria-label="Week totals">
+    <div class="sr-stat">{{ if $v.SchedulePublished }}<b>{{ $v.Scheduled }} h</b>{{ else }}<b class="sr-quiet">No schedule</b>{{ end }}<span>Scheduled{{ if $v.Drafts }} · {{ $v.Drafts }} draft shift{{ if ne $v.Drafts 1 }}s{{ end }} not counted{{ end }}</span></div>
+    <div class="sr-stat"><b>{{ $v.Worked }} h</b><span>Clocked</span></div>
+    <div class="sr-stat"><b>{{ $v.Approved }} h</b><span>Approved for payroll</span></div>
+    <div class="sr-stat">{{ if $v.TasksUnavailable }}<b class="sr-quiet">Unknown</b>{{ else if $v.TasksDue }}<b>{{ $v.TasksDone }} of {{ $v.TasksDue }}</b>{{ else }}<b class="sr-quiet">None due</b>{{ end }}<span>Tasks due this week done</span></div>
+    {{ with $v.Cost }}<div class="sr-stat"><b>{{ . }}</b><span>Scheduled cost, hourly staff</span></div>{{ end }}
+  </section>
+
+  <h2 class="sr-h2" id="fix">To fix</h2>
+  {{ if $v.Exceptions }}
+  <ul class="sr-list" aria-labelledby="fix">
+    {{ range $v.Exceptions }}
+    <li class="sr-exc">
+      <p><span class="sr-warn" aria-hidden="true">!</span> {{ with .Who }}<strong>{{ . }}:</strong> {{ end }}{{ .What }}</p>
+      <a class="rv-btn" href="{{ .Link }}">Open</a>
+    </li>
+    {{ end }}
+  </ul>
+  {{ else }}
+  <p class="rv-banner ok" role="status"><span aria-hidden="true">✓</span> Nothing to fix this week{{ if not $v.SchedulePublished }}, but no schedule was published, so missed clock-ins can't be checked{{ end }}.</p>
+  {{ end }}
+
+  <h2 class="sr-h2" id="people">People</h2>
+  {{ if not $v.Rows }}
+  <p class="rv-empty">No staff yet. Add people in the Directory to review their week.</p>
+  {{ end }}
+  {{ range $v.Rows }}
+  <section class="rv-card{{ if .Exceptions }} attn{{ end }}" aria-label="{{ .Name }}">
+    <div class="rv-row">
+      <span class="rv-name">{{ .Name }}</span>
+      {{ if .Exceptions }}<span class="rv-tag open"><span aria-hidden="true">!</span> {{ .Exceptions }} to fix</span>
+      {{ else if .NoActivity }}<span class="rv-tag wait">No activity</span>
+      {{ else }}<span class="rv-tag done"><span aria-hidden="true">✓</span> All clear</span>{{ end }}
+    </div>
+    {{ if .NoActivity }}
+    <p class="rv-when">Not scheduled, no punches and no tasks due this week.</p>
+    {{ else }}
+    <dl class="sr-facts">
+      <div><dt>Scheduled</dt><dd>{{ if .HasSchedule }}{{ .Scheduled }} h{{ else if $v.SchedulePublished }}Not scheduled{{ else }}No schedule{{ end }}</dd></div>
+      <div><dt>Clocked</dt><dd>{{ if .HasPunches }}{{ .Worked }} h{{ else }}No punches{{ end }}</dd></div>
+      <div><dt>Approved</dt><dd>{{ if .HasPunches }}{{ .Approved }} h{{ if .Unapproved }} · <a href="/timesheet/review?week={{ $v.Week }}">{{ .Unapproved }} to review</a>{{ end }}{{ else }}–{{ end }}</dd></div>
+      <div><dt>Tasks due</dt><dd>{{ if $v.TasksUnavailable }}Unknown{{ else if .TasksDue }}{{ .TasksDone }} of {{ .TasksDue }} done{{ if .TasksLate }} · <span class="sr-warn">{{ .TasksLate }} late</span>{{ end }}{{ else }}None due{{ end }}{{ if .DoneOther }} · {{ .DoneOther }} other finished{{ end }}</dd></div>
+      {{ with .Cost }}<div><dt>Scheduled cost</dt><dd>{{ . }}</dd></div>{{ end }}
+    </dl>
+    {{ end }}
+  </section>
+  {{ end }}
+
+  <h2 class="sr-h2" id="lists">Checklists</h2>
+  {{ if $v.ChecklistsUnavailable }}
+  <p class="rv-banner problem" role="alert">Checklists are unavailable right now, so they aren't counted.</p>
+  {{ else if not $v.ChecklistsSetUp }}
+  <p class="rv-empty">No checklists set up, so there's nothing to check. <a href="/checklists">Set up opening and closing checklists</a>.</p>
+  {{ else }}
+  <div class="sr-days" aria-labelledby="lists">
+    {{ range $v.Days }}
+    <div class="sr-day">
+      <b>{{ .Label }}</b>
+      {{ if eq .State "future" }}<span class="sr-quiet">Not yet</span>
+      {{ else if eq .State "done" }}<span class="sr-ok"><span aria-hidden="true">✓</span> All done</span>
+      {{ else if eq .State "today" }}<span>Today · {{ .Done }} of {{ .Total }}</span>
+      {{ else if eq .State "untouched" }}<span class="sr-warn"><span aria-hidden="true">!</span> Not started</span>
+      {{ else }}<span class="sr-warn"><span aria-hidden="true">!</span> {{ .Done }} of {{ .Total }} done</span>{{ end }}
+    </div>
+    {{ end }}
+  </div>
+  {{ end }}
+
+  <p class="rv-note">Times are in {{ $v.Timezone }}. Scheduled hours count published shifts only. A scheduled shift with no punch within two hours before it shows as a missed clock-in. Past days use today's checklist items.{{ if not $v.Cost }} Scheduled cost appears once hourly staff have wages.{{ end }}</p>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}

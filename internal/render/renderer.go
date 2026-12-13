@@ -123,6 +123,8 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
 	ShiftReview ShiftReviewView
+	// StaffReview is the weekly staff review for managers (#430).
+	StaffReview StaffReviewView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
