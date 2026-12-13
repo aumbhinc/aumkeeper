@@ -30,6 +30,14 @@ func NewLedgerHandler(r *render.Renderer, svc *services.LedgerService) *LedgerHa
 }
 
 func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The ledger holds every sale, expense and payroll payout, so only an
+	// owner or administrator may read, change or export it, as with the
+	// accountant export and the cash drawer. With no account in the
+	// context (local mode, no database) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+		http.Error(w, "Only an owner or administrator can see the ledger.", http.StatusForbidden)
+		return
+	}
 	switch {
 	case r.URL.Path == "/ledger" && r.Method == http.MethodGet:
 		from, to, errMsg := h.dateRange(r.Context(), r.URL.Query())
