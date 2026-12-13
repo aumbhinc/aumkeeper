@@ -389,6 +389,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /for/{slug}", handlers.NewIndustriesHandler(renderer))
+	mux.Handle("POST /for/{slug}/workflow-click/{action}", handlers.NewIndustryWorkflowClicks(func(ctx context.Context, slug, action string) {
+		if pool == nil {
+			return
+		}
+		_, err := pool.Exec(ctx, `
+			INSERT INTO public_industry_workflow_counts (day, industry, action)
+			VALUES ((NOW() AT TIME ZONE 'UTC')::date, $1, $2)
+			ON CONFLICT (day, industry, action) DO UPDATE
+			SET clicks = public_industry_workflow_counts.clicks + 1`, slug, action)
+		if err != nil {
+			log.Print("industry workflow click counter unavailable")
+		}
+	}))
 	mux.HandleFunc("GET /demo", func(w http.ResponseWriter, r *http.Request) {
 		renderer.OK(w, "sale-demo", &render.RenderData{
 			Title:       "Try a sample sale · AumKeeper",

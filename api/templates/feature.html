@@ -14,6 +14,19 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%23b0262f' stroke='%23ffc512' stroke-width='2'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='17' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
 {{ template "site_css" . }}
+{{ if $f.Workflow }}
+<style>
+.industry-workflow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:center;gap:32px;max-width:960px;margin:40px auto 0;padding:24px;background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius-lg);text-align:left}
+.industry-workflow h2{font-size:24px;line-height:1.2}
+.industry-workflow p{color:var(--text-muted);margin:12px 0 20px}
+.industry-workflow figure{min-width:0}
+.industry-workflow img{display:block;width:100%;height:auto;border-radius:var(--radius-md)}
+.industry-workflow figcaption{font-size:14px;color:var(--text-muted);margin-top:8px}
+.industry-workflow .more{display:flex;width:fit-content;margin-top:4px}
+@media(max-width:720px){.industry-workflow{grid-template-columns:1fr;gap:16px;padding:16px}}
+</style>
+<script src="/static/industry-workflow.js?v=9c9bd337" defer></script>
+{{ end }}
 {{ template "app_meta" . }}
 {{ adsTag }}
 </head>
@@ -28,6 +41,20 @@
     <span class="eyebrow">{{ $f.Name }}</span>
     <h1>{{ $f.Headline }}</h1>
     <p class="lead">{{ $f.Lead }}</p>
+    {{ with $f.Workflow }}
+    <section class="industry-workflow" aria-labelledby="industry-workflow-heading">
+      <div>
+        <h2 id="industry-workflow-heading">{{ .Title }}</h2>
+        <p>{{ .Description }}</p>
+        <a class="btn primary" href="/demo" data-industry-click="/for/{{ $f.Slug }}/workflow-click/demo">Try a sample sale</a>
+        <a class="more" href="/tools/profit-margin-calculator" data-industry-click="/for/{{ $f.Slug }}/workflow-click/tool">{{ .ToolLabel }}</a>
+      </div>
+      <figure>
+        <img src="/static/images/sample-checkout.png?v=b6e79a07" width="820" height="559" alt="Sample checkout showing a $7.00 cash receipt and 10 bottles left out of 12 after selling two.">
+        <figcaption>Sample sale at Corner Market</figcaption>
+      </figure>
+    </section>
+    {{ else }}
     {{ template "site_signup" . }}
     <div class="side-card mock reveal" aria-label="Example from AumKeeper">
       <h4>{{ $f.Mock.Title }}</h4>
@@ -35,6 +62,7 @@
       {{ range $f.Mock.Rows }}<div class="task">{{ if .Strong }}<strong class="t">{{ .Label }}</strong>{{ else }}<span class="t">{{ .Label }}</span>{{ end }}{{ with .Value }}<strong>{{ . }}</strong>{{ end }}{{ if .Tag }}<span class="tag {{ .TagKind }}">{{ .Tag }}</span>{{ end }}</div>
       {{ end }}
     </div>
+    {{ end }}
   </div>
 </section>
 
@@ -91,8 +119,12 @@
 <section class="closing">
   <div class="wrap reveal">
     <h2>{{ $f.Closing }}</h2>
+    {{ if $f.Workflow }}
+    {{ template "site_signup" . }}
+    {{ else }}
     <p>{{ if earlyAccess }}Free during early access, every feature included. No card needed.{{ else }}Free for a month, every feature included. Your first year is $69 if you pay at sign-up.{{ end }}</p>
     <a class="btn primary" href="#start" style="min-width:220px">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</a>
+    {{ end }}
     <a class="alt-link" href="/#pricing">See pricing and plans</a>
   </div>
 </section>

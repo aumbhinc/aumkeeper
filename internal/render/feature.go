@@ -14,6 +14,7 @@ type FeaturePage struct {
 	Headline        string
 	Lead            string
 	Mock            FeatureMock
+	Workflow        *IndustryWorkflow
 
 	ProblemIntro  string
 	Problems      []FeaturePoint
@@ -23,6 +24,11 @@ type FeaturePage struct {
 	FAQ           []FeaturePoint
 	Others        []FeatureLink
 	Closing       string
+}
+
+// IndustryWorkflow introduces a public demo and free tool for one industry.
+type IndustryWorkflow struct {
+	Title, Description, ToolLabel string
 }
 
 // FeaturePoint is a title with a sentence or two under it.
