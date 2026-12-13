@@ -145,6 +145,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .stat.owe b{color:var(--orange)}
 .new-order{width:100%;margin-top:12px}
 
+.statement-link{margin:12px 0 0}.statement-link a{display:inline-flex;align-items:center;min-height:44px;color:var(--action);font-weight:600}
 /* Recent orders */
 .sec{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}
 .sec h3{font-size:20px;font-weight:700;margin:0}
@@ -300,6 +301,8 @@ a.fact span{color:var(--tint)}
             {{ icon "chevron" }}
           </a>
           {{ end }}
+
+          {{ if .CanStatement }}<p class="statement-link"><a href="/customers/{{ .ID }}/statement">Account statement</a></p>{{ end }}
 
           <div class="sec"><h3>Recent orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See all</a>{{ end }}</div>
           {{ if .Recent }}

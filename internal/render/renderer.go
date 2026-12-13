@@ -117,6 +117,8 @@ type RenderData struct {
 	// CustomerDocs is a customer's documents page, or the customer's
 	// upload page from a request link.
 	CustomerDocs *CustomerDocsView
+	// CustomerStatement is a customer's account statement.
+	CustomerStatement *CustomerStatementView
 	// Billing is the view model for the billing page.
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
@@ -948,6 +950,8 @@ type CustomerRow struct {
 	ResaleLabel string
 	// CanDocs: the viewer may open the customer's documents.
 	CanDocs bool
+	// CanStatement: the viewer may open the customer's account statement.
+	CanStatement bool
 }
 
 // CustomerOrderRow is one of a customer's latest orders.
