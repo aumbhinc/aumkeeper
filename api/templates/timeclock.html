@@ -35,7 +35,7 @@ body{
   gap:8px;
 }
 
-h2{font-weight:600}
+h1{font-size:1.5rem;font-weight:600;margin:0}
 #clock{color:var(--primary);font-weight:600}
 
 /* ===== SEARCH (PRESERVED DESIGN) ===== */
@@ -193,7 +193,7 @@ nav.back a{color:var(--primary);text-decoration:none}
 {{ template "staff_tabs" "timeclock" }}
 
 <header class="clock-header">
-  <h2>Timeclock — <span id="clock">--:--:--</span></h2>
+  <h1>Timeclock — <span id="clock">--:--:--</span></h1>
   <div class="search-form">
     <input type="search" id="search-input" placeholder="Search staff..." aria-label="Search staff">
   </div>
