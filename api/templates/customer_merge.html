@@ -1,0 +1,87 @@
+{{ define "customer_merge" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{ template "auth_head" . }}
+<style>
+.merge-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:16px;margin:16px 0}
+.merge-card{border:1px solid var(--line);border-radius:var(--radius-lg);padding:14px 16px;overflow-wrap:anywhere}
+.merge-card h2{margin:0 0 2px;font-size:19px}
+.merge-card .merge-role{margin:0 0 10px;font-weight:600;color:var(--text-muted)}
+.merge-card dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:15px}
+.merge-card dt{color:var(--text-muted)}
+.merge-card dd{margin:0}
+.merge-list{margin:8px 0 16px;padding-left:1.2em}
+.merge-actions{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.merge-actions a{color:var(--action);min-height:44px;display:inline-flex;align-items:center}
+.merge-actions button{min-height:44px}
+.merge-actions button.primary{background:var(--action);color:var(--on-action);border-color:var(--action)}
+.merge-actions button.primary:hover{background:var(--action-hover)}
+.merge-check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;min-height:44px}
+.merge-check input{width:22px;height:22px;margin-top:2px;flex:none}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "customers" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+  <a class="back-link" href="/customers/duplicates">Possible duplicates</a>
+  {{ with .CustomerMerge }}
+  <section class="card" aria-labelledby="merge-heading">
+    <h1 id="merge-heading">Merge {{ .Drop.Name }} into {{ .Keep.Name }}?</h1>
+    {{ with .Error }}<p class="alert alert-error" role="alert">{{ . }}</p>{{ end }}
+    <div class="merge-pair">
+      {{ template "merge_card" (dict "Role" "Keep this customer" "C" .Keep) }}
+      {{ template "merge_card" (dict "Role" "Merge and remove" "C" .Drop) }}
+    </div>
+
+    {{ if .Blockers }}
+    <h2>Can't merge yet</h2>
+    <ul class="merge-list" role="alert">{{ range .Blockers }}<li>{{ . }}</li>{{ end }}</ul>
+    {{ else }}
+    <h2>What happens</h2>
+    <ul class="merge-list">
+      <li>{{ .Drop.Orders }} order{{ if ne .Drop.Orders 1 }}s{{ end }}{{ if .Drop.Invoices }}, {{ .Drop.Invoices }} invoice{{ if ne .Drop.Invoices 1 }}s{{ end }}{{ end }}{{ if .Drop.Documents }} and {{ .Drop.Documents }} document{{ if ne .Drop.Documents 1 }}s{{ end }}{{ end }} move to {{ .Keep.Name }}. Sales and balances stay the same.</li>
+      <li>Details {{ .Keep.Name }} is missing are filled in from {{ .Drop.Name }}. Nothing {{ .Keep.Name }} already has is replaced.</li>
+      {{ range .Notes }}<li>{{ . }}</li>{{ end }}
+      <li>{{ .Drop.Name }} is removed from your customer list. The merge is recorded in {{ .Keep.Name }}'s notes and can't be undone.</li>
+    </ul>
+    <form method="POST" action="/customers/merge">
+      <input type="hidden" name="keep" value="{{ .Keep.ID }}">
+      <input type="hidden" name="drop" value="{{ .Drop.ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}">
+      <label class="merge-check"><input type="checkbox" name="confirm" value="yes" required> I checked that these are the same customer.</label>
+      <div class="merge-actions">
+        <button class="btn primary" type="submit">Merge customers</button>
+        <a href="{{ .SwapLink }}">Keep {{ .Drop.Name }} instead</a>
+        <a href="/customers/duplicates">Cancel</a>
+      </div>
+    </form>
+    {{ end }}
+  </section>
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "merge_card" }}
+<div class="merge-card">
+  <p class="merge-role">{{ .Role }}</p>
+  {{ with .C }}
+  <h2>{{ .Name }}</h2>
+  <dl>
+    <dt>Email</dt><dd>{{ or .Email "—" }}</dd>
+    <dt>Phone</dt><dd>{{ or .Phone "—" }}</dd>
+    {{ with .Address }}<dt>Address</dt><dd>{{ . }}</dd>{{ end }}
+    <dt>Prices</dt><dd>{{ .PriceLevel }}</dd>
+    <dt>Status</dt><dd>{{ .Status }}</dd>
+    <dt>Orders</dt><dd>{{ .Orders }}{{ if .OpenOrders }} ({{ .OpenOrders }} open){{ end }}</dd>
+    <dt>Sales</dt><dd>{{ .Sales }}</dd>
+    <dt>Owes</dt><dd>{{ .Balance }}</dd>
+    <dt>Documents</dt><dd>{{ .Documents }}</dd>
+    <dt>Since</dt><dd>{{ .Since }}</dd>
+  </dl>
+  {{ end }}
+</div>
+{{ end }}

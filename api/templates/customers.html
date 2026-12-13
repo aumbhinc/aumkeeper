@@ -55,6 +55,7 @@ form{margin:0}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:4px 4px 14px}
 h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .head-actions{display:none;gap:10px}
+.dup-link{color:var(--tint);text-decoration:underline;text-underline-offset:.2em;display:inline-block;padding:10px 0}
 @media (min-width:1024px){ .head{padding:28px 4px 18px} .head-actions{display:flex} }
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:0;font-weight:600;font-size:16px;cursor:pointer;background:var(--fill);color:var(--tint);transition:transform .12s var(--ease)}
@@ -231,7 +232,7 @@ a.fact span{color:var(--tint)}
   <div class="head">
     <div>
       <h1 id="title">Customers</h1>
-      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}</div>{{ end }}
+      {{ if $v.Rows }}<div class="subtitle">{{ len $v.Rows }} {{ if eq (len $v.Rows) 1 }}customer{{ else }}customers{{ end }}{{ if $v.Inactive }} · {{ $v.Inactive }} inactive{{ end }}{{ if and $.Account.CanManageCash (gt (len $v.Rows) 1) }} · <a class="dup-link" href="/customers/duplicates">Find duplicates</a>{{ end }}</div>{{ end }}
     </div>
     <div class="head-actions">
       <a class="btn primary" href="/addcustomer">Add customer</a>

@@ -132,6 +132,8 @@ type RenderData struct {
 	CustomerDocs *CustomerDocsView
 	// CustomerStatement is a customer's account statement.
 	CustomerStatement *CustomerStatementView
+	// CustomerMerge is the duplicate review and merge pages (#437).
+	CustomerMerge CustomerMergeView
 	// Billing is the view model for the billing page.
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
