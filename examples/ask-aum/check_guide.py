@@ -45,7 +45,6 @@ with sync_playwright() as w:
     p.click("#tidy")
     p.click("#apply")
     assert p.input_value("#item") == "Name here"
-    p.wait_for_timeout(100)
     p.click("#item")
     p.click("#open")
     p.fill("#question", "Draft new copy")

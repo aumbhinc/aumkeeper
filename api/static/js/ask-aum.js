@@ -118,7 +118,7 @@
       el.getAttribute("aria-label"),
       el.labels?.[0]?.textContent,
     ].join(" ");
-    return !/passw|passcode|\bpin\b|otp|one.time|credit|debit|card|cc-|cvv|cvc|security.code|secret|token|ssn|social.security|tax.?id|routing|bank|account.number|api.?key|verification/i.test(
+    return !/passw|passcode|(?:^|[^a-z])pin(?:[^a-z]|$)|otp|one.time|credit|debit|card|cc-|cvv|cvc|security.code|secret|token|ssn|social.security|tax.?id|routing|bank|account.number|api.?key|verification/i.test(
       meta,
     );
   }
@@ -198,8 +198,13 @@
     modal.showModal();
     q.focus();
   };
-  get("close").onclick = () => modal.close();
-  modal.onclose = () => {
+  get("close").onclick = closeGuide;
+  modal.oncancel = (event) => {
+    event.preventDefault();
+    closeGuide();
+  };
+  function closeGuide() {
+    modal.close();
     controller?.abort();
     get("suggestion").value = "";
     get("draft").hidden = true;
@@ -231,7 +236,7 @@
     )
       return say("Check the format and length before applying.");
     const target = field;
-    modal.close();
+    closeGuide();
     target.value = test.value;
     target.dispatchEvent(new Event("input", { bubbles: true }));
     target.focus();
