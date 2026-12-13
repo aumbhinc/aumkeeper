@@ -75,6 +75,8 @@ func (h *TimesheetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		NextWeek:    start.AddDate(0, 0, 7).Format(dateParam),
 		ThisWeek:    services.WeekStart(h.Now(), loc).Format(dateParam),
 		CSVURL:      "/timesheet?week=" + start.Format(dateParam) + "&format=csv",
+		CanReview:   h.Service != nil && canManagePay(r),
+		Week:        start.Format(dateParam),
 	}
 	for i := range view.Days {
 		view.Days[i] = config.BusinessDate(start, loc).AddDate(0, 0, i).Format("Mon 2")
@@ -152,4 +154,9 @@ func weekRange(start time.Time) string {
 		return start.Format("Jan 2, 2006") + " – " + end.Format("Jan 2, 2006")
 	}
 	return start.Format("Jan 2") + " – " + end.Format("Jan 2, 2006")
+}
+
+func canManagePay(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return ok && acct.CanManagePay()
 }
