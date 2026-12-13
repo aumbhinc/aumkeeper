@@ -24,7 +24,7 @@ FROM debian:bookworm
 # SMTP STARTTLS, Stripe). Without them every TLS connection fails with
 # "x509: certificate signed by unknown authority".
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
