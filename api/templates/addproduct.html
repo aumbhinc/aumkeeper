@@ -66,6 +66,7 @@
         <div class="form-group form-row-full">
           <label for="description">Description</label>
           <textarea id="description" name="description" rows="3">{{ .ProductForm.Description }}</textarea>
+          {{ template "product_description_draft" }}
         </div>
       </div>
     </div>
