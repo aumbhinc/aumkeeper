@@ -1,0 +1,51 @@
+name: Screenshots
+
+# Desktop and phone screenshots of the main screens, made from synthetic
+# data (#390). Run it by hand from the Actions tab, or let it run on pull
+# requests that change pages or styles; download the "screenshots" artifact
+# and open index.html.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "api/templates/**"
+      - "api/static/**"
+      - "api/handlers/commerce_pages/**"
+      - "cmd/myapp/screenshots_test.go"
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Capture screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+      SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Ubuntu runners include Google Chrome.
+      - name: Capture
+        run: CHROME_PATH="$(command -v google-chrome || command -v chromium)" go test -count=1 -run '^TestScreenshots$' -v ./cmd/myapp
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14
