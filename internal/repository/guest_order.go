@@ -55,9 +55,8 @@ func (g GuestPickup) validate() error {
 	return nil
 }
 
-// CreateGuestPickup creates an open unpaid order in one transaction, adding
-// a guest customer unless an earlier online order already made one with
-// that email.
+// CreateGuestPickup creates an open unpaid order and its fulfillment task in
+// one transaction. It reuses eligible online guests with the same email.
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
@@ -134,6 +133,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		if item.ProductID != g.Items[i].ProductID || item.Quantity != g.Items[i].Quantity || domain.Cents(item.UnitPrice) != g.UnitPrices[i] {
 			return domain.Order{}, ErrQuoteChanged
 		}
+	}
+	if err := createPickupOrderTask(ctx, tx, o); err != nil {
+		return domain.Order{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, err

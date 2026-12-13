@@ -660,6 +660,13 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 				return err
 			}
 		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE tasks SET status = $3, cancel_reason = 'Pickup order cancelled',
+				cancelled_at = NOW(), updated_at = NOW()
+			WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
+		`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
+			return fmt.Errorf("cancel pickup task: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE orders SET status = $2, updated_at = NOW() WHERE id = $1`, orderID, status); err != nil {

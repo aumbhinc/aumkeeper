@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -336,4 +337,44 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 	})
 	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2}`)
 	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
+
+	t.Run("pickup tasks follow the committed order", func(t *testing.T) {
+		repos := repository.New(pool)
+		tasks := repository.NewTaskRepository(repos)
+		orderRepo := repository.NewOrderRepository(repos)
+		rows, err := tasks.List(ctx, ownerA.Workspace.ID, repository.TaskFilter{})
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("want one task each for two successful orders, got %d (%v)", len(rows), err)
+		}
+		for _, task := range rows {
+			order, err := orderRepo.Get(ctx, ownerA.Workspace.ID, task.PickupOrderID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.StaffID != 0 || task.Status != domain.TaskTodo || !strings.Contains(task.Notes, fmt.Sprintf("$%.2f", order.Total)) {
+				t.Fatalf("invalid pickup task: %+v", task)
+			}
+		}
+
+		other, err := tasks.List(ctx, ownerB.Workspace.ID, repository.TaskFilter{})
+		if err != nil || len(other) != 1 || other[0].PickupOrderID == rows[0].PickupOrderID {
+			t.Fatalf("unexpected tasks for the other store: %v (%v)", other, err)
+		}
+		task := other[0]
+		var stepCount int
+		var first string
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(*), (array_agg(title ORDER BY id))[1]
+			FROM task_issues WHERE task_id = $1
+		`, task.ID).Scan(&stepCount, &first); err != nil || stepCount != 5 || first != "Pick 1 × Tea" {
+			t.Fatalf("got %d steps starting with %q (%v)", stepCount, first, err)
+		}
+		if err := orderRepo.SetStatus(ctx, ownerB.Workspace.ID, task.PickupOrderID, domain.OrderStatusCancelled); err != nil {
+			t.Fatal(err)
+		}
+		cancelled, err := tasks.Get(ctx, ownerB.Workspace.ID, task.ID)
+		if err != nil || cancelled.Status != domain.TaskCancelled || cancelled.CancelReason != "Pickup order cancelled" {
+			t.Fatalf("cancelled order left an unfinished task: %+v (%v)", cancelled, err)
+		}
+	})
 }

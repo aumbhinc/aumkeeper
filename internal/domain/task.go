@@ -28,6 +28,8 @@ var TaskPriorities = []string{"low", "medium", "high", "critical"}
 type Task struct {
 	ID          int
 	WorkspaceID int
+	// PickupOrderID links an automatically created pickup task to its order.
+	PickupOrderID int
 	// StaffID is 0 when the task is unassigned.
 	StaffID   int
 	StaffName string // filled by list queries
