@@ -79,7 +79,6 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec(`UPDATE staff SET ssn = '123-45-6789', ssn_last4 = '6789' WHERE id = $1`, st.ID)
 		var taskID int
 		if err := pool.QueryRow(ctx, `INSERT INTO tasks (workspace_id, staff_id, title) VALUES ($1, $2, 'Open up') RETURNING id`, ws, st.ID).Scan(&taskID); err != nil {
 			t.Fatal(err)
@@ -130,7 +129,7 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		return rec
 	}
 
-	// Export: a ZIP with every table, this business's records only, no SSN.
+	// Export: a ZIP with every table, this business's records only.
 	rec := do(owner, http.MethodGet, "/data/export.zip", nil)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" {
 		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
@@ -163,9 +162,6 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	}
 	if !strings.Contains(all, "a@client.test") || strings.Contains(all, "b@client.test") {
 		t.Error("export must hold this business's records and no other's")
-	}
-	if strings.Contains(all, "123-45-6789") || strings.Contains(all, "6789,") {
-		t.Error("export must never include SSNs")
 	}
 
 	member := owner

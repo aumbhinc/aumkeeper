@@ -17,8 +17,7 @@ import (
 type ExportTable = export.Table
 
 // exportQuery reads one table for one workspace ($1). Every column is
-// cast to text so the CSV shows exactly what's stored. Staff SSNs are
-// never exported, not even the last four digits.
+// cast to text so the CSV shows exactly what's stored.
 type exportQuery struct {
 	name    string
 	columns []string
