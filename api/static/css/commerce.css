@@ -388,3 +388,6 @@ legend { padding: 0; font-weight: 650; }
 .store-steps { margin: 0; padding-left: 1.25rem; display: grid; gap: 6px; }
 .store-preview { font-weight: 600; word-break: break-all; }
 .commerce-optional { font-weight: 400; color: var(--commerce-muted); }
+/* The owner's read-only store preview (#391). */
+.store-preview-banner { position: sticky; top: 0; z-index: 10; margin: 0; border-radius: 0; text-align: center; background: var(--soon-soft); color: inherit; border-bottom: 1px solid var(--soon); }
+.store-visibility { padding-top: 4px; border-top: 1px solid var(--line); }
