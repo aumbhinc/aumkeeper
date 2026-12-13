@@ -317,7 +317,6 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "items" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "discount" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
-  <div class="note-ok" id="restored" role="status" hidden><span>We kept the sale that was in progress.</span><button type="button" class="btn-quiet" id="discardDraft">Start over</button></div>
 
   {{ end }}
   {{ if $v.Unavailable }}
@@ -325,6 +324,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ else if not $v.Products }}
   <div class="empty-card">To make a sale you need something to sell. <a href="/addproduct?next=order">Add your first product</a>.</div>
   {{ else }}
+  <div class="note-ok" id="restored" hidden>
+    <span role="status">We kept the sale that was in progress.</span>
+    <button type="button" class="btn-quiet" id="verifyDraft" hidden>Check again</button>
+    <button type="button" class="btn-quiet" id="discardDraft">Start over</button>
+    <a class="btn-quiet" id="recoveredReceipt" hidden>View receipt</a>
+  </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate
         data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
@@ -349,7 +354,6 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   {{ with index $errs "items" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "discount" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
   {{ with index $errs "orderDate" }}<div class="alert" role="alert">{{ . }}</div>{{ end }}
-  <div class="note-ok" id="restored" role="status" hidden><span>We kept the sale that was in progress.</span><button type="button" class="btn-quiet" id="discardDraft">Start over</button></div>
 
         {{ with $v.RepeatNotes }}<div class="note-ok" role="status" id="repeatNotes">{{ range . }}<div>{{ . }}</div>{{ end }}</div>{{ end }}
         {{ if $v.NewProductID }}
@@ -630,9 +634,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // It keeps the form's one-time key, so if the sale did go through, sending
   // it again shows that sale instead of charging twice.
   const saveDraft = () => {
+    if (form.inert) return;
     try {
       if (!S.lines.length) { localStorage.removeItem(DRAFT); return; }
-      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, at: Date.now() }));
+      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, at: Date.now() }));
     } catch (e) {}
   };
   const loadDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch (e) { return null; } };
@@ -947,6 +952,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("noteInput").value = $("notes").value;
   if ($("notes").value.trim() || $("dateInput").value !== today) $("more").open = true;
   $("noteInput").addEventListener("input", saveDraft);
+  $("dateInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
   const sheetBackground = document.querySelectorAll(".catalog, .bar, .appnav-account, .fb-fab");
@@ -1110,7 +1116,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
   };
   const send = action => {
-    if (S.sending) return;
+    if (S.sending || form.inert) return;
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
@@ -1148,6 +1154,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // A barcode scanner types fast and presses Enter. When no field has
   // focus, those keys go to the product search.
   document.addEventListener("keydown", e => {
+    if (form.inert) return;
     const t = e.target, typing = t.matches && t.matches("input, textarea, select, [contenteditable]");
     if (e.key === "F9" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
@@ -1190,43 +1197,71 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   const cv = $("customer").value;
   S.walkIn = cv === "walkin" || !cv; S.custId = S.walkIn ? "" : cv;
+  let recoveryToken = "";
   if (serverLines.length) {
     S.lines = serverLines;
   } else {
     const d = loadDraft();
-    if (d && d.lines && d.lines.length && d.token) {
-      // If the kept sale already went through (the receipt never loaded),
-      // say so and start fresh instead of bringing it back.
-      fetch("/addorder/placed?token=" + encodeURIComponent(d.token), { headers: { "Accept": "application/json" }, credentials: "same-origin" })
-        .then(r => r.ok ? r.json() : { id: 0 }).then(res => {
-          if (!res.id) return;
-          dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
-          $("token").value = newToken(); showCust(); render();
-          const n = $("restored"); n.hidden = false;
-          n.querySelector("span").textContent = "Your last sale" + (res.code ? " (" + res.code + ")" : "") + " went through. This is a new sale.";
-          const link = document.createElement("a");
-          link.className = "btn-quiet"; link.href = "/orders/" + res.id + "/receipt"; link.textContent = "View receipt";
-          link.style.cssText = "margin-left:auto;display:inline-flex;align-items:center";
-          $("discardDraft").replaceWith(link);
-        }).catch(() => {});
-    }
     if (d && d.lines && d.lines.length) {
       S.lines = d.lines.filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
       // A customer chosen on the way here (?customer=) wins over the draft's.
       if (S.walkIn) { S.walkIn = d.walkIn; S.custId = d.custId || ""; }
       S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
-      if (d.note) { $("noteInput").value = d.note; $("more").open = true; }
-      if (d.token) $("token").value = d.token;
+      if (d.note) $("noteInput").value = d.note;
+      if (d.date) $("dateInput").value = d.date;
+      if (d.note || (d.date && d.date !== today)) $("more").open = true;
+      if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
       if (S.lines.length) $("restored").hidden = false;
     }
   }
-  $("discardDraft").addEventListener("click", () => {
+  const clearRecoveredCart = () => {
     dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
-    $("token").value = newToken(); $("restored").hidden = true; showCust(); render(); prodSearch.focus();
+    $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
+  };
+  $("discardDraft").addEventListener("click", () => {
+    clearRecoveredCart(); $("restored").hidden = true; prodSearch.focus();
+  });
+  const checkRecovery = async () => {
+    const notice = $("restored"), status = notice.querySelector("[role=status]");
+    const check = $("verifyDraft"), discard = $("discardDraft");
+    notice.hidden = false; form.inert = true; check.hidden = true; discard.hidden = true;
+    status.textContent = "Checking whether the last sale was recorded…";
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), 10000);
+    try {
+      const res = await fetch("/addorder/placed?token=" + encodeURIComponent(recoveryToken), {
+        headers: { "Accept": "application/json" }, credentials: "same-origin", signal: timeout.signal,
+      });
+      if (!res.ok) throw new Error("Sale status unavailable");
+      const { id, code } = await res.json();
+      if (!Number.isSafeInteger(id) || id < 0) throw new Error("Invalid sale status");
+      if (id) {
+        clearRecoveredCart();
+        status.textContent = "Your last sale" + (code ? " (" + code + ")" : "") + " was recorded.";
+        const receipt = $("recoveredReceipt");
+        receipt.href = "/orders/" + id + "/receipt";
+        receipt.hidden = false;
+      } else {
+        status.textContent = "No completed sale was found. You can retry this sale.";
+        discard.hidden = false;
+      }
+      form.inert = false;
+    } catch {
+      status.textContent = "We couldn’t confirm the last sale yet. Your cart is saved.";
+      check.hidden = false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  $("verifyDraft").addEventListener("click", checkRecovery);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && S.sending) window.location.reload();
   });
   if (!canDiscount) { S.orderDisc = ""; S.exempt = false; S.lines.forEach(l => { l.disc = ""; }); }
 
-  showCust(); filterTiles(); render();
+  showCust(); filterTiles();
+  if (recoveryToken) checkRecovery();
+  render();
   if (form.dataset.payError && S.lines.length) openPay();
   else {
     const justAdded = tiles.find(t => t.hasAttribute("data-just-added"));
