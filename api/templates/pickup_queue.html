@@ -71,13 +71,14 @@
   {{ end }}
   {{ if .Notice }}<p>{{ .Notice }}</p>{{ end }}
   {{ $needsInvoice := and .Outstanding (or (eq .Stage "ready") (eq .Stage "collected")) }}
-  {{ if or .NextAction .InvoiceID $needsInvoice }}
+  {{ if or .NextAction .TaskID .InvoiceID $needsInvoice }}
   <div class="pickup-actions">
     {{ if .NextAction }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
     </form>
     {{ end }}
+    {{ if .TaskID }}<a href="/tasks?status=all#task-{{ .TaskID }}" aria-label="Open fulfillment checklist for {{ .Code }}">Open fulfillment checklist</a>{{ end }}
     {{ if .CanNotify }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <button class="btn" name="action" value="notify">Send ready email</button>
