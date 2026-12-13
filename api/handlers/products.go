@@ -291,7 +291,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			}
 		}
 		row := render.ProductRow{
-			Brand: p.Brand, Codes: strings.Join(codes, " "), Packs: strings.Join(packs, " · "),
+			Family: p.Family, Variant: p.Variant, Specifications: strings.Join([]string{p.Manufacturer, p.PartNumber, p.AttributeText()}, " "), Brand: p.Brand, Codes: strings.Join(codes, " "), Packs: strings.Join(packs, " · "),
 			StatusLabel: productStatusLabel(p.Status),
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,

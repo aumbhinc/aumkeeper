@@ -263,6 +263,7 @@ func (r *productRepository) Get(ctx context.Context, workspaceID, id int) (domai
 		SELECT `+productColumns+`
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id = p.id
+        LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1 AND p.id = $2`, workspaceID, id).Scan(productDest(&p)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Product{}, ErrNotFound
@@ -291,13 +292,17 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	familyID, err := resolveFamily(ctx, tx, &p)
+	if err != nil {
+		return domain.Product{}, err
+	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
-		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, updated_at = NOW()
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
 		RETURNING updated_at`,
 		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
 	).Scan(&p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
@@ -309,6 +314,9 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if pgErr.ConstraintName == "product_variant_unique" {
+			return domain.Product{}, ErrVariantTaken
+		}
 		return domain.Product{}, &ErrCodeTaken{Code: p.SKU}
 	}
 	if err != nil {

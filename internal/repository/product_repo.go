@@ -83,12 +83,13 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // picture as i).
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
 	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
-	p.status, i.updated_at, p.created_at, p.updated_at`
+	p.status, i.updated_at, p.created_at, p.updated_at,
+    COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
 		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
-		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt}
+		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
 }
 
 func (r *productRepository) Create(ctx context.Context, p domain.Product, by domain.User) (domain.Product, error) {
@@ -101,18 +102,25 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, 0, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
+	familyID, err := resolveFamily(ctx, tx, &p)
+	if err != nil {
+		return domain.Product{}, err
+	}
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12)
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17)
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if pgErr.ConstraintName == "product_variant_unique" {
+				return domain.Product{}, ErrVariantTaken
+			}
 			return domain.Product{}, ErrDuplicate
 		}
 		return domain.Product{}, fmt.Errorf("create product: %w", err)
@@ -140,6 +148,7 @@ func (r *productRepository) List(ctx context.Context, workspaceID int) ([]domain
 		SELECT `+productColumns+`
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id = p.id
+        LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1
 		ORDER BY lower(p.name), p.id
 	`, workspaceID)
@@ -240,4 +249,23 @@ func (r *productRepository) SetThumb(ctx context.Context, workspaceID, productID
 		return fmt.Errorf("set product thumb: %w", err)
 	}
 	return nil
+}
+
+var ErrVariantTaken = errors.New("this variant already exists in the product family")
+
+// Resolve inside the product transaction so failed saves leave no new family.
+func resolveFamily(ctx context.Context, tx pgx.Tx, p *domain.Product) (int64, error) {
+	if p.Attributes == nil {
+		p.Attributes = map[string]string{}
+	}
+	if p.Family == "" {
+		return 0, nil
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO product_families(workspace_id,name) VALUES ($1,$2)
+ ON CONFLICT(workspace_id,lower(name)) DO NOTHING RETURNING id`, p.WorkspaceID, p.Family).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id,name FROM product_families WHERE workspace_id=$1 AND lower(name)=lower($2)`, p.WorkspaceID, p.Family).Scan(&id, &p.Family)
+	}
+	return id, err
 }
