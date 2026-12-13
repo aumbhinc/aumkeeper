@@ -165,9 +165,12 @@ footer a{text-decoration:none;display:inline-flex;align-items:center;min-height:
 footer a:hover{color:var(--text)}
 
 /* Gentle entrance as sections scroll in. */
-.reveal{opacity:0;transform:translateY(16px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+/* Content is visible by default. Only when the script has confirmed the
+   reveal will run (html.js) do sections start hidden and fade in. */
+.reveal{transition:opacity .6s var(--ease),transform .6s var(--ease)}
+.js .reveal:not(.in){opacity:0;transform:translateY(16px)}
 .reveal.in{opacity:1;transform:none}
-.no-js .reveal{opacity:1;transform:none}
+@media (prefers-reduced-motion: reduce){.reveal{transition:none}}
 
 /* Module pages */
 .crumb{display:inline-flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none;font-size:15px;min-height:44px;margin-bottom:8px}
@@ -260,12 +263,23 @@ footer a:hover{color:var(--text)}
     }));
   }
 
+  // Motion is an enhancement: if it can't start, every section is shown.
   const items = document.querySelectorAll(".reveal");
-  if (!("IntersectionObserver" in window)) { items.forEach(el => el.classList.add("in")); return; }
-  const io = new IntersectionObserver((entries) => entries.forEach(e => {
-    if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-  }), { rootMargin: "0px 0px -8% 0px" });
-  items.forEach(el => io.observe(el));
+  const showAll = () => items.forEach(el => el.classList.add("in"));
+  try {
+    if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      showAll();
+      return;
+    }
+    document.documentElement.classList.add("js");
+    const io = new IntersectionObserver((entries) => entries.forEach(e => {
+      if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+    }), { rootMargin: "0px 0px -8% 0px" });
+    items.forEach(el => io.observe(el));
+  } catch (err) {
+    document.documentElement.classList.remove("js");
+    showAll();
+  }
 })();
 </script>
 {{ end }}
