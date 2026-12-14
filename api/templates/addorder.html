@@ -481,7 +481,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div class="srow" id="rSub"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
             <div class="srow" id="rItemDisc" hidden><span>Item discounts</span><span class="v off num" id="sItemDisc"></span></div>
             <div class="srow" id="rOrderDiscSum" hidden><span id="lOrderDiscSum">Order discount</span><span class="v off num" id="sOrderDisc"></span></div>
-            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span></div>
+            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
             <div class="srow grand"><span>Total</span><span class="num" id="sTotal"></span></div>
           </div>
             <span class="need" id="need" aria-live="polite"></span>
@@ -895,8 +895,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("rSub").hidden = !(P.itemDisc || P.disc || S.rate); $("sSub").textContent = fmt(P.sub);
     $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
     $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
-    $("rTaxSum").hidden = !S.rate; $("sTaxSum").textContent = fmt(P.tax);
-    $("lTaxSum").textContent = S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
+    // An owner who hasn't set a sales tax rate still sees that here, so
+    // a first sale isn't rung up without tax by accident.
+    $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
+    $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
+    $("setTaxNow").hidden = !canDiscount || !!S.rate;
     // The choices behind "Discount, tax, date or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
     $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
@@ -950,6 +953,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Sales tax rate (owners and admins): saved for the workspace right away.
   const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
   $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
+  $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });
   const saveTax = async () => {
     const btn = $("taxSave"); btn.disabled = true; $("taxMsg").textContent = "";
     try {
