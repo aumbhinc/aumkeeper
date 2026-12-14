@@ -167,6 +167,10 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 		`DELETE FROM orders WHERE workspace_id = $1`,
 		`DELETE FROM accounting_lines WHERE workspace_id = $1`,
 		`DELETE FROM accounting_journals WHERE workspace_id = $1`,
+		// Sessions pinned to this business end with it (sessions.workspace_id
+		// cascades). Sign out its members' unpinned sessions too, so none of
+		// them moves into another business they belong to (#547).
+		`DELETE FROM sessions WHERE workspace_id IS NULL AND user_id IN (SELECT user_id FROM workspace_members WHERE workspace_id = $1)`,
 		`DELETE FROM workspaces WHERE id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, workspaceID); err != nil {
