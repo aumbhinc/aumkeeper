@@ -770,9 +770,12 @@ type OrderReceipt struct {
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
-	Balance      float64 // still owed; zero once paid
-	Change       float64 // cash handed back, from the cash payment's note
-	Payments     []InvoicePaymentRow
+	// FirstSale is set on the receipt of the workspace's first order, which
+	// closes the first-sale path from the dashboard (#398).
+	FirstSale bool
+	Balance   float64 // still owed; zero once paid
+	Change    float64 // cash handed back, from the cash payment's note
+	Payments  []InvoicePaymentRow
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
@@ -1052,6 +1055,12 @@ type CustomerOrderRow struct {
 	InvoiceID     int
 	InvoiceCode   string
 	InvoiceStatus string
+	// InvoicePaid and InvoiceDue are set for a partly paid invoice.
+	InvoicePaid, InvoiceDue float64
+	// Returned is what was refunded or voided, tax included; Voided means
+	// the whole sale was voided. Both link to the receipt.
+	Returned float64
+	Voided   bool
 }
 
 // CustomerForm holds the add customer form's values.

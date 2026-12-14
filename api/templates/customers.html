@@ -156,6 +156,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .st.open{color:var(--action)}
 .st.fulfilled{color:var(--done)}
 .inv .unpaid{color:var(--soon);font-weight:600}
+.order .inv.rev{color:var(--text-muted)}
 .more-note{font-size:13px;color:var(--text-muted);margin:8px 2px 0}
 .no-orders{font-size:15px;color:var(--text-muted);padding:14px;border-radius:12px;background:var(--fill)}
 .no-orders a{color:var(--action)}
@@ -314,7 +315,8 @@ a.fact span{color:var(--action)}
                 <span class="obody"><span class="code">{{ .Code }}</span><span class="meta">{{ .Date }} · <span class="st {{ .Status }}">{{ .StatusLabel }}</span></span></span>
                 <span class="amt num">{{ currency .Total }}</span>{{ icon "chevron" }}
               </a>
-              {{ if .InvoiceID }}<a class="inv" href="/invoices?id={{ .InvoiceID }}">Invoice {{ .InvoiceCode }} · <span class="{{ .InvoiceStatus }}">{{ if eq .InvoiceStatus "unpaid" }}Unpaid{{ else if eq .InvoiceStatus "paid" }}Paid{{ else if eq .InvoiceStatus "void" }}Void{{ else }}{{ .InvoiceStatus }}{{ end }}</span></a>{{ end }}
+              {{ if .InvoiceID }}<a class="inv" href="/invoices?id={{ .InvoiceID }}">Invoice {{ .InvoiceCode }} · <span class="{{ .InvoiceStatus }}">{{ if eq .InvoiceStatus "unpaid" }}Unpaid{{ else if eq .InvoiceStatus "paid" }}Paid{{ else if eq .InvoiceStatus "void" }}Void{{ else }}{{ .InvoiceStatus }}{{ end }}</span>{{ if gt .InvoicePaid 0.0 }} · <span class="num">{{ currency .InvoicePaid }}</span> paid, <span class="num">{{ currency .InvoiceDue }}</span> due{{ end }}</a>{{ end }}
+              {{ if .Voided }}<a class="inv rev" href="/orders/{{ .ID }}/receipt">Voided · <span class="num">{{ currency .Returned }}</span> reversed</a>{{ else if gt .Returned 0.0 }}<a class="inv rev" href="/orders/{{ .ID }}/receipt">Returned · <span class="num">{{ currency .Returned }}</span> refunded</a>{{ end }}
             </li>
             {{ end }}
           </ul>
