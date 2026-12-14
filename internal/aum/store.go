@@ -54,6 +54,16 @@ func event(ctx context.Context, tx pgx.Tx, x Execution, actorID int, kind, detai
 	return err
 }
 
+// used records that a specialist's grant ran a tool.
+func used(ctx context.Context, tx pgx.Tx, st Start, executionID int64) error {
+	if st.GrantID <= 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO aum_access_events (grant_id, workspace_id, actor_id, event, tool, execution_id)
+		VALUES ($1, $2, $3, 'used', $4, $5)`, st.GrantID, st.WorkspaceID, st.ActorID, st.Tool, executionID)
+	return err
+}
+
 // Begin implements Store.
 func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool, err error) {
 	tx, err := s.Pool.Begin(ctx)
@@ -62,11 +72,18 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 	}
 	defer tx.Rollback(ctx)
 
-	// The membership row is locked so a removal cannot commit between the
-	// check and the start of the run.
+	// The membership row, or the specialist's grant, is locked so a
+	// removal or revocation cannot commit between the check and the start
+	// of the run.
 	var one int
-	err = tx.QueryRow(ctx, `SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`,
-		st.WorkspaceID, st.ActorID).Scan(&one)
+	if st.GrantID > 0 {
+		err = tx.QueryRow(ctx, `SELECT 1 FROM aum_access_grants WHERE id = $1 AND workspace_id = $2 AND specialist_id = $3
+			AND revoked_at IS NULL AND starts_at <= $4 AND expires_at > $4 AND $5 = ANY(tools) FOR SHARE`,
+			st.GrantID, st.WorkspaceID, st.ActorID, st.Now, st.Tool).Scan(&one)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`,
+			st.WorkspaceID, st.ActorID).Scan(&one)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Execution{}, false, ErrDenied
 	}
@@ -83,6 +100,9 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 	switch {
 	case err == nil:
 		if err := event(ctx, tx, x, st.ActorID, "started", ""); err != nil {
+			return Execution{}, false, err
+		}
+		if err := used(ctx, tx, st, x.ID); err != nil {
 			return Execution{}, false, err
 		}
 		return x, true, tx.Commit(ctx)
@@ -137,6 +157,9 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 		return Execution{}, false, err
 	}
 	if err := event(ctx, tx, x, st.ActorID, "resumed", fmt.Sprintf("attempt %d", x.Attempts)); err != nil {
+		return Execution{}, false, err
+	}
+	if err := used(ctx, tx, st, x.ID); err != nil {
 		return Execution{}, false, err
 	}
 	return x, true, tx.Commit(ctx)
