@@ -28,6 +28,10 @@
 .product-form .picture .field-hint{margin:8px 0}
 .product-form .picture [role=status]:not(:empty){padding:10px;background:var(--action-soft);color:var(--text);border-radius:10px;margin-top:12px}
 .product-form .card:has(>.master:not([open])){padding-block:10px}
+.product-form .more-details>summary{font-weight:600;cursor:pointer;line-height:1.5;padding:10px 0;min-height:44px}
+.product-form .more-details>summary::marker{color:var(--action)}
+.product-form .more-details[open]>summary{margin-bottom:16px}
+.product-form .more-details>.picture{margin-bottom:16px}
 @media(max-width:930px){
  .product-form{max-width:800px}
  .product-form .entry-layout{display:block}
@@ -83,73 +87,51 @@
     {{ template "record_form_error" .Errors }}
 
     <div class="entry-layout"><div>
+    {{ if .ProductFromSale }}
+    {{/* From New Sale: the four fields a first sale needs come first; the rest waits in "More details". */}}
+    <div class="card">
+      <div class="card-header"><h2 class="card-title">What are you selling?</h2></div>
+      <p class="field-hint">Name, price and stock are all a sale needs. Cost lets AumKeeper show your profit.</p>
+      <div class="form-grid">
+        {{ template "addproduct_name" . }}
+        {{ template "addproduct_price" . }}
+        {{ template "addproduct_stock" . }}
+        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_below_cost" . }}
+      </div>
+    </div>
+    {{ $e := .Errors }}
+    <details class="card more-details"{{ if or (index $e "image") (index $e "barcodes") (index $e "sku") (index $e "brand") (index $e "category") (index $e "master") (index $e "wholesalePrice") (index $e "reorderLevel") }} open{{ end }}>
+      <summary>More details <span class="hint">(optional: photo, barcode, SKU, category)</span></summary>
+      {{ template "addproduct_photo" . }}
+      <div class="form-grid">
+        {{ template "addproduct_barcode" . }}
+        {{ template "addproduct_sku" . }}
+        {{ template "addproduct_brand" . }}
+        {{ template "addproduct_category" . }}
+        {{ template "addproduct_description" . }}
+        {{ template "addproduct_wholesale" . }}
+        {{ template "addproduct_reorder" . }}
+        {{ template "addproduct_unit" . }}
+      </div>
+      {{ with index .Errors "master" }}<div role="alert" class="error-msg" tabindex="-1" aria-invalid="true">{{ . }}</div>{{ end }}
+      {{ template "product_master" .ProductForm }}
+    </details>
+    {{ else }}
     <div class="card">
       <div class="card-header"><h2 class="card-title">Product photo <span class="hint">(optional)</span></h2></div>
-      <div class="picture">
-        <div class="picture-box" id="picture-preview">No picture</div>
-        <div>
-          <div class="picture-buttons">
-            <label class="btn picture-pick camera-only">
-              Take photo
-              <input type="file" accept="image/*" capture="environment" data-image-source="image" aria-describedby="image-hint">
-            </label>
-            <label class="btn picture-pick">
-              Choose picture
-              <input type="file" id="image" name="image" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="image-hint{{ if index .Errors "image" }} image-error{{ end }}"{{ if index .Errors "image" }} aria-invalid="true"{{ end }}>
-            </label>
-          </div>
-          <span class="field-hint" id="image-hint">JPEG, PNG, GIF or WebP, up to 5 MB.</span>
-          {{ if .ProductPhotoAI }}
-          <p class="field-hint">Fill from photo sends this picture to Claude to suggest product details. Review the fields before saving.</p>
-          <button class="btn btn-primary" type="button" id="photo-fill" disabled>Fill from photo</button>
-          <p role="status" id="photo-status"></p>
-          <script defer src="/static/js/product-photo.js"></script>
-          {{ end }}
-          {{ with index .Errors "image" }}<div class="error-msg" id="image-error">{{ . }}</div>{{ end }}
-          {{ if and .Errors (not (index .Errors "image")) }}<span class="field-hint">If you chose a picture, choose it again before saving.</span>{{ end }}
-        </div>
-      </div>
+      {{ template "addproduct_photo" . }}
     </div>
 
     <div class="card">
       <div class="card-header"><h2 class="card-title">Details</h2></div>
       <div class="form-grid">
-        <div class="form-group form-row-full">
-          <label for="name">Product name</label>
-          <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}"{{ if index .Errors "name" }} aria-invalid="true" aria-describedby="name-error"{{ end }}>
-          {{ with index .Errors "name" }}<div class="error-msg" id="name-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
-          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if index .Errors "barcodes" }} aria-invalid="true" aria-describedby="barcode-error"{{ end }}>
-          <div id="barcode-actions">
-            <button class="btn" type="button" id="scan-code">Scan</button>
-            <button class="btn" type="button" id="generate-code">Generate</button>
-            <button class="btn" type="button" id="create-labels">Create labels</button>
-          </div>
-          <div role="status" id="barcode-status"></div>
-          {{ with index .Errors "barcodes" }}<div class="error-msg" id="barcode-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
-          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code{{ if index .Errors "sku" }} aria-invalid="true" aria-describedby="sku-error"{{ end }}>
-          {{ with index .Errors "sku" }}<div class="error-msg" id="sku-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="brand">Brand</label>
-          <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}"{{ if index .Errors "brand" }} aria-invalid="true" aria-describedby="brand-error"{{ end }}>
-          {{ with index .Errors "brand" }}<div class="error-msg" id="brand-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="category">Category</label>
-          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}"{{ if index .Errors "category" }} aria-invalid="true" aria-describedby="category-error"{{ end }}>
-          {{ with index .Errors "category" }}<div class="error-msg" id="category-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group form-row-full">
-          <label for="description">Description</label>
-          <textarea id="description" name="description" rows="3">{{ .ProductForm.Description }}</textarea>
-          {{ template "product_description_draft" }}
-        </div>
+        {{ template "addproduct_name" . }}
+        {{ template "addproduct_barcode" . }}
+        {{ template "addproduct_sku" . }}
+        {{ template "addproduct_brand" . }}
+        {{ template "addproduct_category" . }}
+        {{ template "addproduct_description" . }}
       </div>
     </div>
 
@@ -161,40 +143,13 @@
     <div class="card">
       <div class="card-header"><h2 class="card-title">Pricing &amp; stock</h2></div>
       <div class="form-grid">
-        <div class="form-group">
-          <label for="price">Selling price ($)</label>
-          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
-          {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
-          <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ if index .Errors "wholesalePrice" }} aria-invalid="true" aria-describedby="wholesalePrice-error"{{ end }}>
-          {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="cost">Cost ($)</label>
-          <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
-          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label><input type="checkbox" name="confirmBelowCost" value="1"{{ if index .Errors "confirmBelowCost" }} aria-describedby="confirmBelowCost-error"{{ end }}> Allow a selling price below cost</label>
-          {{ with index .Errors "confirmBelowCost" }}<div class="error-msg" id="confirmBelowCost-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="stockQuantity">Stock on hand</label>
-          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>
-          {{ with index .Errors "stockQuantity" }}<div class="error-msg" id="stockQuantity-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="reorderLevel">Reorder level <span class="hint">(0 = not tracked)</span></label>
-          <input id="reorderLevel" name="reorderLevel" inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ if index .Errors "reorderLevel" }} aria-invalid="true" aria-describedby="reorderLevel-error"{{ end }}>
-          {{ with index .Errors "reorderLevel" }}<div class="error-msg" id="reorderLevel-error">{{ . }}</div>{{ end }}
-        </div>
-        <div class="form-group">
-          <label for="unit">Unit of measure</label>
-          <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}">
-        </div>
-        {{ if not .ProductFromSale }}
+        {{ template "addproduct_price" . }}
+        {{ template "addproduct_wholesale" . }}
+        {{ template "addproduct_cost" . }}
+        {{ template "addproduct_below_cost" . }}
+        {{ template "addproduct_stock" . }}
+        {{ template "addproduct_reorder" . }}
+        {{ template "addproduct_unit" . }}
         <div class="form-group">
           <label for="status">Status</label>
           {{ $st := .ProductForm.Status }}
@@ -205,9 +160,9 @@
           </select>
           {{ with index .Errors "status" }}<div class="error-msg" id="status-error">{{ . }}</div>{{ end }}
         </div>
-        {{ end }}
       </div>
     </div>
+    {{ end }}
 
     </div>
     <aside class="card entry-summary" aria-label="Product summary">
@@ -281,4 +236,127 @@
 </script>
 </body>
 </html>
+{{ end }}
+
+{{/* Field blocks shared by the full form and the quick form reached from New Sale. Each takes the page data. */}}
+{{ define "addproduct_photo" }}
+      <div class="picture">
+        <div class="picture-box" id="picture-preview">No picture</div>
+        <div>
+          <div class="picture-buttons">
+            <label class="btn picture-pick camera-only">
+              Take photo
+              <input type="file" accept="image/*" capture="environment" data-image-source="image" aria-describedby="image-hint">
+            </label>
+            <label class="btn picture-pick">
+              Choose picture
+              <input type="file" id="image" name="image" data-image-target accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="image-hint{{ if index .Errors "image" }} image-error{{ end }}"{{ if index .Errors "image" }} aria-invalid="true"{{ end }}>
+            </label>
+          </div>
+          <span class="field-hint" id="image-hint">JPEG, PNG, GIF or WebP, up to 5 MB.</span>
+          {{ if .ProductPhotoAI }}
+          <p class="field-hint">Fill from photo sends this picture to Claude to suggest product details. Review the fields before saving.</p>
+          <button class="btn btn-primary" type="button" id="photo-fill" disabled>Fill from photo</button>
+          <p role="status" id="photo-status"></p>
+          <script defer src="/static/js/product-photo.js"></script>
+          {{ end }}
+          {{ with index .Errors "image" }}<div class="error-msg" id="image-error">{{ . }}</div>{{ end }}
+          {{ if and .Errors (not (index .Errors "image")) }}<span class="field-hint">If you chose a picture, choose it again before saving.</span>{{ end }}
+        </div>
+      </div>
+{{ end }}
+{{ define "addproduct_name" }}
+        <div class="form-group form-row-full">
+          <label for="name">Product name</label>
+          <input id="name" name="name" required maxlength="200" value="{{ .ProductForm.Name }}"{{ if index .Errors "name" }} aria-invalid="true" aria-describedby="name-error"{{ end }}>
+          {{ with index .Errors "name" }}<div class="error-msg" id="name-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_barcode" }}
+        <div class="form-group">
+          <label for="barcode">Barcode <span class="hint">(scan it or type it)</span></label>
+          <input id="barcode" name="barcodes" maxlength="200" value="{{ .ProductForm.Barcodes }}" autocomplete="off" spellcheck="false" inputmode="numeric" data-check-code{{ if index .Errors "barcodes" }} aria-invalid="true" aria-describedby="barcode-error"{{ end }}>
+          <div id="barcode-actions">
+            <button class="btn" type="button" id="scan-code">Scan</button>
+            <button class="btn" type="button" id="generate-code">Generate</button>
+            <button class="btn" type="button" id="create-labels">Create labels</button>
+          </div>
+          <div role="status" id="barcode-status"></div>
+          {{ with index .Errors "barcodes" }}<div class="error-msg" id="barcode-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_sku" }}
+        <div class="form-group">
+          <label for="sku">SKU <span class="hint">(left blank, one is generated)</span></label>
+          <input id="sku" name="sku" maxlength="64" value="{{ .ProductForm.SKU }}" spellcheck="false" data-check-code{{ if index .Errors "sku" }} aria-invalid="true" aria-describedby="sku-error"{{ end }}>
+          {{ with index .Errors "sku" }}<div class="error-msg" id="sku-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_brand" }}
+        <div class="form-group">
+          <label for="brand">Brand</label>
+          <input id="brand" name="brand" maxlength="100" value="{{ .ProductForm.Brand }}"{{ if index .Errors "brand" }} aria-invalid="true" aria-describedby="brand-error"{{ end }}>
+          {{ with index .Errors "brand" }}<div class="error-msg" id="brand-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_category" }}
+        <div class="form-group">
+          <label for="category">Category</label>
+          <input id="category" name="category" maxlength="100" value="{{ .ProductForm.Category }}"{{ if index .Errors "category" }} aria-invalid="true" aria-describedby="category-error"{{ end }}>
+          {{ with index .Errors "category" }}<div class="error-msg" id="category-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_description" }}
+        <div class="form-group form-row-full">
+          <label for="description">Description</label>
+          <textarea id="description" name="description" rows="3">{{ .ProductForm.Description }}</textarea>
+          {{ template "product_description_draft" }}
+        </div>
+{{ end }}
+{{ define "addproduct_price" }}
+        <div class="form-group">
+          <label for="price">Selling price ($)</label>
+          <input id="price" name="price"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Price }}"{{ if index .Errors "price" }} aria-invalid="true" aria-describedby="price-error"{{ end }}>
+          {{ with index .Errors "price" }}<div class="error-msg" id="price-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_wholesale" }}
+        <div class="form-group">
+          <label for="wholesalePrice">Wholesale price ($) <span class="hint">(blank = same as retail)</span></label>
+          <input id="wholesalePrice" name="wholesalePrice" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.WholesalePrice }}"{{ if index .Errors "wholesalePrice" }} aria-invalid="true" aria-describedby="wholesalePrice-error"{{ end }}>
+          {{ with index .Errors "wholesalePrice" }}<div class="error-msg" id="wholesalePrice-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_cost" }}
+        <div class="form-group">
+          <label for="cost">Cost ($)</label>
+          <input id="cost" name="cost" inputmode="decimal" placeholder="0.00" value="{{ .ProductForm.Cost }}"{{ if index .Errors "cost" }} aria-invalid="true" aria-describedby="cost-error"{{ end }}>
+          {{ with index .Errors "cost" }}<div class="error-msg" id="cost-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_below_cost" }}
+        <div class="form-group">
+          <label><input type="checkbox" name="confirmBelowCost" value="1"{{ if index .Errors "confirmBelowCost" }} aria-describedby="confirmBelowCost-error"{{ end }}> Allow a selling price below cost</label>
+          {{ with index .Errors "confirmBelowCost" }}<div class="error-msg" id="confirmBelowCost-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_stock" }}
+        <div class="form-group">
+          <label for="stockQuantity">Stock on hand</label>
+          <input id="stockQuantity" name="stockQuantity"{{ if .ProductFromSale }} required="required"{{ end }} inputmode="numeric" placeholder="0" value="{{ .ProductForm.StockQuantity }}"{{ if index .Errors "stockQuantity" }} aria-invalid="true" aria-describedby="stockQuantity-error"{{ end }}>
+          {{ with index .Errors "stockQuantity" }}<div class="error-msg" id="stockQuantity-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_reorder" }}
+        <div class="form-group">
+          <label for="reorderLevel">Reorder level <span class="hint">(0 = not tracked)</span></label>
+          <input id="reorderLevel" name="reorderLevel" inputmode="numeric" placeholder="0" value="{{ .ProductForm.ReorderLevel }}"{{ if index .Errors "reorderLevel" }} aria-invalid="true" aria-describedby="reorderLevel-error"{{ end }}>
+          {{ with index .Errors "reorderLevel" }}<div class="error-msg" id="reorderLevel-error">{{ . }}</div>{{ end }}
+        </div>
+{{ end }}
+{{ define "addproduct_unit" }}
+        <div class="form-group">
+          <label for="unit">Unit of measure</label>
+          <input id="unit" name="unit" maxlength="20" placeholder="each" value="{{ .ProductForm.Unit }}">
+        </div>
 {{ end }}
