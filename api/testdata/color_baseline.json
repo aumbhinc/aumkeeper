@@ -11,8 +11,6 @@
   "templates/auth_check_email.html": 2,
   "templates/billing.html": 2,
   "templates/billing_admin.html": 4,
-  "templates/customer_doc_upload.html": 18,
-  "templates/customer_documents.html": 70,
   "templates/customers.html": 4,
   "templates/dashboard.html": 3,
   "templates/data.html": 6,
