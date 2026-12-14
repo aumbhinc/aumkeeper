@@ -27,6 +27,7 @@
     var micStatus = root.querySelector(".ak-mic-status");
     var out = root.querySelector(".ak-result");
     var busy = false;
+    var lastInvoice = "";
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -61,6 +62,202 @@
       });
     });
     setupDictation();
+    setupInvoicePhoto();
+
+    // Invoice photo (#566, #570): the photo is read into editable lines
+    // shown beside the picture. Nothing is recorded: "Use these lines"
+    // sends the corrected lines through the command bar, which only
+    // proposes a draft. The picture stays in this page; the server keeps
+    // no copy.
+    function setupInvoicePhoto() {
+      var btn = root.querySelector(".ak-photo");
+      var file = root.querySelector(".ak-photo-file");
+      if (!btn || !file) return;
+      var photoURL = "";
+      btn.addEventListener("click", function () { if (!busy) file.click(); });
+      file.addEventListener("change", function () {
+        var f = file.files && file.files[0];
+        file.value = "";
+        if (!f || busy) return;
+        if (photoURL) URL.revokeObjectURL(photoURL);
+        photoURL = URL.createObjectURL(f);
+        read(f, photoURL);
+      });
+
+      function read(f, url) {
+        busy = true;
+        btn.disabled = true;
+        send.disabled = true;
+        clear();
+        out.appendChild(p("Reading the invoice… this can take up to half a minute."));
+        var body = new FormData();
+        body.append("image", f);
+        var ctl = window.AbortController ? new AbortController() : null;
+        var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 50000);
+        fetch(btn.getAttribute("data-photo-endpoint"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Accept": "application/json" },
+          body: body,
+          signal: ctl ? ctl.signal : undefined
+        }).then(function (res) {
+          if (res.status === 429) return { message: "Too many requests at once. Wait a minute, then try again.", retry: true };
+          return res.json().catch(function () { return { message: "Something went wrong on our side. Nothing was changed; try again.", retry: true, retake: true }; });
+        }, function () {
+          return { message: "No connection, or it took too long. Nothing was changed; try again.", retry: true, retake: true };
+        }).then(function (r) {
+          clear();
+          if (r.draft) review(r, url);
+          else failed(r, f, url);
+        }).finally(function () {
+          clearTimeout(timer);
+          busy = false;
+          btn.disabled = false;
+          send.disabled = false;
+        });
+      }
+
+      function failed(r, f, url) {
+        out.classList.add("ak-bad");
+        out.appendChild(p(r.message || "That photo could not be read.", "ak-msg"));
+        out.appendChild(preview(url));
+        var acts = el("div", "ak-actions");
+        if (r.retry) {
+          var again = button("Try again", "ak-btn");
+          again.addEventListener("click", function () { read(f, url); });
+          acts.appendChild(again);
+        }
+        var retake = button("Retake photo", r.retry ? "ak-btn" : "ak-btn ak-send");
+        retake.addEventListener("click", function () { file.click(); });
+        acts.appendChild(retake);
+        out.appendChild(acts);
+        out.focus();
+      }
+
+      function preview(url) {
+        var fig = el("figure", "ak-photo-preview");
+        var img = el("img");
+        img.src = url;
+        img.alt = "Your invoice photo";
+        fig.appendChild(img);
+        return fig;
+      }
+
+      function review(r, url) {
+        var d = r.draft;
+        out.appendChild(p(r.message, "ak-msg"));
+        (d.problems || []).forEach(function (m) { out.appendChild(p(m, "ak-missing")); });
+        var wrap = el("div", "ak-photo-review");
+        wrap.appendChild(preview(url));
+        var form = el("form", "ak-photo-form");
+        form.noValidate = true;
+        var unsure = d.uncertain || [];
+        var supplier = field(form, "Supplier", "text", d.supplier, unsure.indexOf("supplier") >= 0);
+        var number = field(form, "Invoice number", "text", d.invoice_number, unsure.indexOf("invoice_number") >= 0);
+        var rows = [];
+        var table = el("table", "ak-photo-lines");
+        var head = el("tr");
+        ["Item", "Qty", "Per case", "Unit cost", "Line total"].forEach(function (h) {
+          var th = el("th");
+          th.scope = "col";
+          th.textContent = h;
+          head.appendChild(th);
+        });
+        var thead = el("thead");
+        thead.appendChild(head);
+        table.appendChild(thead);
+        var tbody = el("tbody");
+        d.lines.forEach(function (l, i) {
+          var u = l.uncertain || [];
+          var tr = el("tr");
+          var n = "Line " + (i + 1) + " ";
+          rows.push({
+            desc: cell(tr, n + "item", "text", l.description, u.indexOf("description") >= 0),
+            qty: cell(tr, n + "quantity", "number", l.quantity || "", u.indexOf("quantity") >= 0),
+            pack: cell(tr, n + "units per case", "number", l.pack_size || "", u.indexOf("pack_size") >= 0),
+            cost: cell(tr, n + "unit cost", "text", dollars(l.unit_cost), u.indexOf("unit_cost") >= 0),
+            total: cell(tr, n + "line total", "text", dollars(l.line_total), u.indexOf("line_total") >= 0)
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        var scroll = el("div", "ak-photo-scroll");
+        scroll.appendChild(table);
+        form.appendChild(scroll);
+        var totals = [];
+        if (d.subtotal != null) totals.push("Subtotal " + usd(d.subtotal));
+        if (d.total != null) totals.push("Total " + usd(d.total));
+        if (totals.length) form.appendChild(p("Printed: " + totals.join(" · "), unsure.indexOf("subtotal") >= 0 || unsure.indexOf("total") >= 0 ? "ak-note ak-uncertain-text" : "ak-note"));
+        var msg = p("", "ak-missing");
+        msg.hidden = true;
+        form.appendChild(msg);
+        var acts = el("div", "ak-actions");
+        var use = button("Use these lines", "ak-btn ak-send");
+        use.type = "submit";
+        var retake = button("Retake photo", "ak-btn");
+        retake.addEventListener("click", function () { file.click(); });
+        acts.appendChild(use);
+        acts.appendChild(retake);
+        form.appendChild(acts);
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var lines = [];
+          var bad = "";
+          rows.forEach(function (row, i) {
+            var desc = row.desc.value.trim();
+            var qty = parseInt(row.qty.value, 10);
+            var cost = row.cost.value.replace(/[$,\s]/g, "");
+            if (!desc && !row.qty.value && !cost) return; // cleared line
+            if (!desc || !(qty > 0) || !/^\d+(\.\d{1,2})?$/.test(cost)) {
+              if (!bad) bad = "Line " + (i + 1) + " needs an item, a quantity and a unit cost like 6.50.";
+              return;
+            }
+            var pack = parseInt(row.pack.value, 10);
+            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+          });
+          if (!bad && !lines.length) bad = "Add at least one line.";
+          msg.hidden = !bad;
+          msg.textContent = bad;
+          if (bad) return;
+          var text = "Supplier: " + supplier.value.trim() + "\nInvoice number: " + number.value.trim() + "\n" + lines.join("\n");
+          submit(text);
+        });
+        wrap.appendChild(form);
+        out.appendChild(wrap);
+        out.focus();
+      }
+
+      function field(form, label, type, value, unsure) {
+        var id = "ak-photo-" + label.toLowerCase().replace(/\W+/g, "-");
+        var l = el("label", "ak-label");
+        l.htmlFor = id;
+        l.textContent = label + (unsure ? " (check)" : "");
+        var i = el("input", "ak-input" + (unsure ? " ak-uncertain" : ""));
+        i.id = id;
+        i.type = type;
+        i.value = value || "";
+        form.appendChild(l);
+        form.appendChild(i);
+        return i;
+      }
+
+      function cell(tr, label, type, value, unsure) {
+        var td = el("td");
+        var i = el("input", "ak-input" + (unsure ? " ak-uncertain" : ""));
+        i.type = type;
+        if (type === "number") { i.min = "0"; i.step = "1"; i.inputMode = "numeric"; }
+        else if (/cost|total/.test(label)) i.inputMode = "decimal";
+        i.value = value === undefined || value === null ? "" : value;
+        i.setAttribute("aria-label", label + (unsure ? " (check against the photo)" : ""));
+        td.appendChild(i);
+        tr.appendChild(td);
+        return i;
+      }
+
+      function dollars(cents) {
+        return cents == null ? "" : (cents / 100).toFixed(2);
+      }
+    }
     // Aum's floating button links here to review a sale draft (#604).
     var draftID = new URLSearchParams(location.search).get("draft");
     if (endpoint === "/assistant/command" && /^\d+$/.test(draftID || "")) {
@@ -70,10 +267,14 @@
       root.scrollIntoView({ block: "start" });
     }
 
-    function submit() {
+    // submit sends the text box. invoiceText, when given, is a corrected
+    // invoice from a photo (#566); it is sent as data beside the words.
+    function submit(invoiceText) {
       var text = input.value.trim();
+      if (typeof invoiceText !== "string") invoiceText = "";
+      lastInvoice = invoiceText;
       if (busy) return;
-      if (!text) {
+      if (!text && !invoiceText) {
         show({ kind: "clarify", message: "Type or say what you need first." });
         input.focus();
         return;
@@ -89,7 +290,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ text: text }),
+        body: JSON.stringify(invoiceText ? { text: text, invoice_text: invoiceText } : { text: text }),
         signal: ctl ? ctl.signal : undefined
       }).then(function (res) {
         if (res.status === 429) {
@@ -125,7 +326,7 @@
         again.type = "button";
         again.className = "ak-btn";
         again.textContent = "Try again";
-        again.addEventListener("click", submit);
+        again.addEventListener("click", function () { submit(lastInvoice); });
         out.appendChild(again);
       }
     }

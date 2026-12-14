@@ -42,6 +42,7 @@ var icons = map[string]string{
 	"download":   `<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>`,
 	"copy":       `<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`,
 	"unlock":     `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>`,
+	"camera":     `<path d="M3 8.5A2 2 0 0 1 5 6.5h2.6L9.3 4h5.4l1.7 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.6"/>`,
 	"mic":        `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>`,
 	"link-off":   `<path d="M9.5 14.5 7 17a3 3 0 0 1-4.2-4.2l3-3a3 3 0 0 1 2.7-.8M14.5 9.5 17 7a3 3 0 0 1 4.2 4.2l-3 3a3 3 0 0 1-2.7.8M4 4l16 16"/>`,
 }

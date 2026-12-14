@@ -699,6 +699,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 		addProduct.PhotoAI = true
 		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
+		mux.Handle("POST "+handlers.InvoicePhotoPath, protect(httpsec.RateLimit(commands, time.Minute, handlers.InvoicePhotoHandler(model.InvoicePhoto))))
 		router := &assistant.Router{
 			Model:    newAssistantModel(),
 			Catalog:  productService,
