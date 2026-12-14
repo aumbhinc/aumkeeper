@@ -14,7 +14,6 @@ import (
 	"aumkeeper/internal/render"
 
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -181,28 +180,33 @@ func TestFirstSaleJourneyInBrowser(t *testing.T) {
 		chromedp.KeyEvent(kb.Enter),
 		chromedp.Poll(`document.querySelectorAll("#cart .line").length === 1`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 	)
-	step("keyboard: Ctrl+Enter to charge",
-		chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(input.ModifierCtrl)),
+	// tabTo presses Tab until the element is focused, as a keyboard user
+	// would, and returns how many presses it took.
+	tabTo := func(what, js string) int {
+		t.Helper()
+		for n := 0; n < 25; n++ {
+			var on bool
+			if err := chromedp.Run(bctx, chromedp.Evaluate(js, &on)); err != nil {
+				t.Fatal(err)
+			}
+			if on {
+				t.Logf("keyboard: %d Tab presses to %s", n, what)
+				return n
+			}
+			if err := chromedp.Run(bctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatalf("Tab never reached %s", what)
+		return 0
+	}
+	tabTo("Charge", `document.activeElement === document.getElementById("charge")`)
+	step("keyboard: Enter on Charge",
+		chromedp.KeyEvent(kb.Enter),
 		chromedp.Poll(`document.getElementById("ticket").dataset.view === "pay"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 	)
-	// Tab to the exact cash amount, as a keyboard user would.
-	tabs := 0
-	for ; tabs < 20; tabs++ {
-		var onExact bool
-		if err := chromedp.Run(bctx, chromedp.Evaluate(`document.activeElement === document.querySelector("#quick button")`, &onExact)); err != nil {
-			t.Fatal(err)
-		}
-		if onExact {
-			break
-		}
-		if err := chromedp.Run(bctx, chromedp.KeyEvent(kb.Tab)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if tabs == 20 {
-		t.Fatal("Tab never reached the exact cash amount")
-	}
-	t.Logf("keyboard: %d Tab presses from Take payment to the exact cash amount", tabs)
+	// Tab to the exact cash amount.
+	tabTo("the exact cash amount", `document.activeElement === document.querySelector("#quick button")`)
 	step("keyboard: Enter takes the exact cash",
 		chromedp.KeyEvent(kb.Enter),
 		chromedp.Poll(`document.activeElement && document.activeElement.id === "complete" && document.activeElement.getAttribute("aria-disabled") === "false"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
