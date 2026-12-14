@@ -252,6 +252,10 @@ func (h *InvoicesHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := r.PostFormValue("status")
+	if status == domain.InvoiceStatusVoid && !canReverse(r) {
+		http.Redirect(w, r, fmt.Sprintf("/invoices?id=%d&error=role", id), http.StatusSeeOther)
+		return
+	}
 
 	err = h.Invoices.SetInvoiceStatus(r.Context(), workspaceID(r), id, status)
 	switch {
@@ -331,6 +335,14 @@ func invoiceRow(inv domain.Invoice, today time.Time) render.InvoiceRow {
 	return row
 }
 
+// canReverse reports whether the account may take money or a bill back:
+// remove a recorded payment or void an invoice. Like reversing a sale,
+// that is for owners and admins (#547). Local mode (no accounts) may.
+func canReverse(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return !ok || acct.CanManageTeam()
+}
+
 // invoiceErrors are messages for ?error= on the invoices page.
 var invoiceErrors = map[string]string{
 	"status":        "Only unpaid invoices can be marked paid or voided.",
@@ -344,6 +356,7 @@ var invoiceErrors = map[string]string{
 	"note":          "Keep the note under 500 characters.",
 	"drawer_closed": "The cash drawer is closed for the payment date.",
 	"no_payment":    "That payment was already removed.",
+	"role":          "Only an owner or administrator can remove a payment or void an invoice.",
 	"no_email":      "This customer has no email address. Add one on their customer page, then try again.",
 	"not_open":      "Only unpaid invoices can get a payment reminder.",
 	"void_email":    "Void invoices can't be emailed.",
@@ -372,6 +385,10 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 		pid, err := strconv.Atoi(parts[2])
 		if err != nil || pid <= 0 {
 			http.NotFound(w, r)
+			return
+		}
+		if !canReverse(r) {
+			back("error=role")
 			return
 		}
 		err = h.Invoices.RemovePayment(r.Context(), workspaceID(r), id, pid)
