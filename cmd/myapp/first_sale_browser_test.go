@@ -136,7 +136,7 @@ func TestFirstSaleJourneyInBrowser(t *testing.T) {
 		chromedp.SendKeys(`#stockQuantity`, "5", chromedp.ByQuery),
 	)
 	step("phone: save and return to the sale",
-		chromedp.Click(`form.product-form button[type=submit].btn-primary`, chromedp.ByQuery),
+		chromedp.Click(`form[action="/addproduct?next=order"] button[type=submit].btn-primary`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#newProductNotice`, chromedp.ByQuery),
 	)
 	var ready struct {
@@ -207,13 +207,21 @@ func TestFirstSaleJourneyInBrowser(t *testing.T) {
 		chromedp.KeyEvent(kb.Enter),
 		chromedp.Poll(`document.activeElement && document.activeElement.id === "complete" && document.activeElement.getAttribute("aria-disabled") === "false"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 	)
+	// Complete sale submits the form, so the page navigates: read the
+	// address until it is the receipt, riding out the navigation itself.
 	var receiptPath string
-	step("keyboard: Enter completes the sale",
-		chromedp.KeyEvent(kb.Enter),
-		chromedp.Poll(`location.pathname.endsWith("/receipt")`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`location.pathname`, &receiptPath),
-		chromedp.WaitVisible(`#first-sale-title`, chromedp.ByQuery),
-	)
+	step("keyboard: Enter completes the sale", chromedp.KeyEvent(kb.Enter))
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		err := chromedp.Run(bctx, chromedp.Evaluate(`location.pathname`, &receiptPath))
+		if err == nil && regexp.MustCompile(`/receipt$`).MatchString(receiptPath) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the sale did not reach its receipt: at %q, %v (js errors %q)", receiptPath, err, jsErrs)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	step("receipt: first-sale note shown", chromedp.WaitVisible(`#first-sale-title`, chromedp.ByQuery))
 	m := regexp.MustCompile(`^/orders/(\d+)/receipt$`).FindStringSubmatch(receiptPath)
 	if m == nil {
 		t.Fatalf("landed on %q, want a receipt", receiptPath)
