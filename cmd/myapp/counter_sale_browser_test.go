@@ -140,12 +140,18 @@ func TestCounterSaleCommonPathInBrowser(t *testing.T) {
 			t.Fatalf("tap %d (%s): %v (%s; js errors %q)", len(items)+i+1, s.what, err, where, jsErrs)
 		}
 	}
+	// Complete sale submits the form, so the page navigates: read the
+	// address until it is the receipt, riding out the navigation itself.
 	var path string
-	if err := chromedp.Run(bctx,
-		chromedp.Poll(`location.pathname.endsWith("/receipt")`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`location.pathname`, &path),
-	); err != nil {
-		t.Fatalf("the sale did not reach its receipt: %v (js errors %q)", err, jsErrs)
+	for deadline := time.Now().Add(15 * time.Second); ; {
+		err := chromedp.Run(bctx, chromedp.Evaluate(`location.pathname`, &path))
+		if err == nil && regexp.MustCompile(`/receipt$`).MatchString(path) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the sale did not reach its receipt: at %q, %v (js errors %q)", path, err, jsErrs)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	m := regexp.MustCompile(`^/orders/(\d+)/receipt$`).FindStringSubmatch(path)
 	if m == nil {
