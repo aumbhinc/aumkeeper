@@ -4,8 +4,8 @@ import "testing"
 
 func TestRecommendReplenishment(t *testing.T) {
 	for _, tc := range []struct {
-		in ReplenishmentInput
-		q, cost int64
+		in	ReplenishmentInput
+		q, cost	int64
 	}{
 		{ReplenishmentInput{10, 5, 3, 20, 100, 1000}, 8, 800},
 		{ReplenishmentInput{10, 5, 3, 20, 100, 250}, 2, 200},
