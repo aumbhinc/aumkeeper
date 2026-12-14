@@ -62,4 +62,23 @@ After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as i
 
 Gap found and fixed with this test: members could open `/executive`, which shows sales, gross profit (from costs), collections and outstanding invoices, none of which members see elsewhere. It is now owners and admins only, like the ledger, and the Reports menu item is hidden for members.
 
-Still open (see #547): members can void unpaid invoices and remove recorded invoice payments, which is a money reversal that owners and admins alone may do for sales. `/data/time-zone` accepts a change from the owner after the trial ends (it isn't behind `RequireWritable`).
+Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. Still open: `/data/time-zone` accepts a change from the owner after the trial ends (it isn't behind `RequireWritable`).
+
+## Sessions, sign-in links and invitations (policy, #547 and #142)
+
+There are no passwords. The one-time email link is how people sign in and how they recover access.
+
+| Rule | Value | Test |
+|---|---|---|
+| A sign-in link works | once, within 30 minutes, after the person confirms (opening the link doesn't use it) | `TestSignInLinksAndSessions`, `TestOnboardingFlow` |
+| Devices racing to use one link | exactly one session is created | `TestSignInLinksAndSessions` |
+| Signing in | ends the person's other unused links | `TestSignInLinksAndSessions` (#715) |
+| Sign-in emails | at most 5 per visitor (IP) every 15 minutes, plus a per-address cooldown and hourly and daily caps | `TestSignInLinksAndSessions`, `TestSignInLinkCaps` |
+| A session lasts | 90 days without use; using it in its last 60 days renews it to 90 | `TestSignInLinksAndSessions` |
+| An expired session | can't open pages or save; the person is sent to sign in | `TestSignInLinksAndSessions`, `TestRoleMatrix` |
+| Signing out | deletes that session on the server; other devices stay signed in | `TestSignInLinksAndSessions` |
+| Removal from a business, or deleting it | ends that person's sessions there (#707) | `session_business_pin_test.go` |
+| An invitation | works once, before it expires; racing devices add the person once; someone who already has a business is refused and the invitation stays open | `TestInviteLinkExpiryAndRace`, `TestTeamInvitations` |
+| A store PIN session | ends after 2 idle minutes, on Done, or when the PIN or device is removed; reaches only My day, the person's own tasks and today's checklists | `TestStoreLogin`, `TestRoleMatrix` |
+
+Known limits: there is no "sign out of all devices" yet (#468). Accepting an invitation adds the membership first and creates the session in a second step. If that step fails, the person is a member and signs in by email.
