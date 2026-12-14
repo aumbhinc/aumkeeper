@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,15 @@ const (
 	maxCatalogProducts   = 500
 	catalogImageSide     = 600      // pixels; pictures are shrunk for the PDF
 	maxCatalogEmailBytes = 15 << 20 // most email services take 20-25 MB
-	catalogEmailsPerHour = 30       // per workspace
+	CatalogEmailsPerHour = 30       // per workspace
 )
+
+// SendLimiter counts catalog emails per workspace. In production it is the
+// rate limiter backed by the shared database store, so every app machine
+// counts against the same limit; Allow reports whether one more send fits.
+type SendLimiter interface {
+	Allow(key string) bool
+}
 
 var (
 	ErrCatalogEmpty     = errors.New("no products match, so there is nothing to put in the catalog")
@@ -52,6 +60,10 @@ type CatalogService struct {
 	mailer    mail.Mailer
 	loc       *time.Location
 	now       func() time.Time
+
+	// Limit, when set, is the shared per-workspace send limit. Without it
+	// sends are counted in this machine's memory only (tests, local runs).
+	Limit SendLimiter
 
 	mu   sync.Mutex
 	sent map[int][]time.Time // workspace -> recent send times
@@ -203,6 +215,9 @@ func (s *CatalogService) Send(ctx context.Context, req SendRequest) (domain.Cust
 // limit. The limit keeps a compromised or careless account from using
 // AumKeeper to send bulk mail.
 func (s *CatalogService) allow(workspaceID int) bool {
+	if s.Limit != nil {
+		return s.Limit.Allow(strconv.Itoa(workspaceID))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cutoff := s.now().Add(-time.Hour)
@@ -212,7 +227,7 @@ func (s *CatalogService) allow(workspaceID int) bool {
 			recent = append(recent, t)
 		}
 	}
-	if len(recent) >= catalogEmailsPerHour {
+	if len(recent) >= CatalogEmailsPerHour {
 		s.sent[workspaceID] = recent
 		return false
 	}

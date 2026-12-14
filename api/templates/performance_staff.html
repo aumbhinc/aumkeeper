@@ -1,6 +1,6 @@
 {{ define "performance_staff" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "perf_styles" }}
@@ -299,21 +299,21 @@
 .cat-head{display:flex;justify-content:space-between;gap:8px}
 .meter.block{display:block;margin-top:6px;height:8px}
 .nowrap{white-space:nowrap}
-.comment{font-size:13px;color:#334155;margin-top:4px;white-space:pre-line}
+.comment{font-size:13px;color:var(--text);margin-top:4px;white-space:pre-line}
 .feed{list-style:none;margin:14px 0 0;padding:0}
-.feed li{padding:10px 0;border-top:1px solid #eef2f7}
+.feed li{padding:10px 0;border-top:1px solid var(--line)}
 .feed p{margin:4px 0 0;white-space:pre-line}
-.plan.open{border-left:4px solid #f59e0b}
+.plan.open{border-left:4px solid var(--soon)}
 .plan h3{font-size:15px;margin:18px 0 6px}
 .plan-notes{white-space:pre-line;margin:6px 0 12px}
-.plan-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:#f8fafc;border-radius:12px;padding:12px}
-.plan-stats .label{font-size:13px;color:#64748b}
+.plan-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:var(--bg-2);border-radius:12px;padding:12px}
+.plan-stats .label{font-size:13px;color:var(--text-muted)}
 .plan-stats .value{font-size:1.25rem;font-weight:650;margin:2px 0}
 .plan-stats .small-value{font-size:14px}
 .resources{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:12px}
 .resources li{max-width:220px}
-.resources img{display:block;width:200px;height:140px;object-fit:cover;border-radius:10px;border:1px solid #e5eaf1;margin-bottom:4px}
-details{margin-top:12px;border:1px solid #e5eaf1;border-radius:12px;padding:10px 14px}
+.resources img{display:block;width:200px;height:140px;object-fit:cover;border-radius:10px;border:1px solid var(--line);margin-bottom:4px}
+details{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 details summary{cursor:pointer;font-weight:600;color:var(--action)}
 details form{margin-top:12px}
 @media(max-width:760px){.plan-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.profile{align-items:flex-start}}
