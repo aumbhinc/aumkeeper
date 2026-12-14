@@ -3,11 +3,9 @@
 :root {
     --primary:var(--action);
     --primary-dark:var(--action-hover);
-    --bg: #f5f7fb;
-    --card: #ffffff;
-    --border: #e5eaf1;
-    --text: #0f172a;
-    --muted: #475569;
+    --card:var(--surface);
+    --border:var(--line);
+    --muted:var(--text-muted);
     --danger:var(--problem);
     --shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(15, 23, 42, 0.06);
     --radius: 18px;
@@ -31,7 +29,7 @@ body {
     justify-content: space-between;
     align-items: center;
     padding: 16px 24px;
-    background: rgba(255, 255, 255, 0.7);
+    background:var(--bar);
     border-bottom: 1px solid var(--border);
 }
 
@@ -161,7 +159,7 @@ h1 {
 label {
     font-size: 14px;
     font-weight: 600;
-    color: #334155;
+    color:var(--text);
 }
 
 input,
@@ -184,7 +182,7 @@ select:focus {
 
 .field.has-error input,
 .field.has-error select {
-    border-color: #f87171;
+    border-color:var(--problem);
 }
 
 .field-error {
@@ -231,7 +229,7 @@ select:focus {
 .alert-error {
     background: var(--problem-soft);
     color: var(--danger);
-    border: 1px solid #fecaca;
+    border: 1px solid color-mix(in srgb, var(--problem) 30%, transparent);
 }
 
 .micro {
@@ -289,9 +287,9 @@ h2 {
 }
 
 .alert-notice {
-    background: #f0fdf4;
+    background:var(--done-soft);
     color: var(--done);
-    border: 1px solid #bbf7d0;
+    border: 1px solid color-mix(in srgb, var(--done) 30%, transparent);
 }
 
 .invite-row {
@@ -341,8 +339,8 @@ h2 {
     border-radius: 999px;
     font-size:13px;
     font-weight: 600;
-    background: #f1f5f9;
-    color: #334155;
+    background:var(--fill);
+    color:var(--text);
     text-transform: capitalize;
 }
 
@@ -352,8 +350,8 @@ h2 {
 }
 
 .badge.admin {
-    background: #ede9fe;
-    color: #6d28d9;
+    background:var(--review-soft);
+    color:var(--review);
 }
 
 .empty {
