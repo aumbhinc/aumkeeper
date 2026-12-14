@@ -18,15 +18,19 @@ func TestReadRegistryAuthorization(t *testing.T) {
 		},
 		Run: func(_ context.Context, a Actor, _ json.RawMessage) (json.RawMessage, error) {
 			calls++
-			if a.WorkspaceID != 7 { t.Fatal("wrong workspace") }
+			if a.WorkspaceID != 7 {
+				t.Fatal("wrong workspace")
+			}
 			return json.RawMessage("{}"), nil
 		},
 	}})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	owner := Actor{WorkspaceID: 7, UserID: 1, Role: "owner"}
-	for _, tc := range []struct{
+	for _, tc := range []struct {
 		actor Actor
-		name string
+		name  string
 		input string
 	}{
 		{Actor{}, "profit", "{}"},
@@ -41,10 +45,18 @@ func TestReadRegistryAuthorization(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := r.Execute(ctx, owner, "profit", json.RawMessage("{}")); err == nil { t.Fatal("expected cancellation") }
-	if calls != 0 { t.Fatal("rejected request executed") }
-	if _, err := r.Execute(context.Background(), owner, "profit", json.RawMessage("{}")); err != nil { t.Fatal(err) }
-	if calls != 1 { t.Fatal("expected one execution") }
+	if _, err := r.Execute(ctx, owner, "profit", json.RawMessage("{}")); err == nil {
+		t.Fatal("expected cancellation")
+	}
+	if calls != 0 {
+		t.Fatal("rejected request executed")
+	}
+	if _, err := r.Execute(context.Background(), owner, "profit", json.RawMessage("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("expected one execution")
+	}
 }
 
 func TestReadRegistryRejectsIncompleteRegistration(t *testing.T) {
