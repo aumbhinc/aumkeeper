@@ -146,7 +146,7 @@ func TestStorefrontHostRouting(t *testing.T) {
 		{"order lookup on shop host", shopA, "/shop/shop-a/order", http.StatusOK, "Find your order", "Store B"},
 		{"bad order link", shopA, "/shop/shop-a/order?t=" + strings.Repeat("x", 43), http.StatusNotFound, "isn't working", "Store B"},
 		{"mismatched order lookup", shopB, "/shop/shop-a/order", http.StatusNotFound, "", ""},
-		{"logo on its shop host", shopA, "/shop/shop-a/branding/logo", http.StatusOK, "shop-logo", ""},
+		{"logo on its shop host", shopA, "/shop/shop-a/branding/logo", http.StatusOK, "shop-logo", "<html"},
 		{"catalog links its logo", shopA, "/", http.StatusOK, "/shop/shop-a/branding/logo", "Store B"},
 		{"logo on another shop host", shopB, "/shop/shop-a/branding/logo", http.StatusNotFound, "", ""},
 		{"shop without a logo", shopB, "/shop/shop-b/branding/logo", http.StatusNotFound, "", ""},
