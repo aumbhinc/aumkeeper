@@ -152,6 +152,7 @@ func (r *accountRepository) ConsumeLoginToken(ctx context.Context, hash []byte, 
 }
 
 // ConsumeLoginTokenAndCreateSession ensures an unusable session cannot burn a login link.
+// A successful sign-in also ends the user's other unused links.
 // The data-modifying CTEs belong to one PostgreSQL statement: either the link
 // consumption, email verification and session insertion all succeed, or none do.
 func (r *accountRepository) ConsumeLoginTokenAndCreateSession(ctx context.Context, linkHash, sessionHash []byte, now, sessionExpires time.Time) (domain.User, error) {
@@ -170,6 +171,12 @@ func (r *accountRepository) ConsumeLoginTokenAndCreateSession(ctx context.Contex
 			INSERT INTO sessions (user_id, token_hash, expires_at)
 			SELECT id, $2, $4 FROM verified
 			RETURNING user_id
+		), others AS (
+			-- Signing in ends the person's other unused links, so an
+			-- older email that was forwarded or leaked can't be used later.
+			UPDATE login_tokens SET used_at = $3
+			WHERE user_id IN (SELECT user_id FROM issued)
+			  AND used_at IS NULL AND token_hash <> $1
 		)
 		SELECT v.id, v.email, v.full_name, v.email_verified_at, v.created_at
 		FROM verified v JOIN issued s ON s.user_id = v.id
