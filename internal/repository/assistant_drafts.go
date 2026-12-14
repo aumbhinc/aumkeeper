@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -162,4 +163,44 @@ func (s *AssistantDrafts) MemberRole(ctx context.Context, ws, userID int) (strin
 		return "", ErrNotFound
 	}
 	return role, err
+}
+
+// ErrApproverNotAllowed is returned by CreateSale when the approver set
+// with WithSaleApprover is no longer a member with one of the roles.
+var ErrApproverNotAllowed = errors.New("approver not allowed")
+
+type saleApproverKey struct{}
+
+type saleApprover struct {
+	userID int
+	roles  []string
+}
+
+// WithSaleApprover makes CreateSale check, inside its own transaction,
+// that userID still holds one of roles in the order's workspace (#567).
+// The membership row is locked until the sale commits, so a role removed
+// meanwhile either waits for the sale or stops it.
+func WithSaleApprover(ctx context.Context, userID int, roles ...string) context.Context {
+	return context.WithValue(ctx, saleApproverKey{}, saleApprover{userID: userID, roles: roles})
+}
+
+func checkSaleApprover(ctx context.Context, tx pgx.Tx, ws int) error {
+	a, ok := ctx.Value(saleApproverKey{}).(saleApprover)
+	if !ok {
+		return nil
+	}
+	var role string
+	err := tx.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`, ws, a.userID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrApproverNotAllowed
+	}
+	if err != nil {
+		return fmt.Errorf("approver role: %w", err)
+	}
+	for _, r := range a.roles {
+		if r == role {
+			return nil
+		}
+	}
+	return ErrApproverNotAllowed
 }

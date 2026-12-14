@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -83,6 +84,42 @@ func TestAssistantSaleDrafts(t *testing.T) {
 			t.Fatal(err)
 		}
 		return n
+	}
+	type approvedLine struct {
+		ProductID int   `json:"product_id"`
+		Quantity  int   `json:"quantity"`
+		Unit      int64 `json:"unit"`
+		Net       int64 `json:"net"`
+	}
+	type approvalRec struct {
+		ApprovedBy int            `json:"approved_by"`
+		Version    int            `json:"version"`
+		Quote      string         `json:"quote"`
+		Payments   []string       `json:"payments"`
+		Lines      []approvedLine `json:"lines"`
+		Subtotal   int64          `json:"subtotal"`
+		Tax        int64          `json:"tax"`
+		Total      int64          `json:"total"`
+		OrderID    int            `json:"order_id"`
+	}
+	approvalOf := func(id int) approvalRec {
+		t.Helper()
+		var raw []byte
+		if err := pool.QueryRow(ctx, `SELECT approval FROM assistant_drafts WHERE id = $1`, id).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var rec approvalRec
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatalf("approval %s: %v", raw, err)
+		}
+		return rec
+	}
+	status := func(id int) string {
+		var st string
+		if err := pool.QueryRow(ctx, `SELECT status FROM assistant_drafts WHERE id = $1`, id).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
 	}
 	isStale := func(err error) bool {
 		var de *services.DraftError
@@ -239,6 +276,12 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := svc.Confirm(ctx, ws, pv.ID, services.Approval{Version: pv.Version, By: owner.User}); err != nil {
 			t.Fatalf("retry of a posted draft: %v", err)
 		}
+		rec := approvalOf(pv.ID)
+		if rec.ApprovedBy != owner.User.ID || rec.OrderID != done.OrderID || rec.Version != now.Version || rec.Quote != now.Quote ||
+			rec.Total != 500 || rec.Subtotal != 500 || rec.Tax != 0 || len(rec.Payments) != 1 || rec.Payments[0] != "cash" ||
+			len(rec.Lines) != 1 || rec.Lines[0].ProductID != tea.ID || rec.Lines[0].Quantity != 1 || rec.Lines[0].Unit != 500 || rec.Lines[0].Net != 500 {
+			t.Fatalf("audit record = %+v", rec)
+		}
 	})
 
 	t.Run("short stock blocks confirmation", func(t *testing.T) {
@@ -297,35 +340,105 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if ordersWith(token(pv.ID))+ordersWith(token(mine.ID)) != 0 || stock() != before {
 			t.Fatal("a rejected approval changed records")
 		}
+		// Removed between the early check and the sale: the sale's own
+		// transaction rereads the role and stops it.
+		stale := &services.SaleDrafts{Drafts: staleRoleDrafts{repository.NewAssistantDrafts(repos)}, Orders: orders, Products: products}
+		if _, err := stale.Confirm(ctx, ws, mine.ID, approve(mine, clerk)); err == nil || !strings.Contains(err.Error(), "cannot record sales") {
+			t.Fatalf("removed member passed the in-transaction check: %v", err)
+		}
+		if ordersWith(token(mine.ID)) != 0 || stock() != before || status(mine.ID) != repository.DraftPending {
+			t.Fatalf("role refused in the sale changed records: stock %d, draft %s", stock(), status(mine.ID))
+		}
+		// A draft whose author was deleted cannot be approved by anyone.
+		orphan := draft(1, "cash")
+		if _, err := pool.Exec(ctx, `UPDATE assistant_drafts SET created_by = NULL WHERE id = $1`, orphan.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Confirm(ctx, ws, orphan.ID, approve(orphan, owner.User)); err == nil || !strings.Contains(err.Error(), "Only the person") {
+			t.Fatalf("authorless draft confirmed: %v", err)
+		}
+		if ordersWith(token(orphan.ID)) != 0 {
+			t.Fatal("authorless draft placed an order")
+		}
 	})
+
+	invoiceRows := func() (inv, pay int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM invoices WHERE workspace_id = $1),
+			(SELECT COUNT(*) FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.workspace_id = $1)`, ws).Scan(&inv, &pay); err != nil {
+			t.Fatal(err)
+		}
+		return inv, pay
+	}
+	// failFulfil makes every sale fail at its last write, after the order,
+	// items, stock movement, invoice and payment are written.
+	failFulfil := func(t *testing.T) func() {
+		if _, err := pool.Exec(ctx, `
+			CREATE FUNCTION fail_fulfil_567() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+			CREATE TRIGGER fail_fulfil_567 BEFORE UPDATE ON orders FOR EACH ROW
+				WHEN (NEW.status = 'fulfilled' AND OLD.status IS DISTINCT FROM 'fulfilled') EXECUTE FUNCTION fail_fulfil_567();`); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if _, err := pool.Exec(ctx, `DROP TRIGGER fail_fulfil_567 ON orders; DROP FUNCTION fail_fulfil_567();`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 
 	t.Run("failure mid-commit leaves nothing, then a retry posts once", func(t *testing.T) {
 		before, moved := stock(), movements()
+		inv, pay := invoiceRows()
 		pv := draft(2, "cash")
-		// Fail the sale after its order, items and stock movement are
-		// written, when the invoice is added.
-		if _, err := pool.Exec(ctx, `
-			CREATE FUNCTION fail_invoice_567() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN RAISE EXCEPTION 'injected failure'; END $$;
-			CREATE TRIGGER fail_invoice_567 BEFORE INSERT ON invoices FOR EACH ROW EXECUTE FUNCTION fail_invoice_567();`); err != nil {
-			t.Fatal(err)
-		}
+		undo := failFulfil(t)
 		_, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
-		if _, derr := pool.Exec(ctx, `DROP TRIGGER fail_invoice_567 ON invoices; DROP FUNCTION fail_invoice_567();`); derr != nil {
-			t.Fatal(derr)
-		}
+		undo()
 		if err == nil || !strings.Contains(err.Error(), "injected failure") {
-			t.Fatalf("confirm with a failing invoice: %v", err)
+			t.Fatalf("confirm with a failing sale: %v", err)
 		}
-		if n := ordersWith(token(pv.ID)); n != 0 || stock() != before || movements() != moved {
-			t.Fatalf("partial sale persisted: %d orders, stock %d (was %d), %d movements", n, stock(), before, movements()-moved)
+		i2, p2 := invoiceRows()
+		if n := ordersWith(token(pv.ID)); n != 0 || stock() != before || movements() != moved || i2 != inv || p2 != pay {
+			t.Fatalf("partial sale persisted: %d orders, stock %d (was %d), %d movements, %d invoices, %d payments",
+				n, stock(), before, movements()-moved, i2-inv, p2-pay)
 		}
 		done, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
 		if err != nil || done.Status != repository.DraftPosted {
 			t.Fatalf("retry: %+v %v", done, err)
 		}
-		if n := ordersWith(token(pv.ID)); n != 1 || stock() != before-2 || movements() != moved+1 {
+		i2, p2 = invoiceRows()
+		if n := ordersWith(token(pv.ID)); n != 1 || stock() != before-2 || movements() != moved+1 || i2 != inv+1 || p2 != pay+1 {
 			t.Fatalf("after retry: %d orders, stock %d, %d movements", n, stock(), movements()-moved)
+		}
+	})
+
+	t.Run("interrupted confirmation then a price change can still be finished", func(t *testing.T) {
+		pv := draft(1, "cash")
+		undo := failFulfil(t)
+		_, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
+		undo()
+		if err == nil || status(pv.ID) != repository.DraftPosting {
+			t.Fatalf("interrupted confirm: %v, draft %s", err, status(pv.ID))
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = 6.00 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)); !isStale(err) {
+			t.Fatalf("retry at the old price: %v", err)
+		}
+		now, err := svc.Preview(ctx, ws, pv.ID)
+		if err != nil || now.Status != repository.DraftPending || !now.CanConfirm || now.Total != 600 {
+			t.Fatalf("draft after a stale retry: %+v %v", now, err)
+		}
+		done, err := svc.Confirm(ctx, ws, pv.ID, approve(now, owner.User))
+		if err != nil || done.OrderID == 0 || ordersWith(token(pv.ID)) != 1 {
+			t.Fatalf("confirm at the new price: %+v %v", done, err)
+		}
+		if rec := approvalOf(pv.ID); rec.Total != 600 || rec.Quote != now.Quote {
+			t.Fatalf("audit record = %+v", rec)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = 5.00 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
 		}
 	})
 
@@ -348,7 +461,9 @@ func TestAssistantSaleDrafts(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 0; i < 2; i++ {
-			done, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
+			// The client's quote was never checked on this path, so a bogus
+			// one must not end up in the audit record.
+			done, err := svc.Confirm(ctx, ws, pv.ID, services.Approval{Version: pv.Version, Quote: "GARBAGE", By: owner.User})
 			if err != nil || done.OrderID != placed.ID {
 				t.Fatalf("retry %d: order %d want %d, %v", i, done.OrderID, placed.ID, err)
 			}
@@ -356,17 +471,24 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if n := ordersWith(token(pv.ID)); n != 1 {
 			t.Fatalf("%d orders", n)
 		}
-		var by, orderID, version int
-		var quote string
-		if err := pool.QueryRow(ctx, `SELECT (approval->>'approved_by')::int, (approval->>'order_id')::int,
-			(approval->>'version')::int, approval->>'quote' FROM assistant_drafts WHERE id = $1`, pv.ID).Scan(&by, &orderID, &version, &quote); err != nil {
-			t.Fatal(err)
-		}
-		if by != owner.User.ID || orderID != placed.ID || version != pv.Version || quote != pv.Quote {
-			t.Fatalf("audit record: by %d order %d version %d quote %q", by, orderID, version, quote)
+		// The record shows the sale that happened ($5.00), not today's
+		// $9.00 catalog price, and no unverified quote.
+		rec := approvalOf(pv.ID)
+		if rec.ApprovedBy != owner.User.ID || rec.OrderID != placed.ID || rec.Version != pv.Version || rec.Quote != "" ||
+			rec.Total != 500 || rec.Subtotal != 500 || len(rec.Lines) != 1 || rec.Lines[0].Unit != 500 || rec.Lines[0].Quantity != 1 ||
+			rec.Lines[0].Net != 500 || len(rec.Payments) != 1 || rec.Payments[0] != "cash" {
+			t.Fatalf("audit record = %+v", rec)
 		}
 		if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 10, price = 4.50 WHERE id = $1`, tea.ID); err != nil {
 			t.Fatal(err)
 		}
 	})
+}
+
+// staleRoleDrafts answers the early role check from a stale view, so the
+// test reaches the check inside the sale's transaction.
+type staleRoleDrafts struct{ *repository.AssistantDrafts }
+
+func (staleRoleDrafts) MemberRole(context.Context, int, int) (string, error) {
+	return domain.RoleMember, nil
 }

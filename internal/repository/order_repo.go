@@ -126,6 +126,9 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 	if o, err = createOrder(ctx, tx, o); err != nil {
 		return domain.Order{}, err
 	}
+	if err := checkSaleApprover(ctx, tx, o.WorkspaceID); err != nil {
+		return domain.Order{}, err
+	}
 
 	// createOrder has serialized this sale with drawer closure.
 	if err := checkDrawerDay(ctx, tx, o.WorkspaceID, issue); err != nil {
