@@ -37,6 +37,34 @@
       "note": "Sets the default sales tax rate."
     },
     {
+      "key": "POST <dynamic> api/templates/addorder.html#fetch(path)",
+      "surface": "script",
+      "paths": [
+        "/addorder/parked",
+        "/addorder/parked/{}/{}"
+      ],
+      "route": "POST /addorder/parked",
+      "job": "signup-to-first-sale",
+      "service": "services.ParkedSales",
+      "tool": "",
+      "permission": "member",
+      "autonomy": "none",
+      "status": "blocked:no-typed-tool",
+      "note": "Park, resume or discard a counter sale (parkedCall in addorder.html)."
+    },
+    {
+      "key": "POST /addorder/parked/{id}/{action}",
+      "surface": "route",
+      "route": "POST /addorder/parked/{id}/{action}",
+      "job": "signup-to-first-sale",
+      "service": "services.ParkedSales",
+      "tool": "",
+      "permission": "member",
+      "autonomy": "none",
+      "status": "blocked:no-typed-tool",
+      "note": "Resume or discard a parked sale."
+    },
+    {
       "key": "POST /addproduct",
       "surface": "form",
       "route": "/addproduct",
