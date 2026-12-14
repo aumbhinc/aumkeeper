@@ -46,10 +46,38 @@ jobs:
       - name: Build
         run: go build -o /dev/null ./cmd/myapp
 
+  staging:
+    name: Deploy to staging
+    needs: test
+    # Every merge goes to staging first (#612): its own app and database,
+    # migrations, smoke check, rollback. Off until the owner creates staging
+    # and sets the repository variable STAGING_ENABLED=true (docs/staging.md).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STAGING_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-fly.yml
+    with:
+      environment: staging
+      base-url: https://aumkeeper-staging.fly.dev
+      fly-config: fly.staging.toml
+      machines: 1
+    secrets:
+      fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
+      smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}
+      alert-emails: ${{ secrets.ALERT_EMAILS }}
+      smtp-host: ${{ secrets.SMTP_HOST }}
+      smtp-port: ${{ secrets.SMTP_PORT }}
+      smtp-username: ${{ secrets.SMTP_USERNAME }}
+      smtp-password: ${{ secrets.SMTP_PASSWORD }}
+      mail-from: ${{ secrets.MAIL_FROM }}
+
   deploy:
     name: Deploy to Fly
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, staging]
+    # Production is promoted only after staging passed, or when staging is
+    # not set up yet (skipped).
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' &&
+      (needs.staging.result == 'success' || needs.staging.result == 'skipped')
     # Deploy, smoke check (/readyz, home, sign-in form, a signed-in page) and
     # roll back automatically on failure (#613, docs/deploy-smoke.md).
     uses: ./.github/workflows/deploy-fly.yml
