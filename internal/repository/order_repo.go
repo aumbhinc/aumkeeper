@@ -503,7 +503,36 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		err := row.Scan(&reversal.ID, &reversal.Kind, &reversal.Date, &reversal.Reason, &reversal.NetCents, &reversal.TaxCents)
 		return reversal, err
 	})
-	return o, err
+	if err != nil || len(o.Reversals) == 0 {
+		return o, err
+	}
+	// What each reversal returned and whether it went back to stock (#447).
+	lines, err := r.repos.DB.Query(ctx, `
+		SELECT ri.reversal_id, COALESCE(oi.product_id, 0), oi.name, ri.quantity, ri.restocked
+		FROM sale_reversal_items ri
+		JOIN sale_reversals sr ON sr.id = ri.reversal_id
+		JOIN order_items oi ON oi.id = ri.item_id
+		WHERE sr.order_id = $1
+		ORDER BY ri.reversal_id, oi.id`, o.ID)
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("reversal lines: %w", err)
+	}
+	defer lines.Close()
+	byID := make(map[int]int, len(o.Reversals))
+	for i, reversal := range o.Reversals {
+		byID[reversal.ID] = i
+	}
+	for lines.Next() {
+		var id int
+		var line domain.ReversalLine
+		if err := lines.Scan(&id, &line.ProductID, &line.Name, &line.Quantity, &line.Restocked); err != nil {
+			return domain.Order{}, fmt.Errorf("scan reversal line: %w", err)
+		}
+		if i, ok := byID[id]; ok {
+			o.Reversals[i].Lines = append(o.Reversals[i].Lines, line)
+		}
+	}
+	return o, lines.Err()
 }
 
 func (r *orderRepository) PlacedWith(ctx context.Context, workspaceID int, token string) (int, error) {
