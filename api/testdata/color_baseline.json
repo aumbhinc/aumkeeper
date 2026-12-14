@@ -7,7 +7,6 @@
   "templates/audit.html": 1,
   "templates/auth_check_email.html": 2,
   "templates/billing.html": 2,
-  "templates/checklists.html": 7,
   "templates/customers.html": 4,
   "templates/dashboard.html": 3,
   "templates/data.html": 6,
@@ -20,7 +19,6 @@
   "templates/orders.html": 6,
   "templates/partials/app_meta.html": 1,
   "templates/partials/app_nav.html": 12,
-  "templates/partials/checklist_card.html": 13,
   "templates/partials/feedback_widget.html": 15,
   "templates/partials/mobile_page_styles.html": 16,
   "templates/partials/site.html": 28,
@@ -29,8 +27,5 @@
   "templates/products.html": 1,
   "templates/receipt.html": 3,
   "templates/staffs.html": 4,
-  "templates/store_pad.html": 18,
-  "templates/store_pin.html": 11,
-  "templates/store_setup.html": 13,
   "templates/timeclock.html": 2
 }
