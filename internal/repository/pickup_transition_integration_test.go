@@ -75,7 +75,9 @@ func TestPickupTransitionContract(t *testing.T) {
 		return v
 	}
 	stock := func() string { return one(`SELECT stock_quantity::text FROM products WHERE id = $1`, tea) }
-	stage := func(id int) string { return one(`SELECT stage || ' v' || version FROM pickup_workflows WHERE order_id = $1`, id) }
+	stage := func(id int) string {
+		return one(`SELECT stage || ' v' || version FROM pickup_workflows WHERE order_id = $1`, id)
+	}
 	task := func(id int) string { return one(`SELECT status FROM tasks WHERE pickup_order_id = $1`, id) }
 	repo := NewPickupWorkflowRepository(New(pool))
 	keys := 0
