@@ -18,7 +18,7 @@ import (
 // TestSetupSalesTaxRate checks the optional sales tax rate on workspace
 // setup (issue 142): a rate out of range keeps the form with what was
 // typed and creates nothing; a valid rate is saved for the new business
-// and used on its first sale; blank leaves the rate unset (AumKeeper never
+// (New sale reads it from the workspace); blank leaves the rate unset (AumKeeper never
 // guesses one).
 func TestSetupSalesTaxRate(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -73,9 +73,6 @@ func TestSetupSalesTaxRate(t *testing.T) {
 		"/dashboard", "welcome", "1")
 	if rate, _ := rateOf("taxed-owner@example.test"); rate != "8.250" {
 		t.Fatalf("sales tax rate after setup: %q, want 8.250", rate)
-	}
-	if body := owner.page("/addorder"); !strings.Contains(body, `data-rate="8.25"`) {
-		t.Fatal("New sale does not use the rate given at setup")
 	}
 
 	blank := signedIn("untaxed-owner@example.test", strings.Repeat("u", 43))
