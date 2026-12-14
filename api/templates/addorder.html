@@ -56,7 +56,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .btn-quiet{border:0;background:none;color:var(--action);font-weight:600;min-height:44px;padding:0 8px;border-radius:10px}
 .btn-quiet:hover{background:var(--fill)}
 .btn-quiet.danger{color:var(--problem)}
-/* Parked sales (#443) */
+/* Parked sales, issue 443 */
 .parked-bar{background:var(--surface);border-radius:12px;padding:4px 6px 4px 14px;margin:0 0 12px}
 .parked-bar>.btn-quiet{padding:0}
 .parked-list{list-style:none;margin:0;padding:0 0 6px}
@@ -1232,7 +1232,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
   };
 
-  // ---------- Park and resume (#443): serve the next customer ----------
+  // ---------- Park and resume (issue 443): serve the next customer ----------
   // A parked sale is kept on the server, so another till can pick it up.
   // Parking records nothing: no sale, payment or stock change.
   const parkNote = (msg, changes) => {
