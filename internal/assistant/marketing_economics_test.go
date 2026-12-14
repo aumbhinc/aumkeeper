@@ -4,9 +4,9 @@ import "testing"
 
 func TestAssessCampaign(t *testing.T) {
 	for _, tc := range []struct {
-		name	string
-		input	CampaignEconomics
-		want	CampaignAssessment
+		name  string
+		input CampaignEconomics
+		want  CampaignAssessment
 	}{
 		{"profitable", CampaignEconomics{10000, 6000, 1000, 3}, CampaignAssessment{3000, 334, true}},
 		{"loss", CampaignEconomics{1000, 800, 500, 1}, CampaignAssessment{-300, 500, true}},
