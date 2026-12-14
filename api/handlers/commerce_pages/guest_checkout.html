@@ -14,6 +14,14 @@
         </div>
     </header>
 
+    {{ with .Changed }}<p class="commerce-notice commerce-error" role="alert" id="checkout-changed">{{ . }} No order was placed.</p>{{ end }}
+    {{ if .Errors }}
+    <section class="commerce-notice commerce-error" role="alert" aria-labelledby="error-summary" id="checkout-errors" tabindex="-1">
+        <h2 id="error-summary">Check your details. No order was placed.</h2>
+        <ul>{{ range .Errors }}<li><a class="commerce-link" href="#checkout-{{ .Field }}">{{ .Message }}</a></li>{{ end }}</ul>
+    </section>
+    {{ end }}
+
     {{ template "pickup_location" .Pickup }}
 
     {{ with .PickupNotice }}<p class="commerce-notice" role="alert" id="pickup-notice">{{ . }} Your cart is saved.</p>{{ end }}
@@ -32,19 +40,21 @@
         <dl class="commerce-totals">
             <div><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div>
             <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due</dt><dd>{{ money .Total }}</dd></div>
+            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
         </dl>
+        <p class="commerce-muted commerce-small">This is the total for your order at today's prices, including sales tax. Pay at the store when you pick up. If anything changes before you place the order, we'll show you the new total first.</p>
     </section>
 
     {{ if .CanSubmit }}
     <form method="post" class="commerce-card commerce-stack" aria-labelledby="contact-heading">
         <h2 id="contact-heading">Contact information</h2>
+        <p class="commerce-muted commerce-small" id="contact-use">All fields are required. The store uses them only to contact you about this order.</p>
         <input type="hidden" name="quote" value="{{ .Quote }}">
-        <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name"></label>
-        <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
-        <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
-        <button class="commerce-button" type="submit">Place order · {{ money .Total }}</button>
-        <p class="commerce-muted commerce-small commerce-center">No payment now. Pay when your order is ready.{{ with .PickupReady }} {{ . }}{{ end }}</p>
+        <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name" id="checkout-name" value="{{ .Form.Name }}" aria-describedby="contact-use"{{ if .HasError "name" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email" id="checkout-email" value="{{ .Form.Email }}" aria-describedby="contact-use"{{ if .HasError "email" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel" id="checkout-phone" value="{{ .Form.Phone }}" aria-describedby="contact-use"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
+        <button class="commerce-button" type="submit">Place pickup order · {{ money .Total }}</button>
+        <p class="commerce-muted commerce-small commerce-center">Pay at the store when you pick up. Nothing is charged online.{{ with .PickupReady }} {{ . }}{{ end }}</p>
     </form>
     {{ end }}
 </main>
