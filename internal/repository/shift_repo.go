@@ -86,7 +86,9 @@ func (r *shiftRepository) Create(ctx context.Context, s domain.Shift, userID int
 	var id int
 	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, notes, created_by)
-		SELECT $1, st.id, $3, $4, $5, $6, $7 FROM staff st WHERE st.workspace_id = $1 AND st.id = $2
+		SELECT $1, st.id, $3, $4, $5, $6, $7 FROM staff st
+		WHERE st.workspace_id = $1 AND st.id = $2
+		  AND COALESCE(NULLIF(st.status, ''), 'active') = 'active'
 		RETURNING id`, s.WorkspaceID, s.StaffID, s.Start, s.End, s.Position, s.Notes, nullIfZero(userID)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
@@ -102,7 +104,8 @@ func (r *shiftRepository) Update(ctx context.Context, s domain.Shift) error {
 		UPDATE shifts SET staff_id = st.id, starts_at = $4, ends_at = $5, position = $6, notes = $7,
 		       published_at = NULL, updated_at = NOW()
 		FROM staff st
-		WHERE shifts.workspace_id = $1 AND shifts.id = $2 AND st.workspace_id = $1 AND st.id = $3`,
+		WHERE shifts.workspace_id = $1 AND shifts.id = $2 AND st.workspace_id = $1 AND st.id = $3
+		  AND (st.id = shifts.staff_id OR COALESCE(NULLIF(st.status, ''), 'active') = 'active')`,
 		s.WorkspaceID, s.ID, s.StaffID, s.Start, s.End, s.Position, s.Notes)
 	if err != nil {
 		return fmt.Errorf("update shift: %w", err)
