@@ -332,6 +332,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		feedbackService = services.NewFeedbackService(repository.NewFeedbackRepository(repos), mailer,
 			feedbackInbox, strings.Split(os.Getenv("ADMIN_EMAILS"), ","), os.Getenv("BASE_URL"))
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
+		// Shared by every app machine, like the other limits (#607).
+		catalogService.Limit = handlers.NewRateLimiter(services.CatalogEmailsPerHour, time.Hour).WithStore(rateStore, "catalog-email")
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
