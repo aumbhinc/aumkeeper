@@ -39,6 +39,7 @@ var (
 		"unknown":    services.ErrUnknownStaff.Error() + ".",
 		"bad":        "Select a staff member, then Clock In or Clock Out.",
 		"failed":     "Could not save that. Please try again.",
+		"self":       "Only owners and admins can clock other people in or out. Clock yourself in or out from My day.",
 	}
 )
 
@@ -62,6 +63,7 @@ func (h *TimeClockHandler) show(w http.ResponseWriter, r *http.Request) {
 		Error:    timeclockErrors[q.Get("err")],
 	}
 	view.SelectedID, _ = strconv.Atoi(q.Get("staff"))
+	view.CanClock = canManage(r)
 
 	if h.Service == nil {
 		view.Unavailable = true
@@ -103,6 +105,12 @@ func (h *TimeClockHandler) act(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := r.ParseForm(); err != nil {
 		h.redirect(w, r, 0, "", "bad")
+		return
+	}
+	// Hours feed payroll, so only owners and admins may clock other
+	// people. Members clock themselves from My day (issue 701).
+	if !canManage(r) {
+		h.redirect(w, r, 0, "", "self")
 		return
 	}
 	staffID, err := strconv.Atoi(r.PostFormValue("staff_id"))

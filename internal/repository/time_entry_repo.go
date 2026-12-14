@@ -24,7 +24,8 @@ var (
 // TimeEntryRepository methods only see staff in the given workspace: a
 // staff ID from another workspace behaves like one that does not exist.
 type TimeEntryRepository interface {
-	// ClockIn opens a shift for staffID starting at `at`.
+	// ClockIn opens a shift for staffID starting at `at`. Only active staff
+	// can start a shift; anyone else behaves like an unknown ID.
 	ClockIn(ctx context.Context, workspaceID, staffID int, at time.Time) (domain.TimeEntry, error)
 	// ClockOut closes staffID's open shift at `at`.
 	ClockOut(ctx context.Context, workspaceID, staffID int, at time.Time) (domain.TimeEntry, error)
@@ -50,7 +51,9 @@ func (r *timeEntryRepository) ClockIn(ctx context.Context, workspaceID, staffID 
 	e := domain.TimeEntry{StaffID: staffID}
 	err := r.repos.DB.QueryRow(ctx, `
 		INSERT INTO time_entries (staff_id, clock_in)
-		SELECT id, $2 FROM staff WHERE id = $1 AND workspace_id = $3
+		SELECT id, $2 FROM staff
+		WHERE id = $1 AND workspace_id = $3
+		  AND COALESCE(NULLIF(status, ''), 'active') = 'active'
 		RETURNING id, clock_in
 	`, staffID, at, workspaceID).Scan(&e.ID, &e.ClockIn)
 	if errors.Is(err, pgx.ErrNoRows) {
