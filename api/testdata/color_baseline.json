@@ -9,8 +9,6 @@
   "templates/admin_users.html": 5,
   "templates/billing_admin.html": 4,
   "templates/checklists.html": 7,
-  "templates/customer_doc_upload.html": 18,
-  "templates/customer_documents.html": 70,
   "templates/customers.html": 4,
   "templates/dashboard.html": 3,
   "templates/feature.html": 2,

@@ -189,10 +189,13 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 
 	rows, err = r.repos.DB.Query(ctx, `
 		SELECT customer_id, id, number, order_date, status, total::float8,
-		       COALESCE(invoice_id, 0), COALESCE(invoice_number, 0), COALESCE(invoice_status, '')
+		       COALESCE(invoice_id, 0), COALESCE(invoice_number, 0), COALESCE(invoice_status, ''),
+		       COALESCE(invoice_paid, 0)::float8, COALESCE(invoice_due, 0)::float8,
+		       COALESCE((SELECT sum(sr.net_cents + sr.tax_cents) FROM sale_reversals sr WHERE sr.order_id = ranked.id), 0)::float8 / 100,
+		       EXISTS (SELECT 1 FROM sale_reversals sr WHERE sr.order_id = ranked.id AND sr.kind = 'void')
 		FROM (
 			SELECT o.customer_id, o.id, o.number, o.order_date, o.status, o.total,
-			       i.id AS invoice_id, i.number AS invoice_number, i.status AS invoice_status,
+			       i.id AS invoice_id, i.number AS invoice_number, i.status AS invoice_status, i.amount_paid AS invoice_paid, i.amount - i.amount_paid AS invoice_due,
 			       row_number() OVER (PARTITION BY o.customer_id ORDER BY o.order_date DESC, o.number DESC) AS n
 			FROM orders o
 			LEFT JOIN invoices i ON i.order_id = o.id
@@ -209,7 +212,7 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		var id int
 		var o domain.CustomerOrder
 		if err := rows.Scan(&id, &o.ID, &o.Number, &o.OrderDate, &o.Status, &o.Total,
-			&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceStatus); err != nil {
+			&o.InvoiceID, &o.InvoiceNumber, &o.InvoiceStatus, &o.InvoicePaid, &o.InvoiceDue, &o.Returned, &o.Voided); err != nil {
 			return nil, fmt.Errorf("scan customer order: %w", err)
 		}
 		a := out[id]

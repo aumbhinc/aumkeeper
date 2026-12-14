@@ -143,4 +143,24 @@ func TestInvoicePartialPayments(t *testing.T) {
 	if a := acts[cust.ID]; a.OldestUnpaidID != inv.ID || a.OldestUnpaidNumber != inv.Number || a.OldestUnpaidBalance < 15.97 || a.OldestUnpaidBalance > 15.99 {
 		t.Errorf("oldest unpaid invoice: %+v (want invoice %d)", a, inv.ID)
 	}
+	// The customer sheet shows what was paid and what is still due on each
+	// order's invoice, and what was refunded on it (issue 438).
+	if a := acts[cust.ID]; len(a.RecentOrders) == 0 {
+		t.Fatal("no recent orders for the customer")
+	} else if o := a.RecentOrders[0]; o.InvoiceID != inv.ID || o.InvoicePaid != 10 || o.InvoiceDue < 15.97 || o.InvoiceDue > 15.99 || o.Returned != 0 || o.Voided {
+		t.Errorf("recent order before any refund: %+v", o)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO sale_reversals (order_id, token, confirmation, kind, reversal_date, reason, actor_email, net_cents, tax_cents)
+		SELECT order_id, 'refund-438', repeat('a', 64), 'refund', $2, 'Damaged', 'owner@example.test', 500, 41
+		FROM invoices WHERE id = $1`, inv.ID, day); err != nil {
+		t.Fatal(err)
+	}
+	acts, err = NewCustomerRepository(New(pool)).Activity(ctx, ws.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := acts[cust.ID].RecentOrders[0]; o.Returned < 5.40 || o.Returned > 5.42 || o.Voided {
+		t.Errorf("recent order after a $5.41 refund: %+v", o)
+	}
 }
