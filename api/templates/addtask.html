@@ -1,6 +1,6 @@
 {{ define "addtask" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "task_styles" }}
@@ -10,54 +10,47 @@
 .add-task .form-grid{gap:18px}
 .add-task textarea{font-size:16px;min-height:88px;overflow:hidden}
 .add-task fieldset{border:0;padding:0;margin:0;min-width:0}
-.add-task legend{font-size:14px;font-weight:600;color:#334155;margin-bottom:8px;padding:0}
+.add-task legend{font-size:14px;font-weight:600;color:var(--text);margin-bottom:8px;padding:0}
 .seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .seg input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.seg label{-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 6px;border:1px solid #d6dee8;border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .15s,border-color .15s,color .15s}
+.seg label{-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 6px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);font-size:15px;font-weight:600;color:var(--text);cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .15s,border-color .15s,color .15s}
 .seg label .dot{width:8px;height:8px;border-radius:50%;flex:none}
-.seg .p-low .dot{background:#94a3b8}.seg .p-medium .dot{background:#0ea5e9}.seg .p-high .dot{background:#f59e0b}.seg .p-critical .dot{background:#ef4444}
-.seg input:checked+label{border-color:#0284c7;background:var(--action-soft);color:var(--action-hover)}
+.seg .p-low .dot{background:var(--text-muted)}.seg .p-medium .dot{background:var(--chart-2)}.seg .p-high .dot{background:var(--soon)}.seg .p-critical .dot{background:var(--problem)}
+.seg input:checked+label{border-color:var(--action);background:var(--action-soft);color:var(--action-hover)}
 .seg input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
 .quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
-.quick button{-webkit-tap-highlight-color:transparent;min-height:44px;padding:0 4px;white-space:nowrap;border-radius:999px;border:1px solid #d6dee8;background:#fff;font:inherit;font-size:15px;font-weight:600;color:#334155;cursor:pointer;touch-action:manipulation}
-.quick button[aria-pressed="true"]{border-color:#0284c7;background:var(--action-soft);color:var(--action-hover)}
+.quick button{-webkit-tap-highlight-color:transparent;min-height:44px;padding:0 4px;white-space:nowrap;border-radius:999px;border:1px solid var(--field-border);background:var(--surface);font:inherit;font-size:15px;font-weight:600;color:var(--text);cursor:pointer;touch-action:manipulation}
+.quick button[aria-pressed="true"]{border-color:var(--action);background:var(--action-soft);color:var(--action-hover)}
 .field-error{margin-top:6px}
 .save-bar{margin-top:22px}
 .save-bar .btn{min-height:52px;font-size:16px}
 .save-bar .btn[disabled]{opacity:.7;cursor:progress}
-.show-how .how-hint{font-size:14px;color:#64748b;margin:-2px 0 10px}
+.show-how .how-hint{font-size:14px;color:var(--text-muted);margin:-2px 0 10px}
 .how-actions{display:flex;flex-wrap:wrap;gap:8px}
-.how-btn{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 14px;border:1px solid #d6dee8;border-radius:12px;background:#fff;font:inherit;font-size:15px;font-weight:600;color:#0f172a;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-.how-btn .how-ic{width:20px;height:20px;color:#0284c7;flex:none}
+.how-btn{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 14px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);font:inherit;font-size:15px;font-weight:600;color:var(--text);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.how-btn .how-ic{width:20px;height:20px;color:var(--action);flex:none}
 .how-btn input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .how-btn:focus-within{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
 .how-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:10px}
 .how-list:empty{display:none}
-.how-item{position:relative;border-radius:12px;overflow:hidden;background:#f1f5f9;aspect-ratio:1}
+.how-item{position:relative;border-radius:12px;overflow:hidden;background:var(--fill);aspect-ratio:1}
 .how-item img,.how-item video{width:100%;height:100%;object-fit:cover;display:block}
-.how-item .tag{position:absolute;left:6px;bottom:6px;font-size:13px;font-weight:700;background:rgba(15,23,42,.72);color:#fff;border-radius:6px;padding:2px 6px}
-.how-item.bad{outline:2px solid #ef4444}
-.how-item .bad-msg{position:absolute;inset:auto 0 0 0;background:#fee2e2;color:var(--problem);font-size:13px;font-weight:600;padding:4px 6px}
-.how-x{position:absolute;top:4px;right:4px;width:44px;height:44px;border:0;border-radius:16px;background:rgba(15,23,42,.72);color:#fff;font-size:18px;line-height:1;cursor:pointer}
+.how-item .tag{position:absolute;left:6px;bottom:6px;font-size:13px;font-weight:700;background:rgba(15,23,42,.72);color:white;border-radius:6px;padding:2px 6px}
+.how-item.bad{outline:2px solid var(--problem)}
+.how-item .bad-msg{position:absolute;inset:auto 0 0 0;background:var(--problem-soft);color:var(--problem);font-size:13px;font-weight:600;padding:4px 6px}
+.how-x{position:absolute;top:4px;right:4px;width:44px;height:44px;border:0;border-radius:16px;background:rgba(15,23,42,.72);color:white;font-size:18px;line-height:1;cursor:pointer}
 .how-links .link-row{display:grid;grid-template-columns:1fr 34%;gap:6px;margin-top:8px;position:relative;padding-right:50px}
-.how-links .link-row .how-x{top:6px;right:0;background:#e2e8f0;color:#334155}
+.how-links .link-row .how-x{top:6px;right:0;background:var(--fill);color:var(--text)}
 .how-limit{font-size:13px;color:var(--muted);margin:8px 0 0}
-.upload-bar{height:4px;border-radius:2px;background:#e2e8f0;overflow:hidden;margin-top:8px}
-.upload-bar span{display:block;height:100%;width:0;background:#0284c7;transition:width .2s}
+.upload-bar{height:4px;border-radius:2px;background:var(--fill);overflow:hidden;margin-top:8px}
+.upload-bar span{display:block;height:100%;width:0;background:var(--action);transition:width .2s}
 @media (max-width:600px){
-  .save-bar{position:sticky;bottom:0;z-index:5;margin:22px -18px -24px;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid #e5eaf1;border-radius:0 0 20px 20px}
+  .save-bar{position:sticky;bottom:0;z-index:5;margin:22px -18px -24px;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--line);border-radius:0 0 20px 20px}
   html body:has(.save-bar) .fb-fab{bottom:calc(112px + env(safe-area-inset-bottom,0px))}
   .seg label{font-size:14px;padding:0 4px}
   .quick button{font-size:14px}
 }
 @media (max-width:360px){.seg,.quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(prefers-color-scheme:dark){
-  .add-task legend,.show-how .how-hint,.how-limit{color:#b2b2ba}
-  .seg label,.quick button,.how-btn{background:#26262a;color:#f5f5f7;border-color:#45454a}
-  .seg input:checked+label,.quick button[aria-pressed="true"]{background:#233756;color:#bfdbfe}
-  .how-btn .how-ic{color:#93c5fd}
-  .save-bar{background:#1c1c1e;border-color:#45454a}
-}
 </style>
 {{ template "workspace_form_theme" }}
 </head>
