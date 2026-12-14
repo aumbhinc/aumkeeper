@@ -35,6 +35,7 @@ func TestTimeclockFlow(t *testing.T) {
 
 	repos := repository.New(pool)
 	acct := newAccount(t, ctx, pool, "owner@example.com")
+	acct.Role = domain.RoleOwner // only owners and admins clock other people (#701)
 	staffRepo := repository.NewStaffRepository(repos)
 	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
 		WorkspaceID: acct.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
