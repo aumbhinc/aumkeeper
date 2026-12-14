@@ -1,15 +1,14 @@
 {{ define "store_pad" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-.sp{--sp-bg:#f4f6fa;--sp-card:#fff;--sp-text:#0b0c0e;--sp-muted:#5f6672;--sp-key:#eef1f6;--sp-key-on:#dfe5ee;--sp-tint:var(--action);--sp-err:#b42318;--sp-ok:var(--done);
+.sp{--sp-bg:var(--canvas);--sp-card:var(--surface);--sp-text:var(--text);--sp-muted:var(--text-muted);--sp-key:var(--fill);--sp-key-on:var(--line);--sp-tint:var(--action);--sp-err:var(--problem);--sp-ok:var(--done);
   min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:var(--sp-bg);color:var(--sp-text);
   font-family:var(--font);padding:24px 16px;box-sizing:border-box;
   -webkit-user-select:none;user-select:none;touch-action:manipulation}
-@media (prefers-color-scheme:dark){.sp{--sp-bg:#0f0f11;--sp-card:#1c1c1e;--sp-text:#f5f5f7;--sp-muted:#a1a1a6;--sp-key:#2c2c2e;--sp-key-on:#3a3a3c;--sp-tint:#78adff;--sp-err:#ff8a80;--sp-ok:#86efac}}
 .sp-card{width:100%;max-width:380px;text-align:center}
 .sp-clock{font-size:15px;color:var(--sp-muted);margin:0 0 4px;font-variant-numeric:tabular-nums}
 .sp-biz{font-size:24px;font-weight:700;margin:0 0 4px}
@@ -35,11 +34,11 @@
 .sp-help{font-size:14px;color:var(--sp-muted);margin:22px 0 0;line-height:1.5}
 .sp-help a{color:var(--sp-tint)}
 .sp-nojs input{font-size:28px;text-align:center;letter-spacing:12px;width:180px;padding:10px;border-radius:12px;border:1px solid var(--sp-muted)}
-.sp-nojs button{display:block;margin:12px auto 0;font-size:18px;padding:12px 28px;border-radius:12px;border:0;background:var(--sp-tint);color:#fff}
+.sp-nojs button{display:block;margin:12px auto 0;font-size:18px;padding:12px 28px;border-radius:12px;border:0;background:var(--sp-tint);color:var(--on-action)}
 .sp-info{background:var(--sp-card);border-radius:20px;padding:28px 22px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .sp-info h1{font-size:22px;margin:0 0 10px}
 .sp-info p{color:var(--sp-muted);line-height:1.5;margin:0 0 14px}
-.sp-info a.btn{display:inline-block;background:var(--sp-tint);color:#fff;padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:600}
+.sp-info a.btn{display:inline-block;background:var(--sp-tint);color:var(--on-action);padding:13px 22px;border-radius:12px;text-decoration:none;font-weight:600}
 </style>
 </head>
 <body class="sp">

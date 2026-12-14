@@ -1,15 +1,15 @@
 {{ define "data" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
-.danger-zone{border:1px solid #f3c6c6}
-.danger-zone h2{color:#b42318}
+.danger-zone{border:1px solid color-mix(in srgb,var(--problem) 30%,transparent)}
+.danger-zone h2{color:var(--problem)}
 .confirm-row{display:grid;gap:8px;margin:12px 0}
-.confirm-row input{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid #d0d5dd;border-radius:10px}
-.btn-danger{background:#b42318;color:#fff;border:0}
-.facts{margin:8px 0 14px;padding-left:20px;color:#475467}
+.confirm-row input{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px}
+.btn-danger{background:var(--problem);color:var(--on-status);border:0}
+.facts{margin:8px 0 14px;padding-left:20px;color:var(--text-muted)}
 </style>
 </head>
 <body>
