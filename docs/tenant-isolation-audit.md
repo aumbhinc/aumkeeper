@@ -20,3 +20,46 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Mutations | Cross-origin requests and read-only accounts cannot mutate protected data |
 
 Use two independent synthetic tenants, never production customer records. Assert both response denial and unchanged database state. Record test names and CI evidence for each row before closing #140. Route middleware alone does not prove repository isolation.
+
+## Verified role matrix (#547)
+
+`TestRoleMatrix` (`cmd/myapp/role_matrix_test.go`) drives the real router (`buildRoutes`) with one session per role on a real Postgres. It runs every read twice: during the trial, and after the trial ends. Every refused save is also checked in the database. Keep this table and the test in step.
+
+Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff member signed in with a PIN on A's store device; **B**, the owner of business B using A's record IDs; and **Staff**, AumKeeper staff listed in `ADMIN_EMAILS`.
+
+| Route (GET) | Owner | Admin | Member | PIN | B with A's IDs |
+|---|---|---|---|---|---|
+| `/ledger`, `/ledger?format=csv` | 200 | 200 | 403 | → My day | own ledger only |
+| `/payroll` | 200 | 200 | 403 | → My day | — |
+| `/timesheet`, `?format=csv` (hours, no pay) | 200 | 200 | 200 | → My day | — |
+| `/timesheet/review`, `/staff/review` | 200 | 200 | 403 | → My day | — |
+| `/cash-drawer` | 200 | 200 | 403 | → My day | — |
+| `/data` | 200 | 200 | 200 | → My day | — |
+| `/data/export.zip` | 200 | 200 | 403 | → My day | own data only (`TestExportAndDeleteBusiness`) |
+| `/data/audit` | 200 | 403 | 403 | → My day | — |
+| `/executive` | 200 | 200 | **403** (was 200) | → My day | own figures only |
+| `/executive/export.csv` | 200 | 200 | 403 | → My day | — |
+| `/products/catalog.pdf` (no costs) | 200 | 200 | 200 | → My day | — |
+| `/team`, `/billing`, `/invoices` | 200 | 200 | 200 | → My day | own records only |
+| `/invoices/{id}.pdf`, `/orders/{id}/receipt` | 200 | 200 | 200 | → My day | 404 |
+| `/customers/{id}/statement` | 200 | 200 | 403 | → My day | 404 |
+| `/customers/{id}`, `/products/{id}` | 200 | 200 | 200 | → My day | 404 |
+| `/admin`, `/admin/users`, `/admin/growth`, `/admin/businesses.csv`, `/admin/billing`, `/admin/feedback` | 404 | 404 | 404 | → My day | 404 (Staff: 200) |
+
+Saves (POST), all checked against the database:
+
+| Attempt | Result |
+|---|---|
+| Member: invite, change a role, remove someone | `/team?err=forbidden`, nothing changes |
+| Member: billing portal, cancel a plan order | `/billing?err=forbidden` |
+| Member: ledger add or delete, cash drawer, payroll, invoice reminders, delete the business | 403, nothing changes |
+| Admin: demote or remove the owner | `/team?err=…`, owner unchanged |
+| Admin: delete the business | 403 |
+| PIN: ledger, team invite, delete business, billing, invoice payment, add customer | 403, nothing changes |
+| B: record or remove a payment on A's invoice, void it, delete A's ledger entry, remove or demote A's people | refused, A's rows unchanged |
+
+After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as in tests): every read and download above gives the same answer as during the trial, for every role. Owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) go to `/dashboard?plan=ended` and change nothing. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Note: while `domain.EarlyAccess` is on in production, no trial ends, so the read-only state is reached only by a canceled plan.
+
+Gap found and fixed with this test: members could open `/executive`, which shows sales, gross profit (from costs), collections and outstanding invoices, none of which members see elsewhere. It is now owners and admins only, like the ledger, and the Reports menu item is hidden for members.
+
+Still open (see #547): members can void unpaid invoices and remove recorded invoice payments, which is a money reversal that owners and admins alone may do for sales. `/data/time-zone` accepts a change from the owner after the trial ends (it isn't behind `RequireWritable`).
