@@ -1215,6 +1215,9 @@ type TimeClockView struct {
 	Unavailable bool
 	// SelectedID preselects a staff member (after a clock action).
 	SelectedID int
+	// CanClock: the viewer may clock people in and out (owners and
+	// admins). Members clock themselves from My day.
+	CanClock bool
 	// Notice / Error are one-line messages from the last action.
 	Notice string
 	Error  string
@@ -1492,6 +1495,8 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	// CanClock: the viewer may clock staff in and out from this page.
+	CanClock bool
 }
 
 // FeedbackAdminView is AumKeeper's own team's inbox of in-app feedback.

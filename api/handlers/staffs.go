@@ -58,6 +58,9 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if acct, ok := AccountFrom(r.Context()); ok {
 		data.StaffCanManage = acct.CanManageTeam()
 	}
+	// Members see who is on the clock but clock only themselves, from My
+	// day (issue 701).
+	data.StaffSummary.CanClock = canManage(r)
 
 	if h.StaffService == nil {
 		data.StaffUnavailable = true

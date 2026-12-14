@@ -35,6 +35,7 @@ func TestTimeclockFlow(t *testing.T) {
 
 	repos := repository.New(pool)
 	acct := newAccount(t, ctx, pool, "owner@example.com")
+	acct.Role = domain.RoleOwner // only owners and admins clock other people (#701)
 	staffRepo := repository.NewStaffRepository(repos)
 	_, err := services.NewStaffService(staffRepo).CreateStaff(ctx, domain.Staff{
 		WorkspaceID: acct.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
@@ -203,4 +204,98 @@ func asAccount(acct domain.Account, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(handlers.WithAccount(r.Context(), acct)))
 	})
+}
+
+// Hours feed payroll: a team member can see the time clock but cannot clock
+// anyone in or out from it (they use My day), and nobody can open a shift
+// for inactive staff (issue 701).
+func TestTimeclockRoles(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_timeclock_roles")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	owner := newAccount(t, ctx, pool, "roles-owner@example.com")
+	owner.Role = domain.RoleOwner
+	member := owner
+	member.Role = domain.RoleMember
+	staffRepo := repository.NewStaffRepository(repos)
+	staffSvc := services.NewStaffService(staffRepo)
+	jane, err := staffSvc.CreateStaff(ctx, domain.Staff{
+		WorkspaceID: owner.Workspace.ID, FirstName: "Jane", LastName: "Doe", Role: "Cashier",
+		Email: "roles-jane@example.com", PhoneNumber: "555-123-4567",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := staffSvc.CreateStaff(ctx, domain.Staff{
+		WorkspaceID: owner.Workspace.ID, FirstName: "Gone", LastName: "Away", Role: "Cashier",
+		Email: "roles-gone@example.com", PhoneNumber: "555-123-4568",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE staff SET status = 'inactive' WHERE id = $1", gone.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	renderer := render.NewRenderer(loadTemplates(t), false)
+	clock := services.NewTimeClockService(staffRepo, repository.NewTimeEntryRepository(repos))
+	post := func(as domain.Account, staffID int, action string) string {
+		t.Helper()
+		form := url.Values{"staff_id": {itoa(staffID)}, "action": {action}}
+		req := httptest.NewRequest(http.MethodPost, "/timeclock", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		asAccount(as, handlers.NewTimeClockHandler(renderer, clock)).ServeHTTP(rec, req)
+		return rec.Header().Get("Location")
+	}
+	shifts := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM time_entries").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	if loc := post(member, jane.ID, "in"); !strings.Contains(loc, "err=self") {
+		t.Fatalf("member clocking someone in: %q", loc)
+	}
+	if n := shifts(); n != 0 {
+		t.Fatalf("a member opened a shift: %d", n)
+	}
+	rec := httptest.NewRecorder()
+	asAccount(member, handlers.NewTimeClockHandler(renderer, clock)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/timeclock?err=self", nil))
+	body := rec.Body.String()
+	for _, want := range []string{"Clock yourself in or out from My day", `<div class="clock-buttons" hidden>`, `href="/myday"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("member time clock page missing %q", want)
+		}
+	}
+
+	if loc := post(owner, gone.ID, "in"); !strings.Contains(loc, "err=unknown") {
+		t.Fatalf("clocking in inactive staff: %q", loc)
+	}
+	if n := shifts(); n != 0 {
+		t.Fatalf("inactive staff got a shift: %d", n)
+	}
+	if loc := post(owner, jane.ID, "in"); !strings.Contains(loc, "msg=in") {
+		t.Fatalf("owner clock in: %q", loc)
+	}
+	if loc := post(member, jane.ID, "out"); !strings.Contains(loc, "err=self") {
+		t.Fatalf("member clocking someone out: %q", loc)
+	}
+	// A shift left open by someone made inactive can still be closed.
+	if _, err := pool.Exec(ctx, "UPDATE staff SET status = 'inactive' WHERE id = $1", jane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if loc := post(owner, jane.ID, "out"); !strings.Contains(loc, "msg=out") {
+		t.Fatalf("closing an inactive person's open shift: %q", loc)
+	}
 }
