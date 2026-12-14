@@ -25,8 +25,11 @@ type AssistantDraft struct {
 	OrderID     int
 	PostedBy    int
 	PostedAt    *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Approval is what was approved when the draft was posted: actor,
+	// version, priced lines, totals and the resulting order (#567).
+	Approval  json.RawMessage
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Draft statuses.
@@ -48,12 +51,12 @@ type AssistantDrafts struct{ repos *Repositories }
 func NewAssistantDrafts(r *Repositories) *AssistantDrafts { return &AssistantDrafts{repos: r} }
 
 const draftColumns = `id, workspace_id, COALESCE(created_by, 0), kind, payload, version, status, client_token,
-	COALESCE(order_id, 0), COALESCE(posted_by, 0), posted_at, created_at, updated_at`
+	COALESCE(order_id, 0), COALESCE(posted_by, 0), posted_at, approval, created_at, updated_at`
 
 func scanDraft(row pgx.Row) (AssistantDraft, error) {
 	var d AssistantDraft
 	err := row.Scan(&d.ID, &d.WorkspaceID, &d.CreatedBy, &d.Kind, &d.Payload, &d.Version, &d.Status, &d.ClientToken,
-		&d.OrderID, &d.PostedBy, &d.PostedAt, &d.CreatedAt, &d.UpdatedAt)
+		&d.OrderID, &d.PostedBy, &d.PostedAt, &d.Approval, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AssistantDraft{}, ErrNotFound
 	}
@@ -130,14 +133,16 @@ func (s *AssistantDrafts) Release(ctx context.Context, ws, id, version int) erro
 	return err
 }
 
-// MarkPosted records the order a draft placed. It is idempotent for the
-// same order; a draft posted to another order, cancelled or edited past
-// version is ErrDraftChanged.
-func (s *AssistantDrafts) MarkPosted(ctx context.Context, ws, id, version, orderID, by int) (AssistantDraft, error) {
+// MarkPosted records the order a draft placed and what was approved. It is
+// idempotent for the same order; a draft posted to another order,
+// cancelled or edited past version is ErrDraftChanged. The approval is
+// written once: a repeat keeps the first.
+func (s *AssistantDrafts) MarkPosted(ctx context.Context, ws, id, version, orderID, by int, approval json.RawMessage) (AssistantDraft, error) {
 	d, err := scanDraft(s.repos.DB.QueryRow(ctx, `
-		UPDATE assistant_drafts SET status = 'posted', order_id = $4, posted_by = NULLIF($5, 0), posted_at = NOW(), updated_at = NOW()
+		UPDATE assistant_drafts SET status = 'posted', order_id = $4, posted_by = NULLIF($5, 0), posted_at = NOW(),
+			approval = $6, updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status IN ('pending', 'posting')
-		RETURNING `+draftColumns, ws, id, version, orderID, by))
+		RETURNING `+draftColumns, ws, id, version, orderID, by, approval))
 	if errors.Is(err, ErrNotFound) {
 		if cur, gerr := s.Get(ctx, ws, id); gerr == nil && cur.Status == DraftPosted && cur.OrderID == orderID {
 			return cur, nil
@@ -145,4 +150,16 @@ func (s *AssistantDrafts) MarkPosted(ctx context.Context, ws, id, version, order
 		return AssistantDraft{}, ErrDraftChanged
 	}
 	return d, err
+}
+
+// MemberRole returns userID's current role in workspace ws, read at the
+// moment of the call rather than from the session, or ErrNotFound if they
+// are not a member any more.
+func (s *AssistantDrafts) MemberRole(ctx context.Context, ws, userID int) (string, error) {
+	var role string
+	err := s.repos.DB.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, userID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return role, err
 }

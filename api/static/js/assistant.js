@@ -447,7 +447,7 @@
           lines: qtys.map(function (x) { return { product_id: x.id, name: "", quantity: parseInt(x.input.value, 10) || 0 }; })
         }, update, "Updating…");
       });
-      confirm.addEventListener("click", function () { post(d.id, "/confirm", { version: d.version }, confirm, "Recording…"); });
+      confirm.addEventListener("click", function () { post(d.id, "/confirm", { version: d.version, quote: d.quote }, confirm, "Recording…"); });
       cancel.addEventListener("click", function () { post(d.id, "/cancel", { version: d.version }, cancel, "Cancelling…"); });
     }
 

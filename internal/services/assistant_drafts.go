@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +35,8 @@ type DraftStore interface {
 	Cancel(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
 	Claim(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
 	Release(ctx context.Context, ws, id, version int) error
-	MarkPosted(ctx context.Context, ws, id, version, orderID, by int) (repository.AssistantDraft, error)
+	MarkPosted(ctx context.Context, ws, id, version, orderID, by int, approval json.RawMessage) (repository.AssistantDraft, error)
+	MemberRole(ctx context.Context, ws, userID int) (string, error)
 }
 
 // SalePreview is what the owner reviews: every line with its server price
@@ -55,6 +58,11 @@ type SalePreview struct {
 	OrderID    int      `json:"order_id,omitempty"`
 	OrderHref  string   `json:"order_href,omitempty"`
 	Payments   []string `json:"payments"` // allowed payment keys
+	// Quote fingerprints exactly what the owner sees: version, payment,
+	// every line's product, quantity and unit price, and the totals.
+	// Confirming must send it back, so a price that changed after the
+	// preview is caught instead of charged.
+	Quote string `json:"quote"`
 }
 
 // PreviewLine is one product line.
@@ -174,23 +182,76 @@ func (s *SaleDrafts) Cancel(ctx context.Context, ws, id, version int) (SalePrevi
 	return s.preview(ctx, row)
 }
 
-// Confirm places the sale for the exact draft version the owner approved.
-// by is the signed-in user, checked again by the caller's session. A draft
+// Approval is one confirmation: the exact draft version and quote the
+// owner saw, and who confirmed it (the signed-in user).
+type Approval struct {
+	Version int
+	Quote   string
+	By      domain.User
+}
+
+// approvalRecord is what is stored with a posted draft for audit.
+type approvalRecord struct {
+	ApprovedBy int           `json:"approved_by"`
+	Version    int           `json:"version"`
+	Quote      string        `json:"quote"`
+	Payment    string        `json:"payment"`
+	Customer   string        `json:"customer,omitempty"`
+	Lines      []PreviewLine `json:"lines"`
+	Subtotal   int64         `json:"subtotal"`
+	Tax        int64         `json:"tax"`
+	Total      int64         `json:"total"`
+	OrderID    int           `json:"order_id"`
+}
+
+var (
+	errNotYourDraft = &DraftError{Message: "Only the person who asked for this sale can confirm it."}
+	errNoPermission = &DraftError{Message: "Your account cannot record sales here."}
+)
+
+// Confirm places the sale for the exact draft version and quote the owner
+// approved. The approval is bound to the draft's own workspace, to the
+// person who made the draft and to their role at this moment. A draft
 // already posted returns its order: retries and double taps get one sale.
 // Stale prices, short stock or an edit meanwhile return a *DraftError and
-// leave the draft pending.
-func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain.User) (SalePreview, error) {
+// leave the draft pending. The sale itself is one transaction
+// (OrderService.CreateSale): a failure part way leaves nothing behind.
+func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SalePreview, error) {
 	row, err := s.get(ctx, ws, id)
 	if err != nil {
 		return SalePreview{}, err
+	}
+	if row.CreatedBy != 0 && row.CreatedBy != a.By.ID {
+		return SalePreview{}, errNotYourDraft
+	}
+	// Recheck permission now, not from the session that loaded the page.
+	switch role, err := s.Drafts.MemberRole(ctx, ws, a.By.ID); {
+	case errors.Is(err, repository.ErrNotFound):
+		return SalePreview{}, errNoPermission
+	case err != nil:
+		return SalePreview{}, err
+	case role != domain.RoleOwner && role != domain.RoleAdmin && role != domain.RoleMember:
+		return SalePreview{}, errNoPermission
 	}
 	switch {
 	case row.Status == repository.DraftPosted:
 		return s.preview(ctx, row) // already done: same result
 	case row.Status == repository.DraftCancelled:
 		return SalePreview{}, &DraftError{Message: "This draft was cancelled. Ask again to start a new one."}
-	case row.Version != version:
+	case row.Version != a.Version:
 		return SalePreview{}, errDraftChanged
+	}
+	if row.Status == repository.DraftPosting {
+		// An earlier confirmation may have placed the sale and lost its
+		// connection before recording it: finish that one, whatever the
+		// stock or prices say now.
+		placed, err := s.Orders.PlacedWith(ctx, ws, row.ClientToken)
+		if err != nil {
+			return SalePreview{}, err
+		}
+		if placed != 0 {
+			return s.markPosted(ctx, row, placed, a)
+		}
 	}
 	pv, err := s.preview(ctx, row)
 	if err != nil {
@@ -199,8 +260,12 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain
 	if len(pv.Missing) > 0 {
 		return SalePreview{}, &DraftError{Message: strings.Join(pv.Missing, " ")}
 	}
+	if a.Quote != pv.Quote {
+		return SalePreview{}, &DraftError{Stale: true, Message: fmt.Sprintf(
+			"Prices changed since you checked. The total is now $%.2f. Check the sale again, then confirm.", domain.Dollars(pv.Total))}
+	}
 	// Lock the draft against edits while the sale is placed.
-	row, err = s.Drafts.Claim(ctx, ws, id, version)
+	row, err = s.Drafts.Claim(ctx, ws, id, a.Version)
 	if errors.Is(err, repository.ErrDraftChanged) {
 		return s.settled(ctx, ws, id)
 	}
@@ -217,7 +282,7 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain
 	}
 	in := SaleInput{Payments: []PaymentInput{{Amount: domain.Dollars(pv.Total), Method: d.Payment}}}
 	orderID := 0
-	created, err := s.Orders.CreateSale(ctx, order, in, by)
+	created, err := s.Orders.CreateSale(ctx, order, in, a.By)
 	var placed *AlreadyPlacedError
 	var field *FieldError
 	switch {
@@ -227,7 +292,7 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain
 		orderID = placed.OrderID
 	case errors.As(err, &field):
 		// Nothing was placed: prices, stock or products changed.
-		if rerr := s.Drafts.Release(ctx, ws, id, version); rerr != nil {
+		if rerr := s.Drafts.Release(ctx, ws, id, a.Version); rerr != nil {
 			return SalePreview{}, rerr
 		}
 		return SalePreview{}, &DraftError{Message: field.Msg, Stale: true}
@@ -236,11 +301,29 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id, version int, by domain
 		// and confirming again resumes safely with the same one-time key.
 		return SalePreview{}, err
 	}
-	row, err = s.Drafts.MarkPosted(ctx, ws, id, version, orderID, by.ID)
+	return s.markPosted(ctx, row, orderID, a)
+}
+
+// markPosted records the order a confirmation placed, with what was
+// approved, and returns the posted preview.
+func (s *SaleDrafts) markPosted(ctx context.Context, row repository.AssistantDraft, orderID int, a Approval) (SalePreview, error) {
+	pv, err := s.preview(ctx, row)
 	if err != nil {
 		return SalePreview{}, err
 	}
-	return s.preview(ctx, row)
+	rec, err := json.Marshal(approvalRecord{ApprovedBy: a.By.ID, Version: row.Version, Quote: a.Quote, Payment: pv.Payment,
+		Customer: pv.Customer, Lines: pv.Lines, Subtotal: pv.Subtotal, Tax: pv.Tax, Total: pv.Total, OrderID: orderID})
+	if err != nil {
+		return SalePreview{}, err
+	}
+	posted, err := s.Drafts.MarkPosted(ctx, row.WorkspaceID, row.ID, row.Version, orderID, a.By.ID, rec)
+	if errors.Is(err, repository.ErrDraftChanged) {
+		return s.settled(ctx, row.WorkspaceID, row.ID)
+	}
+	if err != nil {
+		return SalePreview{}, err
+	}
+	return s.preview(ctx, posted)
 }
 
 // settled answers a confirmation that lost a race: the draft is posted
@@ -323,7 +406,19 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		}
 	}
 	pv.CanConfirm = row.Status == repository.DraftPending && len(pv.Missing) == 0
+	pv.Quote = quote(row.Version, pv)
 	return pv, nil
+}
+
+// quote fingerprints what a preview shows, for Approval.Quote.
+func quote(version int, pv SalePreview) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "v%d|%s|", version, pv.Payment)
+	for _, l := range pv.Lines {
+		fmt.Fprintf(h, "%d:%d:%d|", l.ProductID, l.Quantity, l.Unit)
+	}
+	fmt.Fprintf(h, "%d|%d|%d", pv.Subtotal, pv.Tax, pv.Total)
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 func validPaymentKey(key string) bool {
