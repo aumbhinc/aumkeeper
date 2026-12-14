@@ -123,7 +123,7 @@ func TestPOSJournalCashWithChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, WalkIn: true, ClientToken: "pos-536",
+	o, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, OrderDate: f.day, CreatedBy: f.actor, Status: domain.OrderStatusOpen, WalkIn: true, ClientToken: "pos-536",
 		Items: []domain.OrderItem{{ProductID: soap.ID, Quantity: 2}}},
 		[]domain.InvoicePayment{{Amount: 18.90, Method: domain.PayCash, Note: "Cash handed over $20.00, change $1.10"}}, f.actor.ID, f.day)
 	if err != nil {
@@ -159,7 +159,7 @@ func TestPOSJournalCashWithChange(t *testing.T) {
 	}
 
 	// A retry with the same one-time key leaves one sale and one journal.
-	_, err = f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, WalkIn: true, ClientToken: "pos-536",
+	_, err = f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, OrderDate: f.day, CreatedBy: f.actor, Status: domain.OrderStatusOpen, WalkIn: true, ClientToken: "pos-536",
 		Items: []domain.OrderItem{{ProductID: soap.ID, Quantity: 2}}},
 		[]domain.InvoicePayment{{Amount: 18.90, Method: domain.PayCash}}, f.actor.ID, f.day)
 	var placed *ErrAlreadyPlaced
@@ -181,7 +181,7 @@ func TestPOSJournalSplitTender(t *testing.T) {
 		t.Fatal(err)
 	}
 	crate := f.product(t, f.ws, "CRATE", 642, 400)
-	o, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, WalkIn: true, ClientToken: "pos-571",
+	o, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, OrderDate: f.day, CreatedBy: f.actor, Status: domain.OrderStatusOpen, WalkIn: true, ClientToken: "pos-571",
 		Items: []domain.OrderItem{{ProductID: crate.ID, Quantity: 2}}},
 		[]domain.InvoicePayment{{Amount: 500, Method: domain.PayCash}, {Amount: 500, Method: domain.PayZelle}, {Amount: 284, Method: domain.PayCard}},
 		f.actor.ID, f.day)
@@ -220,7 +220,7 @@ func TestPOSJournalAmountDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	o, err := createOrder(ctx, tx, domain.Order{WorkspaceID: f.ws.ID, CustomerID: c.ID, Items: []domain.OrderItem{{ProductID: crate.ID, Quantity: 2}}})
+	o, err := createOrder(ctx, tx, domain.Order{WorkspaceID: f.ws.ID, OrderDate: f.day, CreatedBy: f.actor, Status: domain.OrderStatusOpen, CustomerID: c.ID, Items: []domain.OrderItem{{ProductID: crate.ID, Quantity: 2}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestPOSJournalAtomic(t *testing.T) {
 		return f.count(t, `SELECT stock_quantity FROM products WHERE id = $1`, tea.ID)
 	}
 	sale := func(token string, items []domain.OrderItem, pays []domain.InvoicePayment) error {
-		_, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, WalkIn: true, ClientToken: token, Items: items}, pays, f.actor.ID, f.day)
+		_, err := f.orders.CreateSale(ctx, domain.Order{WorkspaceID: f.ws.ID, OrderDate: f.day, CreatedBy: f.actor, Status: domain.OrderStatusOpen, WalkIn: true, ClientToken: token, Items: items}, pays, f.actor.ID, f.day)
 		return err
 	}
 	pay := func(dollars float64) []domain.InvoicePayment {
