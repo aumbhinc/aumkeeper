@@ -10,7 +10,7 @@ import (
 // tokens.css. A home-made dark palette on top of the tokens is how pages
 // drifted apart before (issue 147), so these pages may not bring one back.
 func TestDarkReadyPagesHaveNoOwnDarkPalette(t *testing.T) {
-	for _, page := range []string{"templates/tasks.html", "templates/schedule.html"} {
+	for _, page := range []string{"templates/tasks.html", "templates/schedule.html", "templates/performance.html", "templates/performance_review.html", "templates/performance_staff.html"} {
 		b, err := os.ReadFile(page)
 		if err != nil {
 			t.Fatal(err)
