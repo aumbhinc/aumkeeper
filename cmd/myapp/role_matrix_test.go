@@ -207,7 +207,6 @@ func TestRoleMatrix(t *testing.T) {
 		check("platform admin", platformB, http.MethodGet, path, nil, ok)
 	}
 
-
 	// Business B's owner with A's record IDs: nothing to read...
 	for _, path := range []string{
 		"/invoices/" + invoiceID + ".pdf",
