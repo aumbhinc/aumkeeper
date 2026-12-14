@@ -1052,6 +1052,12 @@ type CustomerOrderRow struct {
 	InvoiceID     int
 	InvoiceCode   string
 	InvoiceStatus string
+	// InvoicePaid and InvoiceDue are set for a partly paid invoice.
+	InvoicePaid, InvoiceDue float64
+	// Returned is what was refunded or voided, tax included; Voided means
+	// the whole sale was voided. Both link to the receipt.
+	Returned float64
+	Voided   bool
 }
 
 // CustomerForm holds the add customer form's values.
