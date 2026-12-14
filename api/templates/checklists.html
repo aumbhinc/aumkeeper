@@ -1,19 +1,19 @@
 {{ define "checklists" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "checklist_styles" . }}
 <style>
 /* Keep daily progress above the checklist setup forms. */
-.cls-lead{color:var(--muted,#475569);margin:6px 0 0;max-width:60ch}
+.cls-lead{color:var(--text-muted);margin:6px 0 0;max-width:60ch}
 .cls-list{display:grid;gap:16px;margin-top:24px}
 .cls-list>h2{margin:0;font-size:18px}
 .cls-form{display:grid;gap:10px}
 .cls-form label{font-weight:600;font-size:14px}
-.cls-form input[type=text],.cls-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--border,#d6dee8);border-radius:12px;background:var(--surface,#fff);color:inherit}
+.cls-form input[type=text],.cls-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit}
 .cls-form textarea{min-height:180px;line-height:1.5;resize:vertical}
-.cls-hint{font-size:13px;color:var(--muted,#475569);margin:-4px 0 0}
+.cls-hint{font-size:13px;color:var(--text-muted);margin:-4px 0 0}
 .cls-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .cls-actions .btn{min-height:44px}
 .cls-remove{margin-left:auto}
@@ -30,8 +30,7 @@
 .cls-edit summary{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:600;cursor:pointer}
 .cls-edit[open] summary{margin-bottom:12px}
 .cls-edit .cls-meta{font-weight:400}
-.cls-meta{font-size:13px;color:var(--muted,#475569)}
-@media (prefers-color-scheme:dark){.cls-form input[type=text],.cls-form textarea{background:#2c2c2e;border-color:#3a3a3c}}
+.cls-meta{font-size:13px;color:var(--text-muted)}
 </style>
 </head>
 <body>
