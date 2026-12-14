@@ -27,11 +27,13 @@
 .product-form .picture .btn-primary:disabled{opacity:.6;cursor:default}
 .product-form .picture .field-hint{margin:8px 0}
 .product-form .picture [role=status]:not(:empty){padding:10px;background:var(--action-soft);color:var(--text);border-radius:10px;margin-top:12px}
-.product-form .card:has(>.master:not([open])){padding-block:10px}
+.product-form .card:not(.more-details):has(>.master:not([open])){padding-block:10px}
+.product-form .quick-card>.field-hint{margin:0 0 16px}
+.product-form #picture-again{margin:0 0 12px}
 .product-form .more-details>summary{font-weight:600;cursor:pointer;line-height:1.5;padding:10px 0;min-height:44px}
 .product-form .more-details>summary::marker{color:var(--action)}
 .product-form .more-details[open]>summary{margin-bottom:16px}
-.product-form .more-details>.picture{margin-bottom:16px}
+.product-form .more-details>.picture,.product-form .quick-card>.picture{margin-bottom:16px}
 @media(max-width:930px){
  .product-form{max-width:800px}
  .product-form .entry-layout{display:block}
@@ -85,13 +87,15 @@
 
   <form method="POST" action="/addproduct{{ if .ProductFromSale }}?next=order{{ end }}" enctype="multipart/form-data" novalidate>
     {{ template "record_form_error" .Errors }}
+    {{ if and .Errors (not (index .Errors "image")) }}<p class="field-hint" id="picture-again">If you chose a picture, choose it again before saving.</p>{{ end }}
 
     <div class="entry-layout"><div>
     {{ if .ProductFromSale }}
     {{/* From New Sale: the four fields a first sale needs come first; the rest waits in "More details". */}}
-    <div class="card">
+    <div class="card quick-card">
       <div class="card-header"><h2 class="card-title">What are you selling?</h2></div>
       <p class="field-hint">Name, price and stock are all a sale needs. Cost lets AumKeeper show your profit.</p>
+      {{ if .ProductPhotoAI }}{{ template "addproduct_photo" . }}{{ end }}
       <div class="form-grid">
         {{ template "addproduct_name" . }}
         {{ template "addproduct_price" . }}
@@ -101,9 +105,9 @@
       </div>
     </div>
     {{ $e := .Errors }}
-    <details class="card more-details"{{ if or (index $e "image") (index $e "barcodes") (index $e "sku") (index $e "brand") (index $e "category") (index $e "master") (index $e "wholesalePrice") (index $e "reorderLevel") }} open{{ end }}>
-      <summary>More details <span class="hint">(optional: photo, barcode, SKU, category)</span></summary>
-      {{ template "addproduct_photo" . }}
+    <details class="card more-details"{{ if or (and (index $e "image") (not .ProductPhotoAI)) (index $e "barcodes") (index $e "sku") (index $e "brand") (index $e "category") (index $e "master") (index $e "wholesalePrice") (index $e "reorderLevel") }} open{{ end }}>
+      <summary>More details <span class="hint">(optional: {{ if not .ProductPhotoAI }}photo, {{ end }}barcode, SKU, category)</span></summary>
+      {{ if not .ProductPhotoAI }}{{ template "addproduct_photo" . }}{{ end }}
       <div class="form-grid">
         {{ template "addproduct_barcode" . }}
         {{ template "addproduct_sku" . }}
@@ -261,7 +265,6 @@
           <script defer src="/static/js/product-photo.js"></script>
           {{ end }}
           {{ with index .Errors "image" }}<div class="error-msg" id="image-error">{{ . }}</div>{{ end }}
-          {{ if and .Errors (not (index .Errors "image")) }}<span class="field-hint">If you chose a picture, choose it again before saving.</span>{{ end }}
         </div>
       </div>
 {{ end }}

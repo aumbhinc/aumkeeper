@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aumkeeper/api"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -116,6 +117,9 @@ func TestAddProductFromSaleOpensMoreDetailsOnItsErrors(t *testing.T) {
 	if !strings.Contains(body, moreDetailsClosed) {
 		t.Error("missing price and stock should leave More details closed")
 	}
+	// The "choose the picture again" hint sits by the error summary, not
+	// inside the closed section.
+	inOrder(t, body, `role="alert"`, `id="picture-again"`, "choose it again", `What are you selling?`, moreDetailsClosed)
 	inOrder(t, body, `role="alert"`, `value="Breakfast Tea"`,
 		`aria-invalid="true" aria-describedby="price-error"`, "Enter the selling price",
 		`aria-invalid="true" aria-describedby="stockQuantity-error"`, "Enter at least 1 in stock")
@@ -190,5 +194,32 @@ func TestAddProductPictureOverRequestLimit(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+}
+
+// With photo fill on, the photo and "Fill from photo" stay in the first
+// card from New Sale; snap a picture, let Claude fill the fields, save.
+func TestAddProductFromSaleKeepsPhotoFillVisible(t *testing.T) {
+	h := addProductPage(t).(*AddProductHandler)
+	h.PhotoAI = true
+	owner := domain.Account{User: domain.User{ID: 1}, Role: domain.RoleOwner, Workspace: &domain.Workspace{ID: 7}}
+	req := httptest.NewRequest(http.MethodGet, "/addproduct?next=order", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), owner)))
+	body := rec.Body.String()
+	inOrder(t, body, `What are you selling?`, `id="image" name="image"`, `id="photo-fill"`, `<label for="name">`, moreDetailsClosed,
+		`<summary>More details <span class="hint">(optional: barcode, SKU, category)</span>`, `<label for="barcode">`)
+	if n := strings.Count(body, `id="image"`); n != 1 {
+		t.Errorf("picture input appears %d times, want 1", n)
+	}
+}
+
+// The compact padding for a closed variants block must not shrink the
+// More details card, which also holds the variants block.
+func TestAddProductMoreDetailsKeepsCardPadding(t *testing.T) {
+	rec := httptest.NewRecorder()
+	addProductPage(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/addproduct?next=order", nil))
+	if !strings.Contains(rec.Body.String(), `.product-form .card:not(.more-details):has(>.master:not([open])){padding-block:10px}`) {
+		t.Error("closed-variants padding rule should exclude .more-details")
 	}
 }
