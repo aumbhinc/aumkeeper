@@ -12,9 +12,9 @@ func TestSpecialistScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		w, u int
-		action string
-		at time.Time
+		w, u	int
+		action	string
+		at	time.Time
 	}{
 		{8, 2, "review", now},
 		{7, 3, "review", now},
