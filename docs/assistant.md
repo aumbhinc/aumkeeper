@@ -44,6 +44,20 @@ A sale draft is saved (`assistant_drafts`) and shown as a review card: each prod
 
 Endpoints (session workspace only): `GET /assistant/drafts/{id}`, `POST /assistant/drafts/{id}` (edit), `POST /assistant/drafts/{id}/cancel`, `POST /assistant/drafts/{id}/confirm`, each with the draft's `version`.
 
+## Invoice photos (#566)
+
+Owners and admins tap **Invoice photo** in the command bar (on a phone it opens the camera). `POST /assistant/invoice-photo` takes a multipart `image` (JPEG, PNG, GIF or WebP, up to 5 MB, checked by decoding it as for product pictures) and answers JSON: `message`, and either `draft` or `retake`/`retry`.
+
+- **What is read:** supplier, invoice number, each goods line (item as printed, quantity, units per case, unit cost, line total), subtotal and total. Amounts are cents. Shipping, tax, deposits and discounts are not lines.
+- **Uncertain fields** are listed per line and for the header: anything the model marked unclear, anything out of range or not a plain amount (dropped, never guessed), and every figure in a sum that does not add up (quantity × unit cost ≠ line total; lines ≠ subtotal, or ≠ total when no subtotal is printed). Each mismatch also gets a sentence in `problems`. The page shows the photo beside the editable lines and marks these fields.
+- **Failures:** not an image → 400; over 5 MB → 413; nothing readable (blurry, cut off, not an invoice) → 422 with `retake`; provider error or timeout → 502 with `retry` and `retake`. The command bar keeps the typed text in all cases.
+- **Nothing is recorded.** "Use these lines" sends the corrected lines as `invoice_text` to `POST /assistant/command`, which only proposes an invoice draft. Receiving stock is a separate, approved step (#572, #567).
+- **Access:** session workspace only; members and store logins get 403 before the photo is read. 20 requests per minute, shared with commands.
+
+### Retention and deletion
+
+The server does not store invoice photos. The upload is read into memory for the one request (multipart spill files are removed before the model is called), sent once to the Claude API, and dropped when the response is written; the response is `Cache-Control: no-store`. The page shows the owner's own copy from the browser (a `blob:` URL), which is released when they pick another photo or leave the page. Nothing to delete afterwards. Under Anthropic's commercial terms API inputs are not used for training; see their data-retention policy for how long the provider keeps request logs. If a future change keeps the original for audit, it must be stored per workspace, served only to that workspace's owners and admins, and deleted with the workspace.
+
 ## Rules
 
 - Business and role come from the session. The body cannot name a workspace; unknown fields are rejected.
@@ -65,7 +79,7 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Photo entry (#566); supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
+- Supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
 
 ## Aum: one assistant on every page (#604)
 
