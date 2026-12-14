@@ -345,6 +345,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 	}
 	rc.Paid = o.Paid()
 	rc.PaymentState, rc.Balance = paymentState(o.Total, rc.Paid)
+	rc.FirstSale = o.Number == 1
 	rc.ReversalRecorded = r.URL.Query().Get("reversed") == "1"
 	rc.ReversalError = reversalError
 	rc.Quote = quote
