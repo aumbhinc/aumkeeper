@@ -1,0 +1,242 @@
+name: Deploy to Fly (reusable)
+
+# Deploys one Fly app, smoke-checks it, and rolls the code back when the
+# deploy or the smoke check fails (#613). Called by "CI / Deploy" for
+# production. Runbook: docs/deploy-smoke.md.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: production or staging
+        type: string
+        required: true
+      base-url:
+        description: Public origin to smoke-check, e.g. https://aumkeeper.com
+        type: string
+        required: true
+      fly-config:
+        description: Fly config file
+        type: string
+        default: fly.toml
+      machines:
+        description: Machines to keep running in the app process group
+        type: number
+        default: 2
+      drill:
+        description: Fail the smoke check on purpose to rehearse a rollback (refused for production)
+        type: boolean
+        default: false
+    secrets:
+      fly-api-token:
+        required: true
+      smoke-session:
+        required: false
+      alert-emails:
+        required: false
+      smtp-host:
+        required: false
+      smtp-port:
+        required: false
+      smtp-username:
+        required: false
+      smtp-password:
+        required: false
+      mail-from:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy, smoke check, roll back on failure
+    runs-on: ubuntu-latest
+    concurrency: deploy-${{ inputs.environment }}
+    env:
+      FLY_API_TOKEN: ${{ secrets.fly-api-token }}
+      FLY_CONFIG: ${{ inputs.fly-config }}
+      BASE_URL: ${{ inputs.base-url }}
+      HAS_SMOKE_SESSION: ${{ secrets.smoke-session != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check inputs
+        env:
+          DRILL: ${{ inputs.drill }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::FLY_API_TOKEN secret not set; deployment cannot proceed"
+            exit 1
+          fi
+          if [ "$DRILL" = "true" ] && [ "$ENVIRONMENT" = "production" ]; then
+            echo "::error::The rollback drill is for staging only"
+            exit 1
+          fi
+
+      - name: Build the deploy checker
+        run: go build -o "$RUNNER_TEMP/deploycheck" ./cmd/deploycheck
+
+      - name: Record the live release
+        id: live
+        # The release to roll back to. A failure here (for example the very
+        # first deploy) only turns automatic rollback off.
+        run: |
+          if flyctl releases --json --config "$FLY_CONFIG" > "$RUNNER_TEMP/releases.json" \
+             && "$RUNNER_TEMP/deploycheck" live-image < "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/live.txt"; then
+            cat "$RUNNER_TEMP/live.txt" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/live.txt"
+          else
+            echo "::warning::Could not read the live release; automatic rollback is off for this deploy"
+          fi
+
+      - name: Check the smoke account's session on the live release
+        id: session
+        # Only a session the live release accepts is used after the deploy,
+        # so an expired SMOKE_SESSION secret never rolls back a good deploy.
+        env:
+          SMOKE_SESSION: ${{ secrets.smoke-session }}
+        run: |
+          if [ "$HAS_SMOKE_SESSION" != "true" ]; then
+            echo "::warning::SMOKE_SESSION is not set; the signed-in check is skipped (docs/deploy-smoke.md)"
+            echo "use=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" -only signed-in; then
+            echo "use=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The live release did not accept SMOKE_SESSION; renew it (docs/deploy-smoke.md). The signed-in check is skipped."
+            echo "use=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        id: deploy
+        continue-on-error: true
+        run: |
+          # Count failed requests while the deploy runs (#607): with two
+          # machines and a rolling deploy there should be none.
+          (
+            while [ ! -f /tmp/deploy-done ]; do
+              code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 "$BASE_URL/healthz" || true)
+              echo "$(date -u +%H:%M:%S) ${code:-000}" >> /tmp/deploy-probe.log
+              sleep 1
+            done
+          ) &
+          probe=$!
+          # The label records the commit, so a later deploy knows what the
+          # live release runs and whether it added migrations since.
+          if flyctl deploy --remote-only --config "$FLY_CONFIG" --image-label "git-$GITHUB_SHA"; then status=0; else status=$?; fi
+          touch /tmp/deploy-done
+          wait "$probe" || true
+          exit "$status"
+
+      - name: Keep machines running
+        if: steps.deploy.outcome == 'success'
+        # No-op when enough already run; creates the missing ones otherwise.
+        run: flyctl scale count ${{ inputs.machines }} --process-group app --region dfw --yes --config "$FLY_CONFIG"
+
+      - name: Report requests during the deploy
+        if: always()
+        run: |
+          [ -f /tmp/deploy-probe.log ] || exit 0
+          total=$(wc -l < /tmp/deploy-probe.log)
+          failed=$(grep -cv ' 200$' /tmp/deploy-probe.log || true)
+          {
+            echo "### Requests during the deploy"
+            echo "$failed of $total health requests failed."
+            if [ "$failed" -gt 0 ]; then echo; echo '```'; grep -v ' 200$' /tmp/deploy-probe.log | head -50; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            echo "::warning::$failed of $total health requests failed during the deploy"
+          fi
+
+      - name: Smoke check
+        id: smoke
+        if: steps.deploy.outcome == 'success'
+        continue-on-error: true
+        env:
+          SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
+          DRILL: ${{ inputs.drill }}
+        run: |
+          set -o pipefail
+          drill=""
+          [ "$DRILL" = "true" ] && drill="-drill"
+          "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" $drill 2>&1 | tee "$RUNNER_TEMP/smoke.txt"
+
+      - name: Decide on rollback
+        id: plan
+        if: steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure'
+        env:
+          LIVE_IMAGE: ${{ steps.live.outputs.image }}
+          LIVE_COMMIT: ${{ steps.live.outputs.commit }}
+        run: |
+          added=()
+          if [ -n "$LIVE_COMMIT" ] && git fetch --quiet --depth=1 origin "$LIVE_COMMIT" \
+             && git diff --name-only --diff-filter=A "$LIVE_COMMIT" HEAD > "$RUNNER_TEMP/added.txt"; then
+            added=(-added "$RUNNER_TEMP/added.txt")
+          fi
+          "$RUNNER_TEMP/deploycheck" plan-rollback -image "$LIVE_IMAGE" -commit "$LIVE_COMMIT" "${added[@]}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Roll back to the previous release
+        id: rollback
+        if: steps.plan.outputs.automatic == 'true'
+        continue-on-error: true
+        env:
+          LIVE_IMAGE: ${{ steps.live.outputs.image }}
+          SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
+        run: |
+          set -o pipefail
+          flyctl deploy --config "$FLY_CONFIG" --image "$LIVE_IMAGE"
+          echo "Smoke check after the rollback:" | tee "$RUNNER_TEMP/rollback-smoke.txt"
+          "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" 2>&1 | tee -a "$RUNNER_TEMP/rollback-smoke.txt"
+
+      - name: Alert and fail
+        if: steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure'
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY: ${{ steps.deploy.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          AUTOMATIC: ${{ steps.plan.outputs.automatic }}
+          REASON: ${{ steps.plan.outputs.reason }}
+          MIGRATIONS: ${{ steps.plan.outputs.migrations }}
+          ROLLBACK: ${{ steps.rollback.outcome }}
+          LIVE_IMAGE: ${{ steps.live.outputs.image }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ALERT_EMAILS: ${{ secrets.alert-emails }}
+          SMTP_HOST: ${{ secrets.smtp-host }}
+          SMTP_PORT: ${{ secrets.smtp-port }}
+          SMTP_USERNAME: ${{ secrets.smtp-username }}
+          SMTP_PASSWORD: ${{ secrets.smtp-password }}
+          MAIL_FROM: ${{ secrets.mail-from }}
+        run: |
+          if [ "$ROLLBACK" = "success" ]; then
+            outcome="rolled back to the previous release"
+            action="Production is on the previous release and passed the smoke check. Fix forward with a new PR."
+          elif [ "$ROLLBACK" = "failure" ]; then
+            outcome="ROLLBACK FAILED"
+            action="Roll back by hand now: flyctl deploy --config $FLY_CONFIG --image $LIVE_IMAGE (see docs/deploy-smoke.md)."
+          else
+            outcome="NOT rolled back"
+            action="Not rolled back automatically because ${REASON:-the deploy step failed before a plan was made}. ${MIGRATIONS:+New migrations: $MIGRATIONS. }Decide by hand with docs/migrations.md, Rolling back. Previous image: ${LIVE_IMAGE:-unknown}."
+          fi
+          {
+            echo "The $ENVIRONMENT deploy of commit $GITHUB_SHA failed its checks and was $outcome."
+            echo
+            echo "Deploy step: $DEPLOY. Smoke check: ${SMOKE:-not run}."
+            echo "$action"
+            echo
+            [ -f "$RUNNER_TEMP/smoke.txt" ] && cat "$RUNNER_TEMP/smoke.txt" && echo
+            [ -f "$RUNNER_TEMP/rollback-smoke.txt" ] && cat "$RUNNER_TEMP/rollback-smoke.txt" && echo
+            echo "Run: $RUN_URL"
+          } > "$RUNNER_TEMP/alert.txt"
+          { echo "### Deploy failed: $outcome"; echo; echo '```'; cat "$RUNNER_TEMP/alert.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if ! "$RUNNER_TEMP/deploycheck" alert -subject "[$ENVIRONMENT] Deploy $outcome" < "$RUNNER_TEMP/alert.txt"; then
+            echo "::warning::The alert email was not sent; GitHub's failed-workflow email is the fallback"
+          fi
+          echo "::error::Deploy failed its checks and was $outcome"
+          exit 1

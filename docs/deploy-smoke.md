@@ -1,0 +1,64 @@
+# Smoke check and automatic rollback after a deploy
+
+Tracking: #613. Workflow: `.github/workflows/deploy-fly.yml`, called by `CI / Deploy` on every merge to `main`.
+Checker: `cmd/deploycheck` (logic in `internal/smoke`).
+
+## What happens on every production deploy
+
+1. **Record the live release.** `flyctl releases --json` gives the newest completed release. Its image is what a rollback goes back to.
+2. **Check the smoke session on the live release.** If `SMOKE_SESSION` is set, the dashboard is opened with it before deploying. If the live release does not accept it (for example because it expired), the signed-in check is skipped for this deploy and the run shows a warning. An expired secret never rolls back a good deploy.
+3. **Deploy.** `flyctl deploy --image-label git-<commit>`. The label records the commit in the image name, so the next deploy knows which commit is live. The health probe from #607 still counts failed requests during the deploy.
+4. **Smoke check.** `deploycheck smoke` loads these pages, trying each up to 3 times, 5 seconds apart:
+
+   | Check | Request | Passes when |
+   |---|---|---|
+   | Readiness | `GET /readyz` | 200 `ok`: the app is up and Postgres answers |
+   | Home page | `GET /` | 200 and the page renders |
+   | Sign-in form | `GET /` | the passwordless sign-in form (`action="/auth/start"`) is on the page |
+   | Features page | `GET /features/orders` | 200 |
+   | Signed-in page | `GET /dashboard` with the smoke account's session | 200 with the Sign out button, not a redirect to sign in |
+
+   The checks only read. They never submit the sign-in form, so a deploy sends no email. Redirects are not followed, so the session cookie goes only to `https://aumkeeper.com`. The output never prints the session.
+5. **Roll back if the deploy or the smoke check failed.** This happens automatically only when all of these are true:
+   - the live release's image was recorded in step 1;
+   - that image carries a `git-<commit>` label;
+   - the deploy added no file under `db/migrations/*.up.sql` since that commit.
+
+   The rollback runs `flyctl deploy --image <previous image>` and repeats the smoke check. If a migration was added, the code is **not** rolled back automatically: the migration has already run, and the older code may not work with the new schema. A person then decides using [docs/migrations.md](migrations.md), "Rolling back".
+6. **Alert.** On any failure, the job emails `ALERT_EMAILS` with what failed, whether it rolled back, and the smoke output. It then fails, so the run shows red and GitHub's own failed-workflow email goes out too.
+
+The first deploy after this workflow ships has no labelled live image, so that one deploy is checked but not rolled back automatically. Every deploy after it can be.
+
+## Owner setup (one time)
+
+These steps need the owner's accounts. Until they are done, the workflow still runs the public checks and the rollback, and skips the parts it cannot do, with a warning.
+
+1. **Smoke account (signed-in check).**
+   1. In a private browser window, sign up on https://aumkeeper.com with a mailbox only you use for this, for example `smoke@<your domain>`. Create a workspace named `AumKeeper smoke check`. Do not add real data.
+   2. In that window, open the browser's developer tools, then Application (or Storage), then Cookies, and copy the value of `aumkeeper_session`.
+   3. Close the window **without signing out**. Signing out ends the session.
+   4. Save it: `gh secret set SMOKE_SESSION --repo aumbhinc/aumkeeper` and paste the value.
+
+   A session lasts 90 days without use and every deploy uses it, so it normally stays valid. If a run warns that the live release did not accept `SMOKE_SESSION`, repeat steps 1.1 to 1.4, signing in to the same account. The check only reads `/dashboard`, which still works after the trial ends.
+2. **Alert email.** Add these repository secrets with the same values as the Fly secrets the app already uses (`fly secrets list` shows the names):
+   `ALERT_EMAILS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`.
+   Without them, the job still fails and GitHub emails you, but `ALERT_EMAILS` gets nothing.
+3. **Rehearse a rollback on staging.** This needs the staging app from #612. Run the staging deploy workflow by hand with `drill` set to true. The smoke check then fails on purpose and the staging app rolls back. Run one ordinary staging deploy first, so the live image has a label. The workflow refuses `drill` for production. #47 covers the production rehearsal.
+
+## Rolling back by hand
+
+```sh
+flyctl releases --image          # find the last good release's image
+flyctl deploy --image registry.fly.io/aumkeeper-icy-smoke-5765:git-<commit>
+go run ./cmd/deploycheck smoke -base https://aumkeeper.com
+```
+
+Set `SMOKE_SESSION` in your shell to include the signed-in check. If the bad release added a migration, read [docs/migrations.md](migrations.md) first.
+
+## Running the smoke check yourself
+
+```sh
+go run ./cmd/deploycheck smoke -base https://aumkeeper.com
+```
+
+Exit codes: 0 all passed; 1 a check failed; 2 bad flags; 3 only the session was rejected.
