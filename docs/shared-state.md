@@ -1,6 +1,6 @@
 # What lives in one machine's memory
 
-Production is moving from one app machine to two (#607). A request can land on either machine, and a deploy restarts them one at a time. Anything that must hold across requests therefore lives in Postgres, not in a machine's memory. This is the audit, December 2026. Recheck it when adding a cache, a counter or a background loop.
+Production runs two app machines (#607), replaced one at a time on deploy. A request can land on either machine, and a deploy restarts them one at a time. Anything that must hold across requests therefore lives in Postgres, not in a machine's memory. This is the audit, December 2026. Recheck it when adding a cache, a counter or a background loop.
 
 ## Shared through the database
 
