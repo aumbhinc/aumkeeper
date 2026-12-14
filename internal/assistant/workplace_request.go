@@ -10,8 +10,8 @@ import (
 // WorkplaceProposal describes an intended task, not an executable command.
 // No browser navigation, file access, shell execution or communication occurs.
 type WorkplaceProposal struct {
-	Capability string
-	Purpose string
+	Capability	string
+	Purpose		string
 }
 
 // ValidateWorkplaceProposal checks the proposal envelope only. Execution
