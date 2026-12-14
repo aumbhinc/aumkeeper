@@ -22,6 +22,7 @@ type storefrontView struct {
 	Preview bool
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
+	BrandBase string
 }
 
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
@@ -61,8 +62,8 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := storefrontView{Store: store, Products: products, Ordering: ordering,
-			PhotoBase: "/shop/" + store.Slug + "/photo/"}
+		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(),
+			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/"}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 		}

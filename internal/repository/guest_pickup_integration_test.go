@@ -38,7 +38,7 @@ func TestGuestPickupIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := SaveStorefront(ctx, pool, a.ID, Storefront{WorkspaceID: a.ID, Slug: "shop-a", DisplayName: "Shop A", Enabled: true}); err != nil {
+	if err := SaveStorefront(ctx, pool, a.ID, Storefront{WorkspaceID: a.ID, Slug: "shop-a", DisplayName: "Shop A", PickupAddress: "12 Main St", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -19,37 +19,53 @@ func SaveStorefrontDetails(ctx context.Context, db CommerceDB, workspaceID int, 
 		return errors.New("invalid storefront workspace")
 	}
 	_, err := db.Exec(ctx, `
-		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email, enabled)
-		VALUES ($1,$2,$3,$4,$5,FALSE)
+		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email,
+			pickup_address, public_phone, arrival_instructions, enabled)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE)
 		ON CONFLICT (workspace_id) DO UPDATE SET slug=EXCLUDED.slug,
 		display_name=EXCLUDED.display_name, description=EXCLUDED.description,
-		contact_email=EXCLUDED.contact_email, updated_at=now()
-	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail)
+		contact_email=EXCLUDED.contact_email, pickup_address=EXCLUDED.pickup_address,
+		public_phone=EXCLUDED.public_phone, arrival_instructions=EXCLUDED.arrival_instructions,
+		legacy_pickup=storefronts.legacy_pickup AND EXCLUDED.pickup_address='', updated_at=now()
+	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail, s.PickupAddress, s.PublicPhone, s.ArrivalInstructions)
 	return err
 }
 
 // SetStorefrontLive puts the workspace's store live or makes it private.
 // It returns pgx.ErrNoRows if the workspace has no store yet.
 func SetStorefrontLive(ctx context.Context, db CommerceDB, workspaceID int, live bool) error {
+	return setStorefrontLive(ctx, db, workspaceID, live, false)
+}
+
+// PublishPickupStorefront requires an address in the same statement that
+// publishes, so a concurrent details edit cannot pass a stale check.
+func PublishPickupStorefront(ctx context.Context, db CommerceDB, workspaceID int) error {
+	return setStorefrontLive(ctx, db, workspaceID, true, true)
+}
+
+func setStorefrontLive(ctx context.Context, db CommerceDB, workspaceID int, live, requireAddress bool) error {
 	if workspaceID <= 0 {
 		return errors.New("invalid storefront workspace")
 	}
-	tag, err := db.Exec(ctx, `UPDATE storefronts SET enabled=$2, updated_at=now() WHERE workspace_id=$1`, workspaceID, live)
-	if err == nil && tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+	tag, err := db.Exec(ctx, `UPDATE storefronts
+		SET enabled=$2, legacy_pickup=legacy_pickup AND $2, updated_at=now()
+		WHERE workspace_id=$1 AND (NOT $3 OR pickup_address <> '')`, workspaceID, live, requireAddress)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
 	}
-	return err
+	if requireAddress {
+		if _, err := OwnerStorefront(ctx, db, workspaceID); err != nil {
+			return err
+		}
+		return ErrPickupAddressRequired
+	}
+	return pgx.ErrNoRows
 }
 
 // OwnerStorefront returns the workspace's store, live or hidden
 // (pgx.ErrNoRows if there is none).
 func OwnerStorefront(ctx context.Context, db StorefrontQueryer, workspaceID int) (Storefront, error) {
-	var s Storefront
-	err := db.QueryRow(ctx, `
-		SELECT workspace_id, slug, display_name, description, contact_email, enabled
-		FROM storefronts WHERE workspace_id = $1
-	`, workspaceID).Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled)
-	return s, err
+	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.workspace_id = $1`, workspaceID))
 }
 
 // StorefrontProductCount is how many products customers would see in the

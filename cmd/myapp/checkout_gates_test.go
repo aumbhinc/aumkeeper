@@ -59,7 +59,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 	newStore := func(slug string) domain.Account {
 		t.Helper()
 		owner := newAccount(t, ctx, pool, slug+"@example.test")
-		if err := repository.SaveStorefront(ctx, pool, owner.Workspace.ID, repository.Storefront{WorkspaceID: owner.Workspace.ID, Slug: slug, DisplayName: slug, Enabled: true}); err != nil {
+		if err := repository.SaveStorefront(ctx, pool, owner.Workspace.ID, repository.Storefront{WorkspaceID: owner.Workspace.ID, Slug: slug, DisplayName: slug, PickupAddress: "12 Main St", Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 		return owner

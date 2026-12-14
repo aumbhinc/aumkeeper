@@ -55,7 +55,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No contact email, so the store alert goes to the owner.
-	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "coffee-shop", DisplayName: "Coffee Shop", Enabled: true}); err != nil {
+	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "coffee-shop", DisplayName: "Coffee Shop", PickupAddress: "12 Old Main St", ArrivalInstructions: "Use the east door", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,7 +96,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if alert.To != owner.User.Email || !strings.Contains(alert.Body, "555-0100") {
 		t.Fatalf("store alert: %+v", alert)
 	}
-	if receipt.To != "ana@example.test" || !strings.Contains(receipt.Body, "Coffee") || strings.Contains(receipt.Body, "Ana Lee") {
+	if receipt.To != "ana@example.test" || !strings.Contains(receipt.Body, "12 Old Main St") || !strings.Contains(receipt.Body, "Coffee") || strings.Contains(receipt.Body, "Ana Lee") {
 		t.Fatalf("customer copy: %+v", receipt)
 	}
 
@@ -134,6 +134,18 @@ func TestPickupOrderConfirmation(t *testing.T) {
 			}
 		}
 		return body
+	}
+	store, err := repository.OwnerStorefront(ctx, pool, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.PickupAddress, store.ArrivalInstructions = "90 New Main St", "Use the west door"
+	if err := repository.SaveStorefrontDetails(ctx, pool, ws, store); err != nil {
+		t.Fatal(err)
+	}
+	body := requireQueue("Ana Lee", "Start preparing", "$20.00 due", "12 Old Main St", "Use the east door", "Email a pickup correction")
+	if strings.Contains(body, "90 New Main St") {
+		t.Fatal("store edit changed the original pickup location")
 	}
 	var taskID int
 	if err := pool.QueryRow(ctx, "SELECT id FROM tasks WHERE workspace_id = $1 AND pickup_order_id = $2", ws, first).Scan(&taskID); err != nil {
@@ -176,7 +188,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		t.Fatal("marking ready sent an email automatically")
 	}
 	apply(office, first, "notify", "sent")
-	if len(*sent) != 3 || (*sent)[2].To != "ana@example.test" || !strings.Contains((*sent)[2].Subject, "Pickup ready") {
+	if len(*sent) != 3 || (*sent)[2].To != "ana@example.test" || !strings.Contains((*sent)[2].Subject, "Pickup ready") || !strings.Contains((*sent)[2].Body, "12 Old Main St") || strings.Contains((*sent)[2].Body, "90 New Main St") {
 		t.Fatalf("unexpected ready email: %+v", *sent)
 	}
 	apply(office, first, "prepare", "")

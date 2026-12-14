@@ -73,6 +73,15 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	case base != "" && m.Slug != "":
 		track = "\nCheck your order: " + base + "/shop/" + m.Slug + "/order (enter your order number and this email address).\n"
 	}
+	pickup := ""
+	if d := m.Pickup; d != nil {
+		if d.Address != "" {
+			pickup += "\nPickup address: " + d.Address + "\n"
+		}
+		if d.Instructions != "" {
+			pickup += "Arrival instructions: " + d.Instructions + "\n"
+		}
+	}
 	contact := ""
 	if m.StoreReplyTo != "" {
 		contact = "\nQuestions? Reply to this email.\n"
@@ -99,8 +108,8 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Your pickup order " + code,
-			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s",
-				m.StoreName, code, lines.String(), track, contact),
+			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s",
+				m.StoreName, code, lines.String(), pickup, track, contact),
 		}, true
 	case repository.PickupEventReady:
 		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" {
@@ -109,7 +118,7 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Pickup ready: " + code,
-			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s", code, m.StoreName, contact),
+			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s", code, m.StoreName, pickup, contact),
 		}, true
 	case repository.PickupEventCancelled:
 		if !cancelled {

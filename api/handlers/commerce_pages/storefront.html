@@ -14,9 +14,14 @@
 {{ end }}
 <main class="commerce-page">
     <header class="commerce-shop-head">
-        <h1>{{ .Store.DisplayName }}</h1>
+        <div style="min-width:0;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px">
+            {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
+            <h1>{{ .Store.DisplayName }}</h1>
+        </div>
         {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart</a>{{ end }}
     </header>
+    {{ if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}
+    {{ template "pickup_location" .Store.PickupDetails }}
 
     <section class="commerce-card shop-intro" aria-labelledby="shop-intro-heading">
         {{ if .Ordering }}

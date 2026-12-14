@@ -56,7 +56,7 @@ func TestOnlinePickupDoubleTapIntegration(t *testing.T) {
 	if err := SaveOnlinePublishing(ctx, pool, ws.ID, soda.ID, OnlinePublishing{Published: true, PriceCents: 1250, Pickup: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, enabled) VALUES ($1, $2, 'Pack Online', true)`, ws.ID, slug); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address) VALUES ($1, $2, 'Pack Online', true, '12 Main St')`, ws.ID, slug); err != nil {
 		t.Fatal(err)
 	}
 

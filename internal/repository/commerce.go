@@ -21,12 +21,16 @@ func SaveStorefront(ctx context.Context, db CommerceDB, workspaceID int, s Store
 		return errors.New("invalid storefront workspace")
 	}
 	_, err := db.Exec(ctx, `
-		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email, enabled)
-		VALUES ($1,$2,$3,$4,$5,$6)
+		INSERT INTO storefronts (workspace_id, slug, display_name, description, contact_email, enabled,
+			pickup_address, public_phone, arrival_instructions)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (workspace_id) DO UPDATE SET slug=EXCLUDED.slug,
 		display_name=EXCLUDED.display_name, description=EXCLUDED.description,
-		contact_email=EXCLUDED.contact_email, enabled=EXCLUDED.enabled, updated_at=now()
-	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail, s.Enabled)
+		contact_email=EXCLUDED.contact_email, enabled=EXCLUDED.enabled,
+		pickup_address=EXCLUDED.pickup_address, public_phone=EXCLUDED.public_phone,
+		arrival_instructions=EXCLUDED.arrival_instructions,
+		legacy_pickup=storefronts.legacy_pickup AND EXCLUDED.enabled AND EXCLUDED.pickup_address='', updated_at=now()
+	`, workspaceID, s.Slug, s.DisplayName, s.Description, s.ContactEmail, s.Enabled, s.PickupAddress, s.PublicPhone, s.ArrivalInstructions)
 	return err
 }
 

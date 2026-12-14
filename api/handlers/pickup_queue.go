@@ -100,7 +100,7 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	}
 	item := render.PickupQueueRow{
 		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
-		Customer: row.Customer, Stage: row.Stage, Due: render.USD(row.Due), Outstanding: row.Due > 0,
+		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,

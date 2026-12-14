@@ -94,3 +94,25 @@ func TestComposeLinks(t *testing.T) {
 		t.Errorf("a retried confirmation should point to link recovery: %q", retry.Body)
 	}
 }
+
+// The customer's emails carry the pickup location saved at checkout, and
+// orders placed before that snapshot existed still compose.
+func TestComposeIncludesPickupSnapshot(t *testing.T) {
+	m := repository.PickupMail{
+		Number: 7, StoreName: "Corner Shop", Recipient: "c@example.com",
+		OrderStatus: domain.OrderStatusOpen, Stage: "ready",
+		Pickup: &domain.PickupDetails{Address: "12 Main St", Instructions: "Ring the side bell"},
+	}
+	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady} {
+		m.Event = event
+		msg, ok := Compose(m, "https://example.com", "")
+		if !ok || !strings.Contains(msg.Body, "Pickup address: 12 Main St") || !strings.Contains(msg.Body, "Arrival instructions: Ring the side bell") {
+			t.Errorf("%s: ok=%v body=%q", event, ok, msg.Body)
+		}
+		m.Pickup = nil
+		if msg, ok := Compose(m, "https://example.com", ""); !ok || strings.Contains(msg.Body, "Pickup address") {
+			t.Errorf("%s without snapshot: ok=%v body=%q", event, ok, msg.Body)
+		}
+		m.Pickup = &domain.PickupDetails{Address: "12 Main St", Instructions: "Ring the side bell"}
+	}
+}

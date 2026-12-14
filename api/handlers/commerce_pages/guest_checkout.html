@@ -14,6 +14,8 @@
         </div>
     </header>
 
+    {{ template "pickup_location" .Pickup }}
+
     {{ if not .CanSubmit }}<p class="commerce-notice" id="preview-note">Pickup orders are unavailable. You can review your cart, but you can’t enter contact details or place an order yet.</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">

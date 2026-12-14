@@ -80,7 +80,7 @@ func TestPickupMailQueue(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE workspaces SET sales_tax_rate = 0 WHERE id = $1`, ws.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.SaveStorefront(ctx, pool, ws.ID, repository.Storefront{WorkspaceID: ws.ID, Slug: "queue-shop", DisplayName: "Queue Shop", Enabled: true}); err != nil {
+	if err := repository.SaveStorefront(ctx, pool, ws.ID, repository.Storefront{WorkspaceID: ws.ID, Slug: "queue-shop", DisplayName: "Queue Shop", PickupAddress: "12 Main St", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	var coffee int

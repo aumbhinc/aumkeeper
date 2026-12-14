@@ -26,10 +26,11 @@ type Order struct {
 	CustomerID   int
 	CustomerName string // filled in by List
 
-	OrderDate time.Time // date only
-	Status    string
-	Notes     string
-	Channel   string // OrderChannelCounter or OrderChannelOnlinePickup
+	OrderDate     time.Time // date only
+	Status        string
+	Notes         string
+	Channel       string         // OrderChannelCounter or OrderChannelOnlinePickup
+	PickupDetails *PickupDetails // public details agreed at checkout
 
 	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.

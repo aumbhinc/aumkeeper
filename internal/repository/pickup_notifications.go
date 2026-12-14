@@ -60,6 +60,7 @@ type PickupMail struct {
 	StoreName, StoreReplyTo, Slug              string
 	CustomerName, CustomerPhone, Notes         string
 	CheckoutEmail                              string
+	Pickup                                     *domain.PickupDetails // snapshot taken at checkout
 	TaxCents, TotalCents                       int64
 	Lines                                      []PickupStatusLine
 }
@@ -178,10 +179,11 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 	err := db.QueryRow(ctx, `
 		SELECT n.id, n.workspace_id, n.order_id, n.attempts, n.event, n.recipient,
 		       o.number, o.status, COALESCE(p.stage, 'new'),
-		       COALESCE(NULLIF(s.display_name, ''), w.name), COALESCE(s.contact_email, ''), COALESCE(s.slug, ''),
+		       COALESCE(NULLIF(p.pickup_details->>'store_name', ''), NULLIF(s.display_name, ''), w.name),
+		       COALESCE(p.pickup_details->>'contact_email', s.contact_email, ''), COALESCE(s.slug, ''),
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company, ''),
 		       COALESCE(c.phone_number, ''), o.notes, COALESCE(p.checkout_email, ''),
-		       ROUND(o.tax * 100)::bigint, ROUND(o.total * 100)::bigint
+		       ROUND(o.tax * 100)::bigint, ROUND(o.total * 100)::bigint, p.pickup_details
 		FROM pickup_notifications n
 		JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
 		JOIN workspaces w ON w.id = o.workspace_id
@@ -191,7 +193,7 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		WHERE n.id = $1
 	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.Attempts, &m.Event, &m.Recipient,
 		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
-		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents)
+		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup)
 	if err != nil {
 		return m, fmt.Errorf("load pickup email %d: %w", id, err)
 	}

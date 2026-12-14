@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/mail"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -25,9 +26,11 @@ type merchantStoreView struct {
 	ShopDomain string
 	// Notice confirms what the last action did ("Saved.", "Your store
 	// is live.", "Your store is now private.").
-	Notice   string
-	Error    string
-	Ordering bool
+	Notice       string
+	Error        string
+	BrandError   string
+	PublishError bool
+	Ordering     bool
 	// Products is how many products customers would see.
 	Products int
 	repository.Storefront
@@ -35,9 +38,10 @@ type merchantStoreView struct {
 
 // onlineStoreNotices confirm the resulting state after each action.
 var onlineStoreNotices = map[string]string{
-	"1":       "Saved. Whether customers can see your store has not changed.",
-	"live":    "Your store is live. Customers can see it now.",
-	"private": "Your store is now private. Customers can't see it, and you can still preview it.",
+	"1":        "Saved. Whether customers can see your store has not changed.",
+	"live":     "Your store is live. Customers can see it now.",
+	"private":  "Your store is now private. Customers can't see it, and you can still preview it.",
+	"branding": "Store branding saved.",
 }
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -49,7 +53,7 @@ var reservedStoreSlugs = map[string]bool{"www": true, "api": true, "admin": true
 // table's limits, so a bad field gets a message naming it instead of a
 // database error (#144). It returns "" when the details can be saved.
 func storeDetailsProblem(s repository.Storefront) string {
-	for _, v := range []string{s.DisplayName, s.Description, s.ContactEmail} {
+	for _, v := range []string{s.DisplayName, s.Description, s.ContactEmail, s.PickupAddress, s.PublicPhone, s.ArrivalInstructions} {
 		// PostgreSQL rejects NUL bytes and invalid UTF-8 in text.
 		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
 			return "Remove unsupported characters from the store details."
@@ -66,8 +70,43 @@ func storeDetailsProblem(s repository.Storefront) string {
 		return "Use a description of 2,000 characters or fewer."
 	case utf8.RuneCountInString(s.ContactEmail) > 254:
 		return "Use a contact email of 254 characters or fewer."
+	case utf8.RuneCountInString(s.PickupAddress) > 320:
+		return "Use a pickup address of 320 characters or fewer."
+	case utf8.RuneCountInString(s.ArrivalInstructions) > 1000:
+		return "Use arrival instructions of 1,000 characters or fewer."
+	case !validStorePhone(s.PublicPhone):
+		return "Enter a public phone number with 7 to 15 digits."
+	}
+	if s.ContactEmail != "" {
+		addr, err := mail.ParseAddress(s.ContactEmail)
+		if err != nil || addr.Address != s.ContactEmail {
+			return "Enter a valid public contact email."
+		}
 	}
 	return ""
+}
+
+func validStorePhone(phone string) bool {
+	if phone == "" {
+		return true
+	}
+	digits := 0
+	for _, c := range phone {
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case strings.ContainsRune("+ .()-", c):
+		default:
+			return false
+		}
+	}
+	return len(phone) <= 40 && digits >= 7 && digits <= 15
+}
+
+var storeBrandErrors = map[string]string{
+	"image-large":   "Choose a picture up to 5 MB.",
+	"image-missing": "Choose a picture to upload.",
+	"image-invalid": "Choose a readable JPEG, PNG, GIF or WebP picture within the image size limits.",
 }
 
 // ordering says whether shoppers can place orders on this server.
@@ -108,8 +147,15 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			// saving the details below never changes what customers see.
 			if action := r.PostForm.Get("action"); action == "publish" || action == "unpublish" {
 				live := action == "publish"
-				err := repository.SetStorefrontLive(r.Context(), db, ws, live)
+				var err error
+				if live && len(ordering) > 0 && ordering[0] {
+					err = repository.PublishPickupStorefront(r.Context(), db, ws)
+				} else {
+					err = repository.SetStorefrontLive(r.Context(), db, ws, live)
+				}
 				switch {
+				case errors.Is(err, repository.ErrPickupAddressRequired):
+					http.Redirect(w, r, "/online-store?publish=address#store-details", http.StatusSeeOther)
 				case errors.Is(err, pgx.ErrNoRows):
 					http.Redirect(w, r, "/online-store", http.StatusSeeOther)
 				case err != nil:
@@ -122,7 +168,13 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				}
 				return
 			}
-			s := repository.Storefront{WorkspaceID: ws, Slug: strings.TrimSpace(r.PostForm.Get("slug")), DisplayName: strings.TrimSpace(r.PostForm.Get("name")), Description: r.PostForm.Get("description"), ContactEmail: strings.TrimSpace(r.PostForm.Get("email"))}
+			s := repository.Storefront{
+				WorkspaceID: ws, Slug: strings.TrimSpace(r.PostForm.Get("slug")),
+				DisplayName: strings.TrimSpace(r.PostForm.Get("name")), Description: r.PostForm.Get("description"),
+				ContactEmail: strings.TrimSpace(r.PostForm.Get("email")), PublicPhone: strings.TrimSpace(r.PostForm.Get("phone")),
+				PickupAddress:       strings.TrimSpace(r.PostForm.Get("pickup-address")),
+				ArrivalInstructions: strings.TrimSpace(r.PostForm.Get("arrival-instructions")),
+			}
 			s.Slug = strings.ToLower(s.Slug)
 			showError := func(status int, message string) {
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
@@ -160,7 +212,11 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := merchantStoreView{Storefront: s, Notice: onlineStoreNotices[r.URL.Query().Get("saved")]}
+		view := merchantStoreView{
+			Storefront: s, Notice: onlineStoreNotices[r.URL.Query().Get("saved")],
+			BrandError:   storeBrandErrors[r.URL.Query().Get("brand-error")],
+			PublishError: r.URL.Query().Get("publish") == "address",
+		}
 		if s.Slug != "" {
 			// The address is shown while hidden too, so the owner knows
 			// where the store will be.

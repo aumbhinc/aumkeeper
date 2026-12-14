@@ -69,7 +69,7 @@ func TestStorefrontHostRouting(t *testing.T) {
 	createStore := func(slug, name, productName string) (repository.Storefront, int) {
 		t.Helper()
 		owner := newAccount(t, ctx, pool, slug+"@example.test")
-		store := repository.Storefront{WorkspaceID: owner.Workspace.ID, Slug: slug, DisplayName: name, Enabled: true}
+		store := repository.Storefront{WorkspaceID: owner.Workspace.ID, Slug: slug, DisplayName: name, PickupAddress: "12 Main St", Enabled: true}
 		if err := repository.SaveStorefront(ctx, pool, store.WorkspaceID, store); err != nil {
 			t.Fatal(err)
 		}

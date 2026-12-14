@@ -35,6 +35,16 @@
             <span>{{ .OrderTimeline.Channel }}</span>
             <span>{{ .OrderTimeline.Total }}</span>
         </div>
+        {{ with .OrderTimeline.PickupDetails }}
+        <details>
+            <summary>Pickup details at checkout</summary>
+            <p>{{ .StoreName }}</p>
+            {{ with .Address }}<p style="white-space:pre-line">{{ . }}</p>{{ else }}<p>No pickup address was provided.</p>{{ end }}
+            {{ with .Instructions }}<p style="white-space:pre-line">{{ . }}</p>{{ end }}
+            {{ with .Phone }}<p>{{ . }}</p>{{ end }}
+            {{ with .ContactEmail }}<p>{{ . }}</p>{{ end }}
+        </details>
+        {{ end }}
         <ol class="tl" aria-label="Order history">
             {{ range .OrderTimeline.Events }}
             <li class="{{ if not .Timed }}untimed{{ end }} {{ .Kind }}">

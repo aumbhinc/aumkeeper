@@ -42,7 +42,7 @@ func TestGuestOrderCaps(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE workspaces SET sales_tax_rate = 0 WHERE id = $1`, ws.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := SaveStorefront(ctx, pool, ws.ID, Storefront{WorkspaceID: ws.ID, Slug: slug, DisplayName: slug, Enabled: true}); err != nil {
+		if err := SaveStorefront(ctx, pool, ws.ID, Storefront{WorkspaceID: ws.ID, Slug: slug, DisplayName: slug, PickupAddress: "12 Main St", Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
 		var product int

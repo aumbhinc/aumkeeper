@@ -107,6 +107,19 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, err
 	}
+	// Lock the public settings while creating the order and its snapshot.
+	// Never read the workspace address or other private onboarding fields.
+	store, err := scanStorefront(tx.QueryRow(ctx, storefrontProjection+
+		` WHERE s.workspace_id=$1 AND s.slug=$2 AND s.enabled FOR SHARE OF s`, g.WorkspaceID, g.Slug))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if !store.PickupLocationReady() {
+		return domain.Order{}, ErrPickupAddressRequired
+	}
 	if err := checkGuestOrderCaps(ctx, tx, g); err != nil {
 		return domain.Order{}, err
 	}
@@ -161,7 +174,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 			return domain.Order{}, ErrQuoteChanged
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email) VALUES ($1, $2)`, o.ID, g.Email); err != nil {
+	details := store.PickupDetails()
+	o.PickupDetails = &details
+	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email, pickup_details) VALUES ($1, $2, $3)`, o.ID, g.Email, details); err != nil {
 		return domain.Order{}, fmt.Errorf("save pickup contact: %w", err)
 	}
 	// The store alert and the customer's confirmation commit with the
