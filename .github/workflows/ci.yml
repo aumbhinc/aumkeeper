@@ -63,7 +63,37 @@ jobs:
             echo "::error::FLY_API_TOKEN secret not set; deployment cannot proceed"
             exit 1
           fi
-          flyctl deploy --remote-only
+          # Count failed requests while the deploy runs (#607): with two
+          # machines and a rolling deploy there should be none.
+          (
+            while [ ! -f /tmp/deploy-done ]; do
+              code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 https://aumkeeper.com/healthz || true)
+              echo "$(date -u +%H:%M:%S) ${code:-000}" >> /tmp/deploy-probe.log
+              sleep 1
+            done
+          ) &
+          probe=$!
+          if flyctl deploy --remote-only; then status=0; else status=$?; fi
+          touch /tmp/deploy-done
+          wait "$probe" || true
+          exit "$status"
+      - name: Keep two machines running
+        # No-op when two already run; creates the second one the first time.
+        run: flyctl scale count 2 --process-group app --region dfw --yes
+      - name: Report requests during the deploy
+        if: always()
+        run: |
+          [ -f /tmp/deploy-probe.log ] || exit 0
+          total=$(wc -l < /tmp/deploy-probe.log)
+          failed=$(grep -cv ' 200$' /tmp/deploy-probe.log || true)
+          {
+            echo "### Requests during the deploy"
+            echo "$failed of $total health requests failed."
+            if [ "$failed" -gt 0 ]; then echo; echo '```'; grep -v ' 200$' /tmp/deploy-probe.log | head -50; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            echo "::warning::$failed of $total health requests failed during the deploy"
+          fi
       - name: Verify public production health
         run: |
           for path in /healthz /readyz /; do
