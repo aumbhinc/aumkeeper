@@ -173,6 +173,12 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		}
 	}
 
+	statusPath := "/orders/" + strconv.Itoa(first) + "/status"
+	if bypass := office.do(http.MethodPost, statusPath, url.Values{"status": {"fulfilled"}}); bypass.Code != http.StatusSeeOther ||
+		bypass.Header().Get("Location") != queue+"#pickup-"+strconv.Itoa(first) {
+		t.Fatalf("general Orders fulfillment did not route to the pickup queue: %d %s", bypass.Code, bypass.Header().Get("Location"))
+	}
+	requireQueue("Ana Lee", "Start preparing")
 	apply(office, first, "collect", "changed")
 	apply(office, first, "prepare", "")
 	requireQueue("Preparing", "Mark ready", "<dt>Started</dt>")

@@ -1,0 +1,118 @@
+package pickupmail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/textproto"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
+	"aumkeeper/internal/repository"
+)
+
+func TestClassify(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err    error
+		status string
+	}{
+		"accepted":         {nil, repository.PickupMailAccepted},
+		"not configured":   {mail.ErrNotConfigured, repository.PickupMailFailed},
+		"mailbox full 452": {fmt.Errorf("smtp send: %w", &textproto.Error{Code: 452, Msg: "try later"}), repository.PickupMailPending},
+		"no such user 550": {fmt.Errorf("smtp send: %w", &textproto.Error{Code: 550, Msg: "no"}), repository.PickupMailFailed},
+		"dial refused":     {fmt.Errorf("smtp dial: %w", &net.OpError{Op: "dial", Err: errors.New("refused")}), repository.PickupMailPending},
+		"timeout mid-send": {fmt.Errorf("smtp send: %w", context.DeadlineExceeded), repository.PickupMailFailed},
+	} {
+		if got := Classify(tt.err); got.Status != tt.status {
+			t.Errorf("%s: %+v, want %s", name, got, tt.status)
+		}
+	}
+	if got := Classify(fmt.Errorf("smtp send: %w", context.DeadlineExceeded)); got.Reason != "unconfirmed" {
+		t.Errorf("uncertain send reason = %q", got.Reason)
+	}
+}
+
+func TestRetryDelayIsBounded(t *testing.T) {
+	prev := time.Duration(0)
+	for n := 1; n <= 10; n++ {
+		d := repository.PickupMailRetryDelay(n)
+		if d < prev || d > 4*time.Hour {
+			t.Fatalf("attempt %d: delay %v after %v", n, d, prev)
+		}
+		prev = d
+	}
+}
+
+func TestComposeDropsStaleEmails(t *testing.T) {
+	base := repository.PickupMail{
+		OrderID: 7, Number: 7, Recipient: "ana@example.test", StoreName: "Corner", Slug: "corner",
+		CustomerName: "Ana Lee", CustomerPhone: "555-0100", CheckoutEmail: "ana@example.test",
+		TotalCents: 1250, Lines: []repository.PickupStatusLine{{Name: "Coffee", Quantity: 1, TotalCents: 1250}},
+	}
+	for _, tt := range []struct {
+		event, status, stage string
+		send                 bool
+	}{
+		{repository.PickupEventReceived, domain.OrderStatusOpen, "new", true},
+		{repository.PickupEventReceived, domain.OrderStatusCancelled, "new", false},
+		{repository.PickupEventStoreReceived, domain.OrderStatusOpen, "new", true},
+		{repository.PickupEventReady, domain.OrderStatusOpen, "ready", true},
+		{repository.PickupEventReady, domain.OrderStatusOpen, "preparing", false},
+		{repository.PickupEventReady, domain.OrderStatusCancelled, "ready", false},
+		{repository.PickupEventCancelled, domain.OrderStatusCancelled, "new", true},
+		{repository.PickupEventCancelled, domain.OrderStatusOpen, "new", false},
+		{repository.PickupEventCollected, domain.OrderStatusFulfilled, "collected", true},
+		{repository.PickupEventCollected, domain.OrderStatusOpen, "ready", false},
+	} {
+		m := base
+		m.Event, m.OrderStatus, m.Stage = tt.event, tt.status, tt.stage
+		msg, ok := Compose(m, "https://app.test", "")
+		if ok != tt.send {
+			t.Errorf("%s while %s/%s: send = %t, want %t", tt.event, tt.status, tt.stage, ok, tt.send)
+		}
+		if ok && (msg.To != m.Recipient || !strings.Contains(msg.Subject, "ORD-0007")) {
+			t.Errorf("%s: %+v", tt.event, msg)
+		}
+		if ok && tt.event != repository.PickupEventStoreReceived && strings.Contains(msg.Body, "Ana Lee") {
+			t.Errorf("%s: a customer email repeats what was typed at checkout", tt.event)
+		}
+	}
+}
+
+func TestComposeLinks(t *testing.T) {
+	m := repository.PickupMail{Event: repository.PickupEventReceived, OrderStatus: domain.OrderStatusOpen, Number: 3, Recipient: "a@example.test", StoreName: "Corner", Slug: "corner"}
+	first, _ := Compose(m, "https://app.test", "https://app.test/shop/corner/order?t=secret")
+	if !strings.Contains(first.Body, "order?t=secret") {
+		t.Error("the first confirmation lacks the private link")
+	}
+	retry, _ := Compose(m, "https://app.test/", "")
+	if strings.Contains(retry.Body, "?t=") || !strings.Contains(retry.Body, "https://app.test/shop/corner/order ") {
+		t.Errorf("a retried confirmation should point to link recovery: %q", retry.Body)
+	}
+}
+
+// The customer's emails carry the pickup location saved at checkout, and
+// orders placed before that snapshot existed still compose.
+func TestComposeIncludesPickupSnapshot(t *testing.T) {
+	m := repository.PickupMail{
+		Number: 7, StoreName: "Corner Shop", Recipient: "c@example.com",
+		OrderStatus: domain.OrderStatusOpen, Stage: "ready",
+		Pickup: &domain.PickupDetails{Address: "12 Main St", Instructions: "Ring the side bell"},
+	}
+	for _, event := range []string{repository.PickupEventReceived, repository.PickupEventReady} {
+		m.Event = event
+		msg, ok := Compose(m, "https://example.com", "")
+		if !ok || !strings.Contains(msg.Body, "Pickup address: 12 Main St") || !strings.Contains(msg.Body, "Arrival instructions: Ring the side bell") {
+			t.Errorf("%s: ok=%v body=%q", event, ok, msg.Body)
+		}
+		m.Pickup = nil
+		if msg, ok := Compose(m, "https://example.com", ""); !ok || strings.Contains(msg.Body, "Pickup address") {
+			t.Errorf("%s without snapshot: ok=%v body=%q", event, ok, msg.Body)
+		}
+		m.Pickup = &domain.PickupDetails{Address: "12 Main St", Instructions: "Ring the side bell"}
+	}
+}

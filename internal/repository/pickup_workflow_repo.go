@@ -17,6 +17,7 @@ type PickupWorkflow struct {
 	Details                                *domain.PickupDetails
 	Due                                    float64
 	CanNotify                              bool
+	FailedMail                             int // customer emails that need a person
 	PreparingAt, ReadyAt                   *time.Time
 	CollectedAt                            *time.Time
 }
@@ -47,8 +48,15 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			       END AS stage,
 			       GREATEST(0, COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0))::float8 AS due,
 			       COALESCE(p.checkout_email <> '' AND p.notice_attempted_at IS NULL, false) AS can_notify,
-			       COALESCE(p.notice_result,
+			       COALESCE(
+			           (SELECT CASE n.status WHEN 'accepted' THEN 'sent' WHEN 'failed' THEN 'failed'
+			                                 WHEN 'suppressed' THEN '' ELSE 'queued' END
+			            FROM pickup_notifications n WHERE n.order_id = o.id AND n.event = 'ready'
+			            ORDER BY n.id DESC LIMIT 1),
+			           p.notice_result,
 			           CASE WHEN p.notice_attempted_at IS NOT NULL THEN 'attempted' ELSE '' END) AS notice,
+			       (SELECT COUNT(*) FROM pickup_notifications n
+			        WHERE n.order_id = o.id AND n.status = 'failed' AND n.event <> 'store_received')::int AS failed_mail,
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
@@ -60,7 +68,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
-		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, preparing_at, ready_at, collected_at, checkout_email, pickup_details
+		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -72,7 +80,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	for rows.Next() {
 		var row PickupWorkflow
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
-			&row.Due, &row.CanNotify, &row.Notice, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details); err != nil {
+			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details); err != nil {
 			return nil, err
 		}
 		queue = append(queue, row)
@@ -136,6 +144,12 @@ func (r *PickupWorkflowRepository) Apply(ctx context.Context, workspaceID, order
 		if err != nil {
 			return notice, err
 		}
+		// The email itself is queued with this reservation (#529).
+		if n, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventReady); err != nil {
+			return notice, err
+		} else if n == 0 {
+			return notice, ErrStatusChange
+		}
 		return notice, tx.Commit(ctx)
 	default:
 		return notice, ErrStatusChange
@@ -152,6 +166,9 @@ func (r *PickupWorkflowRepository) Apply(ctx context.Context, workspaceID, order
 		// Handoff records fulfillment. Invoice and tender state remain separate.
 		if _, err := tx.Exec(ctx, `UPDATE orders SET status = $3, updated_at = NOW() WHERE id = $1 AND workspace_id = $2`,
 			orderID, workspaceID, domain.OrderStatusFulfilled); err != nil {
+			return notice, err
+		}
+		if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCollected); err != nil {
 			return notice, err
 		}
 	}

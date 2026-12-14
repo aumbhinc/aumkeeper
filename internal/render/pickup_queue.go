@@ -14,5 +14,5 @@ type PickupQueueRow struct {
 	Code, Customer, Due, Stage, Status, Notice string
 	PreparingAt, ReadyAt, CollectedAt          string
 	NextAction, NextLabel                      string
-	CanNotify, Outstanding                     bool
+	CanNotify, CanResend, Outstanding          bool
 }

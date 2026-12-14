@@ -48,7 +48,7 @@ Rehearse one rollback on staging or a restored copy during the launch rehearsal 
 
 ## Rollout for public pickup details
 
-Migration `202612131103_storefront_pickup_details` lets storefronts that are already live keep taking pickup orders while owners fill in a public pickup address. Private stores need an address before going live for pickup. A store leaves the compatibility path when the owner adds an address or makes it private. The public fields start blank and are managed under **Online store**.
+Migration `202612140600_storefront_pickup_details` lets storefronts that are already live keep taking pickup orders while owners fill in a public pickup address. Private stores need an address before going live for pickup. A store leaves the compatibility path when the owner adds an address or makes it private. The public fields start blank and are managed under **Online store**.
 
 New orders retain the public pickup details that applied at checkout. Older orders have no snapshot to backfill. For a location change after an order is placed, use **Email a pickup correction** in the pickup queue. This preserves the original details in the order history.
 

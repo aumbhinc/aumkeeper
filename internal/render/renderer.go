@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 )
 
 type FormData struct {
@@ -123,6 +125,8 @@ type RenderData struct {
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
 	ShiftReview ShiftReviewView
+	// StaffReview is the weekly staff review for managers (#430).
+	StaffReview StaffReviewView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -132,6 +136,8 @@ type RenderData struct {
 	CustomerDocs *CustomerDocsView
 	// CustomerStatement is a customer's account statement.
 	CustomerStatement *CustomerStatementView
+	// CustomerMerge is the duplicate review and merge pages (#437).
+	CustomerMerge CustomerMergeView
 	// Billing is the view model for the billing page.
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
@@ -153,6 +159,7 @@ type RenderData struct {
 	// ProductForm holds submitted values for the add product page.
 	ProductForm     ProductFormData
 	ProductFromSale bool
+	ProductPhotoAI  bool
 	// Products is the catalog list for the products page.
 	Products []ProductRow
 	// ProductsUnavailable is set when the catalog could not be loaded.
@@ -486,6 +493,8 @@ type DashboardView struct {
 	// CanManage is set for owners and admins: they see sales and money.
 	CanManage            bool
 	PickupAlertWorkspace int
+	// Assistant shows Aum, the command bar (#570, #604).
+	Assistant bool
 
 	Greeting string // "Good morning"
 	Date     string // "Tuesday, December 8"
@@ -890,27 +899,29 @@ type OrderOption struct {
 // ProductFormData holds the raw (string) values of the add product form so
 // they can be shown again after a validation error.
 type ProductFormData struct {
-	SKU            string
-	Name           string
-	Brand          string
-	Barcodes       string // one per line
-	WholesalePrice string
-	Description    string
-	Category       string
-	Unit           string
-	Price          string
-	Cost           string
-	StockQuantity  string
-	ReorderLevel   string
-	Status         string
+	Family, Variant, Manufacturer, PartNumber, Specifications string
+	SKU                                                       string
+	Name                                                      string
+	Brand                                                     string
+	Barcodes                                                  string // one per line
+	WholesalePrice                                            string
+	Description                                               string
+	Category                                                  string
+	Unit                                                      string
+	Price                                                     string
+	Cost                                                      string
+	StockQuantity                                             string
+	ReorderLevel                                              string
+	Status                                                    string
 }
 
 // ProductRow is the view model for one catalog entry.
 type ProductRow struct {
-	ID    int
-	SKU   string
-	Name  string
-	Brand string
+	Family, Variant, Specifications string
+	ID                              int
+	SKU                             string
+	Name                            string
+	Brand                           string
 	// Codes are the barcodes and pack SKUs that scan to it, for search.
 	Codes string
 	// Packs describes its pack sizes, e.g. "6-pack · Case of 24".
@@ -1396,7 +1407,17 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	buf.WriteTo(w)
+	// Install once per complete document, including pages without app_nav.
+	body := buf.Bytes()
+	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
+		w.Write(body[:i])
+		// Aum, the one assistant on every page (#604).
+		mode, endpoint := aumSetup(data.Account)
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+			mode, AumDrafting() && !data.Account.Store, endpoint)
+		body = body[i:]
+	}
+	w.Write(body)
 }
 
 func (r *Renderer) OK(w http.ResponseWriter, page string, data *RenderData) {
@@ -1485,12 +1506,14 @@ type FeedbackRow struct {
 
 // ProductDetailView is everything the product page shows.
 type ProductDetailView struct {
-	ID        int
-	Name      string
-	Initial   string
-	ImageURL  string
-	Status    string
-	StatusTag string // draft, active, …: for the badge
+	Locations     []domain.StockLocation
+	LocationError bool
+	ID            int
+	Name          string
+	Initial       string
+	ImageURL      string
+	Status        string
+	StatusTag     string // draft, active, …: for the badge
 	// Form holds the details as saved (or as typed, after an error).
 	Form ProductFormData
 	// Version is the product's last change time, so a save can tell when
@@ -1928,4 +1951,30 @@ type ShiftChangeView struct {
 	Reason string
 	Who    string
 	When   string
+}
+
+// AumDrafting reports whether Aum may draft field values with AI: a Claude
+// API key is set and AUM_GUIDE is not "off".
+func AumDrafting() bool {
+	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("AUM_GUIDE") != "off"
+}
+
+// aumSetup picks Aum's mode and where its general questions go: the command
+// router in a workspace, the website helper on public pages, or nowhere
+// (local help) when AI is off or for store logins.
+func aumSetup(acct AccountBar) (mode, endpoint string) {
+	key := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != ""
+	if acct.Email != "" && !acct.Store && acct.WorkspaceName != "" {
+		if key {
+			return "workspace", "/assistant/command"
+		}
+		return "workspace", ""
+	}
+	if acct.Store {
+		return "workspace", ""
+	}
+	if key && os.Getenv("PUBLIC_ASSISTANT") != "off" {
+		return "public", "/assistant/ask"
+	}
+	return "public", ""
 }

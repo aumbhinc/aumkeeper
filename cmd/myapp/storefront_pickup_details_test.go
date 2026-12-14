@@ -177,7 +177,7 @@ func TestStorefrontPublicPickupDetails(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	for _, step := range []string{"down", "up"} {
-		sql, err := os.ReadFile("../../db/migrations/202612131103_storefront_pickup_details." + step + ".sql")
+		sql, err := os.ReadFile("../../db/migrations/202612140600_storefront_pickup_details." + step + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}

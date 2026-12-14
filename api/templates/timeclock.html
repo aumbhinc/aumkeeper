@@ -1,26 +1,16 @@
 {{ define "timeclock" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8">
 <title>Time clock · AumKeeper</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <style>
-:root{
-  --primary:var(--action);
-  --in:var(--done);
-  --out:var(--problem);
-  --bg:#f4f6f8;
-  --surface:#fff;
-  --text:#2c3e50;
-  --border:#dfe4ea;
-}
-
 *{box-sizing:border-box;margin:0;padding:0}
 body{
   font-family:var(--font);
-  background:var(--bg);
+  background:var(--canvas);
   color:var(--text);
 }
 
@@ -36,7 +26,7 @@ body{
 }
 
 h1{font-size:1.5rem;font-weight:600;margin:0}
-#clock{color:var(--primary);font-weight:600}
+#clock{color:var(--action);font-weight:600}
 
 /* ===== SEARCH (PRESERVED DESIGN) ===== */
 .search-form{
@@ -49,7 +39,7 @@ h1{font-size:1.5rem;font-weight:600;margin:0}
 #search-input{
   flex:1;
   padding:6px 10px;
-  border:1px solid var(--border);
+  border:1px solid var(--line);
   border-radius:6px;
 }
 
@@ -57,13 +47,13 @@ h1{font-size:1.5rem;font-weight:600;margin:0}
   padding:6px 12px;
   border:none;
   border-radius:6px;
-  background-color:var(--primary);
-  color:#fff;
+  background-color:var(--action);
+  color:var(--on-action);
   font-weight:500;
   cursor:pointer;
 }
 
-#search-button:hover{background:#2c80c9}
+#search-button:hover{background:var(--action-hover)}
 
 /* ===== SUMMARY ===== */
 #summary{
@@ -91,7 +81,7 @@ main{padding:14px}
 }
 
 .staff-item.active{
-  border:2px solid var(--primary);
+  border:2px solid var(--action);
 }
 
 /* ===== BUTTONS ===== */
@@ -110,8 +100,8 @@ button{
   cursor:pointer;
 }
 
-#clock-in{background:var(--in);color:#fff}
-#clock-out{background:var(--out);color:#fff}
+#clock-in{background:var(--done);color:var(--on-status)}
+#clock-out{background:var(--problem);color:var(--on-status)}
 button:disabled{opacity:.4;cursor:not-allowed}
 
 /* ===== TIMER & LOG ===== */
@@ -147,24 +137,25 @@ button:disabled{opacity:.4;cursor:not-allowed}
   font-weight:600;
   padding:3px 8px;
   border-radius:999px;
-  background:#ecf0f1;
-  color:#475569;
+  background:var(--fill);
+  color:var(--text-muted);
 }
-.staff-item .status.in{background:#e8f8ef;color:var(--in)}
-.empty{background:var(--surface);padding:14px;border-radius:8px;color:#475569}
+.staff-item .status.in{background:var(--done-soft);color:var(--done)}
+.empty{background:var(--surface);padding:14px;border-radius:8px;color:var(--text-muted)}
+.empty a{color:var(--action);font-weight:600}
 
 .flash{margin:10px 14px 0;padding:10px 14px;border-radius:6px;font-weight:500}
-.flash.ok{background:#e8f8ef;color:#1e8449}
-.flash.err{background:#fdecea;color:#c0392b}
+.flash.ok{background:var(--done-soft);color:var(--done)}
+.flash.err{background:var(--problem-soft);color:var(--problem)}
 
 nav.back{width:100%;max-width:400px;font-size:.85rem}
-nav.back a{color:var(--primary);text-decoration:none}
+nav.back a{color:var(--action);text-decoration:none}
 
-#log p{padding:4px 0;border-bottom:1px solid var(--border)}
+#log p{padding:4px 0;border-bottom:1px solid var(--line)}
 #log p:last-child{border-bottom:none}
-#log .in{color:var(--in)}
-#log .out{color:var(--out)}
-#log .dur{color:#475569}
+#log .in{color:var(--done)}
+#log .out{color:var(--problem)}
+#log .dur{color:var(--text-muted)}
 .clock-header :is(input,button,a), .clock-buttons button, .staff-item {
   min-width:44px;min-height:44px;
 }
@@ -172,17 +163,6 @@ nav.back a{color:var(--primary);text-decoration:none}
 #summary{flex-wrap:wrap;gap:8px 20px;overflow-wrap:anywhere}
 #summary > span,.staff-item > span{min-width:0}
 .staff-item{gap:8px;align-items:center;overflow-wrap:anywhere}
-@media(prefers-color-scheme:dark){
-  :root{color-scheme:dark;--bg:#121214;--surface:#1c1c1e;--text:#f5f5f7;
-    --muted:#b2b2ba;--border:#45454a;--primary:#93c5fd;--in:#86efac;--out:#fca5a5}
-  .weeknav a.primary{background:#1d4ed8;border-color:#1d4ed8}
-  .staff-item .status,.empty,#log .dur,td.zero{color:#b2b2ba}
-  .staff-item .status{background:#34343c}
-  .staff-item .status.in,.badge{background:#14322a;color:#a7f3d0}
-  #clock-in{background:#166534}
-  #clock-out{background:#991b1b}
-  tfoot td{background:#26262a}
-}
 </style>
 {{ template "app_meta" . }}
 </head>

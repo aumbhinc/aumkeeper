@@ -576,6 +576,12 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrPickupHandoffRequired):
+		if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() {
+			http.Redirect(w, r, fmt.Sprintf("%s#pickup-%d", PickupQueuePath, id), http.StatusSeeOther)
+		} else {
+			http.Error(w, "A manager must collect this order in the pickup queue.", http.StatusForbidden)
+		}
 	case errors.Is(err, services.ErrOrderStatus):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=status", id), http.StatusSeeOther)
 	case errors.Is(err, services.ErrOrderInvoiced):
@@ -671,10 +677,14 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				view.ProductImageFailed = r.URL.Query().Get("error") == "image-type"
 			}
 			sell, codes, packNames := sellJSON(p)
+			displayName := p.Name
+			if p.Variant != "" && !strings.HasSuffix(strings.ToLower(p.Name), " "+strings.ToLower(p.Variant)) {
+				displayName += " · " + p.Variant
+			}
 			view.Products = append(view.Products, render.OrderOption{
-				ID: p.ID, Label: p.Name + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
-				Name: p.Name, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
-				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, codes}, " ")),
+				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+				Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
+				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
 				Sell:   sell, Packs: packNames,
 			})
 		}

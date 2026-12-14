@@ -1,0 +1,252 @@
+// Package pickupmail delivers the emails recorded for online pickup orders
+// (#529). Each email is written from the order's state when it is sent, so
+// a "ready" email for an order cancelled in the meantime is dropped.
+// Temporary failures are retried with backoff; an email whose outcome is
+// unknown is never sent again automatically, and staff see it instead.
+package pickupmail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/textproto"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
+	"aumkeeper/internal/repository"
+)
+
+// SendTimeout bounds one email, so a slow mail server can't hold a
+// shopper's confirmation page for long.
+const SendTimeout = 5 * time.Second
+
+// Classify turns a send error into an outcome. Only failures where the
+// message certainly wasn't taken are retried.
+func Classify(err error) repository.PickupMailOutcome {
+	if err == nil {
+		return repository.PickupMailOutcome{Status: repository.PickupMailAccepted}
+	}
+	if errors.Is(err, mail.ErrNotConfigured) {
+		return repository.PickupMailOutcome{Status: repository.PickupMailFailed, Reason: "not configured"}
+	}
+	var reply *textproto.Error
+	if errors.As(err, &reply) {
+		if reply.Code >= 500 {
+			return repository.PickupMailOutcome{Status: repository.PickupMailFailed, Reason: "rejected"}
+		}
+		if reply.Code >= 400 {
+			return repository.PickupMailOutcome{Status: repository.PickupMailPending, Reason: "deferred"}
+		}
+	}
+	var op *net.OpError
+	if (errors.As(err, &op) && op.Op == "dial") || strings.HasPrefix(err.Error(), "smtp dial:") {
+		return repository.PickupMailOutcome{Status: repository.PickupMailPending, Reason: "unreachable"}
+	}
+	// A timeout or dropped connection mid-conversation: the provider may
+	// have taken it. Sending again could send it twice.
+	return repository.PickupMailOutcome{Status: repository.PickupMailFailed, Reason: "unconfirmed"}
+}
+
+func money(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
+
+// Compose writes the email, or reports that it no longer applies. statusURL
+// is the customer's private order link, known only to the request that
+// created it; later attempts point to the link recovery page instead.
+func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, bool) {
+	code := domain.Order{Number: m.Number}.Code()
+	base := strings.TrimRight(baseURL, "/")
+	cancelled := m.OrderStatus == domain.OrderStatusCancelled
+	var lines strings.Builder
+	for _, it := range m.Lines {
+		fmt.Fprintf(&lines, "%d × %s: %s\n", it.Quantity, it.Name, money(it.TotalCents))
+	}
+	fmt.Fprintf(&lines, "Sales tax: %s\nTotal due: %s\n", money(m.TaxCents), money(m.TotalCents))
+	from := m.StoreName + " via AumKeeper"
+	track := ""
+	switch {
+	case statusURL != "":
+		track = "\nCheck your order any time (keep this link private):\n" + statusURL + "\n"
+	case base != "" && m.Slug != "":
+		track = "\nCheck your order: " + base + "/shop/" + m.Slug + "/order (enter your order number and this email address).\n"
+	}
+	pickup := ""
+	if d := m.Pickup; d != nil {
+		if d.Address != "" {
+			pickup += "\nPickup address: " + d.Address + "\n"
+		}
+		if d.Instructions != "" {
+			pickup += "Arrival instructions: " + d.Instructions + "\n"
+		}
+	}
+	contact := ""
+	if m.StoreReplyTo != "" {
+		contact = "\nQuestions? Reply to this email.\n"
+	}
+
+	switch m.Event {
+	case repository.PickupEventStoreReceived:
+		if cancelled {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To:      m.Recipient,
+			Subject: "New pickup order " + code,
+			ReplyTo: m.CheckoutEmail,
+			Body: fmt.Sprintf("New online pickup order %s, payment due when the order is ready.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n\n%s\nSee it: %s/orders?id=%d\n",
+				code, m.CustomerName, m.CheckoutEmail, m.CustomerPhone, lines.String(), base, m.OrderID),
+		}, true
+	case repository.PickupEventReceived:
+		if cancelled {
+			return mail.Message{}, false
+		}
+		// Anyone can type any address into checkout, so this carries
+		// nothing else the visitor typed.
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Your pickup order " + code,
+			Body: fmt.Sprintf("%s received your order %s.\n\n%s\nPay when your order is ready. The store will let you know.\n%s%s%s",
+				m.StoreName, code, lines.String(), pickup, track, contact),
+		}, true
+	case repository.PickupEventReady:
+		if m.OrderStatus != domain.OrderStatusOpen || m.Stage != "ready" {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Pickup ready: " + code,
+			Body:    fmt.Sprintf("Your order %s is ready to collect from %s. Bring your order number when you pick up.\n%s%s", code, m.StoreName, pickup, contact),
+		}, true
+	case repository.PickupEventCancelled:
+		if !cancelled {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Pickup order cancelled: " + code,
+			Body:    fmt.Sprintf("%s cancelled your pickup order %s. You have not been charged for it.\n%s", m.StoreName, code, contact),
+		}, true
+	case repository.PickupEventCollected:
+		if m.OrderStatus != domain.OrderStatusFulfilled {
+			return mail.Message{}, false
+		}
+		return mail.Message{
+			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+			Subject: "Thanks for picking up " + code,
+			Body:    fmt.Sprintf("You collected order %s from %s. Thank you!\n%s", code, m.StoreName, contact),
+		}, true
+	}
+	return mail.Message{}, false
+}
+
+// Deliver sends one claimed email and records the outcome.
+func Deliver(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, m repository.PickupMail, statusURL string, now func() time.Time) repository.PickupMailOutcome {
+	ctx = context.WithoutCancel(ctx)
+	msg, ok := Compose(m, baseURL, statusURL)
+	out := repository.PickupMailOutcome{Status: repository.PickupMailSuppressed, Reason: "no longer applies"}
+	if ok {
+		if mailer == nil {
+			out = Classify(mail.ErrNotConfigured)
+		} else {
+			sendCtx, cancel := context.WithTimeout(ctx, SendTimeout)
+			out = Classify(mailer.Send(sendCtx, msg))
+			cancel()
+		}
+	}
+	if out.Status != repository.PickupMailAccepted && out.Status != repository.PickupMailSuppressed {
+		// Never log the address or the message: only what and why.
+		log.Printf("pickup order %d: %s email %s (%s, attempt %d)", m.OrderID, m.Event, out.Status, out.Reason, m.Attempts)
+	}
+	saveCtx, cancel := context.WithTimeout(ctx, SendTimeout)
+	defer cancel()
+	if err := repository.FinishPickupMail(saveCtx, db, m, out, now()); err != nil {
+		log.Printf("pickup order %d: could not record %s email outcome: %v", m.OrderID, m.Event, err)
+	}
+	return out
+}
+
+// DeliverNow sends an order's queued email for event right away, for the
+// request that queued it. ok is false when there was nothing to send (it
+// was already taken, sent or dropped).
+func DeliverNow(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, workspaceID, orderID int, event, statusURL string) (repository.PickupMailOutcome, bool) {
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), SendTimeout)
+	m, err := repository.ClaimPickupMail(claimCtx, db, workspaceID, orderID, event, time.Now())
+	cancel()
+	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("pickup order %d: claim %s email: %v", orderID, event, err)
+		}
+		return repository.PickupMailOutcome{}, false
+	}
+	return Deliver(ctx, db, mailer, baseURL, m, statusURL, time.Now), true
+}
+
+// Sender retries queued pickup emails. Every machine may run one.
+type Sender struct {
+	DB      repository.CommerceDB
+	Mail    mail.Mailer
+	BaseURL string
+	Batch   int
+	Now     func() time.Time
+}
+
+func (s *Sender) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// RunOnce marks abandoned sends as unconfirmed, then sends what is due.
+// It returns how many emails were accepted.
+func (s *Sender) RunOnce(ctx context.Context) (int, error) {
+	if s == nil || s.DB == nil {
+		return 0, nil
+	}
+	if n, err := repository.ExpirePickupMailLeases(ctx, s.DB, s.now()); err != nil {
+		return 0, fmt.Errorf("expire pickup email leases: %w", err)
+	} else if n > 0 {
+		log.Printf("⚠️ %d pickup email(s) were interrupted mid-send; staff can resend them", n)
+	}
+	batch := s.Batch
+	if batch <= 0 {
+		batch = 25
+	}
+	due, err := repository.ClaimDuePickupMail(ctx, s.DB, s.now(), batch)
+	if err != nil {
+		return 0, err
+	}
+	accepted := 0
+	for _, m := range due {
+		if Deliver(ctx, s.DB, s.Mail, s.BaseURL, m, "", s.now).Status == repository.PickupMailAccepted {
+			accepted++
+		}
+	}
+	return accepted, nil
+}
+
+// Run calls RunOnce after first, then every interval, until ctx ends.
+func (s *Sender) Run(ctx context.Context, first, interval time.Duration) {
+	if _, disabled := s.Mail.(mail.Disabled); s.Mail == nil || disabled {
+		log.Println("⚠️ Pickup emails are queued but not sent: set SMTP_HOST")
+		return
+	}
+	timer := time.NewTimer(first)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		runCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		if _, err := s.RunOnce(runCtx); err != nil {
+			log.Printf("❌ pickup emails: %v", err)
+		}
+		cancel()
+		timer.Reset(interval)
+	}
+}

@@ -1,0 +1,61 @@
+/* Aum on the dashboard: the command bar (issues 570, 604). Tokens only (docs/color.md,
+   docs/type-and-layout.md). It sits in the page flow, not fixed, so the
+   phone keyboard never covers it. */
+.ak-ask{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-4);margin:0 0 var(--space-4);color:var(--text);font-family:var(--font)}
+.ak-ask-h{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-h3);line-height:var(--leading-tight);font-weight:600;margin:0 0 var(--space-3)}
+.ak-ask-h svg{width:24px;height:24px;color:var(--action);flex:none}
+.ak-ask-form{margin:0}
+.ak-label{display:block;font-weight:600;font-size:var(--text-body);margin:0 0 var(--space-2)}
+.ak-input{display:block;width:100%;box-sizing:border-box;min-height:var(--tap);resize:vertical;font:inherit;font-size:var(--text-body);line-height:var(--leading-body);padding:var(--space-3);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);scroll-margin:var(--space-9)}
+.ak-input:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.ak-hint{font-size:var(--text-small);color:var(--text-muted);margin:var(--space-2) 0 0;max-width:var(--measure)}
+.ak-mic-status{font-size:var(--text-small);color:var(--text-muted);margin:var(--space-1) 0 0;min-height:0}
+.ak-mic-status:empty{display:none}
+.ak-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-3)}
+.ak-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:var(--tap);padding:0 var(--space-4);border-radius:var(--radius);border:1px solid var(--line);background:var(--bg-2);color:var(--action);font:inherit;font-size:var(--text-body);font-weight:600;cursor:pointer;touch-action:manipulation}
+.ak-btn svg{width:24px;height:24px}
+.ak-btn:focus-visible,.ak-chip:focus-visible,.ak-result a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.ak-send{background:var(--action);border-color:var(--action);color:var(--on-action);min-width:120px}
+.ak-send:hover{background:var(--action-hover)}
+.ak-btn[disabled]{opacity:.6;cursor:progress}
+.ak-mic[aria-pressed=true]{background:var(--problem-soft);border-color:var(--problem);color:var(--problem)}
+.ak-examples{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-3)}
+.ak-chip{min-height:var(--tap);padding:0 var(--space-3);border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:var(--text-small);cursor:pointer;text-align:left}
+.ak-chip:hover{background:var(--bg-2)}
+.ak-result:empty{display:none}
+.ak-result{margin-top:var(--space-4);padding:var(--space-4);border-radius:var(--radius);background:var(--bg-2);font-size:var(--text-body);line-height:var(--leading-body)}
+.ak-result:focus{outline:none}
+.ak-result p{margin:0 0 var(--space-2);max-width:var(--measure)}
+.ak-result .ak-note{font-size:var(--text-small);color:var(--text-muted)}
+.ak-result.ak-bad{background:var(--problem-soft)}
+.ak-result.ak-bad .ak-msg{display:flex;gap:var(--space-2);align-items:flex-start}
+.ak-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:var(--space-3);margin:var(--space-3) 0}
+.ak-figure{background:var(--bg);border-radius:var(--radius-sm);padding:var(--space-3)}
+.ak-figure span{display:block;font-size:var(--text-small);color:var(--text-muted)}
+.ak-figure strong{display:block;font-size:var(--text-h3);font-weight:700;font-variant-numeric:tabular-nums}
+.ak-lines{list-style:none;margin:var(--space-2) 0;padding:0}
+.ak-lines li{display:flex;justify-content:space-between;gap:var(--space-3);padding:var(--space-2) 0;border-bottom:1px solid var(--line)}
+.ak-lines li:last-child{border-bottom:0}
+.ak-lines .num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.ak-links{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);margin-top:var(--space-2)}
+.ak-links a{display:inline-flex;align-items:center;min-height:var(--tap);color:var(--action);font-weight:600;text-decoration:underline}
+@media (prefers-reduced-motion:reduce){.ak-ask *{transition:none !important;animation:none !important}}
+/* Public pages: floating Ask button and dialog (issue 595). */
+.ak-fab{position:fixed;z-index:40;right:var(--space-4);bottom:calc(var(--space-4) + env(safe-area-inset-bottom,0px));display:inline-flex;align-items:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-5);border:0;border-radius:999px;background:var(--action);color:var(--on-action);font:inherit;font-size:var(--text-body);font-weight:600;cursor:pointer;box-shadow:0 6px 18px color-mix(in srgb,var(--text) 25%,transparent)}
+.ak-fab svg{width:24px;height:24px}
+.ak-fab:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media print{.ak-fab{display:none}}
+.ak-dialog{border:0;padding:0;border-radius:var(--radius-lg);width:min(520px,calc(100vw - var(--space-5)));max-height:calc(100dvh - var(--space-5));overflow:auto;background:var(--bg);color:var(--text)}
+.ak-dialog::backdrop{background:color-mix(in srgb,var(--text) 40%,transparent)}
+.ak-dialog .ak-ask{margin:0;border:0}
+.ak-dialog-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-2)}
+.ak-close{min-width:var(--tap);padding:0;border:0;background:none;color:var(--text-muted)}
+/* Draft review (issue 569). */
+.ak-review{margin-top:var(--space-3)}
+.ak-line{align-items:center}
+.ak-line-name{flex:1;min-width:0}
+.ak-qty-input{width:88px;min-height:var(--tap);font:inherit;font-size:var(--text-body);padding:0 var(--space-2);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums}
+.ak-totals li:last-child{font-weight:700}
+.ak-missing{color:var(--problem);font-weight:600}
+.ak-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ak-review select.ak-input{margin-bottom:var(--space-3)}

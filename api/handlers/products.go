@@ -17,12 +17,14 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ProductsHandler serves the catalog (/products) and product pictures:
 // GET /products/{id}/image shows one, POST /products/{id}/image uploads or
 // replaces it, and POST /products/{id}/image/delete removes it.
 type ProductsHandler struct {
+	Locations      *pgxpool.Pool
 	Renderer       *render.Renderer
 	ProductService *services.ProductService // nil when no database is configured
 	// Online is the online store's database; nil hides it on product pages.
@@ -289,7 +291,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 			}
 		}
 		row := render.ProductRow{
-			Brand: p.Brand, Codes: strings.Join(codes, " "), Packs: strings.Join(packs, " · "),
+			Family: p.Family, Variant: p.Variant, Specifications: strings.Join([]string{p.Manufacturer, p.PartNumber, p.AttributeText()}, " "), Brand: p.Brand, Codes: strings.Join(codes, " "), Packs: strings.Join(packs, " · "),
 			StatusLabel: productStatusLabel(p.Status),
 			ID:          p.ID, SKU: p.SKU, Name: p.Name, Description: p.Description,
 			Category: p.Category, Unit: p.Unit, Price: p.Price, Cost: p.Cost,

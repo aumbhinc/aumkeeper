@@ -40,6 +40,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -65,6 +66,7 @@ type shot struct {
 	Screen  string `json:"screen"`
 	Group   string `json:"group"`
 	Width   int    `json:"width"`
+	Dark    bool   `json:"dark,omitempty"`
 	File    string `json:"file"`
 	URL     string `json:"url"`
 	Heading string `json:"heading"`
@@ -75,9 +77,13 @@ var screenshotWidths = []struct {
 	Name          string
 	Width, Height int
 	Mobile        bool
+	Dark          bool // emulate prefers-color-scheme: dark
 }{
-	{"desktop", 1280, 900, false},
-	{"mobile", 390, 844, true},
+	{"desktop", 1280, 900, false, false},
+	{"mobile", 390, 844, true, false},
+	// Pages with class="dark-ready" switch to the dark tokens (issue 147);
+	// the rest stay light, which the pictures make easy to spot.
+	{"mobile-dark", 390, 844, true, true},
 }
 
 func TestScreenshots(t *testing.T) {
@@ -145,6 +151,9 @@ func TestScreenshots(t *testing.T) {
 				if !width.Mobile {
 					actions[0] = chromedp.EmulateViewport(int64(width.Width), int64(width.Height))
 				}
+				if width.Dark {
+					actions = append(actions, emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}))
+				}
 				if sc.As != "" {
 					token, ok := sessions[sc.As]
 					if !ok {
@@ -186,7 +195,7 @@ func TestScreenshots(t *testing.T) {
 					t.Fatal(err)
 				}
 				shots = append(shots, shot{Screen: sc.Name, Group: sc.Group, Width: width.Width, File: file,
-					URL: got.Path, Heading: heading, Note: sc.Note})
+					URL: got.Path, Heading: heading, Note: sc.Note, Dark: width.Dark})
 			})
 		}
 	}
@@ -223,6 +232,13 @@ func screenshotScreens(base string) []screen {
 		{Name: "owner-tasks", Group: "owner", As: "owner", Path: "/tasks", Heading: "Tasks"},
 		{Name: "owner-schedule", Group: "owner", As: "owner", Path: "/schedule", Heading: "Schedule"},
 		{Name: "owner-invoices", Group: "owner", As: "owner", Path: "/invoices", Heading: "invoices"},
+		{Name: "owner-new-sale", Group: "owner", As: "owner", Path: "/addorder", Heading: "New sale"},
+		{Name: "owner-product", Group: "owner", As: "owner", Path: "/products/1", Heading: "Cold brew"},
+		{Name: "owner-catalog", Group: "owner", As: "owner", Path: "/products/catalog", Heading: "Share your catalog"},
+		{Name: "owner-timesheet", Group: "owner", As: "owner", Path: "/timesheet", Heading: "Timesheet"},
+		{Name: "owner-payroll", Group: "owner", As: "owner", Path: "/payroll", Heading: "Payroll"},
+		{Name: "owner-business-summary", Group: "owner", As: "owner", Path: "/executive", Heading: "Business summary"},
+		{Name: "owner-ledger", Group: "owner", As: "owner", Path: "/ledger", Heading: "Ledger"},
 		{Name: "owner-billing", Group: "owner", As: "owner", Path: "/billing", Heading: "Billing"},
 		{Name: "owner-billing-validation", Group: "owner", As: "owner", Path: "/billing", WantURL: "/billing/order", Heading: "Billing",
 			Steps: []chromedp.Action{submit(`#order form`)},
@@ -405,6 +421,9 @@ func writeScreenshotIndex(t *testing.T, out string, shots []shot) {
 		kind := "desktop"
 		if s.Width < 600 {
 			kind = "mobile"
+		}
+		if s.Dark {
+			kind += " dark"
 		}
 		g.Shots = append(g.Shots, pic{File: s.File, Kind: kind, Width: s.Width})
 	}

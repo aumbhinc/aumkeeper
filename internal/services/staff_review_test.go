@@ -1,0 +1,187 @@
+package services
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/internal/domain"
+)
+
+func reviewWeek(t *testing.T) (time.Time, *time.Location) {
+	t.Helper()
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no tzdata:", err)
+	}
+	return time.Date(2026, 12, 7, 0, 0, 0, 0, loc), loc // a Monday
+}
+
+func at(loc *time.Location, day, hour int) time.Time {
+	return time.Date(2026, 12, day, hour, 0, 0, 0, loc)
+}
+
+func tptr(t time.Time) *time.Time { return &t }
+
+func findRow(t *testing.T, rv StaffReview, id int) StaffReviewRow {
+	t.Helper()
+	for _, r := range rv.Rows {
+		if r.StaffID == id {
+			return r
+		}
+	}
+	t.Fatalf("no row for staff %d", id)
+	return StaffReviewRow{}
+}
+
+func kinds(rv StaffReview) map[string]int {
+	out := map[string]int{}
+	for _, e := range rv.Exceptions {
+		out[e.Kind]++
+	}
+	return out
+}
+
+func TestStaffReviewHoursAndMissedPunches(t *testing.T) {
+	start, loc := reviewWeek(t)
+	now := at(loc, 10, 12) // Thursday noon
+	staff := []StaffPay{
+		{ID: 1, Name: "Ana", Wage: 20, Hourly: true, Active: true},
+		{ID: 2, Name: "Ben", Wage: 1000, Hourly: false, Active: true},
+		{ID: 3, Name: "Cy", Active: true},
+	}
+	shifts := []domain.Shift{
+		{StaffID: 1, StaffName: "Ana", Start: at(loc, 7, 9), End: at(loc, 7, 17), Published: true},
+		{StaffID: 1, StaffName: "Ana", Start: at(loc, 8, 9), End: at(loc, 8, 17), Published: true}, // no punch
+		{StaffID: 2, StaffName: "Ben", Start: at(loc, 9, 9), End: at(loc, 9, 13), Published: true},
+		{StaffID: 2, StaffName: "Ben", Start: at(loc, 12, 9), End: at(loc, 12, 13), Published: true}, // future
+		{StaffID: 3, StaffName: "Cy", Start: at(loc, 11, 9), End: at(loc, 11, 13), Published: false},
+	}
+	entries := []domain.TimeEntry{
+		{ID: 10, StaffID: 1, StaffName: "Ana", ClockIn: at(loc, 7, 9), ClockOut: tptr(at(loc, 7, 17)), Reviewed: true},
+		{ID: 11, StaffID: 2, StaffName: "Ben", ClockIn: at(loc, 9, 9), ClockOut: tptr(at(loc, 9, 13))},
+		{ID: 12, StaffID: 2, StaffName: "Ben", ClockIn: at(loc, 9, 18)}, // still open 18h later
+	}
+	rv := BuildStaffReview(StaffReviewInput{Start: start, Loc: loc, Now: now, Staff: staff, Shifts: shifts, Entries: entries})
+
+	if !rv.SchedulePublished || rv.Drafts != 1 {
+		t.Fatalf("published=%v drafts=%d", rv.SchedulePublished, rv.Drafts)
+	}
+	ana := findRow(t, rv, 1)
+	if ana.Scheduled != 16*time.Hour || ana.Worked != 8*time.Hour || ana.Approved != 8*time.Hour {
+		t.Errorf("Ana scheduled=%v worked=%v approved=%v", ana.Scheduled, ana.Worked, ana.Approved)
+	}
+	if ana.Cost != 320 {
+		t.Errorf("Ana cost = %v, want 320", ana.Cost)
+	}
+	ben := findRow(t, rv, 2)
+	if ben.Cost != 0 {
+		t.Errorf("salaried Ben has scheduled cost %v", ben.Cost)
+	}
+	if ben.Unapproved != 1 || ben.Approved != 0 {
+		t.Errorf("Ben unapproved=%d approved=%v", ben.Unapproved, ben.Approved)
+	}
+	k := kinds(rv)
+	if k[ExceptionNoClockIn] != 1 {
+		t.Errorf("no-clock-in exceptions = %d, want 1 (Ana Tuesday only; future shifts don't count)", k[ExceptionNoClockIn])
+	}
+	if k[ExceptionStillClockedIn] != 1 {
+		t.Errorf("still-clocked-in exceptions = %d, want 1", k[ExceptionStillClockedIn])
+	}
+	for _, e := range rv.Exceptions {
+		if e.Link == "" {
+			t.Errorf("exception %q has no link to its record", e.What)
+		}
+		if e.Kind == ExceptionStillClockedIn && e.Link != "/timesheet/shifts/12" {
+			t.Errorf("open shift links to %q", e.Link)
+		}
+	}
+	cy := findRow(t, rv, 3)
+	if !cy.NoActivity() || cy.HasSchedule {
+		t.Errorf("Cy has only a draft shift, so should show no activity: %+v", cy)
+	}
+	if rv.Rows[len(rv.Rows)-1].StaffID != 3 {
+		t.Errorf("people with no activity should sort last")
+	}
+}
+
+func TestStaffReviewMissingDataIsNotZero(t *testing.T) {
+	start, loc := reviewWeek(t)
+	rv := BuildStaffReview(StaffReviewInput{
+		Start: start, Loc: loc, Now: at(loc, 10, 12),
+		Staff:  []StaffPay{{ID: 1, Name: "Ana", Active: true}},
+		Shifts: []domain.Shift{{StaffID: 1, Start: at(loc, 8, 9), End: at(loc, 8, 17)}}, // draft only
+	})
+	if rv.SchedulePublished {
+		t.Error("a week with only drafts must not count as a published schedule")
+	}
+	if len(kinds(rv)) != 0 {
+		t.Errorf("draft shifts must not create missed clock-ins: %+v", rv.Exceptions)
+	}
+	if rv.ChecklistsSetUp {
+		t.Error("no checklists loaded, so none are set up")
+	}
+	for d, day := range rv.Days {
+		want := ChecklistDayNone
+		if d > 3 {
+			want = ChecklistDayFuture
+		}
+		if day.State != want {
+			t.Errorf("day %d state = %q, want %q", d, day.State, want)
+		}
+	}
+}
+
+func TestStaffReviewChecklists(t *testing.T) {
+	start, loc := reviewWeek(t)
+	done := domain.ChecklistItem{Title: "x", Done: true}
+	open := domain.ChecklistItem{Title: "y"}
+	var lists [7][]domain.Checklist
+	lists[0] = []domain.Checklist{{Name: "Opening", Items: []domain.ChecklistItem{done, done}}}
+	lists[1] = []domain.Checklist{{Name: "Closing", Items: []domain.ChecklistItem{done, open}}}
+	lists[2] = []domain.Checklist{{Name: "Closing", Items: []domain.ChecklistItem{open, open}}}
+	lists[3] = []domain.Checklist{{Name: "Closing", Items: []domain.ChecklistItem{open}}} // today
+	rv := BuildStaffReview(StaffReviewInput{Start: start, Loc: loc, Now: at(loc, 10, 12), Checklists: lists})
+
+	want := []string{ChecklistDayDone, ChecklistDayPartial, ChecklistDayUntouched, ChecklistDayToday, ChecklistDayFuture}
+	for d, w := range want {
+		if rv.Days[d].State != w {
+			t.Errorf("day %d = %q, want %q", d, rv.Days[d].State, w)
+		}
+	}
+	if n := kinds(rv)[ExceptionChecklist]; n != 2 {
+		t.Errorf("checklist exceptions = %d, want 2 (today is still in progress)", n)
+	}
+	if !strings.Contains(rv.Exceptions[0].What, "1 of 2 done on Tue Dec 8") {
+		t.Errorf("first exception = %q", rv.Exceptions[0].What)
+	}
+}
+
+func TestStaffReviewTasks(t *testing.T) {
+	start, loc := reviewWeek(t)
+	day := func(d int) *time.Time { v := time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC); return &v }
+	tasks := []domain.Task{
+		{ID: 1, StaffID: 1, StaffName: "Ana", Title: "Restock", Status: domain.TaskDone, DueDate: day(8), CompletedAt: tptr(at(loc, 8, 15))},
+		{ID: 2, StaffID: 1, StaffName: "Ana", Title: "Clean fridge", Status: domain.TaskTodo, DueDate: day(8)},
+		{ID: 3, StaffID: 1, StaffName: "Ana", Title: "Order cups", Status: domain.TaskTodo, DueDate: day(12)},
+		{ID: 4, StaffID: 1, StaffName: "Ana", Title: "Price labels", Status: domain.TaskSubmitted, DueDate: day(9), SubmittedAt: tptr(at(loc, 9, 16))},
+		{ID: 5, StaffID: 1, StaffName: "Ana", Title: "Old one", Status: domain.TaskDone, CompletedAt: tptr(at(loc, 9, 10))},
+		{ID: 6, StaffID: 1, StaffName: "Ana", Title: "Called off", Status: domain.TaskCancelled, DueDate: day(8)},
+		{ID: 7, StaffID: 0, Title: "Unassigned", Status: domain.TaskTodo, DueDate: day(8)},
+		{ID: 8, StaffID: 1, StaffName: "Ana", Title: "Next week", Status: domain.TaskTodo, DueDate: day(15)},
+	}
+	rv := BuildStaffReview(StaffReviewInput{Start: start, Loc: loc, Now: at(loc, 10, 12), Tasks: tasks})
+	ana := findRow(t, rv, 1)
+	if ana.TasksDue != 4 || ana.TasksDone != 1 || ana.TasksLate != 1 || ana.DoneOther != 1 {
+		t.Errorf("Ana due=%d done=%d late=%d other=%d", ana.TasksDue, ana.TasksDone, ana.TasksLate, ana.DoneOther)
+	}
+	k := kinds(rv)
+	if k[ExceptionTaskLate] != 1 || k[ExceptionTaskWaiting] != 1 {
+		t.Errorf("task exceptions = %v", k)
+	}
+	for _, e := range rv.Exceptions {
+		if e.Kind == ExceptionTaskLate && e.Link != "/tasks/2/edit" {
+			t.Errorf("late task links to %q", e.Link)
+		}
+	}
+}

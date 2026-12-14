@@ -26,6 +26,15 @@
   --field-border: #8b929d;
   --focus: #1e3a8a;
 
+  /* App surfaces, back to front: the page canvas, cards and sheets on it,
+     and inset fills inside a card (search fields, segmented controls). */
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --fill: #eef0f3;
+  --bar: color-mix(in srgb, var(--canvas) 88%, transparent);
+  --scrim: rgba(0, 0, 0, .32);
+  --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 24px rgba(15, 23, 42, .04);
+
   /* Status: always with an icon and a word. */
   --problem: #b91c1c;
   --problem-soft: #fef2f2;
@@ -35,6 +44,7 @@
   --done-soft: #e3f6ee;
   --review: #5b21b6;
   --review-soft: #f5f3ff;
+  --on-status: #ffffff; /* words on a filled --done, --problem or --soon */
 
   /* Charts: never the status colors. */
   --chart-1: #1e3a8a;
@@ -103,6 +113,12 @@
     --line: #3a3a3c;
     --field-border: #8e8e93;
     --focus: #b8cfff;
+    --canvas: #000000;
+    --surface: #1c1c1e;
+    --fill: #2c2c2e;
+    --scrim: rgba(0, 0, 0, .55);
+    --shadow: none;
+    color-scheme: dark;
     --problem: #fca5a5;
     --problem-soft: #3a1416;
     --soon: #fdba74;
@@ -111,6 +127,7 @@
     --done-soft: #0f2e1a;
     --review: #c4b5fd;
     --review-soft: #2e1f5e;
+    --on-status: #0b0c0e;
   }
 }
 

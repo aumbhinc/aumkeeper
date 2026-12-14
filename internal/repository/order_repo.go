@@ -28,6 +28,9 @@ func (e *ErrInsufficientStock) Error() string {
 // change, e.g. because it is already final.
 var ErrStatusChange = errors.New("status cannot change")
 
+// ErrPickupHandoffRequired directs online fulfillment through the pickup workflow.
+var ErrPickupHandoffRequired = errors.New("online pickups must be collected in the pickup queue")
+
 // ErrOrderInvoiced is returned when cancelling an order that has an
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
@@ -619,16 +622,19 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 	defer tx.Rollback(ctx)
 
-	var current string
+	var current, channel string
 	if err := tx.QueryRow(ctx,
-		`SELECT status FROM orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
-		orderID, workspaceID).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
+		`SELECT status, channel FROM orders WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
+		orderID, workspaceID).Scan(&current, &channel); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return fmt.Errorf("lock order: %w", err)
 	}
 	if current != domain.OrderStatusOpen {
 		return ErrStatusChange
+	}
+	if status == domain.OrderStatusFulfilled && channel == domain.OrderChannelOnlinePickup {
+		return ErrPickupHandoffRequired
 	}
 
 	if status == domain.OrderStatusCancelled {
@@ -676,6 +682,14 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 			WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
 		`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
 			return fmt.Errorf("cancel pickup task: %w", err)
+		}
+		// Tell an online pickup customer, and drop emails that are now
+		// wrong (#529). Counter orders have no pickup emails.
+		if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
+			return fmt.Errorf("suppress pickup email: %w", err)
+		}
+		if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
+			return err
 		}
 	}
 	if _, err := tx.Exec(ctx,

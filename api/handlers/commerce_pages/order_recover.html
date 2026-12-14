@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>Find your order</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <header class="commerce-heading">
+        <div>
+            <h1>Find your order</h1>
+            <p>Check a pickup order from {{ .Store.DisplayName }}.</p>
+        </div>
+    </header>
+
+    {{ if .Sent }}
+    <p class="commerce-notice" role="status">If the order number and email match an order, we've emailed a new private link to that address. It replaces any earlier link.</p>
+    {{ else if .Invalid }}
+    <p class="commerce-notice">This link isn't working. It may have expired or been replaced. Enter your details and we'll email you a new one.</p>
+    {{ end }}
+
+    <form method="post" action="/shop/{{ .Store.Slug }}/order/recover" class="commerce-card commerce-stack" aria-labelledby="recover-heading">
+        <h2 id="recover-heading">Email me a link</h2>
+        <label class="commerce-field">Order number <input name="order" required maxlength="20" autocomplete="off" placeholder="ORD-0042"></label>
+        <label class="commerce-field">Email used at checkout <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+        <button class="commerce-button" type="submit">Email me a link</button>
+    </form>
+
+    {{ with .Store.ContactEmail }}<p>Need help? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+    <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
+</main>
+<script defer src="/static/js/ask-aum.js?v=2" data-mode="shop"></script></body>
+</html>

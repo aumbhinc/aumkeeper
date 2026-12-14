@@ -38,6 +38,11 @@ func guestCheckoutSameOrigin(r *http.Request) bool {
 	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
 }
 
+// GuestOrderCaps are the online order limits applied at checkout: at most
+// 60 pickup orders an hour per store, and 5 an hour per email address
+// across all stores (#552). Repeated submits of one checkout don't count.
+var GuestOrderCaps = repository.GuestOrderCaps{PerStorePerHour: 60, PerEmailPerHour: 5}
+
 // NewGuestSubmitHandler is disabled unless explicitly enabled and configured.
 func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer mail.Mailer, baseURL string) http.Handler {
 	key = append([]byte(nil), key...)
@@ -69,7 +74,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			renderShopMessage(w, http.StatusBadRequest, "Let's check the price again", "This checkout page is out of date. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
@@ -86,7 +91,17 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			for _, it := range o.Items {
 				view.Lines = append(view.Lines, cartLine{Name: it.Name, Quantity: it.Quantity, Total: domain.Cents(it.LineTotal)})
 			}
-			view.Emailed = sendPickupMail(r.Context(), db, mailer, baseURL, view.Store, o, g)
+			// A private link to follow the order (#526). The order stands
+			// without it; the customer can request one later.
+			statusURL := ""
+			if token, err := repository.IssuePickupStatusLink(r.Context(), db, store.WorkspaceID, o.ID, time.Now()); err != nil {
+				log.Printf("pickup order %d: status link not issued: %v", o.ID, err)
+			} else {
+				view.StatusLink = PickupStatusPath(store.Slug, token)
+				statusURL = pickupStatusURL(baseURL, store.Slug, token)
+			}
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			view.Emailed = sendCheckoutMail(r.Context(), db, mailer, baseURL, store.WorkspaceID, o.ID, statusURL)
 			// The cart has been ordered: empty it.
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 			renderOrderPlaced(w, http.StatusCreated, view)
@@ -99,6 +114,12 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
 			renderShopMessage(w, http.StatusConflict, "Let's check the price again", "A price changed since you opened checkout. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.Is(err, repository.ErrStoreOrderLimit):
+			w.Header().Set("Retry-After", "3600")
+			renderShopMessage(w, http.StatusTooManyRequests, "This store can't take more online orders right now", "It has received a lot of orders in the last hour. No order was placed. Try again later, or contact the store. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
+		case errors.Is(err, repository.ErrEmailOrderLimit):
+			w.Header().Set("Retry-After", "3600")
+			renderShopMessage(w, http.StatusTooManyRequests, "Too many orders for this email", "This email address has placed several online orders in the last hour. No order was placed. Try again later.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
 			renderShopMessage(w, http.StatusBadRequest, "Check your details", "Enter your name, a valid email and a phone number. No order was placed.", "/shop/"+store.Slug+"/cart/checkout", "Try again")
 		default:
@@ -114,6 +135,7 @@ type orderPlacedView struct {
 	Lines      []cartLine
 	Tax, Total int64
 	Emailed    bool
+	StatusLink string // relative link to the private status page
 }
 
 func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {

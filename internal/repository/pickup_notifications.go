@@ -1,0 +1,289 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Pickup email events (#529).
+const (
+	PickupEventReceived      = "received"       // customer's order confirmation
+	PickupEventStoreReceived = "store_received" // new-order alert to the store
+	PickupEventReady         = "ready"
+	PickupEventCancelled     = "cancelled"
+	PickupEventCollected     = "collected"
+)
+
+// Pickup email states.
+const (
+	PickupMailPending    = "pending"
+	PickupMailSending    = "sending"
+	PickupMailAccepted   = "accepted"
+	PickupMailFailed     = "failed"
+	PickupMailSuppressed = "suppressed"
+)
+
+// PickupMailLease is how long one worker may hold an email while sending.
+// A send that outlives it has an unknown outcome and is never retried
+// automatically, so the customer can't get two copies.
+const PickupMailLease = 2 * time.Minute
+
+// PickupMailMaxAttempts bounds retries of temporary failures.
+const PickupMailMaxAttempts = 6
+
+// pickupMailBackoff is the wait after each failed attempt.
+var pickupMailBackoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 4 * time.Hour}
+
+// PickupMailRetryDelay is the wait before attempt number attempts+1.
+func PickupMailRetryDelay(attempts int) time.Duration {
+	if attempts < 1 {
+		return 0
+	}
+	if attempts > len(pickupMailBackoff) {
+		return pickupMailBackoff[len(pickupMailBackoff)-1]
+	}
+	return pickupMailBackoff[attempts-1]
+}
+
+// PickupMail is a claimed email with what is needed to write it.
+type PickupMail struct {
+	ID, WorkspaceID, OrderID, Number, Attempts int
+	Event, Recipient                           string
+	OrderStatus, Stage                         string
+	StoreName, StoreReplyTo, Slug              string
+	CustomerName, CustomerPhone, Notes         string
+	CheckoutEmail                              string
+	Pickup                                     *domain.PickupDetails // snapshot taken at checkout
+	TaxCents, TotalCents                       int64
+	Lines                                      []PickupStatusLine
+}
+
+type pickupMailExec interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+// EnqueuePickupMail records emails for an online pickup order inside the
+// caller's transaction, so they exist only if the change commits. Repeats
+// are ignored. Customer emails go to the address typed at checkout; the
+// store alert goes to the store's contact email, or else its owner.
+func EnqueuePickupMail(ctx context.Context, tx pickupMailExec, orderID int, events ...string) (int64, error) {
+	if len(events) == 0 {
+		return 0, nil
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO pickup_notifications (workspace_id, order_id, event, recipient)
+		SELECT workspace_id, id, event, recipient FROM (
+			SELECT o.workspace_id, o.id, e.event,
+			       CASE WHEN e.event = 'store_received' THEN
+			           COALESCE(NULLIF(s.contact_email, ''),
+			               (SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
+			                WHERE m.workspace_id = o.workspace_id AND m.role = 'owner' ORDER BY u.id LIMIT 1), '')
+			       ELSE COALESCE(p.checkout_email, '') END AS recipient
+			FROM orders o
+			CROSS JOIN unnest($2::text[]) AS e(event)
+			LEFT JOIN pickup_workflows p ON p.order_id = o.id
+			LEFT JOIN storefronts s ON s.workspace_id = o.workspace_id
+			WHERE o.id = $1 AND o.channel = $3
+		) wanted
+		WHERE recipient <> ''
+		ON CONFLICT DO NOTHING
+	`, orderID, events, domain.OrderChannelOnlinePickup)
+	if err != nil {
+		return 0, fmt.Errorf("record pickup email: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// suppressStalePickupMail drops queued customer emails a cancellation makes
+// wrong ("ready", or a confirmation not yet sent).
+func suppressStalePickupMail(ctx context.Context, tx pickupMailExec, orderID int) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE pickup_notifications SET status = 'suppressed', reason = 'cancelled', updated_at = NOW()
+		WHERE order_id = $1 AND status = 'pending' AND event IN ('received', 'ready')
+	`, orderID)
+	return err
+}
+
+// ClaimPickupMail takes one pending email for sending now, for the request
+// that caused it. It returns ErrNotFound if it isn't pending (another worker
+// has it, or it's done).
+func ClaimPickupMail(ctx context.Context, db pickupStatusDB, workspaceID, orderID int, event string, now time.Time) (PickupMail, error) {
+	var id int
+	err := db.QueryRow(ctx, `
+		UPDATE pickup_notifications SET status = 'sending', attempts = attempts + 1,
+		       lease_until = $4, updated_at = NOW()
+		WHERE id = (SELECT id FROM pickup_notifications
+		            WHERE workspace_id = $1 AND order_id = $2 AND event = $3 AND status = 'pending'
+		            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING id
+	`, workspaceID, orderID, event, now.Add(PickupMailLease)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PickupMail{}, ErrNotFound
+	}
+	if err != nil {
+		return PickupMail{}, err
+	}
+	return loadPickupMail(ctx, db, id)
+}
+
+// ClaimDuePickupMail takes up to limit emails whose next attempt is due.
+// Safe to run on every machine at once.
+func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, limit int) ([]PickupMail, error) {
+	rows, err := db.Query(ctx, `
+		WITH due AS (
+			SELECT id FROM pickup_notifications
+			WHERE status = 'pending' AND next_attempt_at <= $1
+			ORDER BY next_attempt_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE pickup_notifications n SET status = 'sending', attempts = n.attempts + 1,
+		       lease_until = $3, updated_at = NOW()
+		FROM due WHERE n.id = due.id
+		RETURNING n.id
+	`, now, limit, now.Add(PickupMailLease))
+	if err != nil {
+		return nil, fmt.Errorf("claim pickup emails: %w", err)
+	}
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]PickupMail, 0, len(ids))
+	for _, id := range ids {
+		m, err := loadPickupMail(ctx, db, id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail, error) {
+	var m PickupMail
+	err := db.QueryRow(ctx, `
+		SELECT n.id, n.workspace_id, n.order_id, n.attempts, n.event, n.recipient,
+		       o.number, o.status, COALESCE(p.stage, 'new'),
+		       COALESCE(NULLIF(p.pickup_details->>'store_name', ''), NULLIF(s.display_name, ''), w.name),
+		       COALESCE(p.pickup_details->>'contact_email', s.contact_email, ''), COALESCE(s.slug, ''),
+		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company, ''),
+		       COALESCE(c.phone_number, ''), o.notes, COALESCE(p.checkout_email, ''),
+		       ROUND(o.tax * 100)::bigint, ROUND(o.total * 100)::bigint, p.pickup_details
+		FROM pickup_notifications n
+		JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
+		JOIN workspaces w ON w.id = o.workspace_id
+		JOIN customers c ON c.id = o.customer_id
+		LEFT JOIN pickup_workflows p ON p.order_id = o.id
+		LEFT JOIN storefronts s ON s.workspace_id = o.workspace_id
+		WHERE n.id = $1
+	`, id).Scan(&m.ID, &m.WorkspaceID, &m.OrderID, &m.Attempts, &m.Event, &m.Recipient,
+		&m.Number, &m.OrderStatus, &m.Stage, &m.StoreName, &m.StoreReplyTo, &m.Slug,
+		&m.CustomerName, &m.CustomerPhone, &m.Notes, &m.CheckoutEmail, &m.TaxCents, &m.TotalCents, &m.Pickup)
+	if err != nil {
+		return m, fmt.Errorf("load pickup email %d: %w", id, err)
+	}
+	rows, err := db.Query(ctx, `SELECT name, quantity, ROUND(line_total * 100)::bigint FROM order_items WHERE order_id = $1 ORDER BY id`, m.OrderID)
+	if err != nil {
+		return m, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line PickupStatusLine
+		if err := rows.Scan(&line.Name, &line.Quantity, &line.TotalCents); err != nil {
+			return m, err
+		}
+		m.Lines = append(m.Lines, line)
+	}
+	return m, rows.Err()
+}
+
+// PickupMailOutcome is what happened to one send.
+type PickupMailOutcome struct {
+	Status string // accepted, pending (retry), failed or suppressed
+	Reason string // short code, e.g. "deferred", "rejected", "unconfirmed"
+}
+
+// FinishPickupMail records an outcome for an email this worker holds. A
+// retry is scheduled with backoff; past the attempt limit it fails.
+func FinishPickupMail(ctx context.Context, db CommerceDB, m PickupMail, out PickupMailOutcome, now time.Time) error {
+	status, next := out.Status, now
+	if status == PickupMailPending {
+		if m.Attempts >= PickupMailMaxAttempts {
+			status, out.Reason = PickupMailFailed, "gave up: "+out.Reason
+		} else {
+			next = now.Add(PickupMailRetryDelay(m.Attempts))
+		}
+	}
+	_, err := db.Exec(ctx, `
+		UPDATE pickup_notifications
+		SET status = $2, reason = $3, next_attempt_at = $4, lease_until = NULL, updated_at = NOW(),
+		    accepted_at = CASE WHEN $2 = 'accepted' THEN $5::timestamptz ELSE accepted_at END
+		WHERE id = $1 AND status = 'sending'
+	`, m.ID, status, out.Reason, next, now)
+	return err
+}
+
+// PickupMailMaxAge is how long an email may wait in the queue. An older
+// one (mail was down for days) is not sent late; staff see it instead.
+const PickupMailMaxAge = 48 * time.Hour
+
+// ExpirePickupMailLeases marks emails whose sender vanished mid-send (a
+// crash or restart) as failed with an unknown outcome, and emails that
+// waited too long as expired. Both are shown to staff instead of being sent.
+func ExpirePickupMailLeases(ctx context.Context, db CommerceDB, now time.Time) (int64, error) {
+	tag, err := db.Exec(ctx, `
+		UPDATE pickup_notifications SET status = 'failed', reason = 'unconfirmed', lease_until = NULL, updated_at = NOW()
+		WHERE status = 'sending' AND lease_until < $1
+	`, now)
+	if err != nil {
+		return 0, err
+	}
+	old, err := db.Exec(ctx, `
+		UPDATE pickup_notifications SET status = 'failed', reason = 'expired', updated_at = NOW()
+		WHERE status = 'pending' AND created_at < $1
+	`, now.Add(-PickupMailMaxAge))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected() + old.RowsAffected(), nil
+}
+
+// ResendPickupMail puts an order's failed emails back in the queue, noting
+// who asked. It returns how many were requeued.
+func (r *PickupWorkflowRepository) ResendPickupMail(ctx context.Context, workspaceID, orderID, userID int) (int64, error) {
+	var by any
+	if userID > 0 {
+		by = userID
+	}
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE pickup_notifications n
+		SET status = 'pending', attempts = 0, reason = '', next_attempt_at = NOW(), updated_at = NOW(),
+		    resent_by = $3, resent_at = NOW()
+		FROM orders o
+		WHERE o.id = n.order_id AND o.workspace_id = n.workspace_id
+		  AND n.workspace_id = $1 AND n.order_id = $2 AND n.status = 'failed'
+		  AND NOT (o.status = 'cancelled' AND n.event IN ('received', 'ready'))
+	`, workspaceID, orderID, by)
+	if err != nil {
+		return 0, fmt.Errorf("resend pickup email: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// MailDB is the connection pickup emails are delivered through.
+func (r *PickupWorkflowRepository) MailDB() CommerceDB { return r.repos.DB }

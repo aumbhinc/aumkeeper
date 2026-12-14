@@ -33,10 +33,12 @@
         </dl>
     </section>
     <p class="commerce-notice" role="status">Pay when your order is ready. The store will let you know.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
+    {{ with .StatusLink }}<a class="commerce-button commerce-wide" href="{{ . }}">Track your order</a>
+    <p class="commerce-muted commerce-small">Bookmark that page to check on your order. Keep the link private.</p>{{ end }}
     {{ end }}
 
     {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
     <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
 </main>
-</body>
+<script defer src="/static/js/ask-aum.js?v=2" data-mode="shop"></script></body>
 </html>

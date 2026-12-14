@@ -65,6 +65,7 @@ a.tile:hover{border-color:var(--action)}
 .cohorts tfoot td{font-weight:600;border-bottom:none}
 .biz .next{color:var(--action)}
 @media(max-width:760px){.two{grid-template-columns:1fr}.chart{height:110px}.chart .b em{display:none}.tiles{grid-template-columns:1fr 1fr}.tile .v{font-size:22px}}
+.copy-fallback{display:block;width:100%;margin-top:8px;font:inherit;font-size:16px;padding:8px;border:1px solid var(--field-border);border-radius:10px;background:var(--surface);color:var(--text)}
 </style>
 </head>
 <body>
@@ -202,7 +203,22 @@ a.tile:hover{border-color:var(--action)}
   document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
     const label = b.lastChild.textContent;
     try { await navigator.clipboard.writeText(b.dataset.copy); b.lastChild.textContent = " Copied"; }
-    catch (e) { prompt("Copy these emails:", b.dataset.copy); return; }
+    catch (e) {
+      // Clipboard blocked: show the emails, selected, to copy by hand (issue 608).
+      let box = b.nextElementSibling;
+      if (!box || !box.classList.contains("copy-fallback")) {
+        box = document.createElement("textarea");
+        box.className = "copy-fallback";
+        box.readOnly = true;
+        box.rows = 3;
+        box.setAttribute("aria-label", "Emails to copy");
+        b.after(box);
+      }
+      box.value = b.dataset.copy;
+      box.focus();
+      box.select();
+      return;
+    }
     setTimeout(() => { b.lastChild.textContent = label; }, 2000);
   }));
 })();

@@ -132,6 +132,9 @@ func TestStorefrontHostRouting(t *testing.T) {
 		{"mismatched cart", shopA, "/shop/shop-b/cart", http.StatusNotFound, "", ""},
 		{"mismatched checkout", shopB, "/shop/shop-a/cart/checkout", http.StatusNotFound, "", ""},
 		{"app route on shop host", shopA, "/help", http.StatusNotFound, "", ""},
+		{"order lookup on shop host", shopA, "/shop/shop-a/order", http.StatusOK, "Find your order", "Store B"},
+		{"bad order link", shopA, "/shop/shop-a/order?t=" + strings.Repeat("x", 43), http.StatusNotFound, "isn't working", "Store B"},
+		{"mismatched order lookup", shopB, "/shop/shop-a/order", http.StatusNotFound, "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.path, nil)

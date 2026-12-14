@@ -18,6 +18,7 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/alerts"
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
@@ -26,6 +27,7 @@ import (
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -160,6 +162,11 @@ func main() {
 			if !domain.EarlyAccess { // no trial ends during early access
 				go trials.Run(ctx, time.Minute, time.Hour)
 			}
+
+			// Pickup order emails that couldn't go out at once (#529):
+			// retried with backoff every minute. Safe on every machine.
+			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
+			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
 		}()
 
 	} else {
@@ -469,6 +476,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
 		}
+		// A guest's private order status page and link recovery (#526).
+		// Recovery sends email, so it also has a per-address allowance.
+		shopMux.Handle("GET /shop/{slug}/order", browse(handlers.NewPickupStatusHandler(pool, config.Location())))
+		recoverPerAddress := handlers.NewRateLimiter(3, time.Hour).WithStore(rateStore, "shop-order-recover")
+		shopMux.Handle("POST /shop/{slug}/order/recover", write(handlers.NewPickupRecoverHandler(pool, mailer, baseURL, recoverPerAddress)))
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
@@ -477,7 +489,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
+	// The command assistant (#565, #570) is on when a Claude API key is set.
+	assistantOn := pool != nil && os.Getenv("ANTHROPIC_API_KEY") != ""
 	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
+	dashboard.Assistant = assistantOn
 	if pool != nil {
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
@@ -485,6 +500,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
+	// Aum drafts field values on every page (#604): on whenever a Claude key
+	// is set, unless AUM_GUIDE=off. Tight per-visitor and daily limits.
+	if render.AumDrafting() {
+		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
+		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
+		mux.Handle("POST /assistant/guide", httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(guide, budget)))
+	}
+	practice := http.HandlerFunc(handlers.AskPractice)
+	mux.Handle("GET /assistant/practice/", protect(practice))
+	scans := handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "practice-scan")
+	mux.Handle("POST /assistant/practice/scan", protect(httpsec.RateLimit(scans, time.Minute, practice)))
 	mux.Handle("POST "+handlers.DismissFirstRunPath, dashboardHandler)
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
@@ -565,6 +592,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			mux.Handle(p, shiftReview)
 		}
 	}
+	if scheduleService != nil && timeClockService != nil {
+		// What to fix and whom to coach this week; owners and admins (#430).
+		mux.Handle("GET /staff/review", protect(handlers.NewStaffReviewHandler(renderer, scheduleService, timeClockService, checklistService, taskService, config.Location())))
+	}
 	tasksHandler := protect(handlers.NewTasksHandler(renderer, taskService, staffService, config.Location()))
 	mux.Handle("/tasks", tasksHandler)
 	mux.Handle("/addtask", tasksHandler)
@@ -605,12 +636,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
 		mux.Handle("POST /docs/{token}", httpsec.RateLimit(docUploads, time.Minute, docsHandler))
 	}
+	// Review possible duplicates and merge them (#437): owners and admins.
+	customerMerge := protect(handlers.NewCustomerMergeHandler(renderer, pool))
+	mux.Handle("GET /customers/duplicates", customerMerge)
+	mux.Handle("GET /customers/merge", customerMerge)
+	mux.Handle("POST /customers/merge", customerMerge)
 	mux.Handle("/customers", protect(customersHandler))
 	mux.Handle("/addcustomer", protect(customersHandler))
 	mux.Handle("/customers/", protect(customersHandler))
 	products := handlers.NewProductsHandler(renderer, productService)
 	if pool != nil {
 		products.Online = pool
+		products.Locations = pool
 	}
 	productsHandler := protect(products)
 	mux.Handle("/products", productsHandler)
@@ -626,7 +663,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog", catalogHandler)
 	mux.Handle("/products/catalog.pdf", catalogHandler)
 	mux.Handle("/products/catalog/send", catalogHandler)
-	mux.Handle("/addproduct", protect(handlers.NewAddProductHandler(renderer, productService)))
+	addProduct := handlers.NewAddProductHandler(renderer, productService)
+	mux.Handle("/addproduct", protect(addProduct))
 	if productService != nil {
 		importProducts := protect(handlers.NewImportProductsHandler(renderer, productService))
 		mux.Handle("/products/import", importProducts)
@@ -647,11 +685,51 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		pickupRepo = repository.NewPickupWorkflowRepository(repository.New(pool))
 	}
-	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()))
+	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
+	// The command bar's server contract (#565). Off unless a Claude API key
+	// is set; it only proposes drafts and queries, it never saves.
+	if assistantOn {
+		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
+		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		addProduct.PhotoAI = true
+		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
+		router := &assistant.Router{
+			Model:    newAssistantModel(),
+			Catalog:  productService,
+			Location: config.Location(),
+		}
+		// Profit answers use the dashboard's own calculation (#568).
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			router.Profits = p
+		}
+		assistantHandler := handlers.NewAssistantHandler(router)
+		assistantHandler.Drafts = &services.SaleDrafts{
+			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
+		}
+		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
+		mux.Handle("GET /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}", drafts)
+		mux.Handle("POST /assistant/drafts/{id}/{action}", drafts)
+	}
+	// The website helper on public pages (issue 595): no sign-in, no
+	// business data, strict per-visitor and site-wide limits.
+	if api.PublicAssistantEnabled() {
+		mux.Handle("POST /assistant/ask", &handlers.PublicAssistantHandler{
+			Visitor: &assistant.Visitor{
+				Model: newVisitorModel(),
+				Facts: handlers.PublicFacts(api.SupportEmail()),
+				Pages: handlers.PublicPages(),
+			},
+			PerMinute: handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "ask-minute"),
+			PerDay:    handlers.NewRateLimiter(40, 24*time.Hour).WithStore(rateStore, "ask-day"),
+			Sitewide:  handlers.NewRateLimiter(2000, 24*time.Hour).WithStore(rateStore, "ask-site"),
+		})
+	}
 	invoices := handlers.NewInvoicesHandler(renderer, invoiceService)
 	if pool != nil {
 		// Email invoices from the page; at most 60 per business an hour.
@@ -793,6 +871,17 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 		log.Println("⚠️ STRIPE_WEBHOOK_SECRET not set: payments will not activate workspaces")
 	}
 	return svc
+}
+
+// newAssistantModel builds the assistant's model; tests swap it for a
+// scripted one.
+var newAssistantModel = func() assistant.Interpreter {
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+}
+
+// newVisitorModel builds the website helper's model; tests swap it.
+var newVisitorModel = func() assistant.VisitorModel {
+	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

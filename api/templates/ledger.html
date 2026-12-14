@@ -1,6 +1,6 @@
 {{ define "ledger" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -54,7 +54,7 @@
       <div class="card rank">
         {{ range $v.IncomeByCategory }}
         <div class="row"><span>{{ .Name }}</span><span class="num">{{ currency .Amount }}</span></div>
-        <div class="track"><div class="fill" style="width:{{ .Pct }}%;background:var(--green)"></div></div>
+        <div class="track"><div class="fill" style="width:{{ .Pct }}%;background:var(--done)"></div></div>
         {{ else }}<div class="muted">No income in this period.</div>{{ end }}
       </div>
     </section>
@@ -63,7 +63,7 @@
       <div class="card rank">
         {{ range $v.ExpenseByCategory }}
         <div class="row"><span>{{ .Name }}</span><span class="num">{{ currency .Amount }}</span></div>
-        <div class="track"><div class="fill" style="width:{{ .Pct }}%;background:var(--red)"></div></div>
+        <div class="track"><div class="fill" style="width:{{ .Pct }}%;background:var(--problem)"></div></div>
         {{ else }}<div class="muted">No expenses in this period.</div>{{ end }}
       </div>
     </section>

@@ -107,7 +107,7 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout":
+	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover":
 	default:
 		if !strings.HasPrefix(r.URL.EscapedPath(), path+"/photo/") {
 			storefrontNotFound(w, r)

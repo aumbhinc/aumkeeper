@@ -80,6 +80,9 @@ func normalizeCodes(in []string) []string {
 
 // normalizeProduct tidies a product's fields in place.
 func normalizeProduct(p *domain.Product) {
+	for _, v := range []*string{&p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber} {
+		*v = strings.Join(strings.Fields(*v), " ")
+	}
 	p.Name = strings.Join(strings.Fields(p.Name), " ")
 	p.Brand = strings.Join(strings.Fields(p.Brand), " ")
 	p.Description = strings.TrimSpace(p.Description)
@@ -102,6 +105,12 @@ func normalizeProduct(p *domain.Product) {
 // validateProduct checks a normalized product's fields.
 func validateProduct(p domain.Product) ProductErrors {
 	errs := ProductErrors{}
+	if (p.Family == "") != (p.Variant == "") {
+		errs["master"] = "Enter both a family and a variant, or leave both blank."
+	}
+	if utf8.RuneCountInString(p.Family) > 120 || utf8.RuneCountInString(p.Variant) > 120 || utf8.RuneCountInString(p.Manufacturer) > 120 || utf8.RuneCountInString(p.PartNumber) > 80 {
+		errs["master"] = "Use up to 120 characters per field and 80 for the part number."
+	}
 	if p.Name == "" {
 		errs["name"] = "Enter the product's name."
 	} else if utf8.RuneCountInString(p.Name) > 200 {
@@ -155,6 +164,9 @@ func validateProduct(p domain.Product) ProductErrors {
 
 // codeError turns a repository code clash into a CodeTakenError.
 func codeError(err error, fallback string) error {
+	if errors.Is(err, repository.ErrVariantTaken) {
+		return ProductErrors{"master": "That variant already exists in this family. Choose another variant or open the existing product."}
+	}
 	var taken *repository.ErrCodeTaken
 	if errors.As(err, &taken) {
 		return &CodeTakenError{Code: taken.Code, ProductID: taken.ProductID, ProductName: taken.ProductName}
@@ -267,6 +279,13 @@ func productChanges(old, p domain.Product) []string {
 	str("Name", old.Name, p.Name)
 	str("SKU", old.SKU, p.SKU)
 	str("Brand", old.Brand, p.Brand)
+	str("Family", old.Family, p.Family)
+	str("Variant", old.Variant, p.Variant)
+	str("Manufacturer", old.Manufacturer, p.Manufacturer)
+	str("Part number", old.PartNumber, p.PartNumber)
+	if old.AttributeText() != p.AttributeText() {
+		out = append(out, "Specifications changed")
+	}
 	str("Category", old.Category, p.Category)
 	str("Unit", old.Unit, p.Unit)
 	if old.Description != p.Description {
@@ -303,6 +322,7 @@ func orNone(s string) string {
 
 // ProductEdit is the editable part of a product.
 type ProductEdit struct {
+	Master                                                *domain.ProductMaster
 	SKU, Name, Brand, Description, Category, Unit, Status string
 	Barcodes                                              []string
 	Price, Cost                                           float64
@@ -320,6 +340,9 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		return domain.Product{}, err
 	}
 	p := old
+	if e.Master != nil {
+		p.ProductMaster = *e.Master
+	}
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
 	normalizeProduct(&p)
