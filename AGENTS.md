@@ -1,6 +1,6 @@
 # Working in this repo (AI agents and people)
 
-More than one AI agent works on AumKeeper at the same time (currently Claude and ChatGPT). These rules keep us from colliding. Read them before starting any task.
+Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several Claude sessions may run at once, so these rules still apply between them. Read them before starting any task.
 
 ## Claim before you start
 
@@ -11,14 +11,7 @@ More than one AI agent works on AumKeeper at the same time (currently Claude and
 
 ## Default ownership
 
-Either agent may take any issue, but by default:
-
-| Area | Default owner |
-|---|---|
-| Tenant isolation audit (#140) and its regression tests | ChatGPT |
-| Commerce epic (#107, #109–#122) | ChatGPT |
-| Platform, security headers, rate limits, deploys, monitoring | Claude |
-| UX passes and first-run (#48–#51) | Claude |
+Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.
 
 The owner (aumbhinc) can reassign anything. Owner-action issues are decided by the owner, not by agents.
 
