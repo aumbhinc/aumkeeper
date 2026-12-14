@@ -1,8 +1,5 @@
 {
-  "static/css/base.css": 15,
   "static/css/commerce.css": 15,
-  "static/css/dashboard.css": 4,
-  "static/css/stafs.css": 7,
   "templates/addorder.html": 1,
   "templates/addtask.html": 37,
   "templates/audit.html": 1,
