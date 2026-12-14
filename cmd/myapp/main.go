@@ -102,6 +102,12 @@ func main() {
 	app.set(buildRoutes(renderer, nil))
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
+		// Staging must never reach production data (#612).
+		if config.Staging() {
+			if err := config.CheckStagingDatabase(dbURL); err != nil {
+				log.Fatalf("❌ %v", err)
+			}
+		}
 
 		// pgxpool.New does not connect yet; it only fails on a bad URL.
 		poolCfg, err := db.PoolConfig(dbURL, os.Getenv)
@@ -692,6 +698,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
+	// Park and resume a counter sale (#443). More specific than /addorder/.
+	if pool != nil {
+		parked := protect(&handlers.ParkedSalesHandler{Sales: &services.ParkedSales{
+			Store: repository.NewParkedSales(repository.New(pool)), Products: productService,
+		}})
+		mux.Handle("GET /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked/{id}/{action}", parked)
+	}
 	// The command bar's server contract (#565). Off unless a Claude API key
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
@@ -860,7 +875,14 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
 	}
 	var api services.StripeAPI
-	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+	key := os.Getenv("STRIPE_SECRET_KEY")
+	if config.Staging() {
+		var err error
+		if key, err = config.StagingStripeKey(key); err != nil {
+			log.Printf("⚠️ %v", err)
+		}
+	}
+	if key != "" {
 		api = billing.NewClient(key)
 	}
 	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
