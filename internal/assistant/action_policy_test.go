@@ -10,9 +10,9 @@ func TestActionPolicyCheck(t *testing.T) {
 	p := ActionPolicy{WorkspaceID: 7, MaxSpendCents: 100, AllowedActions: map[string]bool{"purchase": true}}
 	owner := Actor{WorkspaceID: 7, UserID: 1, Role: domain.RoleOwner}
 	for _, tc := range []struct {
-		actor Actor
+		actor  Actor
 		action string
-		spend int64
+		spend  int64
 	}{
 		{Actor{}, "purchase", 0},
 		{Actor{WorkspaceID: 8, UserID: 1, Role: domain.RoleOwner}, "purchase", 0},
