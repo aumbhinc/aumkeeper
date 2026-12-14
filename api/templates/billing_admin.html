@@ -1,13 +1,13 @@
 {{ define "billing_admin" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
 .orders{width:100%;border-collapse:collapse;font-size:14px}
-.orders th{text-align:left;font-size:13px;color:#64748b;padding:8px;border-bottom:1px solid #e5eaf1}
-.orders td{padding:10px 8px;border-bottom:1px solid #eef2f7;vertical-align:top}
-.orders .muted{color:#64748b;font-size:13px}
+.orders th{text-align:left;font-size:13px;color:var(--text-muted);padding:8px;border-bottom:1px solid var(--line)}
+.orders td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.orders .muted{color:var(--text-muted);font-size:13px}
 .orders form{display:flex;gap:6px;align-items:center}
 .orders input{width:70px}
 .page.wide.admin{max-width:1100px}
