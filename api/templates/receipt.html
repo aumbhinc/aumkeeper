@@ -143,6 +143,10 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     </div>
     {{ range $rc.Reversals }}
     <div class="r"><span>{{ .Method }} · {{ .Date }}</span><span class="num">−{{ currency .Amount }}</span></div>
+    {{ with .Lines }}<ul class="return-lines">
+      {{ range . }}<li>{{ .Quantity }} × {{ if .Href }}<a href="{{ .Href }}">{{ .Name }}</a>{{ else }}{{ .Name }}{{ end }}: {{ if .Restock }}back in stock{{ else }}not put back in stock{{ end }}</li>
+      {{ end }}
+    </ul>{{ end }}
     {{ end }}
     {{ with $o.Notes }}<p class="foot">{{ . }}</p>{{ end }}
     <p class="foot">Thank you!</p>
