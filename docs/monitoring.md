@@ -31,3 +31,7 @@ Tracking: #45.
 ## Independent GitHub probe
 
 The Production uptime workflow checks the homepage, liveness and readiness every ten minutes on a best-effort schedule and can be dispatched manually. Failed probes fail the workflow. Configure and verify GitHub failure notifications; this is a supplemental check, not a guaranteed alerting SLA or replacement for a dedicated one-minute monitor. Record a successful manual run and a controlled staging alert test before closing #45.
+
+## When an alert fires
+
+Follow [docs/incident-playbook.md](incident-playbook.md). The monthly alert test and error review are in [docs/operations-routine.md](operations-routine.md).
