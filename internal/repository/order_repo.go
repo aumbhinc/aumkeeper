@@ -667,58 +667,13 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 
 	if status == domain.OrderStatusCancelled {
-		var invoiced bool
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
-			orderID).Scan(&invoiced); err != nil {
-			return fmt.Errorf("check invoice: %w", err)
+		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
+			return err
 		}
-		if invoiced {
-			return ErrOrderInvoiced
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-			WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
-		if err != nil {
-			return fmt.Errorf("restock: %w", err)
-		}
-		back := map[int]int{}
-		var pids []int
-		for rows.Next() {
-			var pid, n int
-			if err := rows.Scan(&pid, &n); err != nil {
-				rows.Close()
-				return fmt.Errorf("restock: %w", err)
-			}
-			back[pid] = n
-			pids = append(pids, pid)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("restock: %w", err)
-		}
-		for _, pid := range pids {
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
-				return fmt.Errorf("lock product: %w", err)
-			}
-			if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
+		if channel == domain.OrderChannelOnlinePickup {
+			if err := recordOrdersPageCancel(ctx, tx, workspaceID, orderID); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE tasks SET status = $3, cancel_reason = 'Pickup order cancelled',
-				cancelled_at = NOW(), updated_at = NOW()
-			WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
-		`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
-			return fmt.Errorf("cancel pickup task: %w", err)
-		}
-		// Tell an online pickup customer, and drop emails that are now
-		// wrong (#529). Counter orders have no pickup emails.
-		if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
-			return fmt.Errorf("suppress pickup email: %w", err)
-		}
-		if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
-			return err
 		}
 	}
 	if _, err := tx.Exec(ctx,
@@ -726,4 +681,87 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 		return fmt.Errorf("set status: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// cancelOrderTx does what cancelling an open order needs before its status
+// changes: refuse an invoiced order, put its stock back once, cancel its
+// pickup task, and tell an online pickup customer. The caller holds the
+// order row lock and sets the status.
+func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
+	var invoiced bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
+		orderID).Scan(&invoiced); err != nil {
+		return fmt.Errorf("check invoice: %w", err)
+	}
+	if invoiced {
+		return ErrOrderInvoiced
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
+		WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+	if err != nil {
+		return fmt.Errorf("restock: %w", err)
+	}
+	back := map[int]int{}
+	var pids []int
+	for rows.Next() {
+		var pid, n int
+		if err := rows.Scan(&pid, &n); err != nil {
+			rows.Close()
+			return fmt.Errorf("restock: %w", err)
+		}
+		back[pid] = n
+		pids = append(pids, pid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("restock: %w", err)
+	}
+	for _, pid := range pids {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
+			return fmt.Errorf("lock product: %w", err)
+		}
+		if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE tasks SET status = $3, cancel_reason = 'Pickup order cancelled',
+			cancelled_at = NOW(), updated_at = NOW()
+		WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
+	`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
+		return fmt.Errorf("cancel pickup task: %w", err)
+	}
+	// Tell an online pickup customer, and drop emails that are now
+	// wrong (#529). Counter orders have no pickup emails.
+	if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
+		return fmt.Errorf("suppress pickup email: %w", err)
+	}
+	if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
+		return err
+	}
+	return nil
+}
+
+// recordOrdersPageCancel records a pickup cancelled from the Orders page in
+// the pickup history (#524), as a decline by whoever is signed in.
+func recordOrdersPageCancel(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id) VALUES ($1) ON CONFLICT DO NOTHING`, orderID); err != nil {
+		return err
+	}
+	var from string
+	if err := tx.QueryRow(ctx, `UPDATE pickup_workflows p SET stage = 'declined', declined_at = NOW(),
+			decline_reason = 'Cancelled from Orders', version = p.version + 1
+		FROM pickup_workflows old WHERE p.order_id = $1 AND old.order_id = p.order_id
+		RETURNING old.stage`, orderID).Scan(&from); err != nil {
+		return fmt.Errorf("record pickup cancel: %w", err)
+	}
+	actor := domain.AuditActorFrom(ctx).UserID
+	_, err := tx.Exec(ctx, `
+		INSERT INTO pickup_events (workspace_id, order_id, event_key, action, from_stage, to_stage, reason, actor_user_id, actor_label)
+		VALUES ($1, $2, $3, 'decline', $4, 'declined', 'Cancelled from Orders', NULLIF($5, 0),
+			COALESCE((SELECT email FROM users WHERE id = NULLIF($5, 0)), ''))`,
+		workspaceID, orderID, fmt.Sprintf("orders-cancel-%010d", orderID), from, actor)
+	return err
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
 
@@ -20,6 +22,11 @@ type PickupWorkflow struct {
 	FailedMail                             int // customer emails that need a person
 	PreparingAt, ReadyAt                   *time.Time
 	CollectedAt                            *time.Time
+	// Version is what the page sends back with an action (#524).
+	Version       int
+	EstimateAt    *time.Time
+	DeclineReason string
+	UnpaidCents   *int64 // set when handed over with money owed
 }
 
 type PickupNotice struct {
@@ -58,6 +65,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			       (SELECT COUNT(*) FROM pickup_notifications n
 			        WHERE n.order_id = o.id AND n.status = 'failed' AND n.event <> 'store_received')::int AS failed_mail,
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
+			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -68,7 +76,8 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			LEFT JOIN tasks t ON t.pickup_order_id = o.id AND t.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
-		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details
+		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
+		       version, estimate_at, decline_reason, unpaid_handoff_cents
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -80,7 +89,8 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	for rows.Next() {
 		var row PickupWorkflow
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
-			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details); err != nil {
+			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents); err != nil {
 			return nil, err
 		}
 		queue = append(queue, row)
@@ -88,9 +98,14 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	return queue, rows.Err()
 }
 
-// Apply serializes pickup actions with the existing order status changes.
+// Apply reserves the one "ready" email for an order (action "notify"),
+// serialized with order status changes. Stage changes go through
+// Transition, which checks the version and records the step.
 func (r *PickupWorkflowRepository) Apply(ctx context.Context, workspaceID, orderID int, action string) (PickupNotice, error) {
 	var notice PickupNotice
+	if action != "notify" {
+		return notice, ErrStatusChange
+	}
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return notice, err
@@ -182,4 +197,213 @@ func (r *PickupWorkflowRepository) FinishNotice(ctx context.Context, workspaceID
 		  AND p.notice_attempted_at IS NOT NULL AND p.notice_result IS NULL
 	`, workspaceID, orderID, result)
 	return err
+}
+
+// Pickup transition contract (#524). Owners and admins act from the pickup
+// queue; the store decides each step in one transaction that locks the
+// order, checks the tenant and the version the page showed, and records the
+// step in pickup_events:
+//
+//	new        -accept->  accepted    (with an estimated ready time)
+//	new        -decline-> declined    (with a reason; the order is cancelled,
+//	accepted   -decline-> declined     stock goes back once, the task is
+//	                                   cancelled and the customer is told)
+//	accepted   -prepare-> preparing
+//	ready      -prepare-> preparing   (corrects a mistaken "ready")
+//	preparing  -ready->   ready
+//	ready      -collect-> collected   (needs a settled balance, or an
+//	                                   explicit unpaid handoff with a reason
+//	                                   that records the balance)
+//
+// collected and declined are terminal. Payment stays separate: collecting
+// never records a payment. A repeated submit with the same event key
+// returns the earlier result; a submit made against an older version gets
+// ErrStatusChange (the page asks the person to refresh).
+type PickupAction struct {
+	Action          string // accept, decline, prepare, ready, collect
+	Version         int    // the version the page showed
+	EventKey        string // stable ID of this submit, 16 to 64 characters
+	Reason          string // decline reason, or why an unpaid handoff is allowed
+	EstimateMinutes int    // accept: minutes until ready, 1 to 1440
+	AllowUnpaid     bool   // collect: hand over with money still owed
+	Actor           domain.User
+}
+
+// ErrPickupUnpaid means the order still has money owed and the handoff was
+// not marked as an unpaid exception. Nothing changed.
+var ErrPickupUnpaid = errors.New("pickup has an outstanding balance")
+
+// ErrPickupReason means a decline or an unpaid handoff came without a
+// reason, or with one over 300 characters, or an accept without a usable
+// estimate. Nothing changed.
+var ErrPickupReason = errors.New("pickup action needs a reason or estimate")
+
+// PickupResult is what a transition did (or did before, for a replay).
+type PickupResult struct {
+	Stage    string
+	Version  int
+	Replayed bool
+}
+
+var pickupMoves = map[string]struct {
+	from []string
+	to   string
+}{
+	"accept":  {[]string{"new"}, "accepted"},
+	"decline": {[]string{"new", "accepted"}, "declined"},
+	"prepare": {[]string{"accepted", "ready"}, "preparing"},
+	"ready":   {[]string{"preparing"}, "ready"},
+	"collect": {[]string{"ready"}, "collected"},
+}
+
+// Transition applies one step of the contract above.
+func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, orderID int, a PickupAction) (PickupResult, error) {
+	move, ok := pickupMoves[a.Action]
+	if !ok || len(a.EventKey) < 16 || len(a.EventKey) > 64 {
+		return PickupResult{}, ErrStatusChange
+	}
+	a.Reason = strings.TrimSpace(a.Reason)
+	switch {
+	case utf8.RuneCountInString(a.Reason) > 300:
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "decline" && a.Reason == "":
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "accept" && (a.EstimateMinutes < 1 || a.EstimateMinutes > 1440):
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "collect" && a.AllowUnpaid && a.Reason == "":
+		return PickupResult{}, ErrPickupReason
+	}
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return PickupResult{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1 AND workspace_id = $2 AND channel = $3 FOR UPDATE`,
+		orderID, workspaceID, domain.OrderChannelOnlinePickup).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PickupResult{}, ErrNotFound
+	}
+	if err != nil {
+		return PickupResult{}, err
+	}
+	// A repeated submit of a step that already happened returns its result.
+	var prior PickupResult
+	err = tx.QueryRow(ctx, `SELECT e.to_stage, p.version FROM pickup_events e JOIN pickup_workflows p ON p.order_id = e.order_id
+		WHERE e.workspace_id = $1 AND e.event_key = $2 AND e.order_id = $3`, workspaceID, a.EventKey, orderID).Scan(&prior.Stage, &prior.Version)
+	if err == nil {
+		prior.Replayed = true
+		return prior, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return PickupResult{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id) VALUES ($1) ON CONFLICT DO NOTHING`, orderID); err != nil {
+		return PickupResult{}, err
+	}
+	var stage string
+	var version int
+	if err := tx.QueryRow(ctx, `SELECT stage, version FROM pickup_workflows WHERE order_id = $1`, orderID).Scan(&stage, &version); err != nil {
+		return PickupResult{}, err
+	}
+	allowed := false
+	for _, from := range move.from {
+		allowed = allowed || stage == from
+	}
+	if status != domain.OrderStatusOpen || version != a.Version || !allowed {
+		return PickupResult{}, ErrStatusChange
+	}
+
+	var estimate *time.Time
+	var unpaid *int64
+	switch a.Action {
+	case "accept":
+		at := time.Now().Add(time.Duration(a.EstimateMinutes) * time.Minute)
+		estimate = &at
+		_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'accepted', accepted_at = NOW(), estimate_at = $2 WHERE order_id = $1`, orderID, at)
+	case "decline":
+		if err = cancelOrderTx(ctx, tx, workspaceID, orderID); err == nil {
+			if _, err = tx.Exec(ctx, `UPDATE orders SET status = $2, updated_at = NOW() WHERE id = $1`, orderID, domain.OrderStatusCancelled); err == nil {
+				_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'declined', declined_at = NOW(), decline_reason = $2 WHERE order_id = $1`, orderID, a.Reason)
+			}
+		}
+	case "prepare":
+		if _, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'preparing', preparing_at = COALESCE(preparing_at, NOW()) WHERE order_id = $1`, orderID); err == nil {
+			_, err = tx.Exec(ctx, `UPDATE tasks SET status = $3, updated_at = NOW() WHERE workspace_id = $1 AND pickup_order_id = $2 AND status = $4`,
+				workspaceID, orderID, domain.TaskInProgress, domain.TaskTodo)
+		}
+	case "ready":
+		_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'ready', ready_at = NOW() WHERE order_id = $1`, orderID)
+	case "collect":
+		var due int64
+		if err = tx.QueryRow(ctx, `
+			SELECT GREATEST(0, ROUND((COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100))::bigint
+			FROM orders o LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
+			WHERE o.id = $1`, orderID).Scan(&due); err != nil {
+			return PickupResult{}, err
+		}
+		if due > 0 && !a.AllowUnpaid {
+			return PickupResult{}, ErrPickupUnpaid
+		}
+		if due > 0 {
+			unpaid = &due
+		} else {
+			a.Reason = "" // nothing owed: no exception to explain
+		}
+		if _, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'collected', collected_at = NOW(),
+			unpaid_handoff_cents = $2, unpaid_reason = $3 WHERE order_id = $1`, orderID, unpaid, a.Reason); err == nil {
+			// Handoff records fulfillment. Invoice and tender state remain separate.
+			if _, err = tx.Exec(ctx, `UPDATE orders SET status = $3, updated_at = NOW() WHERE id = $1 AND workspace_id = $2`,
+				orderID, workspaceID, domain.OrderStatusFulfilled); err == nil {
+				if _, err = tx.Exec(ctx, `UPDATE tasks SET status = $3, completed_at = COALESCE(completed_at, NOW()), updated_at = NOW()
+					WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)`,
+					workspaceID, orderID, domain.TaskDone, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err == nil {
+					_, err = EnqueuePickupMail(ctx, tx, orderID, PickupEventCollected)
+				}
+			}
+		}
+	}
+	if err != nil {
+		return PickupResult{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE pickup_workflows SET version = version + 1 WHERE order_id = $1`, orderID); err != nil {
+		return PickupResult{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO pickup_events (workspace_id, order_id, event_key, action, from_stage, to_stage, reason, estimate_at, unpaid_cents, actor_user_id, actor_label)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, 0), $11)`,
+		workspaceID, orderID, a.EventKey, a.Action, stage, move.to, a.Reason, estimate, unpaid, a.Actor.ID, a.Actor.Email); err != nil {
+		return PickupResult{}, fmt.Errorf("record pickup step: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PickupResult{}, err
+	}
+	return PickupResult{Stage: move.to, Version: version + 1}, nil
+}
+
+// PickupEvent is one recorded step, for history and tests.
+type PickupEvent struct {
+	Action, From, To, Reason, Actor string
+	UnpaidCents                     *int64
+	At                              time.Time
+}
+
+// PickupHistory lists an order's recorded steps, oldest first.
+func (r *PickupWorkflowRepository) PickupHistory(ctx context.Context, workspaceID, orderID int) ([]PickupEvent, error) {
+	rows, err := r.repos.DB.Query(ctx, `SELECT action, from_stage, to_stage, reason, actor_label, unpaid_cents, recorded_at
+		FROM pickup_events WHERE workspace_id = $1 AND order_id = $2 ORDER BY id`, workspaceID, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PickupEvent
+	for rows.Next() {
+		var e PickupEvent
+		if err := rows.Scan(&e.Action, &e.From, &e.To, &e.Reason, &e.Actor, &e.UnpaidCents, &e.At); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

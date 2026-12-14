@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -121,9 +122,21 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT id FROM orders WHERE workspace_id = $1", ws).Scan(&first); err != nil {
 		t.Fatal(err)
 	}
-	apply := func(b *browser, id int, action, outcome string) {
+	events := 0
+	// apply sends an action the way the queue page does: with the order's
+	// current version and a new event ID (#524).
+	apply := func(b *browser, id int, action, outcome string, extra ...string) {
 		t.Helper()
-		b.expect(http.MethodPost, queue+"/"+strconv.Itoa(id), url.Values{"action": {action}}, queue, "notice", outcome)
+		var version int
+		if err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT version FROM pickup_workflows WHERE order_id = $1), 0)`, id).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		events++
+		form := url.Values{"action": {action}, "version": {strconv.Itoa(version)}, "event": {fmt.Sprintf("confirm-event-%06d", events)}}
+		for i := 0; i+1 < len(extra); i += 2 {
+			form.Set(extra[i], extra[i+1])
+		}
+		b.expect(http.MethodPost, queue+"/"+strconv.Itoa(id), form, queue, "notice", outcome)
 	}
 	requireQueue := func(want ...string) string {
 		t.Helper()
@@ -143,7 +156,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if err := repository.SaveStorefrontDetails(ctx, pool, ws, store); err != nil {
 		t.Fatal(err)
 	}
-	body := requireQueue("Ana Lee", "Start preparing", "$20.00 due", "12 Old Main St", "Use the east door", "Email a pickup correction")
+	body := requireQueue("Ana Lee", "Accept", "Decline", "$20.00 due", "12 Old Main St", "Use the east door", "Email a pickup correction")
 	if strings.Contains(body, "90 New Main St") {
 		t.Fatal("store edit changed the original pickup location")
 	}
@@ -153,7 +166,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	}
 	taskAnchor := "task-" + strconv.Itoa(taskID)
 	taskLink := "/tasks?status=all#" + taskAnchor
-	requireQueue("Ana Lee", "Start preparing", "$20.00 due", `href="`+taskLink+`"`)
+	requireQueue("Ana Lee", "Accept", "$20.00 due", `href="`+taskLink+`"`)
 	if body := office.page("/tasks?status=all"); !strings.Contains(body, `id="`+taskAnchor+`"`) || !strings.Contains(body, "Pick 2 × Coffee") {
 		t.Fatal("fulfillment link did not lead to the order’s checklist")
 	}
@@ -178,8 +191,11 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		bypass.Header().Get("Location") != queue+"#pickup-"+strconv.Itoa(first) {
 		t.Fatalf("general Orders fulfillment did not route to the pickup queue: %d %s", bypass.Code, bypass.Header().Get("Location"))
 	}
-	requireQueue("Ana Lee", "Start preparing")
+	requireQueue("Ana Lee", "Accept")
 	apply(office, first, "collect", "changed")
+	apply(office, first, "prepare", "changed") // must be accepted first
+	apply(office, first, "accept", "", "estimate", "30")
+	requireQueue("Accepted", "Start preparing", "<dt>Ready about</dt>")
 	apply(office, first, "prepare", "")
 	requireQueue("Preparing", "Mark ready", "<dt>Started</dt>")
 	apply(office, first, "ready", "")
@@ -200,8 +216,10 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if len(*sent) != 3 {
 		t.Fatal("duplicate ready email was sent")
 	}
-	apply(office, first, "collect", "")
-	requireQueue("No pickups are waiting.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice", `href="`+taskLink+`"`)
+	apply(office, first, "collect", "unpaid") // $20.00 still owed
+	apply(office, first, "collect", "reason", "unpaid", "1")
+	apply(office, first, "collect", "", "unpaid", "1", "reason", "Regular customer, pays Friday")
+	requireQueue("No pickups are waiting.", "Handed over unpaid: $20.00 owed.", "<dt>Collected</dt>", "$20.00 due", "Open order to invoice", `href="`+taskLink+`"`)
 	timeline := office.page("/orders/" + strconv.Itoa(first) + "/timeline")
 	for _, title := range []string{"Pickup preparation started", "Pickup ready", "Pickup collected"} {
 		if !strings.Contains(timeline, title) {
@@ -228,6 +246,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 		return order
 	}
 	paid := place(strings.Repeat("p", 32), "Paid buyer", "paid@example.test")
+	apply(office, paid.ID, "accept", "", "estimate", "15")
 	apply(office, paid.ID, "prepare", "")
 	apply(office, paid.ID, "ready", "")
 	invoices := services.NewInvoiceService(repository.NewInvoiceRepository(repos), time.UTC)
@@ -243,7 +262,9 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	requireQueue("Paid buyer", "No balance due", "View invoice")
 
 	cancelled := place(strings.Repeat("c", 32), "Cancelled buyer", "cancelled@example.test")
+	apply(office, cancelled.ID, "accept", "", "estimate", "15")
 	apply(office, cancelled.ID, "prepare", "")
+
 	cancelledPath := "/orders/" + strconv.Itoa(cancelled.ID) + "/status"
 	office.expect(http.MethodPost, cancelledPath, url.Values{"status": {"cancelled"}}, "/orders", "done", "cancelled")
 	apply(office, cancelled.ID, "ready", "changed")

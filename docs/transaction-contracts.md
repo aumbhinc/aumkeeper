@@ -49,3 +49,21 @@ Reuse the [commercial release gate](commercial-release-gate.md) for first sale, 
 - [First cash sale](../cmd/myapp/first_sale_test.go) exercises the router, sale, invoice collection and reconciled reports. Include this path in the [#145 release evidence](https://github.com/aumbhinc/aumkeeper/issues/145).
 - [Financial reconciliation](../internal/repository/financial_reconciliation_integration_test.go) covers discounts, tax, split tenders, partial returns, historical cost and date-scoped totals. [Invoice collection](../internal/repository/invoice_payments_test.go) and [sale reversals](../internal/repository/sale_reversal_test.go) cover their individual state transitions.
 - [Pickup confirmation](../cmd/myapp/pickup_confirmation_test.go) and [Stripe checkout and event retries](../internal/repository/stripe_checkout_test.go) cover post-commit confirmation and callback replay. Extend pickup coverage to an authorized recovery of the original confirmation if #442 adds that path.
+
+## Online pickup transitions (#524)
+
+Owners and admins move an online pickup order from the pickup queue. `PickupWorkflowRepository.Transition` locks the order, checks the tenant and the version the page showed, makes the change and records it in `pickup_events` (append-only), all in one transaction.
+
+| Action | From | To | Side effects |
+|---|---|---|---|
+| accept | new (submitted, awaiting review) | accepted | estimated ready time shown to the customer |
+| decline | new, accepted | declined (order cancelled) | reason required; stock back once; pickup task cancelled; cancellation email queued |
+| prepare | accepted, ready | preparing | pickup task in progress |
+| ready | preparing | ready | the "ready" email is a separate, once-only action |
+| collect | ready | collected (order fulfilled) | balance must be settled, or an explicit unpaid handoff with a reason records the balance; pickup task done; never records a payment |
+
+- **Terminal:** collected and declined. Cancelling a pickup from the Orders page is recorded as a decline ("Cancelled from Orders").
+- **Replays:** each form carries a stable event ID. A repeated submit returns the earlier result and changes nothing.
+- **Conflicts:** a submit against an older version, or racing another action, gets "changed" and the page asks to refresh. Exactly one of the racing actions commits.
+- **History:** each row records actor, time, prior and new stage, reason, estimate and unpaid balance.
+- **Backfill:** the migration gives every existing online pickup order a workflow row and queues no email.
