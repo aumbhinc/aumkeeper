@@ -16,7 +16,8 @@
 
     {{ template "pickup_location" .Pickup }}
 
-    {{ if not .CanSubmit }}<p class="commerce-notice" id="preview-note">Pickup orders are unavailable. You can review your cart, but you can’t enter contact details or place an order yet.</p>{{ end }}
+    {{ with .PickupNotice }}<p class="commerce-notice" role="alert" id="pickup-notice">{{ . }} Your cart is saved.</p>{{ end }}
+    {{ if and (not .CanSubmit) (not .PickupNotice) }}<p class="commerce-notice" id="preview-note">Pickup orders are unavailable. You can review your cart, but you can’t enter contact details or place an order yet.</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
@@ -43,7 +44,7 @@
         <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
         <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
         <button class="commerce-button" type="submit">Place order · {{ money .Total }}</button>
-        <p class="commerce-muted commerce-small commerce-center">No payment now. Pay when your order is ready.</p>
+        <p class="commerce-muted commerce-small commerce-center">No payment now. Pay when your order is ready.{{ with .PickupReady }} {{ . }}{{ end }}</p>
     </form>
     {{ end }}
 </main>

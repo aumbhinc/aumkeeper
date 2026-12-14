@@ -60,3 +60,14 @@
 </section>
 {{ end }}
 {{ end }}
+
+{{ define "pickup_hours" }}
+{{ with .Notice }}<p class="commerce-notice" role="status" id="pickup-notice">{{ . }}</p>{{ end }}
+{{ with .Ready }}<p class="commerce-muted">{{ . }}</p>{{ end }}
+{{ if .Hours }}
+<details class="commerce-card pickup-hours">
+    <summary>Pickup hours</summary>
+    <ul class="commerce-stack">{{ range .Hours }}<li>{{ . }}</li>{{ end }}</ul>
+</details>
+{{ end }}
+{{ end }}
