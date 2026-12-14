@@ -8,9 +8,6 @@
   "templates/home.html": 2,
   "templates/invoices.html": 6,
   "templates/orders.html": 6,
-  "templates/partials/app_meta.html": 1,
   "templates/products.html": 1,
-  "templates/receipt.html": 3,
-  "templates/staffs.html": 4,
-  "templates/timeclock.html": 2
+  "templates/receipt.html": 3
 }
