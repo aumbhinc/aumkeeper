@@ -1,12 +1,12 @@
 {{ define "schedule" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "workspace_form_theme" }}
 <style>
-.sc{--bg:#f4f6fa;--card:#fff;--line:#e6ebf2;--text:#0f172a;--muted:#64748b;--tint:var(--action);--tint-soft:var(--action-soft);--draft:#f59e0b;--danger:var(--problem)}
-@media(prefers-color-scheme:dark){.sc{--bg:#0f0f11;--card:#1c1c1e;--line:#2c2c2e;--text:#f5f5f7;--muted:#a1a1a6;--tint:#78adff;--tint-soft:#0c2d48;--draft:#fbbf24;--danger:#fca5a5}}
+/* Colours come from tokens.css, which also designs dark mode (docs/color.md). */
+.sc{--card:var(--surface);--muted:var(--text-muted);--tint:var(--action);--tint-soft:var(--action-soft);--draft:var(--soon);--danger:var(--problem)}
 .sc{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .sc *{-webkit-tap-highlight-color:transparent}
 
@@ -39,9 +39,9 @@
 .sc-strip a b{font-size:18px;color:var(--text);font-weight:700;line-height:1.25}
 .sc-strip a i{width:6px;height:6px;border-radius:50%;background:transparent}
 .sc-strip a.has i{background:var(--tint)}
-.sc-strip a.today{background:var(--tint);color:#fff}
-.sc-strip a.today b{color:#fff}
-.sc-strip a.today.has i{background:#fff}
+.sc-strip a.today{background:var(--tint);color:var(--on-action)}
+.sc-strip a.today b{color:var(--on-action)}
+.sc-strip a.today.has i{background:var(--on-action)}
 .sc-strip a.on:not(.today){background:var(--tint-soft)}
 
 .sc-sum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--muted);margin:0 2px 14px}
@@ -66,7 +66,7 @@
 @media(max-width:480px){.sc-day{scroll-margin-top:200px}}
 .sc-day-head{display:flex;align-items:center;gap:8px;margin:0 2px 8px}
 .sc-day-head h2{margin:0;font-size:16px;color:var(--text)}
-.sc-day-head .pill{font-size:13px;font-weight:700;border-radius:999px;padding:3px 8px;background:var(--tint);color:#fff}
+.sc-day-head .pill{font-size:13px;font-weight:700;border-radius:999px;padding:3px 8px;background:var(--tint);color:var(--on-action)}
 .sc-day-head .hrs{font-size:13px;color:var(--muted)}
 .sc-day-head .add{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tint);font-size:22px;text-decoration:none;line-height:1}
 .sc-empty-day{margin:0;padding:14px;border:1.5px dashed var(--line);border-radius:16px;color:var(--muted);font-size:14px;text-align:center}
@@ -78,18 +78,18 @@ a.sh:active{transform:scale(.99)}
 .sh-who{flex:1;min-width:0;display:flex;flex-direction:column}
 .sh-who b{font-size:16px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sh-who span{font-size:14px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sh-badge{flex:none;font-size:13px;font-weight:700;border-radius:999px;padding:3px 8px;background:#fef3c7;color:#92400e}
+.sh-badge{flex:none;font-size:13px;font-weight:700;border-radius:999px;padding:3px 8px;background:var(--soon-soft);color:var(--soon)}
 .sh.draft{border-style:dashed}
 .sh.draft .sh-time{border-right-color:var(--draft)}
 .sh svg.go{flex:none;width:18px;height:18px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.6}
 
 /* Floating add button and publish bar sit above the bottom tab bar. */
-.sc-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 20px 0 16px;border:0;border-radius:28px;background:var(--tint);color:#fff;font:inherit;font-size:16px;font-weight:650;text-decoration:none;box-shadow:0 10px 28px rgba(3,105,161,.35);cursor:pointer}
+.sc-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 20px 0 16px;border:0;border-radius:28px;background:var(--tint);color:var(--on-action);font:inherit;font-size:16px;font-weight:650;text-decoration:none;box-shadow:0 10px 28px color-mix(in srgb,var(--action) 35%,transparent);cursor:pointer}
 .sc-fab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
-.sc-pub{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:39;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:18px;background:#0f172a;color:#fff;box-shadow:0 12px 32px rgba(15,23,42,.3)}
+.sc-pub{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:39;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:18px;background:var(--text);color:var(--surface);box-shadow:0 12px 32px rgba(15,23,42,.3)}
 .sc-pub span{font-size:15px;font-weight:600;margin-right:auto}
 .sc-pub form{margin:0}
-.sc-pub :is(button,a){display:inline-flex;align-items:center;text-decoration:none;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:#fff;color:#0f172a;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.sc-pub :is(button,a){display:inline-flex;align-items:center;text-decoration:none;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--surface);color:var(--text);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 .sc-pub ~ .sc-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
 @media(max-width:1023px){
   body:has(.sc-fab) .fb-fab{left:16px;right:auto}
@@ -97,18 +97,10 @@ a.sh:active{transform:scale(.99)}
 @media(max-width:899px){
   body:has(.sc-pub) .fb-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
 }
-@media(prefers-color-scheme:dark){
-  .sc-fab{background:#0a84ff;box-shadow:0 10px 28px rgba(10,132,255,.35)}
-  .sc-pub{background:#2c2c2e;border:1px solid #3a3a3c}
-  .sc-strip a.today{background:#0a84ff}
-  .sc-day-head .pill{background:#0a84ff}
-  .sc-save{background:#0a84ff}
-  .sh-badge{background:#3a2a06;color:#fcd34d}
-}
 
 /* Shift form: a bottom sheet on phones, a centred dialog on wide screens. */
 dialog.sc-sheet{border:0;padding:0;margin:0;width:100%;max-width:100%;max-height:92vh;position:fixed;inset:auto 0 0 0;border-radius:22px 22px 0 0;background:var(--card);color:var(--text);box-shadow:0 -10px 40px rgba(15,23,42,.25)}
-dialog.sc-sheet::backdrop{background:rgba(15,23,42,.45)}
+dialog.sc-sheet::backdrop{background:var(--scrim)}
 dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 @keyframes sc-up{from{transform:translateY(40px);opacity:.4}}
 @media(prefers-reduced-motion:reduce){dialog.sc-sheet[open]{animation:none}}
@@ -124,7 +116,7 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 .sc-form .hint{font-size:13px;color:var(--muted);margin-top:6px}
 .sc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .sc-chips button{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:14px;cursor:pointer}
-.sc-save{width:100%;min-height:52px;margin-top:18px;border:0;border-radius:14px;background:var(--tint);color:#fff;font:inherit;font-size:17px;font-weight:700;cursor:pointer}
+.sc-save{width:100%;min-height:52px;margin-top:18px;border:0;border-radius:14px;background:var(--tint);color:var(--on-action);font:inherit;font-size:17px;font-weight:700;cursor:pointer}
 .sc-del{width:100%;min-height:48px;margin-top:8px;border:0;border-radius:14px;background:none;color:var(--danger);font:inherit;font-size:16px;font-weight:600;cursor:pointer}
 
 /* Team-by-day grid (wide screens). */
