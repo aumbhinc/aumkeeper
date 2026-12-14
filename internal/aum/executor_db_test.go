@@ -356,8 +356,18 @@ func TestTenantIsolation(t *testing.T) {
 			if err := rows.Scan(&p); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(p), fmt.Sprintf(`"product_id":%d`, s.tea.ID)) {
-				t.Errorf("workspace %d holds draft %s", s.ws, p)
+			var d struct {
+				Lines []struct {
+					ProductID int `json:"product_id"`
+				} `json:"lines"`
+			}
+			if err := json.Unmarshal(p, &d); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range d.Lines {
+				if l.ProductID != s.tea.ID {
+					t.Errorf("workspace %d holds draft %s", s.ws, p)
+				}
 			}
 		}
 		rows.Close()
