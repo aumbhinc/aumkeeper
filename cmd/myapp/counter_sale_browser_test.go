@@ -14,9 +14,11 @@ import (
 	"aumkeeper/internal/render"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // TestCounterSaleCommonPathInBrowser checks issue 610 in a real browser: on
@@ -97,6 +99,21 @@ func TestCounterSaleCommonPathInBrowser(t *testing.T) {
 	if n := len(items) + len(payment); n > 6 {
 		t.Fatalf("the common counter sale takes %d taps; issue 610 allows 6", n)
 	}
+	// Stock before the sale (an online pickup in the seed already holds
+	// some), to check each product went down by exactly one.
+	stockOf := func(name string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT p.stock_quantity FROM products p JOIN workspace_members m ON m.workspace_id = p.workspace_id
+			JOIN users u ON u.id = m.user_id WHERE u.email = 'owner@corner-shop.example' AND p.name = $1`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	stockBefore := map[string]int{}
+	for _, s := range items {
+		stockBefore[s.what] = stockOf(s.what)
+	}
 	for _, s := range items {
 		if err := chromedp.Run(bctx, chromedp.Click(s.sel, chromedp.ByQuery)); err != nil {
 			t.Fatalf("tap %s: %v", s.what, err)
@@ -173,14 +190,9 @@ func TestCounterSaleCommonPathInBrowser(t *testing.T) {
 	if total != "18.25" || lines != 3 || payments != 1 || cash != "18.25" {
 		t.Fatalf("order %d: total %s, %d lines, %d payments, cash %s; want 18.25, 3 lines, one cash payment of 18.25", orderID, total, lines, payments, cash)
 	}
-	for name, want := range map[string]int{"Cold brew coffee": 23, "Everything bagel": 2, "Local honey 12 oz": 11} {
-		var stock int
-		if err := pool.QueryRow(ctx, `SELECT stock_quantity FROM products
-			WHERE workspace_id = (SELECT workspace_id FROM orders WHERE id = $1) AND name = $2`, orderID, name).Scan(&stock); err != nil {
-			t.Fatal(err)
-		}
-		if stock != want {
-			t.Errorf("%s: %d in stock after the sale, want %d", name, stock, want)
+	for name, before := range stockBefore {
+		if got := stockOf(name); got != before-1 {
+			t.Errorf("%s: %d in stock after the sale, want %d", name, got, before-1)
 		}
 	}
 
@@ -210,6 +222,18 @@ func TestCounterSaleCommonPathInBrowser(t *testing.T) {
 		})`, &revealed),
 	); err != nil {
 		t.Fatalf("opening the options: %v (js errors %q)", err, jsErrs)
+	}
+	var payFocus string
+	if err := chromedp.Run(bctx,
+		chromedp.Focus(`#prodSearch`, chromedp.ByQuery),
+		chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(input.ModifierCtrl)),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedp.Evaluate(`document.getElementById("ticket").dataset.view + " " + (document.activeElement ? document.activeElement.id : "")`, &payFocus),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if payFocus != "pay tenderAmt" {
+		t.Errorf("Ctrl+Enter on a computer: view and focus %q, want payment open with the cursor in the amount", payFocus)
 	}
 	if before != 0 || revealed.After != 1 || !revealed.OrderDisc || !revealed.TaxRow || !revealed.NoteVisible {
 		t.Fatalf("line discounts before opening %d; after opening the options: %+v; want a line discount, the order discount, tax and the note", before, revealed)

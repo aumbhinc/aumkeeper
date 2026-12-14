@@ -1038,7 +1038,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     setMethod(S.method); renderPay();
     $("payErr").hidden = !form.dataset.payError; $("payErr").textContent = form.dataset.payError;
     form.dataset.payError = "";
-    $("backToSale").focus({ preventScroll: true });
+    // On a computer the cursor goes to the amount, ready to type. (On a
+    // button, the Enter of Ctrl+Enter would press it straight away.) On a
+    // phone, focus stays off the field so the keyboard doesn't cover the
+    // quick amounts.
+    if (phone.matches || $("tender").hidden) $("backToSale").focus({ preventScroll: true });
+    else $("tenderAmt").focus({ preventScroll: true });
   };
   const closePay = () => { S.view = "sale"; ticket.dataset.view = "sale"; $("charge").focus(); };
   $("charge").addEventListener("click", openPay);
