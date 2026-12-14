@@ -397,7 +397,7 @@ a.fact span{color:var(--action)}
             <li class="line pay">
               <div class="lbody"><div class="lname">Paid {{ .Date }} · {{ .Method }}</div><div class="lmeta">{{ with .Reference }}{{ . }}{{ end }}{{ if and .Reference .Note }} · {{ end }}{{ with .Note }}{{ . }}{{ end }}</div></div>
               <div class="lamt num">−{{ currency .Amount }}</div>
-              {{ if ne $inv.Status "void" }}
+              {{ if and (ne $inv.Status "void") $v.CanManage }}
               <form method="POST" action="/invoices/{{ $inv.ID }}/payments/{{ .ID }}/delete" data-review="Remove the {{ currency .Amount }} payment from {{ .Date }}? Use this only for a payment recorded by mistake; the balance due goes back up by {{ currency .Amount }}." data-review-confirm="Remove {{ currency .Amount }} payment" data-review-tone="danger"><button class="rm" type="submit" aria-label="Remove payment of {{ currency .Amount }} on {{ .Date }}">Remove</button></form>
               {{ end }}
             </li>
@@ -453,7 +453,7 @@ a.fact span{color:var(--action)}
             {{ end }}
             <a class="btn" href="/invoices/{{ .ID }}.pdf" download>{{ icon "receipt" }}Download PDF</a>
             <button class="btn" type="button" data-print>Print</button>
-            {{ if .Voidable }}
+            {{ if and .Voidable $v.CanManage }}
             <form method="POST" action="/invoices/{{ .ID }}/status" data-review="Void {{ .Code }}? It stays on record as void and can't be undone or paid." data-review-confirm="Void {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="void"><button class="btn danger" type="submit">Void invoice</button></form>
             {{ end }}
           </div>
