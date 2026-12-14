@@ -217,7 +217,8 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 		"payAmount": {"10.83"}, "tendered": {"11.00"},
 	}
 	receipt := redirect("complete cash sale", post("/addorder", sale, owner), "/orders/")
-	page("receipt", receipt, owner, "Sale complete", "Breakfast Tea", "$10.83", "$0.17")
+	page("receipt", receipt, owner, "Sale complete", "Breakfast Tea", "$10.83", "$0.17",
+		"Your first sale is recorded", "It counts in today's sales", `href="/dashboard"`)
 	t.Logf("first-sale route verification took %s with captured email and no human entry", time.Since(started).Round(time.Millisecond))
 	if repeated := redirect("repeat sale", post("/addorder", sale, owner), receipt); repeated != receipt+"?again=1" {
 		t.Fatalf("repeat sale did not return the original receipt: %q", repeated)
@@ -340,6 +341,9 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	}, owner), "/orders/")
 	noCostBody := page("receipt without a product cost", noCostReceipt, owner, "Sale complete", "Loose Leaf Sample", "$5.41",
 		`href="/products/`+noCostTile[1]+`#stock"`, `href="/addorder"`)
+	if strings.Contains(noCostBody, "Your first sale is recorded") {
+		t.Fatal("a later sale's receipt repeated the first-sale note")
+	}
 	if strings.Contains(noCostBody, "still due") || strings.Contains(noCostBody, "not paid") {
 		t.Fatal("a fully paid sale of a product without a cost was shown as owing money")
 	}
