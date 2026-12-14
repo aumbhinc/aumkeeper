@@ -11,7 +11,7 @@ import (
 // query to actor.WorkspaceID and validate their own input schema.
 type ReadTool struct {
 	Authorize func(context.Context, Actor) error
-	Run func(context.Context, Actor, json.RawMessage) (json.RawMessage, error)
+	Run       func(context.Context, Actor, json.RawMessage) (json.RawMessage, error)
 }
 
 // ReadRegistry is immutable after construction and safe for concurrent reads.
