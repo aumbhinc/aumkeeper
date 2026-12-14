@@ -150,7 +150,7 @@ func TestSendCatalog(t *testing.T) {
 func TestSendCatalogRateLimit(t *testing.T) {
 	svc, _, m := catalogFixture(t)
 	req := SendRequest{WorkspaceID: 1, Business: "R", CustomerID: 1}
-	for i := 0; i < catalogEmailsPerHour; i++ {
+	for i := 0; i < CatalogEmailsPerHour; i++ {
 		if _, _, err := svc.Send(context.Background(), req); err != nil {
 			t.Fatalf("send %d: %v", i, err)
 		}
@@ -158,7 +158,7 @@ func TestSendCatalogRateLimit(t *testing.T) {
 	if _, _, err := svc.Send(context.Background(), req); !errors.Is(err, ErrCatalogRateLimit) {
 		t.Fatalf("want rate limit, got %v", err)
 	}
-	if len(m.sent) != catalogEmailsPerHour {
+	if len(m.sent) != CatalogEmailsPerHour {
 		t.Errorf("sent %d", len(m.sent))
 	}
 	// An hour later it is allowed again.
@@ -179,5 +179,47 @@ func TestMoneyAndSlug(t *testing.T) {
 		if got := fileSlug(in); got != want {
 			t.Errorf("fileSlug(%q) = %q", in, got)
 		}
+	}
+}
+
+// sharedLimit stands in for the database-backed limiter that every app
+// machine shares: one count per key, whichever machine asks.
+type sharedLimit struct {
+	limit int
+	hits  map[string]int
+}
+
+func (l *sharedLimit) Allow(key string) bool {
+	l.hits[key]++
+	return l.hits[key] <= l.limit
+}
+
+// With two app machines (#607) a workspace still gets one hourly catalog
+// email limit, not one per machine.
+func TestSendCatalogLimitIsSharedAcrossMachines(t *testing.T) {
+	shared := &sharedLimit{limit: CatalogEmailsPerHour, hits: map[string]int{}}
+	first, _, m1 := catalogFixture(t)
+	second, _, m2 := catalogFixture(t)
+	first.Limit, second.Limit = shared, shared
+	req := SendRequest{WorkspaceID: 1, Business: "R", CustomerID: 1}
+	for i := 0; i < CatalogEmailsPerHour; i++ {
+		svc := first
+		if i%2 == 1 {
+			svc = second
+		}
+		if _, _, err := svc.Send(context.Background(), req); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	for name, svc := range map[string]*CatalogService{"first": first, "second": second} {
+		if _, _, err := svc.Send(context.Background(), req); !errors.Is(err, ErrCatalogRateLimit) {
+			t.Errorf("%s machine: want the shared limit, got %v", name, err)
+		}
+	}
+	if got := len(m1.sent) + len(m2.sent); got != CatalogEmailsPerHour {
+		t.Errorf("sent %d emails across machines, want %d", got, CatalogEmailsPerHour)
+	}
+	if shared.hits["1"] == 0 {
+		t.Error("the shared limiter should be keyed by workspace ID")
 	}
 }

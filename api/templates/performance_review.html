@@ -1,22 +1,22 @@
 {{ define "performance_review" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "perf_styles" }}
 <style>
 .rate{border:none;margin:0 0 18px;padding:0}
 .rate legend{font-weight:600;padding:0}
-.rate .q{font-size:13px;color:#64748b;margin-bottom:6px}
+.rate .q{font-size:13px;color:var(--text-muted);margin-bottom:6px}
 .star-input{display:inline-flex;flex-direction:row-reverse;gap:2px}
 .star-input input{position:absolute;opacity:0;width:1px;height:1px}
-.star-input label{font-size:34px;line-height:1;color:#cbd5e1;cursor:pointer;padding:4px 3px;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
-.star-input label:hover,.star-input label:hover ~ label,.star-input input:checked ~ label{color:#f59e0b}
-.star-input input:focus-visible + label{outline:2px solid #0ea5e9;border-radius:4px}
-.na{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-top:2px;font-size:14px;color:#475569;white-space:nowrap}
+.star-input label{font-size:34px;line-height:1;color:var(--field-border);cursor:pointer;padding:4px 3px;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+.star-input label:hover,.star-input label:hover ~ label,.star-input input:checked ~ label{color:var(--win)}
+.star-input input:focus-visible + label{outline:2px solid var(--focus);border-radius:4px}
+.na{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-top:2px;font-size:14px;color:var(--text-muted);white-space:nowrap}
 .na input{width:auto;margin:0}
 .rate .star-input + .na{display:flex}
-.task-facts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:#475569;margin:6px 0 18px}
+.task-facts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--text-muted);margin:6px 0 18px}
 </style>
 </head>
 <body>
