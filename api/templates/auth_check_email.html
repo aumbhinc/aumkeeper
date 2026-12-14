@@ -1,15 +1,15 @@
 {{ define "auth_check_email" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
 .signin-card{text-align:center}
 .signin-card .lead{margin-left:auto;margin-right:auto}
 .mail-btn{margin-top:4px}
-.help{margin-top:24px;padding-top:18px;border-top:1px solid var(--border, #e5eaf1);text-align:left}
+.help{margin-top:24px;padding-top:18px;border-top:1px solid var(--line);text-align:left}
 .help h2{font-size:15px;margin:0 0 6px}
-.help p{font-size:14px;color:#475569;margin:0 0 10px}
+.help p{font-size:14px;color:var(--text-muted);margin:0 0 10px}
 .help-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .help-actions form{margin:0}
 .help-actions .btn{min-height:44px}

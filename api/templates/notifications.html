@@ -1,15 +1,15 @@
 {{ define "notifications" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
 .prefs{display:grid;gap:4px;margin:8px 0 18px}
-.pref{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line, #e5e7eb);cursor:pointer;min-height:44px}
+.pref{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line);cursor:pointer;min-height:44px}
 .pref:first-child{border-top:0}
 .pref input{width:22px;height:22px;margin-top:2px;flex:none;accent-color:var(--action)}
 .pref strong{display:block}
-.pref span{color:var(--muted, #5f6672);font-size:14px}
+.pref span{color:var(--text-muted);font-size:14px}
 </style>
 </head>
 <body>

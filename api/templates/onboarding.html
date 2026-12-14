@@ -1,21 +1,21 @@
 {{ define "onboarding" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
 .setup .eyebrow{font-size:13px;font-weight:600;color:var(--primary-dark,var(--action));margin-bottom:6px}
-.setup .who{font-size:13px;color:#64748b;margin:-4px 0 18px}
+.setup .who{font-size:13px;color:var(--text-muted);margin:-4px 0 18px}
 .setup .form-grid{gap:18px}
 .setup fieldset{border:0;padding:0;margin:0;min-width:0}
-.setup legend{font-size:14px;font-weight:600;color:#334155;margin-bottom:8px;padding:0}
-.setup .opt{font-weight:500;color:#94a3b8}
+.setup legend{font-size:14px;font-weight:600;color:var(--text);margin-bottom:8px;padding:0}
+.setup .opt{font-weight:500;color:var(--text-muted)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.chips label{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #d6dee8;border-radius:999px;background:#fff;font-size:15px;font-weight:500;color:#334155;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
-.chips input:checked+label{border-color:#0284c7;background:var(--action-soft);color:var(--action-hover);font-weight:600}
+.chips label{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--field-border);border-radius:999px;background:var(--surface);font-size:15px;font-weight:500;color:var(--text);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.chips input:checked+label{border-color:var(--action);background:var(--action-soft);color:var(--action-hover);font-weight:600}
 .chips input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
-.trial{display:flex;gap:10px;align-items:flex-start;background:#f0fdf4;color:var(--done);border-radius:12px;padding:12px 14px;font-size:14px;margin:22px 0 14px}
+.trial{display:flex;gap:10px;align-items:flex-start;background:var(--done-soft);color:var(--done);border-radius:12px;padding:12px 14px;font-size:14px;margin:22px 0 14px}
 .trial .ic{width:20px;height:20px;flex:none}
 .setup .btn-block{min-height:52px;font-size:16px}
 </style>
