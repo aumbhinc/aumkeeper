@@ -85,6 +85,7 @@ main{padding:14px}
 }
 
 /* ===== BUTTONS ===== */
+.clock-buttons[hidden]{display:none}
 .clock-buttons{
   display:flex;
   gap:10px;
@@ -211,7 +212,8 @@ nav.back a{color:var(--action);text-decoration:none}
 <form method="post" action="/timeclock" id="clock-form">
   <input type="hidden" name="staff_id" id="staff-id" value="">
   <div id="timer">Shift Time: 00:00:00</div>
-  <div class="clock-buttons">
+  {{ if not .TimeClock.CanClock }}<p class="empty">To clock in or out, use <a href="/myday">My day</a>. Only owners and admins can clock other people.</p>{{ end }}
+  <div class="clock-buttons"{{ if not .TimeClock.CanClock }} hidden{{ end }}>
     <button type="submit" name="action" value="in" id="clock-in" disabled>Clock in</button>
     <button type="submit" name="action" value="out" id="clock-out" disabled>Clock out</button>
   </div>

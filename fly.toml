@@ -3,6 +3,11 @@ primary_region = "dfw"
 
 [build]
 
+# Replace one machine at a time and wait for its health check before the
+# next, so one machine is always serving.
+[deploy]
+  strategy = "rolling"
+
 [env]
   BASE_URL = "https://aumkeeper.com"
 
@@ -11,7 +16,10 @@ primary_region = "dfw"
   force_https = true
   auto_stop_machines = true
   auto_start_machines = true
-  min_machines_running = 1   # 🔥 prevents dashboard cold start
+  # Two machines always run, so a deploy or a crash never takes the app
+  # down (#607). State that must be shared lives in Postgres
+  # (docs/shared-state.md). The deploy job scales to 2 if one is missing.
+  min_machines_running = 2
   processes = ["app"]
 
   # Fly restarts a machine whose process stops answering. /healthz does not

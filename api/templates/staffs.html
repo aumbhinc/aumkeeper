@@ -279,12 +279,12 @@ a.fact span{color:var(--action)}
           {{ if .OnClock }}
           <div class="clock on{{ if .Long }} long{{ end }}">
             <div class="txt"><strong>On the clock · {{ .OnFor }}</strong>since {{ .OnSince }}{{ if .Long }}. Forgot to clock out?{{ end }}</div>
-            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock out</button></form>
+            {{ if $.StaffSummary.CanClock }}<form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="out"><input type="hidden" name="next" value="{{ $next }}"><button class="btn stop" type="submit">Clock out</button></form>{{ end }}
           </div>
           {{ else if eq .Status "active" }}
           <div class="clock">
-            <div class="txt"><strong>Not clocked in</strong>Start a shift for {{ .Name }}.</div>
-            <form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock in</button></form>
+            <div class="txt"><strong>Not clocked in</strong>{{ if $.StaffSummary.CanClock }}Start a shift for {{ .Name }}.{{ end }}</div>
+            {{ if $.StaffSummary.CanClock }}<form method="POST" action="/timeclock"><input type="hidden" name="staff_id" value="{{ .ID }}"><input type="hidden" name="action" value="in"><input type="hidden" name="next" value="{{ $next }}"><button class="btn go" type="submit">Clock in</button></form>{{ end }}
           </div>
           {{ end }}
 

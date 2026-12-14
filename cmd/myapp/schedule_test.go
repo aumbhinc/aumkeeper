@@ -155,6 +155,31 @@ func TestStaffSchedule(t *testing.T) {
 	// Delete.
 	office.expect(http.MethodPost, "/schedule/shifts/"+strconv.Itoa(samShift)+"/delete", url.Values{"week": {week}}, "/schedule", "msg", "deleted")
 
+	// Someone who left is not scheduled again (#703): no new shift, no copy,
+	// but their existing shift can still be edited.
+	if _, err := pool.Exec(ctx, `UPDATE staff SET status = 'inactive' WHERE id = $1`, alex); err != nil {
+		t.Fatal(err)
+	}
+	if rec := office.do(http.MethodPost, "/schedule/shifts", url.Values{"staff": {strconv.Itoa(alex)}, "date": {"2030-01-21"},
+		"start": {"09:00"}, "end": {"17:00"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a shift for inactive staff: got %d", rec.Code)
+	}
+	var alexNext int
+	if err := pool.QueryRow(ctx, `SELECT id FROM shifts WHERE staff_id = $1 AND starts_at >= '2030-01-14' ORDER BY starts_at LIMIT 1`, alex).Scan(&alexNext); err != nil {
+		t.Fatal(err)
+	}
+	office.expect(http.MethodPost, "/schedule/shifts/"+strconv.Itoa(alexNext)+"/edit", url.Values{"staff": {strconv.Itoa(alex)}, "date": {"2030-01-15"},
+		"start": {"21:00"}, "end": {"05:00"}, "position": {"Overnight stock"}}, "/schedule", "msg", "updated")
+	if _, err := pool.Exec(ctx, `DELETE FROM shifts WHERE staff_id = $1 AND starts_at >= '2030-01-14'`, sam); err != nil {
+		t.Fatal(err)
+	}
+	// Last week now has only Alex's shift: nothing to copy, and saying so.
+	office.expect(http.MethodPost, "/schedule/copy", url.Values{"week": {"2030-01-21"}}, "/schedule", "msg", "nocopy")
+	var copied int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM shifts WHERE starts_at >= '2030-01-21'`).Scan(&copied); err != nil || copied != 0 {
+		t.Fatalf("copy scheduled someone who left: %d shifts (%v)", copied, err)
+	}
+
 	// My Day shows the person's next published shifts.
 	soon := time.Now().Add(2 * time.Hour).Truncate(time.Hour)
 	if _, err := pool.Exec(ctx, `INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position, published_at)

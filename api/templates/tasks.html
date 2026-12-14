@@ -1,6 +1,6 @@
 {{ define "tasks" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "task_styles" }}
@@ -382,7 +382,7 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .task{position:relative}
 .task.is-overdue::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:4px;border-radius:0 4px 4px 0;background:var(--problem)}
 .task.s-done,.task.s-cancelled{background:var(--bg-2)}
-.task:target{box-shadow:0 0 0 3px rgba(3,105,161,.25)}
+.task:target{box-shadow:0 0 0 3px color-mix(in srgb, var(--action) 25%, transparent)}
 .task-top{display:flex;gap:12px;align-items:flex-start}
 .task-main{flex:1;min-width:0}
 .task-titlerow{display:flex;align-items:flex-start;gap:10px}
@@ -485,60 +485,6 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--field-
 .task-empty p{margin:10px 0 14px;font-size:16px}
 @media(min-width:1024px){.task-bulk{bottom:16px}}
 @media(prefers-reduced-motion:reduce){.chev,.tp-bar span{transition:none}}
-@media(prefers-color-scheme:dark){
-  .tabs,.mini,.tm-file input{background:#26262a;color:#f5f5f7;border-color:#45454a}
-  .tabs a.current,.mini:hover{background:#34343c;color:#f5f5f7}
-  .tm-add summary{color:#93c5fd}
-  .comment-meta,.task-search-note{color:#b2b2ba}
-  .issue-count{color:#a1a1a6}
-  .issue-row{border-color:#2c2c2e}
-  .issue-bar,.issue-bar::-webkit-progress-bar{background:#2c2c2e}
-  .issue-bar::-webkit-progress-value{background:#78adff}
-  .issue-bar::-moz-progress-bar{background:#78adff}
-  .issue-check{color:#78adff}
-  .issue-check svg{border-color:#636366}
-  .issue-row.is-resolved .issue-check svg{background:#78adff;border-color:#78adff;stroke:#0b0c0e}
-  .issue-title,.issue-add input[type=text]{color:#f5f5f7}
-  .issue-row.is-resolved .issue-title{color:#8e8e93;text-decoration-color:#636366}
-  .issue-del{color:#8e8e93}
-  .issue-del:hover,.issue-del:focus-visible{color:#fca5a5}
-  .issue-add-btn{background:#78adff;color:#0b0c0e}
-  .issue-add input:placeholder-shown + .issue-add-btn{background:#2c2c2e;color:#a1a1a6}
-  .task{background:#1c1c1e;border-color:#2c2c2e;box-shadow:none}
-  .task.s-done,.task.s-cancelled{background:#18181a}
-  .task.is-overdue::before{background:#f87171}
-  .task-title{color:#f5f5f7}
-  .s-done .task-title,.s-cancelled .task-title{color:#8e8e93;text-decoration-color:#48484a}
-  .task-meta,.tp-text,.task-note,.task-count{color:#a1a1a6}
-  .task-meta .overdue,.prio.critical,.task-more .menu .danger{color:#fca5a5}
-  .prio.high{color:#fdba74}
-  .task-notes{color:#d1d1d6}
-  .task-note.warn{background:#3a2412;color:#fdba74}
-  .status{background:#0c2d48;color:#93c5fd}
-  .status.in_progress{background:#3a2a06;color:#fcd34d}
-  .status.submitted{background:#2e1f5e;color:#c4b5fd}
-  .status.done{background:#0f2e1a;color:#86efac}
-  .status.cancelled{background:#2c2c2e;color:#a1a1a6}
-  .chip{background:#2c2c2e;color:#d1d1d6}
-  .chip.training{background:#2e1f5e;color:#c4b5fd}
-  .chip.repeat{background:#0c2d48;color:#93c5fd}
-  .tp-bar{background:#2c2c2e}
-  .tp-bar span{background:#78adff}
-  .act{background:#26262a;border-color:#45454a;color:#f5f5f7}
-  .act:hover{background:#34343c}
-  .act.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
-  .task-more summary{color:#a1a1a6}
-  .task-more summary:hover,.task-more[open] summary{background:#2c2c2e}
-  .task-more .menu{background:#2c2c2e;border-color:#3a3a3c}
-  .task-more .menu a,.task-more .menu button{color:#f5f5f7}
-  .task-more .menu a:hover,.task-more .menu button:hover{background:#3a3a3c}
-  .task-details{border-color:#2c2c2e}
-  .task-details > summary{color:#d1d1d6}
-  .sec-head,.task-details > summary .muted{color:#a1a1a6}
-  .attn-label,.attn-clear,.menu-sub summary,.menu-sub label,.opt{color:#d1d1d6}
-  .attn-ok{color:#86efac}
-  .task-bulk{background:#2c2c2e}
-}
 </style>
 <script>
 // Task cards: reopen the card you just acted on, keep one "More" menu open
