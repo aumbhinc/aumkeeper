@@ -22,7 +22,7 @@
 
 | Field | Meaning |
 |---|---|
-| `key` | `METHOD /path` with template values written `{}`. A form with no action is `METHOD <self> file#id`, and a computed action is `METHOD <dynamic> file#id` (or `#n`, the form's position, or `#fetchN`). Route-only entries use the route's own pattern, with `ANY` when it has no method. |
+| `key` | `METHOD /path` with template values written `{}`. A form with no action is `METHOD <self> file#id`, and a computed action is `METHOD <dynamic> file#id` (or `#n`, counting only such forms without an id in that file; a script request is `#fetch(<expression>)`, named by the start of its address expression). Route-only entries use the route's own pattern, with `ANY` when it has no method. |
 | `surface` | `form`, `script` or `route` (no HTML sends it, for example a webhook). |
 | `paths` | Only for `<self>`/`<dynamic>`: the real addresses. The first decides `route`. The others must be served by routes that other entries classify. |
 | `route` | The `ServeMux` pattern that serves it. Prefix patterns such as `/orders/` mean the handler dispatches inside. |
@@ -51,7 +51,7 @@ Blocked reasons in use: `no-typed-tool` (eligible, but no tool yet), `no-receive
 | Job | Actions | Supported | Blocked | Exception |
 |---|---|---|---|---|
 | signup-to-first-sale | 23 | 7 | 8 | 8 |
-| purchasing | 12 | 0 | 10 | 2 |
+| purchasing | 14 | 2 | 10 | 2 |
 | daily-reconciliation | 12 | 0 | 6 | 6 |
 | customer-follow-up | 21 | 0 | 18 | 3 |
 | team-operations | 51 | 0 | 40 | 11 |
@@ -59,8 +59,8 @@ Blocked reasons in use: `no-typed-tool` (eligible, but no tool yet), `no-receive
 | account-and-data | 17 | 0 | 10 | 7 |
 | platform-admin | 5 | 0 | 0 | 5 |
 | public-site | 11 | 0 | 0 | 11 |
-| **all** | 165 | 7 | 101 | 57 |
+| **all** | 167 | 9 | 101 | 57 |
 
-The four typed tools today are `record_sale` (draft, a person confirms), `product_photo` (draft of a product record), `supplier_invoice` (reads an invoice into lines, receives nothing) and `gross_profit` (read). Purchasing has no supplier or purchase-order pages yet. Its only writes are stock changes, counts, packs, tiers and imports.
+The four typed tools today are `record_sale` (draft, a person confirms), `product_photo` (draft of a product record), `supplier_invoice` (reads a typed or photographed invoice into lines, receives nothing) and `gross_profit` (read). Purchasing has no supplier or purchase-order pages yet. Its only writes are stock changes, counts, packs, tiers and imports.
 
 Not covered yet: sub-actions that prefix handlers (`/orders/`, `/products/`, `/invoices/`, …) accept but that no page sends, `<a>` navigation links, `XMLHttpRequest` uploads, and per-action permission tests.

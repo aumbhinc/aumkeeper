@@ -174,7 +174,7 @@
       "note": "The command bar; also runs supplier_invoice and gross_profit (read only)."
     },
     {
-      "key": "POST <dynamic> api/static/js/assistant.js#fetch2",
+      "key": "POST <dynamic> api/static/js/assistant.js#fetch(endpoint)",
       "surface": "script",
       "paths": [
         "/assistant/command"
@@ -229,7 +229,7 @@
       "surface": "script",
       "route": "POST /assistant/product-photo",
       "job": "signup-to-first-sale",
-      "service": "handlers.AssistantHandler",
+      "service": "assistant.Claude",
       "permission": "signed-in",
       "status": "supported",
       "tool": "product_photo",
@@ -415,6 +415,33 @@
       "tool": "",
       "autonomy": "none",
       "note": "CSV import of products."
+    },
+    {
+      "key": "POST /assistant/invoice-photo",
+      "surface": "route",
+      "route": "POST /assistant/invoice-photo",
+      "job": "purchasing",
+      "service": "assistant.Claude",
+      "tool": "supplier_invoice",
+      "permission": "owner-admin",
+      "autonomy": "read",
+      "status": "supported",
+      "note": "The invoice photo endpoint behind the command bar's Invoice photo button."
+    },
+    {
+      "key": "POST <dynamic> api/static/js/assistant.js#fetch(btn.getAttribute)",
+      "surface": "script",
+      "paths": [
+        "/assistant/invoice-photo"
+      ],
+      "route": "POST /assistant/invoice-photo",
+      "job": "purchasing",
+      "service": "assistant.Claude",
+      "tool": "supplier_invoice",
+      "permission": "owner-admin",
+      "autonomy": "read",
+      "status": "supported",
+      "note": "Reads a supplier invoice photo into lines to check; nothing is received (#566, #572)."
     },
     {
       "key": "POST /products/counts",
@@ -1899,7 +1926,7 @@
       "note": "Answers questions; changes nothing."
     },
     {
-      "key": "POST <dynamic> api/static/js/ask-aum.js#fetch1",
+      "key": "POST <dynamic> api/static/js/ask-aum.js#fetch(url)",
       "surface": "script",
       "paths": [
         "/assistant/ask"
@@ -1938,7 +1965,7 @@
       "note": "Counts an anonymous click; no tenant data."
     },
     {
-      "key": "POST <dynamic> api/static/industry-workflow.js#fetch1",
+      "key": "POST <dynamic> api/static/industry-workflow.js#fetch(link.dataset.industryClick)",
       "surface": "script",
       "paths": [
         "/for/{}/workflow-click/{}"

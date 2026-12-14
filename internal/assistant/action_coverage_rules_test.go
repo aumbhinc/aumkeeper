@@ -69,8 +69,8 @@ func TestFormActionsFindsEveryForm(t *testing.T) {
 		"GET /search",
 		"POST /shifts/{}/edit",
 		"POST /shifts",
-		"POST <self> x.html#6",
-		"POST <dynamic> x.html#7",
+		"POST <self> x.html#1",
+		"POST <dynamic> x.html#2",
 		"POST /a",
 	}
 	if !slices.Equal(got, want) {
@@ -89,7 +89,7 @@ fetch("/myday", { method: "HEAD" });`
 	for _, f := range fetchActions("x.js", src) {
 		got = append(got, f.Key)
 	}
-	want := []string{"POST /addorder/tax", "POST /drafts/{}", "DELETE <dynamic> x.js#fetch4"}
+	want := []string{"POST /addorder/tax", "POST /drafts/{}", "DELETE <dynamic> x.js#fetch(endpoint)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

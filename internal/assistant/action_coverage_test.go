@@ -275,6 +275,7 @@ var (
 	tagStart   = regexp.MustCompile(`(?i)<(/?form|button|input)\b`)
 	fetchRe    = regexp.MustCompile(`\bfetch\(\s*`)
 	methodRe   = regexp.MustCompile(`method\s*:\s*["']([A-Za-z]+)["']`)
+	fetchArg   = regexp.MustCompile(`^[A-Za-z0-9_.$]+`)
 )
 
 func discoverPageActions(t *testing.T) []foundAction {
@@ -316,7 +317,10 @@ func walk(t *testing.T, dir, ext string, fn func(rel, src string)) {
 func formActions(t *testing.T, rel, src string) []foundAction {
 	src = commentRe.ReplaceAllString(src, "")
 	var out []foundAction
-	formMethod, formN := "", 0
+	// Forms without an id that post to themselves or to a computed
+	// address are numbered among themselves only, so adding other forms
+	// to the page does not renumber them.
+	formMethod, anon := "", 0
 	for _, loc := range tagStart.FindAllStringSubmatchIndex(src, -1) {
 		name := strings.ToLower(src[loc[2]:loc[3]])
 		end := tagEnd(src, loc[1])
@@ -329,7 +333,6 @@ func formActions(t *testing.T, rel, src string) []foundAction {
 		case "/form":
 			formMethod = ""
 		case "form":
-			formN++
 			formMethod = strings.ToUpper(attrs["method"])
 			if formMethod == "" {
 				formMethod = http.MethodGet
@@ -337,7 +340,7 @@ func formActions(t *testing.T, rel, src string) []foundAction {
 			if formMethod == "DIALOG" {
 				continue
 			}
-			out = append(out, pageKeys(rel, "form", formMethod, attrs["action"], attrs, formN)...)
+			out = append(out, pageKeys(rel, "form", formMethod, attrs["action"], attrs, &anon)...)
 		default:
 			action, ok := attrs["formaction"]
 			if !ok {
@@ -350,8 +353,7 @@ func formActions(t *testing.T, rel, src string) []foundAction {
 			if method == "" {
 				method = http.MethodGet
 			}
-			formN++
-			out = append(out, pageKeys(rel, "form", method, action, attrs, formN)...)
+			out = append(out, pageKeys(rel, "form", method, action, attrs, &anon)...)
 		}
 	}
 	return out
@@ -399,13 +401,16 @@ func tagAttrs(tag string) map[string]string {
 	return attrs
 }
 
-func pageKeys(rel, surface, method, action string, attrs map[string]string, n int) []foundAction {
-	ref := rel + "#" + attrs["id"]
-	if attrs["id"] == "" {
-		ref = rel + "#" + strconv.Itoa(n)
+func pageKeys(rel, surface, method, action string, attrs map[string]string, anon *int) []foundAction {
+	ref := func() string {
+		if attrs["id"] != "" {
+			return rel + "#" + attrs["id"]
+		}
+		*anon++
+		return rel + "#" + strconv.Itoa(*anon)
 	}
 	if strings.TrimSpace(action) == "" {
-		return []foundAction{{Key: method + " <self> " + ref, Surface: surface, File: rel}}
+		return []foundAction{{Key: method + " <self> " + ref(), Surface: surface, File: rel}}
 	}
 	var out []foundAction
 	seen := map[string]bool{}
@@ -413,7 +418,7 @@ func pageKeys(rel, surface, method, action string, attrs map[string]string, n in
 		path := normalizePath(v)
 		key := method + " " + path
 		if path == "" || path == "{}" {
-			key = method + " <dynamic> " + ref
+			key = method + " <dynamic> " + ref()
 		}
 		if !seen[key] {
 			seen[key] = true
@@ -520,7 +525,9 @@ func fetchActions(rel, src string) []foundAction {
 		if method == http.MethodGet || method == http.MethodHead {
 			continue
 		}
-		key := method + " <dynamic> " + rel + "#fetch" + strconv.Itoa(n+1)
+		// A computed address is named by the expression it starts with,
+		// which stays the same when other requests are added to the file.
+		key := method + " <dynamic> " + rel + "#fetch(" + fetchArg.FindString(rest) + ")"
 		if rest != "" && strings.ContainsRune("\"'`", rune(rest[0])) {
 			q := rest[0]
 			if end := strings.IndexByte(rest[1:], q); end >= 0 {
