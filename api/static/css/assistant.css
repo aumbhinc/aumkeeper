@@ -59,7 +59,7 @@
 .ak-missing{color:var(--problem);font-weight:600}
 .ak-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ak-review select.ak-input{margin-bottom:var(--space-3)}
-/* Invoice photo (#566): the photo beside editable lines; fields to check are marked. */
+/* Invoice photo, issue 566: the photo beside editable lines; fields to check are marked. */
 .ak-photo svg{width:20px;height:20px;flex:none}
 .ak-photo-review{display:grid;gap:var(--space-4);grid-template-columns:1fr;margin-top:var(--space-3)}
 @media (min-width:900px){.ak-photo-review{grid-template-columns:minmax(220px,2fr) 3fr;align-items:start}.ak-photo-review .ak-photo-preview{position:sticky;top:var(--space-4)}}
