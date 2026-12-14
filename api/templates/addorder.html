@@ -56,6 +56,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .btn-quiet{border:0;background:none;color:var(--action);font-weight:600;min-height:44px;padding:0 8px;border-radius:10px}
 .btn-quiet:hover{background:var(--fill)}
 .btn-quiet.danger{color:var(--problem)}
+/* Parked sales, issue 443 */
+.parked-bar{background:var(--surface);border-radius:12px;padding:4px 6px 4px 14px;margin:0 0 12px}
+.parked-bar>.btn-quiet{padding:0}
+.parked-list{list-style:none;margin:0;padding:0 0 6px}
+.parked-item{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:4px 0}
+.parked-info{flex:1;min-width:0;display:flex;flex-direction:column}
+.parked-meta{font-size:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.park-note{flex-wrap:wrap}
+.park-note ul{flex-basis:100%;margin:4px 0 0;padding-left:20px}
+.park-row{display:flex;gap:8px;align-items:center;padding:0 0 10px}
+.park-row input{flex:1;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--surface)}
 
 /* Layout: products | sale */
 .pos{display:block}
@@ -316,6 +327,15 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <button type="button" class="btn-quiet" id="discardDraft">Start over</button>
     <a class="btn-quiet" id="recoveredReceipt" hidden>View receipt</a>
   </div>
+  <div class="note-ok park-note" id="parkNote" hidden>
+    <span role="status" id="parkStatus"></span>
+    <button type="button" class="btn-quiet" id="parkNoteClose">OK</button>
+    <ul id="parkChanges" hidden></ul>
+  </div>
+  <div class="parked-bar" id="parkedBar" hidden>
+    <button type="button" class="btn-quiet" id="parkedToggle" aria-expanded="false" aria-controls="parkedList">Parked sales (<span id="parkedN">0</span>)</button>
+    <ul class="parked-list" id="parkedList" hidden></ul>
+  </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate
         data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
@@ -387,7 +407,14 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
           <div class="t-top">
             <button type="button" class="icon-btn t-close" id="closeSheet" aria-label="Back to products">{{ icon "close" }}</button>
             <h2>Current sale</h2>
+            <button type="button" class="btn-quiet" id="parkSale" hidden>Park</button>
             <button type="button" class="btn-quiet danger" id="clearSale" hidden>Clear</button>
+          </div>
+          <div class="park-row" id="parkRow" hidden>
+            <label for="parkLabel" class="sr-only">Name this sale (optional)</label>
+            <input id="parkLabel" maxlength="60" autocomplete="off" placeholder="Name it (optional), e.g. Blue jacket">
+            <button type="button" class="btn-quiet" id="parkGo">Park sale</button>
+            <button type="button" class="btn-quiet" id="parkCancel">Cancel</button>
           </div>
           <div class="t-scroll">
             <div class="cust">
@@ -846,7 +873,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
     lastFocusKey = "";
     const has = S.lines.length > 0;
-    $("cartEmpty").hidden = has; $("sum").hidden = !has; $("more").hidden = !has; $("clearSale").hidden = !has;
+    $("cartEmpty").hidden = has; $("sum").hidden = !has; $("more").hidden = !has; $("clearSale").hidden = !has; $("parkSale").hidden = !has || S.sending;
 
     $("sSub").textContent = fmt(P.sub);
     $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
@@ -1204,6 +1231,115 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
     $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
   };
+
+  // ---------- Park and resume (issue 443): serve the next customer ----------
+  // A parked sale is kept on the server, so another till can pick it up.
+  // Parking records nothing: no sale, payment or stock change.
+  const parkNote = (msg, changes) => {
+    $("parkStatus").textContent = msg || "";
+    const ul = $("parkChanges"); ul.textContent = "";
+    for (const c of changes || []) { const li = document.createElement("li"); li.textContent = c.message; ul.appendChild(li); }
+    ul.hidden = !ul.children.length; $("parkNote").hidden = !msg;
+  };
+  $("parkNoteClose").addEventListener("click", () => parkNote(""));
+  const parkedCall = async (method, path, body) => {
+    const headers = { "Accept": "application/json" };
+    if (body) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, { method, credentials: "same-origin", headers, body: body ? JSON.stringify(body) : undefined });
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return { ok: res.ok, data };
+  };
+  const ago = iso => {
+    const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+    return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " h ago";
+  };
+  const itemsText = n => n + (n === 1 ? " item" : " items");
+  const loadParked = async () => {
+    let list;
+    try { const r = await parkedCall("GET", "/addorder/parked"); if (!r.ok) return; list = r.data.parked || []; } catch (e) { return; }
+    const ul = $("parkedList"); ul.textContent = "";
+    for (const p of list) {
+      const li = document.createElement("li"); li.className = "parked-item";
+      const info = document.createElement("span"); info.className = "parked-info";
+      const name = document.createElement("strong"); name.textContent = p.label || itemsText(p.items);
+      const meta = document.createElement("span"); meta.className = "parked-meta num";
+      meta.textContent = (p.label ? itemsText(p.items) + " · " : "") + fmt(p.total) + " · " + p.parked_by + ", " + ago(p.parked_at);
+      info.append(name, meta);
+      const resume = document.createElement("button"); resume.type = "button"; resume.className = "btn-quiet"; resume.textContent = "Resume";
+      resume.setAttribute("aria-label", "Resume " + name.textContent);
+      resume.addEventListener("click", () => resumeParked(p.id, resume));
+      const drop = document.createElement("button"); drop.type = "button"; drop.className = "btn-quiet danger"; drop.textContent = "Discard";
+      drop.setAttribute("aria-label", "Discard " + name.textContent);
+      drop.addEventListener("click", () => discardParked(p.id, drop));
+      li.append(info, resume, drop); ul.appendChild(li);
+    }
+    $("parkedN").textContent = list.length; $("parkedBar").hidden = !list.length;
+    if (!list.length) { ul.hidden = true; $("parkedToggle").setAttribute("aria-expanded", "false"); }
+  };
+  $("parkedToggle").addEventListener("click", () => {
+    const open = $("parkedList").hidden; $("parkedList").hidden = !open; $("parkedToggle").setAttribute("aria-expanded", String(open));
+  });
+  const openPark = show => { $("parkRow").hidden = !show; if (show) $("parkLabel").focus(); };
+  $("parkSale").addEventListener("click", () => openPark($("parkRow").hidden));
+  $("parkCancel").addEventListener("click", () => { openPark(false); $("parkSale").focus(); });
+  $("parkLabel").addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); $("parkGo").click(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); openPark(false); }
+  });
+  $("parkGo").addEventListener("click", async () => {
+    if (!S.lines.length || S.sending) return;
+    const go = $("parkGo"); go.disabled = true;
+    const cart = {
+      walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
+      order_disc: S.orderDisc || "", exempt: !!S.exempt, note: $("noteInput").value || "",
+      lines: S.lines.map(l => ({ id: parseInt(l.id, 10), pack: l.pack || 0, qty: l.qty, disc: l.disc || "" })),
+    };
+    try {
+      const r = await parkedCall("POST", "/addorder/parked", { label: $("parkLabel").value, cart });
+      if (!r.ok) { parkNote(r.data.message || "That sale couldn't be parked. Try again."); return; }
+      $("parkLabel").value = ""; openPark(false);
+      clearRecoveredCart(); $("restored").hidden = true;
+      parkNote(r.data.message || "Sale parked.");
+      loadParked(); prodSearch.focus({ preventScroll: true });
+    } catch (e) {
+      parkNote("That didn't go through. The sale is still here; check your connection and try again.");
+    } finally {
+      go.disabled = false;
+    }
+  });
+  const resumeParked = async (id, btn) => {
+    if (S.lines.length) { parkNote("Park or finish the sale in progress first, then resume this one."); return; }
+    btn.disabled = true;
+    let r;
+    try { r = await parkedCall("POST", "/addorder/parked/" + id + "/resume", {}); } catch (e) { r = null; }
+    btn.disabled = false;
+    if (!r) { parkNote("That didn't go through. Check your connection and try again."); return; }
+    if (!r.ok || !r.data.resumed) { parkNote(r.data.message || "That parked sale is not available."); loadParked(); return; }
+    const c = r.data.resumed.cart || {};
+    S.lines = (c.lines || []).map(l => ({ id: String(l.id), pack: l.pack || 0, qty: Math.min(MAX, l.qty), disc: canDiscount ? (l.disc || "") : "" }))
+      .filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
+    S.walkIn = !!c.walk_in || !c.customer_id; S.custId = S.walkIn ? "" : String(c.customer_id);
+    S.orderDisc = canDiscount ? (c.order_disc || "") : ""; S.exempt = canDiscount && !!c.exempt;
+    $("noteInput").value = c.note || ""; if (c.note) $("more").open = true;
+    $("token").value = newToken(); $("restored").hidden = true;
+    showCust(); render();
+    parkNote(r.data.message, r.data.resumed.changes);
+    loadParked();
+  };
+  const discardParked = async (id, btn) => {
+    if (btn.dataset.armed !== "1") {
+      btn.dataset.armed = "1"; btn.textContent = "Tap again to discard";
+      setTimeout(() => { btn.dataset.armed = ""; btn.textContent = "Discard"; }, 3000);
+      return;
+    }
+    btn.disabled = true;
+    let r;
+    try { r = await parkedCall("POST", "/addorder/parked/" + id + "/discard", {}); } catch (e) { r = null; }
+    btn.disabled = false;
+    parkNote(r ? r.data.message || "" : "That didn't go through. Check your connection and try again.");
+    loadParked();
+  };
   $("discardDraft").addEventListener("click", () => {
     clearRecoveredCart(); $("restored").hidden = true; prodSearch.focus();
   });
@@ -1247,7 +1383,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   showCust(); filterTiles();
   if (recoveryToken) checkRecovery();
-  render();
+  render(); loadParked();
   if (form.dataset.payError && S.lines.length) openPay();
   else {
     const justAdded = tiles.find(t => t.hasAttribute("data-just-added"));

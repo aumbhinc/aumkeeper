@@ -2,6 +2,10 @@
 
 Tracking: #155.
 
+## Deploy flow
+
+Every merge to `main` deploys to **staging** first: its own app and database, with migrations applied at startup and the smoke check run. **Production** deploys only after staging passes. Until staging is set up (`STAGING_ENABLED`), production deploys directly. See [docs/staging.md](staging.md) and [docs/deploy-smoke.md](deploy-smoke.md).
+
 ## How migrations run
 
 - Every app machine calls `db.Migrate` after it first reaches Postgres (`cmd/myapp/main.go`).
@@ -46,7 +50,7 @@ After every production deploy a smoke check runs, and a failed deploy is rolled 
 4. Undo newest first, one version at a time.
 5. If a down file would drop data that customers entered after the deploy, restore from the backup instead and tell affected businesses.
 
-Rehearse one rollback on staging or a restored copy during the launch rehearsal (#47).
+Rehearse one rollback on staging (`Staging deploy (manual)` with drill on, docs/staging.md) or a restored copy during the launch rehearsal (#47).
 
 ## Rollout for public pickup details
 
