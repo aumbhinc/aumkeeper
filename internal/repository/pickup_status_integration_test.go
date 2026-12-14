@@ -38,8 +38,8 @@ func TestPickupStatusLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []Storefront{
-		{WorkspaceID: a.ID, Slug: "status-a", DisplayName: "Shop A", Enabled: true},
-		{WorkspaceID: b.ID, Slug: "status-b", DisplayName: "Shop B", Enabled: true},
+		{WorkspaceID: a.ID, Slug: "status-a", DisplayName: "Shop A", PickupAddress: "12 Main St", Enabled: true},
+		{WorkspaceID: b.ID, Slug: "status-b", DisplayName: "Shop B", PickupAddress: "34 Oak Ave", Enabled: true},
 	} {
 		if err := SaveStorefront(ctx, pool, s.WorkspaceID, s); err != nil {
 			t.Fatal(err)
