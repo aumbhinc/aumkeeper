@@ -276,6 +276,9 @@ var (
 	fetchRe    = regexp.MustCompile(`\bfetch\(\s*`)
 	methodRe   = regexp.MustCompile(`method\s*:\s*["']([A-Za-z]+)["']`)
 	fetchArg   = regexp.MustCompile(`^[A-Za-z0-9_.$]+`)
+	// computedMethod is a method set from a variable: {method}, {method,
+	// …} or method: m.
+	computedMethod = regexp.MustCompile(`[{,]\s*method\s*[,}]|\bmethod\s*:\s*[A-Za-z_$]`)
 )
 
 func discoverPageActions(t *testing.T) []foundAction {
@@ -521,6 +524,9 @@ func fetchActions(rel, src string) []foundAction {
 		method := http.MethodGet
 		if m := methodRe.FindStringSubmatch(window); m != nil {
 			method = strings.ToUpper(m[1])
+		} else if computedMethod.MatchString(window) {
+			// The method is a variable, so it may write: count it as POST.
+			method = http.MethodPost
 		}
 		if method == http.MethodGet || method == http.MethodHead {
 			continue

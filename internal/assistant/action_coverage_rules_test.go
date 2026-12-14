@@ -84,12 +84,13 @@ fetch("/addorder/tax", { method: "POST" });
 fetch('/drafts/' + id + action, {
   method: 'POST' });
 fetch(endpoint, {method: "DELETE"});
-fetch("/myday", { method: "HEAD" });`
+fetch("/myday", { method: "HEAD" });
+fetch(path, { method, credentials: "same-origin" });`
 	var got []string
 	for _, f := range fetchActions("x.js", src) {
 		got = append(got, f.Key)
 	}
-	want := []string{"POST /addorder/tax", "POST /drafts/{}", "DELETE <dynamic> x.js#fetch(endpoint)"}
+	want := []string{"POST /addorder/tax", "POST /drafts/{}", "DELETE <dynamic> x.js#fetch(endpoint)", "POST <dynamic> x.js#fetch(path)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

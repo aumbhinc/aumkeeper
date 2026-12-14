@@ -15,7 +15,7 @@
 ## What the test reads
 
 - **Forms**: every `<form>` in `api/templates/**` and `api/handlers/commerce_pages/*.html`, plus every `<button>`/`<input>` with `formaction`. A form with no method is GET, and `method="dialog"` forms never reach the server. Template branches (`{{ if }}…{{ else }}…{{ end }}`) are expanded. Other template values become `{}`, and query strings and fragments are dropped.
-- **Scripts**: `fetch(` calls in those templates and in `api/static/**/*.js` that use a method other than GET or HEAD.
+- **Scripts**: `fetch(` calls in those templates and in `api/static/**/*.js` that use a method other than GET or HEAD. A method set from a variable (`{ method }`) counts as POST.
 - **Routes**: every `mux.Handle`/`HandleFunc` and `shopMux.Handle`/`HandleFunc` in `cmd/myapp` and `api/handlers`, including `for _, p := range []string{…}` loops and string constants. A pattern the reader cannot work out fails the test, so keep route patterns as literals or constants.
 
 ## Entry fields
