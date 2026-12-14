@@ -216,6 +216,49 @@ func (r *customerRepository) Activity(ctx context.Context, workspaceID, recent i
 		a.RecentOrders = append(a.RecentOrders, o)
 		out[id] = a
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("customer orders: %w", err)
+	}
+	rows.Close()
+
+	// The latest payments, returns and refunds, by the same rules as a
+	// statement (statementEntries): nothing on a void invoice counts.
+	rows, err = r.repos.DB.Query(ctx, `
+		SELECT customer_id, d, kind, inv, note, cents
+		FROM (
+			SELECT e.*, row_number() OVER (PARTITION BY customer_id ORDER BY d DESC, ord DESC, rid DESC) AS n
+			FROM (
+				SELECT o.customer_id, r.reversal_date AS d, 2 AS ord, 'credit' AS kind, i.number AS inv,
+				       r.kind AS note, -(r.net_cents + r.tax_cents)::bigint AS cents, r.id AS rid
+				FROM sale_reversals r
+				JOIN orders o ON o.id = r.order_id
+				JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id
+				WHERE o.workspace_id = $1 AND i.status <> 'void'
+				UNION ALL
+				SELECT t.customer_id, t.business_date, CASE WHEN t.cents >= 0 THEN 3 ELSE 4 END,
+				       CASE WHEN t.cents >= 0 THEN 'payment' ELSE 'refund' END,
+				       COALESCE(t.invoice_number, 0), t.method, (-t.cents)::bigint, COALESCE(t.reversal_id, t.payment_id)
+				FROM financial_tender_events t
+				WHERE t.workspace_id = $1 AND t.customer_id IS NOT NULL
+			) e
+		) ranked
+		WHERE n <= $2
+		ORDER BY customer_id, n
+	`, workspaceID, recent)
+	if err != nil {
+		return nil, fmt.Errorf("customer payments: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var l domain.StatementLine
+		if err := rows.Scan(&id, &l.Date, &l.Kind, &l.Invoice, &l.Note, &l.Cents); err != nil {
+			return nil, fmt.Errorf("scan customer payment: %w", err)
+		}
+		a := out[id]
+		a.RecentMoney = append(a.RecentMoney, l)
+		out[id] = a
+	}
 	return out, rows.Err()
 }
 

@@ -1026,6 +1026,19 @@ type CustomerRow struct {
 	CanDocs bool
 	// CanStatement: the viewer may open the customer's account statement.
 	CanStatement bool
+	// Money is the latest payments, returns and refunds, newest first.
+	// Shown only with CanStatement.
+	Money []CustomerMoneyRow
+}
+
+// CustomerMoneyRow is one payment, return credit or refund on a customer's
+// account.
+type CustomerMoneyRow struct {
+	Date   string // e.g. "Dec 6, 2026"
+	Label  string // e.g. "Payment (cash) on INV-0003"
+	Amount string // e.g. "$10.00"
+	// In is money received; a refund or return credit is not.
+	In bool
 }
 
 // CustomerOrderRow is one of a customer's latest orders.
