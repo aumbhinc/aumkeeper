@@ -86,6 +86,10 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		network.SetCookie("aumkeeper_session", sessions["owner"]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(fmt.Sprintf("%s/orders?id=%d", base, orderID)),
 		chromedp.WaitVisible(cancelBtn, chromedp.ByQuery),
+		// Opening the order pane moves focus to its Close button 50 ms later
+		// (orders.html). Wait for that, as a person would, or that timer
+		// takes focus back from the review on a fast click.
+		chromedp.Poll(`document.activeElement && document.activeElement.id === "pane-close"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Click(cancelBtn, chromedp.ByQuery),
 		chromedp.WaitVisible(review, chromedp.ByQuery),
 		chromedp.Text(review+" .review-text", &reviewText, chromedp.ByQuery),
@@ -115,7 +119,9 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		}
 	}
 	if reviewText == "" || !reviewShown || !buttonHidden {
-		t.Fatalf("review text %q, focused %v, original button hidden %v", reviewText, reviewShown, buttonHidden)
+		var where string
+		_ = chromedp.Run(bctx, chromedp.Evaluate(`(function(){var a=document.activeElement;return "hasFocus="+document.hasFocus()+" active="+(a?(a.tagName+"#"+a.id+"."+a.className+" "+(a.outerHTML||"").slice(0,120)):"none")})()`, &where))
+		t.Fatalf("review text %q, focused %v (%s), original button hidden %v", reviewText, reviewShown, where, buttonHidden)
 	}
 
 	// Keep it backs out and puts the button back.
