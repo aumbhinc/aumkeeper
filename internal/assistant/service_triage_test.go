@@ -4,8 +4,8 @@ import "testing"
 
 func TestRouteServiceRequest(t *testing.T) {
 	for _, tc := range []struct {
-		category, queue	string
-		review		bool
+		category, queue string
+		review          bool
 	}{
 		{"product_question", "customer_service", false},
 		{"order_status", "customer_service", false},
