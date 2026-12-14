@@ -105,14 +105,15 @@ func (s *SaleDrafts) Preview(ctx context.Context, ws, id int) (SalePreview, erro
 	return s.preview(ctx, row)
 }
 
-// Edit replaces the lines, customer and payment of a pending draft at
-// version. Every product must be one of the workspace's active products.
-// The returned preview has the next version; the old one can no longer be
-// confirmed.
-func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.SaleDraft) (SalePreview, error) {
+// Clean checks a sale against workspace ws's catalog: every product must
+// be one of its active products, quantities in range, the payment a known
+// method. Repeated products are merged and zero quantities dropped. Edit
+// and Aum's record_sale tool (#641) both use it, so a draft is checked the
+// same way however it was made.
+func (s *SaleDrafts) Clean(ctx context.Context, ws int, d assistant.SaleDraft) (assistant.SaleDraft, error) {
 	products, err := s.Products.ListProducts(ctx, ws)
 	if err != nil {
-		return SalePreview{}, err
+		return assistant.SaleDraft{}, err
 	}
 	byID := map[int]domain.Product{}
 	for _, p := range products {
@@ -120,10 +121,10 @@ func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.
 	}
 	clean := assistant.SaleDraft{Customer: strings.TrimSpace(d.Customer), Payment: d.Payment}
 	if len([]rune(clean.Customer)) > 100 {
-		return SalePreview{}, &DraftError{Message: "Keep the customer name under 100 characters."}
+		return assistant.SaleDraft{}, &DraftError{Message: "Keep the customer name under 100 characters."}
 	}
 	if clean.Payment != "" && !validPaymentKey(clean.Payment) {
-		return SalePreview{}, &DraftError{Message: "Choose how they paid."}
+		return assistant.SaleDraft{}, &DraftError{Message: "Choose how they paid."}
 	}
 	seen := map[int]int{}
 	for _, l := range d.Lines {
@@ -132,10 +133,10 @@ func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.
 		}
 		p, ok := byID[l.ProductID]
 		if !ok || p.Status != domain.ProductStatusActive {
-			return SalePreview{}, &DraftError{Message: "One of those products is not for sale any more. Remove it and try again."}
+			return assistant.SaleDraft{}, &DraftError{Message: "One of those products is not for sale any more. Remove it and try again."}
 		}
 		if l.Quantity < 1 || l.Quantity > MaxOrderQuantity {
-			return SalePreview{}, &DraftError{Message: fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
+			return assistant.SaleDraft{}, &DraftError{Message: fmt.Sprintf("Quantities must be between 1 and %d.", MaxOrderQuantity)}
 		}
 		if i, ok := seen[p.ID]; ok {
 			clean.Lines[i].Quantity += l.Quantity
@@ -143,6 +144,18 @@ func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.
 		}
 		seen[p.ID] = len(clean.Lines)
 		clean.Lines = append(clean.Lines, assistant.SaleLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity})
+	}
+	return clean, nil
+}
+
+// Edit replaces the lines, customer and payment of a pending draft at
+// version. Every product must be one of the workspace's active products.
+// The returned preview has the next version; the old one can no longer be
+// confirmed.
+func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.SaleDraft) (SalePreview, error) {
+	clean, err := s.Clean(ctx, ws, d)
+	if err != nil {
+		return SalePreview{}, err
 	}
 	payload, err := json.Marshal(clean)
 	if err != nil {
