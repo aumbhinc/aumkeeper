@@ -9,8 +9,8 @@ CREATE TABLE delegation_policies (
     id bigserial PRIMARY KEY,
     workspace_id bigint NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     action_kind text NOT NULL CHECK (action_kind ~ '^[a-z][a-z0-9_]{0,47}(\.[a-z0-9_]{1,47})?$'
-        AND split_part(action_kind, '.', 1) NOT IN
-            ('policy_change', 'major_spend', 'payroll_release', 'employment_decision', 'legal_commitment')),
+        -- Same roots as domain.IsHighAuthority, matched anywhere in the kind.
+        AND action_kind !~ '(policy|major_spend|payroll|employ|legal)'),
     scope text NOT NULL DEFAULT '' CHECK (length(scope) <= 64),
     per_action_limit_cents bigint NOT NULL CHECK (per_action_limit_cents >= 0),
     budget_cents bigint NOT NULL CHECK (budget_cents >= per_action_limit_cents),
@@ -35,8 +35,10 @@ CREATE TABLE delegation_settings (
     changed_at timestamptz NOT NULL DEFAULT NOW()
 );
 
--- Spending per kind, scope and period. Keyed by kind and scope rather than
--- policy, so replacing a policy mid-period does not reset what was spent.
+-- Spending per kind, scope, budget period and period start. Keyed by kind
+-- and scope rather than policy, so replacing a policy with the same period
+-- mid-period does not reset what was spent. Changing the period itself
+-- (day to week, say) starts a fresh spend row for the new period.
 -- Increments are conditional (spent + amount <= budget) under the row lock.
 CREATE TABLE delegation_spend (
     workspace_id bigint NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -49,8 +51,9 @@ CREATE TABLE delegation_spend (
 );
 
 -- Every decision, allowed, escalated or denied. request_key makes a
--- decision idempotent: a replay returns the stored decision and spends
--- nothing again.
+-- decision final: a replay returns the stored decision, spends nothing and
+-- never authorises another execution. An escalated or denied key stays
+-- that way; after the owner changes policy, callers use a new key.
 CREATE TABLE delegation_decisions (
     id bigserial PRIMARY KEY,
     workspace_id bigint NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,

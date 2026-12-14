@@ -2,19 +2,24 @@ package assistant
 
 import (
 	"context"
+	"os"
 	"reflect"
 	"sort"
 	"testing"
 	"time"
 
+	migrations "aumkeeper/db"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type fakeLedger struct {
-	decided  []repository.DelegationRequest
-	recorded []string
-	allow    bool
+	decided     []repository.DelegationRequest
+	recorded    []string
+	allow       bool
+	recordAllow bool // a misbehaving ledger that answers Record with an allowance
 }
 
 func (f *fakeLedger) Decide(_ context.Context, ws, user int, req repository.DelegationRequest, _ time.Time) (repository.DelegationDecision, error) {
@@ -27,6 +32,9 @@ func (f *fakeLedger) Decide(_ context.Context, ws, user int, req repository.Dele
 
 func (f *fakeLedger) Record(_ context.Context, ws, user int, req repository.DelegationRequest, outcome, reason string) (repository.DelegationDecision, error) {
 	f.recorded = append(f.recorded, outcome+"/"+reason)
+	if f.recordAllow {
+		return repository.DelegationDecision{Outcome: domain.DelegationAllowed}, nil
+	}
 	return repository.DelegationDecision{Outcome: outcome, Reason: reason}, nil
 }
 
@@ -58,6 +66,18 @@ func TestActionPolicyAuthorize(t *testing.T) {
 		d, err := p.Authorize(ctx, l, tc.actor, tc.req, now)
 		if err != nil || d.Allowed() || len(l.decided) != 0 || len(l.recorded) != 1 || l.recorded[0] != "denied/preflight" {
 			t.Fatalf("%+v: %+v %v %+v", tc, d, err, l)
+		}
+	}
+
+	// Even a ledger that answers Record with an allowance cannot turn a
+	// failed preflight or a high-authority request into one.
+	for _, req := range []repository.DelegationRequest{
+		{Kind: "reorder", Amount: 1001, RequestKey: "k"},
+		{Kind: "payroll_release", RequestKey: "k"},
+	} {
+		d, err := p.Authorize(ctx, &fakeLedger{recordAllow: true}, owner, req, now)
+		if err == nil || d.Allowed() || d.Outcome != "" {
+			t.Fatalf("%+v came back %+v %v", req, d, err)
 		}
 	}
 
@@ -93,4 +113,66 @@ func TestDelegationLedgerCannotChangePolicy(t *testing.T) {
 		t.Fatalf("DelegationLedger methods = %v", names)
 	}
 	var _ DelegationLedger = (*repository.Delegations)(nil)
+}
+
+// Review of #711, end to end: key K allowed earlier; the actor is later
+// demoted so the static preflight fails. Authorize must deny, not hand
+// back the old allowance.
+func TestAuthorizePreflightFailureAfterAllowedKey(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := migrations.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "TRUNCATE users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	accounts := repository.NewAccountRepository(repos)
+	u, err := accounts.UpsertUser(ctx, "authorize-k@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := accounts.CreateWorkspace(ctx, u.ID, "Owner", domain.Workspace{Name: "Authorize"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	store := repository.NewDelegations(repos)
+	if _, err := store.CreatePolicy(ctx, ws.ID, u.ID, repository.DelegationPolicyInput{
+		Kind: "reorder", PerActionLimit: 500, Budget: 5000, Period: domain.DelegationDaily, ExpiresAt: now.Add(time.Hour),
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	p := ActionPolicy{WorkspaceID: ws.ID, MaxSpendCents: 500, AllowedActions: map[string]bool{"reorder": true}}
+	req := repository.DelegationRequest{Kind: "reorder", Amount: 300, RequestKey: "K"}
+	owner := Actor{WorkspaceID: ws.ID, UserID: u.ID, Role: domain.RoleOwner}
+	if d, err := p.Authorize(ctx, store, owner, req, now); err != nil || !d.Allowed() {
+		t.Fatalf("first: %+v %v", d, err)
+	}
+	for name, tc := range map[string]struct {
+		p     ActionPolicy
+		actor Actor
+	}{
+		"demoted":      {p, Actor{WorkspaceID: ws.ID, UserID: u.ID, Role: domain.RoleMember}},
+		"limit lower":  {ActionPolicy{WorkspaceID: ws.ID, MaxSpendCents: 100, AllowedActions: p.AllowedActions}, owner},
+		"same request": {p, owner},
+	} {
+		d, err := tc.p.Authorize(ctx, store, tc.actor, req, now)
+		if d.Allowed() {
+			t.Fatalf("%s: replayed key authorised again: %+v %v", name, d, err)
+		}
+	}
+	var spent int64
+	if err := pool.QueryRow(ctx, "SELECT spent_cents FROM delegation_spend WHERE workspace_id=$1", ws.ID).Scan(&spent); err != nil || spent != 300 {
+		t.Fatalf("spent %d %v", spent, err)
+	}
 }

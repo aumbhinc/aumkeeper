@@ -218,7 +218,8 @@ func TestDelegationReplay(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if !d.Replayed || d.ID != first.ID || !d.Allowed() {
+			// A replay never authorises another execution.
+			if !d.Replayed || d.ID != first.ID || d.Allowed() || !d.AlreadyAllowed() {
 				t.Errorf("replay = %+v", d)
 			}
 		})
@@ -252,14 +253,17 @@ func TestDelegationReplay(t *testing.T) {
 	wg.Wait()
 	close(results)
 	ids := map[int64]bool{}
+	runs := 0
 	for d := range results {
 		ids[d.ID] = true
-		if !d.Allowed() {
+		if d.Allowed() {
+			runs++
+		} else if !d.AlreadyAllowed() {
 			t.Fatalf("fresh key decision %s/%s", d.Outcome, d.Reason)
 		}
 	}
-	if len(ids) != 1 {
-		t.Fatalf("fresh key produced %d decisions", len(ids))
+	if len(ids) != 1 || runs != 1 {
+		t.Fatalf("fresh key produced %d decisions authorising %d runs", len(ids), runs)
 	}
 	if n := f.count(t, "SELECT spent_cents FROM delegation_spend WHERE workspace_id=$1", f.a); n != 1000 {
 		t.Fatalf("spent %d, want 1000", n)
@@ -325,7 +329,8 @@ func TestDelegationScopeAndOwnerOnly(t *testing.T) {
 		t.Fatalf("foreign owner created policy: %v", err)
 	}
 	// High-authority kinds can never be delegated, through code or SQL.
-	for _, k := range append(append([]string{}, domain.HighAuthorityKinds...), "payroll_release.weekly") {
+	for _, k := range append(append([]string{}, domain.HighAuthorityKinds...),
+		"payroll_release.weekly", "payroll_releases", "major_spend2", "payroll_release_x", "supplier.legal_terms", "employee_fire") {
 		in.Kind = k
 		if _, err := f.store.CreatePolicy(f.ctx, f.a, f.ownerA, in, f.now); !errors.Is(err, ErrHighAuthority) {
 			t.Fatalf("%s: %v", k, err)
@@ -411,4 +416,72 @@ func TestDelegationPeriodStart(t *testing.T) {
 			t.Errorf("%s %s: %s, want %s", tc.tz, tc.period, got, tc.want)
 		}
 	}
+}
+
+// Review of #711: a replayed key must never authorise a new execution,
+// whoever presents it and whatever changed since.
+func TestDelegationReplayNeverAuthorises(t *testing.T) {
+	f := newDelegationFixture(t)
+	p := f.policy(t, f.a, f.ownerA, "reorder", "", 500, 5000)
+	if d := f.decide(t, f.a, f.memberA, "reorder", "", 100, "K"); !d.Allowed() {
+		t.Fatalf("first decision %s/%s", d.Outcome, d.Reason)
+	}
+	// Another actor presenting the same key is refused outright.
+	if _, err := f.store.Decide(f.ctx, f.a, f.ownerA, DelegationRequest{Kind: "reorder", Amount: 100, RequestKey: "K"}, f.now); !errors.Is(err, ErrDelegationKeyReused) {
+		t.Fatalf("other actor replay: %v", err)
+	}
+	replay := func(step string) {
+		t.Helper()
+		d := f.decide(t, f.a, f.memberA, "reorder", "", 100, "K")
+		if d.Allowed() || !d.AlreadyAllowed() || !d.Replayed {
+			t.Fatalf("replay %s: allowed=%v already=%v", step, d.Allowed(), d.AlreadyAllowed())
+		}
+	}
+	replay("plain")
+	if err := f.store.SetPaused(f.ctx, f.a, f.ownerA, true, f.now); err != nil {
+		t.Fatal(err)
+	}
+	replay("after pause")
+	if err := f.store.SetPaused(f.ctx, f.a, f.ownerA, false, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RevokePolicy(f.ctx, f.a, f.ownerA, p.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	replay("after revoke")
+	if _, err := f.pool.Exec(f.ctx, "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2", f.a, f.memberA); err != nil {
+		t.Fatal(err)
+	}
+	replay("after removal")
+	// Record can never hand back an allowance: a failed preflight under an
+	// allowed key is an error, not the stored allowance.
+	if d, err := f.store.Record(f.ctx, f.a, f.memberA, DelegationRequest{Kind: "reorder", Amount: 100, RequestKey: "K"},
+		domain.DelegationDenied, DelegationReasonPreflightError); !errors.Is(err, ErrDelegationKeyReused) || d.Allowed() || d.Outcome != "" {
+		t.Fatalf("Record on allowed key: %+v %v", d, err)
+	}
+	// An escalated key stays escalated after the owner allows the kind.
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "restock", "", 100, "E"), domain.DelegationEscalated, DelegationReasonNoPolicy)
+	f.policy(t, f.a, f.ownerA, "restock", "", 500, 5000)
+	if d := f.decide(t, f.a, f.ownerA, "restock", "", 100, "E"); d.Allowed() || d.Outcome != domain.DelegationEscalated || !d.Replayed {
+		t.Fatalf("escalated key re-decided: %+v", d)
+	}
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "restock", "", 100, "E2"), domain.DelegationAllowed, DelegationReasonPolicy)
+}
+
+func TestDelegationRecordChecksMembership(t *testing.T) {
+	f := newDelegationFixture(t)
+	// B's owner asking for a high-authority action in A is audited as a
+	// denial for a non-member, not as an escalation to A's owner.
+	d, err := f.store.Record(f.ctx, f.a, f.ownerB, DelegationRequest{Kind: "payroll_release", RequestKey: "hb"},
+		domain.DelegationEscalated, DelegationReasonHighAuthority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, d, domain.DelegationDenied, DelegationReasonNotMember)
+	d, err = f.store.Record(f.ctx, f.a, f.ownerA, DelegationRequest{Kind: "payroll_release", RequestKey: "ha"},
+		domain.DelegationEscalated, DelegationReasonHighAuthority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, d, domain.DelegationEscalated, DelegationReasonHighAuthority)
 }

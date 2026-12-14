@@ -44,7 +44,14 @@ type DelegationPolicyInput struct {
 
 // DelegationRequest is one action Aum wants to take on its own. Amount and
 // Scope must come from trusted server records, never from model output.
-// RequestKey identifies the action: retries reuse it.
+//
+// RequestKey identifies one execution of the action, and its decision is
+// final. A replay of the key (same actor, kind, scope and amount) returns
+// the stored decision, spends nothing and never authorises running the
+// action again: Allowed() is false and AlreadyAllowed() tells the caller
+// the action was authorised before, so it must not run it a second time.
+// An escalated or denied key stays escalated or denied; once the owner has
+// changed policy, callers must decide again under a new key.
 type DelegationRequest struct {
 	Kind       string
 	Scope      string
@@ -71,8 +78,18 @@ type DelegationDecision struct {
 	Replayed bool
 }
 
-// Allowed reports whether the action may run without the owner.
-func (d DelegationDecision) Allowed() bool { return d.Outcome == domain.DelegationAllowed }
+// Allowed reports whether this call authorises running the action now,
+// without the owner. A replayed decision never does, whatever it said
+// the first time.
+func (d DelegationDecision) Allowed() bool {
+	return d.Outcome == domain.DelegationAllowed && !d.Replayed
+}
+
+// AlreadyAllowed reports a replay of a key that was allowed before: the
+// action was authorised once already and must not run again.
+func (d DelegationDecision) AlreadyAllowed() bool {
+	return d.Outcome == domain.DelegationAllowed && d.Replayed
+}
 
 // Decision reasons.
 const (
@@ -92,7 +109,8 @@ const (
 var (
 	// ErrNotOwner: only a current owner of the workspace may change delegation.
 	ErrNotOwner = errors.New("only the owner can change delegation")
-	// ErrDelegationKeyReused: a request key came back with different details.
+	// ErrDelegationKeyReused: a request key came back with different details
+	// (actor, kind, scope or amount), or Record met a key that was allowed.
 	ErrDelegationKeyReused = errors.New("delegation request key reused for a different action")
 	// ErrInvalidDelegation: malformed policy or request.
 	ErrInvalidDelegation = errors.New("invalid delegation")
@@ -273,8 +291,10 @@ func validDelegationRequest(ws int, req DelegationRequest) bool {
 }
 
 // Record stores a decision the caller reached before consulting policies:
-// an escalation or a denial, never an allowance. A replayed key returns
-// the earlier decision.
+// an escalation or a denial, never an allowance. A non-member is recorded
+// as denied (not_member) whatever outcome was asked for. A replayed key
+// returns the earlier escalation or denial; a key that was allowed before
+// is ErrDelegationKeyReused, so Record can never hand back an allowance.
 func (s *Delegations) Record(ctx context.Context, ws, userID int, req DelegationRequest, outcome, reason string) (DelegationDecision, error) {
 	if !validDelegationRequest(ws, req) || reason == "" ||
 		(outcome != domain.DelegationEscalated && outcome != domain.DelegationDenied) {
@@ -285,11 +305,24 @@ func (s *Delegations) Record(ctx context.Context, ws, userID int, req Delegation
 		return DelegationDecision{}, err
 	}
 	defer tx.Rollback(ctx)
-	if d, ok, err := replayDecision(ctx, tx, ws, req); err != nil || ok {
+	if d, ok, err := replayDecision(ctx, tx, ws, userID, req); err != nil || ok {
+		if err == nil {
+			err = recordedReplay(d)
+		}
 		if err == nil {
 			err = tx.Commit(ctx)
 		}
-		return d, err
+		if err != nil {
+			return DelegationDecision{}, err
+		}
+		return d, nil
+	}
+	member, err := isMember(ctx, tx, ws, userID)
+	if err != nil {
+		return DelegationDecision{}, err
+	}
+	if !member {
+		outcome, reason = domain.DelegationDenied, DelegationReasonNotMember
 	}
 	d, inserted, err := insertDecision(ctx, tx, ws, userID, req, outcome, reason, 0, nil)
 	if err != nil {
@@ -297,17 +330,40 @@ func (s *Delegations) Record(ctx context.Context, ws, userID int, req Delegation
 	}
 	if !inserted {
 		tx.Rollback(ctx)
-		return s.replay(ctx, ws, req)
+		d, err := s.replay(ctx, ws, userID, req)
+		if err == nil {
+			err = recordedReplay(d)
+		}
+		if err != nil {
+			return DelegationDecision{}, err
+		}
+		return d, nil
 	}
 	return d, tx.Commit(ctx)
+}
+
+// recordedReplay refuses to let Record return an allowance.
+func recordedReplay(d DelegationDecision) error {
+	if d.Outcome == domain.DelegationAllowed {
+		return ErrDelegationKeyReused
+	}
+	return nil
+}
+
+func isMember(ctx context.Context, tx pgx.Tx, ws, userID int) (bool, error) {
+	var member bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)`,
+		ws, userID).Scan(&member)
+	return member, err
 }
 
 // Decide is the only way an action is allowed without the owner. It looks
 // up ws's live policy for the request's kind and scope (an exact scope wins
 // over the "" wildcard), checks the pause, revocation, expiry and per-action
 // limit, and takes the amount from the period's budget with a conditional
-// increment, all in one transaction. Every outcome is stored; a request key
-// seen before returns its stored decision and spends nothing.
+// increment, all in one transaction. Every outcome is stored. A request key
+// seen before returns its stored decision with Replayed set: it spends
+// nothing and is never Allowed() (see DelegationRequest).
 func (s *Delegations) Decide(ctx context.Context, ws, userID int, req DelegationRequest, now time.Time) (DelegationDecision, error) {
 	if !validDelegationRequest(ws, req) {
 		return DelegationDecision{}, ErrInvalidDelegation
@@ -317,7 +373,7 @@ func (s *Delegations) Decide(ctx context.Context, ws, userID int, req Delegation
 		return DelegationDecision{}, err
 	}
 	defer tx.Rollback(ctx)
-	if d, ok, err := replayDecision(ctx, tx, ws, req); err != nil || ok {
+	if d, ok, err := replayDecision(ctx, tx, ws, userID, req); err != nil || ok {
 		if err == nil {
 			err = tx.Commit(ctx)
 		}
@@ -335,7 +391,7 @@ func (s *Delegations) Decide(ctx context.Context, ws, userID int, req Delegation
 		// The same key was decided concurrently; undo this spend and
 		// return that decision.
 		tx.Rollback(ctx)
-		return s.replay(ctx, ws, req)
+		return s.replay(ctx, ws, userID, req)
 	}
 	return d, tx.Commit(ctx)
 }
@@ -350,9 +406,8 @@ func (s *Delegations) evaluate(ctx context.Context, tx pgx.Tx, ws, userID int, r
 	if domain.IsHighAuthority(req.Kind) {
 		return escalate(DelegationReasonHighAuthority, 0)
 	}
-	var member bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)`,
-		ws, userID).Scan(&member); err != nil {
+	member, err := isMember(ctx, tx, ws, userID)
+	if err != nil {
 		return "", "", 0, nil, err
 	}
 	if !member {
@@ -448,8 +503,9 @@ func insertDecision(ctx context.Context, tx pgx.Tx, ws, userID int, req Delegati
 }
 
 // replayDecision returns the stored decision for req's key, counting the
-// replay. A key reused with different details is an error.
-func replayDecision(ctx context.Context, tx pgx.Tx, ws int, req DelegationRequest) (DelegationDecision, bool, error) {
+// replay. A key reused by another actor or with different details is an
+// error.
+func replayDecision(ctx context.Context, tx pgx.Tx, ws, userID int, req DelegationRequest) (DelegationDecision, bool, error) {
 	d, err := scanDelegationDecision(tx.QueryRow(ctx, `
 		UPDATE delegation_decisions SET replays = replays + 1
 		WHERE workspace_id = $1 AND request_key = $2
@@ -460,20 +516,20 @@ func replayDecision(ctx context.Context, tx pgx.Tx, ws int, req DelegationReques
 	if err != nil {
 		return DelegationDecision{}, false, err
 	}
-	if d.Kind != req.Kind || d.Scope != req.Scope || d.Amount != req.Amount {
+	if d.ActorUserID != userID || d.Kind != req.Kind || d.Scope != req.Scope || d.Amount != req.Amount {
 		return DelegationDecision{}, false, ErrDelegationKeyReused
 	}
 	d.Replayed = true
 	return d, true, nil
 }
 
-func (s *Delegations) replay(ctx context.Context, ws int, req DelegationRequest) (DelegationDecision, error) {
+func (s *Delegations) replay(ctx context.Context, ws, userID int, req DelegationRequest) (DelegationDecision, error) {
 	tx, err := s.repos.DB.Begin(ctx)
 	if err != nil {
 		return DelegationDecision{}, err
 	}
 	defer tx.Rollback(ctx)
-	d, ok, err := replayDecision(ctx, tx, ws, req)
+	d, ok, err := replayDecision(ctx, tx, ws, userID, req)
 	if err != nil {
 		return DelegationDecision{}, err
 	}

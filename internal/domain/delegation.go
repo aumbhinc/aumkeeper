@@ -1,6 +1,9 @@
 package domain
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // Standing delegation (#695): the owner may let Aum carry out low-risk,
 // routine actions on their own within limits the owner set. Everything
@@ -29,9 +32,7 @@ const (
 )
 
 // HighAuthorityKinds are actions no standing delegation can ever cover:
-// each needs the owner's own approval every time. The list is fixed in
-// code and repeated in a database CHECK constraint, so neither an owner
-// setting nor model output can widen delegation to them.
+// each needs the owner's own approval every time.
 var HighAuthorityKinds = []string{
 	"policy_change",       // creating, widening or resuming delegation itself
 	"major_spend",         // large or unusual purchases and payments
@@ -40,12 +41,17 @@ var HighAuthorityKinds = []string{
 	"legal_commitment",    // contracts, leases, terms, signatures
 }
 
-// IsHighAuthority reports whether kind always needs the owner. Kinds are
-// matched exactly and also by prefix ("payroll_release.weekly"), so a
-// sub-kind cannot slip past the list.
+// highAuthorityRoots are matched anywhere in a kind, so near-miss names
+// ("payroll_releases", "major_spend2", "x.legal_terms", "employee_fire")
+// are high authority too. Deliberately broad: a false match only means the
+// owner approves by hand. The same roots are in the delegation_policies
+// CHECK constraint, so no path can store a policy for them.
+var highAuthorityRoots = []string{"policy", "major_spend", "payroll", "employ", "legal"}
+
+// IsHighAuthority reports whether kind always needs the owner.
 func IsHighAuthority(kind string) bool {
-	for _, k := range HighAuthorityKinds {
-		if kind == k || (len(kind) > len(k) && kind[:len(k)] == k && kind[len(k)] == '.') {
+	for _, r := range highAuthorityRoots {
+		if strings.Contains(kind, r) {
 			return true
 		}
 	}

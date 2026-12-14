@@ -32,7 +32,8 @@ type DelegationLedger interface {
 // closed: the returned decision is never allowed.
 //
 // actor comes from the authenticated session; req.Amount and req.Scope
-// from server records, never from model output.
+// from server records, never from model output. A replayed request key is
+// never Allowed(); see repository.DelegationRequest for key semantics.
 func (p ActionPolicy) Authorize(ctx context.Context, ledger DelegationLedger, actor Actor, req repository.DelegationRequest, now time.Time) (repository.DelegationDecision, error) {
 	if ledger == nil || actor.WorkspaceID <= 0 {
 		return repository.DelegationDecision{}, errors.New("assistant: delegation unavailable")
@@ -41,14 +42,27 @@ func (p ActionPolicy) Authorize(ctx context.Context, ledger DelegationLedger, ac
 		return repository.DelegationDecision{}, err
 	}
 	if domain.IsHighAuthority(req.Kind) {
-		return ledger.Record(ctx, actor.WorkspaceID, actor.UserID, req, domain.DelegationEscalated, repository.DelegationReasonHighAuthority)
+		return notAllowed(ledger.Record(ctx, actor.WorkspaceID, actor.UserID, req, domain.DelegationEscalated, repository.DelegationReasonHighAuthority))
 	}
 	if err := p.Check(actor, req.Kind, int64(req.Amount)); err != nil {
-		return ledger.Record(ctx, actor.WorkspaceID, actor.UserID, req, domain.DelegationDenied, repository.DelegationReasonPreflightError)
+		return notAllowed(ledger.Record(ctx, actor.WorkspaceID, actor.UserID, req, domain.DelegationDenied, repository.DelegationReasonPreflightError))
 	}
 	d, err := ledger.Decide(ctx, actor.WorkspaceID, actor.UserID, req, now)
 	if err != nil {
 		return repository.DelegationDecision{}, err
+	}
+	return d, nil
+}
+
+// notAllowed guarantees a pre-policy outcome (high authority, failed
+// static preflight) can never come back as an allowance, whatever the
+// ledger returns.
+func notAllowed(d repository.DelegationDecision, err error) (repository.DelegationDecision, error) {
+	if err != nil {
+		return repository.DelegationDecision{}, err
+	}
+	if d.Outcome == domain.DelegationAllowed {
+		return repository.DelegationDecision{}, errors.New("assistant: preflight refused an action the ledger reported allowed")
 	}
 	return d, nil
 }
