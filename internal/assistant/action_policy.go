@@ -5,8 +5,8 @@ import "errors"
 // ActionPolicy is a server-side preflight restriction, not an execution
 // authorization or approval token. All writes still require existing approval.
 type ActionPolicy struct {
-	WorkspaceID int
-	MaxSpendCents int64
+	WorkspaceID    int
+	MaxSpendCents  int64
 	AllowedActions map[string]bool
 }
 
