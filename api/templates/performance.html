@@ -228,11 +228,11 @@
         <input type="hidden" name="period" value="{{ $v.Period }}">
         {{ if eq $v.Period "custom" }}<input type="hidden" name="from" value="{{ $v.From }}"><input type="hidden" name="to" value="{{ $v.To }}">{{ end }}
         <label for="role">Position</label>
-        <select id="role" name="role" onchange="this.form.submit()">
+        <select id="role" name="role">
             <option value="">All positions</option>
             {{ range $v.Roles }}<option value="{{ . }}"{{ if eq . $v.Role }} selected{{ end }}>{{ . }}</option>{{ end }}
         </select>
-        <noscript><button class="mini" type="submit">Filter</button></noscript>
+        <button class="mini" type="submit">Show</button>
     </form>
     {{ end }}
 </div>
