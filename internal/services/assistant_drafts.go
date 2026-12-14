@@ -35,7 +35,7 @@ type DraftStore interface {
 	Update(ctx context.Context, ws, id, version int, payload json.RawMessage) (repository.AssistantDraft, error)
 	Cancel(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
 	Claim(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error)
-	Release(ctx context.Context, ws, id, version int) error
+	Release(ctx context.Context, ws, id, version int) (bool, error)
 	MarkPosted(ctx context.Context, ws, id, version, orderID, by int, approval json.RawMessage) (repository.AssistantDraft, error)
 	MemberRole(ctx context.Context, ws, userID int) (string, error)
 }
@@ -167,9 +167,25 @@ func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.
 	return s.preview(ctx, row)
 }
 
-// Cancel cancels a pending draft at version. Business records are not
+// Cancel cancels a pending draft at version, or one an interrupted
+// confirmation left locked when no sale was placed (any member may clear
+// it, for example after its author lost access). Business records are not
 // touched; cancelling twice is fine.
 func (s *SaleDrafts) Cancel(ctx context.Context, ws, id, version int) (SalePreview, error) {
+	cur, err := s.get(ctx, ws, id)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	if cur.Status == repository.DraftPosting {
+		// A sale placed before SaleGuard existed has no posted draft yet.
+		placed, err := s.Orders.PlacedWith(ctx, ws, cur.ClientToken)
+		if err != nil {
+			return SalePreview{}, err
+		}
+		if placed != 0 {
+			return SalePreview{}, &DraftError{Message: "This sale was already recorded. Confirm it to see the sale.", Stale: true}
+		}
+	}
 	row, err := s.Drafts.Cancel(ctx, ws, id, version)
 	if errors.Is(err, repository.ErrDraftChanged) {
 		return SalePreview{}, errDraftChanged
@@ -289,8 +305,14 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SaleP
 			// Nothing was placed (checked above): unlock the draft an
 			// interrupted confirmation left behind, so it can be fixed,
 			// confirmed at today's prices or cancelled.
-			if err := s.Drafts.Release(ctx, ws, id, a.Version); err != nil {
+			// A sale in flight holds the draft row, so this waits for it
+			// and then releases nothing.
+			released, err := s.Drafts.Release(ctx, ws, id, a.Version)
+			if err != nil {
 				return SalePreview{}, err
+			}
+			if !released {
+				return s.settled(ctx, ws, id)
 			}
 		}
 		return SalePreview{}, refuse
@@ -312,31 +334,81 @@ func (s *SaleDrafts) Confirm(ctx context.Context, ws, id int, a Approval) (SaleP
 		order.Items = append(order.Items, domain.OrderItem{ProductID: l.ProductID, Quantity: l.Quantity})
 	}
 	in := SaleInput{Payments: []PaymentInput{{Amount: domain.Dollars(pv.Total), Method: d.Payment}}}
-	orderID := 0
-	created, err := s.Orders.CreateSale(repository.WithSaleApprover(ctx, a.By.ID, saleRoles...), order, in, a.By)
+	guard := repository.SaleGuard{DraftID: id, Version: a.Version, ApproverID: a.By.ID, Roles: saleRoles,
+		Posted: func(o domain.Order) (json.RawMessage, error) {
+			// The order must be exactly what was approved, or nothing.
+			rec := recordFor(o, a.By, a.Version, "")
+			if q := orderQuote(rec, d.Payment); q != pv.Quote {
+				return nil, errQuoteMismatch
+			}
+			rec.Quote = pv.Quote
+			return json.Marshal(rec)
+		}}
+	_, err = s.Orders.CreateSale(repository.WithSaleGuard(ctx, guard), order, in, a.By)
 	var placed *AlreadyPlacedError
 	var field *FieldError
 	switch {
 	case err == nil:
-		orderID = created.ID
+		// The draft was posted in the sale's own transaction.
+		return s.settled(ctx, ws, id)
 	case errors.As(err, &placed):
-		orderID = placed.OrderID
-	case errors.As(err, &field), errors.Is(err, repository.ErrApproverNotAllowed):
+		// Placed earlier without a guard (before this release): record it.
+		return s.markPosted(ctx, row, placed.OrderID, a.By, "")
+	case errors.Is(err, repository.ErrDraftChanged):
+		// Edited, cancelled, released or posted by someone else first.
+		return s.settled(ctx, ws, id)
+	case errors.As(err, &field), errors.Is(err, repository.ErrApproverNotAllowed), errors.Is(err, errQuoteMismatch):
 		// Nothing was placed: prices, stock, products or the approver's
 		// role changed.
-		if rerr := s.Drafts.Release(ctx, ws, id, a.Version); rerr != nil {
+		released, rerr := s.Drafts.Release(ctx, ws, id, a.Version)
+		if rerr != nil {
 			return SalePreview{}, rerr
 		}
-		if field == nil {
-			return SalePreview{}, errNoPermission
+		if !released {
+			return s.settled(ctx, ws, id)
 		}
-		return SalePreview{}, &DraftError{Message: field.Msg, Stale: true}
+		switch {
+		case field != nil:
+			return SalePreview{}, &DraftError{Message: field.Msg, Stale: true}
+		case errors.Is(err, errQuoteMismatch):
+			return SalePreview{}, errPricesMoved
+		}
+		return SalePreview{}, errNoPermission
 	default:
 		// Unknown outcome (for example a timeout): the draft stays locked
-		// and confirming again resumes safely with the same one-time key.
+		// and confirming again resumes safely with the same one-time key;
+		// if nothing was placed it can also be cancelled.
 		return SalePreview{}, err
 	}
-	return s.markPosted(ctx, row, orderID, a.By, pv.Quote)
+}
+
+var (
+	errQuoteMismatch = errors.New("placed order does not match the approved quote")
+	errPricesMoved   = &DraftError{Stale: true, Message: "Prices changed while the sale was being recorded. Nothing was recorded. Check the sale again, then confirm."}
+)
+
+// recordFor builds the audit record from the order actually placed.
+func recordFor(o domain.Order, by domain.User, version int, quote string) approvalRecord {
+	rec := approvalRecord{ApprovedBy: by.ID, Version: version, Quote: quote, Payments: []string{}, Lines: []approvedLine{},
+		Subtotal: domain.Cents(o.Subtotal), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), OrderID: o.ID}
+	for _, it := range o.Items {
+		rec.Lines = append(rec.Lines, approvedLine{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity,
+			Unit: domain.Cents(it.UnitPrice), Net: domain.Cents(it.LineTotal)})
+	}
+	for _, p := range o.Payments {
+		rec.Payments = append(rec.Payments, p.Method)
+	}
+	return rec
+}
+
+// orderQuote is the quote of a placed order, to compare with the quote
+// the owner approved.
+func orderQuote(rec approvalRecord, payment string) string {
+	lines := make([]PreviewLine, len(rec.Lines))
+	for i, l := range rec.Lines {
+		lines[i] = PreviewLine{ProductID: l.ProductID, Quantity: l.Quantity, Unit: l.Unit}
+	}
+	return quote(rec.Version, SalePreview{Payment: payment, Lines: lines, Subtotal: rec.Subtotal, Tax: rec.Tax, Total: rec.Total})
 }
 
 // markPosted records the order a confirmation placed, with what was
@@ -347,15 +419,7 @@ func (s *SaleDrafts) markPosted(ctx context.Context, row repository.AssistantDra
 	if err != nil {
 		return SalePreview{}, err
 	}
-	rec := approvalRecord{ApprovedBy: by.ID, Version: row.Version, Quote: quote, Payments: []string{}, Lines: []approvedLine{},
-		Subtotal: domain.Cents(o.Subtotal), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), OrderID: o.ID}
-	for _, it := range o.Items {
-		rec.Lines = append(rec.Lines, approvedLine{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity,
-			Unit: domain.Cents(it.UnitPrice), Net: domain.Cents(it.LineTotal)})
-	}
-	for _, p := range o.Payments {
-		rec.Payments = append(rec.Payments, p.Method)
-	}
+	rec := recordFor(o, by, row.Version, quote)
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return SalePreview{}, err
@@ -458,7 +522,9 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 func quote(version int, pv SalePreview) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v%d|%s|", version, pv.Payment)
-	for _, l := range pv.Lines {
+	lines := slices.Clone(pv.Lines)
+	slices.SortFunc(lines, func(a, b PreviewLine) int { return a.ProductID - b.ProductID })
+	for _, l := range lines {
 		fmt.Fprintf(h, "%d:%d:%d|", l.ProductID, l.Quantity, l.Unit)
 	}
 	fmt.Fprintf(h, "%d|%d|%d", pv.Subtotal, pv.Tax, pv.Total)

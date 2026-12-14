@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"aumkeeper/db"
 	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
@@ -481,6 +483,219 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		}
 		if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 10, price = 4.50 WHERE id = $1`, tea.ID); err != nil {
 			t.Fatal(err)
+		}
+	})
+	// Helpers that must not wait for the pool, which the blocked
+	// confirmations may have used up, use their own connections.
+	ownConn := func(t *testing.T) *pgx.Conn {
+		t.Helper()
+		c, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close(context.Background()) })
+		return c
+	}
+	watcher := ownConn(t)
+	// holdWorkspace keeps the workspace row locked, so a sale that has
+	// locked its draft waits inside its transaction until release.
+	holdWorkspace := func(t *testing.T) func() {
+		t.Helper()
+		tx, err := ownConn(t).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, ws); err != nil {
+			t.Fatal(err)
+		}
+		done := false
+		release := func() {
+			if !done {
+				done = true
+				if err := tx.Commit(ctx); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		t.Cleanup(release)
+		return release
+	}
+	waitBlocked := func(t *testing.T, n int) {
+		t.Helper()
+		for i := 0; i < 400; i++ {
+			var waiting int
+			if err := watcher.QueryRow(ctx, `SELECT COUNT(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting >= n {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("fewer than %d sessions waiting", n)
+	}
+
+	t.Run("release, cancel and edit cannot undo a sale in flight", func(t *testing.T) {
+		before := stock()
+		pv := draft(1, "cash")
+		release := holdWorkspace(t)
+		var wg sync.WaitGroup
+		var resA, resB services.SalePreview
+		var errA, errB, errC error
+		wg.Add(1)
+		go func() { defer wg.Done(); resA, errA = svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)) }()
+		waitBlocked(t, 1) // A holds the draft row and waits for the workspace
+		// B: a stale retry, which wants to release the draft to pending.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resB, errB = svc.Confirm(ctx, ws, pv.ID, services.Approval{Version: pv.Version, Quote: "GARBAGE", By: owner.User})
+		}()
+		// C: cancel.
+		wg.Add(1)
+		go func() { defer wg.Done(); _, errC = svc.Cancel(ctx, ws, pv.ID, pv.Version) }()
+		waitBlocked(t, 3)
+		// E: edit to a new version while A is in flight.
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}}); !isStale(err) {
+			t.Fatalf("edited a draft being posted: %v", err)
+		}
+		release()
+		wg.Wait()
+		if errA != nil || resA.OrderID == 0 || resA.Status != repository.DraftPosted {
+			t.Fatalf("A: %+v %v", resA, errA)
+		}
+		if errB != nil || resB.OrderID != resA.OrderID {
+			t.Fatalf("B: order %d want %d, %v", resB.OrderID, resA.OrderID, errB)
+		}
+		if errC == nil {
+			t.Fatal("cancelled a draft whose sale was recorded")
+		}
+		if st := status(pv.ID); st != repository.DraftPosted || ordersWith(token(pv.ID)) != 1 || stock() != before-1 {
+			t.Fatalf("draft %s, %d orders, stock %d (was %d)", st, ordersWith(token(pv.ID)), stock(), before)
+		}
+		if rec := approvalOf(pv.ID); rec.Quote != pv.Quote || rec.Version != pv.Version || len(rec.Lines) != 1 || rec.Lines[0].Quantity != 1 || rec.OrderID != resA.OrderID {
+			t.Fatalf("audit record = %+v", rec)
+		}
+	})
+
+	t.Run("a price change while the sale waits stops it", func(t *testing.T) {
+		pv := draft(1, "cash")
+		release := holdWorkspace(t)
+		var res services.SalePreview
+		var err error
+		done := make(chan struct{})
+		go func() { defer close(done); res, err = svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)) }()
+		waitBlocked(t, 1)
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = price + 1 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		<-done
+		// Stopped inside the transaction (payment total or quote check).
+		if !isStale(err) || !strings.Contains(err.Error(), "Nothing was") {
+			t.Fatalf("confirm across a price change: %+v %v", res, err)
+		}
+		if ordersWith(token(pv.ID)) != 0 || status(pv.ID) != repository.DraftPending {
+			t.Fatalf("%d orders, draft %s", ordersWith(token(pv.ID)), status(pv.ID))
+		}
+		now, err := svc.Preview(ctx, ws, pv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(now, owner.User)); err != nil || ordersWith(token(pv.ID)) != 1 {
+			t.Fatalf("confirm at the new price: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = price - 1 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("sales and role changes at once do not deadlock", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 100 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+		mate, err := repository.NewAccountRepository(repos).UpsertUser(ctx, "mate@drafts.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, mate.ID); err != nil {
+			t.Fatal(err)
+		}
+		team := repository.NewTeamRepository(repos)
+		var drafts []services.SalePreview
+		for i := 0; i < 6; i++ {
+			drafts = append(drafts, draft(1, "cash"))
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, 64)
+		for _, pv := range drafts {
+			wg.Add(1)
+			go func(pv services.SalePreview) {
+				defer wg.Done()
+				if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)); err != nil {
+					errs <- err
+				}
+			}(pv)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				role := domain.RoleAdmin
+				if i%2 == 1 {
+					role = domain.RoleMember
+				}
+				if err := team.SetMemberRole(ctx, ws, owner.User.ID, mate.ID, role); err != nil {
+					errs <- err
+				}
+			}
+		}()
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Errorf("concurrent sale or role change: %v", err)
+		}
+		for _, pv := range drafts {
+			if ordersWith(token(pv.ID)) != 1 {
+				t.Fatalf("draft %d not posted once", pv.ID)
+			}
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = 10 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a locked draft whose author lost access can be cancelled", func(t *testing.T) {
+		gone, err := repository.NewAccountRepository(repos).UpsertUser(ctx, "gone@drafts.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, gone.ID); err != nil {
+			t.Fatal(err)
+		}
+		before := stock()
+		pv, err := svc.Save(ctx, ws, gone, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Their confirmation was interrupted after locking the draft, and
+		// then they were removed.
+		if _, err := repository.NewAssistantDrafts(repos).Claim(ctx, ws, pv.ID, pv.Version); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, gone.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, gone)); err == nil {
+			t.Fatal("removed author confirmed")
+		}
+		c, err := svc.Cancel(ctx, ws, pv.ID, pv.Version)
+		if err != nil || c.Status != repository.DraftCancelled {
+			t.Fatalf("owner cancel of a locked draft: %+v %v", c, err)
+		}
+		if ordersWith(token(pv.ID)) != 0 || stock() != before {
+			t.Fatal("cancelling changed records")
 		}
 	})
 }

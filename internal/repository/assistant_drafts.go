@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -95,12 +97,14 @@ func (s *AssistantDrafts) Update(ctx context.Context, ws, id, version int, paylo
 	return d, err
 }
 
-// Cancel cancels a pending draft at version. Cancelling twice is fine;
-// anything else that is not pending at version is ErrDraftChanged.
+// Cancel cancels a pending draft at version, or one left 'posting' by an
+// interrupted confirmation (a sale in flight holds the row, so Cancel
+// waits and then finds it posted). Cancelling twice is fine; anything
+// else that is not pending or posting at version is ErrDraftChanged.
 func (s *AssistantDrafts) Cancel(ctx context.Context, ws, id, version int) (AssistantDraft, error) {
 	d, err := scanDraft(s.repos.DB.QueryRow(ctx, `
 		UPDATE assistant_drafts SET status = 'cancelled', updated_at = NOW()
-		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'pending'
+		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status IN ('pending', 'posting')
 		RETURNING `+draftColumns, ws, id, version))
 	if errors.Is(err, ErrNotFound) {
 		if cur, gerr := s.Get(ctx, ws, id); gerr == nil && cur.Status == DraftCancelled {
@@ -127,11 +131,13 @@ func (s *AssistantDrafts) Claim(ctx context.Context, ws, id, version int) (Assis
 }
 
 // Release returns a draft that could not be posted to pending, so it can be
-// fixed and confirmed again.
-func (s *AssistantDrafts) Release(ctx context.Context, ws, id, version int) error {
-	_, err := s.repos.DB.Exec(ctx, `UPDATE assistant_drafts SET status = 'pending', updated_at = NOW()
+// fixed and confirmed again, and reports whether it did. A sale in flight
+// for the draft holds its row (SaleGuard), so Release waits for it and
+// then finds the draft posted and releases nothing.
+func (s *AssistantDrafts) Release(ctx context.Context, ws, id, version int) (bool, error) {
+	tag, err := s.repos.DB.Exec(ctx, `UPDATE assistant_drafts SET status = 'pending', updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'posting'`, ws, id, version)
-	return err
+	return tag.RowsAffected() == 1, err
 }
 
 // MarkPosted records the order a draft placed and what was approved. It is
@@ -165,42 +171,85 @@ func (s *AssistantDrafts) MemberRole(ctx context.Context, ws, userID int) (strin
 	return role, err
 }
 
-// ErrApproverNotAllowed is returned by CreateSale when the approver set
-// with WithSaleApprover is no longer a member with one of the roles.
+// ErrApproverNotAllowed is returned by CreateSale when the approver in
+// its SaleGuard is no longer a member with one of the guard's roles.
 var ErrApproverNotAllowed = errors.New("approver not allowed")
 
-type saleApproverKey struct{}
-
-type saleApprover struct {
-	userID int
-	roles  []string
+// SaleGuard ties a sale to the assistant draft it posts (#567). With one
+// on the context, CreateSale, inside its own transaction:
+//   - locks the draft row and requires it to be 'posting' at Version, so
+//     an edit, cancel or release that got in first stops the sale
+//     (ErrDraftChanged) and one that comes later waits for it;
+//   - rereads the approver's role (FOR SHARE), before the workspace row
+//     is locked, in the same order as role changes take their locks;
+//   - calls Posted with the placed order, and marks the draft posted with
+//     the approval it returns, in the same commit as the sale. An error
+//     from Posted rolls the whole sale back.
+type SaleGuard struct {
+	DraftID    int
+	Version    int
+	ApproverID int
+	Roles      []string
+	Posted     func(o domain.Order) (json.RawMessage, error)
 }
 
-// WithSaleApprover makes CreateSale check, inside its own transaction,
-// that userID still holds one of roles in the order's workspace (#567).
-// The membership row is locked until the sale commits, so a role removed
-// meanwhile either waits for the sale or stops it.
-func WithSaleApprover(ctx context.Context, userID int, roles ...string) context.Context {
-	return context.WithValue(ctx, saleApproverKey{}, saleApprover{userID: userID, roles: roles})
+type saleGuardKey struct{}
+
+// WithSaleGuard puts g on ctx for CreateSale.
+func WithSaleGuard(ctx context.Context, g SaleGuard) context.Context {
+	return context.WithValue(ctx, saleGuardKey{}, g)
 }
 
-func checkSaleApprover(ctx context.Context, tx pgx.Tx, ws int) error {
-	a, ok := ctx.Value(saleApproverKey{}).(saleApprover)
+// lockSaleGuard runs the guard's checks before the sale takes any other
+// lock. It returns the guard, or nil if there is none.
+func lockSaleGuard(ctx context.Context, tx pgx.Tx, ws int) (*SaleGuard, error) {
+	g, ok := ctx.Value(saleGuardKey{}).(SaleGuard)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	var role string
-	err := tx.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`, ws, a.userID).Scan(&role)
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM assistant_drafts
+		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'posting' FOR UPDATE`, ws, g.DraftID, g.Version).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrApproverNotAllowed
+		return nil, ErrDraftChanged
 	}
 	if err != nil {
-		return fmt.Errorf("approver role: %w", err)
+		return nil, fmt.Errorf("lock draft: %w", err)
 	}
-	for _, r := range a.roles {
+	var role string
+	err = tx.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`, ws, g.ApproverID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrApproverNotAllowed
+	}
+	if err != nil {
+		return nil, fmt.Errorf("approver role: %w", err)
+	}
+	for _, r := range g.Roles {
 		if r == role {
-			return nil
+			return &g, nil
 		}
 	}
-	return ErrApproverNotAllowed
+	return nil, ErrApproverNotAllowed
+}
+
+// postSaleGuard marks the guarded draft posted with the placed order.
+func postSaleGuard(ctx context.Context, tx pgx.Tx, g *SaleGuard, o domain.Order) error {
+	if g == nil {
+		return nil
+	}
+	approval, err := g.Posted(o)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE assistant_drafts SET status = 'posted', order_id = $4, posted_by = NULLIF($5, 0),
+		posted_at = NOW(), approval = $6, updated_at = NOW()
+		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'posting'`,
+		o.WorkspaceID, g.DraftID, g.Version, o.ID, g.ApproverID, approval)
+	if err != nil {
+		return fmt.Errorf("post draft: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrDraftChanged
+	}
+	return nil
 }
