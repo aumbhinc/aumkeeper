@@ -1,6 +1,6 @@
 {{ define "billing" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 {{ template "workspace_form_theme" }}
@@ -171,8 +171,8 @@
 <style>
 .plans{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
 .plans .card{margin:0}
-.plan-card.current{border:2px solid #0ea5e9}
-.launch-offer{border:2px solid #0ea5e9}
+.plan-card.current{border:2px solid var(--action)}
+.launch-offer{border:2px solid var(--action)}
 .plan-card ul{padding-left:18px;margin:10px 0 16px}
 .price{font-size:2rem;font-weight:700}
 .price span{font-size:14px;font-weight:500;color:var(--muted)}
