@@ -770,9 +770,12 @@ type OrderReceipt struct {
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
-	Balance      float64 // still owed; zero once paid
-	Change       float64 // cash handed back, from the cash payment's note
-	Payments     []InvoicePaymentRow
+	// FirstSale is set on the receipt of the workspace's first order, which
+	// closes the first-sale path from the dashboard (#398).
+	FirstSale bool
+	Balance   float64 // still owed; zero once paid
+	Change    float64 // cash handed back, from the cash payment's note
+	Payments  []InvoicePaymentRow
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
