@@ -1,0 +1,113 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func site(t *testing.T, ready bool) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready {
+			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`AumKeeper <form action="/auth/start">`))
+	})
+	mux.HandleFunc("GET /features/orders", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("AumKeeper")) })
+	mux.HandleFunc("GET /dashboard", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie("aumkeeper_session"); err != nil || c.Value != "good" {
+			http.Redirect(w, r, "/?err=signin", http.StatusSeeOther)
+			return
+		}
+		w.Write([]byte(`<form action="/auth/logout">`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestSmokeExitCodes(t *testing.T) {
+	healthy, down := site(t, true), site(t, false)
+	cases := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want int
+	}{
+		{"all pass", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good"}, exitOK},
+		{"public only without a session", []string{"smoke", "-base", healthy, "-attempts", "1"}, nil, exitOK},
+		{"database down", []string{"smoke", "-base", down, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good"}, exitFailed},
+		{"stale session only", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "stale"}, exitSessionRejected},
+		{"preflight ok", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "good"}, exitOK},
+		{"preflight no session", []string{"smoke", "-base", healthy, "-only", "signed-in"}, nil, exitSessionRejected},
+		{"drill always fails", []string{"smoke", "-base", healthy, "-attempts", "1", "-drill"}, nil, exitFailed},
+		{"plain http elsewhere refused", []string{"smoke", "-base", "http://aumkeeper.com"}, nil, exitUsage},
+		{"path refused", []string{"smoke", "-base", "https://aumkeeper.com/x"}, nil, exitUsage},
+		{"unknown command", []string{"deploy"}, nil, exitUsage},
+	}
+	for _, c := range cases {
+		var out, errOut strings.Builder
+		if got := run(c.args, strings.NewReader(""), &out, &errOut, env(c.env)); got != c.want {
+			t.Errorf("%s: exit %d, want %d\n%s%s", c.name, got, c.want, out.String(), errOut.String())
+		}
+		if strings.Contains(out.String()+errOut.String(), "good") {
+			t.Errorf("%s: printed the session", c.name)
+		}
+	}
+}
+
+func TestLiveImageAndPlan(t *testing.T) {
+	var out strings.Builder
+	releases := `[{"Version":7,"Status":"complete","ImageRef":"registry.fly.io/app:git-abcdef1"},{"Version":8,"Status":"failed","ImageRef":"registry.fly.io/app:git-1234567"}]`
+	if code := run([]string{"live-image"}, strings.NewReader(releases), &out, &out, env(nil)); code != exitOK {
+		t.Fatalf("live-image exit %d: %s", code, out.String())
+	}
+	if want := "image=registry.fly.io/app:git-abcdef1\ncommit=abcdef1\nversion=7\n"; out.String() != want {
+		t.Fatalf("live-image: %q", out.String())
+	}
+
+	dir := t.TempDir()
+	clean := filepath.Join(dir, "clean.txt")
+	os.WriteFile(clean, []byte("api/handlers/home.go\n"), 0o600)
+	migr := filepath.Join(dir, "migr.txt")
+	os.WriteFile(migr, []byte("db/migrations/202612150100_x.up.sql\ndb/migrations/202612150100_x.down.sql\n"), 0o600)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"plan-rollback", "-image", "img:git-abcdef1", "-commit", "abcdef1", "-added", clean}, "automatic=true\n"},
+		{[]string{"plan-rollback", "-image", "img:git-abcdef1", "-commit", "abcdef1", "-added", migr}, "automatic=false\n"},
+		{[]string{"plan-rollback", "-image", "img:git-abcdef1", "-commit", "abcdef1"}, "automatic=false\n"},
+		{[]string{"plan-rollback", "-image", "img", "-commit", "", "-added", clean}, "automatic=false\n"},
+	} {
+		out.Reset()
+		if code := run(c.args, strings.NewReader(""), &out, &out, env(nil)); code != exitOK || !strings.HasPrefix(out.String(), c.want) {
+			t.Errorf("%v: exit %d %q", c.args, code, out.String())
+		}
+	}
+}
+
+func TestAlertNeedsConfiguration(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("APP_ENV", "")
+	var out strings.Builder
+	if code := run([]string{"alert", "-subject", "x"}, strings.NewReader("body"), &out, &out, env(map[string]string{"ALERT_EMAILS": "a@example.test"})); code != exitFailed {
+		t.Fatalf("exit %d without SMTP", code)
+	}
+	if code := run([]string{"alert"}, strings.NewReader(""), &out, &out, env(nil)); code != exitUsage {
+		t.Fatalf("exit %d without a subject", code)
+	}
+}
