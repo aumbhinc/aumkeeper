@@ -55,3 +55,11 @@ func scanStorefront(row pgx.Row) (Storefront, error) {
 func PublicStorefront(ctx context.Context, db StorefrontQueryer, slug string) (Storefront, error) {
 	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.slug = $1 AND s.enabled`, slug))
 }
+
+// TrackingStorefront finds a store for a guest's existing order, even after
+// the merchant has turned the storefront off. Turning a store off stops new
+// orders; it must not strand customers who already ordered. Use it only for
+// order status and link recovery, never to browse or sell.
+func TrackingStorefront(ctx context.Context, db StorefrontQueryer, slug string) (Storefront, error) {
+	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.slug = $1`, slug))
+}
