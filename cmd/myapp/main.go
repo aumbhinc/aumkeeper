@@ -692,6 +692,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
+	// Park and resume a counter sale (#443). More specific than /addorder/.
+	if pool != nil {
+		parked := protect(&handlers.ParkedSalesHandler{Sales: &services.ParkedSales{
+			Store: repository.NewParkedSales(repository.New(pool)), Products: productService,
+		}})
+		mux.Handle("GET /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked/{id}/{action}", parked)
+	}
 	// The command bar's server contract (#565). Off unless a Claude API key
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
