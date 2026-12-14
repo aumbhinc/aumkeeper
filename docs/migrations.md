@@ -24,6 +24,8 @@ Tracking: #155.
 
 ## Rolling back
 
+After every production deploy a smoke check runs, and a failed deploy is rolled back automatically **only when it added no migration** ([docs/deploy-smoke.md](deploy-smoke.md)). A deploy that added a migration and then failed is left for a person to decide with the steps below; the alert email says so.
+
 **The migration failed.** Nothing was applied. The app keeps answering `/healthz` and shows "unavailable" pages. Fix forward: ship a corrected migration with the same file name, or roll back the code with `fly deploy --image <previous image>`.
 
 **The migration succeeded but the release is bad.** Prefer rolling back only the code: the previous release must work with the new schema (step 2 above). Then fix forward with a new migration.
