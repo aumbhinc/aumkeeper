@@ -56,6 +56,9 @@ type CustomerActivity struct {
 	OldestUnpaidBalance                float64
 	LastOrderOn                        *time.Time
 	RecentOrders                       []CustomerOrder // newest first
+	// RecentMoney is the latest payments, returns and refunds on the
+	// customer's account, newest first, signed like a statement line.
+	RecentMoney []StatementLine
 }
 
 // CustomerOrder is one order in a customer's history.
