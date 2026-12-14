@@ -88,6 +88,17 @@ func TestStorefrontHostRouting(t *testing.T) {
 	}
 	storeA, productA := createStore("shop-a", "Store A", "Apples")
 	storeB, _ := createStore("shop-b", "Store B", "Blueberries")
+	storeC, _ := createStore("shop-c", "Store C", "Cherries")
+	logo := domain.ProductImage{ContentType: "image/png", Data: []byte("\x89PNG\r\n\x1a\nshop-logo")}
+	for _, s := range []repository.Storefront{storeA, storeC} {
+		if err := repository.SaveStorefrontBrand(ctx, pool, s.WorkspaceID, "logo", logo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storeC.Enabled = false
+	if err := repository.SaveStorefront(ctx, pool, storeC.WorkspaceID, storeC); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("occupied storefront URL preserves edits", func(t *testing.T) {
 		owner := domain.Account{Workspace: &domain.Workspace{ID: storeB.WorkspaceID}, Role: domain.RoleOwner}
@@ -135,6 +146,13 @@ func TestStorefrontHostRouting(t *testing.T) {
 		{"order lookup on shop host", shopA, "/shop/shop-a/order", http.StatusOK, "Find your order", "Store B"},
 		{"bad order link", shopA, "/shop/shop-a/order?t=" + strings.Repeat("x", 43), http.StatusNotFound, "isn't working", "Store B"},
 		{"mismatched order lookup", shopB, "/shop/shop-a/order", http.StatusNotFound, "", ""},
+		{"logo on its shop host", shopA, "/shop/shop-a/branding/logo", http.StatusOK, "shop-logo", ""},
+		{"catalog links its logo", shopA, "/", http.StatusOK, "/shop/shop-a/branding/logo", "Store B"},
+		{"logo on another shop host", shopB, "/shop/shop-a/branding/logo", http.StatusNotFound, "", ""},
+		{"shop without a logo", shopB, "/shop/shop-b/branding/logo", http.StatusNotFound, "", ""},
+		{"unknown branding kind", shopA, "/shop/shop-a/branding/favicon", http.StatusNotFound, "", ""},
+		{"unpublished shop logo", "shop-c.shops.aumkeeper.test", "/shop/shop-c/branding/logo", http.StatusNotFound, "", ""},
+		{"unlisted shop path", shopA, "/shop/shop-a/brandingx/logo", http.StatusNotFound, "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.path, nil)

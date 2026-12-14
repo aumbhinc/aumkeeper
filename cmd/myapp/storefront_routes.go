@@ -109,7 +109,9 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		r.URL.Path, r.URL.RawPath = path, ""
 	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover":
 	default:
-		if !strings.HasPrefix(r.URL.EscapedPath(), path+"/photo/") {
+		// Product photos and the merchant's logo and banner are the only
+		// variable shop paths; the shop mux checks the rest of each one.
+		if p := r.URL.EscapedPath(); !strings.HasPrefix(p, path+"/photo/") && !strings.HasPrefix(p, path+"/branding/") {
 			storefrontNotFound(w, r)
 			return
 		}
