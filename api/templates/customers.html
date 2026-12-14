@@ -142,7 +142,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 @media (prefers-color-scheme: light){ .orders{background:var(--canvas)} }
 .order{position:relative}
 .order + .order::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--line)}
-.order a.row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
+.order a.row,.money .row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
+.money .amt.in{color:var(--done)}
 .order a.row:active{background:var(--fill)}
 .order .obody{flex:1;min-width:0}
 .order .code{display:block;font-size:16px;font-weight:600}
@@ -289,6 +290,20 @@ a.fact span{color:var(--action)}
           {{ end }}
 
           {{ if .CanStatement }}<p class="statement-link"><a href="/customers/{{ .ID }}/statement">Account statement</a></p>{{ end }}
+
+          {{ if and .CanStatement .Money }}
+          <div class="sec"><h3>Payments and returns</h3><a href="/customers/{{ .ID }}/statement">Statement</a></div>
+          <ul class="orders money">
+            {{ range .Money }}
+            <li class="order">
+              <span class="row">
+                <span class="obody"><span class="code">{{ .Label }}</span><span class="meta">{{ .Date }}</span></span>
+                <span class="amt num{{ if .In }} in{{ end }}">{{ .Amount }}</span>
+              </span>
+            </li>
+            {{ end }}
+          </ul>
+          {{ end }}
 
           <div class="sec"><h3>Recent orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See all</a>{{ end }}</div>
           {{ if .Recent }}
