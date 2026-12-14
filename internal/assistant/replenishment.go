@@ -5,8 +5,8 @@ import "errors"
 // ReplenishmentInput uses reconciled quantities in the same stock unit.
 // BudgetCents is the available approved purchasing budget, not cash balance.
 type ReplenishmentInput struct {
-	OnHand, Incoming, Reserved, Target	int64
-	UnitCostCents, BudgetCents		int64
+	OnHand, Incoming, Reserved, Target int64
+	UnitCostCents, BudgetCents         int64
 }
 
 // RecommendReplenishment returns an advisory quantity and estimated cost.
