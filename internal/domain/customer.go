@@ -69,4 +69,11 @@ type CustomerOrder struct {
 	InvoiceID     int
 	InvoiceNumber int
 	InvoiceStatus string
+	// InvoicePaid is what has been collected on the invoice so far and
+	// InvoiceDue what is still owed on it.
+	InvoicePaid, InvoiceDue float64
+	// Returned is what was refunded or voided on the order, tax included;
+	// Voided is set when the whole sale was voided.
+	Returned float64
+	Voided   bool
 }

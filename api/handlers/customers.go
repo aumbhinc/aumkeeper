@@ -486,7 +486,11 @@ func addActivity(row *render.CustomerRow, a domain.CustomerActivity) {
 			or.InvoiceID = o.InvoiceID
 			or.InvoiceCode = domain.Invoice{Number: o.InvoiceNumber}.Code()
 			or.InvoiceStatus = o.InvoiceStatus
+			if o.InvoiceStatus == domain.InvoiceStatusUnpaid && o.InvoicePaid > 0 {
+				or.InvoicePaid, or.InvoiceDue = o.InvoicePaid, o.InvoiceDue
+			}
 		}
+		or.Returned, or.Voided = o.Returned, o.Voided
 		row.Recent = append(row.Recent, or)
 	}
 }
