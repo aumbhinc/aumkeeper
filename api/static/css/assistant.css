@@ -59,3 +59,18 @@
 .ak-missing{color:var(--problem);font-weight:600}
 .ak-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ak-review select.ak-input{margin-bottom:var(--space-3)}
+/* Invoice photo, issue 566: the photo beside editable lines; fields to check are marked. */
+.ak-photo svg{width:20px;height:20px;flex:none}
+.ak-photo-review{display:grid;gap:var(--space-4);grid-template-columns:1fr;margin-top:var(--space-3)}
+@media (min-width:900px){.ak-photo-review{grid-template-columns:minmax(220px,2fr) 3fr;align-items:start}.ak-photo-review .ak-photo-preview{position:sticky;top:var(--space-4)}}
+.ak-photo-preview{margin:0}
+.ak-photo-preview img{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.ak-photo-form .ak-label{margin-top:var(--space-3)}
+.ak-photo-scroll{overflow-x:auto;margin-top:var(--space-3)}
+.ak-photo-lines{border-collapse:collapse;width:100%;min-width:560px;font-size:var(--text-small)}
+.ak-photo-lines th{text-align:left;font-weight:600;color:var(--text-muted);padding:0 var(--space-1) var(--space-1)}
+.ak-photo-lines td{padding:var(--space-1)}
+.ak-photo-lines td:first-child{width:40%}
+.ak-photo-lines .ak-input{padding:var(--space-2);font-variant-numeric:tabular-nums}
+.ak-uncertain{border-color:var(--review);background:var(--review-soft);box-shadow:inset 4px 0 0 var(--review)}
+.ak-uncertain-text{color:var(--text);background:var(--review-soft);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm)}
