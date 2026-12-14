@@ -5,16 +5,16 @@ import "errors"
 // CampaignEconomics uses reconciled, incremental amounts for the same
 // currency and measurement window. Attributed revenue alone is insufficient.
 type CampaignEconomics struct {
-	IncrementalNetRevenueCents int64
-	IncrementalVariableCostCents int64
-	AdSpendCents int64
-	IncrementalCustomers int64
+	IncrementalNetRevenueCents	int64
+	IncrementalVariableCostCents	int64
+	AdSpendCents			int64
+	IncrementalCustomers		int64
 }
 
 type CampaignAssessment struct {
-	ContributionCents int64
-	AcquisitionCostCents int64
-	AcquisitionCostKnown bool
+	ContributionCents	int64
+	AcquisitionCostCents	int64
+	AcquisitionCostKnown	bool
 }
 
 // AssessCampaign is advisory only. It cannot authorize or change ad spend.
