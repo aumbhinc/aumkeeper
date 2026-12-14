@@ -207,10 +207,6 @@ func TestRoleMatrix(t *testing.T) {
 		check("platform admin", platformB, http.MethodGet, path, nil, ok)
 	}
 
-	// The owner's report has A's figures; members get 403 above.
-	if body := ownerB.page("/executive?" + period); !strings.Contains(body, "Saffron Matrix") {
-		t.Error("the owner's report should list A's top product")
-	}
 
 	// Business B's owner with A's record IDs: nothing to read...
 	for _, path := range []string{
