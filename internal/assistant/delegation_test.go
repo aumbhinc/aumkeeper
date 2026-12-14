@@ -171,6 +171,15 @@ func TestAuthorizePreflightFailureAfterAllowedKey(t *testing.T) {
 			t.Fatalf("%s: replayed key authorised again: %+v %v", name, d, err)
 		}
 	}
+	// Demoted in the database while the session still says owner: the
+	// stored role decides, so a fresh request is not allowed.
+	if _, err := pool.Exec(ctx, "UPDATE workspace_members SET role='member' WHERE workspace_id=$1 AND user_id=$2", ws.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := repository.DelegationRequest{Kind: "reorder", Amount: 100, RequestKey: "K2"}
+	if d, err := p.Authorize(ctx, store, owner, stale, now); err != nil || d.Allowed() || d.Reason != repository.DelegationReasonRole {
+		t.Fatalf("stale owner session: %+v %v", d, err)
+	}
 	var spent int64
 	if err := pool.QueryRow(ctx, "SELECT spent_cents FROM delegation_spend WHERE workspace_id=$1", ws.ID).Scan(&spent); err != nil || spent != 300 {
 		t.Fatalf("spent %d %v", spent, err)

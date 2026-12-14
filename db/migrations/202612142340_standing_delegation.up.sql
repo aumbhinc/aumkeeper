@@ -3,13 +3,16 @@
 -- Default deny: a workspace with no policy rows delegates nothing.
 --
 -- Policies are never edited in place. Changing one revokes it and adds a
--- new row, so the table is its own history. High-authority kinds are
--- refused here as well as in code, so no path can store a policy for them.
+-- new row, so the table is its own history. Only the closed list of
+-- delegable kinds can be stored, and high-authority kinds are refused here
+-- as well as in code, so no path can store a policy for anything else.
 CREATE TABLE delegation_policies (
     id bigserial PRIMARY KEY,
     workspace_id bigint NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     action_kind text NOT NULL CHECK (action_kind ~ '^[a-z][a-z0-9_]{0,47}(\.[a-z0-9_]{1,47})?$'
-        -- Same roots as domain.IsHighAuthority, matched anywhere in the kind.
+        -- Closed allowlist, the same as domain.DelegableKinds.
+        AND split_part(action_kind, '.', 1) IN ('reorder', 'supplier_payment', 'customer_reminder')
+        -- Extra guard: the roots of domain.IsHighAuthority, anywhere in the kind.
         AND action_kind !~ '(policy|major_spend|payroll|employ|legal)'),
     scope text NOT NULL DEFAULT '' CHECK (length(scope) <= 64),
     per_action_limit_cents bigint NOT NULL CHECK (per_action_limit_cents >= 0),

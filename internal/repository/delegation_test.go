@@ -341,6 +341,20 @@ func TestDelegationScopeAndOwnerOnly(t *testing.T) {
 		}
 		wantDecision(t, f.decide(t, f.a, f.ownerA, k, "", 0, "ha-"+k), domain.DelegationEscalated, DelegationReasonHighAuthority)
 	}
+	// Only the closed list of routine kinds is delegable: synonyms and
+	// anything unlisted are refused in code and SQL and escalate.
+	for _, k := range []string{"majorspend", "major__spend", "pay_roll", "hire_staff", "wage_change",
+		"salary_release", "sign_contract", "lease_sign", "refund", "reorders", "reorder_x"} {
+		in.Kind = k
+		if _, err := f.store.CreatePolicy(f.ctx, f.a, f.ownerA, in, f.now); !errors.Is(err, ErrNotDelegable) {
+			t.Fatalf("%s: %v", k, err)
+		}
+		if _, err := f.pool.Exec(f.ctx, `INSERT INTO delegation_policies (workspace_id, action_kind, per_action_limit_cents, budget_cents, budget_period, expires_at)
+			VALUES ($1, $2, 0, 0, 'day', NOW() + interval '1 day')`, f.a, k); err == nil {
+			t.Fatalf("database stored a policy for %s", k)
+		}
+		wantDecision(t, f.decide(t, f.a, f.ownerA, k, "", 0, "nd-"+k), domain.DelegationEscalated, DelegationReasonNotDelegable)
+	}
 	// Invalid policies.
 	for _, bad := range []DelegationPolicyInput{
 		{Kind: "reorder", PerActionLimit: 200, Budget: 100, Period: "day", ExpiresAt: f.now.Add(time.Hour)},
@@ -356,12 +370,25 @@ func TestDelegationScopeAndOwnerOnly(t *testing.T) {
 	}
 	// An exact scope wins over the wildcard; other scopes use the wildcard.
 	f.policy(t, f.a, f.ownerA, "reorder", "", 100, 1000)
-	f.policy(t, f.a, f.ownerA, "reorder", "supplier:7", 500, 1000)
+	exact := f.policy(t, f.a, f.ownerA, "reorder", "supplier:7", 500, 1000)
 	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:7", 500, "s1"), domain.DelegationAllowed, DelegationReasonPolicy)
 	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:8", 500, "s2"), domain.DelegationEscalated, DelegationReasonOverLimit)
 	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:8", 100, "s3"), domain.DelegationAllowed, DelegationReasonPolicy)
+	// Revoking the exact-scope policy does not fall back to the wildcard
+	// for that scope; other scopes keep the wildcard.
+	if err := f.store.RevokePolicy(f.ctx, f.a, f.ownerA, exact.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:7", 1, "s5"), domain.DelegationEscalated, DelegationReasonRevoked)
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:9", 1, "s6"), domain.DelegationAllowed, DelegationReasonPolicy)
+	// Nor does an expired exact-scope policy.
+	f.policy(t, f.a, f.ownerA, "reorder", "supplier:7", 500, 1000)
+	f.now = f.now.Add(25 * time.Hour)
+	f.policy(t, f.a, f.ownerA, "reorder", "", 100, 1000) // a live wildcard
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:7", 1, "s7"), domain.DelegationEscalated, DelegationReasonExpired)
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "supplier:9", 1, "s8"), domain.DelegationAllowed, DelegationReasonPolicy)
 	// A scoped policy never covers a different kind.
-	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder_other", "supplier:7", 1, "s4"), domain.DelegationEscalated, DelegationReasonNoPolicy)
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "supplier_payment", "supplier:7", 1, "s4"), domain.DelegationEscalated, DelegationReasonNoPolicy)
 }
 
 func TestDelegationTenantIsolation(t *testing.T) {
@@ -375,7 +402,9 @@ func TestDelegationTenantIsolation(t *testing.T) {
 	// Request keys are per workspace: the same key in B is a new decision.
 	wantDecision(t, f.decide(t, f.b, f.ownerB, "reorder", "", 100, "t1"), domain.DelegationAllowed, DelegationReasonPolicy)
 	// A's budget was not touched by anything above.
-	wantDecision(t, f.decide(t, f.a, f.memberA, "reorder", "", 100, "t3"), domain.DelegationAllowed, DelegationReasonPolicy)
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "reorder", "", 100, "t3"), domain.DelegationAllowed, DelegationReasonPolicy)
+	// A plain member never has actions run on their behalf.
+	wantDecision(t, f.decide(t, f.a, f.memberA, "reorder", "", 0, "t4"), domain.DelegationDenied, DelegationReasonRole)
 	// Owners see only their own policies and decisions.
 	if ps, err := f.store.Policies(f.ctx, f.a, f.ownerB); err != nil || len(ps) != 0 {
 		t.Fatalf("foreign owner listed policies: %v %v", ps, err)
@@ -387,7 +416,7 @@ func TestDelegationTenantIsolation(t *testing.T) {
 		t.Fatalf("member listed decisions: %v %v", ds, err)
 	}
 	ds, err := f.store.Decisions(f.ctx, f.a, f.ownerA, 10)
-	if err != nil || len(ds) != 3 {
+	if err != nil || len(ds) != 4 {
 		t.Fatalf("own decisions: %d %v", len(ds), err)
 	}
 	for _, d := range ds {
@@ -423,6 +452,9 @@ func TestDelegationPeriodStart(t *testing.T) {
 func TestDelegationReplayNeverAuthorises(t *testing.T) {
 	f := newDelegationFixture(t)
 	p := f.policy(t, f.a, f.ownerA, "reorder", "", 500, 5000)
+	if _, err := f.pool.Exec(f.ctx, "UPDATE workspace_members SET role='admin' WHERE workspace_id=$1 AND user_id=$2", f.a, f.memberA); err != nil {
+		t.Fatal(err)
+	}
 	if d := f.decide(t, f.a, f.memberA, "reorder", "", 100, "K"); !d.Allowed() {
 		t.Fatalf("first decision %s/%s", d.Outcome, d.Reason)
 	}
@@ -460,12 +492,12 @@ func TestDelegationReplayNeverAuthorises(t *testing.T) {
 		t.Fatalf("Record on allowed key: %+v %v", d, err)
 	}
 	// An escalated key stays escalated after the owner allows the kind.
-	wantDecision(t, f.decide(t, f.a, f.ownerA, "restock", "", 100, "E"), domain.DelegationEscalated, DelegationReasonNoPolicy)
-	f.policy(t, f.a, f.ownerA, "restock", "", 500, 5000)
-	if d := f.decide(t, f.a, f.ownerA, "restock", "", 100, "E"); d.Allowed() || d.Outcome != domain.DelegationEscalated || !d.Replayed {
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "customer_reminder", "", 100, "E"), domain.DelegationEscalated, DelegationReasonNoPolicy)
+	f.policy(t, f.a, f.ownerA, "customer_reminder", "", 500, 5000)
+	if d := f.decide(t, f.a, f.ownerA, "customer_reminder", "", 100, "E"); d.Allowed() || d.Outcome != domain.DelegationEscalated || !d.Replayed {
 		t.Fatalf("escalated key re-decided: %+v", d)
 	}
-	wantDecision(t, f.decide(t, f.a, f.ownerA, "restock", "", 100, "E2"), domain.DelegationAllowed, DelegationReasonPolicy)
+	wantDecision(t, f.decide(t, f.a, f.ownerA, "customer_reminder", "", 100, "E2"), domain.DelegationAllowed, DelegationReasonPolicy)
 }
 
 func TestDelegationRecordChecksMembership(t *testing.T) {
@@ -484,4 +516,27 @@ func TestDelegationRecordChecksMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantDecision(t, d, domain.DelegationEscalated, DelegationReasonHighAuthority)
+}
+
+// Review of #711 (M1): the stored role decides, not the session. An owner
+// demoted in the database, or a plain member, is never allowed by Decide.
+func TestDelegationDecideChecksStoredRole(t *testing.T) {
+	f := newDelegationFixture(t)
+	f.policy(t, f.a, f.ownerA, "reorder", "", 500, 5000)
+	wantDecision(t, f.decide(t, f.a, f.memberA, "reorder", "", 100, "m1"), domain.DelegationDenied, DelegationReasonRole)
+	if _, err := f.pool.Exec(f.ctx, "UPDATE workspace_members SET role='admin' WHERE workspace_id=$1 AND user_id=$2", f.a, f.memberA); err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, f.decide(t, f.a, f.memberA, "reorder", "", 100, "m2"), domain.DelegationAllowed, DelegationReasonPolicy)
+	if _, err := f.pool.Exec(f.ctx, "UPDATE workspace_members SET role='member' WHERE workspace_id=$1 AND user_id=$2", f.a, f.memberA); err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, f.decide(t, f.a, f.memberA, "reorder", "", 100, "m3"), domain.DelegationDenied, DelegationReasonRole)
+	// Missing actors are refused before anything is stored.
+	if _, err := f.store.Decide(f.ctx, f.a, 0, DelegationRequest{Kind: "reorder", RequestKey: "z"}, f.now); !errors.Is(err, ErrInvalidDelegation) {
+		t.Fatalf("user 0 decide: %v", err)
+	}
+	if _, err := f.store.Record(f.ctx, f.a, 0, DelegationRequest{Kind: "reorder", RequestKey: "z"}, domain.DelegationDenied, "x"); !errors.Is(err, ErrInvalidDelegation) {
+		t.Fatalf("user 0 record: %v", err)
+	}
 }

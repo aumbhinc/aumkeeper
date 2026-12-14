@@ -102,6 +102,8 @@ const (
 	DelegationReasonBudget         = "budget_exhausted"
 	DelegationReasonHighAuthority  = "high_authority"
 	DelegationReasonNotMember      = "not_member"
+	DelegationReasonRole           = "role_not_allowed"
+	DelegationReasonNotDelegable   = "not_delegable"
 	DelegationReasonInvalidAmount  = "invalid_amount"
 	DelegationReasonPreflightError = "preflight"
 )
@@ -116,6 +118,8 @@ var (
 	ErrInvalidDelegation = errors.New("invalid delegation")
 	// ErrHighAuthority: the kind can never be delegated.
 	ErrHighAuthority = errors.New("this action always needs the owner's approval")
+	// ErrNotDelegable: the kind is not on domain.DelegableKinds.
+	ErrNotDelegable = errors.New("this action cannot be delegated")
 )
 
 // MaxDelegationLifetime caps how far ahead a policy may expire.
@@ -154,12 +158,11 @@ func scanDelegationDecision(row pgx.Row) (DelegationDecision, error) {
 }
 
 func requireOwner(ctx context.Context, tx pgx.Tx, ws, user int) error {
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members
-		WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner')`, ws, user).Scan(&ok); err != nil {
+	role, err := memberRole(ctx, tx, ws, user)
+	if err != nil {
 		return err
 	}
-	if !ok {
+	if role != domain.RoleOwner {
 		return ErrNotOwner
 	}
 	return nil
@@ -174,6 +177,9 @@ func validDelegationScope(s string) bool {
 func (s *Delegations) CreatePolicy(ctx context.Context, ws, ownerID int, in DelegationPolicyInput, now time.Time) (DelegationPolicy, error) {
 	if domain.IsHighAuthority(in.Kind) {
 		return DelegationPolicy{}, ErrHighAuthority
+	}
+	if domain.ValidDelegationKind(in.Kind) && !domain.IsDelegable(in.Kind) {
+		return DelegationPolicy{}, ErrNotDelegable
 	}
 	if ws <= 0 || ownerID <= 0 || !domain.ValidDelegationKind(in.Kind) || !validDelegationScope(in.Scope) ||
 		in.PerActionLimit < 0 || in.Budget < in.PerActionLimit || !domain.ValidDelegationPeriod(in.Period) ||
@@ -285,8 +291,8 @@ func (s *Delegations) Decisions(ctx context.Context, ws, ownerID, limit int) ([]
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DelegationDecision, error) { return scanDelegationDecision(r) })
 }
 
-func validDelegationRequest(ws int, req DelegationRequest) bool {
-	return ws > 0 && len(req.RequestKey) >= 1 && len(req.RequestKey) <= 128 &&
+func validDelegationRequest(ws, userID int, req DelegationRequest) bool {
+	return ws > 0 && userID > 0 && len(req.RequestKey) >= 1 && len(req.RequestKey) <= 128 &&
 		domain.ValidDelegationKind(req.Kind) && validDelegationScope(req.Scope)
 }
 
@@ -296,7 +302,7 @@ func validDelegationRequest(ws int, req DelegationRequest) bool {
 // returns the earlier escalation or denial; a key that was allowed before
 // is ErrDelegationKeyReused, so Record can never hand back an allowance.
 func (s *Delegations) Record(ctx context.Context, ws, userID int, req DelegationRequest, outcome, reason string) (DelegationDecision, error) {
-	if !validDelegationRequest(ws, req) || reason == "" ||
+	if !validDelegationRequest(ws, userID, req) || reason == "" ||
 		(outcome != domain.DelegationEscalated && outcome != domain.DelegationDenied) {
 		return DelegationDecision{}, ErrInvalidDelegation
 	}
@@ -317,11 +323,11 @@ func (s *Delegations) Record(ctx context.Context, ws, userID int, req Delegation
 		}
 		return d, nil
 	}
-	member, err := isMember(ctx, tx, ws, userID)
+	role, err := memberRole(ctx, tx, ws, userID)
 	if err != nil {
 		return DelegationDecision{}, err
 	}
-	if !member {
+	if role == "" {
 		outcome, reason = domain.DelegationDenied, DelegationReasonNotMember
 	}
 	d, inserted, err := insertDecision(ctx, tx, ws, userID, req, outcome, reason, 0, nil)
@@ -350,11 +356,17 @@ func recordedReplay(d DelegationDecision) error {
 	return nil
 }
 
-func isMember(ctx context.Context, tx pgx.Tx, ws, userID int) (bool, error) {
-	var member bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2)`,
-		ws, userID).Scan(&member)
-	return member, err
+// memberRole returns userID's role in ws, or "" if not a member. It locks
+// the membership row FOR SHARE, so a concurrent demotion or removal waits
+// until this transaction's decision is committed.
+func memberRole(ctx context.Context, tx pgx.Tx, ws, userID int) (string, error) {
+	var role string
+	err := tx.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`,
+		ws, userID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
 }
 
 // Decide is the only way an action is allowed without the owner. It looks
@@ -365,7 +377,7 @@ func isMember(ctx context.Context, tx pgx.Tx, ws, userID int) (bool, error) {
 // seen before returns its stored decision with Replayed set: it spends
 // nothing and is never Allowed() (see DelegationRequest).
 func (s *Delegations) Decide(ctx context.Context, ws, userID int, req DelegationRequest, now time.Time) (DelegationDecision, error) {
-	if !validDelegationRequest(ws, req) {
+	if !validDelegationRequest(ws, userID, req) {
 		return DelegationDecision{}, ErrInvalidDelegation
 	}
 	tx, err := s.repos.DB.Begin(ctx)
@@ -406,12 +418,20 @@ func (s *Delegations) evaluate(ctx context.Context, tx pgx.Tx, ws, userID int, r
 	if domain.IsHighAuthority(req.Kind) {
 		return escalate(DelegationReasonHighAuthority, 0)
 	}
-	member, err := isMember(ctx, tx, ws, userID)
+	if !domain.IsDelegable(req.Kind) {
+		return escalate(DelegationReasonNotDelegable, 0)
+	}
+	// The stored role decides, not the session's: only a current owner or
+	// admin can have an action run on their behalf.
+	role, err := memberRole(ctx, tx, ws, userID)
 	if err != nil {
 		return "", "", 0, nil, err
 	}
-	if !member {
+	if role == "" {
 		return domain.DelegationDenied, DelegationReasonNotMember, 0, nil, nil
+	}
+	if role != domain.RoleOwner && role != domain.RoleAdmin {
+		return domain.DelegationDenied, DelegationReasonRole, 0, nil, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO delegation_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, ws); err != nil {
 		return "", "", 0, nil, err
@@ -423,12 +443,15 @@ func (s *Delegations) evaluate(ctx context.Context, tx pgx.Tx, ws, userID int, r
 	if paused {
 		return escalate(DelegationReasonPaused, 0)
 	}
-	// Live policies first, then the exact scope over the wildcard, then
-	// the newest. The row lock serialises decisions under one policy and
-	// makes a concurrent revocation wait or be seen.
+	// The exact scope first, then the "" wildcard; within each, the live
+	// policy, else the newest. So once the owner has set an exact-scope
+	// policy, revoking it or letting it expire does not fall back to the
+	// wildcard: that scope escalates until a new exact policy is set. The
+	// row lock serialises decisions under one policy and makes a
+	// concurrent revocation wait or be seen.
 	p, err := scanDelegationPolicy(tx.QueryRow(ctx, `SELECT `+delegationPolicyColumns+` FROM delegation_policies
 		WHERE workspace_id = $1 AND action_kind = $2 AND (scope = $3 OR scope = '')
-		ORDER BY (revoked_at IS NULL) DESC, (scope = $3) DESC, id DESC
+		ORDER BY (scope = $3) DESC, (revoked_at IS NULL) DESC, id DESC
 		LIMIT 1 FOR UPDATE`, ws, req.Kind, req.Scope))
 	if errors.Is(err, ErrNotFound) {
 		return escalate(DelegationReasonNoPolicy, 0)

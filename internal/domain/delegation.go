@@ -41,7 +41,8 @@ var HighAuthorityKinds = []string{
 	"legal_commitment",    // contracts, leases, terms, signatures
 }
 
-// highAuthorityRoots are matched anywhere in a kind, so near-miss names
+// highAuthorityRoots are an extra guard behind DelegableKinds (the
+// allowlist that actually decides). They are matched anywhere in a kind, so near-miss names
 // ("payroll_releases", "major_spend2", "x.legal_terms", "employee_fire")
 // are high authority too. Deliberately broad: a false match only means the
 // owner approves by hand. The same roots are in the delegation_policies
@@ -52,6 +53,32 @@ var highAuthorityRoots = []string{"policy", "major_spend", "payroll", "employ", 
 func IsHighAuthority(kind string) bool {
 	for _, r := range highAuthorityRoots {
 		if strings.Contains(kind, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// DelegableKinds is the closed list of routine action kinds an owner may
+// delegate; a kind is its base name, optionally with a ".sub" suffix
+// ("reorder.supplies"). Anything not listed is never delegable, however
+// it is spelled. The same list is in the delegation_policies CHECK
+// constraint; adding a kind needs a migration as well as a code change.
+var DelegableKinds = []string{
+	"reorder",           // replenishment purchase orders to existing suppliers
+	"supplier_payment",  // paying an approved supplier invoice, under the limit
+	"customer_reminder", // pickup and payment reminders to customers
+}
+
+// IsDelegable reports whether kind may be covered by a standing policy:
+// well formed, on DelegableKinds and not high authority (an extra guard).
+func IsDelegable(kind string) bool {
+	if !ValidDelegationKind(kind) || IsHighAuthority(kind) {
+		return false
+	}
+	base, _, _ := strings.Cut(kind, ".")
+	for _, k := range DelegableKinds {
+		if base == k {
 			return true
 		}
 	}
