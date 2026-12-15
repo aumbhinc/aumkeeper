@@ -137,7 +137,7 @@ func TestBusinessPlanNextSteps(t *testing.T) {
 		{"no startup cost", 0, 0, 4000, 500, 50, "revenue", []string{"revenue", "margin"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := startupNextSteps(tc.capital, tc.startup, tc.revenue, tc.fixed, tc.margin)
+			got := startupNextSteps(tc.capital, tc.startup, tc.revenue, tc.fixed, tc.margin, "")
 			if len(got) == 0 || len(got) > 3 {
 				t.Fatalf("want 1-3 steps, got %d", len(got))
 			}
@@ -208,5 +208,81 @@ func TestBusinessPlanRecommendationEvidence(t *testing.T) {
 				t.Errorf("industry %q: unsupported claim %q", industry, claim)
 			}
 		}
+	}
+}
+
+func TestStartupNextStepsByStage(t *testing.T) {
+	// The same healthy numbers give different first checks by stage.
+	first := func(stage string) []string {
+		t.Helper()
+		var keys []string
+		seen := map[string]bool{}
+		for _, s := range startupNextSteps(5000, 1000, 4000, 500, 50, stage) {
+			if s.Key == "" || seen[s.Key] || s.Why == "" || s.Do == "" || s.Record == "" {
+				t.Errorf("stage %q: bad step %+v", stage, s)
+			}
+			seen[s.Key] = true
+			keys = append(keys, s.Key)
+		}
+		if len(keys) == 0 || len(keys) > 3 {
+			t.Errorf("stage %q: %d steps", stage, len(keys))
+		}
+		return keys
+	}
+	if got := first("idea"); got[0] != "demand" {
+		t.Errorf("idea: %v", got)
+	}
+	if got := first(StageLaunching); got[0] != "costs" || got[1] != "setup" {
+		t.Errorf("launching: %v", got)
+	}
+	if got := first(StageExisting); got[0] != "actuals" {
+		t.Errorf("existing: %v", got)
+	}
+	// Losing money puts the price first at every stage.
+	for _, stage := range []string{"idea", StageLaunching, StageExisting} {
+		if got := startupNextSteps(5000, 1000, 1000, 800, 40, stage); got[0].Key != "pricing" {
+			t.Errorf("%s with a loss: first is %q", stage, got[0].Key)
+		}
+	}
+	// A stage can only rebuild the checks it can show.
+	if _, ok := planStepByKey("setup", StageExisting); ok {
+		t.Error("an existing business should not get the opening paperwork check")
+	}
+	if _, ok := planStepByKey("setup", StageLaunching); !ok {
+		t.Error("a launching business should")
+	}
+}
+
+func TestBusinessPlanStageAndSaveForm(t *testing.T) {
+	form := planForm("50")
+	form.Set("stage", "existing")
+	form.Set("idea", "Corner shop")
+	code, body := postPlan(t, form)
+	if code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	_, saveForm, found := strings.Cut(body, `action="/plan-tasks/handoff"`)
+	saveForm, _, _ = strings.Cut(saveForm, "</form>")
+	if !found {
+		t.Fatal("missing Save plan and start these tasks form")
+	}
+	for _, want := range []string{"Save plan and start these tasks", `name="stage" value="existing"`, `name="key" value="actuals"`, "before anything is created"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page misses %q", want)
+		}
+	}
+	// Plan numbers are not carried by the form.
+	for _, secret := range []string{`name="capital"`, `name="revenue"`, `name="fixed"`, `name="margin"`} {
+		if strings.Contains(saveForm, secret) {
+			t.Errorf("the save form carries %s", secret)
+		}
+	}
+	form.Set("stage", "retired")
+	if code, body := postPlan(t, form); code != 400 || !strings.Contains(body, `id="bp-stage-err"`) {
+		t.Errorf("unknown stage: %d", code)
+	}
+	_, bad := postPlan(t, planForm("101"))
+	if strings.Contains(bad, "/plan-tasks/handoff") {
+		t.Error("an incomplete plan must not offer to save")
 	}
 }

@@ -532,6 +532,30 @@
       "note": "Pricing checks (#386): a person starts the checks, previews a price, and confirms any plan price update."
     },
     {
+      "key": "POST /plan-tasks/handoff",
+      "surface": "form",
+      "route": "POST /plan-tasks/handoff",
+      "job": "public-site",
+      "service": "handlers.PlanTasksHandler",
+      "permission": "public",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Keeps the plan's stage, idea and task names in a one-hour cookie. Creates nothing (#413)."
+    },
+    {
+      "key": "POST /plan-tasks",
+      "surface": "form",
+      "route": "POST /plan-tasks",
+      "job": "signup-to-first-sale",
+      "service": "handlers.PlanTasksHandler",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner confirms the plan's tasks; the form key makes a retry create them once (#413)."
+    },
+    {
       "key": "GET /cash-drawer",
       "surface": "form",
       "route": "/cash-drawer",
