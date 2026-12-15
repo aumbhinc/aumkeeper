@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,20 +43,29 @@ func TestRestoreDrill(t *testing.T) {
 	if base == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
-	dump, errDump := exec.LookPath("pg_dump")
-	restore, errRestore := exec.LookPath("pg_restore")
-	if errDump != nil || errRestore != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal("pg_dump and pg_restore must be installed on CI runners for the restore drill")
-		}
-		t.Skip("pg_dump/pg_restore not installed")
-	}
 	ctx := context.Background()
 	admin, err := pgxpool.New(ctx, base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer admin.Close()
+
+	// pg_dump and pg_restore must be the server's major version. A newer
+	// pg_restore writes settings an older server rejects (for example
+	// transaction_timeout on 16), and an older pg_dump refuses a newer
+	// server. Production restores need the same match (18 today).
+	var serverNum int
+	if err := admin.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&serverNum); err != nil {
+		t.Fatal(err)
+	}
+	major := serverNum / 10000
+	dump, restore := pgTool("pg_dump", major), pgTool("pg_restore", major)
+	if dump == "" || restore == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("pg_dump and pg_restore %d (the server's version) must be installed on CI runners for the restore drill", major)
+		}
+		t.Skipf("pg_dump/pg_restore %d not installed", major)
+	}
 
 	// Separate databases: a restore never shares a database with anything.
 	suffix := fmt.Sprintf("%d", os.Getpid())
@@ -291,4 +301,29 @@ func TestRestoreDrill(t *testing.T) {
 	if len(stale.sent) != 0 {
 		t.Fatalf("a late restart sent %d stale emails", len(stale.sent))
 	}
+}
+
+// pgTool finds a PostgreSQL client tool of the given major version: first
+// where Debian and Ubuntu install each version, then on PATH. It returns ""
+// if neither is that version.
+func pgTool(name string, major int) string {
+	candidates := []string{filepath.Join("/usr/lib/postgresql", strconv.Itoa(major), "bin", name)}
+	if p, err := exec.LookPath(name); err == nil {
+		candidates = append(candidates, p)
+	}
+	for _, p := range candidates {
+		out, err := exec.Command(p, "--version").Output()
+		if err != nil {
+			continue
+		}
+		// "pg_dump (PostgreSQL) 16.4 (Ubuntu 16.4-1)"
+		f := strings.Fields(string(out))
+		if len(f) < 3 {
+			continue
+		}
+		if v, err := strconv.Atoi(strings.SplitN(f[2], ".", 2)[0]); err == nil && v == major {
+			return p
+		}
+	}
+	return ""
 }

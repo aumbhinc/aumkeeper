@@ -96,6 +96,8 @@ It also proves that an interruption before commit leaves nothing behind, and tha
 
 The drill takes its before-backup snapshot with the email worker stopped. The worker is not limited to one business: each run sends every business's due email. While it runs, the queue changes between the snapshot and the dump, and the exact comparison stops meaning anything. Use the same rule in a real rehearsal: record the step 2 totals while nothing is writing, or compare against the snapshot's own point in time.
 
+Use `pg_dump` and `pg_restore` from the same major version as the server. A newer `pg_restore` writes settings an older server rejects, and an older `pg_dump` refuses to dump a newer server. CI uses 16 to match its test database. Production runs 18, so a logical dump of production needs the 18 tools.
+
 **Owner:** the owner decides when to reopen. Engineering prepares the restored copy and the evidence.
 
 **Withhold traffic** (keep the app scaled to 0, or keep `DATABASE_URL` on the old database) until all of these hold:
