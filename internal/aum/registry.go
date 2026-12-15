@@ -49,6 +49,10 @@ type Tool struct {
 	// Rerunnable says the tool may run again after an interrupted run
 	// without changing the business twice.
 	Rerunnable bool
+	// Specialists says an owner may grant this tool to a human specialist
+	// who is not a member of the business (#643). Without it no grant can
+	// name the tool.
+	Specialists bool
 	// Authorize decides from the actor alone, before any input is read.
 	Authorize func(ctx context.Context, actor Actor) error
 	// Run validates input strictly and calls the canonical service, scoped
@@ -58,6 +62,10 @@ type Tool struct {
 	// must have one; a read tool's answer is its own evidence.
 	Verify func(ctx context.Context, actor Actor, output json.RawMessage) error
 }
+
+// RoleSpecialist is the role an actor runs with under an owner's grant.
+// Tools never see it unless they opted in with Specialists.
+const RoleSpecialist = "specialist"
 
 // Failure is an error the person can act on. Message is shown as is;
 // Retryable says the same request may work later. Any other error a tool
@@ -79,6 +87,7 @@ var (
 	ErrKeyReused   = errors.New("aum: idempotency key already used for a different request")
 	ErrInProgress  = errors.New("aum: this request is still running")
 	ErrNotFound    = errors.New("aum: no such execution")
+	ErrBadGrant    = errors.New("aum: invalid access grant")
 )
 
 var toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)

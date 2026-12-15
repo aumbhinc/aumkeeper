@@ -27,7 +27,8 @@ import (
 // Roles: the owner, an admin and a member of business A, a staff member
 // signed in with a PIN on A's store device, the owner of business B using
 // A's record IDs, and AumKeeper staff (ADMIN_EMAILS). The same checks run
-// again after A's trial ends: reads and downloads stay open, saving stops.
+// again after A's trial ends: on Free (#730) reads and downloads stay open
+// and owners and admins keep saving their manual work.
 // Every refused save is also checked in the database.
 func TestRoleMatrix(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -271,9 +272,12 @@ func TestRoleMatrix(t *testing.T) {
 	unchanged("A's invoice payments after store attempts", paid, payments, inv.ID)
 	unchanged("invitations after store attempts", 0, invites, ws)
 
-	// A's trial ends. Reads and downloads stay open for everyone (members
-	// still can't see money), and saving stops.
+	// A's trial ends. On Free forever (#730, superseding #639's read-only
+	// state) reads and downloads stay open for everyone (members still
+	// can't see money), and owners and admins keep saving manual work: no
+	// save is sent to /dashboard?plan=ended. Roles still apply.
 	exec(`UPDATE subscriptions SET status = 'trialing', trial_ends_at = NOW() - INTERVAL '1 minute' WHERE workspace_id = $1`, ws)
+	exec(`UPDATE entitlement_grants SET starts_at = NOW() - INTERVAL '40 days', ends_at = NOW() - INTERVAL '1 second' WHERE workspace_id = $1`, ws)
 	readAll("ended trial")
 	customerRows := `SELECT count(*) FROM customers WHERE workspace_id = $1`
 	customersBefore := count(customerRows, ws)
@@ -291,14 +295,24 @@ func TestRoleMatrix(t *testing.T) {
 		{"/cash-drawer", url.Values{"action": {"open"}}},
 		{"/payroll", nil},
 	} {
-		check("ended trial owner", ownerB, http.MethodPost, w.path, w.form, "->/dashboard?plan=ended")
-		check("ended trial admin", adminB, http.MethodPost, w.path, w.form, "->/dashboard?plan=ended")
+		for _, by := range []struct {
+			who string
+			b   *browser
+		}{{"ended trial owner", ownerB}, {"ended trial admin", adminB}} {
+			rec := by.b.do(http.MethodPost, w.path, w.form)
+			if loc := rec.Header().Get("Location"); strings.Contains(loc, "plan=ended") {
+				t.Errorf("%s POST %s: sent to %s; Free must not block manual saves", by.who, w.path, loc)
+			}
+		}
 	}
-	unchanged("ledger after the trial ended", 1, ledgerRows, ws)
-	unchanged("invitations after the trial ended", 0, invites, ws)
-	unchanged("customers after the trial ended", customersBefore, customerRows, ws)
-	unchanged("invoice payments after the trial ended", paid, payments, inv.ID)
-	unchanged("invoice status after the trial ended", 1, invoiceOpen, inv.ID)
+	// The saves landed: the owner and the admin each added a ledger entry
+	// and a customer, and the owner deleted the original ledger entry.
+	unchanged("ledger after the trial ended (1 + 2 added - 1 deleted)", 2, ledgerRows, ws)
+	unchanged("customers after the trial ended (2 added)", customersBefore+2, customerRows, ws)
+	// Members still can't touch money on Free.
+	check("ended trial member", memberB, http.MethodPost, "/ledger", url.Values{"kind": {"expense"}, "category": {"Rent"}, "amount": {"9"}}, forbidden)
+	check("ended trial member", memberB, http.MethodPost, "/cash-drawer", url.Values{"action": {"open"}}, forbidden)
+	unchanged("ledger after ended-trial member attempts", 2, ledgerRows, ws)
 	// Billing stays reachable so the owner can subscribe, and the owner
 	// can still delete the business (here with the wrong name, so it stays).
 	check("ended trial owner", ownerB, http.MethodPost, "/billing/portal", nil, "->/billing")

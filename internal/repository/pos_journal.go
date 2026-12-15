@@ -21,7 +21,7 @@ func posAccounts(ctx context.Context, tx pgx.Tx, workspaceID int) (map[string]in
 	}
 	for _, account := range accounting.StarterCatalog() {
 		switch account.Code {
-		case "1100", "1150", "1160", "2130", "5100":
+		case "1100", "1150", "1160", "2130", "5100", "5190":
 			templates = append(templates, account)
 		}
 	}
