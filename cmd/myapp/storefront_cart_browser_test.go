@@ -181,7 +181,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	}
 	search("honey")
 	search("bagel")
-	step("browser Back", chromedp.NavigateBack())
+	step("browser Back", chromedp.Evaluate(`history.back()`, nil))
 	wait("the honey search again", `location.search.indexOf("q=honey") >= 0 && document.readyState === "complete"`)
 	var kept string
 	step("read the search box", chromedp.Value(`#shop-q`, &kept, chromedp.ByQuery))
