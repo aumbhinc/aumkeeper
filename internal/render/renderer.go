@@ -398,6 +398,8 @@ type InvoicesView struct {
 	// Methods and Today fill the record-payment form.
 	Methods []PaymentMethodOption
 	Today   string // YYYY-MM-DD
+	// PaymentKey is the record-payment form's one-time key.
+	PaymentKey string
 
 	// MailOn is set when invoices can be emailed from this server;
 	// AutoReminders when this business has automatic overdue reminders on.

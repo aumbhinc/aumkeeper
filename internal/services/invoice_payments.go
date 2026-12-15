@@ -21,6 +21,9 @@ type PaymentInput struct {
 	Method    string    // a domain.PaymentMethods key
 	Reference string
 	Note      string
+	// RequestKey is the form's one-time key: the same key twice records one
+	// payment. Empty skips the repeat check.
+	RequestKey string
 }
 
 // PaymentErrors maps payment form fields to messages.
@@ -74,15 +77,22 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, workspaceID, invoice
 	if utf8.RuneCountInString(note) > 500 {
 		errs["note"] = "Keep the note under 500 characters."
 	}
+	if key := in.RequestKey; key != "" && !validInvoicePaymentKey(key) {
+		errs["request_key"] = "This form expired. Reload the page and try again."
+	}
 	if len(errs) > 0 {
 		return domain.Invoice{}, errs
 	}
 	inv, err := s.repo.AddPayment(ctx, workspaceID, invoiceID, domain.InvoicePayment{
-		PaidOn: paidOn, Amount: amount, Method: in.Method, Reference: ref, Note: note, RecordedBy: by.Email,
+		PaidOn: paidOn, Amount: amount, Method: in.Method, Reference: ref, Note: note, RecordedBy: by.Email, RequestKey: in.RequestKey,
 	}, by.ID)
 	switch {
 	case errors.Is(err, repository.ErrStatusChange):
 		return domain.Invoice{}, ErrInvoiceClosed
+	case errors.Is(err, repository.ErrPaymentKeyChanged):
+		return domain.Invoice{}, PaymentErrors{"request_key_used": "This form was already used for a different payment."}
+	case errors.Is(err, repository.ErrPaymentKey):
+		return domain.Invoice{}, PaymentErrors{"request_key": "This form expired. Reload the page and try again."}
 	case errors.Is(err, repository.ErrOverpayment):
 		return domain.Invoice{}, PaymentErrors{"amount": "That's more than the balance due. Enter the balance or less."}
 	}
@@ -114,4 +124,18 @@ func ParseAmount(s string) float64 {
 		return 0
 	}
 	return v
+}
+
+// validInvoicePaymentKey accepts a 16 to 64 character key of letters, digits,
+// dashes and underscores, like the stock receipt form's.
+func validInvoicePaymentKey(k string) bool {
+	if len(k) < 16 || len(k) > 64 {
+		return false
+	}
+	for _, c := range k {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
