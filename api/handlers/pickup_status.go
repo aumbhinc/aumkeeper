@@ -111,6 +111,13 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		pay = "Nothing is left to pay."
 	}
 	switch s.Stage {
+	case "accepted":
+		v.Step, v.Title = 1, "Accepted"
+		v.Message = store.DisplayName + " accepted your order."
+		if s.EstimateAt != nil {
+			v.Message += " It should be ready about " + s.EstimateAt.In(loc).Format("3:04 PM") + "."
+		}
+		v.Next = "Wait for the store to mark it ready before you go. " + pay
 	case "preparing":
 		v.Step, v.Title = 2, "Being prepared"
 		v.Message = store.DisplayName + " is getting your order ready."
@@ -125,6 +132,9 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	case "cancelled":
 		v.Step, v.Title = 0, "Cancelled"
 		v.Message = "This order was cancelled. You will not be charged for it."
+		if s.DeclineReason != "" {
+			v.Message = "The store couldn't take this order: " + s.DeclineReason + ". You will not be charged for it."
+		}
 		v.Next = "Contact the store if you think this is a mistake."
 	default:
 		v.Step, v.Title = 1, "Received"

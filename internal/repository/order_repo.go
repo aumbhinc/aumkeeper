@@ -31,6 +31,12 @@ var ErrStatusChange = errors.New("status cannot change")
 // ErrPickupHandoffRequired directs online fulfillment through the pickup workflow.
 var ErrPickupHandoffRequired = errors.New("online pickups must be collected in the pickup queue")
 
+// ErrPickupDeclineRequired means an online pickup order can only be
+// cancelled by declining it under the pickup contract (#524, #760): an
+// owner or admin, a stage that allows it, and a reason the customer sees.
+// SetStatus changes nothing; use PickupWorkflowRepository.Transition.
+var ErrPickupDeclineRequired = errors.New("online pickups are cancelled by declining them")
+
 // ErrOrderInvoiced is returned when cancelling an order that has an
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
@@ -674,6 +680,11 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	} else if err != nil {
 		return fmt.Errorf("lock order: %w", err)
 	}
+	// Checked before the open-status test so a repeated cancel of a
+	// declined pickup also goes to the decline path, which replays it.
+	if status == domain.OrderStatusCancelled && channel == domain.OrderChannelOnlinePickup {
+		return ErrPickupDeclineRequired
+	}
 	if current != domain.OrderStatusOpen {
 		return ErrStatusChange
 	}
@@ -682,57 +693,7 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	}
 
 	if status == domain.OrderStatusCancelled {
-		var invoiced bool
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
-			orderID).Scan(&invoiced); err != nil {
-			return fmt.Errorf("check invoice: %w", err)
-		}
-		if invoiced {
-			return ErrOrderInvoiced
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-			WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
-		if err != nil {
-			return fmt.Errorf("restock: %w", err)
-		}
-		back := map[int]int{}
-		var pids []int
-		for rows.Next() {
-			var pid, n int
-			if err := rows.Scan(&pid, &n); err != nil {
-				rows.Close()
-				return fmt.Errorf("restock: %w", err)
-			}
-			back[pid] = n
-			pids = append(pids, pid)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("restock: %w", err)
-		}
-		for _, pid := range pids {
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
-				return fmt.Errorf("lock product: %w", err)
-			}
-			if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE tasks SET status = $3, cancel_reason = 'Pickup order cancelled',
-				cancelled_at = NOW(), updated_at = NOW()
-			WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
-		`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
-			return fmt.Errorf("cancel pickup task: %w", err)
-		}
-		// Tell an online pickup customer, and drop emails that are now
-		// wrong (#529). Counter orders have no pickup emails.
-		if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
-			return fmt.Errorf("suppress pickup email: %w", err)
-		}
-		if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
+		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
 			return err
 		}
 	}
@@ -741,4 +702,65 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 		return fmt.Errorf("set status: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// cancelOrderTx does what cancelling an open order needs before its status
+// changes: refuse an invoiced order, put its stock back once, cancel its
+// pickup task, and tell an online pickup customer. The caller holds the
+// order row lock and sets the status.
+func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
+	var invoiced bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
+		orderID).Scan(&invoiced); err != nil {
+		return fmt.Errorf("check invoice: %w", err)
+	}
+	if invoiced {
+		return ErrOrderInvoiced
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
+		WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+	if err != nil {
+		return fmt.Errorf("restock: %w", err)
+	}
+	back := map[int]int{}
+	var pids []int
+	for rows.Next() {
+		var pid, n int
+		if err := rows.Scan(&pid, &n); err != nil {
+			rows.Close()
+			return fmt.Errorf("restock: %w", err)
+		}
+		back[pid] = n
+		pids = append(pids, pid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("restock: %w", err)
+	}
+	for _, pid := range pids {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
+			return fmt.Errorf("lock product: %w", err)
+		}
+		if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE tasks SET status = $3, cancel_reason = 'Pickup order cancelled',
+			cancelled_at = NOW(), updated_at = NOW()
+		WHERE workspace_id = $1 AND pickup_order_id = $2 AND status IN ($4, $5, $6)
+	`, workspaceID, orderID, domain.TaskCancelled, domain.TaskTodo, domain.TaskInProgress, domain.TaskSubmitted); err != nil {
+		return fmt.Errorf("cancel pickup task: %w", err)
+	}
+	// Tell an online pickup customer, and drop emails that are now
+	// wrong (#529). Counter orders have no pickup emails.
+	if err := suppressStalePickupMail(ctx, tx, orderID); err != nil {
+		return fmt.Errorf("suppress pickup email: %w", err)
+	}
+	if _, err := EnqueuePickupMail(ctx, tx, orderID, PickupEventCancelled); err != nil {
+		return err
+	}
+	return nil
 }

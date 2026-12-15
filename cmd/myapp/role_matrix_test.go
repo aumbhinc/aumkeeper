@@ -27,9 +27,9 @@ import (
 // Roles: the owner, an admin and a member of business A, a staff member
 // signed in with a PIN on A's store device, the owner of business B using
 // A's record IDs, and AumKeeper staff (ADMIN_EMAILS). The same checks run
-// again after A's trial ends: on Free reads and downloads stay open and
-// owners and admins keep saving (#730). Every refused save is also checked
-// in the database.
+// again after A's trial ends: on Free (#730) reads and downloads stay open
+// and owners and admins keep saving their manual work.
+// Every refused save is also checked in the database.
 func TestRoleMatrix(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -37,6 +37,9 @@ func TestRoleMatrix(t *testing.T) {
 	}
 	t.Setenv("STORE_PIN_KEY", "test-store-pin-key-0123456789abcdef")
 	t.Setenv("ADMIN_EMAILS", "platform@matrix.test")
+	// Invitation links need a base URL, and a captured mailer lets an
+	// invitation really be sent, so a refused invite can't pass as "mail".
+	t.Setenv("BASE_URL", "https://app.test")
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_role_matrix")
 	if err := db.Migrate(ctx, pool); err != nil {
@@ -107,7 +110,7 @@ func TestRoleMatrix(t *testing.T) {
 
 	// Sessions are made directly, as the email link would.
 	sessions := 0
-	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
+	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, &captureMailer{}), false)
 	signedIn := func(u domain.User) *browser {
 		t.Helper()
 		sessions++
@@ -272,40 +275,92 @@ func TestRoleMatrix(t *testing.T) {
 	unchanged("A's invoice payments after store attempts", paid, payments, inv.ID)
 	unchanged("invitations after store attempts", 0, invites, ws)
 
-	// A's trial ends and it is on Free (#730). Reads and downloads stay
-	// open for everyone (members still can't see money), and owners and
-	// admins keep saving: Free's manual work never locks.
+	// A's trial ends. On Free forever (#730, superseding #639's read-only
+	// state) reads and downloads stay open for everyone (members still
+	// can't see money), and owners and admins keep saving manual work: no
+	// save is sent to /dashboard?plan=ended. Roles still apply.
 	exec(`UPDATE subscriptions SET status = 'trialing', trial_ends_at = NOW() - INTERVAL '1 minute' WHERE workspace_id = $1`, ws)
+	exec(`UPDATE entitlement_grants SET starts_at = NOW() - INTERVAL '40 days', ends_at = NOW() - INTERVAL '1 second' WHERE workspace_id = $1`, ws)
 	readAll("ended trial")
+	// Each save gets the same answer it gets during the trial, and the
+	// database shows it landed. A 403, a 500 or a plan=ended redirect fails.
+	saved := func(who string, b *browser, path string, form url.Values, want string) {
+		t.Helper()
+		check("ended trial "+who, b, http.MethodPost, path, form, want)
+	}
+	lastID := func(sql string, args ...any) string {
+		t.Helper()
+		return newID(`SELECT COALESCE(max(id), 0) FROM `+sql, args...)
+	}
+
+	// Ledger: each adds an entry; the owner deletes the original, the
+	// admin deletes the owner's new one.
+	expense := url.Values{"kind": {"expense"}, "category": {"Rent"}, "amount": {"9"}, "date": {today.Format(time.DateOnly)}}
+	saved("owner", ownerB, "/ledger", expense, "->/ledger?done=added")
+	ownerEntry := lastID(`ledger_entries WHERE workspace_id = $1`, ws)
+	saved("admin", adminB, "/ledger", expense, "->/ledger?done=added")
+	unchanged("ledger after ended-trial adds", 3, ledgerRows, ws)
+	saved("owner", ownerB, "/ledger/"+ledgerID+"/delete", nil, "->/ledger?done=deleted")
+	saved("admin", adminB, "/ledger/"+ownerEntry+"/delete", nil, "->/ledger?done=deleted")
+	unchanged("ledger after ended-trial deletes", 1, ledgerRows, ws)
+
+	// Team: each sends an invitation.
+	saved("owner", ownerB, "/team/invite", url.Values{"email": {"late-owner@matrix.test"}, "role": {"member"}}, "->/team?msg=sent")
+	saved("admin", adminB, "/team/invite", url.Values{"email": {"late-admin@matrix.test"}, "role": {"member"}}, "->/team?msg=sent")
+	unchanged("invitations after the trial ended", 2, invites, ws)
+
+	// Customers: each adds one.
 	customerRows := `SELECT count(*) FROM customers WHERE workspace_id = $1`
 	customersBefore := count(customerRows, ws)
-	for _, w := range []struct {
-		path string
-		form url.Values
-	}{
-		{"/ledger", url.Values{"kind": {"expense"}, "category": {"Rent"}, "amount": {"9"}, "date": {today.Format(time.DateOnly)}}},
-		{"/team/invite", url.Values{"email": {"late@matrix.test"}, "role": {"member"}}},
-		{"/addcustomer", url.Values{"firstName": {"Late"}, "lastName": {"Customer"}}},
-		{"/invoices/" + invoiceID + "/payments", url.Values{"amount": {"1.00"}, "method": {"cash"}}},
-		{"/cash-drawer", url.Values{"action": {"open"}}},
-		{"/payroll", nil},
-	} {
-		for who, b := range map[string]*browser{"ended trial owner": ownerB, "ended trial admin": adminB} {
-			rec := b.do(http.MethodPost, w.path, w.form)
-			if rec.Code == http.StatusPaymentRequired || strings.Contains(rec.Header().Get("Location"), "plan=ended") {
-				t.Errorf("%s POST %s: Free blocked a manual save (%d %s)", who, w.path, rec.Code, rec.Header().Get("Location"))
-			}
-		}
+	saved("owner", ownerB, "/addcustomer", url.Values{"firstName": {"Late"}, "lastName": {"Owner"}}, "->/customers?customer=")
+	saved("admin", adminB, "/addcustomer", url.Values{"firstName": {"Late"}, "lastName": {"Admin"}}, "->/customers?customer=")
+	unchanged("customers after the trial ended", customersBefore+2, customerRows, ws)
+
+	// Invoice payments: each records one; the owner removes the original,
+	// the admin removes the owner's new one.
+	cash := url.Values{"amount": {"1.00"}, "method": {"cash"}}
+	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	ownerPayment := lastID(`invoice_payments WHERE invoice_id = $1`, inv.ID)
+	saved("admin", adminB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	unchanged("invoice payments after ended-trial payments", paid+2, payments, inv.ID)
+	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments/"+paymentID+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")
+	saved("admin", adminB, "/invoices/"+invoiceID+"/payments/"+ownerPayment+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")
+	unchanged("invoice payments after ended-trial removals", paid, payments, inv.ID)
+
+	// Invoice status: each voids an invoice of its own.
+	order2, err := orders.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: carl.ID, Items: []domain.OrderItem{{ProductID: saffron.ID, Quantity: 1}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if after := count(ledgerRows, ws); after != 3 {
-		t.Errorf("ledger on Free: %d rows, want 3", after)
+	inv2, err := invoices.CreateInvoice(ctx, ws, order2.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if after := count(customerRows, ws); after != customersBefore+2 {
-		t.Errorf("customers on Free: %d, want %d", after, customersBefore+2)
-	}
-	if after := count(payments, inv.ID); after != paid+2 {
-		t.Errorf("invoice payments on Free: %d, want %d", after, paid+2)
-	}
+	invoice2ID := itoa(inv2.ID)
+	void := url.Values{"status": {"void"}}
+	saved("owner", ownerB, "/invoices/"+invoiceID+"/status", void, "->/invoices?id="+invoiceID+"&done=void")
+	saved("admin", adminB, "/invoices/"+invoice2ID+"/status", void, "->/invoices?id="+invoice2ID+"&done=void")
+	unchanged("voided invoices after the trial ended", 2, `SELECT count(*) FROM invoices WHERE workspace_id = $1 AND id IN ($2, $3) AND status = 'void'`, ws, inv.ID, inv2.ID)
+
+	// Cash drawer: the owner opens yesterday's drawer, the admin pays in.
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	saved("owner", ownerB, "/cash-drawer", url.Values{"action": {"open"}, "date": {day}, "token": {"late-open"}, "amount": {"100"}}, "->/cash-drawer?date="+day)
+	saved("admin", adminB, "/cash-drawer", url.Values{"action": {"paid_in"}, "date": {day}, "token": {"late-in"}, "amount": {"5"}, "note": {"Float top-up"}}, "->/cash-drawer?date="+day)
+	unchanged("cash drawer days after the trial ended", 1, `SELECT count(*) FROM cash_drawer_days WHERE workspace_id = $1`, ws)
+	unchanged("cash drawer movements after the trial ended", 1, `SELECT count(*) FROM cash_drawer_movements WHERE workspace_id = $1`, ws)
+
+	// Payroll: each saves a pay run for a different past week.
+	monday := today.UTC().AddDate(0, 0, -((int(today.UTC().Weekday()) + 6) % 7))
+	payRuns := `SELECT count(*) FROM payroll_runs WHERE workspace_id = $1`
+	runsBefore := count(payRuns, ws)
+	saved("owner", ownerB, "/payroll", url.Values{"start": {monday.AddDate(0, 0, -21).Format(time.DateOnly)}, "weeks": {"1"}}, "->/payroll?id=")
+	saved("admin", adminB, "/payroll", url.Values{"start": {monday.AddDate(0, 0, -28).Format(time.DateOnly)}, "weeks": {"1"}}, "->/payroll?id=")
+	unchanged("pay runs after the trial ended", runsBefore+2, payRuns, ws)
+
+	// Members still can't touch money on Free.
+	check("ended trial member", memberB, http.MethodPost, "/ledger", url.Values{"kind": {"expense"}, "category": {"Rent"}, "amount": {"9"}}, forbidden)
+	check("ended trial member", memberB, http.MethodPost, "/cash-drawer", url.Values{"action": {"open"}}, forbidden)
+	unchanged("ledger after ended-trial member attempts", 1, ledgerRows, ws)
 	// Billing stays reachable so the owner can subscribe, and the owner
 	// can still delete the business (here with the wrong name, so it stays).
 	check("ended trial owner", ownerB, http.MethodPost, "/billing/portal", nil, "->/billing")

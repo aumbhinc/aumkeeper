@@ -684,7 +684,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("/products/import", importProducts)
 		mux.Handle("/products/import/", importProducts)
 	}
-	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()))
+	var pickupRepo *repository.PickupWorkflowRepository
+	if pool != nil {
+		pickupRepo = repository.NewPickupWorkflowRepository(repository.New(pool))
+	}
+	ordersHandler := protect(handlers.NewOrdersHandler(renderer, orderService, customerService, productService, config.Location()).WithPickups(pickupRepo))
 	mux.Handle("/orders", ordersHandler)
 	mux.Handle("/orders/", ordersHandler)
 	// Order lookup and history: more specific than /orders/, so it is routed first.
@@ -695,10 +699,6 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	timelineHandler := protect(handlers.NewOrderTimelineHandler(renderer, orderTimelineService, config.Location()))
 	mux.Handle("GET /orders/find", timelineHandler)
 	mux.Handle("GET /orders/{id}/timeline", timelineHandler)
-	var pickupRepo *repository.PickupWorkflowRepository
-	if pool != nil {
-		pickupRepo = repository.NewPickupWorkflowRepository(repository.New(pool))
-	}
 	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)

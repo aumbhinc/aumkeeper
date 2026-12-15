@@ -177,7 +177,7 @@ a.fact span{color:var(--action)}
 /* Toast */
 .toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;background:var(--text);color:var(--surface);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:var(--shadow);transition:opacity .3s,transform .4s var(--ease);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.toast.error{background:rgba(215,0,21,.94)}
+.toast.error{background:var(--problem);color:var(--on-status)}
 @media (min-width:1024px){ .toast{bottom:32px} }
 
 @media (prefers-reduced-motion: reduce){
@@ -349,7 +349,7 @@ a.fact span{color:var(--action)}
             {{ else if ne .Status "cancelled" }}
             <form method="POST" action="/invoices"><input type="hidden" name="order" value="{{ .ID }}"><button class="btn" type="submit">{{ icon "receipt" }}Create invoice</button></form>
             {{ end }}
-            {{ if .Open }}
+            {{ if and .Open (not .Online) }}{{/* online pickups are declined, with a reason, in the pickup queue (issue 760) */}}
             <form method="POST" action="/orders/{{ .ID }}/status" data-review="Cancel {{ .Code }}? Its items go back into stock and the order can't be reopened." data-review-confirm="Cancel {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="cancelled"><button class="btn danger" type="submit">Cancel order</button></form>
             {{ end }}
           </div>

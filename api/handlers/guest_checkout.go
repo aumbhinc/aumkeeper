@@ -35,6 +35,25 @@ type guestCheckoutView struct {
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
+	// After a refused submit (#528): what was typed, what to fix, and why
+	// the totals need a fresh look.
+	Form    checkoutForm
+	Errors  []checkoutFieldError
+	Changed string
+}
+
+type checkoutForm struct{ Name, Email, Phone string }
+
+type checkoutFieldError struct{ Field, Message string }
+
+// HasError reports whether field has a problem, for aria-invalid.
+func (v guestCheckoutView) HasError(field string) bool {
+	for _, e := range v.Errors {
+		if e.Field == field {
+			return true
+		}
+	}
+	return false
 }
 
 func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]byte) http.Handler {
@@ -65,67 +84,85 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		items := readCartCookie(r, store.WorkspaceID)
-		if len(items) == 0 {
-			http.Redirect(w, r, "/shop/"+slug+"/cart", http.StatusSeeOther)
+		view, ok := checkoutPage(w, r, db, store, submit, key)
+		if !ok {
 			return
 		}
-		view := guestCheckoutView{
-			Slug: slug, StoreName: store.DisplayName, Pickup: store.PickupDetails(),
-			CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
+		renderCheckout(w, http.StatusOK, view)
+	})
+}
+
+// renderCheckout writes the checkout page.
+func renderCheckout(w http.ResponseWriter, status int, view guestCheckoutView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = commercePages.ExecuteTemplate(w, "guest_checkout.html", view)
+}
+
+// checkoutPage prices the cart in r against current prices, stock and tax
+// and signs a fresh quote. When ok is false it has already answered (an
+// empty cart, a changed cart or an error).
+func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.CommerceDB, store repository.Storefront, submit bool, key []byte) (guestCheckoutView, bool) {
+	slug := store.Slug
+	items := readCartCookie(r, store.WorkspaceID)
+	if len(items) == 0 {
+		http.Redirect(w, r, "/shop/"+slug+"/cart", http.StatusSeeOther)
+		return guestCheckoutView{}, false
+	}
+	view := guestCheckoutView{
+		Slug: slug, StoreName: store.DisplayName, Pickup: store.PickupDetails(),
+		CanSubmit: submit && len(key) >= 32 && store.PickupLocationReady(),
+	}
+	for _, item := range items {
+		line := cartLine{ID: item.ID, Quantity: item.Quantity}
+		var stock int
+		err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
+			renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
+			return view, false
 		}
-		for _, item := range items {
-			line := cartLine{ID: item.ID, Quantity: item.Quantity}
-			var stock int
-			err := db.QueryRow(r.Context(), `SELECT p.name,(p.online_price*100)::bigint,p.stock_quantity FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL AND p.online_pickup`, slug, store.WorkspaceID, item.ID).Scan(&line.Name, &line.Price, &stock)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && stock < item.Quantity) {
-				renderShopMessage(w, http.StatusConflict, "Something in your cart changed", "An item can't be picked up in that quantity any more.", "/shop/"+slug+"/cart", "Review your cart")
-				return
-			}
-			if err != nil {
-				http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			line.Total = line.Price * int64(line.Quantity)
-			view.Subtotal += line.Total
-			view.Lines = append(view.Lines, line)
-		}
-		var rate float64
-		if err := db.QueryRow(r.Context(), `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate); err != nil {
-			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if view.Subtotal > 999999999999 {
-			http.Error(w, "Order exceeds checkout limit", http.StatusBadRequest)
-			return
-		}
-		unitPrices := make([]int64, 0, len(view.Lines))
-		prices := make([]domain.PriceLine, 0, len(view.Lines))
-		for _, line := range view.Lines {
-			unitPrices = append(unitPrices, line.Price)
-			prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
-		}
-		_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
 		if err != nil {
 			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
-			return
+			return view, false
 		}
-		view.Tax, view.Total = totals.Tax, totals.Total
-		if len(key) >= 32 {
-			view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
-			if err != nil {
-				http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
-				return
-			}
+		line.Total = line.Price * int64(line.Quantity)
+		view.Subtotal += line.Total
+		view.Lines = append(view.Lines, line)
+	}
+	var rate float64
+	if err := db.QueryRow(r.Context(), `SELECT sales_tax_rate::float8 FROM workspaces WHERE id=$1`, store.WorkspaceID).Scan(&rate); err != nil {
+		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+		return view, false
+	}
+	if view.Subtotal > 999999999999 {
+		http.Error(w, "Order exceeds checkout limit", http.StatusBadRequest)
+		return view, false
+	}
+	unitPrices := make([]int64, 0, len(view.Lines))
+	prices := make([]domain.PriceLine, 0, len(view.Lines))
+	for _, line := range view.Lines {
+		unitPrices = append(unitPrices, line.Price)
+		prices = append(prices, domain.PriceLine{UnitCents: line.Price, Quantity: line.Quantity})
+	}
+	_, totals, err := domain.PriceSale(prices, domain.Discount{}, rate, false)
+	if err != nil {
+		http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+		return view, false
+	}
+	view.Tax, view.Total = totals.Tax, totals.Total
+	if len(key) >= 32 {
+		view.Quote, err = signCheckoutQuote(key, checkoutQuote{WorkspaceID: store.WorkspaceID, Slug: slug, Items: items, Total: view.Total, UnitPrices: unitPrices, Tax: view.Tax}, time.Now())
+		if err != nil {
+			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+			return view, false
 		}
-		if view.Quote == "" {
-			view.CanSubmit = false
-		}
-		if view.CanSubmit {
-			p := pickupFor(r, db, store)
-			view.CanSubmit, view.PickupNotice, view.PickupReady = p.Open, p.Notice, p.Ready
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = commercePages.ExecuteTemplate(w, "guest_checkout.html", view)
-	})
+	}
+	if view.Quote == "" {
+		view.CanSubmit = false
+	}
+	if view.CanSubmit {
+		p := pickupFor(r, db, store)
+		view.CanSubmit, view.PickupNotice, view.PickupReady = p.Open, p.Notice, p.Ready
+	}
+	return view, true
 }

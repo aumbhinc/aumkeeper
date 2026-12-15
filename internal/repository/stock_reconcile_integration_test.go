@@ -169,12 +169,17 @@ func TestStockReconcilesAcrossCounterAndPickup(t *testing.T) {
 		t.Fatalf("retry took stock twice: bread %d", stock(bread))
 	}
 
-	// Cancelling puts stock back exactly once; a second cancel is refused.
-	if err := orders.SetStatus(ctx, ws.ID, placed.ID, domain.OrderStatusCancelled); err != nil {
+	// Cancelling (an online pickup is declined, #760) puts stock back
+	// exactly once; a second decline is refused.
+	if err := orders.SetStatus(ctx, ws.ID, placed.ID, domain.OrderStatusCancelled); !errors.Is(err, ErrPickupDeclineRequired) {
+		t.Fatalf("cancel outside the decline contract: %v", err)
+	}
+	pickups := NewPickupWorkflowRepository(New(pool))
+	if _, err := pickups.Transition(ctx, ws.ID, placed.ID, PickupAction{Action: "decline", Version: 0, EventKey: "reconcile-decline-" + suffix, Reason: "Out of bread"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := orders.SetStatus(ctx, ws.ID, placed.ID, domain.OrderStatusCancelled); !errors.Is(err, ErrStatusChange) {
-		t.Fatalf("second cancel: %v", err)
+	if _, err := pickups.Transition(ctx, ws.ID, placed.ID, PickupAction{Action: "decline", Version: 1, EventKey: "reconcile-again-" + suffix, Reason: "Again"}); !errors.Is(err, ErrStatusChange) {
+		t.Fatalf("second decline: %v", err)
 	}
 	if stock(bread) != 3 {
 		t.Fatalf("cancel restocked wrongly: bread %d", stock(bread))

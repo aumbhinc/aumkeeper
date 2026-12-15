@@ -754,6 +754,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// Today is the business's calendar day (YYYY-MM-DD) in its own time
+	// zone, so the sale screen doesn't treat today as another date when
+	// the device's clock is in a different zone.
+	Today string
 	// Methods are the ways a sale can be paid, most common first.
 	Methods []PaymentMethodOption
 
@@ -1581,8 +1585,14 @@ type ProductDetailView struct {
 	LowStock   bool
 	OutOfStock bool
 	Reasons    []Choice
-	Movements  []MovementRow
-	Events     []EventRow
+	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
+	// pack sizes a delivery can be counted in. Receipt explains the
+	// delivery just recorded.
+	ReceiptKey   string
+	ReceivePacks []ReceivePack
+	Receipt      *ReceiptView
+	Movements    []MovementRow
+	Events       []EventRow
 
 	Sales []SalesRow
 
@@ -1593,6 +1603,28 @@ type ProductDetailView struct {
 	Error  string
 	// Section names the part of the page an error belongs to.
 	Section string
+}
+
+// ReceivePack is a pack size a delivery can be counted in.
+type ReceivePack struct {
+	ID    int
+	Name  string
+	Units int
+}
+
+// ReceiptView explains a delivery just received on the product page.
+type ReceiptView struct {
+	Again                   bool // the form was sent twice: nothing new was added
+	Counted                 string
+	Units                   int
+	Unit                    string
+	StockBefore, StockAfter int
+	VendorRef               string
+	ReorderLevel            int
+	StillLow                bool
+	HasCost                 bool
+	UnitCost                float64
+	CostBefore, CostAfter   float64
 }
 
 // ProductOnlineView is the product page's online store section.

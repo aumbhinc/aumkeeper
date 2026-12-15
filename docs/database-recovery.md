@@ -83,6 +83,37 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 
 Stop affected writes as appropriate, preserve evidence, notify the owner, identify the last trustworthy recovery point, restore separately, validate, and obtain explicit approval before switching production traffic. Assess transactions after the recovery point and reconcile them. Never overwrite the original database or blindly roll back schema migrations.
 
+## Reopening after a restore: safe restart sequence (#548)
+
+`TestRestoreDrill` (`internal/pickupmail/restore_drill_test.go`) rehearses this on every CI run with synthetic data. It dumps with `pg_dump`, restores into an isolated database and restarts the email worker against a fake provider. It proves four things:
+
+- data matches the moment of the backup;
+- queued emails are sent once;
+- emails that were sent, or whose outcome is unknown, are not sent again;
+- no order or stock change is replayed.
+
+It also proves that an interruption before commit leaves nothing behind, and that a shopper retrying a committed checkout gets the same order.
+
+The drill takes its before-backup snapshot with the email worker stopped. The worker is not limited to one business: each run sends every business's due email. While it runs, the queue changes between the snapshot and the dump, and the exact comparison stops meaning anything. Use the same rule in a real rehearsal: record the step 2 totals while nothing is writing, or compare against the snapshot's own point in time.
+
+Use `pg_dump` and `pg_restore` from the same major version as the server. A newer `pg_restore` writes settings an older server rejects, and an older `pg_dump` refuses to dump a newer server. CI runs Postgres 18, like production, so the drill uses the same 18 tools a logical dump of production needs.
+
+**Owner:** the owner decides when to reopen. Engineering prepares the restored copy and the evidence.
+
+**Withhold traffic** (keep the app scaled to 0, or keep `DATABASE_URL` on the old database) until all of these hold:
+
+1. The totals query in step 2 above matches the evidence from the backup point, and `unbalanced_cents` is 0 or empty.
+2. `SELECT max(version) FROM schema_migrations` matches the code you will run. Otherwise, deploy the matching release first.
+3. Work recorded after the backup point is listed: card payments in Stripe, in-person payments, and orders customers were told about. Each needs a person to re-enter it or reconcile it. Nothing is replayed automatically.
+4. Pickup emails left in `failed` with reason `unconfirmed` have been checked by a person. Re-send one from the order page only if the customer did not get it.
+
+**Restart in this order:**
+
+1. Point one machine at the restored database with `fly scale count 1`, and check `/readyz`.
+2. Watch `fly logs` for one minute. The email worker sends only emails that were queued and are still fresh. Emails older than `repository.PickupMailMaxAge` expire instead of going out late.
+3. Sign in with a test account, open the dashboard and one order, then scale back to 2 machines.
+4. Tell affected businesses what to re-enter, using the templates in `docs/incident-playbook.md`.
+
 ## Evidence template
 
 - Database service/type and backup schedule:
