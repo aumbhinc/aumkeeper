@@ -127,6 +127,8 @@ type RenderData struct {
 	ShiftReview ShiftReviewView
 	// StaffReview is the weekly staff review for managers (#430).
 	StaffReview StaffReviewView
+	// Launch is the seven-day launch guide (#387).
+	Launch LaunchView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
