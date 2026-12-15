@@ -49,6 +49,15 @@
         </dl>
     </section>
 
+    {{ if or .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}
+    <section class="commerce-card commerce-stack" aria-labelledby="pickup-where">
+        <h2 id="pickup-where">Pickup at {{ .Store.DisplayName }}</h2>
+        {{ with .Store.PickupAddress }}<p style="white-space:pre-line">{{ . }}</p>{{ end }}
+        {{ with .Store.ArrivalInstructions }}<p style="white-space:pre-line">{{ . }}</p>{{ end }}
+        {{ with .Store.PublicPhone }}<p>Phone: {{ . }}</p>{{ end }}
+    </section>
+    {{ end }}
+
     <p class="commerce-muted">Placed {{ .PlacedAt }}. Last update {{ .UpdatedAt }}.{{ if .Refresh }} This page checks for updates every minute.{{ end }}</p>
     {{ if not .Terminal }}<a class="commerce-button commerce-wide" href="{{ .RefreshLink }}" data-check>Check for updates</a>{{ end }}
 
