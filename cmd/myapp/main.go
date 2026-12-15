@@ -514,13 +514,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
-	// Aum drafts field values on every page (#604): on whenever a Claude key
-	// is set, unless AUM_GUIDE=off. Tight per-visitor and daily limits.
-	if render.AumDrafting() {
-		guide := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	// Aum drafts field values on workspace pages (#604): on whenever a
+	// Claude key is set, unless AUM_GUIDE=off. It reaches the model, so it
+	// is part of Intelligent like the rest of Aum (#730, #761): a signed-in
+	// workspace and the Aum entitlement are checked on the server before
+	// the limits and the model. Without a database there is no workspace
+	// or plan to check, so the route is not mounted at all.
+	if render.AumDrafting() && pool != nil {
+		guideEnts := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
-		mux.Handle("POST /assistant/guide", httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(guide, budget)))
+		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget))
+		mux.Handle("POST /assistant/guide", protect(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
 	mux.Handle("GET /assistant/practice/", protect(practice))
@@ -914,6 +919,11 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // newAssistantModel builds the assistant's model; tests swap it for a
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+}
+
+// newGuideModel builds the model that drafts field values; tests swap it.
+var newGuideModel = func() handlers.GuideModel {
 	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 }
 

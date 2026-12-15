@@ -10,14 +10,15 @@
 // the page is visible, with a visible listening dot.
 //
 // Attributes on this script tag: data-mode (public, workspace, shop),
-// data-ai ("true" when field drafting may call /assistant/guide) and
+// data-ai ("true" when field drafting may call /assistant/guide: signed-in
+// workspaces only, and the server checks the plan on every request) and
 // data-endpoint (where general questions go; empty for local help).
 // Answers are written with textContent only, never as HTML.
 (() => {
   if (document.querySelector("aum-guide")) return;
   const script = document.currentScript;
   const mode = script?.dataset.mode || "public";
-  const ai = script?.dataset.ai === "true";
+  let ai = script?.dataset.ai === "true"; // turned off for this page once the server refuses the plan
   const endpoint = script?.dataset.endpoint || "";
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const WAKE_KEY = "aum-wake";
@@ -331,6 +332,15 @@
     const context = "Field: " + label(field) + ".\nCurrent value: " + (original || "(empty)") + "\nRequest: " + request;
     try {
       const res = await post("/assistant/guide", { question: context.slice(0, 600), draft: true });
+      // Free plan (402) or an account that cannot use Aum (403): the server
+      // refused before any model call. Say why and stop offering AI drafts.
+      if (res.status === 402 || res.status === 403) {
+        ai = false;
+        const r = await res.json().catch(() => ({}));
+        return say((r.message || "Drafting with AI is part of Intelligent.") + " You can still type or dictate the value here.");
+      }
+      // A session that ended is redirected to a page; never offer that as a draft.
+      if (res.redirected) return say("Sign in again to draft with Aum. You can still type or dictate.", "bad");
       const text = res.ok ? (await res.text()).trim() : "";
       if (!text) return say("I need a little more to go on. Say what it's for, or type it yourself.");
       propose(text);

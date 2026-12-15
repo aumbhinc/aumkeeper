@@ -1456,8 +1456,8 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=3" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
-			mode, AumDrafting() && !data.Account.Store, endpoint)
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}
 	w.Write(body)
@@ -2030,6 +2030,14 @@ type ShiftChangeView struct {
 // API key is set and AUM_GUIDE is not "off".
 func AumDrafting() bool {
 	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("AUM_GUIDE") != "off"
+}
+
+// aumDrafts reports whether this page may ask Aum to draft a field with AI.
+// POST /assistant/guide needs a signed-in workspace (#761), so public pages
+// and store logins never offer it. The plan is checked on the server for
+// every request; the script stops offering drafts once it is refused.
+func aumDrafts(acct AccountBar) bool {
+	return AumDrafting() && acct.Email != "" && acct.WorkspaceName != "" && !acct.Store
 }
 
 // aumSetup picks Aum's mode and where its general questions go: the command

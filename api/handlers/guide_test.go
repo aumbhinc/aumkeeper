@@ -68,7 +68,9 @@ func TestAumEndpoints(t *testing.T) {
 		want    string
 	}{
 		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop"}, `data-mode="workspace" data-ai="true" data-endpoint="/assistant/command"`},
-		{"public", render.AccountBar{}, `data-mode="public" data-ai="true" data-endpoint="/assistant/ask"`},
+		// Drafting needs a signed-in workspace (#761): never on public pages.
+		{"public", render.AccountBar{}, `data-mode="public" data-ai="false" data-endpoint="/assistant/ask"`},
+		{"signed in, no workspace yet", render.AccountBar{Email: "o@example.org"}, `data-ai="false"`},
 		{"store login", render.AccountBar{Email: "s@example.org", WorkspaceName: "Shop", Store: true}, `data-ai="false" data-endpoint=""`},
 	} {
 		rec := httptest.NewRecorder()
@@ -80,7 +82,7 @@ func TestAumEndpoints(t *testing.T) {
 	t.Setenv("PUBLIC_ASSISTANT", "off")
 	rec := httptest.NewRecorder()
 	r.OK(rec, "home", &render.RenderData{})
-	if !strings.Contains(rec.Body.String(), `data-mode="public" data-ai="true" data-endpoint=""`) {
+	if !strings.Contains(rec.Body.String(), `data-mode="public" data-ai="false" data-endpoint=""`) {
 		t.Error("PUBLIC_ASSISTANT=off should keep public questions local")
 	}
 }
