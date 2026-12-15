@@ -28,6 +28,16 @@ var Tools = []Tool{
 	{Name: "supplier_invoice", Autonomy: "read", Permission: "owner-admin", Intent: IntentSupplierInvoice, Endpoint: "POST /assistant/command"},
 	{Name: "gross_profit", Autonomy: "read", Permission: "owner-admin", Intent: IntentGrossProfit, Endpoint: "POST /assistant/command"},
 	{Name: "product_photo", Autonomy: "draft-approve", Permission: "signed-in", Endpoint: "POST /assistant/product-photo"},
+	// Business memory and profitability advice (#642, #652). Recommendations
+	// come from fixed rules over the business's records; a model writes no
+	// figure. Aum can only propose a memory; a person confirms, corrects or
+	// forgets it on /aum/memory.
+	{Name: "recall_business_context", Autonomy: "read", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "profit_recommendations", Autonomy: "read", Permission: "owner-admin", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "propose_memory", Autonomy: "draft-approve", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "outcome_report", Autonomy: "read", Permission: "owner-admin", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "watch_decision_outcome", Autonomy: "draft-approve", Permission: "owner-admin", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "measure_decision_outcome", Autonomy: "draft-approve", Permission: "owner-admin", Endpoint: "POST /assistant/tools/{tool}"},
 }
 
 // LookupTool returns the tool called name.

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,6 +49,27 @@ const (
 	StatusActive     = "active"
 	StatusSuperseded = "superseded"
 )
+
+// Basis says how sure the business is of a memory. Aum shows the
+// difference whenever it uses one: an assumption is never presented as a
+// fact.
+type Basis string
+
+const (
+	// BasisStated: the business says it is so.
+	BasisStated Basis = "stated"
+	// BasisAssumption: a belief or estimate the business has not checked.
+	BasisAssumption Basis = "assumption"
+)
+
+// MetricTargetMarginBps is an objective's number: the gross margin goal in
+// basis points (4000 is 40%). Aum compares it with the business's records.
+const MetricTargetMarginBps = "target_gross_margin_bps"
+
+// ProductRefPrefix starts a SourceRef that ties a memory to a catalog
+// product, as "product:123". Whether the product belongs to the business
+// is checked wherever the reference is used.
+const ProductRefPrefix = "product:"
 
 // Limits that bound storage and what one prompt can carry.
 const (
@@ -95,6 +117,24 @@ type Memory struct {
 	ExpiresAt  *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	Basis      Basis
+	// Metric and MetricValue are an objective's number; both empty when it
+	// has none.
+	Metric      string
+	MetricValue int64
+}
+
+// ProductID returns the catalog product the memory is tied to through its
+// SourceRef, or 0.
+func (m Memory) ProductID() int64 {
+	if !strings.HasPrefix(m.SourceRef, ProductRefPrefix) {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimPrefix(m.SourceRef, ProductRefPrefix), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // Private reports whether only one person can see the memory.
@@ -112,6 +152,29 @@ type New struct {
 	// execution id.
 	SourceRef string
 	ExpiresAt *time.Time
+	// Basis defaults to stated.
+	Basis Basis
+	// Metric is set only on an objective, with its value.
+	Metric      string
+	MetricValue int64
+}
+
+func validBasis(b Basis) bool { return b == BasisStated || b == BasisAssumption }
+
+// validMetric checks an objective's number. An empty metric needs a zero
+// value.
+func validMetric(kind Kind, metric string, value int64) error {
+	switch {
+	case metric == "" && value == 0:
+		return nil
+	case metric == "" || value == 0:
+		return fmt.Errorf("%w: a metric needs both a name and a value", ErrInvalid)
+	case kind != KindObjective:
+		return fmt.Errorf("%w: only an objective can carry a metric", ErrInvalid)
+	case metric == MetricTargetMarginBps && value >= 1 && value <= 9999:
+		return nil
+	}
+	return fmt.Errorf("%w: unknown metric or value out of range", ErrInvalid)
 }
 
 func validKind(k Kind) bool {
@@ -150,6 +213,15 @@ func (n New) validate(now time.Time) (New, error) {
 		return n, err
 	}
 	n.Content = c
+	if n.Basis == "" {
+		n.Basis = BasisStated
+	}
+	if !validBasis(n.Basis) {
+		return n, fmt.Errorf("%w: unknown basis %q", ErrInvalid, n.Basis)
+	}
+	if err := validMetric(n.Kind, n.Metric, n.MetricValue); err != nil {
+		return n, err
+	}
 	n.SourceRef = strings.TrimSpace(n.SourceRef)
 	if !utf8.ValidString(n.SourceRef) || strings.ContainsRune(n.SourceRef, 0) ||
 		utf8.RuneCountInString(n.SourceRef) > MaxSourceRefRunes {
@@ -169,6 +241,9 @@ type promptItem struct {
 	Text     string `json:"text"`
 	Source   Source `json:"recorded_by"`
 	Recorded string `json:"recorded_on"`
+	// Basis tells a model whether the business states this or only assumes
+	// it, so an assumption is not repeated as a fact.
+	Basis Basis `json:"basis"`
 }
 
 const (
@@ -202,7 +277,7 @@ func RenderForPrompt(ms []Memory, budget int) (string, int) {
 			scope = "private"
 		}
 		line, err := json.Marshal(promptItem{ID: m.ID, Kind: m.Kind, Scope: scope, Text: m.Content,
-			Source: m.Source, Recorded: m.CreatedAt.UTC().Format("2006-01-02")})
+			Source: m.Source, Recorded: m.CreatedAt.UTC().Format("2006-01-02"), Basis: m.Basis})
 		if err != nil {
 			dropped++
 			continue

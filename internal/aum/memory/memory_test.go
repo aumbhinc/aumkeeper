@@ -113,3 +113,51 @@ func TestRenderForPromptFiltersAndBudgets(t *testing.T) {
 		t.Errorf("dropped count missing:\n%s", out)
 	}
 }
+
+func TestBasisAndMetricValidation(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	goal := New{Kind: KindObjective, Content: "Reach a 40% gross margin", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: 4000}
+	got, err := goal.validate(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Basis != BasisStated {
+		t.Fatalf("basis defaults to stated, got %q", got.Basis)
+	}
+	for name, n := range map[string]New{
+		"unknown basis":         {Kind: KindPolicy, Content: "x", Source: SourcePerson, Basis: "fact"},
+		"metric on a decision":  {Kind: KindDecision, Content: "x", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: 4000},
+		"metric without value":  {Kind: KindObjective, Content: "x", Source: SourcePerson, Metric: MetricTargetMarginBps},
+		"value without metric":  {Kind: KindObjective, Content: "x", Source: SourcePerson, MetricValue: 4000},
+		"unknown metric":        {Kind: KindObjective, Content: "x", Source: SourcePerson, Metric: "revenue", MetricValue: 5},
+		"margin of zero":        {Kind: KindObjective, Content: "x", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: 0},
+		"margin of 100 percent": {Kind: KindObjective, Content: "x", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: 10000},
+		"margin below zero":     {Kind: KindObjective, Content: "x", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: -5},
+	} {
+		if _, err := n.validate(now); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+	if _, err := (New{Kind: KindPolicy, Content: "Pays suppliers on Fridays", Source: SourcePerson, Basis: BasisAssumption}).validate(now); err != nil {
+		t.Fatalf("an assumption is valid: %v", err)
+	}
+}
+
+func TestProductID(t *testing.T) {
+	for ref, want := range map[string]int64{"product:42": 42, "product:0": 0, "product:-3": 0, "product:x": 0, "": 0, "conversation:7": 0, "product:42 ": 0} {
+		if got := (Memory{SourceRef: ref}).ProductID(); got != want {
+			t.Errorf("ProductID(%q) = %d, want %d", ref, got, want)
+		}
+	}
+}
+
+func TestRenderShowsBasisSoAssumptionsAreNotFacts(t *testing.T) {
+	ms := []Memory{
+		{ID: 1, Kind: KindPolicy, Content: "We close on Mondays", Status: StatusActive, Source: SourcePerson, Basis: BasisStated},
+		{ID: 2, Kind: KindPreference, Content: "Lunch is probably our slowest hour", Status: StatusActive, Source: SourcePerson, Basis: BasisAssumption},
+	}
+	out, n := RenderForPrompt(ms, 0)
+	if n != 2 || !strings.Contains(out, `"basis":"stated"`) || !strings.Contains(out, `"basis":"assumption"`) {
+		t.Fatalf("basis missing from the prompt block (%d included):\n%s", n, out)
+	}
+}

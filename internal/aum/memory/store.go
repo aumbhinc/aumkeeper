@@ -21,17 +21,19 @@ type Store struct {
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
 
 const columns = `id, workspace_id, COALESCE(user_id, 0), kind, content, source, source_ref,
-	COALESCE(created_by, 0), status, COALESCE(supersedes, 0), expires_at, created_at, updated_at`
+	COALESCE(created_by, 0), status, COALESCE(supersedes, 0), expires_at, created_at, updated_at,
+	basis, COALESCE(metric, ''), COALESCE(metric_value, 0)`
 
 func scan(row pgx.Row) (Memory, error) {
 	var m Memory
-	var kind, source string
+	var kind, source, basis string
 	err := row.Scan(&m.ID, &m.WorkspaceID, &m.UserID, &kind, &m.Content, &source, &m.SourceRef,
-		&m.CreatedBy, &m.Status, &m.Supersedes, &m.ExpiresAt, &m.CreatedAt, &m.UpdatedAt)
+		&m.CreatedBy, &m.Status, &m.Supersedes, &m.ExpiresAt, &m.CreatedAt, &m.UpdatedAt,
+		&basis, &m.Metric, &m.MetricValue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Memory{}, ErrNotFound
 	}
-	m.Kind, m.Source = Kind(kind), Source(source)
+	m.Kind, m.Source, m.Basis = Kind(kind), Source(source), Basis(basis)
 	return m, err
 }
 
@@ -124,10 +126,12 @@ func (s *Store) Remember(ctx context.Context, a Actor, n New, now time.Time) (Me
 		owner = a.UserID
 	}
 	m, err := scan(tx.QueryRow(ctx, `INSERT INTO aum_memories
-		(workspace_id, user_id, kind, content, source, source_ref, created_by, status, expires_at, created_at, updated_at)
-		VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		(workspace_id, user_id, kind, content, source, source_ref, created_by, status, expires_at, created_at, updated_at,
+		 basis, metric, metric_value)
+		VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, NULLIF($12, ''), NULLIF($13::bigint, 0))
 		RETURNING `+columns,
-		a.WorkspaceID, owner, string(n.Kind), n.Content, string(n.Source), n.SourceRef, a.UserID, status, n.ExpiresAt, now))
+		a.WorkspaceID, owner, string(n.Kind), n.Content, string(n.Source), n.SourceRef, a.UserID, status, n.ExpiresAt, now,
+		string(n.Basis), n.Metric, n.MetricValue))
 	if err != nil {
 		return Memory{}, err
 	}
@@ -245,13 +249,30 @@ func (s *Store) Confirm(ctx context.Context, a Actor, id int64, now time.Time) (
 	return m, tx.Commit(ctx)
 }
 
-// Correct replaces a memory's text. The old version is kept as
-// 'superseded' for provenance; the new one is active, recorded by a person
-// and keeps the old one's kind, scope and expiry.
+// Correct replaces a memory's text and keeps everything else.
 func (s *Store) Correct(ctx context.Context, a Actor, id int64, content string, now time.Time) (Memory, error) {
-	content, err := cleanContent(content)
+	return s.Revise(ctx, a, id, Revision{Content: content}, now)
+}
+
+// Revision is what a person changes on a memory. Content is required; an
+// empty Basis or a zero MetricValue keeps the old one's.
+type Revision struct {
+	Content     string
+	Basis       Basis
+	MetricValue int64
+}
+
+// Revise replaces a memory's text, and optionally its basis and its
+// objective number. The old version is kept as 'superseded' for
+// provenance; the new one is active, recorded by a person and keeps the
+// old one's kind, scope, metric name and expiry.
+func (s *Store) Revise(ctx context.Context, a Actor, id int64, rev Revision, now time.Time) (Memory, error) {
+	content, err := cleanContent(rev.Content)
 	if err != nil {
 		return Memory{}, err
+	}
+	if rev.Basis != "" && !validBasis(rev.Basis) {
+		return Memory{}, fmt.Errorf("%w: unknown basis %q", ErrInvalid, rev.Basis)
 	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -265,15 +286,27 @@ func (s *Store) Correct(ctx context.Context, a Actor, id int64, content string, 
 	if old.Status == StatusSuperseded {
 		return Memory{}, fmt.Errorf("%w: memory was already corrected", ErrInvalid)
 	}
+	basis, value := old.Basis, old.MetricValue
+	if rev.Basis != "" {
+		basis = rev.Basis
+	}
+	if rev.MetricValue != 0 {
+		value = rev.MetricValue
+	}
+	if err := validMetric(old.Kind, old.Metric, value); err != nil {
+		return Memory{}, err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE aum_memories SET status = 'superseded', updated_at = $3
 		WHERE workspace_id = $1 AND id = $2`, a.WorkspaceID, id, now); err != nil {
 		return Memory{}, err
 	}
 	m, err := scan(tx.QueryRow(ctx, `INSERT INTO aum_memories
-		(workspace_id, user_id, kind, content, source, source_ref, created_by, status, supersedes, expires_at, created_at, updated_at)
-		VALUES ($1, NULLIF($2, 0), $3, $4, 'person', $5, $6, 'active', $7, $8, $9, $9)
+		(workspace_id, user_id, kind, content, source, source_ref, created_by, status, supersedes, expires_at, created_at, updated_at,
+		 basis, metric, metric_value)
+		VALUES ($1, NULLIF($2, 0), $3, $4, 'person', $5, $6, 'active', $7, $8, $9, $9, $10, NULLIF($11, ''), NULLIF($12::bigint, 0))
 		RETURNING `+columns,
-		a.WorkspaceID, old.UserID, string(old.Kind), content, old.SourceRef, a.UserID, id, old.ExpiresAt, now))
+		a.WorkspaceID, old.UserID, string(old.Kind), content, old.SourceRef, a.UserID, id, old.ExpiresAt, now,
+		string(basis), old.Metric, value))
 	if err != nil {
 		return Memory{}, err
 	}
@@ -323,6 +356,23 @@ func (s *Store) ForgetPerson(ctx context.Context, a Actor, userID int) (int64, e
 		return 0, err
 	}
 	return tag.RowsAffected(), tx.Commit(ctx)
+}
+
+// Objective returns the newest active, unexpired objective shared with the
+// business that carries the metric, or ok false. Private objectives are
+// never used for the business's own figures.
+func (s *Store) Objective(ctx context.Context, a Actor, metric string, now time.Time) (m Memory, ok bool, err error) {
+	if _, err := role(ctx, s.Pool, a, false); err != nil {
+		return Memory{}, false, err
+	}
+	m, err = scan(s.Pool.QueryRow(ctx, `SELECT `+columns+` FROM aum_memories
+		WHERE workspace_id = $1 AND user_id IS NULL AND kind = 'objective' AND metric = $2
+		  AND status = 'active' AND (expires_at IS NULL OR expires_at > $3)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, a.WorkspaceID, metric, now))
+	if errors.Is(err, ErrNotFound) {
+		return Memory{}, false, nil
+	}
+	return m, err == nil, err
 }
 
 // PurgeExpired deletes memories whose expiry has passed, in every

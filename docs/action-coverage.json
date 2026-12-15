@@ -2121,6 +2121,30 @@
       "note": "Answers questions; changes nothing."
     },
     {
+      "key": "POST /aum/memory",
+      "surface": "route",
+      "route": "POST /aum/memory",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A person saves something for Aum to remember, in their own words. Aum has no tool for this: it can only propose a memory (propose_memory), and a person confirms it. Shared memory needs an owner or admin; private memory is the person's own."
+    },
+    {
+      "key": "POST /aum/memory/{id}/{action}",
+      "surface": "route",
+      "route": "POST /aum/memory/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Confirm, correct or forget one saved memory. A correction keeps the old version as history; forget deletes the memory and its history. Kept off the assistant on purpose: Aum may not confirm its own proposals or delete what a business told it. Stays available after the Aum month ends."
+    },
+    {
       "key": "POST /assistant/guide",
       "surface": "route",
       "route": "POST /assistant/guide",

@@ -374,3 +374,91 @@ func must[T any](v T, err error) T {
 	}
 	return v
 }
+
+func TestObjectiveBasisAndRevision(t *testing.T) {
+	f := newMemFixture(t, "mem_objective")
+	ctx := context.Background()
+	goal := New{Kind: KindObjective, Content: "Reach a 40% gross margin", Source: SourcePerson, Metric: MetricTargetMarginBps, MetricValue: 4000}
+
+	// Only an owner or admin sets a goal for the whole business.
+	if _, err := f.store.Remember(ctx, f.a.member, goal, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("a member cannot set a shared goal: %v", err)
+	}
+	m, err := f.store.Remember(ctx, f.a.owner, goal, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Basis != BasisStated || m.Metric != MetricTargetMarginBps || m.MetricValue != 4000 {
+		t.Fatalf("stored = %+v", m)
+	}
+	got, ok, err := f.store.Objective(ctx, f.a.admin, MetricTargetMarginBps, f.now)
+	if err != nil || !ok || got.ID != m.ID {
+		t.Fatalf("objective = %+v ok=%v err=%v", got, ok, err)
+	}
+
+	// A private goal, a goal Aum proposed, an expired goal and the other
+	// business's goal never count as this business's goal.
+	private := goal
+	private.Private, private.MetricValue = true, 9900
+	if _, err := f.store.Remember(ctx, f.a.owner, private, f.now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	proposed := goal
+	proposed.Source, proposed.MetricValue = SourceAum, 9000
+	prop, err := f.store.Remember(ctx, f.a.member, proposed, f.now.Add(2*time.Minute))
+	if err != nil || prop.Status != StatusProposed {
+		t.Fatalf("proposal = %+v, %v", prop, err)
+	}
+	expiring := goal
+	expiring.MetricValue = 8800
+	soon := f.now.Add(3 * time.Hour)
+	expiring.ExpiresAt = &soon
+	if _, err := f.store.Remember(ctx, f.a.owner, expiring, f.now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	other := goal
+	other.MetricValue = 2500
+	if _, err := f.store.Remember(ctx, f.b.owner, other, f.now.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	later := f.now.Add(6 * time.Hour)
+	if got, ok, err := f.store.Objective(ctx, f.a.owner, MetricTargetMarginBps, later); err != nil || !ok || got.MetricValue != 4000 {
+		t.Fatalf("after expiry the 40%% goal stands: %+v ok=%v err=%v", got, ok, err)
+	}
+	if got, _, _ := f.store.Objective(ctx, f.b.owner, MetricTargetMarginBps, f.now); got.MetricValue != 2500 {
+		t.Fatalf("each business has its own goal: %+v", got)
+	}
+	if _, ok, err := f.store.Objective(ctx, Actor{WorkspaceID: f.a.ws, UserID: f.b.owner.UserID}, MetricTargetMarginBps, f.now); ok || !errors.Is(err, ErrDenied) {
+		t.Fatalf("a non-member gets nothing: ok=%v err=%v", ok, err)
+	}
+
+	// Correcting the goal keeps the old one as history and changes the
+	// number and the basis; the metric itself cannot be changed.
+	fixed, err := f.store.Revise(ctx, f.a.admin, m.ID, Revision{Content: "Reach 45%, I think", MetricValue: 4500, Basis: BasisAssumption}, f.now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.MetricValue != 4500 || fixed.Basis != BasisAssumption || fixed.Metric != MetricTargetMarginBps || fixed.Supersedes != m.ID || fixed.Source != SourcePerson {
+		t.Fatalf("revised = %+v", fixed)
+	}
+	if got, _, _ := f.store.Objective(ctx, f.a.owner, MetricTargetMarginBps, later); got.ID != fixed.ID {
+		t.Fatalf("the corrected goal is the one in use: %+v", got)
+	}
+	if hist, err := f.store.History(ctx, f.a.owner, fixed.ID); err != nil || len(hist) != 2 || hist[1].MetricValue != 4000 {
+		t.Fatalf("history = %+v, %v", hist, err)
+	}
+	if _, err := f.store.Revise(ctx, f.a.owner, fixed.ID, Revision{Content: "x", MetricValue: 10000}, f.now); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("100%% is not a goal: %v", err)
+	}
+	if _, err := f.store.Revise(ctx, f.a.owner, fixed.ID, Revision{Content: "x", Basis: "fact"}, f.now); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown basis: %v", err)
+	}
+	// The database refuses a metric on anything but an objective.
+	if _, err := f.pool.Exec(ctx, `UPDATE aum_memories SET kind = 'policy' WHERE id = $1`, fixed.ID); err == nil {
+		t.Fatal("a policy cannot carry a margin goal")
+	}
+	// Correcting the old (superseded) version again is refused.
+	if _, err := f.store.Revise(ctx, f.a.owner, m.ID, Revision{Content: "again"}, f.now); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("already corrected: %v", err)
+	}
+}
