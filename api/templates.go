@@ -50,6 +50,11 @@ func FuncMap() template.FuncMap {
 		"offerBrief":   domain.OfferCopyBrief,
 		"offerAfter":   domain.OfferAfter,
 		"offerPromise": func() string { return domain.OfferPromise },
+		// The plan catalog for pricing cards: prices and lists come from it.
+		"planCatalog":      domain.Catalog,
+		"planPriceLabel":   domain.PublicPlanPrice,
+		"planIncludes":     domain.PublicPlanIncludes,
+		"specialistNotYet": func() string { return domain.SpecialistNotYet },
 		// supportReplyTime is the promised reply time, e.g. "one business
 		// day" (SUPPORT_REPLY_TIME). "" leaves the promise out.
 		"supportReplyTime": func() string { return strings.TrimSpace(os.Getenv("SUPPORT_REPLY_TIME")) },
