@@ -40,3 +40,27 @@ func TestStockUnits(t *testing.T) {
 		t.Errorf("3 singles: %d", n)
 	}
 }
+
+// The reorder list's one rule (#648): active, and out of stock or at or
+// below the level; no level means listed only when out of stock.
+func TestProductOnReorderList(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status string
+		stock  int
+		level  int
+		want   bool
+	}{
+		{"below level", ProductStatusActive, 2, 6, true},
+		{"at level", ProductStatusActive, 5, 5, true},
+		{"above level", ProductStatusActive, 6, 5, false},
+		{"out of stock with a level", ProductStatusActive, 0, 4, true},
+		{"out of stock, no level", ProductStatusActive, 0, 0, true},
+		{"stock, no level", ProductStatusActive, 12, 0, false},
+		{"paused and out", ProductStatusInactive, 0, 5, false},
+	} {
+		if got := (Product{Status: c.status, StockQuantity: c.stock, ReorderLevel: c.level}).OnReorderList(); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

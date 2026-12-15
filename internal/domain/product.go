@@ -93,6 +93,16 @@ func (p Product) NeedsReorder() bool {
 	return p.ReorderLevel > 0 && p.StockQuantity <= p.ReorderLevel
 }
 
+// OnReorderList reports whether the product is on the reorder list: it is
+// active and either out of stock or at or below its reorder level. The
+// Products page's restock view and Aum's reorder_list tool both use this
+// one rule (#648), so chat and page cannot disagree. A product with no
+// reorder level (stock not tracked against a level) is listed only when it
+// is out of stock.
+func (p Product) OnReorderList() bool {
+	return p.Status == ProductStatusActive && (p.NeedsReorder() || p.StockQuantity <= 0)
+}
+
 // ProductImage is a product's picture.
 type ProductImage struct {
 	ProductID   int
