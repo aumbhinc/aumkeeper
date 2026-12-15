@@ -86,7 +86,7 @@ const systemPrompt = `You turn one command from a small shop's owner or staff in
 
 Choose one intent:
 - record_sale: they want to ring up a sale. List each product as they named it and the whole-number quantity. Add the customer's name and the payment method only if they said them.
-- supplier_invoice: they want to enter goods received from a supplier. Read each line of the invoice: description as printed, whole-number quantity, and the cost of one unit in dollars.
+- supplier_invoice: they want to enter goods received from a supplier. Read each line of the invoice: description as printed, the whole-number quantity as the invoice counts it, and unit_cost, the cost in dollars of one counted item. When the invoice counts cases or packs, unit_cost is the cost of one case and units_per_case is how many single units a case holds; otherwise units_per_case is 0. Never divide or multiply a cost yourself.
 - gross_profit: they ask about gross profit, margin or "how much did I make" for a period. Set period to one of today, yesterday, this_week, this_month, last_month.
 - clarify: the request fits one of the above but something needed is missing or ambiguous. Put one short question in "question".
 - unsupported: anything else.
@@ -146,6 +146,7 @@ func Schema() map[string]any {
 			"supplier": str,
 			"lines": array(object(map[string]any{
 				"description": str, "quantity": integer, "unit_cost": map[string]any{"type": "number"},
+				"units_per_case": integer,
 			})),
 		}),
 		"period": enum(append([]string{""}, periods...)...),

@@ -178,8 +178,14 @@ func TestRestrictedRolesAreCheckedBeforeReading(t *testing.T) {
 			if len(m.calls) != tc.modelCalls {
 				t.Fatalf("model calls = %d, want %d", len(m.calls), tc.modelCalls)
 			}
-			if len(c.reads) != 0 {
-				t.Fatalf("catalog read %v for a profit or invoice request", c.reads)
+			// Only an owner's or admin's invoice reads the catalog, to
+			// match its lines (#572), and only their own workspace.
+			var wantReads []int
+			if tc.wantKind == KindInvoiceDraft {
+				wantReads = []int{tc.actor.WorkspaceID}
+			}
+			if !slices.Equal(c.reads, wantReads) {
+				t.Fatalf("catalog reads = %v, want %v", c.reads, wantReads)
 			}
 			if got.Kind == KindDenied && (got.Profit != nil || got.Invoice != nil || got.Sale != nil) {
 				t.Fatalf("denied result carries data: %+v", got)
