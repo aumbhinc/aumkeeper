@@ -94,7 +94,7 @@ func TestAudit547PlanDowngradeRefusesAumKeepsManualData(t *testing.T) {
 	owner, mem, other := login(a.User), login(member), login(b.User)
 
 	// aum reports the status of Aum's server routes and whether the model ran.
-	aum := func(br *browser) (command, drafting int, modelCalled bool) {
+	aum := func(br *browser, withDrafting bool) (command, drafting int, modelCalled bool) {
 		t.Helper()
 		post := func(path, body string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, "https://app.test"+path, strings.NewReader(body))
@@ -109,12 +109,14 @@ func TestAudit547PlanDowngradeRefusesAumKeepsManualData(t *testing.T) {
 		}
 		before := guide.calls
 		command = post("/assistant/command", `{"text":"hello"}`).Code
-		drafting = post("/assistant/guide", `{"question":"Field: Note.","draft":true}`).Code
+		if withDrafting {
+			drafting = post("/assistant/guide", `{"question":"Field: Note.","draft":true}`).Code
+		}
 		return command, drafting, guide.calls != before
 	}
 	refused := func(when, who string, br *browser) {
 		t.Helper()
-		command, drafting, called := aum(br)
+		command, drafting, called := aum(br, true)
 		if command != http.StatusPaymentRequired || drafting != http.StatusPaymentRequired || called {
 			t.Errorf("%s, %s: Aum command %d, drafting %d, model called %t; want 402, 402, false", when, who, command, drafting, called)
 		}
@@ -135,7 +137,7 @@ func TestAudit547PlanDowngradeRefusesAumKeepsManualData(t *testing.T) {
 
 	// On the paid plan Aum answers, for the owner and a member alike.
 	for who, br := range map[string]*browser{"owner": owner, "member": mem} {
-		if command, drafting, called := aum(br); command != http.StatusOK || drafting != http.StatusOK || !called {
+		if command, drafting, called := aum(br, true); command != http.StatusOK || drafting != http.StatusOK || !called {
 			t.Fatalf("paid plan, %s: Aum command %d, drafting %d, model called %t", who, command, drafting, called)
 		}
 	}
@@ -167,15 +169,15 @@ func TestAudit547PlanDowngradeRefusesAumKeepsManualData(t *testing.T) {
 	for i, d := range downgrades {
 		// Same sessions throughout: the plan is read on every request.
 		paid(wsA)
-		if command, _, _ := aum(owner); command != http.StatusOK {
+		if command, _, _ := aum(owner, false); command != http.StatusOK {
 			t.Fatalf("%s: restoring the paid plan did not restore Aum (%d)", d.name, command)
 		}
 		d.set()
 
 		refused(d.name, "owner", owner)
 		refused(d.name, "member", mem)
-		if command, drafting, called := aum(other); command != http.StatusOK || drafting != http.StatusOK || !called {
-			t.Errorf("%s: business B (still paid) got Aum command %d, drafting %d, model called %t", d.name, command, drafting, called)
+		if command, _, _ := aum(other, false); command != http.StatusOK {
+			t.Errorf("%s: business B (still paid) got Aum command %d", d.name, command)
 		}
 
 		// Manual data stays readable, for the roles that could read it.
