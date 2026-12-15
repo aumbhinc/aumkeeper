@@ -135,6 +135,12 @@ type PlanOption struct {
 	Includes    []string
 }
 
+// RemoteSupportLine is the one wording for remote specialist help wherever a
+// plan lists it (#730). There is no request or consent step in the product
+// yet, so it is never offered as something available on demand: the owner
+// asks, agrees to it, and it depends on a specialist being free.
+const RemoteSupportLine = "Remote specialist help, by request, with the owner's consent and subject to availability"
+
 // The three permanent plans (#639, #730) are Free, Intelligent and
 // Specialist. Free is every workspace's plan when it pays for nothing, so
 // it is not ordered; Plans lists what can be ordered, cheapest first.
@@ -150,6 +156,7 @@ var Plans = []PlanOption{
 			"Everything in Free",
 			"Aum drafts sales, supplier invoices and products for you to check",
 			"Help by email",
+			RemoteSupportLine,
 		},
 	},
 	{

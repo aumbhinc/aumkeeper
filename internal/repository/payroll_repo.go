@@ -11,11 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// ErrPayRunOverlap is returned by Create when the workspace already has a run
+// whose period overlaps the new one but starts on a different date.
+var ErrPayRunOverlap = errors.New("pay run period overlaps an existing pay run")
+
 type PayrollRepository interface {
 	// StaffPay returns every staff member's pay settings.
 	StaffPay(ctx context.Context, workspaceID int) ([]domain.StaffPay, error)
+	// HoursStamp summarizes the shifts around a period, for PayrollRun.HoursStamp.
+	HoursStamp(ctx context.Context, workspaceID int, start, end time.Time) (string, error)
 	// Create stores a draft run and its lines. ErrDuplicate if the
-	// workspace already has a run starting on that date.
+	// workspace already has a run starting on that date; ErrPayRunOverlap if
+	// an existing run starting on another date covers any of the same days.
+	// It holds the pay period lock (#541) for both checks and the insert; a
+	// run with a HoursStamp is refused with ErrHoursChanged if the period's
+	// shifts changed since the stamp.
 	Create(ctx context.Context, run domain.PayrollRun, createdBy int) (domain.PayrollRun, error)
 	// List returns recent runs, newest period first, with lines.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.PayrollRun, error)
@@ -54,12 +64,48 @@ func (r *payrollRepository) StaffPay(ctx context.Context, workspaceID int) ([]do
 	return out, rows.Err()
 }
 
+func (r *payrollRepository) HoursStamp(ctx context.Context, workspaceID int, start, end time.Time) (string, error) {
+	return hoursStamp(ctx, r.repos.DB, workspaceID, start, end)
+}
+
 func (r *payrollRepository) Create(ctx context.Context, run domain.PayrollRun, createdBy int) (domain.PayrollRun, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return run, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// The pay period lock (#541) is held until commit, so the overlap check
+	// (#582), the hours check and the insert cannot interleave with another
+	// save or a shift correction in this workspace.
+	if err := lockPayPeriod(ctx, tx, run.WorkspaceID); err != nil {
+		return run, err
+	}
+	// Dates are inclusive, so runs overlap when each starts on or before the
+	// other's last day.
+	var sameStart, otherStart bool
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(period_start = $2), false), COALESCE(bool_or(period_start <> $2), false)
+		FROM payroll_runs
+		WHERE workspace_id = $1 AND period_start <= $3 AND period_end >= $2`,
+		run.WorkspaceID, run.PeriodStart, run.PeriodEnd,
+	).Scan(&sameStart, &otherStart); err != nil {
+		return run, fmt.Errorf("check overlap: %w", err)
+	}
+	if sameStart {
+		return run, ErrDuplicate
+	}
+	if otherStart {
+		return run, ErrPayRunOverlap
+	}
+	if run.HoursStamp != "" {
+		now, err := hoursStamp(ctx, tx, run.WorkspaceID, run.PeriodStart, run.PeriodEnd)
+		if err != nil {
+			return run, err
+		}
+		if now != run.HoursStamp {
+			return run, ErrHoursChanged
+		}
+	}
 
 	var by any
 	if createdBy > 0 {
