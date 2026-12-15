@@ -23,6 +23,8 @@ type storefrontView struct {
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
 	BrandBase string
+	// Pickup is whether pickup orders are taken right now, and the hours.
+	Pickup pickupState
 }
 
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
@@ -64,6 +66,9 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		}
 		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(),
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/"}
+		if view.Ordering {
+			view.Pickup = pickupFor(r, db, store)
+		}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 		}

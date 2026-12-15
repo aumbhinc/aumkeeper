@@ -1,8 +1,8 @@
 {{ define "commerce_head" }}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/static/css/tokens.css?v=b0ff713e">
-<link rel="stylesheet" href="/static/css/commerce.css?v=8a0ca4c2">
+<link rel="stylesheet" href="/static/css/tokens.css?v=974f0894">
+<link rel="stylesheet" href="/static/css/commerce.css?v=2f900331">
 {{ end }}
 
 {{/* Turns quantity boxes into tap buttons. Without script the boxes still work. */}}
@@ -58,5 +58,16 @@
     {{ with .Instructions }}<p class="commerce-description">{{ . }}</p>{{ end }}
     {{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">Call {{ . }}</a>{{ end }}
 </section>
+{{ end }}
+{{ end }}
+
+{{ define "pickup_hours" }}
+{{ with .Notice }}<p class="commerce-notice" role="status" id="pickup-notice">{{ . }}</p>{{ end }}
+{{ with .Ready }}<p class="commerce-muted">{{ . }}</p>{{ end }}
+{{ if .Hours }}
+<details class="commerce-card pickup-hours">
+    <summary>Pickup hours</summary>
+    <ul class="commerce-stack">{{ range .Hours }}<li>{{ . }}</li>{{ end }}</ul>
+</details>
 {{ end }}
 {{ end }}

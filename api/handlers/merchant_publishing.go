@@ -30,6 +30,29 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
+			if r.PostForm.Get("action") == "picked" {
+				var ids []int
+				for _, raw := range r.PostForm["pick"] {
+					id, err := strconv.Atoi(raw)
+					if err != nil || id <= 0 {
+						http.Error(w, "Invalid product", http.StatusBadRequest)
+						return
+					}
+					ids = append(ids, id)
+				}
+				if len(ids) == 0 {
+					http.Redirect(w, r, "/online-store/products?show=waiting&none=1", http.StatusSeeOther)
+					return
+				}
+				added, err := repository.PublishProducts(r.Context(), db, ws, ids)
+				if err != nil {
+					log.Printf("❌ publish chosen products workspace=%d: %v", ws, err)
+					http.Error(w, "Unable to add those products. Please try again.", http.StatusServiceUnavailable)
+					return
+				}
+				http.Redirect(w, r, "/online-store/products?added="+strconv.FormatInt(added, 10), http.StatusSeeOther)
+				return
+			}
 			if r.PostForm.Get("action") == "all" {
 				added, err := repository.PublishCatalog(r.Context(), db, ws)
 				if err != nil {
@@ -90,11 +113,16 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			Waiting int // priced products not yet online
 			Added   string
 			Open    bool // the public catalog is switched on
-			// Blocked and Warned count products on this page with issues.
+			// Blocked and Warned count products with issues in the whole
+			// list being reviewed (all products, or those not yet online),
+			// not just this page.
 			Blocked, Warned int
 			WaitingOnly     bool
+			// NoneChosen: "Sell the chosen ones" was sent with none ticked.
+			NoneChosen bool
 		}
 		view.WaitingOnly = waitingOnly
+		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
 		view.Account = accountBar(acct)
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
@@ -109,13 +137,6 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			}
 			chk.ID, chk.PriceCents = p.ID, int64(p.PriceCents)
 			p.Issues = catalogIssues(chk)
-			if len(p.Issues) > 0 {
-				if p.Issues[0].Blocking {
-					view.Blocked++
-				} else {
-					view.Warned++
-				}
-			}
 			view.Rows = append(view.Rows, p)
 		}
 		if rows.Err() != nil {
@@ -129,6 +150,20 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		if err := db.QueryRow(r.Context(), `SELECT
 			(SELECT count(*) FROM products WHERE workspace_id=$1 AND status='active' AND NOT online_published AND COALESCE(NULLIF(online_price,0),price) > 0),
 			EXISTS (SELECT 1 FROM storefronts WHERE workspace_id=$1 AND enabled)`, ws).Scan(&view.Waiting, &view.Open); err != nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		// The same rules as catalogIssues, over the whole list: blocked when
+		// there is no price; otherwise warned for a shared name, no stock or
+		// no photo.
+		if err := db.QueryRow(r.Context(), `WITH c AS (
+			SELECT COALESCE(NULLIF(p.online_price,0),p.price) > 0 AS priced,
+				(p.stock_quantity <= 0
+				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
+				 OR EXISTS (SELECT 1 FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))) AS doubtful
+			FROM products p WHERE p.workspace_id=$1 AND p.status='active'
+			AND (NOT $2 OR (NOT p.online_published AND COALESCE(NULLIF(p.online_price,0),p.price) > 0)))
+			SELECT count(*) FILTER (WHERE NOT priced), count(*) FILTER (WHERE priced AND doubtful) FROM c`, ws, waitingOnly).Scan(&view.Blocked, &view.Warned); err != nil {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
