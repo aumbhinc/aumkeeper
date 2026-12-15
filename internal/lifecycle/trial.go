@@ -167,7 +167,7 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 	switch c.Kind {
 	case KindTrialEnding:
 		subject = "Your AumKeeper trial ends " + whenLeft(c.TrialEndsAt, now, m.loc())
-		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ends on %s. After that you can still see everything, but saving pauses until you choose a plan.\n\n", name, end)
+		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ends on %s. After that your business stays on Free: everything you do by hand keeps working, and Aum pauses until you choose a plan.\n\n", name, end)
 		fmt.Fprintf(&b, "Keep managing products, orders, customers, and staff: your first year of Standard is one payment of %s, then %s a month.\n%s/billing\n\n", usd(domain.FirstYearFeeCents), price, base)
 		b.WriteString("You can pay by card, or choose \"pay in person\" on the same page and we'll get in touch.\n")
 		if i, ok := c.Activation.Next(); ok && i != domain.StepPaid {
@@ -175,7 +175,7 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 		}
 	default: // KindTrialEnded
 		subject = "Your AumKeeper trial has ended. Nothing was deleted"
-		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ended on %s. Everything you added is still there, and you can still see it. Saving is paused until you choose a plan.\n\n", name, end)
+		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ended on %s. Everything you added is still there, and your business is now on Free: everything you do by hand keeps working. Aum is paused until you choose a plan.\n\n", name, end)
 		fmt.Fprintf(&b, "Pick up where you left off: your first year of Standard is one payment of %s, then %s a month.\n%s/billing\n\n", usd(domain.FirstYearFeeCents), price, base)
 		b.WriteString("Pay by card, or choose \"pay in person\" and we'll get in touch.\n")
 	}

@@ -236,13 +236,16 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		if sub.Status == domain.SubActive {
 			view.Paid = true
 			view.StatusLabel = "Active"
-		} else {
+		} else if domain.EarlyAccess || (sub.Status == domain.SubTrialing && t.Before(sub.TrialEndsAt)) {
 			view.StatusLabel = "Free trial"
 			if domain.EarlyAccess {
 				view.StatusLabel = "Early access"
 			}
 			view.TrialDaysLeft = sub.TrialDaysLeft(t)
 			view.TrialEndsOn = sub.TrialEndsAt.Format("Jan 2, 2006")
+		} else {
+			// Free forever (#730): an ended trial or plan is Free, not locked.
+			view.StatusLabel = "Free"
 		}
 	}
 	view.HasPortal = sub.StripeCustomerID != ""

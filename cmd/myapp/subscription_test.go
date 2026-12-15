@@ -16,10 +16,10 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// A new workspace gets a one-month (30-day) trial. When the trial ends (or the plan is
-// canceled) pages still load but nothing can be saved; active and past-due
-// plans can save.
-func TestTrialAndReadOnly(t *testing.T) {
+// A new workspace gets a one-month (30-day) trial. When the trial ends or
+// the plan is canceled, the workspace is on Free forever (#730): everything
+// done by hand keeps saving.
+func TestTrialThenFreeForever(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -119,21 +119,15 @@ func TestTrialAndReadOnly(t *testing.T) {
 		t.Fatalf("trial save blocked: %q", loc)
 	}
 
-	// Trial over: reads work, saves are blocked and explained.
+	// Trial over: Free forever, so saving still works.
 	setSub("trial_ends_at = NOW() - INTERVAL '1 minute'")
-	if loc := addStaff("b@example.com"); loc != "/dashboard?plan=ended" || staffCount() != 1 {
+	if loc := addStaff("b@example.com"); strings.Contains(loc, "plan=ended") || staffCount() != 2 {
 		t.Fatalf("expired trial: redirect %q, staff %d", loc, staffCount())
 	}
 	if rec := do(cookie, http.MethodGet, "/staffs", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Sam Lee") {
 		t.Errorf("expired trial should still show staff: %d", rec.Code)
 	}
-	if rec := do(cookie, http.MethodGet, "/addstaff", nil); rec.Code != http.StatusOK {
-		t.Errorf("expired trial GET /addstaff: %d", rec.Code)
-	}
-	dash := do(cookie, http.MethodGet, "/dashboard?plan=ended", nil).Body.String()
-	if !strings.Contains(dash, "Your free trial has ended.") || !strings.Contains(dash, "Your change was not saved.") {
-		t.Error("dashboard should explain the trial ended")
-	}
+	pool.Exec(ctx, "DELETE FROM staff WHERE email = 'b@example.com'")
 
 	// Paying: saves work again.
 	setSub("status = 'active', plan = 'standard'")
@@ -153,11 +147,12 @@ func TestTrialAndReadOnly(t *testing.T) {
 		t.Error("dashboard should warn about the failed payment")
 	}
 
-	// Canceled: read-only.
+	// Canceled: back to Free, and saving still works.
 	setSub("status = 'canceled'")
-	if loc := addStaff("e@example.com"); loc != "/dashboard?plan=ended" || staffCount() != 3 {
-		t.Fatalf("canceled: redirect %q", loc)
+	if loc := addStaff("e@example.com"); strings.Contains(loc, "plan=ended") || staffCount() != 4 {
+		t.Fatalf("canceled: redirect %q, staff %d", loc, staffCount())
 	}
+	pool.Exec(ctx, "DELETE FROM staff WHERE email = 'e@example.com'")
 
 	// A workspace with no subscription row falls back to a trial counted
 	// from when it was created, instead of locking the user out.

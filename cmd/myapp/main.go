@@ -497,8 +497,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	} else {
 		shopMux.HandleFunc("GET /shop/{slug}", dbUnavailable)
 	}
-	// App pages need a signed-in user with a workspace (in DB mode), and
-	// saving needs a trial or paid plan that has not ended.
+	// App pages need a signed-in user with a workspace (in DB mode). Saving
+	// works on every plan, Free included (#730); paid features are checked
+	// separately with handlers.RequireFeature.
 	protect := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
@@ -717,9 +718,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
 		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		// Aum is part of Intelligent (#730): Free, or the first month,
+		// or a plan, checked on the server for every request. Saved
+		// drafts stay reviewable after the month ends.
+		ents := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
+		aum := func(h http.Handler) http.Handler {
+			return protect(handlers.RequireFeature(ents, domain.FeatureAum, h))
+		}
 		addProduct.PhotoAI = true
-		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
-		mux.Handle("POST "+handlers.InvoicePhotoPath, protect(httpsec.RateLimit(commands, time.Minute, handlers.InvoicePhotoHandler(model.InvoicePhoto))))
+		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
+		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.InvoicePhotoHandler(model.InvoicePhoto))))
 		router := &assistant.Router{
 			Model:    newAssistantModel(),
 			Catalog:  productService,
@@ -733,7 +741,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Drafts = &services.SaleDrafts{
 			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
 		}
-		mux.Handle("POST /assistant/command", protect(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
 		mux.Handle("POST /assistant/drafts/{id}", drafts)

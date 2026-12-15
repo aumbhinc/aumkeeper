@@ -51,23 +51,16 @@ const (
 	AccessReadOnly
 )
 
-// Access says what the workspace may do at now. An unknown status is
-// read-only, so a bad value never gives free access.
+// Access says what the workspace may do at now. Free is forever (#730):
+// when a trial, the complimentary month or a paid plan ends, the workspace
+// goes back to Free and keeps saving its manual work. Paid features are
+// decided separately, by Entitle. Only a failed payment is flagged.
+// AccessReadOnly is kept for callers but no status leads to it any more.
 func (s Subscription) Access(now time.Time) Access {
-	switch s.Status {
-	case SubActive:
-		return AccessFull
-	case SubPastDue:
+	if s.Status == SubPastDue {
 		return AccessGrace
-	case SubTrialing:
-		if now.Before(s.TrialEndsAt) {
-			return AccessFull
-		}
 	}
-	if EarlyAccess {
-		return AccessFull
-	}
-	return AccessReadOnly
+	return AccessFull
 }
 
 // CanWrite reports whether the workspace may save changes at now.
