@@ -91,6 +91,30 @@ func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (int64,
 	return tag.RowsAffected(), err
 }
 
+// PublishProducts is PublishCatalog for the products an owner chose after
+// reviewing them (issue 436): the same rules, only those IDs, at most 100.
+// IDs from another workspace, or of products already online or without a
+// price, are skipped.
+func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if len(ids) > 100 {
+		return 0, errors.New("too many products")
+	}
+	want := make([]int64, len(ids))
+	for i, id := range ids {
+		want[i] = int64(id)
+	}
+	tag, err := db.Exec(ctx, `
+		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
+		online_pickup=TRUE, updated_at=now()
+		WHERE workspace_id=$1 AND status='active' AND NOT online_published
+		AND COALESCE(NULLIF(online_price,0), price) > 0 AND id = ANY($2::bigint[])
+	`, workspaceID, want)
+	return tag.RowsAffected(), err
+}
+
 // PublicProduct deliberately excludes costs, stock counts and internal notes.
 type PublicProduct struct {
 	ID          int

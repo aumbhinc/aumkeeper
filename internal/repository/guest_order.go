@@ -30,6 +30,9 @@ type GuestPickup struct {
 	// Caps limits how many online orders are placed per hour. The zero
 	// value places no limit.
 	Caps GuestOrderCaps
+	// Now is the submission time for the pickup hours check; zero means
+	// time.Now(). Tests freeze it.
+	Now time.Time
 }
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
@@ -119,6 +122,20 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	}
 	if !store.PickupLocationReady() {
 		return domain.Order{}, ErrPickupAddressRequired
+	}
+	// Hours, closures and the merchant's pause are decided again here,
+	// under the storefront lock: a pause or hours change commits either
+	// before this check or after the order (#523).
+	at := g.Now
+	if at.IsZero() {
+		at = time.Now()
+	}
+	sched, err := LoadPickupSchedule(ctx, tx, store, at)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if a := sched.At(at); !a.Open {
+		return domain.Order{}, &ErrPickupUnavailable{Availability: a}
 	}
 	if err := checkGuestOrderCaps(ctx, tx, g); err != nil {
 		return domain.Order{}, err

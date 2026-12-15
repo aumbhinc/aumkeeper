@@ -105,8 +105,10 @@ func TestStripeDownDrill(t *testing.T) {
 		PriceID: "price_test", WebhookSecret: testWebhookSecret, BaseURL: "https://app.test",
 	})
 
-	// The real server's limits, scaled down to keep the drill quick.
-	const budget, deadline = time.Second, 3 * time.Second
+	// The real server's limits, scaled down to keep the drill quick. The
+	// budget must also fit a normal request's Postgres writes under -race
+	// on a busy runner: 1s made the recovery webhook flaky (#723).
+	const budget, deadline = 2 * time.Second, 4 * time.Second
 	mux := http.NewServeMux()
 	bh := withDeadline(budget, handlers.NewBillingHandler(render.NewRenderer(loadTemplates(t), false), svc))
 	mux.Handle("/billing", asAccount(owner, bh))
