@@ -1,0 +1,324 @@
+package repository
+
+// #546 and #590 against a real database: card sales, a processor settlement
+// with a fee, a partial and a manual bank deposit, a reversed match, a
+// refund after settlement in a later period, period close and a second
+// business. After every step the books are compared with balances worked out
+// independently of the code under test. Skipped without TEST_DATABASE_URL.
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"aumkeeper/internal/accounting"
+	"aumkeeper/internal/domain"
+)
+
+func (f posFixture) cardSale(t *testing.T, token string, day time.Time, price float64) domain.Order {
+	t.Helper()
+	p := f.product(t, f.ws, "CARD-"+token, price, 0)
+	o, err := f.orders.CreateSale(context.Background(), domain.Order{WorkspaceID: f.ws.ID, OrderDate: day, CreatedBy: f.actor,
+		Status: domain.OrderStatusOpen, WalkIn: true, ClientToken: token, Items: []domain.OrderItem{{ProductID: p.ID, Quantity: 1}}},
+		[]domain.InvoicePayment{{Amount: price, Method: domain.PayCard}}, f.actor.ID, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// refundAll refunds every line of a sale on day, quoting first as the
+// owner does.
+func (f posFixture) refundAll(t *testing.T, o domain.Order, token string, day time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	sale, err := f.orders.Get(ctx, f.ws.ID, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[int]domain.ReturnItem{}
+	for _, it := range sale.Items {
+		items[it.ID] = domain.ReturnItem{Quantity: it.Quantity, Restock: true}
+	}
+	r := domain.SaleReversal{Token: token, Kind: domain.SaleRefund, Date: day, Reason: "Returned", Quote: true, Items: items}
+	q, err := f.orders.ReverseSale(ctx, f.ws.ID, o.ID, f.actor, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Quote, r.Confirmation = false, q.Confirmation
+	if _, err := f.orders.ReverseSale(ctx, f.ws.ID, o.ID, f.actor, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
+	f := newPOSFixture(t, "settlement")
+	ctx := context.Background()
+	store := NewSettlementStore(f.repos)
+	owner, outsider := f.ws.CreatedBy, f.other.CreatedBy
+	d := func(n int) time.Time { return f.day.AddDate(0, 0, n) }
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// totals are debit minus credit by account code, from every posted journal.
+	expect := func(when string, want map[string]int64) {
+		t.Helper()
+		got := f.accountTotals(t, f.ws.ID)
+		for code, w := range want {
+			if got[code] != w {
+				t.Errorf("%s: account %s is %d, want %d (all: %v)", when, code, got[code], w, got)
+			}
+		}
+		var unbalanced int
+		check(f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM (SELECT journal_id FROM accounting_lines WHERE workspace_id = $1
+			GROUP BY journal_id HAVING SUM(debit_cents) <> SUM(credit_cents)) x`, f.ws.ID).Scan(&unbalanced))
+		if unbalanced != 0 {
+			t.Fatalf("%s: %d unbalanced journals", when, unbalanced)
+		}
+	}
+	position := func(when string, day time.Time, recorded, transit, fees, open int64) accounting.TrialBalance {
+		t.Helper()
+		p, err := store.SettlementPositionAsOf(ctx, f.ws.ID, day)
+		check(err)
+		if p.RecordedClearingCents != recorded || p.InTransitCents != transit || p.FeesCents != fees || p.UnexplainedCents != 0 {
+			t.Errorf("%s: position %+v, want recorded %d, in transit %d, fees %d, unexplained 0", when, p, recorded, transit, fees)
+		}
+		var remaining int64
+		for _, o := range p.Open {
+			remaining += o.RemainingCents
+		}
+		if remaining != open {
+			t.Errorf("%s: open settlements hold %d, want %d", when, remaining, open)
+		}
+		tb, err := accounting.TrialBalanceAsOf(ctx, f.pool, int64(f.ws.ID), int64(owner), day)
+		check(err)
+		if tb.TotalDebit != tb.TotalCredit {
+			t.Errorf("%s: trial balance debits %d, credits %d", when, tb.TotalDebit, tb.TotalCredit)
+		}
+		return tb
+	}
+
+	// Two card sales on day 0: $100 and $50, no tax.
+	saleA := f.cardSale(t, "card-a", d(0), 100)
+	f.cardSale(t, "card-b", d(0), 50)
+	expect("two card sales", map[string]int64{"1141": 15_000, "4090": -15_000})
+
+	// The processor settles $100 of them on day 1 with a $3 fee: $97 net.
+	s1 := SettlementInput{Provider: "stripe", Reference: "po_001", SettledOn: d(1), GrossCents: 10_000, FeeCents: 300, NetCents: 9_700}
+	res, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s1})
+	check(err)
+	s1ID := res[0].ID
+	expect("settlement", map[string]int64{"1141": 5_000, "1140": 9_700, "6230": 300, "4090": -15_000, "1110": 0})
+	position("after settlement", d(1), 5_000, 9_700, 300, 9_700)
+
+	// Replays, also at once, write nothing. A different statement for the
+	// same reference, a net that is one cent off, and a batch with one bad
+	// statement all write nothing.
+	a, b := registerRace(func(string) error {
+		r, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s1})
+		if err == nil && !r[0].Replayed {
+			t.Errorf("a repeated import was not reported as a replay")
+		}
+		return err
+	})
+	if a != nil || b != nil {
+		t.Fatalf("replayed import: %v / %v", a, b)
+	}
+	journals := func() int {
+		return f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key LIKE 'settlement:%'`, f.ws.ID)
+	}
+	rows := func() int {
+		return f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1`, f.ws.ID)
+	}
+	if journals() != 1 || rows() != 1 {
+		t.Fatalf("after replays: %d journals, %d settlements", journals(), rows())
+	}
+	changed := s1
+	changed.FeeCents, changed.NetCents = 301, 9_699
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{changed}); !errors.Is(err, ErrSettlementConflict) {
+		t.Errorf("changed amounts: %v", err)
+	}
+	off := SettlementInput{Provider: "stripe", Reference: "po_off", SettledOn: d(1), GrossCents: 10_000, FeeCents: 300, NetCents: 9_701}
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{off}); !errors.Is(err, accounting.ErrSettlementMismatch) {
+		t.Errorf("one cent off: %v", err)
+	}
+	good := SettlementInput{Provider: "stripe", Reference: "po_batch", SettledOn: d(1), GrossCents: 100, NetCents: 100}
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{good, off}); !errors.Is(err, accounting.ErrSettlementMismatch) {
+		t.Errorf("batch with a bad statement: %v", err)
+	}
+	if journals() != 1 || rows() != 1 {
+		t.Fatalf("refused imports wrote: %d journals, %d settlements", journals(), rows())
+	}
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, outsider, []SettlementInput{s1}); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("another business's owner imported: %v", err)
+	}
+
+	// A partial deposit of $60 on day 2; $37 is still in transit.
+	m1, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: s1ID, DepositRef: "bk-001", DepositedOn: d(2), Cents: 6_000})
+	check(err)
+	if m1.RemainingCents != 3_700 {
+		t.Errorf("remaining after a partial deposit %d", m1.RemainingCents)
+	}
+	expect("partial deposit", map[string]int64{"1110": 6_000, "1140": 3_700})
+	position("settled, not deposited yet", d(1), 5_000, 9_700, 300, 9_700)
+	position("partly deposited", d(2), 5_000, 3_700, 300, 3_700)
+	if r, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: s1ID, DepositRef: "bk-001", DepositedOn: d(2), Cents: 6_000}); err != nil || !r.Replayed || r.ID != m1.ID {
+		t.Errorf("replayed match: %+v, %v", r, err)
+	}
+	for name, c := range map[string]struct {
+		m    DepositMatch
+		want error
+	}{
+		"over by a cent":         {DepositMatch{SettlementID: s1ID, DepositRef: "bk-over", DepositedOn: d(2), Cents: 3_701}, ErrMatchOverpay},
+		"before the settlement":  {DepositMatch{SettlementID: s1ID, DepositRef: "bk-early", DepositedOn: d(0), Cents: 100}, ErrMatchDate},
+		"same ref, other amount": {DepositMatch{SettlementID: s1ID, DepositRef: "bk-001", DepositedOn: d(2), Cents: 5_999}, ErrMatchConflict},
+		"manual without reason":  {DepositMatch{SettlementID: s1ID, DepositRef: "bk-man", DepositedOn: d(3), Cents: 100, Manual: true}, ErrMatchReason},
+		"no such settlement":     {DepositMatch{SettlementID: s1ID + 999, DepositRef: "bk-x", DepositedOn: d(3), Cents: 100}, ErrSettlementNotFound},
+	} {
+		if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, c.m); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, outsider, DepositMatch{SettlementID: s1ID, DepositRef: "bk-out", DepositedOn: d(3), Cents: 100}); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("another business's owner matched: %v", err)
+	}
+	expect("refused matches wrote nothing", map[string]int64{"1110": 6_000, "1140": 3_700})
+
+	// The rest, matched by hand with a reason, keeps actor and references.
+	m2, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: s1ID, DepositRef: "bk-002", DepositedOn: d(3), Cents: 3_700,
+		Manual: true, Reason: "Bank combined this with another line"})
+	check(err)
+	expect("settlement fully deposited", map[string]int64{"1110": 9_700, "1140": 0})
+	var by int64
+	var manual bool
+	var reason, ref string
+	check(f.pool.QueryRow(ctx, `SELECT matched_by, manual, reason, deposit_ref FROM bank_deposit_matches WHERE workspace_id = $1 AND id = $2`,
+		f.ws.ID, m2.ID).Scan(&by, &manual, &reason, &ref))
+	if by != int64(owner) || !manual || reason == "" || ref != "bk-002" {
+		t.Errorf("manual match record: by %d manual %v reason %q ref %q", by, manual, reason, ref)
+	}
+	position("fully deposited", d(3), 5_000, 0, 300, 0)
+
+	// Close the books through day 3. Nothing can be posted on or before it,
+	// by this code or by any other writer; a close never moves back.
+	closed, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(3), d(5))
+	check(err)
+	if !closed.Equal(d(3)) {
+		t.Fatalf("closed through %v", closed)
+	}
+	if again, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(1), d(5)); err != nil || !again.Equal(d(3)) {
+		t.Errorf("an earlier close moved the date to %v, %v", again, err)
+	}
+	if _, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(5), d(5)); !errors.Is(err, ErrPeriodFuture) {
+		t.Errorf("closing today: %v", err)
+	}
+	if _, err := store.ClosePeriod(ctx, f.ws.ID, outsider, d(2), d(5)); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("another business's owner closed the books: %v", err)
+	}
+	late := SettlementInput{Provider: "stripe", Reference: "po_late", SettledOn: d(2), GrossCents: 1_000, NetCents: 1_000}
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{late}); !errors.Is(err, ErrPeriodClosed) {
+		t.Errorf("settlement in a closed period: %v", err)
+	}
+	// A replay of an old import still works after the close.
+	if r, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s1}); err != nil || !r[0].Replayed {
+		t.Errorf("replay after close: %v", err)
+	}
+	// The database itself refuses a journal in a closed period.
+	tx, err := f.pool.Begin(ctx)
+	check(err)
+	ids, err := resolveLedgerAccounts(ctx, tx, f.ws.ID, starterAccounts("1100", "6150"))
+	check(err)
+	_, err = accounting.PostEntry(ctx, tx, accounting.Journal{WorkspaceID: int64(f.ws.ID), Date: d(3), SourceKey: "bill-payment:closed",
+		Lines: []accounting.Line{{AccountID: ids["6150"], DebitCents: 100}, {AccountID: ids["1100"], CreditCents: 100}}})
+	tx.Rollback(ctx)
+	if err == nil {
+		t.Errorf("a journal was posted into a closed period")
+	}
+
+	// The wrong deposit match is undone by a journal on day 4, not edited.
+	if err := store.ReverseMatch(ctx, f.ws.ID, owner, m2.ID, d(2), "wrong line"); !errors.Is(err, ErrMatchDate) {
+		t.Errorf("reversal before the deposit: %v", err)
+	}
+	if err := store.ReverseMatch(ctx, f.ws.ID, owner, m2.ID, d(4), "  "); !errors.Is(err, ErrMatchReason) {
+		t.Errorf("reversal without a reason: %v", err)
+	}
+	if err := store.ReverseMatch(ctx, f.ws.ID, outsider, m2.ID, d(4), "x"); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("another business's owner reversed: %v", err)
+	}
+	for range 2 {
+		check(store.ReverseMatch(ctx, f.ws.ID, owner, m2.ID, d(4), "Matched to the wrong bank line"))
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND reverses_journal_id IS NOT NULL`,
+		f.ws.ID, "settlement-deposit-reversal:"+strconv.FormatInt(m2.ID, 10)); n != 1 {
+		t.Errorf("%d reversal journals, want 1 linked to the original", n)
+	}
+	expect("match reversed", map[string]int64{"1110": 6_000, "1140": 3_700})
+	position("while the match stood", d(3), 5_000, 0, 300, 0)
+	position("after the reversal", d(4), 5_000, 3_700, 300, 3_700)
+	if _, err := f.pool.Exec(ctx, `UPDATE bank_deposit_matches SET cents = cents + 1 WHERE workspace_id = $1 AND id = $2`, f.ws.ID, m1.ID); err == nil {
+		t.Errorf("a match amount was edited")
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE processor_settlements SET fee_cents = 0, net_cents = 10000 WHERE workspace_id = $1`, f.ws.ID); err == nil {
+		t.Errorf("a settlement was edited")
+	}
+	_, err = store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: s1ID, DepositRef: "bk-002b", DepositedOn: d(4), Cents: 3_700})
+	check(err)
+	expect("rematched", map[string]int64{"1110": 9_700, "1140": 0})
+
+	// A refund of the first $100 sale on day 5 is not netted by the
+	// processor yet: recorded clearing goes negative, and a later sale and
+	// settlement bring it back to zero.
+	f.refundAll(t, saleA, "refund-a", d(5))
+	expect("refund after settlement", map[string]int64{"1141": -5_000, "4090": -5_000})
+	position("refund not netted yet", d(5), -5_000, 0, 300, 0)
+	f.cardSale(t, "card-c", d(6), 200)
+	expect("third sale", map[string]int64{"1141": 15_000, "4090": -25_000})
+	s2 := SettlementInput{Provider: "stripe", Reference: "po_002", SettledOn: d(7), GrossCents: 25_000, RefundCents: 10_000, FeeCents: 750, NetCents: 14_250}
+	res, err = store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s2})
+	check(err)
+	expect("second settlement", map[string]int64{"1141": 0, "1140": 14_250, "6230": 1_050})
+	position("second settlement", d(7), 0, 14_250, 1_050, 14_250)
+	_, err = store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: res[0].ID, DepositRef: "bk-003", DepositedOn: d(8), Cents: 14_250})
+	check(err)
+
+	// Independent expected values: $350 charged, $100 refunded, $10.50 of
+	// fees. The bank holds $239.50, revenue is $250.00 and nothing is stuck
+	// in clearing or in transit.
+	expect("final", map[string]int64{"1110": 23_950, "1141": 0, "1140": 0, "6230": 1_050, "4090": -25_000})
+	tb := position("final", d(8), 0, 0, 1_050, 0)
+	final, err := store.SettlementPositionAsOf(ctx, f.ws.ID, d(8))
+	check(err)
+	if final.SettledNetCents != 23_950 || final.MatchedCents != 23_950 {
+		t.Errorf("records: settled %d, matched %d, want both 23950", final.SettledNetCents, final.MatchedCents)
+	}
+	var revenue, bank int64
+	for _, r := range tb.Rows {
+		switch r.Code {
+		case "4090":
+			revenue = r.Credit - r.Debit
+		case "1110":
+			bank = r.Debit - r.Credit
+		}
+	}
+	if revenue-1_050 != bank {
+		t.Errorf("profit before cost %d does not equal the cash the processor paid %d", revenue-1_050, bank)
+	}
+
+	// The other business sees none of it.
+	p, err := store.SettlementPositionAsOf(ctx, f.other.ID, d(8))
+	check(err)
+	if p.RecordedClearingCents != 0 || p.InTransitCents != 0 || p.FeesCents != 0 || p.SettledNetCents != 0 || len(p.Open) != 0 {
+		t.Errorf("the other business's position: %+v", p)
+	}
+	if _, err := store.MatchDeposit(ctx, f.other.ID, outsider, DepositMatch{SettlementID: s1ID, DepositRef: "bk-x", DepositedOn: d(8), Cents: 1}); !errors.Is(err, ErrSettlementNotFound) {
+		t.Errorf("matching another business's settlement: %v", err)
+	}
+	if err := store.ReverseMatch(ctx, f.other.ID, outsider, m1.ID, d(8), "x"); !errors.Is(err, ErrMatchNotFound) {
+		t.Errorf("reversing another business's match: %v", err)
+	}
+}
