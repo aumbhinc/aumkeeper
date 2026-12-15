@@ -29,6 +29,7 @@ import (
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -175,6 +176,14 @@ func main() {
 			// retried with backoff every minute. Safe on every machine.
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
+
+			// Online pickup orders staff never accepted within 48 hours are
+			// cancelled and their stock returns (#527). Only orders placed
+			// after the recorded go-live moment, capped per run, one machine
+			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
+			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
+				go expiry.Run(ctx, 2*time.Minute, 15*time.Minute)
+			}
 		}()
 
 	} else {

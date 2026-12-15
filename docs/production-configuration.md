@@ -47,3 +47,7 @@ Use a dedicated Stripe sandbox, an isolated AumKeeper deployment and disposable 
 | Rollback rehearsal and owner approval | | | |
 
 Never include secrets, session links, customer data, raw Stripe events, SSNs or unredacted credentials in this record. An unchecked or unverified gate blocks full public paid launch.
+
+## Automatic expiry of unaccepted online pickup orders (#527)
+
+Online pickup orders that staff do not accept within 48 hours are cancelled, their stock returns once, and the customer gets the timed-out cancellation email. A background worker checks every 15 minutes (first run 2 minutes after start), cancels at most 50 orders per run, and logs `pickup expiry: expired=… skipped=… failed=… capped=…`. It only ever touches orders placed after `pickup_expiry_go_live.go_live_at`, which the migration `202612152310` records once when it is applied; the backlog from before is never cancelled or emailed by it. Set `PICKUP_EXPIRY_DISABLED=true` to turn the worker off without a deploy of code (restart the app). Only one machine runs a pass at a time (advisory lock 727002).
