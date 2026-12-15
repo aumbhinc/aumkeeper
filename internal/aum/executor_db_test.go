@@ -401,7 +401,7 @@ func TestRoleFromDatabase(t *testing.T) {
 	}()
 	<-started
 	pretend := Actor{WorkspaceID: f.a.ws, UserID: f.a.member.ID, Role: domain.RoleOwner}
-	if _, err := ex.Cancel(ctx, pretend, "owner-run-001"); !errors.Is(err, ErrDenied) {
+	if _, err := ex.Cancel(ctx, pretend, "owner-run-001"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("member posing as owner cancelled: %v", err)
 	}
 	close(hold)
@@ -580,4 +580,143 @@ func TestCancelAndFailures(t *testing.T) {
 	if n := f.count(t, `SELECT COUNT(*) FROM aum_executions WHERE idempotency_key IN ('member-try-01', 'unknown-tool1', 'array-input1')`); n != 0 {
 		t.Errorf("refused requests left %d records", n)
 	}
+}
+
+// A key belongs to the person who made the request: nobody else can replay
+// it and receive the stored output, and only an owner or admin may read
+// the status of someone else's request.
+func TestReplayBoundToRequester(t *testing.T) {
+	f := newFixture(t, "aum_requester")
+	ctx := context.Background()
+	calls := 0
+	report := Tool{
+		Name: "role_report", Tier: TierRead,
+		Authorize: func(context.Context, Actor) error { return nil },
+		Run: func(_ context.Context, a Actor, _ json.RawMessage) (json.RawMessage, error) {
+			calls++
+			return json.RawMessage(fmt.Sprintf(`{"seen_as":%q}`, a.Role)), nil
+		},
+	}
+	ex := f.executor(t, report)
+	in := json.RawMessage(`{}`)
+
+	first, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "owner-key-0001", in)
+	if err != nil || first.Status != StatusSucceeded || first.Replayed || !strings.Contains(string(first.Output), domain.RoleOwner) {
+		t.Fatalf("owner run: %+v, %v", first, err)
+	}
+	before := f.events(t, f.a.ws, first.ExecutionID)
+
+	// A member with the same tool, input and key gets no output.
+	got, err := ex.Execute(ctx, f.a.asMember(), "role_report", "owner-key-0001", in)
+	if !errors.Is(err, ErrKeyReused) || len(got.Output) != 0 || got.ExecutionID != 0 {
+		t.Errorf("member replay: %+v, %v", got, err)
+	}
+	if calls != 1 {
+		t.Errorf("tool ran %d times, want 1", calls)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND idempotency_key = 'owner-key-0001'`, f.a.ws); n != 1 {
+		t.Errorf("%d executions for the key, want 1", n)
+	}
+	if after := f.events(t, f.a.ws, first.ExecutionID); after != before {
+		t.Errorf("events changed from %s to %s", before, after)
+	}
+
+	// The owner replaying their own request still gets the stored result.
+	again, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "owner-key-0001", in)
+	if err != nil || !again.Replayed || again.ExecutionID != first.ExecutionID || string(again.Output) != string(first.Output) {
+		t.Errorf("owner replay: %+v, %v", again, err)
+	}
+
+	// Status: a member cannot read the owner's request; it looks like a
+	// key that does not exist.
+	if _, err := ex.Status(ctx, f.a.asMember(), "owner-key-0001"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("member read the owner's status: %v", err)
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "owner-key-0001"); err != nil || st.ExecutionID != first.ExecutionID {
+		t.Errorf("owner read own status: %+v, %v", st, err)
+	}
+
+	// The owner may read a member's request; the member may read their own.
+	mine, err := ex.Execute(ctx, f.a.asMember(), "role_report", "member-key-001", in)
+	if err != nil || mine.Status != StatusSucceeded {
+		t.Fatalf("member run: %+v, %v", mine, err)
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "member-key-001"); err != nil || st.ExecutionID != mine.ExecutionID {
+		t.Errorf("owner read the member's status: %+v, %v", st, err)
+	}
+	if st, err := ex.Status(ctx, f.a.asMember(), "member-key-001"); err != nil || st.ExecutionID != mine.ExecutionID {
+		t.Errorf("member read own status: %+v, %v", st, err)
+	}
+	// And the owner cannot replay the member's request either.
+	if _, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "member-key-001", in); !errors.Is(err, ErrKeyReused) {
+		t.Errorf("owner replay of a member's key: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("tool ran %d times, want 2", calls)
+	}
+}
+
+// Cancel answers a member who asks about someone else's key exactly as it
+// answers for a key that does not exist, so the key's existence is not
+// revealed; the person who made the request can still cancel it.
+func TestCancelOthersKeyLooksMissing(t *testing.T) {
+	f := newFixture(t, "aum_cancel_hidden")
+	ctx := context.Background()
+	hold := make(chan struct{})
+	started := make(chan struct{}, 1)
+	slow := Tool{
+		Name: "slow_hold", Tier: TierRead,
+		Authorize: func(context.Context, Actor) error { return nil },
+		Run: func(ctx context.Context, _ Actor, _ json.RawMessage) (json.RawMessage, error) {
+			started <- struct{}{}
+			select {
+			case <-hold:
+			case <-ctx.Done():
+			}
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	}
+	ex := f.executor(t, slow)
+
+	// A second member of shop A, so that one member cancels another's key.
+	accounts := repository.NewAccountRepository(repository.New(f.pool))
+	other, err := accounts.UpsertUser(ctx, "member2@shop-a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, f.a.ws, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	asOther := Actor{WorkspaceID: f.a.ws, UserID: other.ID, Role: domain.RoleMember}
+
+	done := make(chan Result, 1)
+	go func() {
+		r, _ := ex.Execute(ctx, asOther, "slow_hold", "others-run-001", json.RawMessage(`{}`))
+		done <- r
+	}()
+	<-started
+
+	// Member A, and another tenant's owner, are told the key is not found,
+	// the same as for a key nobody made.
+	_, missing := ex.Cancel(ctx, f.a.asMember(), "never-made-001")
+	if !errors.Is(missing, ErrNotFound) {
+		t.Fatalf("missing key: %v", missing)
+	}
+	for name, who := range map[string]Actor{"member": f.a.asMember(), "other tenant": f.b.asOwner()} {
+		c, err := ex.Cancel(ctx, who, "others-run-001")
+		if !errors.Is(err, ErrNotFound) || err.Error() != missing.Error() || c.ExecutionID != 0 {
+			t.Errorf("%s cancelling another's key: %+v, %v", name, c, err)
+		}
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "others-run-001"); err != nil || st.Status != StatusRunning {
+		t.Errorf("run disturbed: %+v, %v", st, err)
+	}
+
+	// The person who made the request can cancel it.
+	c, err := ex.Cancel(ctx, asOther, "others-run-001")
+	if err != nil || c.Status != StatusCancelled {
+		t.Errorf("requester cancel: %+v, %v", c, err)
+	}
+	close(hold)
+	<-done
 }
