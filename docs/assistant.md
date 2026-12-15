@@ -108,7 +108,7 @@ There is one assistant, **Aum**. `static/js/ask-aum.js` puts one round Aum butto
 
 ### Drafting with AI
 
-`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
+`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. It reaches the model, so it is part of Intelligent like the rest of Aum (#761): the server requires a signed-in workspace and the Aum entitlement on every request, and answers 402 on Free before any limit or model call. Public pages never offer it; there, and on Free after the first refusal, typing and dictation become the suggestion. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
 
 Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`.
 
