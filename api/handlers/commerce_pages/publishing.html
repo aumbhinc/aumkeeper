@@ -29,7 +29,7 @@
     {{ if or .Blocked .Warned }}
     <section class="commerce-card commerce-stack" aria-labelledby="review-h">
         <h2 id="review-h">Review before you sell</h2>
-        <p>{{ if .Blocked }}{{ .Blocked }} on this page can't be sold yet.{{ end }}{{ if .Warned }} {{ .Warned }} more to double-check.{{ end }} Each product below lists what to fix.</p>
+        <p>{{ if .Blocked }}{{ .Blocked }} {{ if .WaitingOnly }}of those not yet online{{ else }}in your catalog{{ end }} can't be sold yet.{{ end }}{{ if .Warned }} {{ .Warned }} {{ if .Blocked }}more {{ end }}to double-check.{{ end }} Each product below lists what to fix.</p>
         {{ if .WaitingOnly }}<p><a class="commerce-link" href="/online-store/products">Show all products</a></p>
         {{ else if .Waiting }}<p><a class="commerce-link" href="?show=waiting">Review only the {{ .Waiting }} not yet online</a></p>{{ end }}
     </section>
@@ -37,11 +37,21 @@
     <p><a class="commerce-link" href="?show=waiting">Review only the {{ .Waiting }} not yet online</a></p>
     {{ end }}
 
+    {{ if and .WaitingOnly .Rows }}
+    <form class="commerce-card commerce-stack" id="publish-picked" method="post" action="/online-store/products">
+        <input type="hidden" name="action" value="picked">
+        <p>Untick anything you don't want to sell yet, then add the rest for pickup at your shop prices.</p>
+        {{ if .NoneChosen }}<p class="commerce-error" role="alert">Tick at least one product to sell online.</p>{{ end }}
+        <div class="commerce-actions"><button class="commerce-button">Sell the chosen ones online</button></div>
+    </form>
+    {{ end }}
+
     <div class="commerce-grid">
         {{ range .Rows }}
         <form class="commerce-card commerce-stack" method="post" aria-labelledby="product-{{ .ID }}">
             <h2 id="product-{{ .ID }}">{{ .Name }}</h2>
             <input type="hidden" name="id" value="{{ .ID }}">
+            {{ if $.WaitingOnly }}<label class="commerce-check"><input type="checkbox" name="pick" value="{{ .ID }}" form="publish-picked" checked> Include in “Sell the chosen ones”</label>{{ end }}
             {{ $name := .Name }}{{ with .Issues }}
             <ul aria-label="Issues for {{ $name }}">
                 {{ range . }}<li>{{ if .Blocking }}<strong>Fix:</strong>{{ else }}Check:{{ end }} {{ .Message }} <a class="commerce-link" href="{{ .Link }}">{{ .LinkText }}</a></li>{{ end }}

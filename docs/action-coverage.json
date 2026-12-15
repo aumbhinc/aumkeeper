@@ -1548,7 +1548,7 @@
     },
     {
       "key": "POST /online-store/products",
-      "surface": "route",
+      "surface": "form",
       "route": "POST /online-store/products",
       "job": "storefront",
       "service": "repository.CommerceDB",
