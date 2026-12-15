@@ -230,7 +230,7 @@ func TestPOSJournalAmountDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []domain.InvoicePayment{{Amount: 500, Method: domain.PayCash, PaidOn: f.day}, {Amount: 500, Method: domain.PayZelle, PaidOn: f.day}} {
-		if err := insertPayment(ctx, tx, f.ws.ID, invoiceID, p, f.actor.ID, ""); err != nil {
+		if _, err := insertPayment(ctx, tx, f.ws.ID, invoiceID, p, f.actor.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
