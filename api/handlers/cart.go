@@ -103,12 +103,13 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 //
 // Carts used to be saved under /shop/{slug}/cart. A browser that still holds
 // that copy sends it ahead of the store-wide one on cart pages, so it is
-// retired, but only when the request carries a cart cookie at all: a
-// browser without one gets exactly one host-only Set-Cookie, the cart
-// itself (the storefront host-routing and checkout release gates hold
-// add-to-cart to that).
+// retired when the request carries a cart cookie, and always when the cart
+// is being emptied (an order placed or repeated), so no copy survives to
+// invite a second order. Saving a cart for a browser without one sends
+// exactly one host-only Set-Cookie, the cart itself (the storefront
+// host-routing and checkout release gates hold add-to-cart to that).
 func setCartCookie(w http.ResponseWriter, r *http.Request, slug, value string, maxAge int) {
-	if _, err := r.Cookie("aum_cart"); err == nil {
+	if _, err := r.Cookie("aum_cart"); err == nil || maxAge < 0 {
 		// Retire the old copy first, then save: a client that keys
 		// cookies by name alone then still ends with the current cart.
 		http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})

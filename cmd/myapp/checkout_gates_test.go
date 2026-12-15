@@ -236,6 +236,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		const attempts = 8
 		codes := make([]int, attempts)
 		bodies := make([]string, attempts)
+		cleared := make([]bool, attempts)
 		var wg sync.WaitGroup
 		for i := range attempts {
 			wg.Add(1)
@@ -243,6 +244,13 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 				defer wg.Done()
 				rec := submit(visitor, "shop-a", signed, "replay@example.test", "same-origin")
 				codes[i], bodies[i] = rec.Code, rec.Body.String()
+				// Placed or repeated, the store-wide cart must be emptied,
+				// or a retry after a lost response invites a second order.
+				for _, c := range rec.Result().Cookies() {
+					if c.Name == "aum_cart" && c.Path == "/shop/shop-a" && c.MaxAge < 0 && c.Domain == "" {
+						cleared[i] = true
+					}
+				}
 				if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 					t.Errorf("order response Cache-Control = %q, want no-store", cc)
 				}
@@ -254,10 +262,16 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 			switch code {
 			case http.StatusCreated:
 				placed++
+				if !cleared[i] {
+					t.Errorf("placed submit %d (201) does not delete the store-wide cart cookie", i)
+				}
 			case http.StatusConflict:
 				// A repeat must not reveal the order's code or contents.
 				if !strings.Contains(bodies[i], "already placed") || strings.Contains(bodies[i], "ORD-") || strings.Contains(bodies[i], "Coffee") {
 					t.Errorf("repeat submit page leaks order details or is unclear")
+				}
+				if !cleared[i] {
+					t.Errorf("repeat submit %d (409) does not delete the store-wide cart cookie", i)
 				}
 			default:
 				t.Errorf("submit %d: status %d", i, code)
