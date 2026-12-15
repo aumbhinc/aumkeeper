@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	text := func(sel string) string {
 		t.Helper()
 		var s string
-		step("read "+sel, chromedp.Text(sel, &s, chromedp.ByQuery))
+		step("read "+sel, chromedp.Evaluate(`(document.querySelector(`+strconv.Quote(sel)+`) || {textContent: ""}).textContent.trim()`, &s))
 		return s
 	}
 	wait := func(name, js string) {
@@ -212,7 +213,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	wait("the honey search again (before Back: "+beforeBack+")", `location.search.indexOf("q=honey") >= 0 && document.getElementById("shop-q") !== null`)
 	t.Logf("after Back: %s", state())
 	var kept string
-	step("read the search box", chromedp.Value(`#shop-q`, &kept, chromedp.ByQuery))
+	step("read the search box", chromedp.Evaluate(`document.getElementById("shop-q").value`, &kept))
 	if kept != "honey" {
 		t.Errorf("after Back the search box shows %q, want honey", kept)
 	}
