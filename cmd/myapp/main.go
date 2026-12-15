@@ -810,7 +810,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
-		executor := &aumtools.Executor{Tools: tools, Store: aumtools.NewPGStore(pool)}
+		// The ledger is how routine tools are checked against the owner's
+		// standing delegation (#695); with no policy set nothing runs.
+		executor := &aumtools.Executor{Tools: tools, Store: aumtools.NewPGStore(pool), Ledger: repository.NewDelegations(repository.New(pool))}
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
