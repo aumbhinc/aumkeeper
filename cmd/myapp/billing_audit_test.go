@@ -170,12 +170,15 @@ func TestSubscriptionLifecycleAudit(t *testing.T) {
 	step("10 cross-business metadata is ignored", paid, free)
 
 	// In person: paid, grace once, lapsed, then a late renewal counts from
-	// today, not from the old paid-through date.
+	// today, not from the old paid-through date. Intelligent is ordered
+	// under its stored plan key, "standard" ($69/month, domain.PlanTier):
+	// that is the key an in-person order can place today, and #639 keeps
+	// "intelligent" as an alias that stores "standard".
 	c := newAccount(t, ctx, pool, "audit-inperson@example.test")
 	c.Role = domain.RoleOwner
 	order := func() {
 		t.Helper()
-		o, err := svc.PlaceOrder(ctx, c, services.OrderInput{Plan: domain.PlanIntelligent, Locations: 1, ContactName: "Cy"})
+		o, err := svc.PlaceOrder(ctx, c, services.OrderInput{Plan: domain.PlanStandard, Locations: 1, ContactName: "Cy"})
 		if err != nil {
 			t.Fatal(err)
 		}

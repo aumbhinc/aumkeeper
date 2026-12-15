@@ -16,7 +16,7 @@ Every step checks the stored status, the effective access (manual work always sa
 | 8 | After cancellation | A's records and both memberships remain: cancelling billing deletes nothing | as expected |
 | 9 | A subscribes again (new subscription, same customer) | A active and Intelligent | as expected |
 | 10 | A subscription on B's customer whose metadata names A | Ignored: one business's payment never upgrades another | as expected |
-| 11 | In-person order for Intelligent, activated | Active and Intelligent | as expected |
+| 11 | In-person order for Intelligent (stored plan key `standard`), activated | Active and Intelligent | as expected |
 | 12 | 3 days past the paid-through date | Past due (14-day grace), still Intelligent | as expected |
 | 13 | 20 days past | Canceled and on Free; manual work still saves | as expected |
 | 14 | Late renewal after the lapse | Active; the paid period counts from today, not from the old paid-through date | as expected |
@@ -34,4 +34,5 @@ Every step checks the stored status, the effective access (manual work always sa
 
 - **Retention wording.** No page states how long a cancelled business's data is kept, or that cancelling billing does not delete it. The copy belongs with the UX lane, and the policy needs the owner's decision.
 - **Scheduled cancellation** (cancel at period end) is managed in Stripe's portal. The app learns the result from webhooks, and the late-event steps above cover that. With Stripe paused, it was not exercised against Stripe's test clocks; do that when card billing resumes.
+- **Ordering by the name "intelligent".** Until #639 (PR #752) lands, an in-person order must name the plan `standard`; an order naming `intelligent` is refused with "Choose a plan." #752 makes `intelligent` an alias that stores `standard`. Both grant the Intelligent tier (`domain.PlanTier`).
 - **Merchant subscription charges and customer payments** use separate tables and flows (`subscriptions` and `plan_orders` against `invoice_payments` and storefront orders). This audit touches only the first.
