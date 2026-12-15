@@ -1,0 +1,161 @@
+{{ define "launch_guide" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.lg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lg-lead{color:var(--text-muted);margin:6px 0 0;max-width:62ch}
+.lg-list{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:12px}
+.lg-day{display:grid;gap:10px}
+.lg-day[data-state=blocked]{opacity:.8}
+.lg-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;justify-content:space-between}
+.lg-head h2{margin:0;font-size:18px}
+.lg-meta{font-size:14px;color:var(--text-muted);margin:0}
+.lg-tag{font-size:14px;font-weight:600}
+.lg-tag.done{color:var(--done)}
+.lg-tag.late{color:var(--problem)}
+.lg-prompt{font-size:14px;color:var(--text-muted);margin:0}
+.lg-form{display:grid;gap:8px}
+.lg-form label{font-weight:600;font-size:14px}
+.lg-form textarea,.lg-form input[type=text]{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit}
+.lg-form textarea{min-height:96px;line-height:1.5;resize:vertical}
+.lg-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.lg-actions .btn{min-height:44px}
+.lg-progress{display:flex;gap:6px;margin:12px 0 0;padding:0;list-style:none}
+.lg-progress li{flex:1;height:8px;border-radius:4px;background:var(--line)}
+.lg-progress li.done{background:var(--done)}
+.lg-progress li.next{background:var(--action)}
+.lg-choices{border:0;margin:0;padding:0;display:grid;gap:8px}
+.lg-choices legend{font-weight:600;font-size:14px;padding:0}
+.lg-choices label{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:400}
+.lg-choices input{width:20px;height:20px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+{{ with .Launch }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="card">
+    <h1>Seven-day launch</h1>
+    <p class="lg-lead">One small step a day, from choosing your audience to recording your results. Each day is a task on your <a href="/tasks">task board</a>. AumKeeper never sends a message for you: you write and send any outreach yourself.</p>
+
+  {{ if .Unavailable }}
+    <p class="empty">The launch guide can't be loaded right now. Please refresh in a few seconds.</p>
+  </section>
+  {{ else if not .Started }}
+    <p class="lg-meta">Today is {{ .Today }} ({{ .Timezone }}). Day 1 is today.</p>
+    {{ if .CanManage }}
+    <form method="POST" action="/launch/start" class="lg-actions">
+      <button class="btn btn-primary" type="submit">Start my seven days</button>
+    </form>
+    {{ else }}
+    <p class="empty">An owner or admin starts the launch. <a href="/dashboard">Back to the dashboard</a></p>
+    {{ end }}
+  </section>
+  {{ else }}
+    <p class="lg-meta">Today is {{ .Today }} ({{ .Timezone }}). {{ .Done }} of {{ .Total }} days done.</p>
+    <ol class="lg-progress" aria-label="Progress">
+      {{ range .Days }}<li class="{{ if eq .State "done" }}done{{ else if eq .State "next" }}next{{ end }}"><span class="lg-sr">Day {{ .Day }}: {{ .State }}</span></li>{{ end }}
+    </ol>
+    {{ if and .Next (not .Reviewed) }}
+    <p style="margin:12px 0 0"><strong>Next: day {{ .Next }}, {{ .NextTitle }}.</strong></p>
+    {{ end }}
+    {{ if and (or .Late .Missing) .CanManage }}
+    <div class="lg-actions" style="margin-top:12px">
+      {{ if .Late }}
+      <p class="lg-meta">{{ .Late }} day{{ if ne .Late 1 }}s are{{ else }} is{{ end }} behind. Resuming moves all unfinished days to today and the days after it, in order. It does not add tasks.</p>
+      <form method="POST" action="/launch/resume"><button class="btn" type="submit">Resume from today</button></form>
+      {{ end }}
+      {{ if and .Missing .CanManage }}
+      <p class="lg-meta">{{ .Missing }} day task{{ if ne .Missing 1 }}s were{{ else }} was{{ end }} deleted from the board.</p>
+      <form method="POST" action="/launch/start"><button class="btn" type="submit">Restore missing days</button></form>
+      {{ end }}
+    </div>
+    {{ end }}
+  </section>
+
+  <ol class="lg-list">
+    {{ range .Days }}
+    <li class="card lg-day" id="day-{{ .Day }}" data-state="{{ .State }}">
+      <div class="lg-head">
+        <h2>Day {{ .Day }}: {{ .Title }}</h2>
+        <p class="lg-meta">
+          {{ if eq .State "done" }}<span class="lg-tag done">Done</span>
+          {{ else if eq .State "missing" }}<span class="lg-tag late">Task deleted</span>
+          {{ else if eq .State "cancelled" }}<span class="lg-tag late">Cancelled on the board</span>
+          {{ else if eq .State "submitted" }}<span class="lg-tag">Waiting for a manager to approve</span>
+          {{ else if eq .State "next" }}<span class="lg-tag">Next</span>
+          {{ else }}<span class="lg-tag">Waiting for day {{ .BlockedBy }}</span>{{ end }}
+          · due {{ .Due }}{{ if .IsToday }} (today){{ end }}{{ if .Late }} <span class="lg-tag late">Behind</span>{{ end }}
+        </p>
+      </div>
+      <p>{{ .Task }}</p>
+      {{ if .Link }}<p class="lg-meta"><a href="{{ .Link }}">{{ .LinkLabel }}</a></p>{{ end }}
+      {{ if ne .State "missing" }}
+      <form class="lg-form" method="POST" action="/launch/days/{{ .Day }}/notes">
+        <label for="notes-{{ .Day }}">Your notes</label>
+        <p class="lg-prompt" id="prompt-{{ .Day }}">{{ .Prompt }}</p>
+        <textarea id="notes-{{ .Day }}" name="notes" maxlength="2000" aria-describedby="prompt-{{ .Day }}"{{ if or .Locked (not .Manage) }} readonly{{ end }}>{{ .Notes }}</textarea>
+        {{ if and .Manage (not .Locked) }}<div class="lg-actions"><button class="btn" type="submit">Save notes</button></div>{{ end }}
+      </form>
+      <div class="lg-actions">
+        {{ if .CanFinish }}
+        <form method="POST" action="/launch/days/{{ .Day }}/action"><input type="hidden" name="action" value="done"><button class="btn btn-primary" type="submit">Mark day {{ .Day }} done</button></form>
+        {{ end }}
+        {{ if .CanReopen }}
+        <form method="POST" action="/launch/days/{{ .Day }}/action"><input type="hidden" name="action" value="reopen"><button class="btn" type="submit">{{ if eq .State "cancelled" }}Restore day {{ .Day }}{{ else }}Reopen{{ end }}</button></form>
+        {{ end }}
+        {{ if eq .State "blocked" }}<p class="lg-meta">Finish day {{ .BlockedBy }}, {{ .BlockedByTitle }}, first.</p>{{ end }}
+      </div>
+      {{ end }}
+    </li>
+    {{ end }}
+  </ol>
+
+  {{ if .ReviewReady }}
+  <section class="card" id="review" style="margin-top:16px">
+    <h2>Weekly review</h2>
+    <p class="lg-lead">All seven days are done. Record what happened and decide what comes next.</p>
+    {{ if .CanManage }}
+    <form class="lg-form" method="POST" action="/launch/review">
+      <label for="outcome">Outcome</label>
+      <textarea id="outcome" name="outcome" maxlength="2000" required>{{ .Outcome }}</textarea>
+      <fieldset class="lg-choices">
+        <legend>Decision</legend>
+        <label><input type="radio" name="decision" value="continue" required> Continue: keep going as planned</label>
+        <label><input type="radio" name="decision" value="change"> Change: adjust the audience, promise or price</label>
+        <label><input type="radio" name="decision" value="stop"> Stop: this idea is not worth more time</label>
+      </fieldset>
+      <label for="note">Why (optional)</label>
+      <textarea id="note" name="note" maxlength="1000"></textarea>
+      <div class="lg-actions"><button class="btn btn-primary" type="submit">Record weekly review</button></div>
+    </form>
+    {{ else }}
+    <p class="empty">An owner or admin records the weekly review.</p>
+    {{ end }}
+  </section>
+  {{ end }}
+
+  {{ if .Reviewed }}
+  <section class="card" id="review" style="margin-top:16px">
+    <h2>Weekly review: {{ .DecisionLabel }}</h2>
+    <p class="lg-meta">Recorded {{ .ReviewedOn }}.</p>
+    <p><strong>Outcome:</strong> {{ .Outcome }}</p>
+    {{ with .DecisionNote }}<p><strong>Why:</strong> {{ . }}</p>{{ end }}
+    {{ if .FollowUp }}<p class="lg-meta">A follow-up task is on your <a href="/tasks">task board</a>.</p>{{ end }}
+    {{ if .CanManage }}
+    <form method="POST" action="/launch/start" class="lg-actions"><button class="btn" type="submit">Start another seven days</button></form>
+    {{ end }}
+  </section>
+  {{ end }}
+  {{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
