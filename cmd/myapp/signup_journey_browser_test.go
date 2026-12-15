@@ -54,11 +54,7 @@ func (m *lockedMailer) last() (mail.Message, bool) {
 // after closing the tab) and resumes on another screen size. Each step's
 // time is logged.
 func TestSignupToFirstReceiptInBrowser(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -80,14 +76,13 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
 	shots := os.Getenv("JOURNEY_SHOT_DIR")
 
 	// browser opens a fresh browser (no shared tab state) carrying cookies.
 	browser := func(mobile bool, cookies []*network.Cookie) (context.Context, func(), *[]string) {
-		bctx, cancel := chromedp.NewContext(allocCtx)
+		bctx, cancel := newChrome(t, allocCtx)
 		bctx, cancelT := context.WithTimeout(bctx, 90*time.Second)
 		var jsErrs []string
 		chromedp.ListenTarget(bctx, func(ev any) {

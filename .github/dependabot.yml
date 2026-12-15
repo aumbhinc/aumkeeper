@@ -16,6 +16,9 @@ updates:
       # tests need porting before an upgrade (#668). Drop this once ported.
       - dependency-name: github.com/chromedp/chromedp
         versions: [">= 0.17"]
+      # cdproto moves with chromedp: newer cdproto does not compile with
+      # chromedp 0.16.0 (#777). Drop this together with the rule above.
+      - dependency-name: github.com/chromedp/cdproto
   - package-ecosystem: github-actions
     directory: /
     schedule:
