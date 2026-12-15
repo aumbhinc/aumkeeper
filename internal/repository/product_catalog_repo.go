@@ -530,5 +530,80 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 	if err != nil {
 		return s, fmt.Errorf("product sales: %w", err)
 	}
+	if err := r.salesProfit(ctx, workspaceID, productID, since, &s); err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+// salesProfit fills the profit figures of s in integer cents. Sold lines
+// come from fulfilled orders dated since, priced at the line total and
+// costed at the unit cost recorded on the line when it sold (never today's
+// catalog cost). Returned lines are subtracted on the day of the return, as
+// the profit report does: the line's revenue share for the units returned,
+// and the cost recorded on the return (a restocked unit gives its cost back;
+// a damaged unit does not). A line or return with no recorded cost counts as
+// missing, and the profit is then unknown rather than guessed.
+func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
+	var revenue, cost int64
+	var missing int
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT COALESCE(SUM((i.line_total*100)::bigint), 0)::bigint,
+		       COALESCE(SUM((i.unit_cost_snapshot*100)::bigint * i.quantity * i.pack_units)
+		                FILTER (WHERE i.unit_cost_snapshot IS NOT NULL), 0)::bigint,
+		       COUNT(*) FILTER (WHERE i.unit_cost_snapshot IS NULL)::int
+		FROM order_items i JOIN orders o ON o.id = i.order_id
+		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status = 'fulfilled' AND o.order_date >= $3`,
+		workspaceID, productID, since).Scan(&revenue, &cost, &missing)
+	if err != nil {
+		return fmt.Errorf("product sold profit: %w", err)
+	}
+
+	// Every return of a line that has one in the period, oldest first, so the
+	// share of the line already returned before each one is known.
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT i.id, i.quantity, (i.line_total*100)::bigint, ri.quantity, ri.cost_cents, r.reversal_date >= $3
+		FROM order_items i JOIN orders o ON o.id = i.order_id
+		JOIN sale_reversal_items ri ON ri.item_id = i.id
+		JOIN sale_reversals r ON r.id = ri.reversal_id
+		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status = 'fulfilled'
+		  AND EXISTS (SELECT 1 FROM sale_reversal_items x JOIN sale_reversals y ON y.id = x.reversal_id
+		              WHERE x.item_id = i.id AND y.reversal_date >= $3)
+		ORDER BY i.id, r.id`, workspaceID, productID, since)
+	if err != nil {
+		return fmt.Errorf("product returns: %w", err)
+	}
+	defer rows.Close()
+	var returnedRevenue, returnedCost int64
+	lastItem, before := -1, int64(0)
+	for rows.Next() {
+		var item, lineQty, qty int
+		var line int64
+		var returnCost *int64
+		var inPeriod bool
+		if err := rows.Scan(&item, &lineQty, &line, &qty, &returnCost, &inPeriod); err != nil {
+			return fmt.Errorf("scan product return: %w", err)
+		}
+		if item != lastItem {
+			lastItem, before = item, 0
+		}
+		after := before + int64(qty)
+		if inPeriod {
+			returnedRevenue += allocatedCents(line, after, int64(lineQty)) - allocatedCents(line, before, int64(lineQty))
+			if returnCost == nil {
+				missing++
+			} else {
+				returnedCost += *returnCost
+			}
+		}
+		before = after
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("product returns: %w", err)
+	}
+	s.RevenueCents = revenue - returnedRevenue
+	s.CostCents = cost - returnedCost
+	s.ProfitCents = s.RevenueCents - s.CostCents
+	s.MissingCost = missing
+	return nil
 }

@@ -365,14 +365,15 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Sales -->
   <section class="card" id="sales" aria-labelledby="h-sales">
     <h2 id="h-sales">Sales</h2>
-    <p class="lead">From orders that weren't cancelled. Packs count as the {{ $v.Unit }} they hold.{{ if $v.CanPrice }} Profit uses today's cost.{{ end }}</p>
+    <p class="lead">From orders that weren't cancelled. Packs count as the {{ $v.Unit }} they hold.{{ if $v.CanPrice }} Profit counts fulfilled orders at the cost recorded when each sold, less returns.{{ end }}</p>
     <div class="sales">
       {{ range $v.Sales }}
       <div>
         <h3>{{ .Label }}</h3>
         <div class="big num">{{ .Units }} <span style="font-size:15px;font-weight:400">{{ $v.Unit }}</span></div>
         <div class="num">{{ currency .Revenue }} from {{ .Orders }} order{{ if ne .Orders 1 }}s{{ end }}</div>
-        {{ if and $v.CanPrice .HasProfit }}<div class="num muted">{{ currency .Profit }} profit · {{ .Margin }}%</div>{{ end }}
+        {{ if and $v.CanPrice .HasProfit }}<div class="num muted">{{ currency .Profit }} profit{{ if .HasMargin }} · {{ .Margin }}%{{ end }}</div>{{ end }}
+        {{ if and $v.CanPrice .ProfitUnknown }}<div class="num muted">Profit unknown: some sales have no recorded cost</div>{{ end }}
       </div>
       {{ end }}
     </div>
