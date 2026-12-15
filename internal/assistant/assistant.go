@@ -114,18 +114,31 @@ type SaleLine struct {
 	Quantity  int    `json:"quantity"`
 }
 
-// InvoiceDraft is a supplier invoice read into lines. Matching lines to
-// catalog products is #572.
+// InvoiceDraft is a supplier invoice read into lines, each matched to the
+// workspace's catalog (#572). Unresolved counts the lines with no single
+// product; MarginDrops the matched lines whose margin falls at the
+// invoice's cost. Nothing is received from a draft.
 type InvoiceDraft struct {
-	Supplier string        `json:"supplier,omitempty"`
-	Lines    []InvoiceLine `json:"lines"`
+	Supplier    string        `json:"supplier,omitempty"`
+	Lines       []InvoiceLine `json:"lines"`
+	Unresolved  int           `json:"unresolved"`
+	MarginDrops int           `json:"margin_drops"`
 }
 
-// InvoiceLine is one line as printed on the supplier's invoice.
+// InvoiceLine is one line as printed on the supplier's invoice: Quantity
+// of the counted item at UnitCost each. UnitsPerCase is how many single
+// units one counted item holds when the invoice counts cases, and 0 when
+// it counts single units. Status says how the line was matched (see
+// InvoiceMatched); Check is what the owner should look at, if anything.
 type InvoiceLine struct {
-	Description string  `json:"description"`
-	Quantity    int     `json:"quantity"`
-	UnitCost    float64 `json:"unit_cost"`
+	Description  string          `json:"description"`
+	Quantity     int             `json:"quantity"`
+	UnitCost     float64         `json:"unit_cost"`
+	UnitsPerCase int             `json:"units_per_case,omitempty"`
+	Status       string          `json:"status,omitempty"`
+	Match        *InvoiceMatch   `json:"match,omitempty"`
+	Choices      []InvoiceChoice `json:"choices,omitempty"`
+	Check        string          `json:"check,omitempty"`
 }
 
 // ProfitQuery is a read-only question about gross profit over a shop-local
