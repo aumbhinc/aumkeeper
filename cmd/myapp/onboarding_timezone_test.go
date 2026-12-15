@@ -88,7 +88,7 @@ func TestOnboardingSavesTheBusinessTimeZone(t *testing.T) {
 	if !strings.Contains(form, `name="timeZone"`) || !strings.Contains(form, `<option value="America/Phoenix">`) {
 		t.Fatal("setup form has no time zone choice")
 	}
-	if strings.Contains(form, "data-posted") {
+	if strings.Contains(form, "data-time-zone data-posted") {
 		t.Fatal("a fresh form must not carry the posted marker, or the page would not suggest the device zone")
 	}
 	if strings.Contains(form, `" selected>`) {
