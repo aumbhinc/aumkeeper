@@ -438,7 +438,7 @@ a.row:active{background:var(--fill)}
       });
     </script>
     {{ end }}
-    <a class="btn primary" href="/assistant/practice/">Practice sales and invoice scans</a>
+    <a class="btn{{ if not $d.FirstSaleShow }} primary{{ end }}" href="/assistant/practice/">Practice sales and invoice scans</a>
     <p class="note">Practice uses sample inventory. Your records stay unchanged.</p>
   </section>
   {{ end }}
