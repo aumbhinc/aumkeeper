@@ -37,8 +37,10 @@ func TestPublicAboutPage(t *testing.T) {
 			t.Errorf("/about is missing %q", want)
 		}
 	}
-	// No prices or plan offers here: those come from the shared plan
-	// definitions, and the page must not promise what isn't live.
+	// The page itself makes no prices or plan offers; only the shared
+	// sign-up form carries the canonical offer (#731), so its note is left
+	// out of this check.
+	about = regexp.MustCompile(`(?s)<p class="fine">.*?</p>`).ReplaceAllString(about, "")
 	for _, re := range []string{`\$\d`, `(?i)/\s*(month|week)\b`, `(?i)\bspecialist\b`, `(?i)intelligent (plan|month)`, `(?i)complimentary`} {
 		if m := regexp.MustCompile(re).FindString(about); m != "" {
 			t.Errorf("/about makes a plan or price claim: %q", m)

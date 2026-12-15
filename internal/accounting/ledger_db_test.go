@@ -343,3 +343,138 @@ func TestTrialBalanceExportAndAccess(t *testing.T) {
 		t.Errorf("admin: %d, %v", got.TotalDebit, err)
 	}
 }
+
+// The as-of day is the calendar day in the zone the caller passes (the
+// workspace's), not the UTC day of the instant. 2026-12-31 23:30 in Chicago
+// is 2027-01-01 05:30 UTC; the journal dated 1 January is in the UTC reading
+// and out of the Chicago one.
+func TestLedgerAsOfDayFollowsCallerZone(t *testing.T) {
+	pool := booksPool(t, "books_ledger_zone")
+	ctx := context.Background()
+	a := newBook(t, pool, "shop-a")
+	owner := int64(a.owner.ID)
+	cash := a.id("1100")
+	for key, day := range map[string]time.Time{"dec31": date(2026, 12, 31), "jan1": date(2027, 1, 1)} {
+		if _, err := accounting.Post(ctx, pool, accounting.Journal{WorkspaceID: a.ws, Date: day, SourceKey: key, Description: key, PostedBy: owner,
+			Lines: []accounting.Line{{AccountID: cash, DebitCents: 10000}, {AccountID: a.id("3100"), CreditCents: 10000}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, 12, 31, 23, 30, 0, 0, chicago)
+	for name, c := range map[string]struct {
+		asOf   time.Time
+		day    time.Time
+		closed int64
+	}{
+		"workspace zone":           {instant, date(2026, 12, 31), 10000},
+		"same instant read in UTC": {instant.UTC(), date(2027, 1, 1), 20000},
+	} {
+		tb, err := accounting.TrialBalanceAsOf(ctx, pool, a.ws, owner, c.asOf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tb.AsOf.Equal(c.day) || tb.TotalDebit != c.closed {
+			t.Errorf("%s: trial balance as of %s totals %d, want %s and %d", name, tb.AsOf.Format(time.DateOnly), tb.TotalDebit, c.day.Format(time.DateOnly), c.closed)
+		}
+		led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, accounting.LedgerFilter{AccountID: cash, To: c.asOf})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !led.To.Equal(c.day) || led.Closing != c.closed || len(led.Entries) != int(c.closed/10000) {
+			t.Errorf("%s: ledger to %s closes at %d with %d entries, want %s and %d", name, led.To.Format(time.DateOnly), led.Closing, len(led.Entries), c.day.Format(time.DateOnly), c.closed)
+		}
+	}
+}
+
+// Paging: pages never drop or repeat a line, More says when another page
+// follows, and the totals and running balances are the same on every page.
+func TestAccountLedgerPaging(t *testing.T) {
+	pool := booksPool(t, "books_ledger_paging")
+	ctx := context.Background()
+	a := newBook(t, pool, "shop-a")
+	owner := int64(a.owner.ID)
+	cash := a.id("1100")
+	// Five postings over four days; two share a day.
+	for i, d := range []time.Time{date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)} {
+		cents := int64(1000 * (i + 1))
+		if _, err := accounting.Post(ctx, pool, accounting.Journal{WorkspaceID: a.ws, Date: d, SourceKey: "pos-sale:" + strconv.Itoa(i+1), Description: "sale", PostedBy: owner,
+			Lines: []accounting.Line{{AccountID: cash, DebitCents: cents}, {AccountID: a.id("4100"), CreditCents: cents}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := accounting.LedgerFilter{AccountID: cash, To: date(2026, 12, 31)}
+	whole, err := accounting.AccountLedger(ctx, pool, a.ws, owner, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.Entries) != 5 || whole.More || whole.Next != (accounting.LedgerCursor{}) || whole.Closing != 15000 {
+		t.Fatalf("unpaged: %d entries, more %v, %s", len(whole.Entries), whole.More, whole.Describe())
+	}
+
+	var got []accounting.LedgerEntry
+	f := base
+	f.Limit = 2
+	for page, wantLen := range []int{2, 2, 1} {
+		led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(led.Entries) != wantLen || led.More != (page < 2) {
+			t.Fatalf("page %d: %d entries, more %v", page, len(led.Entries), led.More)
+		}
+		if led.Opening != whole.Opening || led.Debits != whole.Debits || led.Credits != whole.Credits || led.Closing != whole.Closing {
+			t.Errorf("page %d totals differ from the whole period: %s", page, led.Describe())
+		}
+		if led.More == (led.Next == accounting.LedgerCursor{}) {
+			t.Errorf("page %d: more %v with cursor %+v", page, led.More, led.Next)
+		}
+		got = append(got, led.Entries...)
+		f.After = led.Next
+	}
+	if !slices.EqualFunc(got, whole.Entries, func(x, y accounting.LedgerEntry) bool {
+		return x.JournalID == y.JournalID && x.LineID == y.LineID && x.Balance == y.Balance && x.Debit == y.Debit
+	}) {
+		t.Errorf("pages joined %+v, whole list %+v", got, whole.Entries)
+	}
+
+	// A page that is exactly full and last has no more.
+	exact := base
+	exact.Limit = 5
+	if led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, exact); err != nil || len(led.Entries) != 5 || led.More {
+		t.Errorf("limit equal to the count: %d entries, more %v, %v", len(led.Entries), led.More, err)
+	}
+	// A cursor past the last entry gives an empty last page, still with the balances.
+	past := base
+	last := whole.Entries[4]
+	past.After = accounting.LedgerCursor{Date: last.Date, JournalID: last.JournalID, LineID: last.LineID}
+	if led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, past); err != nil || len(led.Entries) != 0 || led.More || led.Closing != 15000 {
+		t.Errorf("after the last entry: %d entries, more %v, %v", len(led.Entries), led.More, err)
+	}
+	// Paging a filtered list.
+	filtered := base
+	filtered.SourcePrefix = "pos-sale:"
+	filtered.Limit = 4
+	if led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, filtered); err != nil || len(led.Entries) != 4 || !led.More || led.Closing != 15000 {
+		t.Errorf("filtered page: %d entries, more %v, %v", len(led.Entries), led.More, err)
+	}
+	// Bad paging input is refused, not guessed at.
+	neg := base
+	neg.Limit = -1
+	broken := base
+	broken.After = accounting.LedgerCursor{JournalID: 1}
+	for name, bad := range map[string]accounting.LedgerFilter{"negative limit": neg, "half a cursor": broken} {
+		if _, err := accounting.AccountLedger(ctx, pool, a.ws, owner, bad); !errors.Is(err, accounting.ErrBadPeriod) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Above the maximum is capped, not refused.
+	big := base
+	big.Limit = accounting.MaxLedgerLimit + 1
+	if led, err := accounting.AccountLedger(ctx, pool, a.ws, owner, big); err != nil || len(led.Entries) != 5 {
+		t.Errorf("limit above the maximum: %d entries, %v", len(led.Entries), err)
+	}
+}

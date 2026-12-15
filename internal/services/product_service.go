@@ -681,7 +681,6 @@ func (s *ProductService) Activity(ctx context.Context, workspaceID int, p domain
 			return a, err
 		}
 		sales.Days = w.days
-		sales.CostTotal = math.Round(p.Cost*float64(sales.Units)*100) / 100
 		*w.into = sales
 	}
 	return a, nil

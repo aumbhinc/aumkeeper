@@ -201,10 +201,12 @@ func PostReceipt(ctx context.Context, db DB, r Receipt, userID int64) (Posted, e
 	return p, tx.Commit(ctx)
 }
 
-// SettleBill pays the unpaid bill posted under key from paymentAccountID
-// on date: Dr accounts payable, Cr payment, for the bill's total. The
-// expense was recorded with the bill and is not repeated. Settling twice
-// returns the first settlement.
+// SettleBill pays what is still owed on the unpaid bill posted under key
+// from paymentAccountID on date: Dr accounts payable, Cr payment. Earlier
+// part payments and vendor credits (PayBills, ApplyVendorCredit) are
+// taken off first. The expense was recorded with the bill and is not
+// repeated. Settling twice returns the first settlement; a bill with
+// nothing left to pay is ErrNothingDue.
 func SettleBill(ctx context.Context, db DB, workspaceID int64, key string, paymentAccountID int64, date time.Time, userID int64) (Posted, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -218,30 +220,37 @@ func SettleBill(ctx context.Context, db DB, workspaceID int64, key string, payme
 	if err != nil {
 		return Posted{}, err
 	}
-	// The bill's credit to payables is what is owed. The journal row is
-	// locked so two settlements of one bill queue up.
-	var billID, owed int64
-	err = tx.QueryRow(ctx, `
-		SELECT j.id, COALESCE(SUM(l.credit_cents), 0)::bigint
-		FROM accounting_journals j
-		LEFT JOIN accounting_lines l ON l.workspace_id = j.workspace_id AND l.journal_id = j.id AND l.account_id = $3
-		WHERE j.workspace_id = $1 AND j.source_key = $2 AND j.posted
-		GROUP BY j.id`, workspaceID, receiptSource(key), payable).Scan(&billID, &owed)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owed == 0) {
-		return Posted{}, ErrNoBill
-	}
+	// The bill's journal row is locked so settlements, part payments and
+	// credits of one bill queue up.
+	bills, err := lockBills(ctx, tx, workspaceID, payable, []string{key}, date)
 	if err != nil {
 		return Posted{}, err
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, billID); err != nil {
+	if err := paysFrom(ctx, tx, workspaceID, paymentAccountID, payable); err != nil {
 		return Posted{}, err
 	}
-	a, err := loadAccount(ctx, tx, workspaceID, paymentAccountID)
+	b := bills[key]
+	owed := b.open
+	// Settled before: ask again for what that settlement paid, so the
+	// same request replays and a different one is refused.
+	existing, err := postedJournal(ctx, tx, workspaceID, settleSource(key))
 	if err != nil {
 		return Posted{}, err
 	}
-	if (a.group != GroupAssets && a.group != GroupLiabilities) || paymentAccountID == payable {
-		return Posted{}, fmt.Errorf("%w: pay from cash, a bank account or a card, not %s", ErrReceiptAccount, a.code)
+	if existing != 0 {
+		applied, err := allocations(ctx, tx, workspaceID, existing)
+		if err != nil {
+			return Posted{}, err
+		}
+		owed = applied[b.id]
+	}
+	if owed <= 0 {
+		return Posted{}, fmt.Errorf("%w: %q", ErrNothingDue, key)
+	}
+	// Dated before a payment that was reversed later, paying all that is
+	// owed now would pay too much at the dates in between.
+	if existing == 0 && owed > b.room {
+		return Posted{}, fmt.Errorf("%w: %d cents to bill %q, %d owed from %s on", ErrOverpayment, owed, key, b.room, date.Format(time.DateOnly))
 	}
 	p, err := PostEntry(ctx, tx, Journal{
 		WorkspaceID: workspaceID, Date: date, SourceKey: settleSource(key), Description: "Bill paid",
@@ -249,6 +258,9 @@ func SettleBill(ctx context.Context, db DB, workspaceID int64, key string, payme
 		PostedBy: userID,
 	})
 	if err != nil {
+		return Posted{}, err
+	}
+	if err := recordAllocations(ctx, tx, workspaceID, p, allocPayment, map[int64]int64{b.id: owed}, key); err != nil {
 		return Posted{}, err
 	}
 	return p, tx.Commit(ctx)

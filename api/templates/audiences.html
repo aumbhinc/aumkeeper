@@ -7,6 +7,7 @@
 <title>{{ .Title }}</title>
 <meta name="description" content="{{ .Description }}">
 <link rel="canonical" href="https://aumkeeper.com/for">
+{{ template "social_meta" (dict "Title" .Title "Description" .Description "URL" "https://aumkeeper.com/for") }}
 {{ template "site_css" . }}
 {{ template "app_meta" . }}
 {{ adsTag }}
@@ -170,7 +171,7 @@
   <section class="closing alt">
     <div class="wrap">
       <h2>Ready to set up your business?</h2>
-      <a class="btn primary" href="/#start">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</a>
+      <a class="btn primary" href="/#start">{{ if earlyAccess }}Get free early access{{ else }}Start free{{ end }}</a>
     </div>
   </section>
 </main>

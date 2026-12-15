@@ -65,7 +65,7 @@ func IndustryPage(slug string) (render.FeaturePage, bool) {
 		copy(faq, p.FAQ)
 		for i := range faq {
 			if faq[i].Title == "What does it cost?" {
-				faq[i].Body = "Try every feature free for a month, then choose a plan. See pricing on our home page."
+				faq[i].Body = domain.OfferCopyNote()
 			}
 		}
 		p.FAQ = faq
