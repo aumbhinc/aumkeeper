@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -115,11 +114,7 @@ const a11yReflow = `(() => {
 // signing up to the first receipt, on a phone, and checks that each page
 // reflows at 320px (the width of 1280px at 400% zoom). Issue 412.
 func TestFirstSaleAccessibility(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

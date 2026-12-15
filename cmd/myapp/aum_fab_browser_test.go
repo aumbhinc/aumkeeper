@@ -42,11 +42,7 @@ const aumCovers = `(() => {
 })()`
 
 func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
