@@ -440,7 +440,7 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 	case !ok:
 		errs["plan"] = "Choose a plan."
 	case !plan.Available():
-		errs["plan"] = plan.Name + " is coming soon. Choose Standard for now."
+		errs["plan"] = plan.Name + " is coming soon. Choose Intelligent for now."
 	}
 	locations, ok := checkLocations(plan, in.Locations)
 	if !ok {

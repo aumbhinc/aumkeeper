@@ -104,6 +104,7 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 	if err != nil {
 		return o, fmt.Errorf("admin counts: %w", err)
 	}
+	o.Free = o.TrialEnded + o.Canceled
 
 	// Normalize weekly terms across 52 weeks and round each aggregate to cents.
 	err = db.QueryRow(ctx, `
@@ -112,7 +113,7 @@ func (r *adminRepository) Overview(ctx context.Context, now, since time.Time, tz
 			       s.unit_price_cents::numeric
 			       * CASE WHEN s.plan = 'specialist' THEN s.locations ELSE 1 END
 			       * CASE WHEN s.billing_interval = 'week' THEN 52.0 / 12 ELSE 1 END AS monthly
-			FROM subscriptions s WHERE s.plan IN ('standard', 'specialist'))
+			FROM subscriptions s WHERE s.plan IN ('standard', 'intelligent', 'specialist'))
 		SELECT COALESCE(ROUND(SUM(monthly) FILTER (WHERE status = 'active')), 0)::bigint,
 		       COALESCE(ROUND(SUM(monthly) FILTER (WHERE status = 'past_due')), 0)::bigint,
 		       COALESCE(SUM(locations) FILTER (WHERE status = 'active'), 0)

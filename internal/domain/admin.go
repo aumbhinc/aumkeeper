@@ -9,7 +9,11 @@ type AdminOverview struct {
 	// Subscription counts across all workspaces.
 	Businesses int
 	Trialing   int // trial still running
-	TrialEnded int // trial over, never paid (read-only)
+	TrialEnded int // trial over, never paid: on Free (#730)
+	// Free counts businesses on Free that are not in a trial: trial
+	// ended, or a plan canceled. Mission 100 counts paying businesses
+	// only, so Free is tracked apart from them (#639).
+	Free int
 	// Statuses are effective ones: an in-person plan whose paid days are
 	// over counts as past due, then canceled, as it does for access.
 	PayingCard     int // active, by card (Stripe)

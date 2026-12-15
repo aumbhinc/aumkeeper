@@ -97,7 +97,7 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 	paying := o.PayingCard + o.PayingInPerson
 	v.Tiles = []render.AdminTile{
 		{Label: "New businesses", Value: strconv.Itoa(week), Note: fmt.Sprintf("last 7 days · %d in %d days", v.ChartTotal, domain.FunnelDays)},
-		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying"},
+		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying · " + strconv.Itoa(o.Free) + " on Free"},
 		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person · %s", o.PayingCard, o.PayingInPerson, plural(o.PaidLocations, "location"))},
 		{Label: "Normalized MRR", Value: money(o.MonthlyCents), Note: "from active plans"},
 		{Label: "Open plan orders", Value: strconv.Itoa(o.OpenOrders), Note: "waiting for payment", Href: "/admin/billing", Alert: o.OpenOrders > 0},

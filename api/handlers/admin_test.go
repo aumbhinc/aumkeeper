@@ -50,7 +50,7 @@ func TestAdminView(t *testing.T) {
 	if !strings.HasPrefix(shop.Usage, "3 staff · 0 products") || shop.SignedUp != "Dec 8, 2025" {
 		t.Errorf("shop usage %q signed up %q", shop.Usage, shop.SignedUp)
 	}
-	if v.Businesses[3].Plan != "Standard · card" || !v.Businesses[0].Idle || v.Businesses[1].SignedUp != "Yesterday" {
+	if v.Businesses[3].Plan != "Intelligent · card" || !v.Businesses[0].Idle || v.Businesses[1].SignedUp != "Yesterday" {
 		t.Errorf("rows %+v", v.Businesses)
 	}
 	if len(v.Filters) != 3 || v.Filters[1].Key != "trial" || v.Filters[1].Count != 2 {
