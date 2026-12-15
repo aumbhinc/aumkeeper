@@ -123,7 +123,10 @@ func orderError(err error) error {
 	var placed *repository.ErrAlreadyPlaced
 	var price *domain.PriceError
 	var total *repository.ErrPaymentTotal
+	var dated *repository.ErrSaleDateNotToday
 	switch {
+	case errors.As(err, &dated):
+		return &FieldError{"orderDate", fmt.Sprintf("A sale that is charged now must be dated today (%s). Change the date to today, or place the order without charging it.", dated.Today.Format("Jan 2, 2006"))}
 	case errors.As(err, &short):
 		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):
