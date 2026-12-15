@@ -62,6 +62,10 @@ func TestProductSalesProfitUsesRecordedCostAndReturns(t *testing.T) {
 		return o
 	}
 	o := sell(ws.ID, item, 10, actor)
+	// CreateSale does not set the line ids on what it returns: read them back.
+	if o, err = orders.Get(ctx, ws.ID, o.ID); err != nil || len(o.Items) != 1 {
+		t.Fatalf("read the sale back: %+v %v", o, err)
+	}
 	sell(neighbor.ID, other, 7, domain.User{ID: neighbor.CreatedBy})
 
 	// An open (unfulfilled) order and an order before the period never count.
