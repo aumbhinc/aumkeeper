@@ -1,6 +1,9 @@
 package handlers
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // catalogIssue is one thing an owner should look at before a product goes
 // online. Blocking issues stop the product being sold; warnings do not.
@@ -18,6 +21,10 @@ type catalogCheck struct {
 	Stock      int
 	HasPhoto   bool
 	Published  bool
+	// Pickup is whether the product is offered for pickup, the only way
+	// an online order is taken today. A published product without it
+	// cannot be ordered.
+	Pickup bool
 	// SameName counts other active products in the workspace with the same
 	// name (ignoring case). Duplicate SKUs and barcodes cannot happen: the
 	// database refuses them.
@@ -30,6 +37,9 @@ func catalogIssues(c catalogCheck) []catalogIssue {
 	var blocking, warn []catalogIssue
 	if c.PriceCents <= 0 {
 		blocking = append(blocking, catalogIssue{true, "No online price. Customers can't order it.", fmt.Sprintf("#price-%d", c.ID), "Set a price"})
+	}
+	if c.Published && !c.Pickup {
+		blocking = append(blocking, catalogIssue{true, "Not offered for pickup. Customers can see it but can't order it.", fmt.Sprintf("#product-%d", c.ID), "Save it for pickup"})
 	}
 	if c.SameName > 0 {
 		warn = append(warn, catalogIssue{false, fmt.Sprintf("%d other product%s share this name, so customers may not tell them apart.", c.SameName, pluralS(c.SameName)), product, "Rename it"})
@@ -48,4 +58,37 @@ func pluralS(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// storeCheck is what the owner has set up for the store as a whole.
+type storeCheck struct {
+	Exists       bool
+	LegacyPickup bool // a live store that took pickup before addresses were required
+	PickupPaused bool
+	Address      string
+	Phone, Email string
+}
+
+// storeIssues lists what is missing from the store itself, blocking first.
+// Product issues are separate: these apply to every product.
+func storeIssues(s storeCheck) []catalogIssue {
+	if !s.Exists {
+		return []catalogIssue{{true, "Your store isn't set up yet, so there is nothing for customers to open.", "/online-store", "Set up your store"}}
+	}
+	var blocking, warn []catalogIssue
+	if s.PickupPaused {
+		blocking = append(blocking, catalogIssue{true, "Pickup orders are paused. Customers can't order until you resume.", "/online-store#pickup", "Resume pickup"})
+	}
+	if strings.TrimSpace(s.Address) == "" {
+		msg := "No pickup address. Customers don't know where to collect their orders."
+		if s.LegacyPickup {
+			warn = append(warn, catalogIssue{false, msg, "/online-store#store-details", "Add an address"})
+		} else {
+			blocking = append(blocking, catalogIssue{true, msg, "/online-store#store-details", "Add an address"})
+		}
+	}
+	if strings.TrimSpace(s.Phone) == "" && strings.TrimSpace(s.Email) == "" {
+		warn = append(warn, catalogIssue{false, "No phone or email. Customers have no way to ask you a question.", "/online-store#store-details", "Add contact details"})
+	}
+	return append(blocking, warn...)
 }
