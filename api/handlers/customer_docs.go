@@ -419,6 +419,7 @@ func (h *CustomerDocsHandler) upload(w http.ResponseWriter, r *http.Request) {
 			sent = strings.ToLower(sent[:1]) + sent[1:]
 		}
 		view.Notice = "Thanks! We received your " + sent + "."
+		view.Next = orElse(business, "The business") + " will review it and contact you if anything else is needed. You don't need to do anything more for this document."
 	}
 	received := map[string]int{}
 	if docs, err := h.Docs.List(r.Context(), q.WorkspaceID, q.CustomerID); err == nil {

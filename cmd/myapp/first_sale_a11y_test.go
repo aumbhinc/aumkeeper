@@ -142,8 +142,7 @@ func TestFirstSaleAccessibility(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
 
 	pages := []struct {
@@ -165,7 +164,7 @@ func TestFirstSaleAccessibility(t *testing.T) {
 	}
 	for _, p := range pages {
 		t.Run(p.name, func(t *testing.T) {
-			bctx, cancel := chromedp.NewContext(allocCtx)
+			bctx, cancel := newChrome(t, allocCtx)
 			defer cancel()
 			bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
 			defer cancelT()
