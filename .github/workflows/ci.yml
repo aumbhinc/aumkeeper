@@ -11,7 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Production runs Postgres 18 (docs/database-recovery.md); the
+        # restore drill also needs the runner's pg_dump to match.
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: aumkeeper_test
@@ -39,15 +41,6 @@ jobs:
 
       - name: Apply migrations using application runner
         run: go test -count=1 -run '^TestMigrateIdempotent$' -v ./db
-
-      - name: PostgreSQL 16 client tools for the restore drill
-        # pg_dump/pg_restore must match the postgres:16 service above
-        # (TestRestoreDrill, #548). Ubuntu's own package, no extra service.
-        run: |
-          if [ ! -x /usr/lib/postgresql/16/bin/pg_restore ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
-          fi
-          /usr/lib/postgresql/16/bin/pg_restore --version
 
       - name: Test (includes automatic-migration test)
         run: go test -p 1 -race -count=1 ./...
