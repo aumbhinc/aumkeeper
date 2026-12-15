@@ -89,7 +89,7 @@ func postDrawer(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, so
 // retried open never posts twice.
 func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, cents int64) error {
 	var anchor *time.Time
-	if err := tx.QueryRow(ctx, `SELECT MIN(business_date) FROM cash_drawer_days WHERE workspace_id = $1 AND ledger_anchor`, ws).
+	if err := tx.QueryRow(ctx, `SELECT MIN(business_date) FROM cash_drawer_ledger_days WHERE workspace_id = $1`, ws).
 		Scan(&anchor); err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Tim
 		}
 		delta = cents - till
 	}
-	if _, err := tx.Exec(ctx, `UPDATE cash_drawer_days SET ledger_anchor = TRUE WHERE workspace_id = $1 AND business_date = $2`,
+	if _, err := tx.Exec(ctx, `INSERT INTO cash_drawer_ledger_days (workspace_id,business_date) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
 		ws, day.Format(time.DateOnly)); err != nil {
 		return err
 	}
