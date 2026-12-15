@@ -19,6 +19,7 @@ import (
 	"aumkeeper/db"
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
+	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
@@ -781,9 +782,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			router.Profits = p
 		}
 		assistantHandler := handlers.NewAssistantHandler(router)
-		assistantHandler.Drafts = &services.SaleDrafts{
+		saleDrafts := &services.SaleDrafts{
 			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
 		}
+		assistantHandler.Drafts = saleDrafts
+		// Aum's typed tools run through one durable, idempotent executor
+		// (#641); the command bar saves its sale drafts through it too.
+		tools, err := aumtools.NewRegistry(aumtools.SaleTools(saleDrafts)...)
+		if err != nil {
+			log.Fatalf("aum tool registry: %v", err)
+		}
+		executor := &aumtools.Executor{Tools: tools, Store: aumtools.NewPGStore(pool)}
+		assistantHandler.Exec = executor
+		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
+		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
+		// Status and cancel stay available after the month ends so a
+		// business can still see and stop its own request; the executor
+		// checks membership on every call.
+		executions := protectAPI(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeExecution)))
+		mux.Handle("GET /assistant/executions/{key}", executions)
+		mux.Handle("POST /assistant/executions/{key}/{action}", executions)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)

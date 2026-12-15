@@ -241,6 +241,30 @@
       "note": "Review, edit, cancel or confirm an Aum sale draft."
     },
     {
+      "key": "POST /assistant/tools/{tool}",
+      "surface": "route",
+      "route": "POST /assistant/tools/{tool}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumToolsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale and sale_draft_status. The executor rechecks the member and the tool's role."
+    },
+    {
+      "key": "POST /assistant/executions/{key}/{action}",
+      "surface": "route",
+      "route": "POST /assistant/executions/{key}/{action}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumToolsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Cancels a running Aum request (#641). Changes only the execution record; the requester, an owner or an admin."
+    },
+    {
       "key": "POST /assistant/practice/scan",
       "surface": "route",
       "route": "POST /assistant/practice/scan",
