@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
-	"aumkeeper/internal/money"
+	moneyfmt "aumkeeper/internal/money"
 	"aumkeeper/internal/repository"
 )
 
@@ -48,7 +48,7 @@ func optionalCents(s string) (*int64, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil
 	}
-	c, err := money.Parse(s)
+	c, err := moneyfmt.Parse(s)
 	if err != nil {
 		return nil, ErrInvalidInput
 	}
@@ -62,7 +62,7 @@ func (s *TargetService) Save(ctx context.Context, workspaceID, userID int, f Tar
 	if domain.TargetMeasureLabel(f.Measure) == "" {
 		return domain.Target{}, ErrInvalidInput
 	}
-	target, err := money.Parse(f.Target)
+	target, err := moneyfmt.Parse(f.Target)
 	if err != nil || target <= 0 {
 		return domain.Target{}, ErrInvalidInput
 	}
@@ -101,7 +101,7 @@ func (s *TargetService) Approve(ctx context.Context, workspaceID, userID, id int
 
 // Revise changes an approved target on purpose, with a reason that is kept.
 func (s *TargetService) Revise(ctx context.Context, workspaceID, userID, id int, target, budget, reason string) error {
-	t, err := money.Parse(target)
+	t, err := moneyfmt.Parse(target)
 	if err != nil || t <= 0 {
 		return ErrInvalidInput
 	}
