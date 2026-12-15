@@ -300,3 +300,54 @@ func TestPayrollCreateOverlapUnderPayPeriodLock(t *testing.T) {
 		}
 	}
 }
+
+// MarkPaid refuses any draft with a line that has hours and no pay, however
+// old the draft is, and still pays a good old draft (#582).
+func TestPayrollMarkPaidRefusesUnpaidHoursOnOldDraft(t *testing.T) {
+	ctx, pool := payrollTestPool(t)
+	ws := newWorkspace(t, ctx, pool, "a@example.com")
+	repo := NewPayrollRepository(New(pool))
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	create := func(start time.Time, line domain.PayrollLine) domain.PayrollRun {
+		t.Helper()
+		run, err := repo.Create(ctx, domain.PayrollRun{WorkspaceID: ws.ID, PeriodStart: start, PeriodEnd: start.AddDate(0, 0, 6),
+			TotalGross: line.Gross, Lines: []domain.PayrollLine{line}}, 0)
+		if err != nil {
+			t.Fatalf("create %v: %v", start, err)
+		}
+		return run
+	}
+	unpaid := domain.PayrollLine{Name: "Eve", PayType: "hourly", RegularHours: 8, Note: "No wage set"}
+	paid := domain.PayrollLine{Name: "Ann", PayType: "hourly", Rate: 20, RegularHours: 8, Gross: 160}
+
+	bad := create(day(2025, 1, 6), unpaid)
+	good := create(day(2025, 1, 13), paid)
+	// More than 52 newer runs, so neither old draft is in the newest 52.
+	for i := 0; i < 53; i++ {
+		create(day(2026, 1, 5).AddDate(0, 0, 7*i), paid)
+	}
+	if list, _ := repo.List(ctx, ws.ID, 52); len(list) != 52 {
+		t.Fatalf("list: %d", len(list))
+	}
+
+	if err := repo.MarkPaid(ctx, ws.ID, bad.ID, day(2026, 12, 16)); !errors.Is(err, ErrUnpaidHours) {
+		t.Fatalf("old bad draft: want ErrUnpaidHours, got %v", err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM payroll_runs WHERE id = $1`, bad.ID).Scan(&status); err != nil || status != "draft" {
+		t.Fatalf("bad draft status %q, %v", status, err)
+	}
+	if err := repo.MarkPaid(ctx, ws.ID, good.ID, day(2026, 12, 16)); err != nil {
+		t.Fatalf("old good draft: %v", err)
+	}
+	if err := repo.MarkPaid(ctx, ws.ID, good.ID, day(2026, 12, 17)); !errors.Is(err, ErrStatusChange) {
+		t.Fatalf("already paid: want ErrStatusChange, got %v", err)
+	}
+	if err := repo.MarkPaid(ctx, ws.ID, 999999, day(2026, 12, 16)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: want ErrNotFound, got %v", err)
+	}
+	other := newWorkspace(t, ctx, pool, "b@example.com")
+	if err := repo.MarkPaid(ctx, other.ID, bad.ID, day(2026, 12, 16)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other workspace: want ErrNotFound, got %v", err)
+	}
+}

@@ -273,18 +273,10 @@ func (s *PayrollService) MarkPaid(ctx context.Context, workspaceID, runID int) e
 	if workspaceID <= 0 {
 		return ErrNoWorkspace
 	}
-	// Drafts saved before Save refused unpaid hours may still hold such a
-	// line; look the run up so it cannot be marked paid either.
-	if runs, err := s.repo.List(ctx, workspaceID, 52); err != nil {
-		return err
-	} else {
-		for _, run := range runs {
-			if run.ID == runID && run.Status == domain.PayrollDraft && hasUnpaidHours(run.Lines) {
-				return ErrUnpaidHours
-			}
-		}
-	}
 	err := s.repo.MarkPaid(ctx, workspaceID, runID, s.Today(ctx))
+	if errors.Is(err, repository.ErrUnpaidHours) {
+		return ErrUnpaidHours
+	}
 	if errors.Is(err, repository.ErrStatusChange) {
 		return ErrPayRunPaid
 	}

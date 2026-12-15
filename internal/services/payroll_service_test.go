@@ -15,6 +15,7 @@ type fakePayrollRepo struct {
 	created []domain.PayrollRun
 	dupe    bool
 	overlap bool
+	paidErr error
 }
 
 func (f *fakePayrollRepo) StaffPay(context.Context, int) ([]domain.StaffPay, error) {
@@ -37,7 +38,7 @@ func (f *fakePayrollRepo) Create(_ context.Context, run domain.PayrollRun, _ int
 func (f *fakePayrollRepo) List(context.Context, int, int) ([]domain.PayrollRun, error) {
 	return f.created, nil
 }
-func (f *fakePayrollRepo) MarkPaid(context.Context, int, int, time.Time) error { return nil }
+func (f *fakePayrollRepo) MarkPaid(context.Context, int, int, time.Time) error { return f.paidErr }
 func (f *fakePayrollRepo) DeleteDraft(context.Context, int, int) error         { return nil }
 
 // payrollFixture: Chicago time, today is Wed Dec 16 2026.
@@ -205,11 +206,12 @@ func TestPayrollRefusesUnpaidHours(t *testing.T) {
 		t.Fatalf("unknown frequency: want ErrUnpaidHours, got %v", err)
 	}
 
-	// An older draft that already holds an unpaid line cannot be marked paid.
-	repo.created = []domain.PayrollRun{{ID: 7, Status: domain.PayrollDraft, Lines: []domain.PayrollLine{{Name: "Eve", RegularHours: 8}}}}
+	// The repository refuses an old draft that holds an unpaid line.
+	repo.paidErr = repository.ErrUnpaidHours
 	if err := svc.MarkPaid(ctx, 1, 7); !errors.Is(err, ErrUnpaidHours) {
 		t.Fatalf("mark paid: want ErrUnpaidHours, got %v", err)
 	}
+	repo.paidErr = nil
 
 	// Once the wage is set both go through.
 	repo.staff[4].Frequency = "hourly"
