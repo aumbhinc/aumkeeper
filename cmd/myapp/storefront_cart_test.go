@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"regexp"
@@ -145,8 +146,12 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 		t.Error("a hidden product must leave the cart, and the same change is not announced twice")
 	}
 	exec(`UPDATE products SET stock_quantity = 1 WHERE id = $1`, coffee)
-	if body := get(shopper, store+"/cart"); !strings.Contains(body, "lowered from 2 to 1") || !strings.Contains(body, `value="1"`) {
-		t.Error("a quantity above the stock should be lowered and explained")
+	if body := get(shopper, store+"/cart"); !strings.Contains(body, "More than is available right now. Choose a smaller quantity.") ||
+		!strings.Contains(body, `required value="2"`) || strings.Contains(body, "lowered") {
+		t.Error("a quantity above the stock is kept and flagged, never lowered for the shopper")
+	}
+	if rec := shopper.do(http.MethodGet, store+"/cart/checkout", nil); rec.Code != http.StatusConflict {
+		t.Errorf("checkout with a line above the stock: status %d, want 409", rec.Code)
 	}
 	exec(`UPDATE products SET stock_quantity = 0 WHERE id = $1`, coffee)
 	if body := get(shopper, store+"/cart"); !strings.Contains(body, "Cold brew coffee (Large) is sold out") || !strings.Contains(body, "Your cart is empty") {
@@ -189,6 +194,44 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	}
 	if body := get(shopper, store+"/cart/checkout"); !strings.Contains(body, "$10.00") || strings.Contains(body, "$0.02") {
 		t.Error("a tampered cart price must not change the checkout total")
+	}
+
+	// A forged cookie asking for 100 of a product with 3 in stock learns
+	// nothing about the stock: the line stays at 100 with a note without a
+	// number, checkout is refused, and a POST above the stock is refused.
+	exec(`UPDATE products SET stock_quantity = 3 WHERE id = $1`, bagel)
+	shopper.cookies["aum_cart"] = base64.RawURLEncoding.EncodeToString([]byte(`{"WorkspaceID":` + strconv.Itoa(ws) + `,"Items":[{"ID":` + bagel + `,"Quantity":100}]}`))
+	probe := get(shopper, store+"/cart")
+	if !strings.Contains(probe, "More than is available right now. Choose a smaller quantity.") || !strings.Contains(probe, `required value="100"`) ||
+		strings.Contains(probe, "lowered") || strings.Contains(probe, `value="3"`) || strings.Contains(probe, "from 100") || strings.Contains(probe, " 3 ") {
+		t.Error("a quantity above the stock must not reveal or apply the stock figure")
+	}
+	if rec := shopper.do(http.MethodGet, store+"/cart/checkout", nil); rec.Code != http.StatusConflict {
+		t.Errorf("checkout with 100 of a product with 3: status %d, want 409", rec.Code)
+	}
+	if body := post("/cart?replace=1", http.StatusConflict, add(bagel, "50")); !strings.Contains(body, "have that many Everything bagel") || strings.Contains(body, " 3 ") {
+		t.Error("setting a quantity above the stock is refused without a number")
+	}
+
+	// A cart page reached from another site may show corrections but does
+	// not rewrite the cart; the same visit from this site does.
+	for _, c := range []struct {
+		site  string
+		saves bool
+	}{{"cross-site", false}, {"same-origin", true}, {"", true}} {
+		req := httptest.NewRequest(http.MethodGet, "https://app.test"+store+"/cart", nil)
+		if c.site != "" {
+			req.Header.Set("Sec-Fetch-Site", c.site)
+		}
+		req.AddCookie(&http.Cookie{Name: "aum_cart", Value: base64.RawURLEncoding.EncodeToString([]byte(`{"WorkspaceID":` + strconv.Itoa(ws) + `,"Items":[{"ID":` + honey + `,"Quantity":1}]}`))})
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "no longer sells") {
+			t.Fatalf("Sec-Fetch-Site %q: status %d, want the cart page with its note", c.site, rec.Code)
+		}
+		if saved := rec.Header().Get("Set-Cookie") != ""; saved != c.saves {
+			t.Errorf("Sec-Fetch-Site %q: cart cookie rewritten = %v, want %v", c.site, saved, c.saves)
+		}
 	}
 
 	// Page two of a search, with the search kept, and no hidden product.

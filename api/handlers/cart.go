@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -33,7 +34,7 @@ const cartLifetime = 86400
 type cartIssue struct {
 	Gone bool // no longer sold here (hidden, paused or removed)
 	Name string
-	Left int // units that can still be ordered; 0 means sold out
+	Over bool // more than can be ordered now; how many can be is never said
 }
 
 // cartCheck is the saved cart priced against the store as it is now.
@@ -49,7 +50,8 @@ type cartCheck struct {
 
 // checkCart prices items at today's online prices and stock. A line that
 // is no longer sold or is sold out is dropped, a quantity above what the
-// store has is lowered, and a price that differs from the one seen when the
+// store has is kept and flagged (the shopper lowers it; the number in
+// stock is never stated or implied), and a price that differs from the one seen when the
 // cart was saved (seen) is reported. Every change is explained in Notes.
 // Pricing, stock and checkout rules are not touched: it only reads.
 func checkCart(ctx context.Context, db repository.CommerceDB, store repository.Storefront, items []cartQuantity, seen map[int]int64) (cartCheck, error) {
@@ -75,10 +77,8 @@ func checkCart(ctx context.Context, db repository.CommerceDB, store repository.S
 			out.Changed = true
 			continue
 		case stock < item.Quantity:
-			out.Issues[item.ID] = cartIssue{Name: label, Left: stock}
-			out.Notes = append(out.Notes, "The store has fewer "+label+" than you chose, so the quantity was lowered from "+strconv.Itoa(item.Quantity)+" to "+strconv.Itoa(stock)+".")
-			out.Changed = true
-			line.Quantity = stock
+			out.Issues[item.ID] = cartIssue{Name: label, Over: true}
+			out.Notes = append(out.Notes, label+": More than is available right now. Choose a smaller quantity.")
 		}
 		if was, ok := seen[item.ID]; ok && was != line.Price {
 			out.Notes = append(out.Notes, "The price of "+label+" changed from "+cartMoney(was)+" to "+cartMoney(line.Price)+".")
@@ -172,20 +172,21 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		// Something being added cannot be ordered: say why and leave the
-		// saved cart exactly as it was. A quantity form that names a product
-		// the shopper does not hold counts as an addition too, so "lowered
-		// from 2 to 1" is only ever said about a line already in the cart.
+		// Something added, or a quantity set to a new value, that cannot be
+		// ordered is refused with a reason (never a stock figure), and the
+		// saved cart is left exactly as it was. Lines the form repeats
+		// unchanged are not refused, so one over-quantity line does not
+		// block removing another.
 		guard := added
 		if !adding {
 			guard = nil
 			if r.Method == http.MethodPost {
-				held := map[int]bool{}
+				held := map[int]int{}
 				for _, it := range saved {
-					held[it.ID] = true
+					held[it.ID] = it.Quantity
 				}
 				for _, a := range added {
-					if !held[a.ID] {
+					if q, ok := held[a.ID]; !ok || q != a.Quantity {
 						guard = append(guard, a)
 					}
 				}
@@ -199,7 +200,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 					switch {
 					case is.Gone:
 						title, text = "Not available", "That item isn't sold online right now."
-					case is.Left == 0:
+					case !is.Over:
 						title, text = "Sold out", is.Name+" is sold out right now."
 					default:
 						text = "The store doesn't have that many " + is.Name + " right now. Try a smaller quantity."
@@ -210,7 +211,9 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			}
 		}
 		view.Lines, view.Subtotal, view.Notes = check.Lines, check.Subtotal, check.Notes
-		if r.Method == http.MethodPost || check.Changed {
+		// A page reached from another site may show the corrected cart but
+		// does not rewrite it.
+		if r.Method == http.MethodPost || (check.Changed && httpsec.IsSameOrigin(r)) {
 			if len(check.Items) == 0 && r.Method == http.MethodGet {
 				setCartCookie(w, r, store.Slug, "", -1)
 			} else {
