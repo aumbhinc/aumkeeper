@@ -208,7 +208,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return domain.SaleReversal{}, err
 	}
 	restocks := make(map[int]int)
-	var restoredCost int64
+	// restoredCost goes back to inventory; damagedCost (units not fit to
+	// sell again) moves from cost of goods sold to a write-down (#584).
+	var restoredCost, damagedCost int64
 	for _, item := range items {
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -226,6 +228,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		} else {
 			zero := int64(0)
 			cost = &zero
+			if item.unitCost != nil {
+				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents)
@@ -256,7 +261,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			return domain.SaleReversal{}, err
 		}
 	}
-	if err := postSaleReversal(ctx, tx, workspaceID, orderID, orderDate, net, tax, knownCost, originalTenders, request, restoredCost); err != nil {
+	if err := postSaleReversal(ctx, tx, workspaceID, orderID, orderDate, net, tax, knownCost, originalTenders, request, restoredCost, damagedCost); err != nil {
 		return domain.SaleReversal{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -312,7 +317,7 @@ func reversalTenders(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int,
 // that gets a matching journal on its first reversal. The legacy ledger
 // remains the source for collections across the entire workspace.
 func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, saleDate string,
-	net, tax, cost int64, original []domain.ReversalTender, reversal domain.SaleReversal, returnedCost int64,
+	net, tax, cost int64, original []domain.ReversalTender, reversal domain.SaleReversal, returnedCost, damagedCost int64,
 ) error {
 	accounts, err := posAccounts(ctx, tx, workspaceID)
 	if err != nil {
@@ -350,7 +355,7 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 			return err
 		}
 	}
-	if reversal.NetCents+reversal.TaxCents+returnedCost == 0 {
+	if reversal.NetCents+reversal.TaxCents+returnedCost+damagedCost == 0 {
 		return nil
 	}
 	lines, err := linesFor(reversal.NetCents, reversal.TaxCents, returnedCost, reversal.Tenders)
@@ -359,6 +364,13 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 	}
 	for i := range lines {
 		lines[i].DebitCents, lines[i].CreditCents = lines[i].CreditCents, lines[i].DebitCents
+	}
+	// A damaged unit doesn't come back to stock, and its cost is no longer
+	// the cost of a sale: it is an inventory loss, shown as one.
+	if damagedCost > 0 {
+		lines = append(lines,
+			accounting.Line{AccountID: accounts["5190"], DebitCents: damagedCost},
+			accounting.Line{AccountID: accounts["5100"], CreditCents: damagedCost})
 	}
 	_, err = accounting.Post(ctx, tx, accounting.Journal{
 		WorkspaceID: int64(workspaceID), Date: reversal.Date, SourceKey: fmt.Sprintf("pos-reversal:%d", reversal.ID),

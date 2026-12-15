@@ -51,6 +51,9 @@ type Start struct {
 	Rerunnable  bool
 	Now         time.Time
 	LeaseUntil  time.Time
+	// GrantID is the specialist grant the actor runs under, or 0 for a
+	// member. Begin checks it is still live, under lock.
+	GrantID int64
 }
 
 // Finish is a run's outcome.
@@ -62,7 +65,8 @@ type Finish struct {
 	Verified  bool
 }
 
-// Store keeps executions. Every method is scoped to one workspace.
+// Store keeps executions and specialist grants. Every method is scoped to
+// one workspace.
 //
 // Begin atomically creates the record for (workspace, key) or decides what
 // an existing one means: run is true when the caller now owns a run
@@ -80,6 +84,15 @@ type Store interface {
 	Finish(ctx context.Context, workspaceID int, id int64, attempt int, f Finish) (Execution, error)
 	Cancel(ctx context.Context, workspaceID, actorID int, key string) (Execution, error)
 	Get(ctx context.Context, workspaceID int, key string) (Execution, error)
+
+	// Access returns the live grant letting userID run tool in the
+	// workspace at now, or 0. tool "" matches any live grant.
+	Access(ctx context.Context, workspaceID, userID int, tool string, now time.Time) (int64, error)
+	// GrantAccess stores a grant if ownerID is the workspace's owner and
+	// the specialist is not a member. RevokeAccess ends one at once.
+	GrantAccess(ctx context.Context, workspaceID, ownerID int, g Grant) (Grant, error)
+	RevokeAccess(ctx context.Context, workspaceID, ownerID int, grantID int64, now time.Time) (Grant, error)
+	Grants(ctx context.Context, workspaceID int) ([]Grant, error)
 }
 
 // Executor runs registered tools durably.
@@ -134,19 +147,28 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 	if !validKey(key) {
 		return Result{}, ErrBadKey
 	}
-	actor, err := e.member(ctx, actor)
+	now := e.now()
+	actor, grant, err := e.member(ctx, actor, name, now)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := tool.Authorize(ctx, actor); err != nil {
-		return Result{}, ErrDenied
+	switch {
+	case grant > 0:
+		// A specialist: the owner's grant named this tool, and the tool
+		// accepts specialists. Role checks meant for members don't apply.
+		if !tool.Specialists {
+			return Result{}, ErrDenied
+		}
+	default:
+		if err := tool.Authorize(ctx, actor); err != nil {
+			return Result{}, ErrDenied
+		}
 	}
 	canon, err := canonical(input)
 	if err != nil {
 		return Result{}, err
 	}
 
-	now := e.now()
 	lease := e.Lease
 	if lease <= 0 {
 		lease = DefaultLease
@@ -154,7 +176,7 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 	exec, run, err := e.Store.Begin(ctx, Start{
 		WorkspaceID: actor.WorkspaceID, ActorID: actor.UserID, Tool: name, Key: key,
 		InputHash: inputHash(name, canon), Input: canon, Rerunnable: tool.Rerunnable,
-		Now: now, LeaseUntil: now.Add(lease),
+		Now: now, LeaseUntil: now.Add(lease), GrantID: grant,
 	})
 	if err != nil {
 		return Result{}, err
@@ -222,13 +244,16 @@ func (e *Executor) Cancel(ctx context.Context, actor Actor, key string) (Result,
 	if !validKey(key) {
 		return Result{}, ErrBadKey
 	}
-	actor, err := e.member(ctx, actor)
+	actor, _, err := e.member(ctx, actor, "", e.now())
 	if err != nil {
 		return Result{}, err
 	}
 	exec, err := e.Store.Get(ctx, actor.WorkspaceID, key)
 	if err != nil {
 		return Result{}, err
+	}
+	if actor.Role == RoleSpecialist && exec.RequestedBy != actor.UserID {
+		return Result{}, ErrNotFound
 	}
 	if exec.RequestedBy != actor.UserID && actor.Role != domain.RoleOwner && actor.Role != domain.RoleAdmin {
 		return Result{}, ErrDenied
@@ -245,7 +270,7 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 	if !validKey(key) {
 		return Result{}, ErrBadKey
 	}
-	actor, err := e.member(ctx, actor)
+	actor, _, err := e.member(ctx, actor, "", e.now())
 	if err != nil {
 		return Result{}, err
 	}
@@ -253,25 +278,39 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 	if err != nil {
 		return Result{}, err
 	}
+	// A specialist sees only their own requests.
+	if actor.Role == RoleSpecialist && exec.RequestedBy != actor.UserID {
+		return Result{}, ErrNotFound
+	}
 	return result(exec), nil
 }
 
 // member checks the actor against the database and takes the role from
 // there, so a removed member or a demoted admin is refused even with an
-// older session.
-func (e *Executor) member(ctx context.Context, actor Actor) (Actor, error) {
+// older session. Someone who is not a member may act only under a live
+// grant from the owner naming tool (any live grant when tool is ""); they
+// get RoleSpecialist and the grant's ID.
+func (e *Executor) member(ctx context.Context, actor Actor, tool string, now time.Time) (Actor, int64, error) {
 	if actor.WorkspaceID <= 0 || actor.UserID <= 0 {
-		return Actor{}, ErrDenied
+		return Actor{}, 0, ErrDenied
 	}
 	role, err := e.Store.MemberRole(ctx, actor.WorkspaceID, actor.UserID)
 	if err != nil {
-		return Actor{}, err
+		return Actor{}, 0, err
 	}
-	if role == "" {
-		return Actor{}, ErrDenied
+	if role != "" {
+		actor.Role = role
+		return actor, 0, nil
 	}
-	actor.Role = role
-	return actor, nil
+	grant, err := e.Store.Access(ctx, actor.WorkspaceID, actor.UserID, tool, now)
+	if err != nil {
+		return Actor{}, 0, err
+	}
+	if grant <= 0 {
+		return Actor{}, 0, ErrDenied
+	}
+	actor.Role = RoleSpecialist
+	return actor, grant, nil
 }
 
 func (e *Executor) now() time.Time {
