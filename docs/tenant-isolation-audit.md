@@ -58,11 +58,11 @@ Saves (POST), all checked against the database:
 | PIN: ledger, team invite, delete business, billing, invoice payment, add customer | 403, nothing changes |
 | B: record or remove a payment on A's invoice, void it, delete A's ledger entry, remove or demote A's people | refused, A's rows unchanged |
 
-After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as in tests): every read and download above gives the same answer as during the trial, for every role. Owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) go to `/dashboard?plan=ended` and change nothing. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Note: while `domain.EarlyAccess` is on in production, no trial ends, so the read-only state is reached only by a canceled plan.
+After the trial ends (`trial_ends_at` in the past, the complimentary month over, `domain.EarlyAccess` off as in tests) the business is on Free forever (#730, superseding the read-only state of #639): every read and download above gives the same answer as during the trial, for every role, and owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) keep working; none is sent to `/dashboard?plan=ended`. Roles still apply: members are still refused ledger and cash-drawer saves. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Only Intelligent features (Aum) stop, on the server (`TestFreeForeverWithIntelligentFirstMonth`).
 
 Gap found and fixed with this test: members could open `/executive`, which shows sales, gross profit (from costs), collections and outstanding invoices, none of which members see elsewhere. It is now owners and admins only, like the ledger, and the Reports menu item is hidden for members.
 
-Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. Still open: `/data/time-zone` accepts a change from the owner after the trial ends (it isn't behind `RequireWritable`).
+Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. `/data/time-zone` accepting a change from the owner after the trial ends is no longer a gap: since #730 every save keeps working on Free.
 
 ## Sessions, sign-in links and invitations (policy, #547 and #142)
 
