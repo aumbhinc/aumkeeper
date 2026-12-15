@@ -136,6 +136,9 @@ type Result struct {
 	// Replayed is true when the result was stored by an earlier request
 	// with the same key and the tool did not run now.
 	Replayed bool `json:"replayed"`
+	// Reason says why a routine request needs the owner (a repository
+	// DelegationReason* value) when Status is needs_approval.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Messages stored for failures that are not the tool's own.
