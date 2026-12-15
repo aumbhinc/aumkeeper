@@ -88,6 +88,9 @@ func TestOnboardingSavesTheBusinessTimeZone(t *testing.T) {
 	if !strings.Contains(form, `name="timeZone"`) || !strings.Contains(form, `<option value="America/Phoenix">`) {
 		t.Fatal("setup form has no time zone choice")
 	}
+	if strings.Contains(form, "data-posted") {
+		t.Fatal("a fresh form must not carry the posted marker, or the page would not suggest the device zone")
+	}
 	if strings.Contains(form, `" selected>`) {
 		t.Fatal("the server must not preselect a zone; only the page suggests the device's zone")
 	}
@@ -112,6 +115,19 @@ func TestOnboardingSavesTheBusinessTimeZone(t *testing.T) {
 	body := send(http.MethodPost, "/onboarding", resend, owner).Body.String()
 	if !strings.Contains(body, `<option value="America/Indiana/Indianapolis" selected>`) {
 		t.Fatal("posted device zone was not kept on the returned form")
+	}
+
+	// "Not sure yet" with another field wrong comes back marked as posted, with
+	// the empty option still chosen, so the page does not swap in the device zone.
+	notSure := setup("")
+	notSure.Set("businessName", "")
+	notSure.Set("state", "")
+	body = send(http.MethodPost, "/onboarding", notSure, owner).Body.String()
+	if !strings.Contains(body, "data-time-zone data-posted") {
+		t.Fatal("returned form is missing the posted marker on the time zone select")
+	}
+	if strings.Contains(body, `" selected>`) {
+		t.Fatal("a zone was selected although the person chose Not sure yet")
 	}
 
 	if rec := send(http.MethodPost, "/onboarding", setup("America/Phoenix"), owner); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/dashboard?welcome=1" {

@@ -91,7 +91,7 @@
 
                 <div class="field full{{ if index $errs "timeZone" }} has-error{{ end }}">
                     <label for="timeZone">Time zone</label>
-                    <select id="timeZone" name="timeZone" data-time-zone aria-describedby="timeZone-hint{{ if index $errs "timeZone" }} timeZone-error{{ end }}"
+                    <select id="timeZone" name="timeZone" data-time-zone{{ if or $errs .Auth.Error }} data-posted{{ end }} aria-describedby="timeZone-hint{{ if index $errs "timeZone" }} timeZone-error{{ end }}"
                             {{ if index $errs "timeZone" }}aria-invalid="true"{{ end }}>
                         <option value="">Not sure yet: use Central time for now</option>
                         {{ range .Auth.TimeZones }}
@@ -128,11 +128,12 @@
     i.addEventListener("click", () => { if (was) { i.checked = false; was = false; } });
   });
   // Suggest this device's time zone. The owner sees it and can change
-  // it; a zone already chosen (or sent back with an error) is kept.
+  // it; a zone already chosen is kept. A form sent back with an error
+  // (data-posted) keeps the person's answer, including "Not sure yet".
   const zone = form.querySelector("[data-time-zone]");
   let here = "";
   try { here = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
-  if (zone && !zone.value && here.includes("/")) {
+  if (zone && !zone.hasAttribute("data-posted") && !zone.value && here.includes("/")) {
     if (![...zone.options].some(o => o.value === here)) zone.add(new Option(here, here));
     zone.value = here;
   }
