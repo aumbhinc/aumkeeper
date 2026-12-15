@@ -99,6 +99,7 @@ func (h *ProfitMarginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		d = calculateMargin(r.PostForm.Get("cost"), r.PostForm.Get("price"), r.PostForm.Get("units"))
+		d.Submitted = true
 		applyTarget(&d, r.PostForm.Get("target"))
 		if d.Error != "" {
 			status = http.StatusBadRequest

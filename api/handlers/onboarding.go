@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -55,6 +56,9 @@ type OnboardingHandler struct {
 	// SignInLimit caps sign-in emails per visitor IP, so the form cannot be
 	// used to send mail to many different addresses.
 	SignInLimit *RateLimiter
+	// NoteEntry remembers which public page a sign-up came from (#409).
+	// Optional; it is skipped for visitors who asked not to be measured.
+	NoteEntry func(ctx context.Context, email, entry string)
 	// TaxRates saves the sales tax rate given at setup (optional; nil
 	// skips it). The order service implements it.
 	TaxRates interface {
@@ -148,6 +152,9 @@ func (h *OnboardingHandler) start(w http.ResponseWriter, r *http.Request) {
 
 	switch err := h.Service.StartSignIn(r.Context(), email, linkBase); {
 	case err == nil:
+		if h.NoteEntry != nil && !growth.Declined(r) {
+			h.NoteEntry(r.Context(), email, r.PostFormValue("entry"))
+		}
 		next := "/auth/check-email?email=" + url.QueryEscape(email)
 		if r.PostFormValue("again") == "1" {
 			next += "&sent=again"
