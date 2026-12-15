@@ -103,7 +103,7 @@ func TestCatalogReviewStoreAndAvailability(t *testing.T) {
 	body = get(owner)
 	has(body, "Not offered for pickup", true)
 	has(body, `href="#product-`, true)
-	has(body, "1 in your catalog can&#39;t be sold yet", true)
+	has(body, "1 in your catalog can't be sold yet", true)
 	has(body, "Theirs", false)
 
 	exec(`UPDATE products SET online_pickup=true WHERE id=$1`, ours)
