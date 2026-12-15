@@ -65,3 +65,20 @@ func OfferCopyBrief() string {
 // OfferCopyNote is the canonical offer followed by the note that
 // Specialist is not available yet, for pages that state its price.
 func OfferCopyNote() string { return OfferCopy() + " " + SpecialistNotYet }
+
+// SignInEmailNewLine is the sign-in email's line for someone new to
+// AumKeeper. It says what the site says: free early access while it lasts,
+// then the canonical offer (#731), so the first email after sign-up never
+// promises a "free month" the site does not.
+func SignInEmailNewLine() string {
+	const lead = "New to AumKeeper? After the link you'll name your business. "
+	if EarlyAccess {
+		return lead + "Free during early access, every feature, no card needed."
+	}
+	return lead + OfferFree + " " + OfferIncluded + " No automatic charges and no credit card required."
+}
+
+// DocumentFooterButton is the button on the footer of shared PDFs (invoices,
+// catalogs). "Start free" is true while early access lasts and after it, and
+// matches the sign-up button on the website.
+const DocumentFooterButton = "Start free"
