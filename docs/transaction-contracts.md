@@ -57,13 +57,14 @@ Owners and admins move an online pickup order from the pickup queue. `PickupWork
 | Action | From | To | Side effects |
 |---|---|---|---|
 | accept | new (submitted, awaiting review) | accepted | estimated ready time shown to the customer |
-| decline | new, accepted | declined (order cancelled) | reason required; stock back once; pickup task cancelled; cancellation email queued |
+| decline | new, accepted, preparing, ready | declined (order cancelled) | reason required (shown to the customer); stock back once; pickup task cancelled; pending emails dropped and cancellation email queued; refused while the order has an invoice that isn't void, so no money moves |
 | prepare | accepted, ready | preparing | pickup task in progress |
 | ready | preparing | ready | the "ready" email is a separate, once-only action |
 | collect | ready | collected (order fulfilled) | balance must be settled, or an explicit unpaid handoff with a reason records the balance; pickup task done; never records a payment |
 
-- **Terminal:** collected and declined.
-- **Cancelling from Orders (#760):** an online pickup can't be cancelled outside this contract (`ErrPickupDeclineRequired`). `/orders/{id}/status` with `status=cancelled` runs the same decline: owners and admins only (members get 403), only from new or accepted, with a reason the customer sees on their status page, the page's version and a stable event ID (a replay changes nothing). The Orders page shows no Cancel button for online pickups; managers decline from the pickup queue. Counter-sale cancels are unchanged.
+- **Terminal:** collected and declined. A collected order can't be declined.
+- **No-shows (#530):** an owner or admin can decline at any stage before the handoff, for example "Customer didn't collect", which puts the stock back. Automatic expiry of uncollected orders is not implemented (decision open in #530).
+- **Cancelling from Orders (#760):** an online pickup can't be cancelled outside this contract (`ErrPickupDeclineRequired`). `/orders/{id}/status` with `status=cancelled` runs the same decline: owners and admins only (members get 403), from any stage before the handoff, with a reason the customer sees on their status page, the page's version and a stable event ID (a replay changes nothing; a form ID already spent on another step gets "already used, reload"). The Orders page shows no Cancel button for online pickups; managers decline from the pickup queue. Counter-sale cancels are unchanged.
 - **Replays:** each form carries a stable event ID. A repeated submit returns the earlier result and changes nothing.
 - **Conflicts:** a submit against an older version, or racing another action, gets "changed" and the page asks to refresh. Exactly one of the racing actions commits.
 - **History:** each row records actor, time, prior and new stage, reason, estimate and unpaid balance.

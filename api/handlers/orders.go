@@ -146,7 +146,9 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 	case "pickup-reason":
 		view.Error = "Give the customer a reason (up to 300 characters) to cancel an online pickup order."
 	case "pickup-stage":
-		view.Error = "Online pickup orders can be cancelled only while new or accepted, from the latest page. Open the pickup queue to see where this order stands."
+		view.Error = "This online pickup order changed or was already handed over, so it can't be cancelled from this page. Open the pickup queue to see where it stands."
+	case "pickup-reused":
+		view.Error = "That form was already used for a different step on this order, so nothing changed. Reload the page and try again."
 	case "cancelled":
 		view.Error = "A cancelled order cannot be invoiced."
 	}
@@ -620,7 +622,7 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 
 // declinePickup cancels an online pickup order the way the pickup queue
 // declines it (#524, #760): owners and admins only, from a stage that
-// allows it (new or accepted), with a reason the customer is shown, the
+// allows it (any stage before the handoff), with a reason the customer is shown, the
 // version the page showed and a stable event ID, so a repeated submit
 // changes nothing.
 func (h *OrdersHandler) declinePickup(w http.ResponseWriter, r *http.Request, id int) {
@@ -650,7 +652,9 @@ func (h *OrdersHandler) declinePickup(w http.ResponseWriter, r *http.Request, id
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-reason", id), http.StatusSeeOther)
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=invoiced", id), http.StatusSeeOther)
-	case errors.Is(err, repository.ErrStatusChange), errors.Is(err, repository.ErrPickupKeyReused):
+	case errors.Is(err, repository.ErrPickupKeyReused):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-reused", id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrStatusChange):
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-stage", id), http.StatusSeeOther)
 	default:
 		log.Printf("decline pickup order=%d from Orders: %v", id, err)

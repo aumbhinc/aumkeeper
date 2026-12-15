@@ -207,7 +207,8 @@ func (r *PickupWorkflowRepository) FinishNotice(ctx context.Context, workspaceID
 //	new        -accept->  accepted    (with an estimated ready time)
 //	new        -decline-> declined    (with a reason; the order is cancelled,
 //	accepted   -decline-> declined     stock goes back once, the task is
-//	                                   cancelled and the customer is told)
+//	preparing  -decline-> declined     cancelled and the customer is told;
+//	ready      -decline-> declined     refused while invoiced; covers no-shows)
 //	accepted   -prepare-> preparing
 //	ready      -prepare-> preparing   (corrects a mistaken "ready")
 //	preparing  -ready->   ready
@@ -254,8 +255,10 @@ var pickupMoves = map[string]struct {
 	from []string
 	to   string
 }{
-	"accept":  {[]string{"new"}, "accepted"},
-	"decline": {[]string{"new", "accepted"}, "declined"},
+	"accept": {[]string{"new"}, "accepted"},
+	// Any stage before the handoff, so a no-show can be declined (#530,
+	// #760). Collected is final.
+	"decline": {[]string{"new", "accepted", "preparing", "ready"}, "declined"},
 	"prepare": {[]string{"accepted", "ready"}, "preparing"},
 	"ready":   {[]string{"preparing"}, "ready"},
 	"collect": {[]string{"ready"}, "collected"},

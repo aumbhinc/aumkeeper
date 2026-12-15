@@ -107,10 +107,10 @@
       <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
     </form>
     {{ end }}
-    {{ if eq .Stage "accepted" }}
+    {{ if or (eq .Stage "accepted") (eq .Stage "preparing") (eq .Stage "ready") }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
-      <label>Reason <input name="reason" maxlength="300" required></label>
+      <label>Reason <input name="reason" maxlength="300" required{{ if ne .Stage "accepted" }} placeholder="Customer didn't collect"{{ end }}></label>
       <button class="btn" name="action" value="decline">Decline</button>
     </form>
     {{ end }}
