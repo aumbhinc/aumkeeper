@@ -122,20 +122,30 @@ func writeStatementCSV(w http.ResponseWriter, c domain.Customer, st domain.Custo
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="statement-%d-%s-to-%s.csv"`, c.ID, st.From.Format("2006-01-02"), st.To.Format("2006-01-02")))
 	cw := csv.NewWriter(w)
-	money := func(c int64) string { return fmt.Sprintf("%d.%02d", c/100, abs64(c)%100) }
 	_ = cw.Write([]string{"Date", "Description", "Charge", "Payment or credit", "Balance"})
-	_ = cw.Write([]string{st.From.Format("2006-01-02"), "Opening balance", "", "", money(st.Opening)})
+	_ = cw.Write([]string{st.From.Format("2006-01-02"), "Opening balance", "", "", csvCents(st.Opening)})
 	for _, l := range st.Lines {
 		charge, reduction := "", ""
 		if l.Cents >= 0 {
-			charge = money(l.Cents)
+			charge = csvCents(l.Cents)
 		} else {
-			reduction = money(-l.Cents)
+			reduction = csvCents(-l.Cents)
 		}
-		_ = cw.Write([]string{l.Date.Format("2006-01-02"), statementDescription(l), charge, reduction, money(l.Balance)})
+		_ = cw.Write([]string{l.Date.Format("2006-01-02"), statementDescription(l), charge, reduction, csvCents(l.Balance)})
 	}
-	_ = cw.Write([]string{st.To.Format("2006-01-02"), "Closing balance", "", "", money(st.Closing)})
+	_ = cw.Write([]string{st.To.Format("2006-01-02"), "Closing balance", "", "", csvCents(st.Closing)})
 	cw.Flush()
+}
+
+// csvCents formats cents as dollars with two decimals. The sign is written
+// explicitly: dividing a negative amount under one dollar by 100 gives 0,
+// which would otherwise lose the minus sign (-5 must print "-0.05").
+func csvCents(c int64) string {
+	sign := ""
+	if c < 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, abs64(c)/100, abs64(c)%100)
 }
 
 func abs64(v int64) int64 {
