@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,39 @@ import (
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
 // cost and margin. Everyone can fix details and record stock changes.
+
+// costNotePart matches the cost part of a delivery's stock note, as
+// receiptMovementNote writes it ("$26.88 per Case"). The optional tail
+// also matches a part cut off by the note's trailing "…".
+var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// noteWithoutCost drops the cost part of a stock movement note and keeps
+// the rest, so staff who may not see cost still see packs, the reference
+// and the person's own note. Notes are stored as parts joined by " · ".
+func noteWithoutCost(note string) string {
+	parts := strings.Split(note, " · ")
+	kept := parts[:0]
+	for i, part := range parts {
+		p := strings.TrimSpace(part)
+		if i == len(parts)-1 && strings.HasSuffix(p, "…") {
+			p = strings.TrimSpace(strings.TrimSuffix(p, "…"))
+		}
+		if costNotePart.MatchString(p) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, " · ")
+}
+
+// isCostEvent reports whether a product event summary shows cost: the
+// manual edit ("Cost $1.00 → $1.10") and a delivery's average ("Cost $1.00
+// → $1.10 from a delivery of 48 (average with 12 on hand)"). When in doubt
+// it says yes, so the History list hides the line from staff.
+func isCostEvent(summary string) bool {
+	s := strings.ToLower(strings.TrimSpace(summary))
+	return strings.HasPrefix(s, "cost") || strings.Contains(s, "from a delivery of")
+}
 
 func canPrice(r *http.Request) bool {
 	acct, ok := AccountFrom(r.Context())
@@ -214,9 +248,13 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	}
 	const when = "Jan 2, 3:04 PM"
 	for _, m := range act.Movements {
+		note := m.Note
+		if !v.CanPrice {
+			note = noteWithoutCost(note)
+		}
 		row := render.MovementRow{
 			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
-			Note: m.Note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
+			Note: note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
 		}
 		if m.Change > 0 {
 			row.Change = "+" + strconv.Itoa(m.Change)
@@ -226,6 +264,9 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Movements = append(v.Movements, row)
 	}
 	for _, e := range act.Events {
+		if !v.CanPrice && isCostEvent(e.Summary) {
+			continue
+		}
 		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
 	for _, s := range []domain.ProductSales{act.Last30, act.Last90} {

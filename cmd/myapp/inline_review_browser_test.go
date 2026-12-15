@@ -69,10 +69,9 @@ func TestInlineReviewInBrowser(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
-	bctx, cancel := chromedp.NewContext(allocCtx)
+	bctx, cancel := newChrome(t, allocCtx)
 	defer cancel()
 	bctx, cancelT := context.WithTimeout(bctx, 60*time.Second)
 	defer cancelT()

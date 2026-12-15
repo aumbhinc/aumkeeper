@@ -64,14 +64,13 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome), chromedp.Flag("hide-scrollbars", true))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome, chromedp.Flag("hide-scrollbars", true))
 	defer cancelAlloc()
 	shots := os.Getenv("AUM_SHOT_DIR")
 
 	run := func(t *testing.T, as, path string, dark bool, steps ...chromedp.Action) {
 		t.Helper()
-		bctx, cancel := chromedp.NewContext(allocCtx)
+		bctx, cancel := newChrome(t, allocCtx)
 		defer cancel()
 		bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
 		defer cancelT()
