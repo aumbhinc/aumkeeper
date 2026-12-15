@@ -27,6 +27,11 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
  :host{all:initial;font-family:var(--font,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);font-size:17px;line-height:1.45;color:var(--text,#0b0c0e)}
+ /* The host is an empty block at the end of the page, as tall as the strip
+    the round button floats over, so the last field, total or Save button can
+    always be scrolled clear of it. */
+ :host{display:block;height:calc(156px + env(safe-area-inset-bottom,0px))}
+ :host(.above-tabs){height:100px}
  *{box-sizing:border-box}
  button,textarea{font:inherit;color:inherit}
  button{min-height:44px;border-radius:999px;border:1px solid var(--line,#e6e8ec);background:var(--bg,#fff);padding:0 18px;cursor:pointer;font-weight:600;font-size:15px}
@@ -101,6 +106,12 @@
   const $ = (id) => root.getElementById(id);
   const modal = root.querySelector("dialog");
   const open = $("open");
+  // On phones the app's tab bar already keeps 56px (plus the safe area) free
+  // at the end of the page; only the strip above it is added here.
+  const tabs = document.querySelector(".appnav-tabs");
+  const room = () => host.classList.toggle("above-tabs", !!tabs && getComputedStyle(tabs).display !== "none");
+  room();
+  addEventListener("resize", room);
   const q = $("q");
   const log = $("log");
   let field = null; // the input Aum is working on
@@ -134,17 +145,30 @@
     field = eligible(e.target) ? e.target : null;
     open.classList.toggle("field", !!field);
     open.setAttribute("aria-label", field ? "Open Aum for " + label(field) : "Open Aum");
-    // Never cover the field being typed in.
-    open.style.top = open.style.bottom = "";
-    if (field) {
-      const f = field.getBoundingClientRect(), b = open.getBoundingClientRect();
-      if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left) {
-        open.style.top = "12px";
-        open.style.bottom = "auto";
-      }
-    }
+    clear();
   }
   document.addEventListener("focusin", track);
+
+  // Never cover the control being used, whether or not Aum can help with it:
+  // while one is focused and under the button, the button waits at the top.
+  function clear() {
+    open.style.top = open.style.bottom = "";
+    const el = document.activeElement;
+    // Buttons count only when reached by keyboard, so tapping one doesn't make the button jump.
+    if (!el || el === host || modal.open || !el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return;
+    const f = el.getBoundingClientRect(), b = open.getBoundingClientRect();
+    if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
+      open.style.top = "12px";
+      open.style.bottom = "auto";
+    }
+  }
+  document.addEventListener("focusout", () => setTimeout(clear));
+  let clearing = false;
+  addEventListener("scroll", () => {
+    if (clearing) return;
+    clearing = true;
+    requestAnimationFrame(() => { clearing = false; clear(); });
+  }, { passive: true });
 
   // ---- The job each page exists for (jobs to be done) ----
   function jobs() {
