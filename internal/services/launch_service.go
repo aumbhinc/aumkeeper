@@ -24,6 +24,10 @@ var (
 	ErrLaunchBlocked = errors.New("finish the earlier days first")
 	// ErrLaunchClosed means the guide's weekly review is already recorded.
 	ErrLaunchClosed = errors.New("this launch week is already reviewed")
+	// ErrLaunchCancelled means the day's task was cancelled on the board.
+	ErrLaunchCancelled = errors.New("this day was cancelled on the board")
+	// ErrLaunchSubmitted means the day's task is waiting for a manager's check.
+	ErrLaunchSubmitted = errors.New("this day is waiting for a manager to approve it")
 )
 
 // Day states on the launch page.
@@ -32,6 +36,11 @@ const (
 	LaunchDayNext    = "next"    // the first day not done
 	LaunchDayBlocked = "blocked" // waits for an earlier day
 	LaunchDayMissing = "missing" // its task was deleted from the board
+	// LaunchDayCancelled: the task was cancelled on the board. It can be
+	// restored; until then it holds later days up.
+	LaunchDayCancelled = "cancelled"
+	// LaunchDaySubmitted: the task needs a manager's check before it is done.
+	LaunchDaySubmitted = "submitted"
 )
 
 // LaunchDayView is one day of the guide, with where it stands.
@@ -91,6 +100,12 @@ func BuildLaunchView(g domain.LaunchGuide, steps []domain.LaunchStep, today time
 			d.State, d.BlockedBy = LaunchDayBlocked, v.Next
 		case !ok:
 			d.State = LaunchDayMissing
+			v.Next = info.Day
+		case s.Status == domain.TaskCancelled:
+			d.State = LaunchDayCancelled
+			v.Next = info.Day
+		case s.Status == domain.TaskSubmitted:
+			d.State = LaunchDaySubmitted
 			v.Next = info.Day
 		default:
 			d.State = LaunchDayNext
@@ -216,10 +231,26 @@ func (s *LaunchService) Finish(ctx context.Context, workspaceID, day int) error 
 		return repository.ErrNotFound
 	case LaunchDayBlocked:
 		return ErrLaunchBlocked
+	case LaunchDayCancelled:
+		return ErrLaunchCancelled
+	case LaunchDaySubmitted:
+		return ErrLaunchSubmitted
 	case LaunchDayDone:
 		return nil // a retry changes nothing
 	}
-	return translateTaskErr(s.tasks.ApplyAction(ctx, workspaceID, d.Step.TaskID, TaskActionDone))
+	if err := translateTaskErr(s.tasks.ApplyAction(ctx, workspaceID, d.Step.TaskID, TaskActionDone)); err != nil {
+		return err
+	}
+	// A task that needs checking becomes "submitted", not done. Say so
+	// instead of reporting a day as done that still holds up the week.
+	if _, steps, err := s.repo.Latest(ctx, workspaceID); err == nil {
+		for _, st := range steps {
+			if st.Day == day && st.Status == domain.TaskSubmitted {
+				return ErrLaunchSubmitted
+			}
+		}
+	}
+	return nil
 }
 
 // Reopen takes a day back to "to do". Later days then wait for it again.

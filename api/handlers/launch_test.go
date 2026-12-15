@@ -40,9 +40,12 @@ func (s *launchRepoSpy) Review(context.Context, int, int, int, string, string, s
 	return nil
 }
 
-type noLaunchTasks struct{}
+type launchTaskSpy struct{ calls []string }
 
-func (noLaunchTasks) ApplyAction(context.Context, int, int, string) error { return nil }
+func (s *launchTaskSpy) ApplyAction(_ context.Context, _, _ int, action string) error {
+	s.calls = append(s.calls, action)
+	return nil
+}
 
 func launchPost(t *testing.T, h http.Handler, pattern, target string, acct domain.Account, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
@@ -59,6 +62,7 @@ func TestLaunchRolesAndStoreSignIn(t *testing.T) {
 	ws := &domain.Workspace{ID: 3}
 	owner := domain.Account{User: domain.User{ID: 1}, Workspace: ws, Role: domain.RoleOwner}
 	member := domain.Account{User: domain.User{ID: 2}, Workspace: ws, Role: domain.RoleMember}
+	admin := domain.Account{User: domain.User{ID: 4}, Workspace: ws, Role: domain.RoleAdmin}
 	store := domain.Account{User: domain.User{}, Workspace: ws, Role: domain.RoleMember, StoreStaffID: 5}
 
 	spy := &launchRepoSpy{}
@@ -66,28 +70,32 @@ func TestLaunchRolesAndStoreSignIn(t *testing.T) {
 	for d := 1; d <= domain.LaunchDays; d++ {
 		spy.steps = append(spy.steps, domain.LaunchStep{Day: d, TaskID: d, Status: domain.TaskTodo, Due: &far})
 	}
-	h := NewLaunchHandler(nil, services.NewLaunchService(spy, noLaunchTasks{}, time.UTC))
+	tasks := &launchTaskSpy{}
+	h := NewLaunchHandler(nil, services.NewLaunchService(spy, tasks, time.UTC))
 
-	// A member cannot start the guide or record the review.
+	// A member can read the guide but cannot change anything: every write
+	// is refused with 403 and nothing reaches the repository.
 	for _, c := range []struct{ pattern, target string }{
 		{"POST /launch/start", "/launch/start"},
+		{"POST /launch/resume", "/launch/resume"},
+		{"POST /launch/days/{day}/notes", "/launch/days/1/notes"},
+		{"POST /launch/days/{day}/action", "/launch/days/1/action"},
 		{"POST /launch/review", "/launch/review"},
 	} {
-		rec := launchPost(t, h, c.pattern, c.target, member, url.Values{"outcome": {"x"}, "decision": {"stop"}})
-		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "err=forbidden") {
-			t.Errorf("member %s: %d %q", c.pattern, rec.Code, rec.Header().Get("Location"))
+		rec := launchPost(t, h, c.pattern, c.target, member, url.Values{"outcome": {"x"}, "decision": {"stop"}, "notes": {"x"}, "action": {"done"}})
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("member %s: %d", c.pattern, rec.Code)
 		}
 	}
-	if len(spy.calls) != 0 {
-		t.Fatalf("a member's request reached the repository: %v", spy.calls)
+	if len(spy.calls) != 0 || len(tasks.calls) != 0 {
+		t.Fatalf("a member's request changed something: %v %v", spy.calls, tasks.calls)
 	}
 
-	// A member can keep notes and resume missed days.
-	launchPost(t, h, "POST /launch/days/{day}/notes", "/launch/days/1/notes", member, url.Values{"notes": {"called three bakeries"}})
-	launchPost(t, h, "POST /launch/resume", "/launch/resume", member, nil)
-	if strings.Join(spy.calls, ",") != "notes" {
-		// Resume is a no-op when nothing is behind, so only notes is written.
-		t.Fatalf("calls: %v", spy.calls)
+	// An admin can keep notes, finish days and resume.
+	launchPost(t, h, "POST /launch/days/{day}/notes", "/launch/days/1/notes", admin, url.Values{"notes": {"called three bakeries"}})
+	launchPost(t, h, "POST /launch/days/{day}/action", "/launch/days/1/action", admin, url.Values{"action": {"done"}})
+	if strings.Join(spy.calls, ",") != "notes" || len(tasks.calls) != 1 {
+		t.Fatalf("admin calls: %v %v", spy.calls, tasks.calls)
 	}
 
 	// The owner starts the guide.

@@ -302,3 +302,59 @@ func TestLaunchOverviewWithoutGuide(t *testing.T) {
 		t.Fatalf("no workspace: %v", err)
 	}
 }
+
+func TestLaunchCancelledDayHasItsOwnStateAndRestores(t *testing.T) {
+	start := day(2026, 12, 15)
+	steps := stepsFrom(start, 1)
+	steps[1].Status = domain.TaskCancelled
+	repo := &fakeLaunchRepo{guide: domain.LaunchGuide{ID: 1, StartDate: start}, steps: steps}
+	s, tasks, ctx := newLaunchSvc(t, repo, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), "UTC")
+	v, _ := s.Overview(ctx, 1)
+	if v.Next != 2 || v.Days[1].State != LaunchDayCancelled || v.Days[2].State != LaunchDayBlocked {
+		t.Fatalf("view: next=%d %q %q", v.Next, v.Days[1].State, v.Days[2].State)
+	}
+	if err := s.Finish(ctx, 1, 2); !errors.Is(err, ErrLaunchCancelled) || len(tasks.calls) != 0 {
+		t.Fatalf("finish cancelled: %v %v", err, tasks.calls)
+	}
+	// Restoring is a reopen, which the board allows for a cancelled task.
+	if err := s.Reopen(ctx, 1, 2); err != nil || len(tasks.calls) != 1 || tasks.calls[0] != "reopen:2" {
+		t.Fatalf("restore: %v %v", err, tasks.calls)
+	}
+}
+
+func TestLaunchSubmittedDayIsNotReportedDone(t *testing.T) {
+	start := day(2026, 12, 15)
+	steps := stepsFrom(start, 0)
+	repo := &fakeLaunchRepo{guide: domain.LaunchGuide{ID: 1, StartDate: start}, steps: steps}
+	s, _, ctx := newLaunchSvc(t, repo, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC), "UTC")
+
+	// Finishing a task that needs a check leaves it "submitted".
+	s.tasks = submitOnDone{repo: repo}
+	if err := s.Finish(ctx, 1, 1); !errors.Is(err, ErrLaunchSubmitted) {
+		t.Fatalf("finish needing a check: %v", err)
+	}
+	v, _ := s.Overview(ctx, 1)
+	if v.Done != 0 || v.Next != 1 || v.Days[0].State != LaunchDaySubmitted || v.Days[1].State != LaunchDayBlocked {
+		t.Fatalf("view: done=%d next=%d %q %q", v.Done, v.Next, v.Days[0].State, v.Days[1].State)
+	}
+	// Retrying while it waits does not touch the task again.
+	if err := s.Finish(ctx, 1, 1); !errors.Is(err, ErrLaunchSubmitted) {
+		t.Fatalf("retry: %v", err)
+	}
+	// Once a manager approves it, the week moves on.
+	repo.steps[0].Status = domain.TaskDone
+	if v, _ = s.Overview(ctx, 1); v.Done != 1 || v.Next != 2 {
+		t.Fatalf("after approval: done=%d next=%d", v.Done, v.Next)
+	}
+}
+
+type submitOnDone struct{ repo *fakeLaunchRepo }
+
+func (f submitOnDone) ApplyAction(_ context.Context, _, id int, _ string) error {
+	for i := range f.repo.steps {
+		if f.repo.steps[i].TaskID == id {
+			f.repo.steps[i].Status = domain.TaskSubmitted
+		}
+	}
+	return nil
+}

@@ -43,4 +43,6 @@ type LaunchDayRow struct {
 	BlockedByTitle               string
 	Notes                        string
 	CanFinish, CanReopen, Locked bool
+	// Manage is true when the viewer may change the day (owners, admins).
+	Manage bool
 }

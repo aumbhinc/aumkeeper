@@ -51,6 +51,9 @@ var launchErrors = map[string]string{
 	"unfinished": "Finish all seven days before the weekly review.",
 	"reviewed":   "The weekly review was already recorded, so nothing changed.",
 	"invalid":    "Check what you entered. Notes can be up to 2,000 characters; the outcome is required.",
+	"cancelled":  "That day was cancelled on the board. Restore it here, then finish it.",
+	"submitted":  "Sent for check. A manager must approve that day on the task board before the next one opens.",
+	"closedtask": "That day's task is already closed on the board. Restore it first.",
 	"failed":     "Something went wrong. Please try again.",
 }
 
@@ -62,6 +65,13 @@ func (h *LaunchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Launch == nil {
 		http.Error(w, "The launch guide needs the database.", http.StatusServiceUnavailable)
+		return
+	}
+	// Anyone in the workspace may read the guide. Changing it (days, notes,
+	// dates, review) is for owners and admins, like the task board's own
+	// rule for tasks nobody is assigned to.
+	if r.Pattern != "GET /launch" && !acct.CanManageTeam() {
+		http.Error(w, "Only owners and admins can change the launch guide.", http.StatusForbidden)
 		return
 	}
 	switch r.Pattern {
@@ -100,6 +110,12 @@ func launchFail(w http.ResponseWriter, r *http.Request, err error) {
 		code = "blocked"
 	case errors.Is(err, repository.ErrNotFound), errors.Is(err, services.ErrTaskNotFound):
 		code = "missing"
+	case errors.Is(err, services.ErrLaunchCancelled):
+		code = "cancelled"
+	case errors.Is(err, services.ErrLaunchSubmitted):
+		code = "submitted"
+	case errors.Is(err, services.ErrTaskClosed):
+		code = "closedtask"
 	case errors.Is(err, services.ErrLaunchClosed):
 		code = "closed"
 	case errors.Is(err, repository.ErrLaunchUnfinished):
@@ -148,14 +164,16 @@ func fillLaunchView(v *render.LaunchView, p services.LaunchPlanView) {
 	v.Done, v.Next, v.Late, v.Missing = p.Done, p.Next, p.Late, p.Missing
 	g := p.Guide
 	locked := g.Reviewed()
+	canManage := v.CanManage
 	for _, d := range p.Days {
 		row := render.LaunchDayRow{
 			Day: d.Info.Day, Title: d.Info.Title, Task: d.Info.Task, Prompt: d.Info.Prompt,
 			Link: d.Info.Link, LinkLabel: d.Info.LinkLabel,
 			Due: d.Due.Format("Mon, Jan 2"), State: d.State, Late: d.Late, IsToday: d.IsToday,
 			BlockedBy: d.BlockedBy, Notes: d.Step.Notes, Locked: locked,
-			CanFinish: !locked && d.State == services.LaunchDayNext,
-			CanReopen: !locked && d.State == services.LaunchDayDone,
+			Manage:    canManage,
+			CanFinish: canManage && !locked && d.State == services.LaunchDayNext,
+			CanReopen: canManage && !locked && (d.State == services.LaunchDayDone || d.State == services.LaunchDayCancelled),
 		}
 		if d.BlockedBy > 0 {
 			row.BlockedByTitle = domain.LaunchSteps[d.BlockedBy-1].Title
@@ -184,10 +202,6 @@ func fillLaunchView(v *render.LaunchView, p services.LaunchPlanView) {
 }
 
 func (h *LaunchHandler) start(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	if !acct.CanManageTeam() {
-		launchBack(w, r, "err", "forbidden", "")
-		return
-	}
 	if err := h.Launch.Start(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
 		launchFail(w, r, err)
 		return
@@ -236,10 +250,6 @@ func (h *LaunchHandler) action(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *LaunchHandler) review(w http.ResponseWriter, r *http.Request, acct domain.Account) {
-	if !acct.CanManageTeam() {
-		launchBack(w, r, "err", "forbidden", "")
-		return
-	}
 	err := h.Launch.Review(r.Context(), acct.Workspace.ID, acct.User.ID,
 		r.PostFormValue("outcome"), r.PostFormValue("decision"), r.PostFormValue("note"))
 	if err != nil {
