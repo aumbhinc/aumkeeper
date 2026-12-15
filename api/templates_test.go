@@ -1,6 +1,10 @@
 package api
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestFormatUSD(t *testing.T) {
 	for v, want := range map[float64]string{
@@ -10,5 +14,15 @@ func TestFormatUSD(t *testing.T) {
 		if got := formatUSD(v); got != want {
 			t.Errorf("formatUSD(%v) = %q, want %q", v, got, want)
 		}
+	}
+}
+
+func TestStaffTabsLinkToLaunchGuide(t *testing.T) {
+	b, err := os.ReadFile("templates/partials/staff_tabs.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `href="/launch"`) {
+		t.Fatal(`staff tabs must link to /launch`)
 	}
 }
