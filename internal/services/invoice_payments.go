@@ -77,7 +77,7 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, workspaceID, invoice
 	if utf8.RuneCountInString(note) > 500 {
 		errs["note"] = "Keep the note under 500 characters."
 	}
-	if key := in.RequestKey; key != "" && !validPaymentKey(key) {
+	if key := in.RequestKey; key != "" && !validInvoicePaymentKey(key) {
 		errs["request_key"] = "This form expired. Reload the page and try again."
 	}
 	if len(errs) > 0 {
@@ -124,9 +124,9 @@ func ParseAmount(s string) float64 {
 	return v
 }
 
-// validPaymentKey accepts a 16 to 64 character key of letters, digits,
+// validInvoicePaymentKey accepts a 16 to 64 character key of letters, digits,
 // dashes and underscores, like the stock receipt form's.
-func validPaymentKey(k string) bool {
+func validInvoicePaymentKey(k string) bool {
 	if len(k) < 16 || len(k) > 64 {
 		return false
 	}
