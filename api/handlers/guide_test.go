@@ -68,6 +68,8 @@ func TestAumEndpoints(t *testing.T) {
 		want    string
 	}{
 		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop"}, `data-mode="workspace" data-ai="true" data-endpoint="/assistant/command"`},
+		// A workspace on Free offers no drafting (#761); the 402 stays the fallback.
+		{"workspace on Free", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", NoAum: true}, `data-mode="workspace" data-ai="false"`},
 		// Drafting needs a signed-in workspace (#761): never on public pages.
 		{"public", render.AccountBar{}, `data-mode="public" data-ai="false" data-endpoint="/assistant/ask"`},
 		{"signed in, no workspace yet", render.AccountBar{Email: "o@example.org"}, `data-ai="false"`},
