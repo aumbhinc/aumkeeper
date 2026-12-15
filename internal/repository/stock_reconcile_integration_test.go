@@ -73,7 +73,7 @@ func TestStockReconcilesAcrossCounterAndPickup(t *testing.T) {
 		}
 		return CreateGuestPickup(ctx, pool, g)
 	}
-	newToken := func() string { tokens++; return fmt.Sprintf("stock-token-%s-%03d", suffix, tokens) }
+	newToken := func() string { tokens++; return fmt.Sprintf("stock-reconcile-checkout-token-%s-%03d", suffix, tokens) }
 	stock := func(id int) int {
 		t.Helper()
 		var n int
