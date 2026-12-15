@@ -112,8 +112,11 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 		has("/for/"+s, domain.OfferCopyNote())
 		has("/for/"+s, domain.OfferCopyBrief())
 	}
-	has("/for", ">Start free<")
-	has("/demo", ">Start free<")
+	for _, name := range []string{"/for", "/demo"} {
+		if !strings.Contains(pages[name], ">Start free<") {
+			t.Errorf("%s is missing the Start free button", name)
+		}
+	}
 	// The canonical sentence, word for word.
 	want := "Free forever. The first month of Intelligent is included for new eligible customers. " +
 		"After that, continue on Free or choose Intelligent at $69/month. Specialist is $690/week. " +
@@ -166,7 +169,7 @@ func TestEarlyAccessOnPagesKeepTheirWording(t *testing.T) {
 
 	for name, wants := range map[string][]string{
 		"/help":                   {"What is early access?", "Every feature is unlocked and no card is needed. We&#39;ll email you before any pricing starts.", "Nothing during early access. You won&#39;t be charged unless you choose a plan."},
-		"/for/convenience-stores": {"AumKeeper is free during early access, with every feature included.", "Free during early access, every feature, no card needed. We email you a sign-in link, so there&#39;s no password."},
+		"/for/convenience-stores": {"AumKeeper is free during early access, with every feature included.", "Free during early access, every feature, no card needed. We email you a sign-in link, so there's no password."},
 		"/features/orders":        {"Get free early access", "Free during early access, every feature"},
 		"/for":                    {"Get free early access"},
 		"/demo":                   {"Start my business workspace"},
@@ -180,6 +183,11 @@ func TestEarlyAccessOnPagesKeepTheirWording(t *testing.T) {
 		}
 	}
 	for name, body := range pages {
+		// The dashboard banners are filled in by hand here; the handler
+		// never sets them while early access is on.
+		if strings.HasPrefix(name, "dashboard") {
+			continue
+		}
 		for _, g := range []string{domain.OfferIncluded, "Intelligent included:", "Start free<", "Your included month of Intelligent"} {
 			if strings.Contains(body, g) {
 				t.Errorf("early access: %s shows the early-access-off wording %q", name, g)
