@@ -64,6 +64,7 @@ a{color:var(--action)}
       {{ end }}
     </ol>
     {{ if $v.PricingLink }}<p class="pt-sub">After you confirm, test your price with <a href="/pricing-checks">Pricing checks</a>.</p>{{ end }}
+    <p class="pt-sub">Want a day-by-day plan for your first week? Open the <a href="/launch">launch guide</a>.</p>
     <p class="pt-sub">These are suggestions to check, not advice. Confirm permits, tax and legal setup with your local licensing office or a qualified adviser.</p>
     <label class="pt-check"><input type="checkbox" name="confirm" value="yes" required> Yes, create these {{ len $v.Tasks }} tasks in my workspace</label>
     <div class="pt-actions">

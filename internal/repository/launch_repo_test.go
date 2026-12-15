@@ -136,6 +136,21 @@ func TestLaunchRepositoryIntegration(t *testing.T) {
 	if !steps[0].Due.Equal(start) || !steps[2].Due.Equal(today) || !steps[6].Due.Equal(today.AddDate(0, 0, 4)) {
 		t.Fatalf("dates after resume: %v %v %v", steps[0].Due, steps[2].Due, steps[6].Due)
 	}
+	// Resume never re-dates a submitted or cancelled day.
+	if err := tasks.SetStatus(ctx, ws.ID, steps[5].TaskID, domain.TaskSubmitted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.SetStatus(ctx, ws.ID, steps[6].TaskID, domain.TaskCancelled, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	later := today.AddDate(0, 0, 3)
+	if _, err := repo.Reschedule(ctx, ws.ID, g.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	_, steps2, _ := repo.Latest(ctx, ws.ID)
+	if !steps2[2].Due.Equal(later) || !steps2[5].Due.Equal(steps[5].Due) || !steps2[6].Due.Equal(steps[6].Due) {
+		t.Fatalf("closed days were re-dated: %v %v %v", steps2[2].Due, steps2[5].Due, steps2[6].Due)
+	}
 	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1", ws.ID); n != 7 {
 		t.Fatalf("resume changed the task count to %d", n)
 	}

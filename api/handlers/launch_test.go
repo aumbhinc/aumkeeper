@@ -111,3 +111,26 @@ func TestLaunchRolesAndStoreSignIn(t *testing.T) {
 		t.Fatalf("store sign-in: %d %v", rec.Code, spy.calls)
 	}
 }
+
+func TestLaunchReopenSubmittedDaySaysManagerMustApprove(t *testing.T) {
+	ws := &domain.Workspace{ID: 3}
+	admin := domain.Account{User: domain.User{ID: 4}, Workspace: ws, Role: domain.RoleAdmin}
+	spy := &launchRepoSpy{}
+	far := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	for d := 1; d <= domain.LaunchDays; d++ {
+		st := domain.TaskTodo
+		if d == 1 {
+			st = domain.TaskSubmitted
+		}
+		spy.steps = append(spy.steps, domain.LaunchStep{Day: d, TaskID: d, Status: st, Due: &far})
+	}
+	tasks := &launchTaskSpy{}
+	h := NewLaunchHandler(nil, services.NewLaunchService(spy, tasks, time.UTC))
+	rec := launchPost(t, h, "POST /launch/days/{day}/action", "/launch/days/1/action", admin, url.Values{"action": {"reopen"}})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "msg=submitted") || strings.Contains(loc, "closedtask") {
+		t.Fatalf("reopen submitted: %q", loc)
+	}
+	if len(tasks.calls) != 0 {
+		t.Fatalf("task changed: %v", tasks.calls)
+	}
+}
