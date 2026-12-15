@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"aumkeeper/db"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
@@ -41,10 +43,19 @@ func TestInlineReviewInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := seedScreenshotData(t, ctx, pool)
-	var orderID int
-	if err := pool.QueryRow(ctx, `SELECT id FROM orders WHERE status = 'open' ORDER BY id LIMIT 1`).Scan(&orderID); err != nil {
+	// An open counter order: online pickups are declined in the pickup
+	// queue, so the Orders page has no Cancel button for them (#760).
+	var ws, product int
+	if err := pool.QueryRow(ctx, `SELECT p.workspace_id, p.id FROM products p JOIN workspaces w ON w.id = p.workspace_id
+		WHERE w.name = 'Corner Shop' AND p.stock_quantity > 0 ORDER BY p.id LIMIT 1`).Scan(&ws, &product); err != nil {
 		t.Fatal(err)
 	}
+	counterOrder, err := repository.NewOrderRepository(repository.New(pool)).Create(ctx, domain.Order{WorkspaceID: ws, WalkIn: true,
+		Status: domain.OrderStatusOpen, OrderDate: time.Now(), Items: []domain.OrderItem{{ProductID: product, Quantity: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orderID := counterOrder.ID
 	status := func() string {
 		t.Helper()
 		var s string
