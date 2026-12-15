@@ -822,7 +822,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Billing is reachable even when saving is paused, so an ended trial
 	// can subscribe. The Stripe webhook is public and checks Stripe's
 	// signature instead of a session.
-	billingHandler := withDeadline(stripeBudget, handlers.NewBillingHandler(renderer, billingService))
+	// The page shows the same entitlement the server enforces (#730): the
+	// complimentary first month of Intelligent and its end, or Free.
+	billingPage := handlers.NewBillingHandler(renderer, billingService)
+	if pool != nil {
+		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
+	}
+	billingHandler := withDeadline(stripeBudget, billingPage)
 	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
 	// In-app feedback (any signed-in user, even read-only) and the team's
 	// inbox (ADMIN_EMAILS only).

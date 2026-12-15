@@ -621,10 +621,18 @@ type BillingView struct {
 	// CanManage is set for owners and admins.
 	CanManage bool
 
-	StatusLabel          string // "Free trial", "Active", "Payment failed", "Ended"
-	TrialDaysLeft        int
-	TrialEndsOn          string // e.g. "Dec 21, 2026"
-	Paid                 bool   // active or past due: manage in the portal
+	StatusLabel   string // "Free trial", "Active", "Payment failed", "Ended"
+	TrialDaysLeft int
+	TrialEndsOn   string // e.g. "Dec 21, 2026"
+	// OnFree is set when the workspace pays for nothing and is on Free
+	// (#730). IntroDaysLeft and IntroEndsOn are set as well while its
+	// complimentary first month of Intelligent runs.
+	OnFree        bool
+	IntroDaysLeft int
+	IntroEndsOn   string // e.g. "Jan 14, 2027"
+	// IntelligentPrice is Intelligent's catalog price, e.g. "$69/month".
+	IntelligentPrice     string
+	Paid                 bool // active or past due: manage in the portal
 	PlanEnded            bool
 	PaymentDue           bool
 	HasPortal            bool // a Stripe customer exists
