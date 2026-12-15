@@ -34,7 +34,7 @@ func signedInOwner(t *testing.T, ctx context.Context, schema string) (*browser, 
 		t.Fatal(err)
 	}
 	owner := newAccount(t, ctx, pool, schema+"@example.test")
-	token := strings.Repeat("j", 40) + "1"
+	token := strings.Repeat("j", 40) + "101"
 	accounts := repository.NewAccountRepository(repository.New(pool))
 	if err := accounts.CreateSession(ctx, owner.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
