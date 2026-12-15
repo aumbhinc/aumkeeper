@@ -1708,6 +1708,9 @@ type SalesRow struct {
 	Profit    float64
 	Margin    int
 	HasProfit bool
+	HasMargin bool
+	// ProfitUnknown: a sold or returned line has no recorded cost.
+	ProfitUnknown bool
 }
 
 // MyDayView is a team member's day: their clock, their tasks, and for
