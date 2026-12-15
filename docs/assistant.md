@@ -122,3 +122,17 @@ Aum's typed tools (`internal/aum`) are reachable over HTTP, signed-in members on
 - `GET /assistant/executions/{key}` returns the stored state. `POST /assistant/executions/{key}/cancel` stops a running request.
 
 Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same draft; without one each command is its own request.
+
+## Objectives: multi-step work on the same executor (#641)
+
+An objective is a plan of steps with dependencies that Aum carries to the end, without a second executor or registry. `internal/aum/objective.go` is the engine; `aum_objectives`, `aum_objective_tasks` and `aum_objective_events` hold the plan, its progress and its audit trail.
+
+- `POST /assistant/objectives` with an `Idempotency-Key` header (8 to 100 characters) and `{"title", "max_parallel", "steps": [{"ref", "tool", "input", "after", "approval", "max_attempts"}]}`. A step names a registered tool, or is an `approval` step that waits for a person. `after` lists the steps it waits for. An input value `{"from": "<ref>", "path": "draft.id"}` is replaced by that step's result, and the step must list `<ref>` in `after`.
+- `GET /assistant/objectives/{id}` returns each step's state and stored result; `GET .../trail` the audit trail; `POST .../cancel` stops it; `POST .../steps/{ref}/approve` or `.../reject` decides an approval step; `GET /assistant/objectives/summary` (owner, admin) gives completed objectives, average time to complete and how many times a person stepped in.
+- A step starts only when every step it waits for has succeeded and been verified. A step behind one that failed is skipped, never run. At most `max_parallel` (1 to 8, default 2) steps of one objective run at once, counted in the database, so a second worker cannot exceed it.
+- Each step runs through `Executor.Execute` under the key `aumobj-<objective>-<ref>`. A step dispatched twice, by a retry, a second worker or a restart, gets the executor's stored result and does not run its tool again. A step whose tool is not safe to rerun and was cut off is reported as interrupted; the objective stops there.
+- A retryable failure waits (2 s, 4 s, up to 5 min) and tries again, up to the step's `max_attempts` (default 3).
+- The worker (`Engine.Run`, started in `main`) resumes objectives after a restart once a task's lease has ended, and asks the database once a minute. An objective waiting only for a person or for a later retry is not touched.
+- Steps run as the person who submitted the objective, rechecked against the database on every dispatch: a removed member's objective stops at its next step. Only the person who submitted an objective, or an owner or admin, can see, approve or cancel it; another business gets a 404.
+- Tools stay read or draft. An approval step is the person's approval; the engine never confirms a sale itself.
+
