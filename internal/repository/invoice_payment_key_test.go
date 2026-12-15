@@ -87,12 +87,12 @@ func (f *payKeyFixture) state(t *testing.T) (rows, journals int, paid float64) {
 
 func TestRecordPaymentDoubleSubmit(t *testing.T) {
 	f := newPayKeyFixture(t)
-	_, journals0, _ := f.state(t)
 	key := "form-key-0000001a"
 	first, err := f.pay(100, key)
 	if err != nil || first.AmountPaid != 100 || first.Status != domain.InvoiceStatusUnpaid {
 		t.Fatalf("first submit: %+v %v", first, err)
 	}
+	_, journals0, _ := f.state(t) // the first payment's own journal (#583)
 	again, err := f.pay(100, key)
 	if err != nil {
 		t.Fatalf("second submit must not be an error: %v", err)
