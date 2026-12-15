@@ -461,6 +461,7 @@ func accountBar(acct domain.Account) render.AccountBar {
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
+		bar.Scope = "w" + strconv.Itoa(acct.Workspace.ID) + "u" + strconv.Itoa(acct.User.ID)
 		bar.NoAum = !acct.AllowsAum()
 		sub := acct.Workspace.Subscription
 		switch sub.Access(now()) {

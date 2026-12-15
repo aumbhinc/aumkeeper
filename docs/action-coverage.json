@@ -2145,6 +2145,18 @@
       "note": "Counts an anonymous click; no tenant data."
     },
     {
+      "key": "POST /growth/event",
+      "surface": "script",
+      "route": "POST /growth/event",
+      "job": "public-site",
+      "service": "handlers.JourneyEventsHandler",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Counts an anonymous demo or tool event by page; no tenant data, no visitor id (#409)."
+    },
+    {
       "key": "POST <dynamic> api/static/industry-workflow.js#fetch(link.dataset.industryClick)",
       "surface": "script",
       "paths": [

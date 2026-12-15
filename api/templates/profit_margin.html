@@ -98,7 +98,7 @@
       </div>
 
       {{ if $m.Ready }}
-      <section class="results" id="results" aria-label="Results">
+      <section class="results" id="results" aria-label="Results"{{ if $m.Submitted }} data-journey-event="tool_completed"{{ end }}>
         <h2>Your results</h2>
         <dl class="stats">
           <div class="stat"><dt>Gross profit margin</dt><dd{{ if lt $m.Margin 0.0 }} class="loss"{{ end }}>{{ printf "%.2f" $m.Margin }}%</dd></div>

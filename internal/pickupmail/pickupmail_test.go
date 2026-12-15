@@ -145,3 +145,20 @@ func TestComposeStoreAlertKeepsCustomerTextOnItsLine(t *testing.T) {
 		t.Errorf("a carriage return reached the body: %q", msg.Body)
 	}
 }
+
+// An order the store never confirmed says so, not that the store cancelled it (#527).
+func TestComposeExpiredOrderSaysStoreDidNotConfirm(t *testing.T) {
+	m := repository.PickupMail{
+		Event: repository.PickupEventCancelled, OrderStatus: domain.OrderStatusCancelled, Stage: "declined",
+		Number: 7, StoreName: "Corner", Recipient: "c@example.com", Expired: true,
+	}
+	msg, ok := Compose(m, "https://example.com", "")
+	if !ok || !strings.Contains(msg.Body, "did not confirm your pickup order") || strings.Contains(msg.Body, "cancelled your pickup order") {
+		t.Errorf("expired: ok=%v body=%q", ok, msg.Body)
+	}
+	m.Expired = false
+	msg, _ = Compose(m, "https://example.com", "")
+	if !strings.Contains(msg.Body, "cancelled your pickup order") {
+		t.Errorf("staff decline wording changed: %q", msg.Body)
+	}
+}

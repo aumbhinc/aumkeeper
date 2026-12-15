@@ -398,6 +398,8 @@ type InvoicesView struct {
 	// Methods and Today fill the record-payment form.
 	Methods []PaymentMethodOption
 	Today   string // YYYY-MM-DD
+	// PaymentKey is the record-payment form's one-time key.
+	PaymentKey string
 
 	// MailOn is set when invoices can be emailed from this server;
 	// AutoReminders when this business has automatic overdue reminders on.
@@ -1165,6 +1167,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Scope names this workspace and person ("w12u34"). Browser storage that
+	// holds work in progress is keyed by it, so a shared device never shows
+	// one account's draft to another (#547).
+	Scope string
 
 	// Plan state, for the dashboard banner.
 	TrialDaysLeft int  // > 0 while on a free trial
