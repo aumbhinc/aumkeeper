@@ -106,6 +106,15 @@ func TestReorderListThroughExecutor(t *testing.T) {
 		t.Errorf("member's list = %s", mres.Output)
 	}
 
+	// The owner's stored answer carries costs. A member who knows the
+	// owner's key can neither replay it nor read it back.
+	if _, err := ex.Execute(ctx, f.a.asMember(), ToolReorderList, "reorder-a-0001", json.RawMessage(`{}`)); !errors.Is(err, ErrKeyReused) {
+		t.Errorf("member replaying the owner's key: %v", err)
+	}
+	if st, err := ex.Status(ctx, f.a.asMember(), "reorder-a-0001"); !errors.Is(err, ErrNotFound) || len(st.Output) != 0 {
+		t.Errorf("member reading the owner's request: %+v %v", st, err)
+	}
+
 	// Someone who is not a member of A is refused, whatever they claim.
 	outsider := Actor{WorkspaceID: f.a.ws, UserID: f.b.owner.ID, Role: domain.RoleOwner}
 	if _, err := ex.Execute(ctx, outsider, ToolReorderList, "reorder-x-0001", json.RawMessage(`{}`)); !errors.Is(err, ErrDenied) {

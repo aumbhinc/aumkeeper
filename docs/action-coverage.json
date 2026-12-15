@@ -250,7 +250,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale and sale_draft_status. The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status and the read-only reorder_list (#648). The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",

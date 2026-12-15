@@ -111,7 +111,8 @@ func StockTools(products ProductLister) []Tool {
 				if p.ReorderLevel <= 0 {
 					out.NoReorderLevel++
 				}
-				if !p.NeedsReorder() && p.StockQuantity > 0 {
+				// The Products page's rule, shared (domain.OnReorderList).
+				if !p.OnReorderList() {
 					continue
 				}
 				line := ReorderLine{
