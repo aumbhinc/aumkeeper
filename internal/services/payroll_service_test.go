@@ -14,6 +14,7 @@ type fakePayrollRepo struct {
 	staff   []domain.StaffPay
 	created []domain.PayrollRun
 	dupe    bool
+	overlap bool
 }
 
 func (f *fakePayrollRepo) StaffPay(context.Context, int) ([]domain.StaffPay, error) {
@@ -25,6 +26,9 @@ func (f *fakePayrollRepo) HoursStamp(context.Context, int, time.Time, time.Time)
 func (f *fakePayrollRepo) Create(_ context.Context, run domain.PayrollRun, _ int) (domain.PayrollRun, error) {
 	if f.dupe {
 		return run, repository.ErrDuplicate
+	}
+	if f.overlap {
+		return run, repository.ErrPayRunOverlap
 	}
 	run.ID = len(f.created) + 1
 	f.created = append(f.created, run)
@@ -171,5 +175,9 @@ func TestPayrollSaveRules(t *testing.T) {
 	repo.dupe = true
 	if _, err := svc.Save(ctx, 1, monday, 1, 1); !errors.Is(err, ErrPayRunExists) {
 		t.Errorf("duplicate: want ErrPayRunExists, got %v", err)
+	}
+	repo.dupe, repo.overlap = false, true
+	if _, err := svc.Save(ctx, 1, monday, 1, 1); !errors.Is(err, ErrPayRunOverlap) {
+		t.Errorf("overlap: want ErrPayRunOverlap, got %v", err)
 	}
 }
