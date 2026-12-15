@@ -19,6 +19,7 @@
         // Keep the default when browser storage is unavailable.
     }
     let pending = false;
+    let lastReminder = 0;
     let polling = false;
     let expired = false;
     let unlocking = false;
@@ -111,7 +112,18 @@
             }
             if (!response.ok) throw new Error("Unable to check for orders");
             const alert = await response.json();
-            const message = alert.open === 1 ? "1 pickup order needs attention" : alert.open + " pickup orders need attention";
+            let message = alert.open === 1 ? "1 pickup order needs attention" : alert.open + " pickup orders need attention";
+            const overdue = alert.overdue || 0;
+            if (overdue > 0) {
+                message += ", " + overdue + " waiting too long";
+                // Ring again every few minutes until someone accepts or declines.
+                if (enabled && Date.now() - lastReminder >= 5 * 60 * 1000) {
+                    pending = true;
+                    lastReminder = Date.now();
+                }
+            } else {
+                lastReminder = 0;
+            }
             if (count.textContent !== message) count.textContent = message;
             action.hidden = alert.open === 0;
             updateOrderBadges(alert.open, message);

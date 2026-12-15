@@ -353,6 +353,24 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2}`)
 	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
 
+	// An order nobody has accepted escalates after the threshold, and
+	// acknowledging it stops the escalation (#529). Checkout is unaffected.
+	t.Run("unattended pickup orders escalate until acknowledged", func(t *testing.T) {
+		const wait = `UPDATE orders SET created_at = NOW() - INTERVAL '1 hour' WHERE workspace_id = $1 AND channel = 'online_pickup'`
+		if _, err := pool.Exec(ctx, wait, ownerA.Workspace.ID); err != nil {
+			t.Fatal(err)
+		}
+		alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2,"overdue":2}`)
+		// Another business's orders are not counted.
+		alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
+		if _, err := pool.Exec(ctx, `
+			UPDATE pickup_workflows SET stage = 'accepted', accepted_at = NOW()
+			WHERE order_id = (SELECT id FROM orders WHERE workspace_id = $1 AND channel = 'online_pickup' AND number = 1)`, ownerA.Workspace.ID); err != nil {
+			t.Fatal(err)
+		}
+		alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2,"overdue":1}`)
+	})
+
 	t.Run("pickup tasks follow the committed order", func(t *testing.T) {
 		repos := repository.New(pool)
 		tasks := repository.NewTaskRepository(repos)
