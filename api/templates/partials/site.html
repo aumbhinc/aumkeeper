@@ -131,7 +131,11 @@ section.alt{background:var(--bg-2)}
 
 /* Pricing */
 .plans{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:900px;margin:0 auto}
-.plan{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:32px;display:flex;flex-direction:column}
+.plan{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:32px;display:flex;flex-direction:column;position:relative}
+.plans.three{grid-template-columns:repeat(3,1fr);max-width:1080px}
+.plans.three .price{font-size:34px}
+.illus-note{text-align:center;color:var(--muted);font-size:13px;margin:16px auto 0;padding:0 20px;max-width:560px}
+@media(max-width:900px){.plans.three{grid-template-columns:1fr;max-width:520px}}
 .plan.featured{border:2px solid var(--tint);position:relative}
 .plan .label{position:absolute;top:-13px;left:32px;background:var(--tint);color:var(--on-action);font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px}
 .plan h3{font-size:22px}

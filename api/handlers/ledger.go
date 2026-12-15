@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -23,7 +24,19 @@ import (
 type LedgerHandler struct {
 	Renderer *render.Renderer
 	Ledger   *services.LedgerService // nil when no database is configured
+	Books    BooksLocker             // nil when no database is configured
 }
+
+// BooksLocker closes and reopens the books (#587).
+type BooksLocker interface {
+	ClosedThrough(ctx context.Context, workspaceID int) (time.Time, bool, error)
+	Close(ctx context.Context, workspaceID, userID int, through time.Time) error
+	Reopen(ctx context.Context, workspaceID, userID int, through time.Time, reason string) error
+	History(ctx context.Context, workspaceID, limit int) ([]accounting.LockEvent, error)
+}
+
+// WithBooks adds the close-the-books actions.
+func (h *LedgerHandler) WithBooks(b BooksLocker) *LedgerHandler { h.Books = b; return h }
 
 func NewLedgerHandler(r *render.Renderer, svc *services.LedgerService) *LedgerHandler {
 	return &LedgerHandler{Renderer: r, Ledger: svc}
@@ -56,9 +69,11 @@ func (h *LedgerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.page(w, r, status, from, to, errMsg, form, nil)
 	case r.URL.Path == "/ledger" && r.Method == http.MethodPost:
 		h.add(w, r)
+	case (r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books") && r.Method == http.MethodPost:
+		h.changeLock(w, r)
 	case strings.HasPrefix(r.URL.Path, "/ledger/") && strings.HasSuffix(r.URL.Path, "/delete") && r.Method == http.MethodPost:
 		h.delete(w, r)
-	case r.URL.Path == "/ledger" || strings.HasSuffix(r.URL.Path, "/delete"):
+	case r.URL.Path == "/ledger" || r.URL.Path == "/ledger/close-books" || r.URL.Path == "/ledger/reopen-books" || strings.HasSuffix(r.URL.Path, "/delete"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
 		http.NotFound(w, r)
@@ -103,7 +118,12 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 		v.Notice = "Entry added."
 	case "deleted":
 		v.Notice = "Entry deleted."
+	case "closed":
+		v.Notice = "Books closed."
+	case "reopened":
+		v.Notice = "Books reopened. The change is recorded."
 	}
+	h.booksPanel(r, v)
 
 	var err error
 	if v.IncomeCategories, v.ExpenseCategories, err = h.Ledger.Categories(r.Context(), ws); err != nil {
@@ -256,4 +276,107 @@ func (h *LedgerHandler) csv(w http.ResponseWriter, r *http.Request, from, to tim
 		cw.Write([]string{e.Date.Format(time.DateOnly), e.Kind, csvSafe(e.Category), csvSafe(e.Description), amount, inv})
 	}
 	cw.Flush()
+}
+
+// booksPanel fills the owner's close-the-books panel (#587).
+func (h *LedgerHandler) booksPanel(r *http.Request, v *render.LedgerView) {
+	acct, ok := AccountFrom(r.Context())
+	if h.Books == nil || !ok || acct.Workspace == nil || acct.Role != domain.RoleOwner {
+		return
+	}
+	ws := workspaceID(r)
+	through, closed, err := h.Books.ClosedThrough(r.Context(), ws)
+	if err != nil {
+		log.Println("❌ Books lock error:", err)
+		return
+	}
+	v.Books = render.BooksLockView{Show: true, Closed: closed, MaxDate: h.Ledger.Today(r.Context()).Format(time.DateOnly)}
+	if closed {
+		v.Books.ClosedThrough = through.Format(time.DateOnly)
+		v.Books.ClosedLabel = through.Format("2 Jan 2006")
+	}
+	events, err := h.Books.History(r.Context(), ws, 10)
+	if err != nil {
+		log.Println("❌ Books lock history error:", err)
+		return
+	}
+	for _, e := range events {
+		what := "Closed through " + dayLabel(e.NewThrough)
+		if e.Action == "reopen" {
+			what = "Reopened, closed through " + dayLabel(e.NewThrough)
+			if e.NewThrough == nil {
+				what = "Reopened, nothing closed"
+			}
+		}
+		v.Books.History = append(v.Books.History, render.BooksLockRow{When: e.At.Format("2 Jan 2006 15:04 UTC"), What: what, Reason: e.Reason})
+	}
+}
+
+func dayLabel(t *time.Time) string {
+	if t == nil {
+		return "none"
+	}
+	return t.Format("2 Jan 2006")
+}
+
+// changeLock closes (POST /ledger/close-books) or reopens
+// (POST /ledger/reopen-books) the books. Only the owner may; the date is a
+// calendar day no later than today in the business's time zone.
+func (h *LedgerHandler) changeLock(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if h.Books == nil || h.Ledger == nil {
+		http.Error(w, "Closing the books is unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	if !ok || acct.Workspace == nil || acct.Role != domain.RoleOwner {
+		http.Error(w, "Only the owner can close or reopen the books.", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
+	fail := func(msg string, status int) {
+		h.page(w, r, status, from, to, msg, render.LedgerForm{Kind: domain.LedgerExpense, Date: h.Ledger.Today(r.Context()).Format(time.DateOnly)}, nil)
+	}
+	closing := r.URL.Path == "/ledger/close-books"
+	var through time.Time
+	if d := strings.TrimSpace(r.PostFormValue("through")); d != "" || closing {
+		t, err := time.Parse(time.DateOnly, d)
+		if err != nil {
+			fail("Enter the date to close through, such as 2026-11-30.", http.StatusUnprocessableEntity)
+			return
+		}
+		through = t
+	}
+	var err error
+	if closing {
+		if through.After(h.Ledger.Today(r.Context())) {
+			fail("Books cannot be closed through a date that has not happened yet.", http.StatusUnprocessableEntity)
+			return
+		}
+		err = h.Books.Close(r.Context(), workspaceID(r), acct.User.ID, through)
+	} else {
+		err = h.Books.Reopen(r.Context(), workspaceID(r), acct.User.ID, through, r.PostFormValue("reason"))
+	}
+	switch {
+	case errors.Is(err, accounting.ErrLockNotOwner):
+		http.Error(w, "Only the owner can close or reopen the books.", http.StatusForbidden)
+	case errors.Is(err, accounting.ErrLockDirection):
+		fail("That date does not change anything: closing must be later than the current close date, and reopening earlier.", http.StatusUnprocessableEntity)
+	case errors.Is(err, accounting.ErrLockReason):
+		fail("Say why you are reopening the books, in up to 500 characters.", http.StatusUnprocessableEntity)
+	case errors.Is(err, accounting.ErrLockDate):
+		fail("Enter a valid date.", http.StatusUnprocessableEntity)
+	case err != nil:
+		log.Println("❌ Books lock error:", err)
+		http.Error(w, "The books could not be updated. Please try again.", http.StatusInternalServerError)
+	default:
+		done := "reopened"
+		if closing {
+			done = "closed"
+		}
+		http.Redirect(w, r, "/ledger?"+url.Values{"from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}, "done": {done}}.Encode(), http.StatusSeeOther)
+	}
 }

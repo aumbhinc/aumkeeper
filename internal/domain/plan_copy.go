@@ -24,17 +24,49 @@ const (
 	SpecialistNotYet = "Specialist is not available yet."
 )
 
+// rateLabel is a rate as customers read it: "$69/month".
+func rateLabel(r BillingRate) string {
+	c := r.UnitCents
+	if c%100 == 0 {
+		return fmt.Sprintf("$%d/%s", c/100, r.Interval)
+	}
+	return fmt.Sprintf("$%d.%02d/%s", c/100, c%100, r.Interval)
+}
+
 // planPrice is a plan's price as customers read it: "$69/month".
 func planPrice(key string) string {
 	p, ok := PlanByKey(key)
 	if !ok {
 		return ""
 	}
-	c := p.Rate.UnitCents
-	if c%100 == 0 {
-		return fmt.Sprintf("$%d/%s", c/100, p.Rate.Interval)
+	return rateLabel(p.Rate)
+}
+
+// PublicPlanPrice is a catalog plan's price for a pricing card: "$0" for
+// Free, otherwise "$69/month", with "per location" where the plan is
+// charged by location. Pricing cards read it so no page types an amount.
+func PublicPlanPrice(p PlanOption) string {
+	if p.Rate.UnitCents == 0 {
+		return "$0"
 	}
-	return fmt.Sprintf("$%d.%02d/%s", c/100, c%100, p.Rate.Interval)
+	s := rateLabel(p.Rate)
+	if p.PerLocation {
+		s += " per location"
+	}
+	return s
+}
+
+// PublicPlanIncludes is what a pricing card lists for a plan. The remote
+// specialist line is left out: there is no request step in the product
+// yet, so a public page must not offer it (#731).
+func PublicPlanIncludes(p PlanOption) []string {
+	out := make([]string, 0, len(p.Includes))
+	for _, line := range p.Includes {
+		if line != RemoteSupportLine {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // IntelligentPrice is "$69/month", from the catalog.
@@ -65,3 +97,20 @@ func OfferCopyBrief() string {
 // OfferCopyNote is the canonical offer followed by the note that
 // Specialist is not available yet, for pages that state its price.
 func OfferCopyNote() string { return OfferCopy() + " " + SpecialistNotYet }
+
+// SignInEmailNewLine is the sign-in email's line for someone new to
+// AumKeeper. It says what the site says: free early access while it lasts,
+// then the canonical offer (#731), so the first email after sign-up never
+// promises a "free month" the site does not.
+func SignInEmailNewLine() string {
+	const lead = "New to AumKeeper? After the link you'll name your business. "
+	if EarlyAccess {
+		return lead + "Free during early access, every feature, no card needed."
+	}
+	return lead + OfferFree + " " + OfferIncluded + " No automatic charges and no credit card required."
+}
+
+// DocumentFooterButton is the button on the footer of shared PDFs (invoices,
+// catalogs). "Start free" is true while early access lasts and after it, and
+// matches the sign-up button on the website.
+const DocumentFooterButton = "Start free"

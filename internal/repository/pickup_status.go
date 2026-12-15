@@ -196,3 +196,30 @@ func parseOrderCode(code string) (int, bool) {
 	}
 	return n, n > 0
 }
+
+// RevokeStatusLink lets staff stop an online pickup order's current status
+// link, for example when it was sent to the wrong address. The order must be
+// an online pickup order of workspaceID, else ErrNotFound (the same answer
+// for another business's order). It reports whether a working link was
+// stopped; revoking twice, or an order that never had a link, is not an
+// error. The guest can get a new link from the store's order page with
+// their order number and email.
+func (r *PickupWorkflowRepository) RevokeStatusLink(ctx context.Context, workspaceID, orderID int, now time.Time) (bool, error) {
+	var exists bool
+	if err := r.repos.DB.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1 AND workspace_id = $2 AND channel = $3)
+	`, orderID, workspaceID, domain.OrderChannelOnlinePickup).Scan(&exists); err != nil {
+		return false, fmt.Errorf("find pickup order: %w", err)
+	}
+	if !exists {
+		return false, ErrNotFound
+	}
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE pickup_status_links SET revoked_at = $3
+		WHERE order_id = $1 AND workspace_id = $2 AND revoked_at IS NULL AND expires_at > $3
+	`, orderID, workspaceID, now.UTC())
+	if err != nil {
+		return false, fmt.Errorf("revoke pickup status link: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
