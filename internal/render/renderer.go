@@ -121,6 +121,8 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// PricingCheck is the three pricing checks (#386).
+	PricingCheck PricingCheckView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).

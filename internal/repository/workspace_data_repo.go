@@ -71,6 +71,8 @@ var exportQueries = []exportQuery{
 		"FROM launch_guides WHERE workspace_id = $1", "id"},
 	{"launch_guide_steps", []string{"guide_id", "day", "task_id"},
 		"FROM launch_guide_steps WHERE workspace_id = $1", "guide_id, day"},
+	{"pricing_checks", []string{"id", "created_email", "created_at", "label", "price_cents", "unit_cost_cents", "fixed_cents", "units", "costs_verified_at", "costs_note", "test_price_cents", "compared_at", "decision", "decision_note", "decided_at", "plan_price_cents", "plan_updated_at"},
+		"FROM pricing_checks WHERE workspace_id = $1", "id"},
 	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }
