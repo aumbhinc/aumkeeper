@@ -29,6 +29,7 @@ func TestPickupStatusPage(t *testing.T) {
 		due     bool
 	}{
 		"new":       {"Received", true, true},
+		"accepted":  {"Accepted", true, true},
 		"preparing": {"Being prepared", true, true},
 		"ready":     {"Ready for pickup", true, true},
 		"collected": {"Picked up", false, true},
@@ -55,6 +56,24 @@ func TestPickupStatusPage(t *testing.T) {
 		}
 		if !strings.Contains(page, `role="status"`) {
 			t.Errorf("%s: status is not announced", stage)
+		}
+		// Without script the page reloads itself; with script it checks in
+		// place and can say when a check failed (#526). A finished order
+		// does neither.
+		if got := strings.Contains(page, `<noscript><meta http-equiv="refresh" content="60"></noscript>`); got != want.refresh {
+			t.Errorf("%s: no-script reload = %t, want %t", stage, got, want.refresh)
+		}
+		if strings.Contains(strings.ReplaceAll(page, "<noscript><meta", ""), "<meta http-equiv") {
+			t.Errorf("%s: the page reloads itself even with script, which loses the order when the connection fails", stage)
+		}
+		if got := strings.Contains(page, `data-refresh="60"`) && strings.Contains(page, "fetch(location.href"); got != want.refresh {
+			t.Errorf("%s: in-place checking = %t, want %t", stage, got, want.refresh)
+		}
+		if !strings.Contains(page, `id="order-stale" role="status" hidden`) || !strings.Contains(page, `data-title="`+want.title+`"`) {
+			t.Errorf("%s: page lacks the hidden out-of-date notice or its status name", stage)
+		}
+		if strings.Contains(page, "<h1 role=") {
+			t.Errorf("%s: the heading must stay a heading for screen readers", stage)
 		}
 	}
 }
