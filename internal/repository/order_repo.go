@@ -123,6 +123,12 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		return domain.Order{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Before createOrder locks the workspace: draft, then membership, then
+	// workspace, the order role changes lock in too.
+	guard, err := lockSaleGuard(ctx, tx, o.WorkspaceID)
+	if err != nil {
+		return domain.Order{}, err
+	}
 	if o, err = createOrder(ctx, tx, o); err != nil {
 		return domain.Order{}, err
 	}
@@ -179,6 +185,9 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) VALUES ($1, 'first_paid_sale') ON CONFLICT DO NOTHING`, o.WorkspaceID); err != nil {
 			return domain.Order{}, fmt.Errorf("record first paid sale: %w", err)
 		}
+	}
+	if err := postSaleGuard(ctx, tx, guard, o); err != nil {
+		return domain.Order{}, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
