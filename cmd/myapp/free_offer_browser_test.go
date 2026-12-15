@@ -110,13 +110,12 @@ func TestFreeWorkspaceIsNotOfferedDraftingInBrowser(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
 	// browse signs in, loads the dashboard and runs steps; any script error fails the test.
 	browse := func(t *testing.T, token string, steps ...chromedp.Action) {
 		t.Helper()
-		bctx, cancel := chromedp.NewContext(allocCtx)
+		bctx, cancel := newChrome(t, allocCtx)
 		defer cancel()
 		bctx, cancelT := context.WithTimeout(bctx, 60*time.Second)
 		defer cancelT()
