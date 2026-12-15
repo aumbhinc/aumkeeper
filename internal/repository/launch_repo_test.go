@@ -151,6 +151,9 @@ func TestLaunchRepositoryIntegration(t *testing.T) {
 	if !steps2[2].Due.Equal(later) || !steps2[5].Due.Equal(*steps[5].Due) || !steps2[6].Due.Equal(*steps[6].Due) {
 		t.Fatalf("closed days were re-dated: %v %v %v", steps2[2].Due, steps2[5].Due, steps2[6].Due)
 	}
+	if _, err := pool.Exec(ctx, "UPDATE tasks SET status = 'todo' WHERE workspace_id = $1 AND id = ANY($2)", ws.ID, []int{steps[5].TaskID, steps[6].TaskID}); err != nil {
+		t.Fatal(err)
+	}
 	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1", ws.ID); n != 7 {
 		t.Fatalf("resume changed the task count to %d", n)
 	}
