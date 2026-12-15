@@ -1857,7 +1857,8 @@ type CustomerDocsView struct {
 	CanEmail      bool
 	CustomerEmail string
 
-	// Upload page (customer side).
+	// Upload page (customer side). Next says what happens after an upload.
+	Next      string
 	Token     string
 	Asked     []CustomerDocAsk
 	Message   string
