@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>{{ $f.MetaTitle }}</title>
 <meta name="description" content="{{ $f.MetaDescription }}">
+<link rel="canonical" href="https://aumkeeper.com/{{ if eq .Page (print "industry-" $f.Slug) }}for{{ else }}features{{ end }}/{{ $f.Slug }}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AumKeeper">
 <meta property="og:title" content="{{ $f.MetaTitle }}">

@@ -151,6 +151,9 @@ func TestPublicPagesAudit(t *testing.T) {
 	}
 
 	// Every link to another AumKeeper page answers (a redirect is fine).
+	// The server here has no database, so signed-in pages such as /billing
+	// answer 503 from dbUnavailable: the route exists, which is what this
+	// checks. A missing page answers 404 and still fails.
 	links := make([]string, 0, len(allLinks))
 	for l := range allLinks {
 		links = append(links, l)
@@ -162,7 +165,7 @@ func TestPublicPagesAudit(t *testing.T) {
 			t.Errorf("bad link %q on %v", l, allLinks[l])
 			continue
 		}
-		if code := status(u.RequestURI()); code == 0 || code >= 400 {
+		if code := status(u.RequestURI()); code == 0 || (code >= 400 && code != http.StatusServiceUnavailable) {
 			t.Errorf("link %s answers %d (linked from %v)", l, code, allLinks[l])
 		}
 	}
