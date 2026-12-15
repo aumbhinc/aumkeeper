@@ -172,7 +172,7 @@ func (r *launchRepository) Reschedule(ctx context.Context, workspaceID, guideID 
 			FROM launch_guide_steps s
 			JOIN tasks t ON t.id = s.task_id AND t.workspace_id = s.workspace_id
 			JOIN launch_guides g ON g.id = s.guide_id AND g.workspace_id = s.workspace_id
-			WHERE s.guide_id = $1 AND s.workspace_id = $2 AND g.decision IS NULL AND t.status <> 'done')
+			WHERE s.guide_id = $1 AND s.workspace_id = $2 AND g.decision IS NULL AND t.status NOT IN ('done', 'cancelled', 'submitted'))
 		UPDATE tasks t SET due_date = $3::date + pending.k, updated_at = NOW()
 		FROM pending
 		WHERE t.id = pending.task_id AND t.workspace_id = $2 AND t.due_date IS DISTINCT FROM ($3::date + pending.k)`,
