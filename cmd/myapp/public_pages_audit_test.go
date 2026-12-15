@@ -73,8 +73,7 @@ func TestPublicPagesAudit(t *testing.T) {
 		pages = append(pages, "/help")
 	}
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
+	allocCtx, cancelAlloc := chromeAllocator(context.Background(), chrome)
 	defer cancelAlloc()
 
 	const pageFacts = `(() => {
@@ -100,7 +99,7 @@ func TestPublicPagesAudit(t *testing.T) {
 	allLinks := map[string][]string{}
 	for _, path := range pages {
 		t.Run(path, func(t *testing.T) {
-			bctx, cancel := chromedp.NewContext(allocCtx)
+			bctx, cancel := newChrome(t, allocCtx)
 			defer cancel()
 			bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
 			defer cancelT()

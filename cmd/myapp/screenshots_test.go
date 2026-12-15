@@ -128,11 +128,7 @@ func TestScreenshots(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("hide-scrollbars", true))
-	if p := os.Getenv("CHROME_PATH"); p != "" {
-		opts = append(opts, chromedp.ExecPath(p))
-	}
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, os.Getenv("CHROME_PATH"), chromedp.Flag("hide-scrollbars", true))
 	defer cancelAlloc()
 
 	var shots []shot
@@ -141,7 +137,7 @@ func TestScreenshots(t *testing.T) {
 			t.Run(width.Name+"/"+sc.Name, func(t *testing.T) {
 				// A fresh browser per screen, so cookies (sign-in, cart)
 				// never leak from one screen to the next.
-				bctx, cancel := chromedp.NewContext(allocCtx)
+				bctx, cancel := newChrome(t, allocCtx)
 				defer cancel()
 				bctx, cancelTimeout := context.WithTimeout(bctx, 45*time.Second)
 				defer cancelTimeout()
