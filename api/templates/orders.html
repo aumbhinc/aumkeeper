@@ -387,7 +387,7 @@ a.fact span{color:var(--action)}
   var $ = function (id) { return document.getElementById(id); };
 
   /* An order was just placed: the sale page's kept draft is done. */
-  if (/[?&]done=added\b/.test(location.search)) { try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {} }
+  if (/[?&]done=added\b/.test(location.search)) { try { localStorage.removeItem("aumkeeper.pos.draft.{{ $.Account.Scope }}"); } catch (e) {} }
 
   /* Toast */
   var toastTimer;
