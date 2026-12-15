@@ -31,6 +31,12 @@ var ErrStatusChange = errors.New("status cannot change")
 // ErrPickupHandoffRequired directs online fulfillment through the pickup workflow.
 var ErrPickupHandoffRequired = errors.New("online pickups must be collected in the pickup queue")
 
+// ErrPickupDeclineRequired means an online pickup order can only be
+// cancelled by declining it under the pickup contract (#524, #760): an
+// owner or admin, a stage that allows it, and a reason the customer sees.
+// SetStatus changes nothing; use PickupWorkflowRepository.Transition.
+var ErrPickupDeclineRequired = errors.New("online pickups are cancelled by declining them")
+
 // ErrOrderInvoiced is returned when cancelling an order that has an
 // invoice that is not void.
 var ErrOrderInvoiced = errors.New("order has an invoice")
@@ -674,6 +680,11 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	} else if err != nil {
 		return fmt.Errorf("lock order: %w", err)
 	}
+	// Checked before the open-status test so a repeated cancel of a
+	// declined pickup also goes to the decline path, which replays it.
+	if status == domain.OrderStatusCancelled && channel == domain.OrderChannelOnlinePickup {
+		return ErrPickupDeclineRequired
+	}
 	if current != domain.OrderStatusOpen {
 		return ErrStatusChange
 	}
@@ -684,11 +695,6 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 	if status == domain.OrderStatusCancelled {
 		if err := cancelOrderTx(ctx, tx, workspaceID, orderID); err != nil {
 			return err
-		}
-		if channel == domain.OrderChannelOnlinePickup {
-			if err := recordOrdersPageCancel(ctx, tx, workspaceID, orderID); err != nil {
-				return err
-			}
 		}
 	}
 	if _, err := tx.Exec(ctx,
@@ -757,26 +763,4 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) err
 		return err
 	}
 	return nil
-}
-
-// recordOrdersPageCancel records a pickup cancelled from the Orders page in
-// the pickup history (#524), as a decline by whoever is signed in.
-func recordOrdersPageCancel(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id) VALUES ($1) ON CONFLICT DO NOTHING`, orderID); err != nil {
-		return err
-	}
-	var from string
-	if err := tx.QueryRow(ctx, `UPDATE pickup_workflows p SET stage = 'declined', declined_at = NOW(),
-			decline_reason = 'Cancelled from Orders', version = p.version + 1
-		FROM pickup_workflows old WHERE p.order_id = $1 AND old.order_id = p.order_id
-		RETURNING old.stage`, orderID).Scan(&from); err != nil {
-		return fmt.Errorf("record pickup cancel: %w", err)
-	}
-	actor := domain.AuditActorFrom(ctx).UserID
-	_, err := tx.Exec(ctx, `
-		INSERT INTO pickup_events (workspace_id, order_id, event_key, action, from_stage, to_stage, reason, actor_user_id, actor_label)
-		VALUES ($1, $2, $3, 'decline', $4, 'declined', 'Cancelled from Orders', NULLIF($5, 0),
-			COALESCE((SELECT email FROM users WHERE id = NULLIF($5, 0)), ''))`,
-		workspaceID, orderID, fmt.Sprintf("orders-cancel-%010d", orderID), from, actor)
-	return err
 }

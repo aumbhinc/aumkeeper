@@ -349,7 +349,7 @@ a.fact span{color:var(--action)}
             {{ else if ne .Status "cancelled" }}
             <form method="POST" action="/invoices"><input type="hidden" name="order" value="{{ .ID }}"><button class="btn" type="submit">{{ icon "receipt" }}Create invoice</button></form>
             {{ end }}
-            {{ if .Open }}
+            {{ if and .Open (not .Online) }}{{/* online pickups are declined, with a reason, in the pickup queue (#760) */}}
             <form method="POST" action="/orders/{{ .ID }}/status" data-review="Cancel {{ .Code }}? Its items go back into stock and the order can't be reopened." data-review-confirm="Cancel {{ .Code }}" data-review-tone="danger"><input type="hidden" name="status" value="cancelled"><button class="btn danger" type="submit">Cancel order</button></form>
             {{ end }}
           </div>
