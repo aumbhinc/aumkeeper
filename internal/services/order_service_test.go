@@ -358,9 +358,9 @@ func TestCounterSaleDateUsesBusinessDate(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"2026-12-14", "2026-12-16"} {
-		var fe *FieldError
-		if err := sale(bad); !errors.As(err, &fe) || fe.Field != "orderDate" || !strings.Contains(fe.Msg, "Dec 15, 2026") {
-			t.Fatalf("date %s: want orderDate error naming today, got %v", bad, err)
+		var de *SaleDateError
+		if err := sale(bad); !errors.As(err, &de) || de.Today.Format(time.DateOnly) != "2026-12-15" || !strings.Contains(de.Error(), "Dec 15, 2026") {
+			t.Fatalf("date %s: want date error naming today, got %v", bad, err)
 		}
 	}
 
