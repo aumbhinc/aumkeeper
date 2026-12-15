@@ -18,7 +18,6 @@ type fakeAccounts struct {
 	tokens     map[string]fakeToken
 	sessions   map[string]int
 	workspaces map[int]domain.Workspace
-	lastToken  map[int]time.Time
 }
 
 type fakeToken struct {
@@ -31,7 +30,6 @@ func newFakeAccounts() *fakeAccounts {
 	return &fakeAccounts{
 		users: map[string]domain.User{}, tokens: map[string]fakeToken{},
 		sessions: map[string]int{}, workspaces: map[int]domain.Workspace{},
-		lastToken: map[int]time.Time{},
 	}
 }
 
@@ -45,10 +43,10 @@ func (f *fakeAccounts) UpsertUser(_ context.Context, email string) (domain.User,
 }
 
 func (f *fakeAccounts) IssueLoginToken(ctx context.Context, id int, h []byte, now, exp time.Time, limits repository.LoginLinkLimits) (repository.LoginLinkResult, error) {
-	if last := f.lastToken[id]; !last.IsZero() && now.Sub(last) < limits.Cooldown {
-		return repository.LoginLinkTooSoon, nil
-	}
-	hour, day := 0, 0 // caps only apply when set; the service sets none
+	// As the real repository: the gap runs from the newest link that still
+	// works and grows with the links sent in the last 24 hours.
+	var last time.Time
+	hour, day := 0, 0
 	for _, t := range f.tokens {
 		created := t.expires.Add(-LoginLinkTTL)
 		if t.userID != id || created.Before(now.Add(-24*time.Hour)) {
@@ -58,6 +56,12 @@ func (f *fakeAccounts) IssueLoginToken(ctx context.Context, id int, h []byte, no
 		if !created.Before(now.Add(-time.Hour)) {
 			hour++
 		}
+		if !t.used && now.Before(t.expires) && created.After(last) {
+			last = created
+		}
+	}
+	if !last.IsZero() && now.Sub(last) < limits.Gap(day) {
+		return repository.LoginLinkTooSoon, nil
 	}
 	if (limits.PerHour > 0 && hour >= limits.PerHour) || (limits.PerDay > 0 && day >= limits.PerDay) {
 		return repository.LoginLinkTooMany, nil
@@ -72,15 +76,11 @@ func (f *fakeAccounts) ExtendSession(_ context.Context, h []byte, now, renewBefo
 
 func (f *fakeAccounts) CreateLoginToken(_ context.Context, id int, h []byte, exp time.Time) error {
 	f.tokens[string(h)] = fakeToken{userID: id, expires: exp}
-	f.lastToken[id] = exp.Add(-LoginLinkTTL)
 	return nil
 }
 
 func (f *fakeAccounts) DeleteLoginToken(_ context.Context, h []byte) error {
-	if t, ok := f.tokens[string(h)]; ok {
-		delete(f.tokens, string(h))
-		delete(f.lastToken, t.userID)
-	}
+	delete(f.tokens, string(h))
 	return nil
 }
 
@@ -105,6 +105,13 @@ func (f *fakeAccounts) ConsumeLoginTokenAndCreateSession(_ context.Context, link
 	t.used = true
 	f.tokens[string(linkHash)] = t
 	f.sessions[string(sessionHash)] = t.userID
+	// As the real repository, signing in ends the user's other links.
+	for k, o := range f.tokens {
+		if o.userID == t.userID && !o.used {
+			o.used = true
+			f.tokens[k] = o
+		}
+	}
 	return f.userByID(t.userID), nil
 }
 
@@ -312,44 +319,98 @@ func TestCreateWorkspace(t *testing.T) {
 	}
 }
 
-// One address can't flood its own inbox: a 2-minute gap, and nothing longer.
-// A stranger asking again and again for someone else's address must not be
-// able to keep the owner from getting a link (#142).
-func TestSignInLinkCooldownOnly(t *testing.T) {
+// The gap between sign-in emails to one address doubles from 2 minutes
+// with each link sent in a day, and stops at 20 minutes, which leaves the
+// newest link at least 10 of its 30 minutes (#142).
+func TestSignInLinkGapGrows(t *testing.T) {
+	limits := repository.LoginLinkLimits{Cooldown: LoginLinkCooldown, MaxCooldown: LoginLinkMaxCooldown}
+	want := []time.Duration{2, 2, 4, 8, 16, 20, 20, 20, 20}
+	for n, w := range want {
+		if got := limits.Gap(n); got != w*time.Minute {
+			t.Errorf("gap after %d links: %v, want %v", n, got, w*time.Minute)
+		}
+	}
+	if got := limits.Gap(1000); got != LoginLinkMaxCooldown {
+		t.Errorf("gap after 1000 links: %v", got)
+	}
+	if LoginLinkMaxCooldown > LoginLinkTTL-10*time.Minute {
+		t.Errorf("longest gap %v leaves the newest link less than 10 minutes", LoginLinkMaxCooldown)
+	}
+	if got := (repository.LoginLinkLimits{Cooldown: time.Minute}).Gap(9); got != time.Minute {
+		t.Errorf("no MaxCooldown: gap %v, want it to stay at Cooldown", got)
+	}
+}
+
+// A stranger asks for someone else's address as often as they like, from
+// as many IPs as they like, for a whole day. The inbox gets a bounded
+// number of emails, every answer is "check your email", the inbox always
+// holds a link that works for at least 10 more minutes, and the real owner
+// signs in with it whenever they come (#142).
+func TestSignInAttackerThenOwner(t *testing.T) {
 	ctx := context.Background()
 	mail := &captureMail{}
 	svc := NewOnboardingService(newFakeAccounts(), mail)
-	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	now := start
 	svc.now = func() time.Time { return now }
-	send := func() error { return svc.StartSignIn(ctx, "a@example.com", "https://app.test/auth/verify") }
+	const victim = "victim@example.com"
+	ask := func() error { return svc.StartSignIn(ctx, victim, "https://app.test/auth/verify") }
 
-	// Within the cooldown, no second email (and no error: "check your inbox").
-	send()
-	send()
-	if len(mail.sent) != 1 {
-		t.Fatalf("cooldown: %d emails", len(mail.sent))
-	}
-	// An attacker keeps asking as often as the gap allows for a whole day.
-	for i := 0; i < 24*30; i++ {
-		now = now.Add(LoginLinkCooldown + time.Second)
-		if err := send(); err != nil {
-			t.Fatalf("request %d: %v", i+1, err)
+	var sentAt []time.Time
+	request := func(what string) {
+		t.Helper()
+		before := len(mail.sent)
+		if err := ask(); err != nil {
+			t.Fatalf("%s at %v: %v, want the usual answer", what, now.Sub(start), err)
+		}
+		if len(mail.sent) > before {
+			sentAt = append(sentAt, now)
+		}
+		if left := sentAt[len(sentAt)-1].Add(LoginLinkTTL).Sub(now); left < 10*time.Minute {
+			t.Fatalf("%s at %v: newest link has only %v left", what, now.Sub(start), left)
 		}
 	}
-	// The real owner asks right after the gap and still gets an email.
+	// Every 30 seconds for 24 hours.
+	for now.Before(start.Add(24 * time.Hour)) {
+		request("attacker")
+		now = now.Add(30 * time.Second)
+	}
+	for i := range sentAt {
+		inHour := 0
+		for _, at := range sentAt[i:] {
+			if at.Sub(sentAt[i]) < time.Hour {
+				inHour++
+			}
+		}
+		if inHour > 6 {
+			t.Fatalf("%d emails in the hour from %v, want at most 6", inHour, sentAt[i].Sub(start))
+		}
+	}
+	if n := len(sentAt); n > 80 {
+		t.Fatalf("%d emails in a day, want at most 80", n)
+	}
+
+	// The owner arrives in the middle of a gap: nothing new is sent, and
+	// the newest email in the inbox signs them in.
+	now = now.Add(time.Minute)
 	before := len(mail.sent)
-	now = now.Add(LoginLinkCooldown + time.Second)
-	if err := send(); err != nil {
-		t.Fatalf("owner after the attack: %v", err)
+	request("owner")
+	if len(mail.sent) != before {
+		t.Fatalf("owner inside the gap got a new email; want the newest one to be used")
 	}
-	if len(mail.sent) != before+1 {
-		t.Fatalf("owner got no email after the attack (%d -> %d)", before, len(mail.sent))
+	session, acct, err := svc.CompleteSignIn(ctx, linkToken(t, mail.sent[len(mail.sent)-1].Body))
+	if err != nil || session == "" || acct.User.Email != victim {
+		t.Fatalf("owner signing in with the newest email: %v", err)
 	}
-	// Still no more than one email per gap, however often they ask.
-	send()
-	send()
+	// Signed in, the owner can ask for a link for another device at once:
+	// a used link doesn't hold the gap.
+	before = len(mail.sent)
+	request("owner, second device")
 	if len(mail.sent) != before+1 {
-		t.Fatalf("gap not held: %d emails", len(mail.sent)-before)
+		t.Fatal("owner asking after signing in got no email")
+	}
+	if _, _, err := svc.CompleteSignIn(ctx, linkToken(t, mail.sent[len(mail.sent)-1].Body)); err != nil {
+		t.Fatalf("owner's second device: %v", err)
 	}
 }
 
