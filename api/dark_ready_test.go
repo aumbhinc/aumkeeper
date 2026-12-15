@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,31 @@ func TestAuthStylesUseTokens(t *testing.T) {
 	}
 	if n := len(hexColor.FindAll(b, -1)); n != 0 {
 		t.Errorf("auth.css has %d hard-coded colors; use the tokens in %s", n, tokensFile)
+	}
+}
+
+// The online store follows the same tokens in both modes (issue 147):
+// every store page opts into dark mode and commerce.css has no palette of
+// its own, light or dark.
+func TestStorePagesUseTokenDarkMode(t *testing.T) {
+	pages, err := filepath.Glob("handlers/commerce_pages/*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("store pages: %v (%d found)", err, len(pages))
+	}
+	for _, page := range pages {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := string(b); strings.Contains(s, "<html") && !strings.Contains(s, `<html lang="en" class="dark-ready">`) {
+			t.Errorf("%s should opt into the token dark mode with class=\"dark-ready\"", page)
+		}
+	}
+	b, err := os.ReadFile("static/css/commerce.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "prefers-color-scheme") || len(hexColor.FindAll(b, -1)) != 0 {
+		t.Error("commerce.css brings its own colours; map --commerce-* to the tokens in " + tokensFile)
 	}
 }

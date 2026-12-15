@@ -34,6 +34,8 @@ type storefrontView struct {
 	// The saved cart, not the quantities being chosen on this page.
 	CartCount int
 	CartCents int64
+	// Pickup is whether pickup orders are taken right now, and the hours.
+	Pickup pickupState
 }
 
 // catalogText reads a search or category value from the address: trimmed
@@ -90,6 +92,9 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
+		if view.Ordering {
+			view.Pickup = pickupFor(r, db, store)
+		}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
 			next := url.Values{"after": {strconv.Itoa(view.Next)}}

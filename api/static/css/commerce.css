@@ -1,7 +1,9 @@
 :root {
+    /* Store pages are dark-ready: these follow the shared tokens, light and
+       dark (docs/color.md). */
     color-scheme: light dark;
-    --commerce-bg: var(--bg-2);
-    --commerce-card: var(--bg);
+    --commerce-bg: var(--canvas);
+    --commerce-card: var(--surface);
     --commerce-text: var(--text);
     --commerce-muted: var(--text-muted);
     --commerce-border: var(--line);
@@ -17,26 +19,6 @@
     --commerce-hidden: var(--soon);
     --commerce-radius: 14px;
     --commerce-gap: 16px;
-}
-
-@media (prefers-color-scheme: dark) {
-    :root {
-        --commerce-bg: #101116;
-        --commerce-card: #1c1c1e;
-        --commerce-text: #f5f5f7;
-        --commerce-muted: #b4b6be;
-        --commerce-border: #40434e;
-        --commerce-control-border: #8e93a0;
-        --commerce-accent: #a3c9ff;
-        --commerce-accent-hover: #c7deff;
-        --commerce-on-accent: #0b1e3b;
-        --commerce-tint: #222e44;
-        --commerce-focus: #a3c9ff;
-        --commerce-error: #fecaca;
-        --commerce-error-bg: #3f2227;
-        --commerce-live: #86efac;
-        --commerce-hidden: #fdba74;
-    }
 }
 
 *, *::before, *::after { box-sizing: border-box; }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
@@ -92,24 +93,43 @@ func TestStorefrontSearchAndCartSummary(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id FROM products WHERE name = 'Cold brew coffee'`).Scan(&coffee); err != nil {
 		t.Fatal(err)
 	}
+	// A browser with no cart gets exactly one host-only cookie, saved for
+	// the whole store.
 	rec := shopper.do(http.MethodPost, store+"/cart", url.Values{"qty_" + strconv.Itoa(coffee): {"2"}})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("add to cart: status %d", rec.Code)
 	}
-	var saved, retired bool
-	for _, c := range rec.Result().Cookies() {
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "aum_cart" || c[0].Path != store ||
+		c[0].Value == "" || c[0].MaxAge <= 0 || c[0].Domain != "" || !c[0].HttpOnly || !c[0].Secure {
+		t.Fatalf("first add to cart: want one host-only aum_cart cookie for %s, got %+v", store, c)
+	}
+	// A browser still holding a cart saved by older pages under /cart has
+	// that copy retired (before the current cart is saved) when it next
+	// changes its cart.
+	legacy := httptest.NewRequest(http.MethodPost, "https://app.test"+store+"/cart?replace=1",
+		strings.NewReader(url.Values{"qty_" + strconv.Itoa(coffee): {"2"}}.Encode()))
+	legacy.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	legacy.Header.Set("Origin", "https://app.test")
+	legacy.AddCookie(&http.Cookie{Name: "aum_cart", Value: shopper.cookies["aum_cart"]})
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, legacy)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("add to cart with an older cart: status %d", rec.Code)
+	}
+	var retired, saved int
+	for i, c := range rec.Result().Cookies() {
 		if c.Name != "aum_cart" {
 			continue
 		}
 		switch {
+		case c.Path == store+"/cart" && c.MaxAge < 0 && i == 0:
+			retired++
 		case c.Path == store && c.Value != "" && c.MaxAge > 0:
-			saved = true
-		case c.Path == store+"/cart" && c.MaxAge < 0:
-			retired = true
+			saved++
 		}
 	}
-	if !saved || !retired {
-		t.Fatalf("cart cookie: saved for the store %v, old /cart copy retired %v", saved, retired)
+	if retired != 1 || saved != 1 {
+		t.Fatalf("cart cookie with an older copy: retired first %d, saved for the store %d (want 1 and 1)", retired, saved)
 	}
 	if body := page(""); !strings.Contains(body, "· 2 items · $9.00") {
 		t.Error("the store page does not show the saved cart: 2 items, $9.00")

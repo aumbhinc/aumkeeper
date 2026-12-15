@@ -273,12 +273,12 @@ func TestCreateWorkspace(t *testing.T) {
 	ctx := context.Background()
 	svc := NewOnboardingService(newFakeAccounts(), &captureMail{})
 
-	_, err := svc.CreateWorkspace(ctx, 1, WorkspaceInput{BusinessName: "  ", Industry: "Mining", TeamSize: "lots", State: "Ontario"})
+	_, err := svc.CreateWorkspace(ctx, 1, WorkspaceInput{BusinessName: "  ", Industry: "Mining", TeamSize: "lots", State: "Ontario", SalesTaxRate: "31"})
 	var verrs ValidationErrors
 	if !errors.As(err, &verrs) {
 		t.Fatalf("want ValidationErrors, got %v", err)
 	}
-	for _, f := range []string{"fullName", "businessName", "industry", "teamSize", "state"} {
+	for _, f := range []string{"fullName", "businessName", "industry", "teamSize", "state", "salesTaxRate"} {
 		if verrs[f] == "" {
 			t.Errorf("missing error for %s", f)
 		}
@@ -350,5 +350,23 @@ func TestSignInLinkCaps(t *testing.T) {
 	now = now.Add(24 * time.Hour)
 	if err := send(); err != nil {
 		t.Fatalf("next day: %v", err)
+	}
+}
+
+func TestParseSalesTaxRate(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		rate float64
+		set  bool
+		bad  bool
+	}{
+		{"", 0, false, false}, {"  ", 0, false, false}, {"8.25", 8.25, true, false}, {" 8.25% ", 8.25, true, false},
+		{"0", 0, true, false}, {"30", 30, true, false}, {"30.001", 0, false, true}, {"-1", 0, false, true},
+		{"eight", 0, false, true}, {"NaN", 0, false, true}, {"Inf", 0, false, true}, {"%", 0, false, false},
+	} {
+		rate, set, err := ParseSalesTaxRate(c.in)
+		if rate != c.rate || set != c.set || (err != nil) != c.bad || (c.bad && !errors.Is(err, ErrTaxRate)) {
+			t.Errorf("ParseSalesTaxRate(%q) = %v, %v, %v; want %v, %v, bad %v", c.in, rate, set, err, c.rate, c.set, c.bad)
+		}
 	}
 }

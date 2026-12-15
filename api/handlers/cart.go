@@ -53,7 +53,11 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			Lines    []cartLine
 			Subtotal int64
 			Ordering bool
+			Pickup   pickupState
 		}{Slug: store.Slug, Ordering: ordering && store.PickupLocationReady()}
+		if view.Ordering && r.Method == http.MethodGet {
+			view.Pickup = pickupFor(r, db, store)
+		}
 		items, err := parseCartQuantities(r.PostForm)
 		if err != nil {
 			http.Error(w, "Invalid cart quantities", http.StatusBadRequest)
@@ -87,7 +91,7 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		}
 		if r.Method == http.MethodPost {
 			data, _ := json.Marshal(cartCookie{WorkspaceID: store.WorkspaceID, Items: items})
-			setCartCookie(w, store.Slug, base64.RawURLEncoding.EncodeToString(data), 86400)
+			setCartCookie(w, r, store.Slug, base64.RawURLEncoding.EncodeToString(data), 86400)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "cart.html", view)
@@ -95,13 +99,20 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 }
 
 // setCartCookie saves the cart for the whole store (/shop/{slug}), so the
-// catalog can show what is in it (issue 522). maxAge < 0 empties it. Carts
-// used to be saved under /shop/{slug}/cart; that copy is always retired, or
-// the browser would keep sending it ahead of the current one.
-func setCartCookie(w http.ResponseWriter, slug, value string, maxAge int) {
-	// Retire the old copy first, then save: a client that keys cookies by
-	// name alone then still ends with the current cart.
-	http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+// catalog can show what is in it (issue 522). maxAge < 0 empties it.
+//
+// Carts used to be saved under /shop/{slug}/cart. A browser that still holds
+// that copy sends it ahead of the store-wide one on cart pages, so it is
+// retired, but only when the request carries a cart cookie at all: a
+// browser without one gets exactly one host-only Set-Cookie, the cart
+// itself (the storefront host-routing and checkout release gates hold
+// add-to-cart to that).
+func setCartCookie(w http.ResponseWriter, r *http.Request, slug, value string, maxAge int) {
+	if _, err := r.Cookie("aum_cart"); err == nil {
+		// Retire the old copy first, then save: a client that keys
+		// cookies by name alone then still ends with the current cart.
+		http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	}
 	http.SetCookie(w, &http.Cookie{Name: "aum_cart", Value: value, Path: "/shop/" + slug, MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 

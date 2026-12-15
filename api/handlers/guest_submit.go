@@ -81,6 +81,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		o, err := repository.CreateGuestPickup(r.Context(), db, g)
 		var duplicate *repository.ErrAlreadyPlaced
 		var soldOut *repository.ErrInsufficientStock
+		var unavailable *repository.ErrPickupUnavailable
 		switch {
 		case err == nil:
 			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
@@ -103,13 +104,17 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			view.Emailed = sendCheckoutMail(r.Context(), db, mailer, baseURL, store.WorkspaceID, o.ID, statusURL)
 			// The cart has been ordered: empty it.
-			setCartCookie(w, store.Slug, "", -1)
+			setCartCookie(w, r, store.Slug, "", -1)
 			renderOrderPlaced(w, http.StatusCreated, view)
 		case errors.As(err, &duplicate):
 			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store})
 		case errors.As(err, &soldOut):
 			// Another shopper took the last units first.
 			renderShopMessage(w, http.StatusConflict, "Some items just sold out", "There isn't enough "+soldOut.Product+" left for your order. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.As(err, &unavailable):
+			// Paused, closed or past the last order time since checkout
+			// opened. The cart cookie is kept.
+			renderShopMessage(w, http.StatusConflict, "Pickup orders aren't being taken right now", unavailable.Availability.Message(time.Now())+" No order was placed, and your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
