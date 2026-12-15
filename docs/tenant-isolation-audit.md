@@ -58,7 +58,7 @@ Saves (POST), all checked against the database:
 | PIN: ledger, team invite, delete business, billing, invoice payment, add customer | 403, nothing changes |
 | B: record or remove a payment on A's invoice, void it, delete A's ledger entry, remove or demote A's people | refused, A's rows unchanged |
 
-After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as in tests): every read and download above gives the same answer as during the trial, for every role. Owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) go to `/dashboard?plan=ended` and change nothing. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Note: while `domain.EarlyAccess` is on in production, no trial ends, so the read-only state is reached only by a canceled plan.
+After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as in tests): every read and download above gives the same answer as during the trial, for every role. The business is then on Free (#730), and Free's manual work never locks: owner and admin saves (ledger add, team invite, add customer, invoice payment, cash drawer, payroll) are not sent to `/dashboard?plan=ended`, and the ledger, customer and payment saves are checked in the database. Role rules are unchanged. Billing stays reachable so the owner can subscribe, and the owner can still delete the business.
 
 Gap found and fixed with this test: members could open `/executive`, which shows sales, gross profit (from costs), collections and outstanding invoices, none of which members see elsewhere. It is now owners and admins only, like the ledger, and the Reports menu item is hidden for members.
 
