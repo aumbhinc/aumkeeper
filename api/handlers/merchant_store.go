@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -33,7 +37,85 @@ type merchantStoreView struct {
 	Ordering     bool
 	// Products is how many products customers would see.
 	Products int
+	// Pickup hours, closed days and pause (#523).
+	PickupDays   []pickupDayRow
+	Closures     []domain.PickupClosure
+	PickupStatus string
+	PickupError  string
+	Today        string
 	repository.Storefront
+}
+
+// pickupDayRow is one weekday's pickup hours on the settings form
+// ("" = no pickup that day).
+type pickupDayRow struct {
+	Weekday       int
+	Name          string
+	Opens, Closes string
+}
+
+var pickupErrors = map[string]string{
+	"hours":   "Check the pickup hours: enter both an opening and a closing time for each day you take orders, and prep and last-order times of 0 to 720 minutes.",
+	"closure": "Choose a date for the closed day, and keep its note to 120 characters.",
+}
+
+// parsePickupHours reads the weekly hours form. A day with both times
+// blank has no pickup; a closing time at or before the opening time runs
+// past midnight, and a closing time of 00:00 means midnight.
+func parsePickupHours(form map[string][]string) (hours []domain.PickupInterval, prep, cutoff int, ok bool) {
+	get := func(k string) string {
+		if v := form[k]; len(v) > 0 {
+			return strings.TrimSpace(v[0])
+		}
+		return ""
+	}
+	minutes := func(v string) (int, bool) {
+		t, err := time.Parse("15:04", v)
+		if err != nil {
+			return 0, false
+		}
+		return t.Hour()*60 + t.Minute(), true
+	}
+	for d := 0; d < 7; d++ {
+		o, c := get("opens-"+strconv.Itoa(d)), get("closes-"+strconv.Itoa(d))
+		if o == "" && c == "" {
+			continue
+		}
+		opens, ok1 := minutes(o)
+		closes, ok2 := minutes(c)
+		if closes == 0 {
+			closes = 1440
+		}
+		h := domain.PickupInterval{Weekday: time.Weekday(d), Opens: opens, Closes: closes}
+		if !ok1 || !ok2 || !h.Valid() {
+			return nil, 0, 0, false
+		}
+		hours = append(hours, h)
+	}
+	number := func(k string) (int, bool) {
+		v := get(k)
+		if v == "" {
+			return 0, true
+		}
+		n := 0
+		for _, c := range v {
+			if c < '0' || c > '9' || n > 720 {
+				return 0, false
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n, n <= 720
+	}
+	prep, ok1 := number("prep")
+	cutoff, ok2 := number("cutoff")
+	return hours, prep, cutoff, ok1 && ok2
+}
+
+func clockInput(m int) string {
+	if m == 1440 {
+		return "00:00"
+	}
+	return time.Date(2000, 1, 1, m/60, m%60, 0, 0, time.UTC).Format("15:04")
 }
 
 // onlineStoreNotices confirm the resulting state after each action.
@@ -42,6 +124,10 @@ var onlineStoreNotices = map[string]string{
 	"live":     "Your store is live. Customers can see it now.",
 	"private":  "Your store is now private. Customers can't see it, and you can still preview it.",
 	"branding": "Store branding saved.",
+	"pickup":   "Pickup hours saved.",
+	"closure":  "Closed days saved.",
+	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
+	"resumed":  "Pickup orders are on again.",
 }
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -143,6 +229,10 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
+			if action := r.PostForm.Get("action"); strings.HasPrefix(action, "pickup-") {
+				handlePickupSettings(w, r, db, acct.User, ws, action)
+				return
+			}
 			// Going live and making private are their own actions, so
 			// saving the details below never changes what customers see.
 			if action := r.PostForm.Get("action"); action == "publish" || action == "unpublish" {
@@ -216,6 +306,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			Storefront: s, Notice: onlineStoreNotices[r.URL.Query().Get("saved")],
 			BrandError:   storeBrandErrors[r.URL.Query().Get("brand-error")],
 			PublishError: r.URL.Query().Get("publish") == "address",
+			PickupError:  pickupErrors[r.URL.Query().Get("pickup-error")],
 		}
 		if s.Slug != "" {
 			// The address is shown while hidden too, so the owner knows
@@ -229,7 +320,90 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			if err := fillPickupSettings(r.Context(), db, &view); err != nil {
+				log.Printf("pickup settings unavailable workspace=%d: %v", ws, err)
+				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		renderPage(http.StatusOK, view)
 	})
+}
+
+// fillPickupSettings loads the pickup hours form, closed days and what
+// customers see right now.
+func fillPickupSettings(ctx context.Context, db repository.CommerceDB, view *merchantStoreView) error {
+	now := time.Now()
+	sched, err := repository.LoadPickupSchedule(ctx, db, view.Storefront, now)
+	if err != nil {
+		return err
+	}
+	if view.Closures, err = repository.PickupClosures(ctx, db, view.Storefront); err != nil {
+		return err
+	}
+	for _, day := range weekdayOrder {
+		row := pickupDayRow{Weekday: int(day), Name: day.String()}
+		for _, h := range sched.Hours {
+			if h.Weekday == day && row.Opens == "" {
+				row.Opens, row.Closes = clockInput(h.Opens), clockInput(h.Closes)
+			}
+		}
+		view.PickupDays = append(view.PickupDays, row)
+	}
+	view.Today = now.In(sched.Location).Format(time.DateOnly)
+	switch a := sched.At(now); {
+	case a.Open && a.HoursSet:
+		view.PickupStatus = "Customers can place pickup orders now."
+	case a.Open:
+		view.PickupStatus = "No pickup hours are set, so customers can place pickup orders at any time. Add hours to limit when."
+	default:
+		view.PickupStatus = a.Message(now)
+	}
+	return nil
+}
+
+// handlePickupSettings saves pickup hours and closed days, and pauses or
+// resumes pickup orders. The caller checked the owner or admin role and
+// the same-origin rule.
+func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.CommerceDB, actor domain.User, ws int, action string) {
+	beginner, ok := db.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+		return
+	}
+	var err error
+	saved, problem := "", ""
+	switch action {
+	case "pickup-pause", "pickup-resume":
+		err = repository.SetPickupPaused(r.Context(), beginner, ws, actor, action == "pickup-pause")
+		saved = map[bool]string{true: "paused", false: "resumed"}[action == "pickup-pause"]
+	case "pickup-hours":
+		hours, prep, cutoff, valid := parsePickupHours(r.PostForm)
+		if !valid {
+			err = repository.ErrPickupSchedule
+		} else {
+			err = repository.SavePickupSchedule(r.Context(), beginner, ws, hours, prep, cutoff)
+		}
+		saved, problem = "pickup", "hours"
+	case "pickup-closure-add", "pickup-closure-remove":
+		err = repository.SetPickupClosure(r.Context(), beginner, ws, r.PostForm.Get("day"), r.PostForm.Get("note"), action == "pickup-closure-remove")
+		saved, problem = "closure", "closure"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case errors.Is(err, repository.ErrPickupSchedule):
+		http.Redirect(w, r, "/online-store?pickup-error="+problem+"#pickup", http.StatusSeeOther)
+	case errors.Is(err, pgx.ErrNoRows):
+		http.Redirect(w, r, "/online-store#store-details", http.StatusSeeOther)
+	case err != nil:
+		log.Printf("pickup settings failed workspace=%d action=%s: %v", ws, action, err)
+		http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+	default:
+		log.Printf("pickup settings workspace=%d action=%s by user=%d", ws, action, actor.ID)
+		http.Redirect(w, r, "/online-store?saved="+saved+"#pickup", http.StatusSeeOther)
+	}
 }

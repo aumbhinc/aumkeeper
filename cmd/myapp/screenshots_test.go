@@ -216,6 +216,7 @@ func screenshotScreens(base string) []screen {
 			Steps: []chromedp.Action{chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab)},
 			Note:  "after pressing Tab three times: the focused link must be visible"},
 		{Name: "help", Group: "public", Path: "/help", Heading: "help"},
+		{Name: "about", Group: "public", Path: "/about", Heading: "Under control"},
 		{Name: "profit-margin-calculator", Group: "public", Path: "/tools/profit-margin-calculator", Heading: "margin"},
 		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea"},
 

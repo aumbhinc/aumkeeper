@@ -152,6 +152,12 @@ func (h *TeamHandler) invite(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	_ = r.ParseForm()
 	email, role := r.PostFormValue("email"), r.PostFormValue("role")
+	// Say "not allowed" before any setup problem, so a member isn't told
+	// email is down when they couldn't invite anyway.
+	if !acct.CanManageTeam() {
+		h.back(w, r, "", "forbidden", "", "")
+		return
+	}
 
 	base, ok := publicURL(h.BaseURL, h.Dev, r, "/invite")
 	if !ok {
