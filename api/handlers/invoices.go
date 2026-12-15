@@ -152,6 +152,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Invoices != nil {
 		view.Today = h.Invoices.Today(r.Context()).Format("2006-01-02")
+		view.PaymentKey = newFormToken()
 	}
 	view.MailOn = h.Mail.Enabled()
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -355,6 +356,7 @@ var invoiceErrors = map[string]string{
 	"reference":      "Keep the reference under 100 characters.",
 	"note":           "Keep the note under 500 characters.",
 	"drawer_closed":  "The cash drawer is closed for the payment date.",
+	"request_key":    "This form expired. Reload the page and try again.",
 	"no_payment":     "That payment was already removed.",
 	"payment_posted": "This payment is part of a sale that is already in the books. To undo it, refund or void the sale from the order.",
 	"role":           "Only an owner or administrator can remove a payment or void an invoice.",
@@ -418,6 +420,7 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 	in := services.PaymentInput{
 		Amount: services.ParseAmount(r.PostFormValue("amount")), Method: r.PostFormValue("method"),
 		Reference: r.PostFormValue("reference"), Note: r.PostFormValue("note"),
+		RequestKey: strings.TrimSpace(r.PostFormValue("requestKey")),
 	}
 	if d := strings.TrimSpace(r.PostFormValue("paid_on")); d != "" {
 		t, err := time.Parse("2006-01-02", d)
@@ -437,7 +440,7 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, repository.ErrDrawerClosed):
 		back("error=drawer_closed")
 	case errors.As(err, &pe):
-		for _, k := range []string{"amount", "paid_on", "method", "reference", "note"} {
+		for _, k := range []string{"amount", "paid_on", "method", "reference", "note", "request_key"} {
 			if msg, ok := pe[k]; ok {
 				if k == "amount" && strings.Contains(msg, "more than") {
 					k = "overpaid"

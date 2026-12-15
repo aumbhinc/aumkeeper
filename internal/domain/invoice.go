@@ -75,6 +75,8 @@ type InvoicePayment struct {
 	Reference  string
 	Note       string
 	RecordedBy string // email of who recorded it
+	// RequestKey is the form's one-time key; "" means none (no repeat check).
+	RequestKey string
 	CreatedAt  time.Time
 }
 
