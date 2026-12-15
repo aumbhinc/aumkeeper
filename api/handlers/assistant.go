@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -10,6 +12,7 @@ import (
 	"strconv"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/aum"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -25,12 +28,19 @@ type AssistantHandler struct {
 	Router *assistant.Router
 	// Drafts stores sale drafts for review (#569). Nil returns them unsaved.
 	Drafts *services.SaleDrafts
+	// Exec, when set, saves a proposed sale through the record_sale tool,
+	// so every draft Aum makes leaves a durable, verified execution record
+	// (#641). Drafts is still used for review, edit and confirm.
+	Exec *aum.Executor
 }
 
 // assistantReply is a Result plus, for a saved sale draft, its review.
 type assistantReply struct {
 	assistant.Result
 	Draft *services.SalePreview `json:"draft,omitempty"`
+	// Execution is the durable record of saving the draft, when it was
+	// saved through the executor.
+	Execution *aum.Result `json:"execution,omitempty"`
 }
 
 // NewAssistantHandler returns the command handler.
@@ -74,7 +84,9 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusForbidden
 	}
 	reply := assistantReply{Result: res}
-	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
+	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Exec != nil {
+		h.saveThroughExecutor(r, actor, res.Sale, &reply)
+	} else if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
 		pv, err := h.Drafts.Save(r.Context(), acct.Workspace.ID, acct.User, *res.Sale)
 		if err != nil {
 			log.Printf("⚠️ assistant: save draft (workspace %d): %v", acct.Workspace.ID, err)
@@ -85,6 +97,53 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, status, reply)
+}
+
+// saveThroughExecutor stores the proposed sale as a draft by running
+// record_sale. The client's Idempotency-Key makes a retried command return
+// the same draft; without one the server picks a fresh key, as each typed
+// command is its own request.
+func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.Actor, sale *assistant.SaleDraft, reply *assistantReply) {
+	fail := func(retry bool, msg string) {
+		reply.Result = assistant.Result{Kind: assistant.KindError, Retry: retry, Message: msg}
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			fail(true, "Could not keep that draft. Try again.")
+			return
+		}
+		key = "cmd-" + hex.EncodeToString(b[:])
+	}
+	in := aum.RecordSaleInput{Payment: sale.Payment, Customer: sale.Customer}
+	for _, l := range sale.Lines {
+		in.Lines = append(in.Lines, struct {
+			ProductID int `json:"product_id"`
+			Quantity  int `json:"quantity"`
+		}{l.ProductID, l.Quantity})
+	}
+	raw, _ := json.Marshal(in)
+	ex, err := h.Exec.Execute(r.Context(), actor, aum.ToolRecordSale, key, raw)
+	if err != nil {
+		if !errors.Is(err, aum.ErrDenied) {
+			log.Printf("⚠️ assistant: record_sale (workspace %d): %v", actor.WorkspaceID, err)
+		}
+		fail(!errors.Is(err, aum.ErrDenied), "Could not keep that draft. Try again.")
+		return
+	}
+	reply.Execution = &ex
+	if ex.Status != aum.StatusSucceeded || !ex.Verified {
+		fail(ex.Retryable, ex.Error)
+		return
+	}
+	var out aum.SaleDraftOutput
+	if err := json.Unmarshal(ex.Output, &out); err != nil {
+		fail(true, "Could not keep that draft. Try again.")
+		return
+	}
+	reply.Draft = &out.Draft
+	reply.Message = "Check this sale, fix anything, then confirm. Nothing is recorded until you do."
 }
 
 // ServeDraft handles a sale draft's review (#569, #567):
