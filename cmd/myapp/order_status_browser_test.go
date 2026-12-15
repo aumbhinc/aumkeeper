@@ -224,4 +224,5 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 	if strings.Contains(gone, "Green Tea") || !strings.Contains(gone, "isn't working") {
 		t.Errorf("after revocation the page still shows the order, or does not explain: %q", gone)
 	}
+	t.Fatal("CANARY (temporary, reverted in the next commit): the browser test ran to its end in CI")
 }
