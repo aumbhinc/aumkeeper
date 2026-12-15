@@ -26,6 +26,9 @@ var (
 	ErrOpenShifts = errors.New("clock out every open shift in this period before saving the pay run")
 	// ErrPayRunExists: a run for this period already exists.
 	ErrPayRunExists = errors.New("a pay run for this period already exists")
+	// ErrUnpaidHours: someone has hours in the run but no pay (no wage set
+	// or an unknown pay frequency), so paying it would leave their hours unpaid.
+	ErrUnpaidHours = errors.New("someone has hours but no pay: set their wage and pay frequency first")
 	// ErrPayRunOverlap: the period overlaps a run that starts on another date.
 	ErrPayRunOverlap = errors.New("this pay period overlaps an existing pay run")
 	// ErrPayRunPaid: paid runs cannot change.
@@ -203,6 +206,16 @@ func payLine(st domain.StaffPay, worked bool, regular, overtime float64, weeks i
 	return l
 }
 
+// hasUnpaidHours reports whether any line has worked hours and no pay.
+func hasUnpaidHours(lines []domain.PayrollLine) bool {
+	for _, l := range lines {
+		if l.RegularHours+l.OvertimeHours > 0 && l.Gross <= 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 // Save recomputes and stores a draft pay run. The period must have ended
@@ -231,6 +244,8 @@ func (s *PayrollService) Save(ctx context.Context, workspaceID int, start time.T
 		return domain.PayrollRun{}, ErrPayPeriodOpen
 	case len(p.OpenShifts) > 0:
 		return domain.PayrollRun{}, ErrOpenShifts
+	case hasUnpaidHours(p.Run.Lines):
+		return domain.PayrollRun{}, ErrUnpaidHours
 	}
 	run, err := s.repo.Create(ctx, p.Run, createdBy)
 	if errors.Is(err, repository.ErrDuplicate) {
@@ -259,6 +274,9 @@ func (s *PayrollService) MarkPaid(ctx context.Context, workspaceID, runID int) e
 		return ErrNoWorkspace
 	}
 	err := s.repo.MarkPaid(ctx, workspaceID, runID, s.Today(ctx))
+	if errors.Is(err, repository.ErrUnpaidHours) {
+		return ErrUnpaidHours
+	}
 	if errors.Is(err, repository.ErrStatusChange) {
 		return ErrPayRunPaid
 	}
