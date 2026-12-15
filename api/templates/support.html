@@ -1,0 +1,175 @@
+{{ define "support" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.sp-lead{color:var(--text-muted);margin:6px 0 0;max-width:62ch}
+.sp-bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0}
+.sp-bar a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;color:var(--text);text-decoration:none;font-size:16px}
+.sp-bar a[aria-current=true]{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.sp-list{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:12px}
+.sp-row{display:grid;gap:4px;text-decoration:none;color:inherit}
+.sp-row h2{margin:0;font-size:18px}
+.sp-meta{font-size:14px;color:var(--text-muted);margin:0}
+.sp-tag{font-size:14px;font-weight:600}
+.sp-tag.late{color:var(--problem)}
+.sp-tag.done{color:var(--done)}
+.sp-form{display:grid;gap:8px;margin:12px 0 0}
+.sp-form label{font-weight:600;font-size:14px}
+.sp-form input[type=text],.sp-form input[type=date],.sp-form select,.sp-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit;min-height:44px}
+.sp-form textarea{min-height:96px;line-height:1.5;resize:vertical}
+.sp-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.sp-actions .btn{min-height:44px}
+.sp-private{font-size:14px;color:var(--text-muted);margin:0}
+.sp-history{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:10px}
+.sp-history li{border-left:3px solid var(--line);padding-left:12px}
+.sp-history li.note{border-left-color:var(--action)}
+.sp-history p{margin:2px 0 0;white-space:pre-line}
+.sp-grid{display:grid;gap:16px}
+@media (min-width:760px){.sp-grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "support" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+{{ with .Support }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if eq .Mode "list" }}
+  <section class="card">
+    <h1>Support cases{{ with .CustomerName }} for {{ . }}{{ end }}</h1>
+    <p class="sp-lead">Complaints, questions, returns and warranty claims, with who owns each and when it was resolved. Notes are for your team only; customers never see them and nothing is sent to them from here. To open a case, choose the customer or the sale it is about.</p>
+    {{ if .CustomerID }}<div class="sp-actions" style="margin-top:12px"><a class="btn btn-primary" href="/support/new?customer={{ .CustomerID }}">Open a case for {{ .CustomerName }}</a></div>{{ end }}
+    <nav class="sp-bar" aria-label="Show">
+      <a href="/support?show=open{{ if .CustomerID }}&amp;customer={{ .CustomerID }}{{ end }}"{{ if eq .Filter "open" }} aria-current="true"{{ end }}>Open</a>
+      <a href="/support?show=mine{{ if .CustomerID }}&amp;customer={{ .CustomerID }}{{ end }}"{{ if eq .Filter "mine" }} aria-current="true"{{ end }}>Mine</a>
+      <a href="/support?show=resolved{{ if .CustomerID }}&amp;customer={{ .CustomerID }}{{ end }}"{{ if eq .Filter "resolved" }} aria-current="true"{{ end }}>Resolved</a>
+      <a href="/support?show=all{{ if .CustomerID }}&amp;customer={{ .CustomerID }}{{ end }}"{{ if eq .Filter "all" }} aria-current="true"{{ end }}>All</a>
+    </nav>
+  </section>
+  {{ if .Unavailable }}
+  <p class="empty">Support cases can't be loaded right now. Please refresh in a few seconds.</p>
+  {{ else if not .Rows }}
+  <p class="empty">No cases here. Open a customer on the <a href="/customers">customers page</a> and choose Support cases to start one.</p>
+  {{ else }}
+  <ul class="sp-list">
+    {{ range .Rows }}
+    <li class="card">
+      <a class="sp-row" href="/support/{{ .ID }}">
+        <h2>{{ .Subject }}</h2>
+        <p class="sp-meta">{{ .KindLabel }} · {{ .Customer }}{{ with .OrderCode }} · {{ . }}{{ end }}</p>
+        <p class="sp-meta">
+          {{ if .Resolved }}<span class="sp-tag done">Resolved {{ .ResolvedOn }}</span>{{ else if .Waiting }}<span class="sp-tag">Waiting on customer</span>{{ else }}<span class="sp-tag">Open</span>{{ end }}
+          · Owner: {{ with .Assignee }}{{ . }}{{ else }}nobody yet{{ end }}
+          {{ with .Due }}· due {{ . }}{{ end }}{{ if .Overdue }} <span class="sp-tag late">Overdue</span>{{ end }}
+        </p>
+      </a>
+    </li>
+    {{ end }}
+  </ul>
+  {{ end }}
+
+  {{ else if eq .Mode "new" }}
+  <a class="back-link" href="/support">Support cases</a>
+  <section class="card">
+    <h1>Open a support case</h1>
+    <p class="sp-lead">For {{ .CustomerName }}{{ with .FormOrderCode }}, about sale {{ . }}{{ end }}. Opening a case changes nothing on the sale and sends nothing to the customer.</p>
+    <form class="sp-form" method="POST" action="/support">
+      <input type="hidden" name="customer" value="{{ .FormCustomerID }}">
+      <input type="hidden" name="order" value="{{ .FormOrderID }}">
+      <label for="sp-kind">What is it?</label>
+      <select id="sp-kind" name="kind">{{ range .Kinds }}<option value="{{ .Value }}"{{ if eq .Value $.Support.FormKind }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select>
+      <label for="sp-subject">Summary</label>
+      <input id="sp-subject" type="text" name="subject" maxlength="200" required>
+      <label for="sp-details">What happened (private)</label>
+      <textarea id="sp-details" name="details" maxlength="2000"></textarea>
+      <label for="sp-due">Due date (optional)</label>
+      <input id="sp-due" type="date" name="due">
+      <div class="sp-actions"><button class="btn btn-primary" type="submit">Open case</button></div>
+    </form>
+  </section>
+
+  {{ else }}
+  {{ with .Case }}
+  <a class="back-link" href="/support">Support cases</a>
+  <section class="card">
+    <h1>{{ .Subject }}</h1>
+    <p class="sp-meta">{{ .KindLabel }} · {{ if .CustomerID }}<a href="/customers?customer={{ .CustomerID }}">{{ .Customer }}</a>{{ else }}{{ .Customer }}{{ end }}{{ if .OrderID }} · <a href="/orders/{{ .OrderID }}/timeline">{{ .OrderCode }}</a>{{ end }}</p>
+    <p class="sp-meta">
+      {{ if .Resolved }}<span class="sp-tag done">Resolved {{ .ResolvedOn }}{{ with .ResolvedBy }} by {{ . }}{{ end }}</span>{{ else if .Waiting }}<span class="sp-tag">Waiting on customer</span>{{ else }}<span class="sp-tag">Open</span>{{ end }}
+      · Owner: {{ with .Assignee }}{{ . }}{{ else }}nobody yet{{ end }}
+      {{ with .Due }}· due {{ . }}{{ end }}{{ if .Overdue }} <span class="sp-tag late">Overdue</span>{{ end }}
+      · Opened {{ .OpenedOn }}{{ with .OpenedBy }} by {{ . }}{{ end }}{{ if .Reopened }} · reopened {{ .Reopened }} time{{ if ne .Reopened 1 }}s{{ end }}{{ end }}
+    </p>
+    {{ with .Details }}<p style="white-space:pre-line">{{ . }}</p>{{ end }}
+    {{ if .Resolved }}<h2>What was done</h2><p style="white-space:pre-line">{{ .Resolution }}</p>
+    <p class="sp-private">Resolving a case does not refund, credit or change the sale or stock. Do those from the sale itself.</p>{{ end }}
+  </section>
+
+  <div class="sp-grid">
+    <section class="card">
+      <h2>Private notes</h2>
+      <p class="sp-private">Only your team can see notes. They never appear on a customer page, receipt, document or email.</p>
+      <form class="sp-form" method="POST" action="/support/{{ .ID }}/notes">
+        <label for="sp-note">Add a note</label>
+        <textarea id="sp-note" name="body" maxlength="2000" required></textarea>
+        <div class="sp-actions"><button class="btn" type="submit">Add note</button></div>
+      </form>
+    </section>
+
+    {{ if $.Support.CanManage }}
+    <section class="card">
+      {{ if .Resolved }}
+      <h2>Reopen</h2>
+      <form class="sp-form" method="POST" action="/support/{{ .ID }}/reopen">
+        <label for="sp-reason">Why (optional)</label>
+        <textarea id="sp-reason" name="reason" maxlength="2000"></textarea>
+        <div class="sp-actions"><button class="btn" type="submit">Reopen case</button></div>
+      </form>
+      {{ else }}
+      <h2>Owner and due date</h2>
+      <form class="sp-form" method="POST" action="/support/{{ .ID }}/assign">
+        <label for="sp-assignee">Owner</label>
+        <select id="sp-assignee" name="assignee"><option value="0">Nobody</option>{{ range $.Support.People }}<option value="{{ .UserID }}"{{ if .Selected }} selected{{ end }}>{{ .Name }}</option>{{ end }}</select>
+        <label for="sp-due">Due date</label>
+        <input id="sp-due" type="date" name="due" value="{{ $.Support.DueValue }}">
+        <div class="sp-actions"><button class="btn" type="submit">Save</button></div>
+      </form>
+      <form class="sp-form" method="POST" action="/support/{{ .ID }}/status">
+        {{ if .Waiting }}<input type="hidden" name="status" value="open"><div class="sp-actions"><button class="btn" type="submit">Customer replied: mark open</button></div>
+        {{ else }}<input type="hidden" name="status" value="waiting"><div class="sp-actions"><button class="btn" type="submit">Mark waiting on customer</button></div>{{ end }}
+      </form>
+      <h2>Resolve</h2>
+      <form class="sp-form" method="POST" action="/support/{{ .ID }}/resolve">
+        <label for="sp-resolution">What was done</label>
+        <textarea id="sp-resolution" name="resolution" maxlength="2000" required></textarea>
+        <p class="sp-private">This records the result only. It does not issue a refund or credit, or move stock.</p>
+        <div class="sp-actions"><button class="btn btn-primary" type="submit">Resolve case</button></div>
+      </form>
+      {{ end }}
+    </section>
+    {{ end }}
+  </div>
+
+  <section class="card" style="margin-top:16px">
+    <h2>History</h2>
+    <ol class="sp-history" aria-label="Case history">
+      {{ range $.Support.Events }}
+      <li class="{{ if .IsNote }}note{{ end }}">
+        <strong>{{ .Label }}{{ if or (eq .Kind "assigned") (eq .Kind "due") }} {{ .Body }}{{ end }}</strong>
+        <p class="sp-meta">{{ .When }}{{ with .Who }} · {{ . }}{{ end }}</p>
+        {{ if and .Body (not (or (eq .Kind "assigned") (eq .Kind "due"))) }}<p>{{ .Body }}</p>{{ end }}
+      </li>
+      {{ end }}
+    </ol>
+  </section>
+  {{ end }}
+  {{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

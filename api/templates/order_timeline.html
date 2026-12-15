@@ -55,7 +55,7 @@
             </li>
             {{ end }}
         </ol>
-        <p><a href="/orders/{{ .OrderTimeline.ID }}/receipt">Receipt</a></p>
+        <p><a href="/orders/{{ .OrderTimeline.ID }}/receipt">Receipt</a> · <a href="/support/new?order={{ .OrderTimeline.ID }}">Open a support case</a> · <a href="/support?order={{ .OrderTimeline.ID }}&amp;show=all">Cases for this sale</a></p>
         {{ end }}
     </section>
 </main>
