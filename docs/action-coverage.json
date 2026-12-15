@@ -1525,6 +1525,62 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#3",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#5",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#6",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store/branding/banner",
       "surface": "form",
       "route": "POST /online-store/branding/{kind}",

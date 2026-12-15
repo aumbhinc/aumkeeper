@@ -62,6 +62,69 @@
     </section>
     {{ end }}
 
+    {{ if and .Slug (not .Error) }}
+    <section class="commerce-card commerce-stack" id="pickup" aria-labelledby="pickup-heading">
+        <h2 id="pickup-heading">Pickup hours</h2>
+        <p class="commerce-muted" role="status">{{ .PickupStatus }}</p>
+        {{ with .PickupError }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+        <form method="post" class="store-visibility">
+            {{ if .PickupPaused }}
+            <p class="commerce-notice">Pickup orders are paused. Orders already placed still show in your pickup queue.</p>
+            <input type="hidden" name="action" value="pickup-resume">
+            <button class="commerce-button">Resume pickup orders</button>
+            {{ else }}
+            <input type="hidden" name="action" value="pickup-pause">
+            <button class="commerce-button commerce-secondary" data-confirm="Pause pickup orders? Customers can still browse, and orders already placed are not affected.">Pause pickup orders</button>
+            {{ end }}
+        </form>
+        <form method="post" class="commerce-stack" aria-describedby="pickup-hours-hint">
+            <input type="hidden" name="action" value="pickup-hours">
+            <p class="commerce-muted" id="pickup-hours-hint">Leave a day blank if you don't take pickup orders that day. A closing time earlier than the opening time runs past midnight. With no hours at all, customers can order at any time.</p>
+            {{ range .PickupDays }}
+            <fieldset class="commerce-field">
+                <legend>{{ .Name }}</legend>
+                <label>Opens <input type="time" name="opens-{{ .Weekday }}" value="{{ .Opens }}"></label>
+                <label>Closes <input type="time" name="closes-{{ .Weekday }}" value="{{ .Closes }}"></label>
+            </fieldset>
+            {{ end }}
+            <label class="commerce-field">
+                <span>Prep time in minutes <span class="commerce-optional">(optional)</span></span>
+                <input type="number" name="prep" min="0" max="720" inputmode="numeric" value="{{ .PrepMinutes }}">
+                <span class="commerce-muted">Shown to customers, and orders stop this long before closing.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Last orders, minutes before closing <span class="commerce-optional">(optional)</span></span>
+                <input type="number" name="cutoff" min="0" max="720" inputmode="numeric" value="{{ .CutoffMinutes }}">
+            </label>
+            <div class="commerce-actions"><button class="commerce-button">Save pickup hours</button></div>
+        </form>
+        <h3>Closed days</h3>
+        {{ if .Closures }}
+        <ul class="commerce-stack">
+            {{ range .Closures }}
+            <li>
+                <form method="post">
+                    <input type="hidden" name="action" value="pickup-closure-remove">
+                    <input type="hidden" name="day" value="{{ .Day }}">
+                    {{ .Day }}{{ with .Note }}: {{ . }}{{ end }}
+                    <button class="commerce-button commerce-secondary">Remove</button>
+                </form>
+            </li>
+            {{ end }}
+        </ul>
+        {{ else }}
+        <p class="commerce-muted">No closed days coming up.</p>
+        {{ end }}
+        <form method="post" class="commerce-stack">
+            <input type="hidden" name="action" value="pickup-closure-add">
+            <label class="commerce-field">Date <input type="date" name="day" min="{{ .Today }}" required></label>
+            <label class="commerce-field"><span>Note for customers <span class="commerce-optional">(optional)</span></span>
+                <input name="note" maxlength="120" placeholder="Holiday"></label>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Add closed day</button></div>
+        </form>
+    </section>
+    {{ end }}
+
     <form class="commerce-card commerce-stack" method="post" aria-labelledby="store-details">
         <h2 id="store-details">Store details</h2>
         {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
