@@ -21,6 +21,10 @@ var (
 	ErrOverpayment = errors.New("payment is more than the balance")
 	// ErrHasPayments means an invoice with payments cannot be voided.
 	ErrHasPayments = errors.New("invoice has payments")
+	// ErrPaymentPosted means a payment belongs to a counter sale whose
+	// journal is already in the books, so it cannot be removed from the
+	// invoice. Refund or void the sale instead (#780).
+	ErrPaymentPosted = errors.New("payment is part of a posted sale")
 )
 
 type InvoiceRepository interface {
@@ -46,7 +50,9 @@ type InvoiceRepository interface {
 	AddPayment(ctx context.Context, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int) (domain.Invoice, error)
 	// DeletePayment removes a payment recorded by mistake; a paid invoice
 	// becomes unpaid again. ErrNotFound for an unknown invoice or payment;
-	// ErrStatusChange on a void invoice.
+	// ErrStatusChange on a void invoice or a reversed sale;
+	// ErrPaymentPosted when the invoice's order has a posted counter-sale
+	// journal (refund or void the sale instead).
 	DeletePayment(ctx context.Context, workspaceID, invoiceID, paymentID int) error
 }
 
@@ -358,6 +364,19 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 	}
 	if err := checkDrawerDay(ctx, tx, workspaceID, paidOn); err != nil {
 		return err
+	}
+	// A counter sale's journal holds this payment as cash and revenue.
+	// Deleting the payment would leave the books and the invoice apart.
+	var posted bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM invoices i
+		JOIN accounting_journals j ON j.workspace_id = i.workspace_id AND j.source_key = 'pos-sale:' || i.order_id::text
+		WHERE i.workspace_id = $1 AND i.id = $2 AND i.order_id IS NOT NULL AND j.posted)`,
+		workspaceID, invoiceID).Scan(&posted); err != nil {
+		return fmt.Errorf("check sale journal: %w", err)
+	}
+	if posted {
+		return ErrPaymentPosted
 	}
 	var amount float64
 	err = tx.QueryRow(ctx, `
