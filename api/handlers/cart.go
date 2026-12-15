@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -86,11 +87,54 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 		}
 		if r.Method == http.MethodPost {
 			data, _ := json.Marshal(cartCookie{WorkspaceID: store.WorkspaceID, Items: items})
-			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Value: base64.RawURLEncoding.EncodeToString(data), Path: "/shop/" + store.Slug + "/cart", MaxAge: 86400, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+			setCartCookie(w, store.Slug, base64.RawURLEncoding.EncodeToString(data), 86400)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "cart.html", view)
 	})
+}
+
+// setCartCookie saves the cart for the whole store (/shop/{slug}), so the
+// catalog can show what is in it (issue 522). maxAge < 0 empties it. Carts
+// used to be saved under /shop/{slug}/cart; that copy is always retired, or
+// the browser would keep sending it ahead of the current one.
+func setCartCookie(w http.ResponseWriter, slug, value string, maxAge int) {
+	// Retire the old copy first, then save: a client that keys cookies by
+	// name alone then still ends with the current cart.
+	http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "aum_cart", Value: value, Path: "/shop/" + slug, MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// cartSummary counts the saved cart's items that can still be ordered and
+// totals them at today's online prices, for the store page. Lines that
+// can no longer be ordered are left out; the cart page explains them.
+func cartSummary(ctx context.Context, db repository.CommerceDB, store repository.Storefront, items []cartQuantity) (count int, cents int64, err error) {
+	if len(items) == 0 {
+		return 0, 0, nil
+	}
+	ids := make([]int64, 0, len(items))
+	qty := make(map[int]int, len(items))
+	for _, it := range items {
+		ids = append(ids, int64(it.ID))
+		qty[it.ID] = it.Quantity
+	}
+	rows, err := db.Query(ctx, `SELECT p.id,(p.online_price*100)::bigint FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id = ANY($3::bigint[]) AND p.online_published AND p.status='active'
+		AND p.online_price IS NOT NULL AND (p.online_pickup OR p.online_delivery OR p.online_shipping)`, store.Slug, store.WorkspaceID, ids)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var price int64
+		if err := rows.Scan(&id, &price); err != nil {
+			return 0, 0, err
+		}
+		count += qty[id]
+		cents += price * int64(qty[id])
+	}
+	return count, cents, rows.Err()
 }
 
 type cartQuantity struct {

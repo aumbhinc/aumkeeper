@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"aumkeeper/internal/repository"
 
@@ -23,6 +25,25 @@ type storefrontView struct {
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
 	BrandBase string
+	// Search and category filter (issue 522). Filtered is true when either
+	// is set; NextHref keeps them on the next page.
+	Query, Category string
+	Categories      []string
+	Filtered        bool
+	NextHref        string
+	// The saved cart, not the quantities being chosen on this page.
+	CartCount int
+	CartCents int64
+}
+
+// catalogText reads a search or category value from the address: trimmed
+// and at most 100 characters.
+func catalogText(r *http.Request, name string) string {
+	s := []rune(strings.TrimSpace(r.URL.Query().Get(name)))
+	if len(s) > 100 {
+		s = s[:100]
+	}
+	return string(s)
 }
 
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
@@ -57,15 +78,31 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 				return
 			}
 		}
-		products, err := repository.PublicCatalog(r.Context(), db, store, after)
+		filter := repository.CatalogFilter{AfterID: after, Search: catalogText(r, "q"), Category: catalogText(r, "category")}
+		products, err := repository.PublicCatalogFiltered(r.Context(), db, store, filter)
 		if err != nil {
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(),
-			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/"}
+			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
+			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
+		// The filter is a convenience: without the category list the
+		// search still works.
+		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
+			next := url.Values{"after": {strconv.Itoa(view.Next)}}
+			if filter.Search != "" {
+				next.Set("q", filter.Search)
+			}
+			if filter.Category != "" {
+				next.Set("category", filter.Category)
+			}
+			view.NextHref = "?" + next.Encode()
+		}
+		if view.Ordering {
+			view.CartCount, view.CartCents, _ = cartSummary(r.Context(), db, store, readCartCookie(r, store.WorkspaceID))
 		}
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {

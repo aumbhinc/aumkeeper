@@ -1586,6 +1586,18 @@
       "autonomy": "none"
     },
     {
+      "key": "GET /shop/{}",
+      "surface": "form",
+      "route": "GET /shop/{slug}",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Read-only catalog search and category filter."
+    },
+    {
       "key": "POST /shop/{}/cart",
       "surface": "form",
       "route": "POST /shop/{slug}/cart",
