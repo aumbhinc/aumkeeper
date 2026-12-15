@@ -84,13 +84,15 @@
                 {{ end }}
                 <div class="commerce-product-info">
                     <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                    {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <strong class="commerce-price">{{ money .PriceCents }}</strong>
+                    <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else }}Sold out{{ end }}</p>
                 </div>
-                {{ if $.Ordering }}
+                {{ if and $.Ordering .InStock }}
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
-                        aria-label="Quantity of {{ .Name }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
+                        aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
                 </div>
                 {{ end }}
             </article>
