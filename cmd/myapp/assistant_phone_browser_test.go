@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"net"
@@ -372,41 +373,71 @@ func TestAssistantBarOnPhoneAndKeyboard(t *testing.T) {
 		}
 	})
 
-	t.Run("short screen: invoice photo retry keeps typed text, corrected lines are sent", func(t *testing.T) {
-		var value, lastBody string
-		steps := []chromedp.Action{
-			chromedp.Evaluate(phoneFetchStub, nil),
-			chromedp.Evaluate(phonePhotoAnswers, nil),
-			chromedp.SendKeys("#ak-ask-text", words, chromedp.ByQuery),
-			chromedp.SetUploadFiles(".ak-photo-file", []string{photoFile}, chromedp.ByQuery),
-			resultText("Reading the photo didn't work"),
-			chromedp.WaitVisible(".ak-photo-preview img", chromedp.ByQuery),
-			chromedp.Value("#ak-ask-text", &value, chromedp.ByQuery),
-			chromedp.Focus(`//button[text()="Try again"]`, chromedp.BySearch),
-			chromedp.KeyEvent(kb.Enter),
-			chromedp.WaitVisible(".ak-photo-lines", chromedp.ByQuery),
-		}
-		steps = append(steps,
-			// Correct a unit cost, then send the lines from the keyboard.
-			chromedp.SetValue(`.ak-photo-lines tbody tr:first-child td:nth-child(4) input`, "7.25", chromedp.ByQuery),
-			chromedp.Focus(".ak-photo-form .ak-send", chromedp.ByQuery),
-			chromedp.KeyEvent(kb.Enter),
-			poll(`window.__calls.filter(c => c.url.indexOf("/assistant/command") >= 0).length === 1`),
-			chromedp.Evaluate(`window.__calls.filter(c => c.url.indexOf("/assistant/command") >= 0)[0].body`, &lastBody),
-		)
-		phone(t, 420, []string{phoneRecognition("none")}, steps...)
-		if value != words {
-			t.Fatalf("typed text after the failed photo read = %q", value)
-		}
-		var sent struct {
-			Text    string `json:"text"`
-			Invoice string `json:"invoice_text"`
-		}
-		if err := json.Unmarshal([]byte(lastBody), &sent); err != nil {
-			t.Fatalf("request body %q: %v", lastBody, err)
-		}
-		if sent.Text != words || !strings.Contains(sent.Invoice, "Supplier: Rivera Wholesale") || !strings.Contains(sent.Invoice, "unit cost $7.25") {
-			t.Fatalf("sent %+v, want the typed words and the corrected invoice lines", sent)
-		}
-	})
+	for _, height := range []int64{844, 420} {
+		height := height
+		t.Run(fmt.Sprintf("photo review table at 390x%d: retry keeps typed text, page does not widen, fields reachable, lines sent", height), func(t *testing.T) {
+			var value, lastBody string
+			var cells []phoneView
+			var scrollW, innerW float64
+			steps := []chromedp.Action{
+				chromedp.Evaluate(phoneFetchStub, nil),
+				chromedp.Evaluate(phonePhotoAnswers, nil),
+				chromedp.SendKeys("#ak-ask-text", words, chromedp.ByQuery),
+				chromedp.SetUploadFiles(".ak-photo-file", []string{photoFile}, chromedp.ByQuery),
+				resultText("Reading the photo didn't work"),
+				chromedp.WaitVisible(".ak-photo-preview img", chromedp.ByQuery),
+				chromedp.Value("#ak-ask-text", &value, chromedp.ByQuery),
+				chromedp.Focus(`//button[text()="Try again"]`, chromedp.BySearch),
+				chromedp.KeyEvent(kb.Enter),
+				chromedp.WaitVisible(".ak-photo-lines", chromedp.ByQuery),
+				settle,
+				chromedp.Evaluate(`document.documentElement.scrollWidth`, &scrollW),
+				chromedp.Evaluate(`window.innerWidth`, &innerW),
+				// Arrive at the first field by Tab, as a keyboard user does.
+				chromedp.Focus("#ak-photo-invoice-number", chromedp.ByQuery),
+				chromedp.KeyEvent(kb.Tab),
+			}
+			// Tab across the first row (item, quantity, per case, unit cost, line total).
+			for i := 0; i < 5; i++ {
+				var v phoneView
+				steps = append(steps, settle,
+					chromedp.Evaluate(`document.activeElement.setAttribute("data-probe", "1"); true`, nil),
+					chromedp.Evaluate(phoneProbe(`[data-probe="1"]`), &v),
+					chromedp.ActionFunc(func(context.Context) error { cells = append(cells, v); return nil }),
+					chromedp.Evaluate(`document.activeElement.removeAttribute("data-probe"); true`, nil),
+					chromedp.KeyEvent(kb.Tab))
+			}
+			steps = append(steps,
+				// Correct a unit cost, then send the lines from the keyboard.
+				chromedp.SetValue(`.ak-photo-lines tbody tr:first-child td:nth-child(4) input`, "7.25", chromedp.ByQuery),
+				chromedp.Focus(".ak-photo-form .ak-send", chromedp.ByQuery),
+				chromedp.KeyEvent(kb.Enter),
+				poll(`window.__calls.filter(c => c.url.indexOf("/assistant/command") >= 0).length === 1`),
+				chromedp.Evaluate(`window.__calls.filter(c => c.url.indexOf("/assistant/command") >= 0)[0].body`, &lastBody),
+			)
+			phone(t, height, []string{phoneRecognition("none")}, steps...)
+			if value != words {
+				t.Fatalf("typed text after the failed photo read = %q", value)
+			}
+			if innerW != 390 || scrollW > innerW {
+				t.Errorf("page is %v wide (scroll width %v) with the photo table open; the screen is 390", innerW, scrollW)
+			}
+			for i, c := range cells {
+				b := c.Box
+				if b.Top < 0 || b.Bottom > c.VH || b.Left < 0 || b.Right > c.VW || b.Covered {
+					t.Errorf("field %d of the photo table, focused: %+v (window %vx%v)", i+1, b, c.VW, c.VH)
+				}
+			}
+			var sent struct {
+				Text    string `json:"text"`
+				Invoice string `json:"invoice_text"`
+			}
+			if err := json.Unmarshal([]byte(lastBody), &sent); err != nil {
+				t.Fatalf("request body %q: %v", lastBody, err)
+			}
+			if sent.Text != words || !strings.Contains(sent.Invoice, "Supplier: Rivera Wholesale") || !strings.Contains(sent.Invoice, "unit cost $7.25") {
+				t.Fatalf("sent %+v, want the typed words and the corrected invoice lines", sent)
+			}
+		})
+	}
 }
