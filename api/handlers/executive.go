@@ -38,6 +38,14 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
+	// The report shows sales, gross profit (from costs), collections and
+	// who owes what: money that members don't see on the dashboard, the
+	// ledger or product costs either (#547). With no account in the context
+	// (local mode, no database) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+		http.Error(w, "Only an owner or administrator can see reports.", http.StatusForbidden)
+		return
+	}
 	data := &render.RenderData{Title: "Executive", Description: "Business summary", Page: "executive"}
 	view := &data.Executive
 

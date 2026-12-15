@@ -354,10 +354,18 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		if reversal.Kind == domain.SaleVoid {
 			label = "Void"
 		}
-		rc.Reversals = append(rc.Reversals, render.InvoicePaymentRow{
+		row := render.ReceiptReversal{
 			Date: reversal.Date.Format(time.DateOnly), Method: label, Amount: domain.Dollars(reversal.NetCents + reversal.TaxCents),
 			Note: reversal.Reason,
-		})
+		}
+		for _, line := range reversal.Lines {
+			returned := render.ReturnLine{Name: line.Name, Quantity: line.Quantity, Restock: line.Restocked}
+			if line.ProductID > 0 {
+				returned.Href = fmt.Sprintf("/products/%d", line.ProductID)
+			}
+			row.Lines = append(row.Lines, returned)
+		}
+		rc.Reversals = append(rc.Reversals, row)
 	}
 	if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() && o.Status == domain.OrderStatusFulfilled &&
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {

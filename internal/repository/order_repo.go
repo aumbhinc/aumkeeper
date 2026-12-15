@@ -123,6 +123,12 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		return domain.Order{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Before createOrder locks the workspace: draft, then membership, then
+	// workspace, the order role changes lock in too.
+	guard, err := lockSaleGuard(ctx, tx, o.WorkspaceID)
+	if err != nil {
+		return domain.Order{}, err
+	}
 	if o, err = createOrder(ctx, tx, o); err != nil {
 		return domain.Order{}, err
 	}
@@ -175,10 +181,19 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 	}
 	o.Status = domain.OrderStatusFulfilled
 
+	// The books record the sale in the same transaction: it commits with
+	// the sale or not at all (#577).
+	if err := postSale(ctx, tx, o.WorkspaceID, o.ID, issue, recordedBy); err != nil {
+		return domain.Order{}, err
+	}
+
 	if paid > 0 {
 		if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) VALUES ($1, 'first_paid_sale') ON CONFLICT DO NOTHING`, o.WorkspaceID); err != nil {
 			return domain.Order{}, fmt.Errorf("record first paid sale: %w", err)
 		}
+	}
+	if err := postSaleGuard(ctx, tx, guard, o); err != nil {
+		return domain.Order{}, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -503,7 +518,36 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		err := row.Scan(&reversal.ID, &reversal.Kind, &reversal.Date, &reversal.Reason, &reversal.NetCents, &reversal.TaxCents)
 		return reversal, err
 	})
-	return o, err
+	if err != nil || len(o.Reversals) == 0 {
+		return o, err
+	}
+	// What each reversal returned and whether it went back to stock (#447).
+	lines, err := r.repos.DB.Query(ctx, `
+		SELECT ri.reversal_id, COALESCE(oi.product_id, 0), oi.name, ri.quantity, ri.restocked
+		FROM sale_reversal_items ri
+		JOIN sale_reversals sr ON sr.id = ri.reversal_id
+		JOIN order_items oi ON oi.id = ri.item_id
+		WHERE sr.order_id = $1
+		ORDER BY ri.reversal_id, oi.id`, o.ID)
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("reversal lines: %w", err)
+	}
+	defer lines.Close()
+	byID := make(map[int]int, len(o.Reversals))
+	for i, reversal := range o.Reversals {
+		byID[reversal.ID] = i
+	}
+	for lines.Next() {
+		var id int
+		var line domain.ReversalLine
+		if err := lines.Scan(&id, &line.ProductID, &line.Name, &line.Quantity, &line.Restocked); err != nil {
+			return domain.Order{}, fmt.Errorf("scan reversal line: %w", err)
+		}
+		if i, ok := byID[id]; ok {
+			o.Reversals[i].Lines = append(o.Reversals[i].Lines, line)
+		}
+	}
+	return o, lines.Err()
 }
 
 func (r *orderRepository) PlacedWith(ctx context.Context, workspaceID int, token string) (int, error) {

@@ -12,6 +12,8 @@ import (
 	"aumkeeper/internal/services"
 )
 
+const tooLargeImageMsg = "Pictures can be up to 5 MB. Choose a smaller one."
+
 type AddProductHandler struct {
 	PhotoAI        bool
 	Renderer       *render.Renderer
@@ -46,15 +48,23 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The form is multipart (it can carry a picture); a plain form
 		// without a picture is accepted too.
 		var imageData []byte
+		imageTooLarge := false
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			data, reason := readUploadedImage(w, r)
 			switch reason {
 			case "":
 				imageData = data
 			case "image-large":
-				h.render(w, r, http.StatusRequestEntityTooLarge, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive},
-					map[string]string{"form": "That picture is too large.", "image": "Pictures can be up to 5 MB. Choose a smaller one."})
-				return
+				if r.MultipartForm == nil {
+					// The upload went past the request limit, so the
+					// other fields could not be read either.
+					h.render(w, r, http.StatusRequestEntityTooLarge, render.ProductFormData{Unit: "each", Status: domain.ProductStatusActive},
+						map[string]string{"form": "That picture is too large.", "image": tooLargeImageMsg})
+					return
+				}
+				// The fields were read: keep what the owner typed and
+				// only ask for a smaller picture.
+				imageTooLarge = true
 			}
 			if r.MultipartForm == nil {
 				h.render(w, r, http.StatusBadRequest, render.ProductFormData{}, map[string]string{"form": "Invalid form submission"})
@@ -97,6 +107,9 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, err := services.CheckProductImage(imageData); err != nil {
 				fieldErrs["image"] = err.Error()
 			}
+		}
+		if imageTooLarge {
+			fieldErrs["image"] = tooLargeImageMsg
 		}
 		if belowCost(product.Price, product.Cost) && r.FormValue("confirmBelowCost") != "1" {
 			fieldErrs["confirmBelowCost"] = belowCostMsg
