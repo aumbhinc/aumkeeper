@@ -754,6 +754,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// Today is the business's calendar day (YYYY-MM-DD) in its own time
+	// zone, so the sale screen doesn't treat today as another date when
+	// the device's clock is in a different zone.
+	Today string
 	// Methods are the ways a sale can be paid, most common first.
 	Methods []PaymentMethodOption
 

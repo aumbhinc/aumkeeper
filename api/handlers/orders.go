@@ -621,6 +621,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	}
 	view.Form = form
 	view.RepeatNotes = notes
+	view.Today = time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}
