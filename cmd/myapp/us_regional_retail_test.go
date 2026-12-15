@@ -40,15 +40,15 @@ func TestUSRegionalRetail(t *testing.T) {
 
 	// Rates are arbitrary configuration fixtures, not jurisdictional rates.
 	for _, tc := range []struct {
-		zone, state, zip, date, rate string
-		tax, total                   float64
+		zone, state, zip, rate string
+		tax, total             float64
 	}{
-		{"America/New_York", "Massachusetts", "02108", "2026-03-08", "1.125", 0.45, 40.45},
-		{"America/Chicago", "Texas", "78701-1234", "2026-03-08", "2.25", 0.90, 40.90},
-		{"America/Denver", "Colorado", "80202", "2026-03-07", "3.375", 1.35, 41.35},
-		{"America/Los_Angeles", "California", "94102-1234", "2026-03-07", "4.5", 1.80, 41.80},
-		{"America/Anchorage", "Alaska", "99501", "2026-03-07", "5.625", 2.25, 42.25},
-		{"Pacific/Honolulu", "Hawaii", "96813-1234", "2026-03-07", "0", 0, 40},
+		{"America/New_York", "Massachusetts", "02108", "1.125", 0.45, 40.45},
+		{"America/Chicago", "Texas", "78701-1234", "2.25", 0.90, 40.90},
+		{"America/Denver", "Colorado", "80202", "3.375", 1.35, 41.35},
+		{"America/Los_Angeles", "California", "94102-1234", "4.5", 1.80, 41.80},
+		{"America/Anchorage", "Alaska", "99501", "5.625", 2.25, 42.25},
+		{"Pacific/Honolulu", "Hawaii", "96813-1234", "0", 0, 40},
 	} {
 		t.Run(tc.zone, func(t *testing.T) {
 			owner := newAccount(t, ctx, pool, tc.zip+"@example.test")
@@ -93,7 +93,7 @@ func TestUSRegionalRetail(t *testing.T) {
 			firstCollectionDay := config.BusinessDate(time.Now(), loc)
 			rec := send(http.MethodPost, "/addorder", url.Values{
 				"token": {"regional-retail"}, "action": {"charge"}, "customer": {itoa(c.ID)},
-				"orderDate": {tc.date}, "product": {itoa(p.ID)}, "quantity": {"1"},
+				"orderDate": {firstCollectionDay.Format(time.DateOnly)}, "product": {itoa(p.ID)}, "quantity": {"1"},
 				"payMethod": {"cash"}, "payAmount": {fmt.Sprintf("%.2f", tc.total)},
 			})
 			lastCollectionDay := config.BusinessDate(time.Now(), loc)
@@ -109,10 +109,9 @@ func TestUSRegionalRetail(t *testing.T) {
 				t.Fatalf("configured tax line for rate %s present: %v", tc.rate, taxLine)
 			}
 
-			day, err := time.Parse(time.DateOnly, tc.date)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// A charged sale carries today's business date in the workspace's
+			// time zone (#546), which is what the reports below must show.
+			day := firstCollectionDay
 			for _, delta := range []int{-1, 0, 1} {
 				date := day.AddDate(0, 0, delta)
 				report, err := reports.Executive(workspaceCtx, ws, date, date)
