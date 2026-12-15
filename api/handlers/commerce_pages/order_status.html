@@ -91,9 +91,15 @@
         if (done) return;
         var at = checked.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
         var text = "We couldn't check for updates, so this may be out of date. Last checked at " + at + ". We'll keep trying.";
-        // Setting the same words again would make a screen reader repeat them.
-        if (stale.textContent !== text) stale.textContent = text;
+        // Show the notice first and set its words on the next tick: some
+        // screen readers ignore text set while a live region is hidden.
+        // Setting the same words again would make them repeat.
         stale.hidden = false;
+        if (stale.textContent !== text) {
+            setTimeout(function () {
+                if (!stale.hidden && stale.textContent !== text) stale.textContent = text;
+            }, 0);
+        }
     }
     function show(doc) {
         var next = doc.getElementById("order-status");
@@ -126,24 +132,42 @@
         if (busy || done) return;
         busy = true;
         clearTimeout(timer);
-        fetch(location.href, { cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", headers: { Accept: "text/html" } })
+        // A request that hangs counts as a failed check after a while, so
+        // the notice appears and the next check is still planned. Whatever
+        // an abandoned request returns later is ignored.
+        var over = false, ctl = window.AbortController ? new AbortController() : null;
+        var limit = parseInt(main.getAttribute("data-timeout"), 10) || 15000;
+        function finish(bad) {
+            if (over) return;
+            over = true;
+            clearTimeout(cut);
+            if (bad) failed();
+            busy = false;
+            plan();
+        }
+        var cut = setTimeout(function () {
+            if (ctl) ctl.abort();
+            finish(true);
+        }, limit);
+        fetch(location.href, { cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", headers: { Accept: "text/html" }, signal: ctl ? ctl.signal : undefined })
             .then(function (res) {
+                if (over) return;
                 if (res.status === 404) {
                     // The link stopped working: show the page that says so.
+                    over = true;
+                    clearTimeout(cut);
                     done = true;
                     location.reload();
                     return;
                 }
                 if (!res.ok) throw new Error("status " + res.status);
                 return res.text().then(function (body) {
+                    if (over) return;
                     show(new DOMParser().parseFromString(body, "text/html"));
+                    finish(false);
                 });
             })
-            .catch(failed)
-            .then(function () {
-                busy = false;
-                plan();
-            });
+            .catch(function () { finish(true); });
     }
     window.addEventListener("offline", failed);
     main.addEventListener("click", function (e) {

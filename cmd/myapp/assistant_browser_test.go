@@ -60,12 +60,33 @@ func chromePath() string {
 	return ""
 }
 
-func TestAssistantBarInBrowser(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
+// needBrowser returns the test database URL and the Chrome binary that the
+// browser tests need. When either is missing it skips the test, except in CI
+// (the CI variable is set, as GitHub Actions does), where a skip would look
+// the same as a pass, so it fails instead.
+func needBrowser(t *testing.T) (dbURL, chrome string) {
+	t.Helper()
+	dbURL = os.Getenv("TEST_DATABASE_URL")
+	chrome = chromePath()
+	var missing []string
+	if dbURL == "" {
+		missing = append(missing, "TEST_DATABASE_URL is not set")
 	}
+	if chrome == "" {
+		missing = append(missing, "Chrome was not found")
+	}
+	if len(missing) == 0 {
+		return dbURL, chrome
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatalf("running in CI but %s; the browser tests must not be skipped here", strings.Join(missing, " and "))
+	}
+	t.Skip("needs TEST_DATABASE_URL and Chrome")
+	return "", ""
+}
+
+func TestAssistantBarInBrowser(t *testing.T) {
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
