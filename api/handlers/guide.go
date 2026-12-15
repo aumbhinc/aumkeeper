@@ -14,7 +14,15 @@ type GuideModel interface {
 	Guide(context.Context, string, bool) (string, error)
 }
 
-func GuideHandler(model GuideModel, budget *RateLimiter) http.HandlerFunc {
+// GuideBusinessDailyLimit is how many guide calls one business may make a
+// day. It sits inside the service-wide daily budget, so one business cannot
+// use up everyone's allowance, and the total never exceeds that budget (#547).
+const GuideBusinessDailyLimit = 100
+
+// GuideHandler answers guide questions. perBusiness caps each business
+// (GuideBusinessDailyLimit a day); budget is the service-wide ceiling. A
+// business over its own limit is refused before the shared count is used.
+func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
@@ -31,15 +39,15 @@ func GuideHandler(model GuideModel, budget *RateLimiter) http.HandlerFunc {
 			http.Error(w, "Invalid question", 400)
 			return
 		}
-		// The daily budget is per business, so one business using it up never
-		// turns another away (#547). The route sits behind RequireFeature, which
-		// guarantees a workspace; the shared key is only a fallback for a handler
-		// wired without one.
-		key := "all"
-		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
-			key = "ws:" + strconv.Itoa(acct.Workspace.ID)
+		// The route sits behind RequireFeature, which guarantees a workspace.
+		// Without one there is only the shared budget.
+		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil && perBusiness != nil {
+			if !perBusiness.Allow("ws:" + strconv.Itoa(acct.Workspace.ID)) {
+				http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
+				return
+			}
 		}
-		if !budget.Allow(key) {
+		if !budget.Allow("all") {
 			http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 			return
 		}

@@ -220,7 +220,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 <script>
 (() => {
   // The sale is done: forget the draft the sale page kept.
-  try { Object.keys(localStorage).filter(k => k.indexOf("aumkeeper.pos.draft") === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  try { localStorage.removeItem("aumkeeper.pos.draft.{{ $.Account.Scope }}"); } catch (e) {}
   document.getElementById("print").addEventListener("click", () => window.print());
   const next = document.getElementById("next");
   next.focus();
