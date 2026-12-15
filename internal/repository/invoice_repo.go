@@ -112,6 +112,9 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
 
+	if err := ensureInvoiceIssued(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+		return domain.Invoice{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
@@ -265,6 +268,11 @@ func invoiceNumber(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int) (
 
 // recordAndPostPayment inserts a payment and posts its journal, in tx.
 func recordAndPostPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
+	// An invoice issued before issue journals existed gets its missing
+	// issue entry now, so the payment cannot take receivables negative.
+	if err := ensureInvoiceIssued(ctx, tx, workspaceID, invoiceID, recordedBy); err != nil {
+		return err
+	}
 	id, err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, email)
 	if err != nil {
 		return err
@@ -308,6 +316,9 @@ func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceI
 	case domain.InvoiceStatusVoid:
 		if cents(paid) > 0 {
 			return ErrHasPayments
+		}
+		if err := reverseInvoiceIssued(ctx, tx, workspaceID, invoiceID, paidOn, 0); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE invoices SET status = 'void', paid_on = NULL, updated_at = NOW()
