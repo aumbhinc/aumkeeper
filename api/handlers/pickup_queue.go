@@ -81,6 +81,10 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "This order still has money owed. Record the payment first, or hand it over unpaid with a reason."
 	case "reason":
 		view.Error = "Give a reason (up to 300 characters), and for accepting, minutes until ready (1 to 1440)."
+	case "revoked":
+		view.Notice = "The customer's order link no longer works. They can ask the store's order page for a new one with their order number and email."
+	case "nolink":
+		view.Notice = "That order has no working link to revoke."
 	case "invoiced":
 		view.Error = "This order has an invoice, so it can't be declined. Void the invoice first."
 	}
@@ -178,6 +182,9 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, accou
 	switch action {
 	case "accept", "decline", "prepare", "ready", "collect":
 		h.transition(w, r, account, id, action)
+		return
+	case "revoke_link":
+		h.revokeLink(w, r, workspaceID, id)
 		return
 	case "notify", "resend":
 		if h.mailer == nil {
@@ -281,6 +288,31 @@ func (h *PickupQueueHandler) sendNotice(ctx context.Context, workspaceID, id int
 		log.Printf("pickup order %d: could not record ready email outcome: %v", id, err)
 	}
 	return result
+}
+
+// revokeLink stops the customer's private status link (#526). The answer
+// is the same whether or not the order had a working link.
+func (h *PickupQueueHandler) revokeLink(w http.ResponseWriter, r *http.Request, workspaceID, id int) {
+	stopped, err := h.repo.RevokeStatusLink(r.Context(), workspaceID, id, time.Now())
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		log.Printf("pickup status link revoke for order %d: %v", id, err)
+		http.Error(w, "The link could not be revoked.", http.StatusServiceUnavailable)
+		return
+	}
+	if !stopped {
+		h.redirect(w, r, id, "nolink")
+		return
+	}
+	userID := 0
+	if acct, ok := AccountFrom(r.Context()); ok {
+		userID = acct.User.ID
+	}
+	log.Printf("pickup order %d: status link revoked by user %d", id, userID)
+	h.redirect(w, r, id, "revoked")
 }
 
 // resend requeues an order's failed customer emails and tries them now.
