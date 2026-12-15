@@ -123,8 +123,8 @@
     {{ if $f.Workflow }}
     {{ template "site_signup" . }}
     {{ else }}
-    <p>{{ if earlyAccess }}Free during early access, every feature included. No card needed.{{ else }}Free for a month, every feature included. Your first year is $69 if you pay at sign-up.{{ end }}</p>
-    <a class="btn primary" href="#start" style="min-width:220px">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</a>
+    <p>{{ if earlyAccess }}Free during early access, every feature included. No card needed.{{ else }}{{ offerBrief }}{{ end }}</p>
+    <a class="btn primary" href="#start" style="min-width:220px">{{ if earlyAccess }}Get free early access{{ else }}Start free{{ end }}</a>
     {{ end }}
     <a class="alt-link" href="/#pricing">See pricing and plans</a>
   </div>
