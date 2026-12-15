@@ -23,24 +23,28 @@ func TestDeletePaymentRefusedOnPostedSale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sale, err := f.orders.Get(ctx, f.ws.ID, o.ID)
+	if err != nil || len(sale.Payments) != 1 {
+		t.Fatalf("read sale: %+v %v", sale, err)
+	}
 	source := fmt.Sprintf("pos-sale:%d", o.ID)
 	journals := `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted`
 	if n := f.count(t, journals, f.ws.ID, source); n != 1 {
 		t.Fatalf("sale journals = %d, want 1", n)
 	}
 
-	err = NewInvoiceRepository(f.repos).DeletePayment(ctx, f.ws.ID, o.InvoiceID, o.Payments[0].ID)
+	err = NewInvoiceRepository(f.repos).DeletePayment(ctx, f.ws.ID, sale.InvoiceID, sale.Payments[0].ID)
 	if !errors.Is(err, ErrPaymentPosted) {
 		t.Fatalf("remove payment of a posted sale: %v", err)
 	}
 
-	if n := f.count(t, `SELECT COUNT(*) FROM invoice_payments WHERE id = $1 AND workspace_id = $2`, o.Payments[0].ID, f.ws.ID); n != 1 {
+	if n := f.count(t, `SELECT COUNT(*) FROM invoice_payments WHERE id = $1 AND workspace_id = $2`, sale.Payments[0].ID, f.ws.ID); n != 1 {
 		t.Errorf("payment rows = %d, want 1", n)
 	}
 	var status string
 	var paid float64
 	if err := f.pool.QueryRow(ctx, `SELECT status, amount_paid::float8 FROM invoices WHERE id = $1 AND workspace_id = $2`,
-		o.InvoiceID, f.ws.ID).Scan(&status, &paid); err != nil {
+		sale.InvoiceID, f.ws.ID).Scan(&status, &paid); err != nil {
 		t.Fatal(err)
 	}
 	if status != domain.InvoiceStatusPaid || paid != 50 {
