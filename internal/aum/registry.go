@@ -9,9 +9,11 @@
 //     effect at once. Model output never names the workspace or the user.
 //   - Tools call the same services as the pages. Nothing here builds SQL
 //     from model output; the only SQL is the execution record itself.
-//   - A tool reads or prepares a draft. There is no tier for a write that
-//     commits on its own: committing stays a person's approval (#567, #643)
-//     or an owner's standing delegation (#695).
+//   - A tool reads or prepares a draft. The only tier that commits on its
+//     own is routine (#695), and only inside an owner's standing delegation:
+//     the executor asks the ledger first, and anything the policy does not
+//     clearly cover goes back to the owner unrun. Everything else commits
+//     only by a person's approval (#567, #643).
 //   - Every run is stored under an idempotency key. A retry returns the
 //     stored result; a key reused for something else is refused; a run cut
 //     off by a crash is resumed only if the tool is safe to run again, and
@@ -27,6 +29,7 @@ import (
 	"sort"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/money"
 )
 
 // Actor is who is asking, from the session (assistant.Actor).
@@ -39,7 +42,25 @@ const (
 	// TierDraft tools prepare something a person must review and confirm;
 	// nothing changes for the business until they do.
 	TierDraft = "draft"
+	// TierRoutine tools commit a low-risk, repeatable action for the
+	// business, but only when the owner's standing delegation (#695) covers
+	// this exact request. Without a covering policy the tool does not run
+	// and the request is returned as needing the owner's approval.
+	TierRoutine = "routine"
 )
+
+// Delegated is what a routine request amounts to, for the ledger: the
+// kind of action, its scope and what it spends. Tools derive it from
+// server records, never from model output.
+type Delegated struct {
+	// Kind is on domain.DelegableKinds ("reorder", "supplier_payment",
+	// "customer_reminder", optionally with a ".sub" suffix).
+	Kind string
+	// Scope narrows the policy that may cover it; "" for none.
+	Scope string
+	// Amount is what the action spends; 0 when it spends nothing.
+	Amount money.Cents
+}
 
 // Tool is one typed capability.
 type Tool struct {
@@ -53,6 +74,11 @@ type Tool struct {
 	// who is not a member of the business (#643). Without it no grant can
 	// name the tool.
 	Specialists bool
+	// Delegation, required for routine tools only, says what a request
+	// would do (kind, scope, amount) from the actor's own server records
+	// and the strictly parsed input. The executor decides it against the
+	// workspace's standing policies before Run is called.
+	Delegation func(ctx context.Context, actor Actor, input json.RawMessage) (Delegated, error)
 	// Authorize decides from the actor alone, before any input is read.
 	Authorize func(ctx context.Context, actor Actor) error
 	// Run validates input strictly and calls the canonical service, scoped
@@ -104,12 +130,18 @@ func NewRegistry(tools ...Tool) (*Registry, error) {
 		switch {
 		case !toolName.MatchString(t.Name):
 			return nil, fmt.Errorf("aum: invalid tool name %q", t.Name)
-		case t.Tier != TierRead && t.Tier != TierDraft:
-			return nil, fmt.Errorf("aum: tool %q: tier %q is not read or draft", t.Name, t.Tier)
+		case t.Tier != TierRead && t.Tier != TierDraft && t.Tier != TierRoutine:
+			return nil, fmt.Errorf("aum: tool %q: tier %q is not read, draft or routine", t.Name, t.Tier)
 		case t.Authorize == nil || t.Run == nil:
 			return nil, fmt.Errorf("aum: tool %q needs Authorize and Run", t.Name)
 		case t.Tier == TierDraft && t.Verify == nil:
 			return nil, fmt.Errorf("aum: draft tool %q needs Verify", t.Name)
+		case t.Tier == TierRoutine && (t.Verify == nil || t.Delegation == nil):
+			return nil, fmt.Errorf("aum: routine tool %q needs Delegation and Verify", t.Name)
+		case t.Tier == TierRoutine && t.Specialists:
+			return nil, fmt.Errorf("aum: routine tool %q cannot be granted to specialists", t.Name)
+		case t.Tier != TierRoutine && t.Delegation != nil:
+			return nil, fmt.Errorf("aum: tool %q has Delegation but is not routine", t.Name)
 		}
 		if _, dup := r.tools[t.Name]; dup {
 			return nil, fmt.Errorf("aum: tool %q registered twice", t.Name)

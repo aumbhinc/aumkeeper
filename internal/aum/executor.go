@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"strings"
 	"time"
 	"unicode"
 
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
 )
 
 // Execution statuses.
@@ -21,6 +24,10 @@ const (
 	StatusSucceeded = "succeeded"
 	StatusFailed    = "failed"
 	StatusCancelled = "cancelled"
+	// StatusNeedsApproval is returned for a routine request the owner's
+	// standing delegation does not cover. The tool did not run and nothing
+	// was stored as an execution; the decision is in the delegation ledger.
+	StatusNeedsApproval = "needs_approval"
 )
 
 // Execution is the stored record of one request.
@@ -105,6 +112,9 @@ type Executor struct {
 	Lease time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Ledger decides routine tools against the owner's standing delegation
+	// (#695). Nil means no delegation: routine tools never run.
+	Ledger assistant.DelegationLedger
 }
 
 // DefaultLease is how long one run may take.
@@ -126,6 +136,9 @@ type Result struct {
 	// Replayed is true when the result was stored by an earlier request
 	// with the same key and the tool did not run now.
 	Replayed bool `json:"replayed"`
+	// Reason says why a routine request needs the owner (a repository
+	// DelegationReason* value) when Status is needs_approval.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Messages stored for failures that are not the tool's own.
@@ -169,6 +182,11 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 	if err != nil {
 		return Result{}, err
 	}
+	if tool.Tier == TierRoutine {
+		if res, blocked, err := e.delegate(ctx, tool, actor, key, canon, now); blocked || err != nil {
+			return res, err
+		}
+	}
 
 	lease := e.Lease
 	if lease <= 0 {
@@ -194,6 +212,50 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 		return Result{}, err
 	}
 	return result(done), nil
+}
+
+// delegate asks the standing-delegation ledger whether the owner has
+// already authorised this routine request (#695). It reports blocked when
+// the tool must not run: the returned Result then says the owner needs to
+// approve it, or the error says the check itself failed. Every failure
+// path is closed: no ledger, an unreadable policy or a ledger error never
+// lets the tool run.
+//
+// What the request is (kind, scope, amount) comes from the tool, from
+// server records. The key is the execution's idempotency key, so a retry
+// is decided once: it never spends the budget twice and never authorises a
+// second run. A retry of an allowed key passes through to the stored
+// execution, which replays it, or which resumes it if the earlier attempt
+// was cut off before the tool ran.
+func (e *Executor) delegate(ctx context.Context, tool Tool, actor Actor, key string, input json.RawMessage, now time.Time) (Result, bool, error) {
+	if e.Ledger == nil || tool.Delegation == nil {
+		return Result{}, true, ErrDenied
+	}
+	d, err := tool.Delegation(ctx, actor, input)
+	if err != nil {
+		var fail *Failure
+		if errors.As(err, &fail) {
+			return Result{}, true, ErrBadInput
+		}
+		return Result{}, true, err
+	}
+	// The static preflight inside Authorize checks the actor's role and the
+	// kind; the ledger enforces the policy, limits, budget and pause.
+	policy := assistant.ActionPolicy{
+		WorkspaceID:    actor.WorkspaceID,
+		MaxSpendCents:  math.MaxInt64,
+		AllowedActions: map[string]bool{d.Kind: true},
+	}
+	dec, err := policy.Authorize(ctx, e.Ledger, actor, repository.DelegationRequest{
+		Kind: d.Kind, Scope: d.Scope, Amount: d.Amount, RequestKey: key,
+	}, now)
+	if err != nil {
+		return Result{}, true, err
+	}
+	if dec.Allowed() || dec.AlreadyAllowed() {
+		return Result{}, false, nil
+	}
+	return Result{Tool: tool.Name, Status: StatusNeedsApproval, Reason: dec.Reason}, true, nil
 }
 
 // run calls the tool and verifies its result. It never panics out.
