@@ -87,9 +87,6 @@ func TestProductSalesProfitAgreesWithExecutiveTopProducts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	refund("first", returned)
-	refund("second", later)
-
 	// Both views for one period: the executive report's amount for the
 	// product, and the product page's revenue in cents.
 	agree := func(label string, from, to time.Time, product domain.Product, wantCents int64) domain.ProductSales {
@@ -113,21 +110,26 @@ func TestProductSalesProfitAgreesWithExecutiveTopProducts(t *testing.T) {
 		}
 		return page
 	}
-	// A: line $18 of the $23 subtotal takes 1565 of the $20.00 net sales, the
-	// rest after the order discount; B takes 435.
+	// The page counts everything from the start of its period to today, so
+	// each stage is compared as it stands: the report's range ends on the
+	// latest day with activity.
+	// A: line $18 of the $23 subtotal takes 1565 of the $20.00 net sales
+	// after the order discount; B takes 435.
 	agree("sale day, product B", sold, sold, b, 435)
-	// Product A on the sale day is the whole line, on the next day one unit
-	// comes back (782 cents), and on the last the remaining 783.
 	if p := agree("sale day, product A", sold, sold, a, 1565); p.CostCents != 1200 || p.ProfitCents != 365 {
 		t.Fatalf("sale day cost of A: %+v", p)
 	}
+	// One unit of A comes back: 782 cents of revenue and $6 of recorded cost.
+	refund("first", returned)
 	if p := agree("first return, product A", sold, returned, a, 783); p.CostCents != 600 || p.ProfitCents != 183 {
 		t.Fatalf("first return cost of A: %+v", p)
 	}
-	// A return dated after the sale period still reverses its cents.
+	agree("first return alone, product A", returned, returned, a, -782)
+	// The last unit takes the remaining 783: no cent lost or invented.
+	refund("second", later)
 	agree("second return alone, product A", later, later, a, -783)
-	// Several partial returns lose and invent no cent: the line nets to zero.
 	if p := agree("all returns, product A", sold, later, a, 0); p.CostCents != 0 || p.ProfitCents != 0 || p.MissingCost != 0 {
 		t.Fatalf("fully returned line: %+v", p)
 	}
+	agree("all returns, product B", sold, later, b, 435)
 }
