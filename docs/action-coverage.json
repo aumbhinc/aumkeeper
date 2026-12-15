@@ -2350,6 +2350,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Reopens a resolved case; its history is kept."
+    },
+    {
+      "key": "POST /targets",
+      "surface": "form",
+      "route": "POST /targets",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves a draft sales or collections target for a period; saving the same measure and period again updates the draft and never duplicates. Never changes an approved target."
+    },
+    {
+      "key": "POST /targets/{}/approve",
+      "surface": "form",
+      "route": "POST /targets/{id}/approve",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approves a draft target once; approving again changes nothing."
+    },
+    {
+      "key": "POST /targets/{}/revise",
+      "surface": "form",
+      "route": "POST /targets/{id}/revise",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Changes an approved target on purpose, with a reason that is recorded."
     }
   ]
 }

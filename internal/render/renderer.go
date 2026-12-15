@@ -135,6 +135,8 @@ type RenderData struct {
 	Launch LaunchView
 	// Support is the support cases pages (#460).
 	Support SupportView
+	// Targets is the targets page (#465).
+	Targets TargetsView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -361,6 +363,9 @@ type ExecutiveView struct {
 	TopProducts  []RankRow
 	TopCustomers []RankRow
 	LowStock     []LowStockRow
+
+	// Targets are the owner's targets against their actuals (#465).
+	Targets []TargetRow
 
 	StaffHours  string // e.g. "312.5"
 	ActiveStaff int
