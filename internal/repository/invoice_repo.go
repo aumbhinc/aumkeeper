@@ -28,6 +28,10 @@ var (
 	// ErrPaymentKey means a payment form key is malformed, or was already
 	// used for a payment on a different invoice.
 	ErrPaymentKey = errors.New("payment form key is malformed or already used")
+	// ErrPaymentKeyChanged is an ErrPaymentKey: the key was used for a
+	// payment on this invoice, but this submit differs from it (a form
+	// brought back with Back and edited). Nothing is recorded.
+	ErrPaymentKeyChanged = fmt.Errorf("%w: the payment differs from the one recorded with this key", ErrPaymentKey)
 )
 
 type InvoiceRepository interface {
@@ -314,13 +318,25 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 		if len(p.RequestKey) > 64 {
 			return domain.Invoice{}, ErrPaymentKey
 		}
-		var prior int
-		err := tx.QueryRow(ctx, `SELECT invoice_id FROM invoice_payments WHERE workspace_id = $1 AND request_key = $2`,
-			workspaceID, p.RequestKey).Scan(&prior)
+		var (
+			prior          int
+			priorCents     int64
+			priorOn        time.Time
+			method, ref, n string
+		)
+		err := tx.QueryRow(ctx, `SELECT invoice_id, round(amount * 100)::bigint, paid_on, method, reference, note
+			FROM invoice_payments WHERE workspace_id = $1 AND request_key = $2`,
+			workspaceID, p.RequestKey).Scan(&prior, &priorCents, &priorOn, &method, &ref, &n)
 		switch {
 		case err == nil && prior != invoiceID:
 			return domain.Invoice{}, ErrPaymentKey
 		case err == nil:
+			// Only an exact repeat is a repeat. Anything else was not
+			// recorded, and saying "done" would be false.
+			if priorCents != int64(math.Round(p.Amount*100)) || method != p.Method || ref != p.Reference || n != p.Note ||
+				priorOn.Format("2006-01-02") != p.PaidOn.Format("2006-01-02") {
+				return domain.Invoice{}, ErrPaymentKeyChanged
+			}
 			return readInvoicePaid(ctx, tx, workspaceID, invoiceID, amount)
 		case !errors.Is(err, pgx.ErrNoRows):
 			return domain.Invoice{}, fmt.Errorf("read payment key: %w", err)

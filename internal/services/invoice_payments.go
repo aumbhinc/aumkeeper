@@ -89,6 +89,8 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, workspaceID, invoice
 	switch {
 	case errors.Is(err, repository.ErrStatusChange):
 		return domain.Invoice{}, ErrInvoiceClosed
+	case errors.Is(err, repository.ErrPaymentKeyChanged):
+		return domain.Invoice{}, PaymentErrors{"request_key_used": "This form was already used for a different payment."}
 	case errors.Is(err, repository.ErrPaymentKey):
 		return domain.Invoice{}, PaymentErrors{"request_key": "This form expired. Reload the page and try again."}
 	case errors.Is(err, repository.ErrOverpayment):

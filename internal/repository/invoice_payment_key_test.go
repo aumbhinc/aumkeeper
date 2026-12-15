@@ -212,3 +212,35 @@ func TestRecordPaymentKeyOnAnotherInvoiceRefused(t *testing.T) {
 		t.Errorf("rows = %d, want 1", rows)
 	}
 }
+
+// Back brings the form back with its old key. A different payment under it
+// must be refused, not reported as saved (#583).
+func TestRecordPaymentKeyReusedWithDifferentPayment(t *testing.T) {
+	f := newPayKeyFixture(t)
+	key := "form-key-0000002b"
+	if _, err := f.pay(100, key); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for name, p := range map[string]domain.InvoicePayment{
+		"amount": {PaidOn: f.day, Amount: 50, Method: domain.PayCash},
+		"method": {PaidOn: f.day, Amount: 100, Method: domain.PayCheck},
+		"date":   {PaidOn: f.day.AddDate(0, 0, 1), Amount: 100, Method: domain.PayCash},
+		"note":   {PaidOn: f.day, Amount: 100, Method: domain.PayCash, Note: "other"},
+	} {
+		p.RequestKey = key
+		if _, err := f.repo.AddPayment(ctx, f.ws.ID, f.inv.ID, p, 0); !errors.Is(err, ErrPaymentKeyChanged) || !errors.Is(err, ErrPaymentKey) {
+			t.Errorf("%s changed: err = %v, want ErrPaymentKeyChanged", name, err)
+		}
+	}
+	if rows, _, paid := f.state(t); rows != 1 || paid != 100 {
+		t.Errorf("rows = %d, paid = %.2f, want 1 and 100.00", rows, paid)
+	}
+	// The exact repeat still succeeds, once.
+	if _, err := f.pay(100, key); err != nil {
+		t.Errorf("exact repeat: %v", err)
+	}
+	if rows, _, _ := f.state(t); rows != 1 {
+		t.Errorf("rows = %d after the exact repeat", rows)
+	}
+}
