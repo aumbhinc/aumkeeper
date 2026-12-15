@@ -496,6 +496,42 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "POST /pricing-checks",
+      "surface": "form",
+      "route": "POST /pricing-checks",
+      "job": "signup-to-first-sale",
+      "service": "handlers.PricingCheckHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Pricing checks (#386): a person starts the checks, previews a price, and confirms any plan price update."
+    },
+    {
+      "key": "GET /pricing-checks/{}",
+      "surface": "form",
+      "route": "GET /pricing-checks/{id}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.PricingCheckHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Pricing checks (#386): a person starts the checks, previews a price, and confirms any plan price update."
+    },
+    {
+      "key": "POST /pricing-checks/{}",
+      "surface": "form",
+      "route": "POST /pricing-checks/{id}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.PricingCheckHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Pricing checks (#386): a person starts the checks, previews a price, and confirms any plan price update."
+    },
+    {
       "key": "GET /cash-drawer",
       "surface": "form",
       "route": "/cash-drawer",

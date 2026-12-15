@@ -255,7 +255,7 @@ func TestPricingChecks(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT costs_verified_at FROM pricing_checks WHERE id = $1`, fresh).Scan(&verified); err != nil || verified != nil {
 			t.Errorf("a neighbour verified our costs: %v %v", verified, err)
 		}
-		if strings.Contains(other.page("/pricing-checks"), "Large coffee") {
+		if strings.Contains(other.page("/pricing-checks"), "/pricing-checks/"+strconv.Itoa(id)) {
 			t.Error("the list leaked another workspace's checks")
 		}
 		// A neighbour reusing our start token makes their own checks.
