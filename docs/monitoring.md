@@ -35,3 +35,7 @@ The Production uptime workflow checks the homepage, liveness and readiness every
 ## When an alert fires
 
 Follow [docs/incident-playbook.md](incident-playbook.md). The monthly alert test and error review are in [docs/operations-routine.md](operations-routine.md).
+
+## After each deploy
+
+The deploy job smoke-checks production and rolls back automatically when it can, then emails `ALERT_EMAILS` on failure. See [docs/deploy-smoke.md](deploy-smoke.md).

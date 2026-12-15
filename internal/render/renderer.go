@@ -789,7 +789,7 @@ type OrderReceipt struct {
 	// is the refund including tax, before anything is recorded (#447).
 	QuoteLines       []ReturnLine
 	QuoteTotal       float64
-	Reversals        []InvoicePaymentRow
+	Reversals        []ReceiptReversal
 	ReversalRecorded bool
 	ReversalError    string
 }
@@ -807,6 +807,19 @@ type ReturnLine struct {
 	Name     string
 	Quantity int
 	Restock  bool
+	// Href links a recorded line to the product, whose stock history
+	// shows the return; empty while a return is only under review.
+	Href string
+}
+
+// ReceiptReversal is a recorded refund or void on a receipt, with the
+// items it returned and whether each went back to stock (#447).
+type ReceiptReversal struct {
+	Date   string
+	Method string
+	Amount float64
+	Note   string
+	Lines  []ReturnLine
 }
 
 // OrderRow is one order in the list and detail panel.
@@ -1175,6 +1188,7 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1438,7 +1452,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=3" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, AumDrafting() && !data.Account.Store, endpoint)
 		body = body[i:]
 	}

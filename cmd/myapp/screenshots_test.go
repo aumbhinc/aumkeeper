@@ -216,6 +216,7 @@ func screenshotScreens(base string) []screen {
 			Steps: []chromedp.Action{chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab)},
 			Note:  "after pressing Tab three times: the focused link must be visible"},
 		{Name: "help", Group: "public", Path: "/help", Heading: "help"},
+		{Name: "about", Group: "public", Path: "/about", Heading: "Under control"},
 		{Name: "profit-margin-calculator", Group: "public", Path: "/tools/profit-margin-calculator", Heading: "margin"},
 		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea"},
 
@@ -249,6 +250,11 @@ func screenshotScreens(base string) []screen {
 		{Name: "empty-dashboard", Group: "owner", As: "empty", Path: "/dashboard", Heading: "Good"},
 		{Name: "empty-products", Group: "owner", As: "empty", Path: "/products", Heading: "products"},
 		{Name: "empty-orders", Group: "owner", As: "empty", Path: "/orders", Heading: "orders"},
+		{Name: "empty-add-product-from-sale", Group: "owner", As: "empty", Path: "/addproduct?next=order", Heading: "Add product",
+			Note: "first product, opened from New sale: name, price, stock and cost first"},
+		{Name: "empty-add-product-from-sale-validation", Group: "owner", As: "empty", Path: "/addproduct?next=order", Heading: "Add product",
+			Steps: []chromedp.Action{chromedp.SetValue(`#name`, "Breakfast tea", chromedp.ByQuery), submit(`main.product-form form`)},
+			Note:  "saved with no price or stock: both errors in the first card, typed name kept"},
 
 		// Staff member.
 		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "My day"},

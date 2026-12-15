@@ -1,0 +1,115 @@
+{{ define "about" }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>About AumKeeper · Your business. Under control.</title>
+<meta name="description" content="{{ .Description }}">
+<link rel="canonical" href="https://aumkeeper.com/about">
+<meta property="og:title" content="About AumKeeper">
+<meta property="og:description" content="{{ .Description }}">
+<meta property="og:url" content="https://aumkeeper.com/about">
+<meta property="og:type" content="website">
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"AboutPage","name":"About AumKeeper","url":"https://aumkeeper.com/about","about":{"@type":"Organization","@id":"https://aumkeeper.com/#organization","name":"AumKeeper","url":"https://aumkeeper.com/"}}</script>
+{{ template "site_css" . }}
+<style>
+/* About: one reading column, plain sections, no decoration. Colours come
+   from the shared tokens through site_css. */
+.about-hero{padding:56px 0 24px;text-align:center}
+.about-hero h1{font-size:var(--text-display,clamp(2.25rem,6vw,4rem));line-height:1.05;letter-spacing:-.035em;margin:0 0 16px}
+.about-hero .lead{color:var(--muted);font-size:clamp(18px,2.4vw,21px);max-width:66ch;margin:0 auto}
+.about{max-width:760px;margin:0 auto;padding-bottom:48px}
+.about section{padding:32px 0;border-top:1px solid var(--line)}
+.about section:first-child{border-top:0}
+.about h2{font-size:1.5rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 12px}
+.about p{max-width:66ch;line-height:1.5;margin:0 0 12px}
+.about .does{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:12px}
+.about .does li{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--card)}
+.about .does strong{display:block;margin-bottom:2px}
+.about .does span{color:var(--muted)}
+.about .does a{color:var(--tint);font-weight:600;text-underline-offset:.2em}
+.about .values{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;padding:0;margin:16px 0 0;list-style:none}
+.about .values li{padding:12px 0;border-top:2px solid var(--line)}
+.about .values strong{display:block}
+.about .values span{color:var(--muted);font-size:15px}
+.about .note{color:var(--muted);font-size:15px}
+.about-start{padding:48px 0 64px;text-align:center;border-top:1px solid var(--line)}
+.about-start h2{font-size:clamp(28px,5vw,36px);margin:0 0 20px;letter-spacing:-.02em}
+.about-start .signup{max-width:560px;margin:0 auto}
+</style>
+{{ template "app_meta" . }}
+{{ adsTag }}
+</head>
+<body class="no-js">
+{{ template "site_nav" . }}
+<main>
+<section class="about-hero">
+  <div class="wrap">
+    <span class="eyebrow">About AumKeeper</span>
+    <h1>Your business. Under control.</h1>
+    <p class="lead">AumKeeper is one place for an independent business to sell, keep stock, see the money and run the team, built to improve the bottom line and protect what the owner has built.</p>
+  </div>
+</section>
+
+<div class="wrap about">
+  <section aria-labelledby="mission">
+    <h2 id="mission">Our mission</h2>
+    <p>Improve the bottom line of American businesses, protect the livelihoods that depend on them, and keep owners in control of what they have built and invested.</p>
+  </section>
+
+  <section aria-labelledby="vision">
+    <h2 id="vision">Where we are going</h2>
+    <p>An intelligent operating system that works in the owner’s interest: it keeps the records straight, prepares the routine work and explains what the numbers mean. Some of that is here today and more is being built. We say plainly which is which.</p>
+  </section>
+
+  <section aria-labelledby="today">
+    <h2 id="today">What AumKeeper does today</h2>
+    <ul class="does">
+      <li><strong>Sales</strong><span>Counter sales with cash, card or split payment, receipts, sales parked for later and orders paid on account. <a href="/features/orders">Orders and invoices</a></span></li>
+      <li><strong>Stock and purchasing</strong><span>Products and their prices, stock that goes down with every sale, counts and goods received. <a href="/features/products">Products</a></span></li>
+      <li><strong>Money</strong><span>A ledger, the daily cash drawer and reports of sales, collections and gross profit.</span></li>
+      <li><strong>Staff</strong><span>Schedules, the time clock, tasks and payroll. <a href="/features/staff">Staff</a></span></li>
+      <li><strong>Customers</strong><span>Customer records, invoices and statements. <a href="/features/customers">Customers</a></span></li>
+      <li><strong>Online store</strong><span>A storefront where customers order for pickup.</span></li>
+      <li><strong>Aum, the built-in assistant</strong><span>Answers questions about the business and prepares routine work, such as a sale. Nothing is recorded until a person checks and confirms it.</span></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="ai">
+    <h2 id="ai">AI recommends. You decide.</h2>
+    <p>Aum works for the owner, inside the permissions the owner sets. It can suggest and prepare; money, stock and people decisions stay with the person responsible for them.</p>
+  </section>
+
+  <section aria-labelledby="values">
+    <h2 id="values">What we stand for</h2>
+    <ul class="values">
+      <li><strong>Profitability</strong><span>Every feature has to help the business earn or keep more.</span></li>
+      <li><strong>Simplicity</strong><span>Deep functionality, simple to use.</span></li>
+      <li><strong>Integrity</strong><span>Correct numbers, honest claims, no surprises.</span></li>
+      <li><strong>Ownership</strong><span>The business and its data belong to the owner.</span></li>
+      <li><strong>Innovation</strong><span>New tools only where they make the work easier.</span></li>
+      <li><strong>Accountability</strong><span>We answer for what we ship.</span></li>
+      <li><strong>Humanity</strong><span>Behind every business are people and their livelihoods.</span></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="legacy">
+    <h2 id="legacy">What we want to leave behind</h2>
+    <p>Businesses that are stronger, investments that are protected, and owners with more time for the people who matter to them.</p>
+  </section>
+</div>
+
+<section class="about-start" aria-labelledby="start-title">
+  <div class="wrap">
+    <h2 id="start-title">Start free</h2>
+    {{ template "site_signup" . }}
+  </div>
+</section>
+</main>
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}

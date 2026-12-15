@@ -94,8 +94,10 @@
 }
 
 /* Dark values apply only on pages that opt in with class="dark-ready" on
-   <html>, so pages not yet designed for dark mode never half-switch. */
-@media (prefers-color-scheme: dark) {
+   <html>, so pages not yet designed for dark mode never half-switch. Only
+   on screen: printing always uses the light values, ink on white paper
+   (receipts and invoices must read in black and white, docs/color.md). */
+@media screen and (prefers-color-scheme: dark) {
   :root.dark-ready {
     --action: #b8cfff;
     --action-hover: #d4e2ff;
