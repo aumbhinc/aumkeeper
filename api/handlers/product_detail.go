@@ -205,6 +205,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	if r.URL.Query().Get("receive") == "1" {
 		preselect = domain.StockReceived
 	}
+	v.ReceiptKey = newFormToken()
+	for _, pk := range p.Packs {
+		v.ReceivePacks = append(v.ReceivePacks, render.ReceivePack{ID: pk.ID, Name: pk.Name, Units: pk.Units})
+	}
 	for _, rs := range domain.StockReasons {
 		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
@@ -267,6 +271,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Stock transferred. The total is unchanged."
 	case "stock":
 		v.Notice = "Stock updated."
+	case "received", "received-again":
+		v.Notice = "Delivery received."
+		if h.Locations != nil {
+			rid, _ := strconv.ParseInt(r.URL.Query().Get("receipt"), 10, 64)
+			if rc, err := repository.ReceiptByID(r.Context(), h.Locations, ws, p.ID, rid); err == nil {
+				v.Receipt = receiptView(rc, p, v.CanPrice, r.URL.Query().Get("msg") == "received-again")
+			}
+		}
 	case "online":
 		v.Notice = "Online store updated."
 	}
@@ -275,6 +287,24 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		data.Account = accountBar(acct)
 	}
 	h.Renderer.RenderStatus(w, status, "product", data)
+}
+
+// receiptView explains a recorded delivery: units added, the stock and
+// reorder status after it and, for owners and admins, the cost change.
+func receiptView(rc repository.Receipt, p domain.Product, canPrice, again bool) *render.ReceiptView {
+	v := &render.ReceiptView{Again: again, Units: rc.Units, StockBefore: rc.StockBefore, StockAfter: rc.StockAfter, VendorRef: rc.VendorRef, Unit: p.Unit}
+	if rc.PackName != "" {
+		v.Counted = fmt.Sprintf("%d × %s of %d", rc.Packs, rc.PackName, rc.PackUnits)
+	}
+	if p.ReorderLevel > 0 {
+		v.ReorderLevel = p.ReorderLevel
+		v.StillLow = p.StockQuantity <= p.ReorderLevel
+	}
+	if canPrice && rc.UnitCost != nil {
+		v.HasCost = true
+		v.UnitCost, v.CostBefore, v.CostAfter = *rc.UnitCost, rc.CostBefore, rc.CostAfter
+	}
+	return v
 }
 
 func productStatusLabel(key string) string {
@@ -531,12 +561,76 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter how many, as a whole number.")
 		return
 	}
+	if r.PostFormValue("reason") == domain.StockReceived && h.Locations != nil {
+		h.receiveStock(w, r, id, q)
+		return
+	}
 	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note")}
 	if _, err := h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r)); err != nil {
 		h.productError(w, r, id, nil, "stock", err)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=stock#stock", id), http.StatusSeeOther)
+}
+
+// receiveStock records a delivery (#434): counted in single units or one
+// of the product's pack sizes, with an optional vendor reference and cost.
+// Only owners and admins enter a cost. The form's one-time key makes a
+// repeated submission show the first receipt instead of adding stock twice.
+func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, id, packs int) {
+	in := repository.ReceiptInput{Packs: packs, VendorRef: r.PostFormValue("vendorRef"), Note: r.PostFormValue("note"), Key: r.PostFormValue("receiptKey")}
+	if in.Key == "" {
+		in.Key = newFormToken() // an older form without a key: no retry protection
+	}
+	if p := strings.TrimSpace(r.PostFormValue("pack")); p != "" && p != "0" {
+		pid, err := strconv.Atoi(p)
+		if err != nil || pid <= 0 {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Choose how the delivery was counted.")
+			return
+		}
+		in.PackID = pid
+	}
+	if c := strings.TrimSpace(r.PostFormValue("packCost")); c != "" {
+		if !canPrice(r) {
+			h.detail(w, r, id, http.StatusForbidden, nil, "stock", "Only an owner or admin can record what a delivery cost. Leave the cost blank.")
+			return
+		}
+		v, ok := optAmount(c)
+		if !ok || v == nil || invalidMoney(*v) {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
+			return
+		}
+		cents := int64(math.Round(*v * 100))
+		in.PackCostCents = &cents
+	}
+	rc, err := repository.ReceiveStock(r.Context(), h.Locations, workspaceID(r), id, in, actor(r))
+	switch {
+	case err == nil:
+		msg := "received"
+		if rc.Duplicate {
+			msg = "received-again"
+		}
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=%s&receipt=%d#stock", id, msg, rc.ID), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrReceiptQuantity):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", fmt.Sprintf("Enter how many arrived, as a whole number above zero (up to %d units).", repository.MaxReceiptUnits))
+	case errors.Is(err, repository.ErrReceiptPack):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "That pack size is no longer on this product. Choose how the delivery was counted.")
+	case errors.Is(err, repository.ErrReceiptCost):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
+	case errors.Is(err, repository.ErrReceiptText):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Keep the reference under 80 characters and the note under 500.")
+	case errors.Is(err, repository.ErrReceiptKey):
+		h.detail(w, r, id, http.StatusBadRequest, nil, "stock", "The page was out of date. Check the stock history, then try again.")
+	default:
+		log.Printf("receive stock: %v", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "stock", "Could not confirm this delivery. Check the stock history before trying again.")
+	}
+}
+
+func invalidMoney(v float64) bool {
+	return math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 999_999_999.99
 }
 
 func (h *ProductsHandler) transferStock(w http.ResponseWriter, r *http.Request, id int) {
