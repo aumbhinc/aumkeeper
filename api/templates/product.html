@@ -226,12 +226,26 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
-    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate>
+    {{ with $v.Receipt }}
+    <div class="notice" role="status" id="receipt">
+      {{ if .Again }}<p><b>This delivery was already recorded, so nothing was added again.</b></p>{{ end }}
+      <p>Received <b class="num">{{ .Units }}</b> {{ .Unit }}{{ with .Counted }} ({{ . }}){{ end }}{{ with .VendorRef }} · ref {{ . }}{{ end }}. Stock went from <span class="num">{{ .StockBefore }}</span> to <span class="num">{{ .StockAfter }}</span>.</p>
+      {{ if .HasCost }}<p>Cost per {{ .Unit }}: {{ currency .CostBefore }} → <b>{{ currency .CostAfter }}</b>, the average of the stock on hand and this delivery at {{ printf "$%.4f" .UnitCost }} each. Sales already made keep the cost recorded when they were sold.</p>{{ end }}
+      {{ if .ReorderLevel }}<p>{{ if .StillLow }}Still at or below the reorder level of {{ .ReorderLevel }}, so it stays on the reorder list.{{ else }}Above the reorder level of {{ .ReorderLevel }}, so it is off the reorder list.{{ end }}</p>{{ end }}
+    </div>
+    {{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
+      <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
           <select class="in" id="reason" name="reason">{{ range $v.Reasons }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
         <div><label class="f" for="quantity" id="qtyLabel">How many {{ $v.Unit }}</label><input class="in num" id="quantity" name="quantity" inputmode="numeric" required>
           <div class="muted" id="qtyHint"></div></div>
+        <div data-receive><label class="f" for="pack">Counted in</label>
+          <select class="in" id="pack" name="pack"><option value="0" data-units="1">Single {{ $v.Unit }}</option>{{ range $v.ReceivePacks }}<option value="{{ .ID }}" data-units="{{ .Units }}" data-name="{{ .Name }}">{{ .Name }} ({{ .Units }} {{ $v.Unit }})</option>{{ end }}</select></div>
+        <div data-receive><label class="f" for="vendorRef">Supplier reference <span class="hint">(optional: invoice or delivery number)</span></label><input class="in" id="vendorRef" name="vendorRef" maxlength="80"></div>
+        {{ if $v.CanPrice }}<div data-receive><label class="f" for="packCost">Cost per <span id="costPer">{{ $v.Unit }}</span> ($) <span class="hint">(optional)</span></label><input class="in num" id="packCost" name="packCost" inputmode="decimal"></div>{{ end }}
+        <p class="full muted" data-receive id="receivePreview" aria-live="polite"></p>
         <div class="full"><label class="f" for="note">Note <span class="hint">(delivery number, what was damaged…)</span></label><input class="in" id="note" name="note" maxlength="500"></div>
       </div>
       <div class="actions"><button class="btn primary" type="submit">Record stock change</button></div>
@@ -382,6 +396,35 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   const meaning = { received: "Added to stock.", counted: "The total you counted; stock is set to it.", damaged: "Taken out of stock.", returned: "Added back to stock.", correction: "The right total; stock is set to it. Say why in the note." };
   const showHint = () => { hint.textContent = meaning[reason.value] || ""; };
   reason.addEventListener("change", showHint); showHint();
+
+  // Receiving: show the delivery fields, and preview the units added and
+  // the cost change before saving (issue 434). The server works it out again.
+  const sf = document.getElementById("stockForm"), pack = document.getElementById("pack"),
+    qty = document.getElementById("quantity"), pc = document.getElementById("packCost"),
+    per = document.getElementById("costPer"), pv = document.getElementById("receivePreview");
+  const unit = sf.dataset.unit || "units", have = parseInt(sf.dataset.stock, 10) || 0;
+  const receiving = () => {
+    const on = reason.value === "received", lbl = document.getElementById("qtyLabel");
+    const chosen = pack.options[pack.selectedIndex];
+    lbl.textContent = "How many " + (on && chosen.dataset.name ? chosen.dataset.name : unit);
+    sf.querySelectorAll("[data-receive]").forEach(el => { el.hidden = !on; });
+    if (!on) { pv.textContent = ""; return; }
+    const opt = pack.options[pack.selectedIndex], size = parseInt(opt.dataset.units, 10) || 1;
+    if (per) per.textContent = opt.dataset.name || unit;
+    const n = parseInt(qty.value, 10);
+    if (!(n > 0)) { pv.textContent = ""; return; }
+    const units = n * size;
+    let text = (size > 1 ? n + " × " + opt.dataset.name + " = " : "") + units + " " + unit + " added: stock " + have + " → " + (have + units) + ".";
+    const cost = pc ? parseFloat(pc.value) : NaN, old = parseFloat(sf.dataset.cost);
+    if (cost >= 0 && !isNaN(old)) {
+      const each = cost / size;
+      const next = old > 0 && have > 0 ? (have * old + units * each) / (have + units) : each;
+      text += " Cost per " + unit + " $" + old.toFixed(2) + " → $" + next.toFixed(2) + " (average of the " + have + " on hand and this delivery at $" + each.toFixed(4) + " each). Past sales keep their recorded cost.";
+    }
+    pv.textContent = text;
+  };
+  [reason, pack, qty, pc].forEach(el => { if (el) { el.addEventListener("input", receiving); el.addEventListener("change", receiving); } });
+  receiving();
 
   // Pack price: show the price per unit as it's typed.
   const nu = document.getElementById("npu"), np = document.getElementById("npp"), nh = document.getElementById("npHint");
