@@ -647,3 +647,147 @@ func TestPurchaseOrderLineHelpers(t *testing.T) {
 		t.Fatalf("label %s outstanding %d cents %d", o.Label(), o.OutstandingUnits(), o.OrderedCents())
 	}
 }
+
+// kinds counts discrepancies by kind.
+func discrepancyKinds(t *testing.T, f poFixture) map[string]int {
+	t.Helper()
+	found, err := InventoryDiscrepancies(context.Background(), f.pool, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, d := range found {
+		out[d.Kind]++
+	}
+	return out
+}
+
+func TestInventoryDiscrepanciesFindDrift(t *testing.T) {
+	f := newPOFixture(t, "ak05drift")
+	ctx := context.Background()
+	p := f.poProduct(t, "DRIFT", 4, 0, 1.00)
+	po := f.order(t, p, 5, 200)
+	if _, err := f.receive(po, 3, poKey("drift-recv"), f.actor); err != nil {
+		t.Fatal(err)
+	}
+	if k := discrepancyKinds(t, f); len(k) != 0 {
+		t.Fatalf("a clean business reported %v", k)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(when string, want map[string]int) {
+		t.Helper()
+		got := discrepancyKinds(t, f)
+		if len(got) != len(want) {
+			t.Fatalf("%s: reported %v, want %v", when, got, want)
+		}
+		for k, n := range want {
+			if got[k] != n {
+				t.Fatalf("%s: reported %v, want %v", when, got, want)
+			}
+		}
+	}
+
+	// Stock changed with no movement.
+	exec(`UPDATE products SET stock_quantity = stock_quantity + 5 WHERE id = $1`, p.ID)
+	expect("stock edited outside the log", map[string]int{DiscStockVsMovements: 1})
+	exec(`UPDATE products SET stock_quantity = stock_quantity - 5 WHERE id = $1`, p.ID)
+
+	// A movement whose balance does not follow from the one before.
+	exec(`UPDATE stock_movements SET balance = balance + 1 WHERE id = (SELECT max(id) FROM stock_movements WHERE product_id = $1)`, p.ID)
+	expect("a broken balance chain", map[string]int{DiscBalanceChain: 1})
+	exec(`UPDATE stock_movements SET balance = balance - 1 WHERE id = (SELECT max(id) FROM stock_movements WHERE product_id = $1)`, p.ID)
+
+	// An order line that counts a unit its receipts do not.
+	exec(`UPDATE purchase_order_lines SET received_units = received_units - 1 WHERE po_id = $1`, po.ID)
+	expect("an order line miscount", map[string]int{DiscOrderLineUnits: 1})
+	exec(`UPDATE purchase_order_lines SET received_units = received_units + 1 WHERE po_id = $1`, po.ID)
+
+	// A receipt whose movement changed stock by a different amount.
+	exec(`UPDATE stock_movements SET change = change + 1, balance = balance + 1 WHERE id = (SELECT movement_id FROM stock_receipts WHERE product_id = $1)`, p.ID)
+	expect("a receipt and movement that disagree", map[string]int{DiscStockVsMovements: 1, DiscReceiptMovement: 1})
+	exec(`UPDATE stock_movements SET change = change - 1, balance = balance - 1 WHERE id = (SELECT movement_id FROM stock_receipts WHERE product_id = $1)`, p.ID)
+
+	if k := discrepancyKinds(t, f); len(k) != 0 {
+		t.Fatalf("after putting everything back: %v", k)
+	}
+	// Another business's drift is not this one's.
+	if found, err := InventoryDiscrepancies(ctx, f.pool, f.other.ID); err != nil || len(found) != 0 {
+		t.Fatalf("another business reported %v, err %v", found, err)
+	}
+}
+
+// Editing or archiving a product, or archiving the supplier, leaves what
+// was ordered, received and billed exactly as it was.
+func TestPurchaseOrderHistorySurvivesProductAndSupplierChanges(t *testing.T) {
+	f := newPOFixture(t, "ak05history")
+	ctx := context.Background()
+	p := f.poProduct(t, "KEEP", 0, 20, 0)
+	po := f.order(t, p, 8, 250)
+	if _, err := f.receive(po, 5, poKey("hist-recv"), f.actor); err != nil {
+		t.Fatal(err)
+	}
+	bill, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 1250, InvoiceRef: "H-1", Key: poKey("hist-bill")}, f.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 5 on hand and 3 still on order are under the level of 20: it is suggested.
+	if s, err := ReorderSuggestions(ctx, f.pool, f.ws.ID); err != nil || len(s) != 1 || s[0].ProductID != p.ID || s[0].OnOrder != 3 {
+		t.Fatalf("before the changes: %+v, %v", s, err)
+	}
+	before, err := GetPurchaseOrder(ctx, f.pool, f.ws.ID, po.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recBefore, err := ReconcilePurchaseOrder(ctx, f.pool, f.ws.ID, po.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The product is repriced, renamed and archived; the supplier is archived.
+	if _, err := f.pool.Exec(ctx, `UPDATE products SET cost = 9.99, price = 19.99, name = 'Renamed', status = 'archived' WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := ArchiveSupplier(ctx, f.pool, f.ws.ID, f.supplier.ID, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	after, err := GetPurchaseOrder(ctx, f.pool, f.ws.ID, po.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, b := after.Lines[0], before.Lines[0]
+	if l.UnitCostCents != b.UnitCostCents || l.OrderedUnits != b.OrderedUnits || l.ReceivedUnits != b.ReceivedUnits || after.Status != before.Status {
+		t.Fatalf("the order changed with its product: before %+v after %+v", before, after)
+	}
+	recAfter, err := ReconcilePurchaseOrder(ctx, f.pool, f.ws.ID, po.ID)
+	if err != nil || recAfter != recBefore {
+		t.Fatalf("reconciliation changed: %+v then %+v, err %v", recBefore, recAfter, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM stock_receipts WHERE product_id = $1 AND po_line_id IS NOT NULL AND pack_cost = 2.50`, p.ID); n != 1 {
+		t.Fatalf("the receipt kept %d of its $2.50 cost rows, want 1", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE bill_key = $1 AND cents = 1250`, bill.BillKey); n != 1 {
+		t.Fatalf("the bill is gone: %d", n)
+	}
+	// An archived product leaves the reorder list; its history stays.
+	if s, err := ReorderSuggestions(ctx, f.pool, f.ws.ID); err != nil || len(s) != 0 {
+		t.Fatalf("an archived product was suggested: %+v, %v", s, err)
+	}
+	// Republished, it is back on the list, and the order is as it was.
+	if _, err := f.pool.Exec(ctx, `UPDATE products SET status = 'active' WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := ReorderSuggestions(ctx, f.pool, f.ws.ID); err != nil || len(s) != 1 || s[0].ProductID != p.ID || s[0].OnOrder != 3 {
+		t.Fatalf("republished: %+v, %v", s, err)
+	}
+	if again, err := GetPurchaseOrder(ctx, f.pool, f.ws.ID, po.ID); err != nil || again.Lines[0].ReceivedUnits != 5 || again.Lines[0].UnitCostCents != 250 {
+		t.Fatalf("after republishing: %+v, %v", again, err)
+	}
+	if k := discrepancyKinds(t, f); len(k) != 0 {
+		t.Fatalf("history changes caused drift: %v", k)
+	}
+}
