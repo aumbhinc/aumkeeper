@@ -84,6 +84,12 @@ func TestRunOnceSendsEachEmailOnce(t *testing.T) {
 			t.Errorf("reminder body missing %q:\n%s", want, ending.Body)
 		}
 	}
+	// Free is forever (#730): neither email may say saving stops.
+	for _, msg := range []string{ending.Body, ended.Body} {
+		if strings.Contains(strings.ToLower(msg), "saving") || !strings.Contains(msg, "on Free") {
+			t.Errorf("trial email must say the business stays on Free:\n%s", msg)
+		}
+	}
 	if ended.Subject != "Your AumKeeper trial has ended. Nothing was deleted" || !strings.Contains(ended.Body, "ended on Monday, December 7") ||
 		!strings.Contains(ended.Body, "Everything you added is still there") {
 		t.Errorf("follow-up %q:\n%s", ended.Subject, ended.Body)

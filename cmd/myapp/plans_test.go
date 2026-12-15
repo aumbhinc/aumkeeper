@@ -178,7 +178,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	}{
 		{domain.SubPastDue, "customer.subscription.updated", domain.AccessGrace},
 		{domain.SubActive, "customer.subscription.updated", domain.AccessFull},
-		{domain.SubCanceled, "customer.subscription.deleted", domain.AccessReadOnly},
+		{domain.SubCanceled, "customer.subscription.deleted", domain.AccessFull}, // back to Free (#730)
 	} {
 		sub.Status = step.status
 		stripe.subs["sub_spec"] = sub
@@ -310,13 +310,14 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 		t.Fatalf("monthly renewal: %+v, want paid through %s", s, febEnd.Format(time.DateOnly))
 	}
 
-	// After the paid days: past due for 14 days, then ended (read-only).
+	// After the paid days: past due for 14 days, then ended, which is Free
+	// and still writable (#730).
 	pool.Exec(ctx, "UPDATE subscriptions SET paid_through = CURRENT_DATE - 3 WHERE workspace_id = $1", shop.Workspace.ID)
 	if s := subOf(shop); s.Status != domain.SubPastDue || !s.CanWrite(time.Now()) {
 		t.Errorf("3 days after: %s", s.Status)
 	}
 	pool.Exec(ctx, "UPDATE subscriptions SET paid_through = CURRENT_DATE - 20 WHERE workspace_id = $1", shop.Workspace.ID)
-	if s := subOf(shop); s.Status != domain.SubCanceled || s.CanWrite(time.Now()) {
+	if s := subOf(shop); s.Status != domain.SubCanceled || !s.CanWrite(time.Now()) {
 		t.Errorf("20 days after: %s", s.Status)
 	}
 

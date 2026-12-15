@@ -1,0 +1,202 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+)
+
+// Free forever with the first month of Intelligent included (#730):
+// granted by the database at registration, once per workspace, owner and
+// email; enforced on the server for Aum; expiry returns the business to
+// Free without charging anything or blocking its manual work; a plan
+// restores Intelligent; one business's grant never applies to another.
+func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "test-not-used")
+	old := newAssistantModel
+	newAssistantModel = func() assistant.Interpreter { return scriptedModel{} }
+	t.Cleanup(func() { newAssistantModel = old })
+
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_entitlements")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	sessions := 0
+	login := func(userID int) string {
+		t.Helper()
+		sessions++
+		token := strings.Repeat("e", 40) + strconv.Itoa(730+sessions)
+		if err := accounts.CreateSession(ctx, userID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
+	send := func(session, method, path, contentType, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://app.test"+path, strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: "aumkeeper_session", Value: session})
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", contentType)
+			req.Header.Set("Origin", "https://app.test")
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	ask := func(session string) (int, assistant.Result) {
+		t.Helper()
+		rec := send(session, http.MethodPost, "/assistant/command", "application/json", `{"text":"hello"}`)
+		var res assistant.Result
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		return rec.Code, res
+	}
+	grant := func(wsID int) (g domain.IntroGrant, n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE workspace_id = $1`, wsID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		g, err := repository.NewEntitlementRepository(repository.New(pool)).IntroGrant(ctx, wsID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g, n
+	}
+
+	// Registration grants exactly one calendar month, in UTC.
+	owner := newAccount(t, ctx, pool, "ent-owner@example.test")
+	ws := owner.Workspace
+	g, n := grant(ws.ID)
+	if n != 1 || !g.StartsAt.Equal(ws.CreatedAt) || !g.EndsAt.Equal(domain.IntroEnds(ws.CreatedAt)) {
+		t.Fatalf("registration grant: %d rows %+v, created %s, want end %s", n, g, ws.CreatedAt, domain.IntroEnds(ws.CreatedAt))
+	}
+	// The database's month matches Go's on a month-end boundary.
+	var dbEnd time.Time
+	start := time.Date(2027, 1, 31, 10, 0, 0, 0, time.UTC)
+	if err := pool.QueryRow(ctx, `SELECT intelligent_intro_ends($1)`, start).Scan(&dbEnd); err != nil || !dbEnd.Equal(domain.IntroEnds(start)) {
+		t.Fatalf("database month end %s, Go %s (%v)", dbEnd, domain.IntroEnds(start), err)
+	}
+
+	ownerSession := login(owner.User.ID)
+	if code, res := ask(ownerSession); code != http.StatusOK {
+		t.Fatalf("first month: Aum answered %d %+v", code, res)
+	}
+
+	// Another business, already past its month, gets nothing from the
+	// first one's grant (tenant isolation).
+	other := newAccount(t, ctx, pool, "ent-other@example.test")
+	pool.Exec(ctx, `UPDATE entitlement_grants SET starts_at = NOW() - INTERVAL '40 days', ends_at = NOW() - INTERVAL '1 second' WHERE workspace_id = $1`, other.Workspace.ID)
+	otherSession := login(other.User.ID)
+	if code, res := ask(otherSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied {
+		t.Fatalf("other business after its month: %d %+v", code, res)
+	}
+	if code, _ := ask(ownerSession); code != http.StatusOK {
+		t.Fatalf("first business lost its month because of the other: %d", code)
+	}
+
+	// The month ends: back to Free. Aum is refused on the server, manual
+	// work keeps saving, and nothing is charged or changed in billing.
+	pool.Exec(ctx, `UPDATE entitlement_grants SET starts_at = NOW() - INTERVAL '40 days', ends_at = NOW() - INTERVAL '1 second' WHERE workspace_id = $1`, ws.ID)
+	pool.Exec(ctx, `UPDATE subscriptions SET trial_ends_at = NOW() - INTERVAL '1 minute' WHERE workspace_id = $1`, ws.ID)
+	if code, res := ask(ownerSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied || !strings.Contains(res.Message, "Free") {
+		t.Fatalf("after the month: %d %+v", code, res)
+	}
+	for _, path := range []string{"/assistant/product-photo", "/assistant/invoice-photo"} {
+		if rec := send(ownerSession, http.MethodPost, path, "application/json", `{}`); rec.Code != http.StatusPaymentRequired {
+			t.Errorf("%s on Free: %d", path, rec.Code)
+		}
+	}
+	form := url.Values{"firstName": {"Ana"}, "lastName": {"Free"}, "role": {"Clerk"}, "email": {"ana@ent.test"}, "phoneNumber": {"555-123-4567"}}
+	if rec := send(ownerSession, http.MethodPost, "/addstaff", "application/x-www-form-urlencoded", form.Encode()); strings.Contains(rec.Header().Get("Location"), "plan=ended") {
+		t.Fatalf("Free blocked a manual save: %q", rec.Header().Get("Location"))
+	}
+	var staff int
+	pool.QueryRow(ctx, `SELECT count(*) FROM staff WHERE workspace_id = $1`, ws.ID).Scan(&staff)
+	var status, plan, customer string
+	var orders int
+	pool.QueryRow(ctx, `SELECT status, plan, COALESCE(stripe_customer_id, '') FROM subscriptions WHERE workspace_id = $1`, ws.ID).Scan(&status, &plan, &customer)
+	pool.QueryRow(ctx, `SELECT count(*) FROM plan_orders WHERE workspace_id = $1`, ws.ID).Scan(&orders)
+	if staff != 1 || status != domain.SubTrialing || plan != "trial" || customer != "" || orders != 0 {
+		t.Fatalf("expiry must charge and change nothing: staff=%d status=%s plan=%s customer=%q orders=%d", staff, status, plan, customer, orders)
+	}
+
+	// Upgrading restores Aum: the legacy Standard plan and Intelligent.
+	for _, p := range []string{domain.PlanStandard, domain.PlanIntelligent} {
+		pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = $2 WHERE workspace_id = $1`, ws.ID, p)
+		if code, _ := ask(ownerSession); code != http.StatusOK {
+			t.Fatalf("%s plan: Aum answered %d", p, code)
+		}
+	}
+	pool.Exec(ctx, `UPDATE subscriptions SET status = 'canceled' WHERE workspace_id = $1`, ws.ID)
+	if code, _ := ask(ownerSession); code != http.StatusPaymentRequired {
+		t.Fatalf("canceled plan: Aum answered %d", code)
+	}
+
+	// Abuse safeguards. A second business of the same owner gets no month.
+	var second int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, created_by) VALUES ('Second', $1) RETURNING id`, owner.User.ID).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := grant(second); n != 0 {
+		t.Errorf("second business of the same owner got %d grants", n)
+	}
+	// Deleting the account and signing up again with the same address
+	// gets no second month either.
+	again := newAccount(t, ctx, pool, "ent-again@example.test")
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, again.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	reborn := newAccount(t, ctx, pool, "ENT-again@example.test ")
+	if _, n := grant(reborn.Workspace.ID); n != 0 {
+		t.Errorf("same email signing up again got %d grants", n)
+	}
+	// The grant outlives the deleted workspace, so deleting it does not
+	// free a new month.
+	pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, other.Workspace.ID)
+	var kept int
+	pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE workspace_id IS NULL`).Scan(&kept)
+	if kept < 1 {
+		t.Error("a deleted workspace's grant must be kept")
+	}
+
+	// Concurrency: many businesses created at once by one owner still get
+	// one month between them.
+	racer := newAccount(t, ctx, pool, "ent-racer@example.test")
+	pool.Exec(ctx, `DELETE FROM entitlement_grants WHERE owner_user_id = $1`, racer.User.ID)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := pool.Exec(ctx, `INSERT INTO workspaces (name, created_by) VALUES ($1, $2)`, "Race "+strconv.Itoa(i), racer.User.ID); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	var racers int
+	pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE owner_user_id = $1`, racer.User.ID).Scan(&racers)
+	if racers != 1 {
+		t.Errorf("concurrent businesses of one owner got %d grants, want 1", racers)
+	}
+}

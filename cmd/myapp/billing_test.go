@@ -307,14 +307,15 @@ func TestStripeBillingFlow(t *testing.T) {
 		t.Fatalf("after payment recovery: %s", st)
 	}
 
-	// Canceled: read-only, and Subscribe is offered again.
+	// Canceled: back to Free (still writable, #730), and Subscribe is
+	// offered again.
 	stripe.subs["sub_1"] = standardSubscription("sub_1", "canceled")
 	webhook("evt_4", "customer.subscription.deleted", map[string]string{"id": "sub_1"}, "")
 	if st, _, _ := status(); st != "canceled" {
 		t.Fatalf("after cancel: %s", st)
 	}
-	if sub, err := billingSvc.Subscription(ctx, owner.Workspace.ID); err != nil || sub.CanWrite(time.Now()) {
-		t.Fatalf("canceled workspace remained writable: %+v %v", sub, err)
+	if sub, err := billingSvc.Subscription(ctx, owner.Workspace.ID); err != nil || !sub.CanWrite(time.Now()) {
+		t.Fatalf("canceled workspace should be on Free and writable: %+v %v", sub, err)
 	}
 	if !strings.Contains(do(owner, http.MethodGet, "/billing").Body.String(), `name="review" value="standard"`) {
 		t.Error("ended plan should offer Subscribe again")
@@ -330,7 +331,8 @@ func TestStripeBillingFlow(t *testing.T) {
 	}
 }
 
-// With an ended trial, saving is blocked but subscribing is not.
+// With an ended trial the workspace is on Free (#730): saving still works,
+// and subscribing is still offered.
 func TestEndedTrialCanStillSubscribe(t *testing.T) {
 	ended := domain.Account{
 		Role: domain.RoleOwner,
@@ -341,17 +343,17 @@ func TestEndedTrialCanStillSubscribe(t *testing.T) {
 	svc := services.NewBillingService(nil, nil, services.BillingConfig{}) // checkout disabled
 	r := render.NewRenderer(loadTemplates(t), false)
 
-	blocked := asAccount(ended, handlers.RequireWritable(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Error("save should be blocked")
+	saved := false
+	writable := asAccount(ended, handlers.RequireWritable(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		saved = true
 	})))
 	rec := httptest.NewRecorder()
-	blocked.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/addstaff", nil))
-	if rec.Header().Get("Location") != "/dashboard?plan=ended" {
-		t.Fatalf("save: %q", rec.Header().Get("Location"))
+	writable.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/addstaff", nil))
+	if !saved || rec.Header().Get("Location") == "/dashboard?plan=ended" {
+		t.Fatalf("save on Free was blocked: %q", rec.Header().Get("Location"))
 	}
 
-	// The billing handler is not behind RequireWritable, so the request
-	// reaches it (here checkout is disabled, so it explains that).
+	// Checkout is disabled here, so the billing handler explains that.
 	rec = httptest.NewRecorder()
 	asAccount(ended, handlers.NewBillingHandler(r, svc)).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/billing/checkout", nil))
 	if loc := rec.Header().Get("Location"); loc != "/billing?err=disabled" {
