@@ -754,6 +754,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// Today is the business's calendar day (YYYY-MM-DD) in its own time
+	// zone, so the sale screen doesn't treat today as another date when
+	// the device's clock is in a different zone.
+	Today string
 	// Methods are the ways a sale can be paid, most common first.
 	Methods []PaymentMethodOption
 
@@ -1188,6 +1192,7 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1451,7 +1456,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=3" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, AumDrafting() && !data.Account.Store, endpoint)
 		body = body[i:]
 	}

@@ -341,11 +341,22 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	case "ready":
 		_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'ready', ready_at = NOW() WHERE order_id = $1`, orderID)
 	case "collect":
-		var due int64
+		// Lock the invoice (if any) while the balance is read, so a payment
+		// deleted or added concurrently cannot change what is owed between
+		// this check and the handoff. Lock order is order, then invoice, as
+		// in sale reversals; payment writes lock only the invoice.
+		var invoiceDue *int64
 		if err = tx.QueryRow(ctx, `
-			SELECT GREATEST(0, ROUND((COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100))::bigint
-			FROM orders o LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
-			WHERE o.id = $1`, orderID).Scan(&due); err != nil {
+			SELECT GREATEST(0, ROUND((amount - amount_paid) * 100))::bigint
+			FROM invoices WHERE order_id = $1 AND workspace_id = $2 AND status <> 'void'
+			FOR SHARE`, orderID, workspaceID).Scan(&invoiceDue); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return PickupResult{}, err
+		}
+		var due int64
+		if invoiceDue != nil {
+			due = *invoiceDue
+		} else if err = tx.QueryRow(ctx, `SELECT GREATEST(0, ROUND(total * 100))::bigint FROM orders WHERE id = $1 AND workspace_id = $2`,
+			orderID, workspaceID).Scan(&due); err != nil {
 			return PickupResult{}, err
 		}
 		if due > 0 && !a.AllowUnpaid {

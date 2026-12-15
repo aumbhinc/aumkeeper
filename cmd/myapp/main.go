@@ -352,6 +352,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
+	if orderService != nil {
+		onboardingHandler.TaxRates = orderService
+	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
@@ -425,6 +428,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /auth/\nSitemap: https://aumkeeper.com/sitemap.xml\n"))
@@ -436,6 +440,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/</loc></url>
   <url><loc>https://aumkeeper.com/for</loc></url>
   <url><loc>https://aumkeeper.com/demo</loc></url>
+  <url><loc>https://aumkeeper.com/about</loc></url>
   <url><loc>https://aumkeeper.com/features/orders</loc></url>
   <url><loc>https://aumkeeper.com/features/products</loc></url>
   <url><loc>https://aumkeeper.com/features/customers</loc></url>

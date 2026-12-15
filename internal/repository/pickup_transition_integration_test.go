@@ -175,14 +175,35 @@ func TestPickupTransitionContract(t *testing.T) {
 	must(paid, PickupAction{Action: "accept", Version: 0, EventKey: key(), EstimateMinutes: 10})
 	must(paid, PickupAction{Action: "prepare", Version: 1, EventKey: key()})
 	must(paid, PickupAction{Action: "ready", Version: 2, EventKey: key()})
-	var invoice int
-	if err := pool.QueryRow(ctx, `INSERT INTO invoices (workspace_id, order_id, number, issue_date, due_date, amount, amount_paid, status)
-		VALUES ($1, $2, $3, CURRENT_DATE, CURRENT_DATE, 10, 10, 'paid') RETURNING id`, ws.ID, paid, 900000+paid).Scan(&invoice); err != nil {
+	// Settle it through the real invoice and payment path, so the invoice
+	// row is paid the way production pays it: a payment row, amount_paid
+	// equal to the amount, and paid_on set.
+	invoices := NewInvoiceRepository(New(pool))
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	inv, err := invoices.Create(ctx, ws.ID, paid, today, today)
+	if err != nil {
 		t.Fatal(err)
 	}
-	must(paid, PickupAction{Action: "collect", Version: 3, EventKey: key()})
+	// Part paid is still owed: the handoff is refused.
+	if _, err := invoices.AddPayment(ctx, ws.ID, inv.ID, domain.InvoicePayment{PaidOn: today, Amount: 4, Method: domain.PayCard}, actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused(paid, PickupAction{Action: "collect", Version: 3, EventKey: key()}, ErrPickupUnpaid)
+	if _, err := invoices.AddPayment(ctx, ws.ID, inv.ID, domain.InvoicePayment{PaidOn: today, Amount: 6, Method: domain.PayCard}, actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	collect := PickupAction{Action: "collect", Version: 3, EventKey: key()}
+	must(paid, collect)
 	if one(`SELECT COALESCE(unpaid_handoff_cents::text, 'none') FROM pickup_workflows WHERE order_id = $1`, paid) != "none" {
 		t.Error("a paid handoff should record no unpaid balance")
+	}
+	// A replayed handoff changes nothing and adds no invoice or payment.
+	if r := must(paid, collect); !r.Replayed || r.Stage != "collected" || stage(paid) != "collected v4" {
+		t.Errorf("replayed handoff: %+v, %s", r, stage(paid))
+	}
+	if got := one(`SELECT count(DISTINCT i.id)::text || ' ' || count(p.id)::text || ' ' || min(i.status) || ' ' || min(i.amount_paid)::text
+		FROM invoices i LEFT JOIN invoice_payments p ON p.invoice_id = i.id WHERE i.order_id = $1`, paid); got != "1 2 paid 10.00" {
+		t.Errorf("paid handoff invoice and payments: %s, want 1 invoice, 2 payments, paid 10.00", got)
 	}
 
 	// Accept racing decline: one wins. A decline puts the stock back once.
