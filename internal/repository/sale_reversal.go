@@ -355,13 +355,15 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 		return accounting.SaleLines(saleAccounts, net, tax, cost, recorded)
 	}
 	source := fmt.Sprintf("pos-sale:%d", orderID)
-	var posted bool
+	// The original sale's journal, if posted, is what the reversal
+	// reverses (#575).
+	var saleJournal int64
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted)`,
-		workspaceID, source).Scan(&posted); err != nil {
+		SELECT COALESCE((SELECT id FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted), 0)`,
+		workspaceID, source).Scan(&saleJournal); err != nil {
 		return err
 	}
-	if !posted && net+tax+cost > 0 {
+	if saleJournal == 0 && net+tax+cost > 0 {
 		lines, err := linesFor(net, tax, cost, original)
 		if err != nil {
 			return err
@@ -370,7 +372,7 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 		if err != nil {
 			return err
 		}
-		if _, err := accounting.Post(ctx, tx, accounting.Journal{
+		if saleJournal, err = accounting.Post(ctx, tx, accounting.Journal{
 			WorkspaceID: int64(workspaceID), Date: date, SourceKey: source, Description: "Original POS sale", Lines: lines,
 		}); err != nil {
 			return err
@@ -388,7 +390,7 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 	}
 	_, err = accounting.Post(ctx, tx, accounting.Journal{
 		WorkspaceID: int64(workspaceID), Date: reversal.Date, SourceKey: fmt.Sprintf("pos-reversal:%d", reversal.ID),
-		Description: "POS sale " + reversal.Kind, Lines: lines,
+		Description: "POS sale " + reversal.Kind, Lines: lines, Reverses: saleJournal,
 	})
 	return err
 }
