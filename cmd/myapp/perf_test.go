@@ -151,7 +151,7 @@ func TestBusyWorkspacePerformance(t *testing.T) {
 	wg.Wait()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "### Busy workspace performance (#67)\n\nSeeded in %s: 50 staff, 500 products, 1,000 customers, 5,000 orders (15,000 lines), 2,000 invoices, 1,000 payments, 10,000 tasks, 2,000 ratings, 60 days of clock-ins. Budget: p95 under %s. %d warm requests per page after one cold request, through the full app (real session and middleware) on CI's Postgres 16.\n\n",
+	fmt.Fprintf(&b, "### Busy workspace performance (#67)\n\nSeeded in %s: 50 staff, 500 products, 1,000 customers, 5,000 orders (15,000 lines), 2,000 invoices, 1,000 payments, 10,000 tasks, 2,000 ratings, 60 days of clock-ins. Budget: p95 under %s. %d warm requests per page after one cold request, through the full app (real session and middleware) on CI's Postgres 18.\n\n",
 		seedTook.Round(time.Millisecond), perfBudget, warm)
 	b.WriteString("| Page | Status | Size | Cold | p50 | p95 | Max | |\n|---|---|---|---|---|---|---|---|\n")
 	for _, r := range results {

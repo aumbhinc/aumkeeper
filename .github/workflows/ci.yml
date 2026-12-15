@@ -11,7 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Production runs Postgres 18 (docs/database-recovery.md); the
+        # restore drill also needs the runner's pg_dump to match.
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: aumkeeper_test
