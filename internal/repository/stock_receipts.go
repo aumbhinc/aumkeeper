@@ -160,13 +160,16 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	if in.PackCostCents != nil {
 		// Average the stock on hand at its current cost with this delivery.
 		// A product with no cost yet, or nothing on hand, takes the new cost.
+		// The delivery's value is packs × pack cost, exact in numeric: it
+		// is never rebuilt from a rounded per-unit cost, so the only
+		// rounding is the final one to cents (half away from zero).
 		var after float64
 		err := tx.QueryRow(ctx, `
 			UPDATE products SET cost = CASE
 			    WHEN cost = 0 OR stock_quantity <= 0 THEN round($3::numeric / 100 / $4::int, 2)
-			    ELSE round((stock_quantity * cost + $5::int * ($3::numeric / 100 / $4::int)) / (stock_quantity + $5::int), 2) END
+			    ELSE round((stock_quantity * cost + $6::int * ($3::numeric / 100)) / (stock_quantity + $5::int), 2) END
 			WHERE workspace_id = $1 AND id = $2 RETURNING cost::float8`,
-			ws, productID, *in.PackCostCents, packUnits, units).Scan(&after)
+			ws, productID, *in.PackCostCents, packUnits, units, in.Packs).Scan(&after)
 		if err != nil {
 			return Receipt{}, fmt.Errorf("update cost: %w", err)
 		}

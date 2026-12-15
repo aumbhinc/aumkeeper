@@ -61,6 +61,9 @@ func TestStockReceipts(t *testing.T) {
 		return rec
 	}
 	get := func(acct domain.Account, target string) string {
+		// A browser drops the #fragment of a redirect before requesting
+		// it; httptest would pass it on inside the query string.
+		target, _, _ = strings.Cut(target, "#")
 		rec := httptest.NewRecorder()
 		asAccount(acct, h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 		if rec.Code != http.StatusOK {
@@ -198,6 +201,26 @@ func TestStockReceipts(t *testing.T) {
 	}
 	if stock, _, n, m := state(); stock != 68 || n != 3 || m != 3 {
 		t.Fatalf("race received more than once: %d %d %d", stock, n, m)
+	}
+
+	// The average is exact before its one rounding to cents. 68 on hand at
+	// $1.10 plus a case of 24 at $9.38: (74.80 + 9.38) / 92 = $0.915 exactly,
+	// which rounds to $0.92. Rebuilding the delivery from a per-unit cost
+	// ($9.38 / 24 = $0.39083…) loses a sliver and would round to $0.91.
+	cents := int64(938)
+	half, err := repository.ReceiveStock(ctx, pool, ws, p.ID, repository.ReceiptInput{PackID: cs.ID, Packs: 1, PackCostCents: &cents, Key: "receipt-key-halfcent"}, owner.User)
+	if err != nil || half.Duplicate || half.CostBefore != 1.10 || half.CostAfter != 0.92 || half.UnitCost == nil || *half.UnitCost != 0.3908 {
+		t.Fatalf("half-cent average: %+v %v", half, err)
+	}
+	if stock, cost, n, m := state(); stock != 92 || cost != 0.92 || n != 4 || m != 4 {
+		t.Fatalf("after half-cent receipt: stock %d cost %.4f receipts %d movements %d", stock, cost, n, m)
+	}
+	// Retrying it neither adds stock nor averages the cost a second time.
+	if rc, err := repository.ReceiveStock(ctx, pool, ws, p.ID, repository.ReceiptInput{PackID: cs.ID, Packs: 1, PackCostCents: &cents, Key: "receipt-key-halfcent"}, owner.User); err != nil || !rc.Duplicate || rc.ID != half.ID {
+		t.Fatalf("half-cent retry: %+v %v", rc, err)
+	}
+	if stock, cost, n, m := state(); stock != 92 || cost != 0.92 || n != 4 || m != 4 {
+		t.Fatalf("half-cent retry changed state: stock %d cost %.4f receipts %d movements %d", stock, cost, n, m)
 	}
 
 	// Every receipt has its movement, and the movement matches the units.
