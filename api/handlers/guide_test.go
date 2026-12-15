@@ -2,23 +2,32 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
 
-type guideStub struct{ calls int }
+type guideStub struct {
+	mu    sync.Mutex
+	calls int
+}
 
 func (g *guideStub) Guide(_ context.Context, q string, draft bool) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.calls++
 	return q, nil
 }
 func TestGuideBudgetAndInput(t *testing.T) {
 	g := new(guideStub)
-	h := GuideHandler(g, NewRateLimiter(1, time.Hour))
+	h := GuideHandler(g, NewRateLimiter(1, time.Hour), nil)
 	for _, tc := range []struct {
 		body   string
 		status int
@@ -86,5 +95,72 @@ func TestAumEndpoints(t *testing.T) {
 	r.OK(rec, "home", &render.RenderData{})
 	if !strings.Contains(rec.Body.String(), `data-mode="public" data-ai="false" data-endpoint=""`) {
 		t.Error("PUBLIC_ASSISTANT=off should keep public questions local")
+	}
+}
+
+func guideAsk(h http.HandlerFunc, wsID int) int {
+	req := httptest.NewRequest("POST", "/assistant/guide", strings.NewReader(`{"question":"test"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(WithAccount(req.Context(), domain.Account{Workspace: &domain.Workspace{ID: wsID}}))
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	return rec.Code
+}
+
+// One business using up its share must not turn another away, and the
+// service-wide budget stays the ceiling however many businesses ask (#547).
+func TestGuideBudgetIsPerWorkspaceInsideTheSharedBudget(t *testing.T) {
+	g := new(guideStub)
+	shared := NewRateLimiter(3, time.Hour)
+	h := GuideHandler(g, shared, NewRateLimiter(2, time.Hour))
+	for i, want := range []int{200, 200, 429} {
+		if c := guideAsk(h, 1); c != want {
+			t.Fatalf("A ask %d: got %d want %d", i+1, c, want)
+		}
+	}
+	// A's refused call did not use the shared count: B still gets the third.
+	if c := guideAsk(h, 2); c != 200 {
+		t.Fatalf("B must not be blocked by A, got %d", c)
+	}
+	// The shared budget (3) is now spent: a third business is refused.
+	if c := guideAsk(h, 3); c != 429 {
+		t.Fatalf("service-wide budget must cap the total, got %d", c)
+	}
+	if g.calls != 3 {
+		t.Fatalf("model calls = %d, want 3", g.calls)
+	}
+}
+
+func TestGuideBusinessLimitIsTheDocumentedOne(t *testing.T) {
+	if GuideBusinessDailyLimit != 100 {
+		t.Fatalf("business limit = %d", GuideBusinessDailyLimit)
+	}
+}
+
+// Many calls at once from one business: exactly its limit get through, and
+// the shared count is used only by those.
+func TestGuideLimitsHoldUnderConcurrency(t *testing.T) {
+	g := &guideStub{}
+	h := GuideHandler(g, NewRateLimiter(50, time.Hour), NewRateLimiter(7, time.Hour))
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if guideAsk(h, 1) == 200 {
+				ok.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 7 {
+		t.Fatalf("allowed %d, want 7", ok.Load())
+	}
+	// The shared budget had 50; 33 refused calls did not take any of it.
+	for i := 0; i < 43; i++ {
+		if c := guideAsk(h, 2+i); c != 200 {
+			t.Fatalf("other business %d refused (%d): refused calls used the shared count", i, c)
+		}
 	}
 }

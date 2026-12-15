@@ -113,3 +113,12 @@ There is one assistant, **Aum**. `static/js/ask-aum.js` puts one round Aum butto
 Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`.
 
 Run `python examples/ask-aum/check_guide.py` with Playwright and Chromium to test the launcher with intercepted network calls.
+
+## Tools run through one durable executor (#641)
+
+Aum's typed tools (`internal/aum`) are reachable over HTTP, signed-in members only, workspace and person from the session:
+
+- `POST /assistant/tools/{tool}` with an `Idempotency-Key` header (8 to 128 characters) and the tool's JSON input. Today: `record_sale` (saves a draft; nothing is recorded until a person confirms) and `sale_draft_status` (read).
+- `GET /assistant/executions/{key}` returns the stored state. `POST /assistant/executions/{key}/cancel` stops a running request.
+
+Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same draft; without one each command is its own request.

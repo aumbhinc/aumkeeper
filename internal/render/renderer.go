@@ -121,12 +121,18 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// PricingCheck is the three pricing checks (#386).
+	PricingCheck PricingCheckView
+	// PlanTasks is the confirmation page for a saved business plan (#413).
+	PlanTasks PlanTasksView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
 	ShiftReview ShiftReviewView
 	// StaffReview is the weekly staff review for managers (#430).
 	StaffReview StaffReviewView
+	// Launch is the seven-day launch guide (#387).
+	Launch LaunchView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -392,6 +398,8 @@ type InvoicesView struct {
 	// Methods and Today fill the record-payment form.
 	Methods []PaymentMethodOption
 	Today   string // YYYY-MM-DD
+	// PaymentKey is the record-payment form's one-time key.
+	PaymentKey string
 
 	// MailOn is set when invoices can be emailed from this server;
 	// AutoReminders when this business has automatic overdue reminders on.
@@ -1159,6 +1167,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Scope names this workspace and person ("w12u34"). Browser storage that
+	// holds work in progress is keyed by it, so a shared device never shows
+	// one account's draft to another (#547).
+	Scope string
 
 	// Plan state, for the dashboard banner.
 	TrialDaysLeft int  // > 0 while on a free trial
