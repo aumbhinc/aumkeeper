@@ -127,7 +127,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 		t.Helper()
 		for n := 0; n < 40; n++ {
 			var on bool
-			if err := run(15*time.Second, chromedp.Evaluate(js, &on)); err != nil {
+			if err := run(15*time.Second, chromedp.Evaluate("!!("+js+")", &on)); err != nil {
 				t.Fatal(err)
 			}
 			if on {
