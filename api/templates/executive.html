@@ -70,6 +70,25 @@ details.days .num{text-align:right}
     <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
 
+  {{ if $v.Targets }}
+  <section id="targets">
+    <div class="sec"><div><h2>Targets</h2><p>Real figures against the numbers you set · <a href="/targets">Manage targets</a></p></div></div>
+    <div class="card">
+      <table style="width:100%;border-collapse:collapse;font-size:15px"><thead><tr><th scope="col" style="text-align:left;padding:6px 14px">Target</th><th scope="col" style="text-align:right;padding:6px 14px">So far</th><th scope="col" style="text-align:right;padding:6px 14px">Of target</th><th scope="col" style="text-align:right;padding:6px 14px">Gap</th></tr></thead>
+      <tbody>{{ range $v.Targets }}<tr>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line)"><a href="/targets#target-{{ .ID }}">{{ .Measure }} {{ currency .Target }}</a><div class="sub">{{ .Period }} · {{ if .Approved }}approved{{ else }}draft{{ end }}</div></td>
+        {{ if .Known }}
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Actual }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Percent }}%</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Gap }} {{ if .Over }}over{{ else }}to go{{ end }}</td>
+        {{ else }}
+        <td colspan="3" style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .StateLabel }}</td>
+        {{ end }}
+      </tr>{{ end }}</tbody></table>
+    </div>
+  </section>
+  {{ end }}
+
   {{ if or $v.MissingSalesCosts $v.MissingReturnCosts }}
   <div class="banner warn">Review the original sales and returns for this date range. Set missing product costs before the next sale. A catalog cost change applies to future sales and leaves historical costs unchanged.</div>
   {{ end }}

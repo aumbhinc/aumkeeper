@@ -73,6 +73,10 @@ var exportQueries = []exportQuery{
 		"FROM launch_guide_steps WHERE workspace_id = $1", "guide_id, day"},
 	{"pricing_checks", []string{"id", "created_email", "created_at", "label", "price_cents", "unit_cost_cents", "fixed_cents", "units", "costs_verified_at", "costs_note", "test_price_cents", "compared_at", "decision", "decision_note", "decided_at", "plan_price_cents", "plan_updated_at"},
 		"FROM pricing_checks WHERE workspace_id = $1", "id"},
+	{"workspace_targets", []string{"id", "measure", "baseline_cents", "target_cents", "budget_cents", "period_start", "period_end", "owner_user_id", "status", "approved_by", "approved_at", "created_by", "created_at", "updated_at"},
+		"FROM workspace_targets WHERE workspace_id = $1", "id"},
+	{"workspace_target_changes", []string{"id", "target_id", "action", "changed_by", "old_target_cents", "new_target_cents", "old_budget_cents", "new_budget_cents", "reason", "created_at"},
+		"FROM workspace_target_changes WHERE workspace_id = $1", "id"},
 	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }
