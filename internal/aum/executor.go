@@ -256,8 +256,10 @@ func (e *Executor) Cancel(ctx context.Context, actor Actor, key string) (Result,
 	if actor.Role == RoleSpecialist && exec.RequestedBy != actor.UserID {
 		return Result{}, ErrNotFound
 	}
+	// Someone else's key answers as a key that does not exist, so a denial
+	// does not reveal that it is there.
 	if exec.RequestedBy != actor.UserID && actor.Role != domain.RoleOwner && actor.Role != domain.RoleAdmin {
-		return Result{}, ErrDenied
+		return Result{}, ErrNotFound
 	}
 	exec, err = e.Store.Cancel(ctx, actor.WorkspaceID, actor.UserID, key)
 	if err != nil {

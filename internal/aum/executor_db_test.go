@@ -401,7 +401,7 @@ func TestRoleFromDatabase(t *testing.T) {
 	}()
 	<-started
 	pretend := Actor{WorkspaceID: f.a.ws, UserID: f.a.member.ID, Role: domain.RoleOwner}
-	if _, err := ex.Cancel(ctx, pretend, "owner-run-001"); !errors.Is(err, ErrDenied) {
+	if _, err := ex.Cancel(ctx, pretend, "owner-run-001"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("member posing as owner cancelled: %v", err)
 	}
 	close(hold)
@@ -654,4 +654,69 @@ func TestReplayBoundToRequester(t *testing.T) {
 	if calls != 2 {
 		t.Errorf("tool ran %d times, want 2", calls)
 	}
+}
+
+// Cancel answers a member who asks about someone else's key exactly as it
+// answers for a key that does not exist, so the key's existence is not
+// revealed; the person who made the request can still cancel it.
+func TestCancelOthersKeyLooksMissing(t *testing.T) {
+	f := newFixture(t, "aum_cancel_hidden")
+	ctx := context.Background()
+	hold := make(chan struct{})
+	started := make(chan struct{}, 1)
+	slow := Tool{
+		Name: "slow_hold", Tier: TierRead,
+		Authorize: func(context.Context, Actor) error { return nil },
+		Run: func(ctx context.Context, _ Actor, _ json.RawMessage) (json.RawMessage, error) {
+			started <- struct{}{}
+			select {
+			case <-hold:
+			case <-ctx.Done():
+			}
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	}
+	ex := f.executor(t, slow)
+
+	// A second member of shop A, so that one member cancels another's key.
+	accounts := repository.NewAccountRepository(repository.New(f.pool))
+	other, err := accounts.UpsertUser(ctx, "member2@shop-a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, f.a.ws, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	asOther := Actor{WorkspaceID: f.a.ws, UserID: other.ID, Role: domain.RoleMember}
+
+	done := make(chan Result, 1)
+	go func() {
+		r, _ := ex.Execute(ctx, asOther, "slow_hold", "others-run-001", json.RawMessage(`{}`))
+		done <- r
+	}()
+	<-started
+
+	// Member A, and another tenant's owner, are told the key is not found,
+	// the same as for a key nobody made.
+	_, missing := ex.Cancel(ctx, f.a.asMember(), "never-made-001")
+	if !errors.Is(missing, ErrNotFound) {
+		t.Fatalf("missing key: %v", missing)
+	}
+	for name, who := range map[string]Actor{"member": f.a.asMember(), "other tenant": f.b.asOwner()} {
+		c, err := ex.Cancel(ctx, who, "others-run-001")
+		if !errors.Is(err, ErrNotFound) || err.Error() != missing.Error() || c.ExecutionID != 0 {
+			t.Errorf("%s cancelling another's key: %+v, %v", name, c, err)
+		}
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "others-run-001"); err != nil || st.Status != StatusRunning {
+		t.Errorf("run disturbed: %+v, %v", st, err)
+	}
+
+	// The person who made the request can cancel it.
+	c, err := ex.Cancel(ctx, asOther, "others-run-001")
+	if err != nil || c.Status != StatusCancelled {
+		t.Errorf("requester cancel: %+v, %v", c, err)
+	}
+	close(hold)
+	<-done
 }
