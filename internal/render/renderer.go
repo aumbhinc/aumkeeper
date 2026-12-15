@@ -123,6 +123,8 @@ type RenderData struct {
 	StockCount StockCountView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
+	// PlanTasks is the confirmation page for a saved business plan (#413).
+	PlanTasks PlanTasksView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
