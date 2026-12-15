@@ -2098,6 +2098,66 @@
       "tool": "",
       "autonomy": "none",
       "note": "Public calculator; saves nothing."
+    },
+    {
+      "key": "POST /launch/start",
+      "surface": "form",
+      "route": "POST /launch/start",
+      "job": "team-operations",
+      "service": "services.LaunchService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Makes the seven launch tasks once; starting again only restores deleted days. Sends nothing to anyone."
+    },
+    {
+      "key": "POST /launch/resume",
+      "surface": "form",
+      "route": "POST /launch/resume",
+      "job": "team-operations",
+      "service": "services.LaunchService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Re-dates unfinished launch days to today onward. Never creates tasks."
+    },
+    {
+      "key": "POST /launch/days/{}/notes",
+      "surface": "form",
+      "route": "POST /launch/days/{day}/notes",
+      "job": "team-operations",
+      "service": "services.LaunchService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves a launch day's notes on its task."
+    },
+    {
+      "key": "POST /launch/days/{}/action",
+      "surface": "form",
+      "route": "POST /launch/days/{day}/action",
+      "job": "team-operations",
+      "service": "services.LaunchService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Marks a launch day done (earlier days first) or reopens it."
+    },
+    {
+      "key": "POST /launch/review",
+      "surface": "form",
+      "route": "POST /launch/review",
+      "job": "team-operations",
+      "service": "services.LaunchService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Records the weekly review outcome and a continue, change or stop decision once."
     }
   ]
 }

@@ -646,6 +646,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET /tasks/{id}/media/{mid}", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media/{mid}/delete", tasksHandler)
+	if pool != nil {
+		// Seven-day launch guide: each day is a task on this board (#387).
+		launchHandler := protect(handlers.NewLaunchHandler(renderer, services.NewLaunchService(repository.NewLaunchRepository(repository.New(pool)), taskService, config.Location())))
+		mux.Handle("GET /launch", launchHandler)
+		mux.Handle("POST /launch/start", launchHandler)
+		mux.Handle("POST /launch/resume", launchHandler)
+		mux.Handle("POST /launch/days/{day}/notes", launchHandler)
+		mux.Handle("POST /launch/days/{day}/action", launchHandler)
+		mux.Handle("POST /launch/review", launchHandler)
+	}
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	var customerDocs *services.CustomerDocService
