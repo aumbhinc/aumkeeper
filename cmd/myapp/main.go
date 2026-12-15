@@ -500,8 +500,24 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// App pages need a signed-in user with a workspace (in DB mode). Saving
 	// works on every plan, Free included (#730); paid features are checked
 	// separately with handlers.RequireFeature.
-	protect := func(h http.Handler) http.Handler {
+	protectAPI := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
+	}
+	// App pages also read the workspace's entitlement once, so they offer
+	// Aum drafting only where the server will allow it (#761). Not for the
+	// JSON routes below, which check the entitlement themselves.
+	var pageEnts handlers.Entitlements
+	if pool != nil {
+		pageEnts = services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
+	}
+	protect := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspace(onboardingService,
+			handlers.WithEntitlement(pageEnts, render.AumDrafting, handlers.RequireWritable(h)))
+	}
+	// pages is protect without the read-only check, for pages that stay
+	// open when saving is blocked (data, billing, admin).
+	pages := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspace(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
 	}
 	// The command assistant (#565, #570) is on when a Claude API key is set.
 	assistantOn := pool != nil && os.Getenv("ANTHROPIC_API_KEY") != ""
@@ -525,7 +541,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
 		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget))
-		mux.Handle("POST /assistant/guide", protect(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
+		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
 	mux.Handle("GET /assistant/practice/", protect(practice))
@@ -728,7 +744,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// drafts stay reviewable after the month ends.
 		ents := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
 		aum := func(h http.Handler) http.Handler {
-			return protect(handlers.RequireFeature(ents, domain.FeatureAum, h))
+			return protectAPI(handlers.RequireFeature(ents, domain.FeatureAum, h))
 		}
 		addProduct.PhotoAI = true
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
@@ -808,14 +824,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		workspaceData = repository.NewWorkspaceDataStore(repository.New(pool))
 	}
-	dataHandler := handlers.RequireWorkspace(onboardingService, handlers.NewDataHandler(renderer, workspaceData, config.Location()))
+	dataHandler := pages(handlers.NewDataHandler(renderer, workspaceData, config.Location()))
 	mux.Handle("/data", dataHandler)
 	mux.Handle("/data/", dataHandler)
 	var auditStore handlers.AuditReader
 	if pool != nil {
 		auditStore = repository.NewAuditStore(repository.New(pool))
 	}
-	mux.Handle("/data/audit", handlers.RequireWorkspace(onboardingService, handlers.NewAuditHandler(renderer, auditStore, config.Location())))
+	mux.Handle("/data/audit", pages(handlers.NewAuditHandler(renderer, auditStore, config.Location())))
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
@@ -829,19 +845,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
 	}
 	billingHandler := withDeadline(stripeBudget, billingPage)
-	mux.Handle("/billing", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/billing", pages(billingHandler))
 	// In-app feedback (any signed-in user, even read-only) and the team's
 	// inbox (ADMIN_EMAILS only).
 	feedback := handlers.NewFeedbackHandler(renderer, feedbackService)
 	feedback.Limit.WithStore(rateStore, "feedback")
-	feedbackHandler := handlers.RequireWorkspace(onboardingService, feedback)
+	feedbackHandler := pages(feedback)
 	mux.Handle("POST /feedback", feedbackHandler)
 	mux.Handle("/admin/feedback", feedbackHandler)
 	mux.Handle("/admin/feedback/", feedbackHandler)
-	mux.Handle("/billing/", handlers.RequireWorkspace(onboardingService, billingHandler))
+	mux.Handle("/billing/", pages(billingHandler))
 	mux.Handle("/stripe/webhook", withDeadline(stripeBudget, handlers.NewStripeWebhookHandler(billingService)))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
-	adminBilling := handlers.RequireWorkspace(onboardingService, handlers.NewAdminBillingHandler(renderer, billingService))
+	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
@@ -854,7 +870,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE event_type = 'workspace_created'), count(*) FILTER (WHERE event_type = 'first_paid_sale'), count(*) FILTER (WHERE event_type = 'in_person_plan_activated') FROM growth_conversion_events`).Scan(&counts[0], &counts[1], &counts[2])
 		return counts, err
 	}
-	adminOverview := handlers.RequireWorkspace(onboardingService, adminHandler)
+	adminOverview := pages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)

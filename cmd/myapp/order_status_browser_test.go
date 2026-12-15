@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,11 +27,7 @@ import (
 )
 
 func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -96,13 +91,21 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 	app := secureHandler(buildRoutes(render.NewRenderer(templates, false), pool), true)
 	// down drops the connection for status-page requests, as a phone with
 	// no signal would see; hits counts those requests.
-	var down atomic.Bool
+	var down, hold atomic.Bool
 	var hits atomic.Int64
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/shop/"+slug+"/order" {
 			hits.Add(1)
 			if down.Load() {
 				panic(http.ErrAbortHandler)
+			}
+			if hold.Load() {
+				// A stalled connection: no answer until the page gives up.
+				select {
+				case <-r.Context().Done():
+				case <-time.After(30 * time.Second):
+				}
+				return
 			}
 		}
 		app.ServeHTTP(w, r)
@@ -145,7 +148,7 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 	    reloads: !!document.querySelector("head > meta[http-equiv=refresh]"),
 	  };
 	})()`
-	var start, failed, accepted, cancelled shown
+	var start, failed, accepted, hung, recovered, cancelled shown
 	var hitsWhenDone int64
 	err = chromedp.Run(bctx,
 		chromedp.Navigate(base+firstPath),
@@ -156,7 +159,7 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 		// The connection fails: the order stays, marked as possibly old.
 		do(func() error { down.Store(true); return nil }),
 		checkNow,
-		chromedp.Poll(`!document.getElementById("order-stale").hidden`, nil),
+		chromedp.Poll(`!document.getElementById("order-stale").hidden && document.getElementById("order-stale").textContent !== ""`, nil),
 		chromedp.Evaluate(read, &failed),
 
 		// The connection is back and the store accepted the order.
@@ -167,6 +170,18 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 		checkNow,
 		chromedp.Poll(`document.querySelector("h1").textContent === "Accepted" && document.getElementById("order-stale").hidden`, nil),
 		chromedp.Evaluate(read, &accepted),
+
+		// A request that hangs: the page gives up on its own (the limit is
+		// lowered here from its default of 15 seconds) and says so.
+		do(func() error { hold.Store(true); return nil }),
+		chromedp.Evaluate(`document.getElementById("order-status").setAttribute("data-timeout", "1500"); true`, nil),
+		checkNow,
+		chromedp.Poll(`document.getElementById("order-stale").textContent.includes("may be out of date")`, nil),
+		chromedp.Evaluate(read, &hung),
+		do(func() error { hold.Store(false); return nil }),
+		checkNow,
+		chromedp.Poll(`document.getElementById("order-stale").hidden`, nil),
+		chromedp.Evaluate(read, &recovered),
 
 		// The store declines it: a final state, so checking stops.
 		do(func() error {
@@ -189,6 +204,12 @@ func TestGuestOrderStatusSurvivesFailedChecks(t *testing.T) {
 	if failed.Heading != "Received" || !strings.Contains(failed.Text, "Green Tea") || !strings.Contains(failed.Text, "ORD-") ||
 		!strings.Contains(failed.Stale, "may be out of date") || !strings.Contains(failed.Stale, "Last checked at") {
 		t.Errorf("after a failed check the order should stay, marked as possibly out of date: %+v", failed)
+	}
+	if hung.Hidden || hung.Heading != "Accepted" || !strings.Contains(hung.Text, "Green Tea") || !strings.Contains(hung.Stale, "Last checked at") {
+		t.Errorf("a hung check should show the notice and keep the order: %+v", hung)
+	}
+	if recovered.Stale != "" || recovered.Heading != "Accepted" {
+		t.Errorf("a later check should clear the notice: %+v", recovered)
 	}
 	if accepted.Announce != "Order update: Accepted." || !strings.HasSuffix(accepted.Title, ": Accepted") || accepted.Stale != "" || accepted.Refresh != "60" {
 		t.Errorf("after recovery: %+v", accepted)
