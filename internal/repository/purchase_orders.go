@@ -56,6 +56,7 @@ var (
 	ErrSupplierInvoiceUsed = errors.New("that supplier invoice was already recorded")
 	ErrNoInventoryAccount  = errors.New("the books have no active inventory or accounts payable account")
 	ErrNoReorder           = errors.New("no product needs reordering")
+	ErrBillPeriodClosed    = errors.New("the books are closed for that date: record the bill on a later date")
 )
 
 const (
@@ -957,6 +958,9 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		}
 		if errors.Is(err, accounting.ErrAccount) {
 			return POBill{}, ErrNoInventoryAccount
+		}
+		if errors.Is(err, accounting.ErrPeriodClosed) {
+			return POBill{}, ErrBillPeriodClosed
 		}
 		return POBill{}, fmt.Errorf("post bill: %w", err)
 	}

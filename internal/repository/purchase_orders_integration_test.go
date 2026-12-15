@@ -854,3 +854,35 @@ func TestBillCannotExceedWhatWasReceived(t *testing.T) {
 	}
 	f.checkBooksBalance(t, f.ws, "after matching bills")
 }
+
+// Once the books are closed through a date, a bill dated in that period is
+// refused with a clear error and records nothing; a bill dated after it posts.
+func TestBillInClosedPeriodIsRefused(t *testing.T) {
+	f := newPOFixture(t, "ak05closed")
+	ctx := context.Background()
+	p := f.poProduct(t, "CLOSED", 0, 0, 0)
+	po := f.order(t, p, 4, 500)
+	if _, err := f.receive(po, 4, poKey("closed-recv"), f.actor); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().UTC()
+	if err := accounting.CloseBooks(ctx, f.pool, int64(f.ws.ID), int64(f.actor.ID), today); err != nil {
+		t.Fatalf("close books: %v", err)
+	}
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 2000, InvoiceRef: "C-1", On: today, Key: poKey("closed-bill")}, f.actor); !errors.Is(err, ErrBillPeriodClosed) {
+		t.Fatalf("a bill dated in a closed period = %v, want ErrBillPeriodClosed", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE workspace_id = $1`, f.ws.ID); n != 0 {
+		t.Fatalf("a refused bill left %d bill rows", n)
+	}
+	// Dated after the close, the same invoice is accepted.
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 2000, InvoiceRef: "C-1", On: today.AddDate(0, 0, 1), Key: poKey("closed-bill-2")}, f.actor); err != nil {
+		t.Fatalf("a bill dated after the close: %v", err)
+	}
+	// Receiving is stock, not books: it is never blocked by a closed period.
+	q := f.poProduct(t, "CLOSED2", 0, 0, 0)
+	po2 := f.order(t, q, 2, 100)
+	if _, err := f.receive(po2, 2, poKey("closed-recv-2"), f.actor); err != nil {
+		t.Fatalf("receiving with the books closed: %v", err)
+	}
+}
