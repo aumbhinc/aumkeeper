@@ -90,6 +90,17 @@ func TestPartialReturnsAcrossPacksAndDamage(t *testing.T) {
 	if got := returnStock(t, ctx, products, ws, soda.ID); got != 22 {
 		t.Fatalf("duplicate changed stock to %d", got)
 	}
+	// The recorded return reads back with what went back to stock.
+	reloaded, err := orders.GetOrder(ctx, ws, sales[0].ID)
+	if err != nil || len(reloaded.Reversals) != 1 {
+		t.Fatalf("reloaded: %+v, %v", reloaded.Reversals, err)
+	}
+	lines := reloaded.Reversals[0].Lines
+	if len(lines) != 2 ||
+		lines[0] != (domain.ReversalLine{ProductID: soda.ID, Name: stored.Items[0].Name, Quantity: 1, Restocked: true}) ||
+		lines[1] != (domain.ReversalLine{ProductID: soda.ID, Name: stored.Items[1].Name, Quantity: 1, Restocked: false}) {
+		t.Fatalf("recorded return lines = %+v", lines)
+	}
 
 	// After that partial return only one can is left to return, so
 	// returning two is refused rather than refunding more than was paid.

@@ -19,6 +19,17 @@ type SaleReversal struct {
 	Tenders      []ReversalTender
 	Quote        bool
 	Confirmation string
+	// Lines lists what a recorded reversal returned, read back with the
+	// order so the receipt can show which items went back to stock (#447).
+	Lines []ReversalLine
+}
+
+// ReversalLine is one returned item of a recorded reversal.
+type ReversalLine struct {
+	ProductID int
+	Name      string
+	Quantity  int
+	Restocked bool
 }
 
 type ReturnItem struct {

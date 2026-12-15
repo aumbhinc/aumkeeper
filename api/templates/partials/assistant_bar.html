@@ -1,24 +1,28 @@
 {{/*
-assistant_bar: Aum on the dashboard, the command bar (issues 570, 604).
+assistant_bar: Aum on the dashboard, the command bar (issues 566, 570, 604).
 
   {{ template "assistant_bar" .Dashboard }}
 
 Type or dictate a sale, a delivery or a profit question. Dictated words land
 in the text box and are never sent until the owner presses Send, so they can
 be corrected first. Without a microphone (or permission) the text box works
-the same. Results come from POST /assistant/command (docs/assistant.md); the
+the same. Owners and admins can also photograph a supplier invoice: it is
+read by POST /assistant/invoice-photo into lines they correct beside the
+photo, then sent as invoice text. Results come from POST /assistant/command (docs/assistant.md); the
 script is /static/js/assistant.js.
 */}}
 {{ define "assistant_bar" }}
-<link rel="stylesheet" href="/static/css/assistant.css?v=3">
+<link rel="stylesheet" href="/static/css/assistant.css?v=4">
 <section class="ak-ask" id="aum" aria-labelledby="ak-ask-h" data-assistant data-endpoint="/assistant/command">
   <h2 id="ak-ask-h" class="ak-ask-h">{{ icon "message" }}Aum</h2>
   <form class="ak-ask-form" novalidate>
     <label class="ak-label" for="ak-ask-text">What do you need?</label>
     <textarea id="ak-ask-text" class="ak-input" name="text" rows="2" maxlength="500" autocomplete="off" autocapitalize="sentences" enterkeyhint="send" aria-describedby="ak-ask-hint ak-ask-mic-status"></textarea>
-    <p id="ak-ask-hint" class="ak-hint">Type, or tap Speak and check the words before you send. Enter sends; Shift+Enter starts a new line.</p>
+    <p id="ak-ask-hint" class="ak-hint">Type, or tap Speak and check the words before you send.{{ if .CanManage }} For a delivery, tap Invoice photo.{{ end }} Enter sends; Shift+Enter starts a new line.</p>
     <p id="ak-ask-mic-status" class="ak-mic-status" role="status" aria-live="polite"></p>
     <div class="ak-actions">
+      {{ if .CanManage }}<button type="button" class="ak-btn ak-photo" data-photo-endpoint="/assistant/invoice-photo">{{ icon "camera" }}<span>Invoice photo</span></button>
+      <input type="file" class="ak-photo-file" accept="image/jpeg,image/png,image/gif,image/webp" capture="environment" hidden aria-hidden="true" tabindex="-1">{{ end }}
       <button type="button" class="ak-btn ak-mic" aria-pressed="false" hidden>{{ icon "mic" }}<span class="ak-mic-label">Speak</span></button>
       <button type="submit" class="ak-btn ak-send">Send</button>
     </div>
@@ -33,5 +37,5 @@ script is /static/js/assistant.js.
   <div class="ak-result" aria-live="polite" tabindex="-1"></div>
   {{ if .CanManage }}<p class="ak-hint"><a href="/assistant/practice/">Practice sales and invoice scans</a> with sample data.</p>{{ end }}
 </section>
-<script src="/static/js/assistant.js?v=3" defer></script>
+<script src="/static/js/assistant.js?v=4" defer></script>
 {{ end }}

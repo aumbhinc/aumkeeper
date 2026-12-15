@@ -249,6 +249,11 @@ func screenshotScreens(base string) []screen {
 		{Name: "empty-dashboard", Group: "owner", As: "empty", Path: "/dashboard", Heading: "Good"},
 		{Name: "empty-products", Group: "owner", As: "empty", Path: "/products", Heading: "products"},
 		{Name: "empty-orders", Group: "owner", As: "empty", Path: "/orders", Heading: "orders"},
+		{Name: "empty-add-product-from-sale", Group: "owner", As: "empty", Path: "/addproduct?next=order", Heading: "Add product",
+			Note: "first product, opened from New sale: name, price, stock and cost first"},
+		{Name: "empty-add-product-from-sale-validation", Group: "owner", As: "empty", Path: "/addproduct?next=order", Heading: "Add product",
+			Steps: []chromedp.Action{chromedp.SetValue(`#name`, "Breakfast tea", chromedp.ByQuery), submit(`main.product-form form`)},
+			Note:  "saved with no price or stock: both errors in the first card, typed name kept"},
 
 		// Staff member.
 		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "My day"},

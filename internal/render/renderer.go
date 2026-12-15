@@ -793,7 +793,7 @@ type OrderReceipt struct {
 	// is the refund including tax, before anything is recorded (#447).
 	QuoteLines       []ReturnLine
 	QuoteTotal       float64
-	Reversals        []InvoicePaymentRow
+	Reversals        []ReceiptReversal
 	ReversalRecorded bool
 	ReversalError    string
 }
@@ -811,6 +811,19 @@ type ReturnLine struct {
 	Name     string
 	Quantity int
 	Restock  bool
+	// Href links a recorded line to the product, whose stock history
+	// shows the return; empty while a return is only under review.
+	Href string
+}
+
+// ReceiptReversal is a recorded refund or void on a receipt, with the
+// items it returned and whether each went back to stock (#447).
+type ReceiptReversal struct {
+	Date   string
+	Method string
+	Amount float64
+	Note   string
+	Lines  []ReturnLine
 }
 
 // OrderRow is one order in the list and detail panel.

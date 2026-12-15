@@ -152,6 +152,7 @@ func (r *accountRepository) ConsumeLoginToken(ctx context.Context, hash []byte, 
 }
 
 // ConsumeLoginTokenAndCreateSession ensures an unusable session cannot burn a login link.
+// A successful sign-in also ends the user's other unused links.
 // The data-modifying CTEs belong to one PostgreSQL statement: either the link
 // consumption, email verification and session insertion all succeed, or none do.
 func (r *accountRepository) ConsumeLoginTokenAndCreateSession(ctx context.Context, linkHash, sessionHash []byte, now, sessionExpires time.Time) (domain.User, error) {
@@ -170,6 +171,12 @@ func (r *accountRepository) ConsumeLoginTokenAndCreateSession(ctx context.Contex
 			INSERT INTO sessions (user_id, token_hash, expires_at)
 			SELECT id, $2, $4 FROM verified
 			RETURNING user_id
+		), others AS (
+			-- Signing in ends the person's other unused links, so an
+			-- older email that was forwarded or leaked can't be used later.
+			UPDATE login_tokens SET used_at = $3
+			WHERE user_id IN (SELECT user_id FROM issued)
+			  AND used_at IS NULL AND token_hash <> $1
 		)
 		SELECT v.id, v.email, v.full_name, v.email_verified_at, v.created_at
 		FROM verified v JOIN issued s ON s.user_id = v.id
@@ -203,7 +210,11 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		wsAt                                *time.Time
 		subStatus, subPlan                  *string
 		subTrialEnds                        *time.Time
+		pinned                              *int
 	)
+	// A session stays with the business it first opened (#547): once
+	// pinned, only that membership counts, and the session ends if the
+	// membership is gone, rather than moving into another business.
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
 		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.created_by, w.created_at,
@@ -211,23 +222,25 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
 		       -- is treated as on a trial from when it was created.
-		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval)
+		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval),
+		       s.workspace_id
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
 			SELECT w.*, m.role FROM workspace_members m
 			JOIN workspaces w ON w.id = m.workspace_id
-			WHERE m.user_id = u.id
+			WHERE m.user_id = u.id AND (s.workspace_id IS NULL OR m.workspace_id = s.workspace_id)
 			ORDER BY m.created_at, w.id
 			LIMIT 1
 		) w ON TRUE
 		LEFT JOIN subscriptions sub ON sub.workspace_id = w.id
-		WHERE s.token_hash = $1 AND s.expires_at > $2
+		WHERE s.token_hash = $1 AND s.expires_at > $2 AND (s.workspace_id IS NULL OR w.id IS NOT NULL)
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsBy, &wsAt,
 		&a.Role,
 		&subStatus, &subPlan, &subTrialEnds,
+		&pinned,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, ErrNotFound
@@ -251,6 +264,12 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 			ws.Subscription.TrialEndsAt = *subTrialEnds
 		}
 		a.Workspace = &ws
+		if pinned == nil {
+			// First use with a business: pin it. A failed write only means
+			// it is pinned on the next request instead, so it doesn't fail
+			// this one.
+			_, _ = r.repos.DB.Exec(ctx, `UPDATE sessions SET workspace_id = $2 WHERE token_hash = $1 AND workspace_id IS NULL`, hash, ws.ID)
+		}
 	}
 	return a, nil
 }

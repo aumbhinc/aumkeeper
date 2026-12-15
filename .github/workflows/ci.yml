@@ -46,56 +46,52 @@ jobs:
       - name: Build
         run: go build -o /dev/null ./cmd/myapp
 
+  staging:
+    name: Deploy to staging
+    needs: test
+    # Every merge goes to staging first (#612): its own app and database,
+    # migrations, smoke check, rollback. Off until the owner creates staging
+    # and sets the repository variable STAGING_ENABLED=true (docs/staging.md).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STAGING_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-fly.yml
+    with:
+      environment: staging
+      base-url: https://aumkeeper-staging.fly.dev
+      fly-config: fly.staging.toml
+      machines: 1
+    secrets:
+      fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
+      smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}
+      alert-emails: ${{ secrets.ALERT_EMAILS }}
+      smtp-host: ${{ secrets.SMTP_HOST }}
+      smtp-port: ${{ secrets.SMTP_PORT }}
+      smtp-username: ${{ secrets.SMTP_USERNAME }}
+      smtp-password: ${{ secrets.SMTP_PASSWORD }}
+      mail-from: ${{ secrets.MAIL_FROM }}
+
   deploy:
     name: Deploy to Fly
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    concurrency: deploy-production
-    env:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: superfly/flyctl-actions/setup-flyctl@master
-      - name: Deploy
-        run: |
-          if [ -z "$FLY_API_TOKEN" ]; then
-            echo "::error::FLY_API_TOKEN secret not set; deployment cannot proceed"
-            exit 1
-          fi
-          # Count failed requests while the deploy runs (#607): with two
-          # machines and a rolling deploy there should be none.
-          (
-            while [ ! -f /tmp/deploy-done ]; do
-              code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 https://aumkeeper.com/healthz || true)
-              echo "$(date -u +%H:%M:%S) ${code:-000}" >> /tmp/deploy-probe.log
-              sleep 1
-            done
-          ) &
-          probe=$!
-          if flyctl deploy --remote-only; then status=0; else status=$?; fi
-          touch /tmp/deploy-done
-          wait "$probe" || true
-          exit "$status"
-      - name: Keep two machines running
-        # No-op when two already run; creates the second one the first time.
-        run: flyctl scale count 2 --process-group app --region dfw --yes
-      - name: Report requests during the deploy
-        if: always()
-        run: |
-          [ -f /tmp/deploy-probe.log ] || exit 0
-          total=$(wc -l < /tmp/deploy-probe.log)
-          failed=$(grep -cv ' 200$' /tmp/deploy-probe.log || true)
-          {
-            echo "### Requests during the deploy"
-            echo "$failed of $total health requests failed."
-            if [ "$failed" -gt 0 ]; then echo; echo '```'; grep -v ' 200$' /tmp/deploy-probe.log | head -50; echo '```'; fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$failed" -gt 0 ]; then
-            echo "::warning::$failed of $total health requests failed during the deploy"
-          fi
-      - name: Verify public production health
-        run: |
-          for path in /healthz /readyz /; do
-            curl --fail --silent --show-error --max-time 15 --retry 5 --retry-all-errors --retry-delay 5 --output /dev/null "https://aumkeeper.com$path"
-          done
+    needs: [test, staging]
+    # Production is promoted only after staging passed, or when staging is
+    # not set up yet (skipped).
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' &&
+      (needs.staging.result == 'success' || needs.staging.result == 'skipped')
+    # Deploy, smoke check (/readyz, home, sign-in form, a signed-in page) and
+    # roll back automatically on failure (#613, docs/deploy-smoke.md).
+    uses: ./.github/workflows/deploy-fly.yml
+    with:
+      environment: production
+      base-url: https://aumkeeper.com
+      fly-config: fly.toml
+      machines: 2
+    secrets:
+      fly-api-token: ${{ secrets.FLY_API_TOKEN }}
+      smoke-session: ${{ secrets.SMOKE_SESSION }}
+      alert-emails: ${{ secrets.ALERT_EMAILS }}
+      smtp-host: ${{ secrets.SMTP_HOST }}
+      smtp-port: ${{ secrets.SMTP_PORT }}
+      smtp-username: ${{ secrets.SMTP_USERNAME }}
+      smtp-password: ${{ secrets.SMTP_PASSWORD }}
+      mail-from: ${{ secrets.MAIL_FROM }}
