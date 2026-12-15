@@ -296,8 +296,8 @@ func TestHistoricalInvoiceGetsOpeningOnce(t *testing.T) {
 	// $200 was owed before the new payments (284 - 84). Two new $100
 	// payments (the repeat posted nothing) leave A/R at zero, never below.
 	b := f.codeBalances(t, f.ws.ID)
-	if b["1100"] != 20000 || b["1150"] != 0 || b["3150"] != -20000 || b["4090"] != 0 || b["2130"] != 0 {
-		t.Errorf("books %v, want cash 20000, A/R 0, retained earnings 20000 credit, no revenue", b)
+	if b["1100"] != 20000 || b["1150"] != 0 || b["3190"] != -20000 || b["4090"] != 0 || b["2130"] != 0 {
+		t.Errorf("books %v, want cash 20000, A/R 0, opening balance equity 20000 credit, no revenue", b)
 	}
 	f.trialBalanced(t)
 }
@@ -355,4 +355,32 @@ func TestInvoicePaymentLeavesOtherWorkspaceUntouched(t *testing.T) {
 	if n := f.countJournals(t, f.other.ID); n != 0 {
 		t.Errorf("other workspace has %d journals after a refused payment", n)
 	}
+}
+
+func TestVoidReversesOpeningEntry(t *testing.T) {
+	f := newPayKeyFixtureAs(t, true)
+	ctx := context.Background()
+	if _, err := f.pay(100, "form-key-voidopen01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.DeletePayment(ctx, f.ws.ID, f.inv.ID, f.paymentID(t)); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.codeBalances(t, f.ws.ID); b["1150"] != 28400 || b["3190"] != -28400 {
+		t.Fatalf("before void %v, want the opening entry standing", b)
+	}
+	if err := f.repo.SetStatus(ctx, f.ws.ID, f.inv.ID, domain.InvoiceStatusVoid, f.day); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.codeBalances(t, f.ws.ID); len(b) != 0 {
+		t.Errorf("after void %v, want A/R and equity back to zero", b)
+	}
+	journals := f.countJournals(t, f.ws.ID)
+	if err := f.repo.SetStatus(ctx, f.ws.ID, f.inv.ID, domain.InvoiceStatusVoid, f.day); !errors.Is(err, ErrStatusChange) {
+		t.Errorf("second void: %v", err)
+	}
+	if n := f.countJournals(t, f.ws.ID); n != journals {
+		t.Errorf("second void posted: journals %d -> %d", journals, n)
+	}
+	f.trialBalanced(t)
 }

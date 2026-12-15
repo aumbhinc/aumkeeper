@@ -154,7 +154,7 @@ func invoiceOpeningSource(invoiceID int) string {
 // invoice issued before issue journals existed has no receivable in the
 // books, so a payment would take receivables negative. At its first new
 // payment it gets one opening entry for what it still owed before this
-// payment: Dr 1150 / Cr 3150 retained earnings, dated the payment's day.
+// payment: Dr 1150 / Cr 3190 opening balance equity, dated the payment's day.
 // Revenue and tax for the sale are not posted: they belong to periods
 // before the books held invoices. Payments recorded before this shipped
 // have no journal, which is why the owed balance, not the invoice amount,
@@ -189,14 +189,14 @@ func ensureInvoiceOpening(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO accounting_accounts (workspace_id,code,name,account_group,normal_side)
-		VALUES ($1,'3150','Retained earnings',3,'credit') ON CONFLICT (workspace_id,code) DO NOTHING`, workspaceID); err != nil {
+		VALUES ($1,'3190','Opening balance equity',3,'credit') ON CONFLICT (workspace_id,code) DO NOTHING`, workspaceID); err != nil {
 		return err
 	}
 	var equity int64
 	if err := tx.QueryRow(ctx, `
-		SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '3150' AND account_group = 3 AND normal_side = 'credit' AND active`,
+		SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '3190' AND account_group = 3 AND normal_side = 'credit' AND active`,
 		workspaceID).Scan(&equity); err != nil {
-		return fmt.Errorf("resolve account 3150: %w", err)
+		return fmt.Errorf("resolve account 3190: %w", err)
 	}
 	if _, err := accounting.PostEntry(ctx, tx, accounting.Journal{
 		WorkspaceID: int64(workspaceID), Date: day, SourceKey: invoiceOpeningSource(invoiceID),
@@ -209,12 +209,20 @@ func ensureInvoiceOpening(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID
 	return nil
 }
 
-// reverseInvoiceIssued posts the mirror of an invoice's issue journal as
-// the invoice is voided, only if that journal exists.
+// reverseInvoiceIssued posts the mirror of an invoice's issue journal and
+// of its opening entry, as the invoice is voided, each only if it exists.
 func reverseInvoiceIssued(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, day time.Time, actorID int) error {
+	if err := mirrorInvoiceJournal(ctx, tx, workspaceID, invoiceID, day, actorID, invoiceIssueSource(invoiceID), invoiceIssueReversalSource(invoiceID)); err != nil {
+		return err
+	}
+	return mirrorInvoiceJournal(ctx, tx, workspaceID, invoiceID, day, actorID, invoiceOpeningSource(invoiceID),
+		fmt.Sprintf("invoice-ar-opening-reversal:%d", invoiceID))
+}
+
+func mirrorInvoiceJournal(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, day time.Time, actorID int, source, reversal string) error {
 	var journalID int64
 	err := tx.QueryRow(ctx, `SELECT id FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted`,
-		workspaceID, invoiceIssueSource(invoiceID)).Scan(&journalID)
+		workspaceID, source).Scan(&journalID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -235,7 +243,7 @@ func reverseInvoiceIssued(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID
 		return err
 	}
 	if _, err := accounting.PostEntry(ctx, tx, accounting.Journal{
-		WorkspaceID: int64(workspaceID), Date: day, SourceKey: invoiceIssueReversalSource(invoiceID),
+		WorkspaceID: int64(workspaceID), Date: day, SourceKey: reversal,
 		Description: fmt.Sprintf("Invoice %d voided", invoiceID), Lines: lines, PostedBy: int64(actorID), Reverses: journalID,
 	}); err != nil {
 		return fmt.Errorf("invoice void journal: %w", err)
