@@ -139,11 +139,19 @@ func TestRestoreDrill(t *testing.T) {
 
 	// Before the backup, per business: one order fully emailed, one whose
 	// confirmation was claimed by a worker that then died, one still queued.
+	//
+	// The worker is not scoped to a business: one RunOnce drains every
+	// workspace's queue. So the worker runs only while seeding the sent and
+	// uncertain emails, and is stopped before any email is left queued;
+	// otherwise a later business's run sends an earlier one's queued mail
+	// and the backup no longer holds a queue to resume. A real restore
+	// drill likewise snapshots and backs up with the workers stopped.
 	sentMail := &fakeMailer{}
 	srcSender := &Sender{DB: src, Mail: sentMail, BaseURL: "https://app.test", Now: func() time.Time { return time.Now().Add(time.Second) }}
-	queued := map[int][]string{} // workspace → recipients still queued
+	tags := map[int]string{}
 	for i, s := range shops {
 		tag := string(rune('p' + i))
+		tags[s.ws] = tag
 		mustPlace(s, tag+"1", tag+"1@guest.test")
 		if _, err := srcSender.RunOnce(ctx); err != nil {
 			t.Fatal(err)
@@ -156,6 +164,12 @@ func TestRestoreDrill(t *testing.T) {
 		if _, err := repository.ClaimPickupMail(ctx, src, s.ws, uncertain.ID, repository.PickupEventReceived, time.Now()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Workers stopped from here to the backup: nothing runs RunOnce on src
+	// again, so these emails stay queued in the dump.
+	queued := map[int][]string{} // workspace → recipients still queued
+	for _, s := range shops {
+		tag := tags[s.ws]
 		mustPlace(s, tag+"3", tag+"3@guest.test")
 		queued[s.ws] = []string{s.owner, tag + "3@guest.test"}
 	}
