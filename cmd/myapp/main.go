@@ -352,6 +352,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
+	if orderService != nil {
+		onboardingHandler.TaxRates = orderService
+	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()

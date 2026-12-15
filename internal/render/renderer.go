@@ -1188,6 +1188,7 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
 }
 
 // TimesheetView is everything the weekly timesheet page renders.

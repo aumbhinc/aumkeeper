@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,6 +77,23 @@ type WorkspaceInput struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
+}
+
+// ParseSalesTaxRate reads a sales tax rate as an owner types it ("8.25",
+// "8.25%"). Blank means not set (set is false): AumKeeper never guesses a
+// rate. Anything else must be a number from 0 to domain.MaxSalesTaxRate,
+// or ErrTaxRate.
+func ParseSalesTaxRate(s string) (rate float64, set bool, err error) {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%"))
+	if s == "" {
+		return 0, false, nil
+	}
+	v, perr := strconv.ParseFloat(s, 64)
+	if perr != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > domain.MaxSalesTaxRate {
+		return 0, false, ErrTaxRate
+	}
+	return v, true, nil
 }
 
 // ValidationErrors maps a form field name to a message.
@@ -293,6 +312,9 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 	}
 	if in.State != "" && !contains(USStates, in.State) {
 		errs["state"] = "Choose a state."
+	}
+	if _, _, err := ParseSalesTaxRate(in.SalesTaxRate); err != nil {
+		errs["salesTaxRate"] = fmt.Sprintf("Enter a rate from 0 to %d, such as 8.25, or leave it blank.", domain.MaxSalesTaxRate)
 	}
 	if len(errs) > 0 {
 		return domain.Workspace{}, errs
