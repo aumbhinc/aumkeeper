@@ -45,14 +45,15 @@ func (m *lockedMailer) last() (mail.Message, bool) {
 	return m.sent[len(m.sent)-1], true
 }
 
-// TestFirstSaleJourneyInBrowser is the repeatable regression check for the
-// critical path in issue 537: a brand-new merchant, with no seeded data,
-// goes from the sign-up form to a first receipt in a real browser. The
+// TestSignupToFirstReceiptInBrowser covers the start of the issue 537 path
+// that TestFirstSaleJourneyInBrowser (a set-up business, phone then keyboard)
+// does not: a brand-new merchant, with no seeded data, signs up on the home
+// page, opens the emailed link and sets up the business in a real browser,
+// then goes on to a first receipt. The
 // journey is interrupted twice (a fresh browser with the same session, as
 // after closing the tab) and resumes on another screen size. Each step's
-// time is logged, so the run doubles as the audit's evidence
-// (docs/first-sale-journey-audit.md).
-func TestFirstSaleJourneyInBrowser(t *testing.T) {
+// time is logged.
+func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	chrome := chromePath()
 	if dbURL == "" || chrome == "" {
