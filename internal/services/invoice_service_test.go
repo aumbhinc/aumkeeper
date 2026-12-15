@@ -140,14 +140,19 @@ func TestRecordPaymentValidation(t *testing.T) {
 	}
 
 	for name, in := range map[string]PaymentInput{
-		"amount":  {Amount: 0, Method: domain.PayCash},
-		"paid_on": {Amount: 5, Method: domain.PayCash, PaidOn: today.AddDate(0, 0, 1)},
-		"method":  {Amount: 5, Method: "barter"},
+		"amount":      {Amount: 0, Method: domain.PayCash},
+		"paid_on":     {Amount: 5, Method: domain.PayCash, PaidOn: today.AddDate(0, 0, 1)},
+		"method":      {Amount: 5, Method: "barter"},
+		"request_key": {Amount: 5, Method: domain.PayCash, RequestKey: "short"},
 	} {
 		var pe PaymentErrors
 		if _, err := svc.RecordPayment(ctx, 1, 7, by, in); !errors.As(err, &pe) || pe[name] == "" {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+
+	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 5, Method: domain.PayCash, RequestKey: "form-key-0000007a"}); err != nil || repo.payment.RequestKey != "form-key-0000007a" {
+		t.Errorf("request key not passed on: %+v %v", repo.payment, err)
 	}
 
 	repo.err = repository.ErrOverpayment
