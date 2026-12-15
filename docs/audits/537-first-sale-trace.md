@@ -8,7 +8,7 @@ Trace of the current build (main at 5c80c43). All records are synthetic; tests r
 |---|---|---|---|
 | 1a | Authentication, business selection | Supported | `TestNewOwnerFirstCashSale` (emailed link, one session, replay rejected, one business per owner). Setup sent twice keeps one business: `TestNewWorkspaceHasNoSeededData`. |
 | 1b | Time zone, tax | Supported | Zone asked at setup (#830): `TestOnboardingSavesTheBusinessTimeZone`. Optional tax rate at setup (#727) and on New sale: `TestNewOwnerFirstCashSale`. |
-| 1c | Currency | By design, owner to confirm | No currency setting. Every amount is US dollars (`render.USD`, `formatUSD` in `api/templates.go`). Not a defect for the US launch scope; any other currency is a missing capability. Tracked in the gap issue below. |
+| 1c | Currency | By design, owner to confirm | No currency setting. Every amount is US dollars (`render.USD`, `formatUSD` in `api/templates.go`). Not a defect for the US launch scope; any other currency is a missing capability. Tracked in #834. |
 | 1d | Redundant fields | Recorded | Setup asks for name, business name and state (required: names only). Business type, team size, state, tax rate and time zone are optional and each has a "skip" path. No field was found that asks for something the product already knows. |
 | 2 | Tracked product with opening stock and price, right register, not publicly listed | Supported | `TestFirstSaleJourneyInBrowser`, `TestSignupToFirstReceiptInBrowser` (asserts `online_published` is 0). |
 | 3a | Sale, receipt, remaining stock, first-sale note, dashboard | Supported | `TestNewOwnerFirstCashSale`: receipt, stock 5 to 4, first-sale note once, dashboard figures. |
