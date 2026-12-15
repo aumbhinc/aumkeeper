@@ -129,7 +129,7 @@ func writeStatementCSV(w http.ResponseWriter, c domain.Customer, st domain.Custo
 		if l.Cents >= 0 {
 			charge = csvCents(l.Cents)
 		} else {
-			reduction = csvCents(-l.Cents)
+			reduction = csvMagnitude(l.Cents)
 		}
 		_ = cw.Write([]string{l.Date.Format("2006-01-02"), statementDescription(l), charge, reduction, csvCents(l.Balance)})
 	}
@@ -141,11 +141,21 @@ func writeStatementCSV(w http.ResponseWriter, c domain.Customer, st domain.Custo
 // explicitly: dividing a negative amount under one dollar by 100 gives 0,
 // which would otherwise lose the minus sign (-5 must print "-0.05").
 func csvCents(c int64) string {
-	sign := ""
 	if c < 0 {
-		sign = "-"
+		return "-" + csvMagnitude(c)
 	}
-	return fmt.Sprintf("%s%d.%02d", sign, abs64(c)/100, abs64(c)%100)
+	return csvMagnitude(c)
+}
+
+// csvMagnitude formats the absolute value of c as dollars with two
+// decimals, without a sign. It negates in uint64, so math.MinInt64 does
+// not overflow back to a negative number.
+func csvMagnitude(c int64) string {
+	m := uint64(c)
+	if c < 0 {
+		m = -m
+	}
+	return fmt.Sprintf("%d.%02d", m/100, m%100)
 }
 
 func abs64(v int64) int64 {
