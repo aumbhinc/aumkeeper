@@ -578,7 +578,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   if (!form) return;
   const $ = id => document.getElementById(id);
   // The draft lives under this workspace and person, so another account on the
-  // same device never opens with it. The old shared key is dropped (#547).
+  // same device never opens with it. The old shared key is dropped (issue 547).
   const DRAFT = "aumkeeper.pos.draft." + (form.dataset.scope || "none");
   try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {}
   const MAX = 100000;
