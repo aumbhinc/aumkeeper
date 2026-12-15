@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,7 +31,15 @@ func GuideHandler(model GuideModel, budget *RateLimiter) http.HandlerFunc {
 			http.Error(w, "Invalid question", 400)
 			return
 		}
-		if !budget.Allow("all") {
+		// The daily budget is per business, so one business using it up never
+		// turns another away (#547). The route sits behind RequireFeature, which
+		// guarantees a workspace; the shared key is only a fallback for a handler
+		// wired without one.
+		key := "all"
+		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+			key = "ws:" + strconv.Itoa(acct.Workspace.ID)
+		}
+		if !budget.Allow(key) {
 			http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 			return
 		}

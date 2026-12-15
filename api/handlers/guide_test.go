@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
 
@@ -86,5 +87,28 @@ func TestAumEndpoints(t *testing.T) {
 	r.OK(rec, "home", &render.RenderData{})
 	if !strings.Contains(rec.Body.String(), `data-mode="public" data-ai="false" data-endpoint=""`) {
 		t.Error("PUBLIC_ASSISTANT=off should keep public questions local")
+	}
+}
+
+// One business using up the daily budget must not turn another away (#547).
+func TestGuideBudgetIsPerWorkspace(t *testing.T) {
+	g := new(guideStub)
+	h := GuideHandler(g, NewRateLimiter(1, time.Hour))
+	ask := func(wsID int) int {
+		req := httptest.NewRequest("POST", "/assistant/guide", strings.NewReader(`{"question":"test"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(WithAccount(req.Context(), domain.Account{Workspace: &domain.Workspace{ID: wsID}}))
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		return rec.Code
+	}
+	if c := ask(1); c != 200 {
+		t.Fatalf("first ask from A: %d", c)
+	}
+	if c := ask(1); c != 429 {
+		t.Fatalf("A's second ask should hit its budget, got %d", c)
+	}
+	if c := ask(2); c != 200 {
+		t.Fatalf("B must not share A's budget, got %d", c)
 	}
 }
