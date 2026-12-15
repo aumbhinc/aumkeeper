@@ -774,7 +774,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
-		executions := aum(http.HandlerFunc(toolsHandler.ServeExecution))
+		// Status and cancel stay available after the month ends so a
+		// business can still see and stop its own request; the executor
+		// checks membership on every call.
+		executions := protectAPI(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeExecution)))
 		mux.Handle("GET /assistant/executions/{key}", executions)
 		mux.Handle("POST /assistant/executions/{key}/{action}", executions)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))

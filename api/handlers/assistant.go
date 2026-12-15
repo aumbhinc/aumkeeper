@@ -126,10 +126,17 @@ func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.
 	raw, _ := json.Marshal(in)
 	ex, err := h.Exec.Execute(r.Context(), actor, aum.ToolRecordSale, key, raw)
 	if err != nil {
-		if !errors.Is(err, aum.ErrDenied) {
+		switch {
+		case errors.Is(err, aum.ErrKeyReused), errors.Is(err, aum.ErrBadKey):
+			// Retrying the same key can never work, and the message must
+			// not say whose request holds it.
+			fail(false, "That request code can't be used. Send the command again without it.")
+		case errors.Is(err, aum.ErrDenied):
+			fail(false, "Could not keep that draft.")
+		default:
 			log.Printf("⚠️ assistant: record_sale (workspace %d): %v", actor.WorkspaceID, err)
+			fail(true, "Could not keep that draft. Try again.")
 		}
-		fail(!errors.Is(err, aum.ErrDenied), "Could not keep that draft. Try again.")
 		return
 	}
 	reply.Execution = &ex
@@ -142,8 +149,26 @@ func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.
 		fail(true, "Could not keep that draft. Try again.")
 		return
 	}
-	reply.Draft = &out.Draft
+	pv := out.Draft
 	reply.Message = "Check this sale, fix anything, then confirm. Nothing is recorded until you do."
+	if ex.Replayed && h.Drafts != nil {
+		// A retried command shows the draft as it is now, so a sale that
+		// was since recorded or cancelled never looks reviewable.
+		fresh, err := h.Drafts.Preview(r.Context(), actor.WorkspaceID, pv.ID)
+		if err != nil {
+			log.Printf("⚠️ assistant: replayed draft %d (workspace %d): %v", pv.ID, actor.WorkspaceID, err)
+			fail(true, "Could not load that draft. Try again.")
+			return
+		}
+		pv = fresh
+		switch pv.Status {
+		case "posted":
+			reply.Message = "Sale recorded."
+		case "cancelled":
+			reply.Message = "Draft cancelled. Nothing was recorded."
+		}
+	}
+	reply.Draft = &pv
 }
 
 // ServeDraft handles a sale draft's review (#569, #567):

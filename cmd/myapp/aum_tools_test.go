@@ -154,6 +154,50 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		}
 	})
 
+	t.Run("a key collision between members does not loop or reveal", func(t *testing.T) {
+		colleague := newAccount(t, ctx, pool, "colleague@tools.example")
+		if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, colleague.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		colleague.Workspace, colleague.Role = owner.Workspace, domain.RoleMember
+		// colleague's own workspace from newAccount is irrelevant: the session names ws.
+		h := handlers.NewAssistantHandler(&assistant.Router{
+			Model:   fixedInterpreter{`{"intent":"record_sale","question":"","sale":{"lines":[{"product":"green tea","quantity":1}],"customer":"","payment":"cash"},"invoice":{"supplier":"","lines":[]},"period":""}`},
+			Catalog: products,
+		})
+		h.Drafts, h.Exec = drafts, exec
+		send := func(acct domain.Account) map[string]any {
+			req := httptest.NewRequest("POST", "/assistant/command", strings.NewReader(`{"text":"sell 1 green tea for cash"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "shared-key-0001")
+			req = req.WithContext(handlers.WithAccount(req.Context(), acct))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			var out map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			return out
+		}
+		if r := send(owner); r["kind"] != "sale_draft" {
+			t.Fatalf("owner = %v", r)
+		}
+		r := send(colleague)
+		if r["kind"] != "error" || r["retry"] == true || r["draft"] != nil || r["execution"] != nil {
+			t.Fatalf("collision = %v", r)
+		}
+	})
+
+	t.Run("cancel says it cannot recall started work", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `INSERT INTO aum_executions (workspace_id, requested_by, tool, idempotency_key, input_hash, input, status, attempts, lease_until)
+			VALUES ($1, $2, 'record_sale', 'running-key-01', 'h', '{}', 'running', 1, NOW() + interval '1 minute')`, ws, owner.User.ID); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		code, res := call(owner, "POST", "/assistant/executions/running-key-01/cancel", "", "")
+		note, _ := res["note"].(string)
+		if code != 200 || res["status"] != "cancelled" || !strings.Contains(note, "may still have been saved") {
+			t.Fatalf("cancel = %d %v", code, res)
+		}
+	})
+
 	t.Run("a command's sale draft leaves a durable record", func(t *testing.T) {
 		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws)
 		h := handlers.NewAssistantHandler(&assistant.Router{
@@ -187,6 +231,21 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		}
 		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws); n != before+1 {
 			t.Fatalf("records = %d, want %d", n, before+1)
+		}
+		// A replay shows the draft as it is now: cancel it, retry, and the
+		// bar must not show it as reviewable.
+		id := int(first["draft"].(map[string]any)["id"].(float64))
+		pv, err := drafts.Preview(ctx, ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := drafts.Cancel(ctx, ws, id, pv.Version); err != nil {
+			t.Fatal(err)
+		}
+		third := post("cmd-key-00001")
+		d := third["draft"].(map[string]any)
+		if d["status"] != "cancelled" || third["message"] != "Draft cancelled. Nothing was recorded." {
+			t.Fatalf("replay of a cancelled draft = %v", third)
 		}
 		// Without a key each command is its own request.
 		post("")

@@ -63,7 +63,23 @@ func (h *AumToolsHandler) ServeExecution(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
+	if err == nil && r.Method == http.MethodPost {
+		// Cancelling marks the request; it cannot recall work already
+		// started. Say so rather than imply nothing was saved.
+		writeJSON(w, http.StatusOK, struct {
+			aum.Result
+			Note string `json:"note,omitempty"`
+		}{res, cancelNote(res)})
+		return
+	}
 	h.reply(w, res, err)
+}
+
+func cancelNote(res aum.Result) string {
+	if res.Status != aum.StatusCancelled {
+		return ""
+	}
+	return "Marked cancelled. If the request had already started, a draft may still have been saved; check your drafts before relying on this. Nothing is recorded until a person confirms."
 }
 
 func toolActor(w http.ResponseWriter, r *http.Request) (aum.Actor, bool) {
