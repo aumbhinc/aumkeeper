@@ -2278,6 +2278,114 @@
       "tool": "",
       "autonomy": "none",
       "note": "Records the weekly review outcome and a continue, change or stop decision once."
+    },
+    {
+      "key": "POST /support",
+      "surface": "form",
+      "route": "POST /support",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Opens a support case for a customer or a sale. Records only; changes no sale and sends nothing."
+    },
+    {
+      "key": "POST /support/{}/notes",
+      "surface": "form",
+      "route": "POST /support/{id}/notes",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds a private staff note to a case. Never shown to customers."
+    },
+    {
+      "key": "POST /support/{}/assign",
+      "surface": "form",
+      "route": "POST /support/{id}/assign",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets a case's owner and due date."
+    },
+    {
+      "key": "POST /support/{}/status",
+      "surface": "form",
+      "route": "POST /support/{id}/status",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Marks a case waiting on the customer, or open again."
+    },
+    {
+      "key": "POST /support/{}/resolve",
+      "surface": "form",
+      "route": "POST /support/{id}/resolve",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Resolves a case with what was done. Issues no refund, credit or stock movement."
+    },
+    {
+      "key": "POST /support/{}/reopen",
+      "surface": "form",
+      "route": "POST /support/{id}/reopen",
+      "job": "customer-follow-up",
+      "service": "handlers.SupportHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reopens a resolved case; its history is kept."
+    },
+    {
+      "key": "POST /targets",
+      "surface": "form",
+      "route": "POST /targets",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves a draft sales or collections target for a period; saving the same measure and period again updates the draft and never duplicates. Never changes an approved target."
+    },
+    {
+      "key": "POST /targets/{}/approve",
+      "surface": "form",
+      "route": "POST /targets/{id}/approve",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approves a draft target once; approving again changes nothing."
+    },
+    {
+      "key": "POST /targets/{}/revise",
+      "surface": "form",
+      "route": "POST /targets/{id}/revise",
+      "job": "daily-reconciliation",
+      "service": "services.TargetService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Changes an approved target on purpose, with a reason that is recorded."
     }
   ]
 }

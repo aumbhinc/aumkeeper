@@ -685,6 +685,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /launch/days/{day}/action", launchHandler)
 		mux.Handle("POST /launch/review", launchHandler)
 	}
+	if pool != nil {
+		// Support cases: complaints, questions, returns and warranty (#460).
+		supportHandler := protect(handlers.NewSupportHandler(renderer, repository.NewSupportRepository(repository.New(pool))))
+		mux.Handle("GET /support", supportHandler)
+		mux.Handle("GET /support/new", supportHandler)
+		mux.Handle("POST /support", supportHandler)
+		mux.Handle("GET /support/{id}", supportHandler)
+		mux.Handle("POST /support/{id}/notes", supportHandler)
+		mux.Handle("POST /support/{id}/assign", supportHandler)
+		mux.Handle("POST /support/{id}/status", supportHandler)
+		mux.Handle("POST /support/{id}/resolve", supportHandler)
+		mux.Handle("POST /support/{id}/reopen", supportHandler)
+	}
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	var customerDocs *services.CustomerDocService
@@ -863,7 +876,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Accountant CSV export (#419). ACCOUNTANT_EXPORT_DISABLED=true turns it
 	// off without a deploy; it only reads, so turning it off loses nothing.
 	accountantExport := pool != nil && os.Getenv("ACCOUNTANT_EXPORT_DISABLED") != "true"
-	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)))
+	execHandler := handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)
+	if pool != nil {
+		// Targets against the real figures, for owners and admins (#465).
+		targetRepos := repository.New(pool)
+		targetService := services.NewTargetService(repository.NewTargetRepository(targetRepos), reportService, repository.NewTeamRepository(targetRepos))
+		execHandler.WithTargets(targetService)
+		targetsHandler := protect(handlers.NewTargetsHandler(renderer, targetService))
+		mux.Handle("GET /targets", targetsHandler)
+		mux.Handle("POST /targets", targetsHandler)
+		mux.Handle("POST /targets/{id}/approve", targetsHandler)
+		mux.Handle("POST /targets/{id}/revise", targetsHandler)
+	}
+	mux.Handle("/executive", protect(execHandler))
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}
