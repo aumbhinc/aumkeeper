@@ -65,12 +65,12 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .reverse .secondary{padding:0 10px}
 @media print{
   @page{margin:6mm}
-  body{background:#fff;color:#000}
+  body{background:var(--bg);color:var(--text)}
   .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab,.stock-link{display:none !important}
   body{margin-left:0 !important}
   .wrap{max-width:80mm;padding:0}
   .paper{box-shadow:none;padding:0;border-radius:0}
-  .r .off{color:#000}
+  .r .off{color:var(--text)}
 }
 </style>
 {{ template "app_meta" . }}
