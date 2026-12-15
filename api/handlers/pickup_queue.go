@@ -205,10 +205,11 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, accou
 // sends the version it showed and a stable event ID, so a stale page gets
 // "changed" and a repeated submit gets the earlier result.
 func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, account domain.Account, id int, action string) {
+	// A missing version can't match, but the order is still looked up
+	// first, so another business's ID answers 404 like any other.
 	version, err := strconv.Atoi(r.PostForm.Get("version"))
 	if err != nil || version < 0 {
-		h.redirect(w, r, id, "changed")
-		return
+		version = -1
 	}
 	estimate, _ := strconv.Atoi(r.PostForm.Get("estimate"))
 	_, err = h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{

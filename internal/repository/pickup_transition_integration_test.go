@@ -177,7 +177,7 @@ func TestPickupTransitionContract(t *testing.T) {
 	must(paid, PickupAction{Action: "ready", Version: 2, EventKey: key()})
 	var invoice int
 	if err := pool.QueryRow(ctx, `INSERT INTO invoices (workspace_id, order_id, number, issue_date, due_date, amount, amount_paid, status)
-		VALUES ($1, $2, 900000 + $2, CURRENT_DATE, CURRENT_DATE, 10, 10, 'paid') RETURNING id`, ws.ID, paid).Scan(&invoice); err != nil {
+		VALUES ($1, $2, $3, CURRENT_DATE, CURRENT_DATE, 10, 10, 'paid') RETURNING id`, ws.ID, paid, 900000+paid).Scan(&invoice); err != nil {
 		t.Fatal(err)
 	}
 	must(paid, PickupAction{Action: "collect", Version: 3, EventKey: key()})

@@ -259,19 +259,8 @@ var pickupMoves = map[string]struct {
 // Transition applies one step of the contract above.
 func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, orderID int, a PickupAction) (PickupResult, error) {
 	move, ok := pickupMoves[a.Action]
-	if !ok || len(a.EventKey) < 16 || len(a.EventKey) > 64 {
+	if !ok {
 		return PickupResult{}, ErrStatusChange
-	}
-	a.Reason = strings.TrimSpace(a.Reason)
-	switch {
-	case utf8.RuneCountInString(a.Reason) > 300:
-		return PickupResult{}, ErrPickupReason
-	case a.Action == "decline" && a.Reason == "":
-		return PickupResult{}, ErrPickupReason
-	case a.Action == "accept" && (a.EstimateMinutes < 1 || a.EstimateMinutes > 1440):
-		return PickupResult{}, ErrPickupReason
-	case a.Action == "collect" && a.AllowUnpaid && a.Reason == "":
-		return PickupResult{}, ErrPickupReason
 	}
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
@@ -287,6 +276,22 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	}
 	if err != nil {
 		return PickupResult{}, err
+	}
+	// Checked after the tenant lookup, so another business's order is
+	// always "not found", whatever else is wrong with the request.
+	if len(a.EventKey) < 16 || len(a.EventKey) > 64 {
+		return PickupResult{}, ErrStatusChange
+	}
+	a.Reason = strings.TrimSpace(a.Reason)
+	switch {
+	case utf8.RuneCountInString(a.Reason) > 300:
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "decline" && a.Reason == "":
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "accept" && (a.EstimateMinutes < 1 || a.EstimateMinutes > 1440):
+		return PickupResult{}, ErrPickupReason
+	case a.Action == "collect" && a.AllowUnpaid && a.Reason == "":
+		return PickupResult{}, ErrPickupReason
 	}
 	// A repeated submit of a step that already happened returns its result.
 	var prior PickupResult
