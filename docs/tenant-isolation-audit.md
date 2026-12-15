@@ -64,6 +64,22 @@ Gap found and fixed with this test: members could open `/executive`, which shows
 
 Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. `/data/time-zone` accepting a change from the owner after the trial ends is no longer a gap: since #730 every save keeps working on Free.
 
+## Background work after a role or plan change (#547)
+
+Work that runs without a request reads the person's role when it runs, not when it was queued or when they signed in.
+
+| Background work | Who it reaches or who may finish it | After demotion or removal | Test |
+|---|---|---|---|
+| Daily digest (overdue tasks, stock, overdue invoices) | current owners and admins | stops from the next run, including a digest waiting for a retry; a promoted member starts getting it; another business is unaffected | `TestBackgroundWorkFollowsRoleChanges` |
+| Invitations a person sent | — | cancelled when they are demoted or removed | `TestTeamInvitations` (demotion) |
+| Aum sale drafts waiting for approval | the approver; their role is reread inside the sale's transaction | refused; a draft whose author lost access can still be cancelled | `TestAssistantSaleDrafts` ("approval is bound to the person and their current role") |
+| Aum delegated actions | the stored role decides, not the session; an allowance given earlier is not replayed | denied | `TestDelegationDecideChecksStoredRole`, `TestAuthorizePreflightFailureAfterAllowedKey` |
+| Sale reversals | the role is reread and locked in the reversal's transaction | refused (`ErrReversalRole`) | `TestSaleReversalReconcilesFullRefund` (someone who is not an owner or admin there) |
+| Trial emails, reply-to on invoice reminders | the person who created the business (the owner, who can't be demoted or removed) | not affected by role changes | — |
+| Pickup store alert | the store's contact email, else the owner, fixed when the order is placed | not affected by role changes | `TestPickupMailQueue` |
+
+Open question for the owner (plan change, not a role gap): the daily digest goes only to businesses that are paying, retrying a payment or still in the trial (`DigestStore.Due`), so it stops when a trial ends without a plan, while automatic invoice reminders keep going on Free. Both predate #730. Whether each belongs to Free or to Intelligent's automation is undecided, so neither was changed here.
+
 ## Sessions, sign-in links and invitations (policy, #547 and #142)
 
 There are no passwords. The one-time email link is how people sign in and how they recover access.
