@@ -43,6 +43,32 @@ func RequireFeature(ents Entitlements, f domain.Feature, next http.Handler) http
 	})
 }
 
+// WithEntitlement reads the signed-in workspace's entitlement once per
+// request and puts it on the account in the context, so the pages it
+// renders can offer only what the server will allow (#761). It is the same
+// answer RequireFeature enforces; the page only shows it. It looks nothing
+// up when drafting is off, for store devices or without a workspace. A
+// failed lookup is logged and leaves the entitlement unset, so nothing
+// paid is offered (fail closed). Use inside RequireWorkspace.
+func WithEntitlement(ents Entitlements, offered func() bool, next http.Handler) http.Handler {
+	if ents == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		acct, ok := AccountFrom(r.Context())
+		if ok && acct.Workspace != nil && !acct.IsStore() && offered() {
+			ent, err := ents.For(r.Context(), *acct.Workspace)
+			if err != nil {
+				log.Printf("❌ entitlement workspace=%d: %v", acct.Workspace.ID, err)
+			} else {
+				acct.Entitlement = &ent
+				r = r.WithContext(WithAccount(r.Context(), acct))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func featureNeedsPlan(f domain.Feature) string {
 	switch f {
 	case domain.FeatureAum:

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strconv"
 	"testing"
@@ -28,11 +27,7 @@ import (
 // stock down by one each. Last, on a computer, opening the options shows the
 // discount controls.
 func TestCounterSaleCommonPathInBrowser(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -55,10 +50,9 @@ func TestCounterSaleCommonPathInBrowser(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
-	bctx, cancel := chromedp.NewContext(allocCtx)
+	bctx, cancel := newChrome(t, allocCtx)
 	defer cancel()
 	bctx, cancelT := context.WithTimeout(bctx, 90*time.Second)
 	defer cancelT()
