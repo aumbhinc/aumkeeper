@@ -1,0 +1,63 @@
+name: Monthly operations
+
+# Opens the monthly operations checklist as an issue (#614), so restore
+# rehearsals, dependency updates, alert tests and error reviews happen
+# without anyone remembering. Routine: docs/operations-routine.md.
+
+on:
+  schedule:
+    - cron: "23 15 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  open-checklist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open this month's checklist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          month=$(date -u +%Y-%m)
+          title="Monthly operations: $month"
+          # Never open two for the same month.
+          existing=$(gh api "repos/$REPO/issues?state=all&per_page=100&sort=created&direction=desc" \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$existing" ]; then
+            echo "Already open: #$existing"; exit 0
+          fi
+          cat > /tmp/body.md <<'BODY'
+          Routine: [docs/operations-routine.md](https://github.com/aumbhinc/aumkeeper/blob/main/docs/operations-routine.md). Incidents: [docs/incident-playbook.md](https://github.com/aumbhinc/aumkeeper/blob/main/docs/incident-playbook.md).
+
+          ## 1. Restore rehearsal (owner)
+          - [ ] Daily snapshot from the last 24 hours exists
+          - [ ] Snapshot restored into `aumkeeper-db-drill`; totals compared
+          - [ ] Recovery time and snapshot age recorded here
+          - [ ] Drill app destroyed (`fly apps list`)
+
+          ## 2. Dependency updates (Claude; owner merges)
+          - [ ] Every open Dependabot PR reviewed and commented
+          - [ ] Quality gates on `main` green, govulncheck clean
+          - [ ] Go patch version and Dockerfile base images checked
+
+          ## 3. Alert test (owner)
+          - [ ] `run-app alert-test` email arrived for every `ALERT_EMAILS` inbox
+          - [ ] Outside uptime monitor on `/readyz` still running and notifying
+          - [ ] Production uptime workflow green in the last day
+          - [ ] Last deploy shows no `SMOKE_SESSION` warning
+
+          ## 4. Review of error emails (owner and Claude)
+          - [ ] The month's alert emails summarised here (subject, count, request ID; no customer data)
+          - [ ] Each real bug has an issue; each noisy alert has a fix
+          - [ ] Every incident this month has a write-up
+
+          ## 5. Summary
+          - [ ] Three lines: found, fixed, still open
+          BODY
+          sed -i 's/^          //' /tmp/body.md
+          gh api "repos/$REPO/issues" -f title="$title" -F body=@/tmp/body.md --jq .html_url
