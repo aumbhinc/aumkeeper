@@ -15,6 +15,27 @@ import (
 // workspace tries to create another during onboarding.
 var ErrWorkspaceExists = errors.New("user already has a workspace")
 
+// LoginLinkLimits caps the sign-in links one user can be sent.
+type LoginLinkLimits struct {
+	Cooldown time.Duration // minimum gap between two links
+	PerHour  int           // most links in any hour
+	PerDay   int           // most links in any 24 hours
+}
+
+// LoginLinkResult is what IssueLoginToken decided.
+type LoginLinkResult int
+
+const (
+	// LoginLinkIssued: the link was stored and should be emailed.
+	LoginLinkIssued LoginLinkResult = iota + 1
+	// LoginLinkTooSoon: a link was created within the cooldown; nothing
+	// was stored.
+	LoginLinkTooSoon
+	// LoginLinkTooMany: the hourly or daily cap is reached; nothing was
+	// stored.
+	LoginLinkTooMany
+)
+
 // AccountRepository stores users, sign-in links, sessions and workspaces.
 // Token arguments are always SHA-256 hashes, never the raw tokens.
 type AccountRepository interface {
@@ -22,11 +43,12 @@ type AccountRepository interface {
 	// creating it if needed.
 	UpsertUser(ctx context.Context, email string) (domain.User, error)
 
-	// LastLoginTokenAt returns when the newest sign-in link for the user
-	// was created, or the zero time if there is none.
-	LastLoginTokenAt(ctx context.Context, userID int) (time.Time, error)
-	// LoginTokensSince counts sign-in links created for the user since t.
-	LoginTokensSince(ctx context.Context, userID int, since time.Time) (int, error)
+	// IssueLoginToken stores a new sign-in link for the user unless the
+	// limits say to wait. The check and the insert are one step per user:
+	// requests for the same address that arrive together are handled one
+	// after another, so they cannot each pass the check.
+	IssueLoginToken(ctx context.Context, userID int, hash []byte, now, expires time.Time, limits LoginLinkLimits) (LoginLinkResult, error)
+	// CreateLoginToken stores a sign-in link without checking any limit.
 	CreateLoginToken(ctx context.Context, userID int, hash []byte, expires time.Time) error
 	// DeleteLoginToken removes a link that was never delivered, so it
 	// does not count toward the resend cooldown.
@@ -75,29 +97,53 @@ func (r *accountRepository) UpsertUser(ctx context.Context, email string) (domai
 	return u, nil
 }
 
-func (r *accountRepository) LastLoginTokenAt(ctx context.Context, userID int) (time.Time, error) {
-	var t *time.Time
-	err := r.repos.DB.QueryRow(ctx,
-		`SELECT MAX(created_at) FROM login_tokens WHERE user_id = $1`, userID,
-	).Scan(&t)
+func (r *accountRepository) IssueLoginToken(ctx context.Context, userID int, hash []byte, now, expires time.Time, limits LoginLinkLimits) (LoginLinkResult, error) {
+	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("last login token: %w", err)
+		return 0, fmt.Errorf("issue login token: %w", err)
 	}
-	if t == nil {
-		return time.Time{}, nil
-	}
-	return *t, nil
-}
+	defer tx.Rollback(ctx)
 
-func (r *accountRepository) LoginTokensSince(ctx context.Context, userID int, since time.Time) (int, error) {
-	var n int
-	err := r.repos.DB.QueryRow(ctx,
-		`SELECT count(*) FROM login_tokens WHERE user_id = $1 AND created_at >= $2`, userID, since,
-	).Scan(&n)
+	// Hold the user row until the new link is committed. A second request
+	// for the same person waits here and then counts the first one's link.
+	// NO KEY UPDATE lets sign-ins for this user (which only reference the
+	// row) carry on meanwhile.
+	var locked int
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lock user for login token: %w", err)
+	}
+
+	var last *time.Time
+	var hour, day int
+	err = tx.QueryRow(ctx, `
+		SELECT MAX(created_at),
+		       count(*) FILTER (WHERE created_at >= $2),
+		       count(*)
+		FROM login_tokens WHERE user_id = $1 AND created_at >= $3
+	`, userID, now.Add(-time.Hour), now.Add(-24*time.Hour)).Scan(&last, &hour, &day)
 	if err != nil {
 		return 0, fmt.Errorf("count login tokens: %w", err)
 	}
-	return n, nil
+	if last != nil && now.Sub(*last) < limits.Cooldown {
+		return LoginLinkTooSoon, nil
+	}
+	if hour >= limits.PerHour || day >= limits.PerDay {
+		return LoginLinkTooMany, nil
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO login_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
+		userID, hash, expires); err != nil {
+		return 0, fmt.Errorf("create login token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("issue login token: %w", err)
+	}
+	return LoginLinkIssued, nil
 }
 
 func (r *accountRepository) ExtendSession(ctx context.Context, hash []byte, now, renewBefore, until time.Time) (bool, error) {

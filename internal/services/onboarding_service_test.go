@@ -44,18 +44,25 @@ func (f *fakeAccounts) UpsertUser(_ context.Context, email string) (domain.User,
 	return u, nil
 }
 
-func (f *fakeAccounts) LastLoginTokenAt(_ context.Context, id int) (time.Time, error) {
-	return f.lastToken[id], nil
-}
-
-func (f *fakeAccounts) LoginTokensSince(_ context.Context, id int, since time.Time) (int, error) {
-	n := 0
+func (f *fakeAccounts) IssueLoginToken(ctx context.Context, id int, h []byte, now, exp time.Time, limits repository.LoginLinkLimits) (repository.LoginLinkResult, error) {
+	if last := f.lastToken[id]; !last.IsZero() && now.Sub(last) < limits.Cooldown {
+		return repository.LoginLinkTooSoon, nil
+	}
+	hour, day := 0, 0
 	for _, t := range f.tokens {
-		if t.userID == id && !t.expires.Add(-LoginLinkTTL).Before(since) {
-			n++
+		created := t.expires.Add(-LoginLinkTTL)
+		if t.userID != id || created.Before(now.Add(-24*time.Hour)) {
+			continue
+		}
+		day++
+		if !created.Before(now.Add(-time.Hour)) {
+			hour++
 		}
 	}
-	return n, nil
+	if hour >= limits.PerHour || day >= limits.PerDay {
+		return repository.LoginLinkTooMany, nil
+	}
+	return repository.LoginLinkIssued, f.CreateLoginToken(ctx, id, h, exp)
 }
 
 func (f *fakeAccounts) ExtendSession(_ context.Context, h []byte, now, renewBefore, until time.Time) (bool, error) {
