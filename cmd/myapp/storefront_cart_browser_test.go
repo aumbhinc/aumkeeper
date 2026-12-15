@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -104,13 +105,18 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	}
 	wait := func(name, js string) {
 		t.Helper()
-		// A page change during the poll ends it early ("navigated or
-		// closed"); that is the page we are waiting for, so poll again.
+		// Evaluate again on each try rather than using chromedp.Poll: a page
+		// restored by Back keeps its old script context, and a poll bound
+		// to it never sees the restored page.
 		var err error
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if err = run(8*time.Second, chromedp.Poll(js, nil, chromedp.WithPollingTimeout(5*time.Second))); err == nil {
+			var ok bool
+			if err = run(5*time.Second, chromedp.Evaluate("!!("+js+")", &ok)); err == nil && ok {
 				return
 			}
+		}
+		if err == nil {
+			err = errors.New("the condition never became true")
 		}
 		t.Fatalf("%s: %v (page: %s; js errors %q)", name, err, state(), jsErrs)
 	}

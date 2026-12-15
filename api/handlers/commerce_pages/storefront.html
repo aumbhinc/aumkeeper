@@ -117,6 +117,13 @@
 </main>
 {{ template "stepper" }}
 <script>
+// Back to a search brings back the page with the words and category that
+// made it, not what was typed after: browsers restore form fields.
+addEventListener("pageshow", function () {
+    var q = document.getElementById("shop-q"), c = document.getElementById("shop-category");
+    if (q) q.value = q.getAttribute("value") || "";
+    if (c) Array.prototype.forEach.call(c.options, function (o) { o.selected = o.defaultSelected; });
+});
 (function () {
     var button = document.getElementById("add-to-cart");
     if (!button) return;
