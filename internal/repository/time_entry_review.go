@@ -192,6 +192,9 @@ func CorrectShift(ctx context.Context, db ShiftDB, workspaceID, entryID, version
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPayPeriod(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 
 	var staffID int
 	err = tx.QueryRow(ctx, `
@@ -255,6 +258,9 @@ func AddMissedShift(ctx context.Context, db ShiftDB, workspaceID, staffID int, i
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPayPeriod(ctx, tx, workspaceID); err != nil {
+		return 0, err
+	}
 	if err := lockStaff(ctx, tx, workspaceID, staffID); err != nil {
 		return 0, err
 	}

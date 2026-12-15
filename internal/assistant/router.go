@@ -129,7 +129,7 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		if !actor.seesCost() {
 			return Result{Kind: KindDenied, Message: msgDeniedCost}
 		}
-		return invoiceDraft(a)
+		return rt.invoice(ctx, actor, a)
 	case IntentGrossProfit:
 		if !actor.seesCost() {
 			return Result{Kind: KindDenied, Message: msgDeniedCost}
@@ -168,9 +168,10 @@ type answer struct {
 	Invoice struct {
 		Supplier string `json:"supplier"`
 		Lines    []struct {
-			Description string  `json:"description"`
-			Quantity    int     `json:"quantity"`
-			UnitCost    float64 `json:"unit_cost"`
+			Description  string  `json:"description"`
+			Quantity     int     `json:"quantity"`
+			UnitCost     float64 `json:"unit_cost"`
+			UnitsPerCase int     `json:"units_per_case"`
 		} `json:"lines"`
 	} `json:"invoice"`
 	Period string `json:"period"`
@@ -315,8 +316,14 @@ func choices(ps []domain.Product) string {
 	return strings.Join(names, ", ") + more + "?"
 }
 
-// invoiceDraft checks the lines read from a supplier invoice.
-func invoiceDraft(a answer) Result {
+// invoice checks the lines read from a supplier invoice, then matches
+// each to the actor's catalog and works out what the new costs do to the
+// margins (#572). Only owners and admins get here. A line with no single
+// product is reported on the line, never guessed. Nothing is received.
+func (rt *Router) invoice(ctx context.Context, actor Actor, a answer) Result {
+	if !actor.seesCost() {
+		return Result{Kind: KindDenied, Message: msgDeniedCost}
+	}
 	lines := a.Invoice.Lines
 	if len(lines) == 0 {
 		return Result{Kind: KindClarify, Message: "Paste or photograph the supplier invoice so I can read its lines."}
@@ -336,11 +343,40 @@ func invoiceDraft(a answer) Result {
 		if math.IsNaN(l.UnitCost) || math.IsInf(l.UnitCost, 0) || l.UnitCost < 0 || l.UnitCost > maxUnitCost {
 			return Result{Kind: KindClarify, Message: fmt.Sprintf("What did one “%s” cost?", desc)}
 		}
+		if l.UnitsPerCase < 0 || l.UnitsPerCase > maxCaseUnits {
+			return Result{Kind: KindClarify, Message: fmt.Sprintf("How many single units are in one case of “%s”?", desc)}
+		}
+		per := l.UnitsPerCase
+		if per == 1 {
+			per = 0 // a "case" of one is a single unit
+		}
 		draft.Lines = append(draft.Lines, InvoiceLine{
-			Description: desc, Quantity: l.Quantity, UnitCost: math.Round(l.UnitCost*100) / 100,
+			Description: desc, Quantity: l.Quantity, UnitCost: math.Round(l.UnitCost*100) / 100, UnitsPerCase: per,
 		})
 	}
-	return Result{Kind: KindInvoiceDraft, Message: "Check these invoice lines before anything is received.", Invoice: draft}
+
+	// Only now, with the permission checked and the answer valid, read
+	// the catalog, and only the actor's workspace.
+	products, err := rt.Catalog.ListProducts(ctx, actor.WorkspaceID)
+	if err != nil {
+		log.Printf("⚠️ assistant: list products (workspace %d): %v", actor.WorkspaceID, err)
+		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+	}
+	matchInvoiceLines(draft, products)
+	msg := "Check these invoice lines before anything is received."
+	switch {
+	case draft.Unresolved == 1:
+		msg += " 1 line needs its product chosen."
+	case draft.Unresolved > 1:
+		msg += fmt.Sprintf(" %d lines need their product chosen.", draft.Unresolved)
+	}
+	switch {
+	case draft.MarginDrops == 1:
+		msg += " 1 margin drops at the new cost."
+	case draft.MarginDrops > 1:
+		msg += fmt.Sprintf(" %d margins drop at the new costs.", draft.MarginDrops)
+	}
+	return Result{Kind: KindInvoiceDraft, Message: msg, Invoice: draft}
 }
 
 // profitQuery turns a period into a shop-local [From, To) range.

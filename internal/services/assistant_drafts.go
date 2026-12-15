@@ -160,8 +160,12 @@ func (s *SaleDrafts) Clean(ctx context.Context, ws int, d assistant.SaleDraft) (
 // Edit replaces the lines, customer and payment of a pending draft at
 // version. Every product must be one of the workspace's active products.
 // The returned preview has the next version; the old one can no longer be
-// confirmed.
-func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.SaleDraft) (SalePreview, error) {
+// confirmed. Only the draft's author, or the business's owner or an admin,
+// may edit it; anyone else gets the answer for a draft that does not exist.
+func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, by domain.User, d assistant.SaleDraft) (SalePreview, error) {
+	if _, err := s.mayChange(ctx, ws, id, by); err != nil {
+		return SalePreview{}, err
+	}
 	clean, err := s.Clean(ctx, ws, d)
 	if err != nil {
 		return SalePreview{}, err
@@ -183,9 +187,11 @@ func (s *SaleDrafts) Edit(ctx context.Context, ws, id, version int, d assistant.
 // Cancel cancels a pending draft at version, or one an interrupted
 // confirmation left locked when no sale was placed (any member may clear
 // it, for example after its author lost access). Business records are not
-// touched; cancelling twice is fine.
-func (s *SaleDrafts) Cancel(ctx context.Context, ws, id, version int) (SalePreview, error) {
-	cur, err := s.get(ctx, ws, id)
+// touched; cancelling twice is fine. Only the draft's author, or the
+// business's owner or an admin, may cancel it; anyone else gets the answer
+// for a draft that does not exist.
+func (s *SaleDrafts) Cancel(ctx context.Context, ws, id, version int, by domain.User) (SalePreview, error) {
+	cur, err := s.mayChange(ctx, ws, id, by)
 	if err != nil {
 		return SalePreview{}, err
 	}
@@ -458,6 +464,29 @@ func (s *SaleDrafts) settled(ctx context.Context, ws, id int) (SalePreview, erro
 		return s.preview(ctx, row)
 	}
 	return SalePreview{}, errDraftChanged
+}
+
+// mayChange loads draft id and checks that by may edit or cancel it: its
+// author, or the owner or an admin of the workspace (role read now, not
+// from the session). Everyone else, including a person removed from the
+// business, gets errDraftGone, the same as for a draft that is not there.
+func (s *SaleDrafts) mayChange(ctx context.Context, ws, id int, by domain.User) (repository.AssistantDraft, error) {
+	row, err := s.get(ctx, ws, id)
+	if err != nil {
+		return row, err
+	}
+	role, err := s.Drafts.MemberRole(ctx, ws, by.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return repository.AssistantDraft{}, errDraftGone
+	}
+	if err != nil {
+		return repository.AssistantDraft{}, err
+	}
+	isAuthor := row.CreatedBy != 0 && row.CreatedBy == by.ID
+	if !isAuthor && role != domain.RoleOwner && role != domain.RoleAdmin {
+		return repository.AssistantDraft{}, errDraftGone
+	}
+	return row, nil
 }
 
 func (s *SaleDrafts) get(ctx context.Context, ws, id int) (repository.AssistantDraft, error) {
