@@ -1,10 +1,11 @@
 // Package growth measures the journey from a public page through a demo or
 // free tool to a first sale (#409), first-party and without identifiers.
 //
-// Three things stay apart:
+// The one stored link to a person is users.signup_entry: a page key on the
+// user's own row, removed with that user. Three things stay apart:
 //   - anonymous visits: daily counts per entry path (growth_journey_counts).
-//     No cookie, visitor id, IP address or input is stored, so there is
-//     nothing to consent to or delete. A browser that sends Global Privacy
+//     No cookie, visitor id, IP address or input is stored (the endpoint's
+//     rate limiter is in memory only), so there is nothing to delete. A browser that sends Global Privacy
 //     Control or Do Not Track is not counted at all.
 //   - activation: workspace_created and first_paid_sale rows in
 //     growth_conversion_events, one per business.
@@ -45,7 +46,7 @@ const RetentionDays = 400
 const ReportDays = 30
 
 var fixedPaths = []string{
-	"home", "audiences", "sale-demo", "about", "tool-profit-margin", "tool-business-plan",
+	"home", "audiences", "sale-demo", "about", "help", "tool-profit-margin", "tool-business-plan",
 	"feature-orders", "feature-products", "feature-customers", "feature-staff",
 }
 
@@ -129,11 +130,14 @@ func Record(ctx context.Context, db DB, now time.Time, path string, ev Event) er
 	return nil
 }
 
-// RecordSignupEntry remembers the page a person signed up from. Only the
-// first one is kept, so a later sign-in from another page does not change
+// RecordSignupEntry remembers the tab's first page for a person signing up.
+// Only the first valid one is kept, so a later sign-in from another page does not change
 // where the business came from.
 func RecordSignupEntry(ctx context.Context, db DB, email, path string) error {
-	_, err := db.Exec(ctx, `UPDATE users SET signup_entry = $2 WHERE email = $1 AND signup_entry IS NULL`, email, SignupEntry(path))
+	if !ValidPath(path) {
+		return nil // never lock in "unknown": a later real entry may still arrive
+	}
+	_, err := db.Exec(ctx, `UPDATE users SET signup_entry = $2 WHERE email = $1 AND (signup_entry IS NULL OR signup_entry = $3)`, email, path, Unknown)
 	if err != nil {
 		return fmt.Errorf("growth: record signup entry: %w", err)
 	}

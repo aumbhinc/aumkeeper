@@ -428,7 +428,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Print("industry workflow click counter unavailable")
 		}
 	}))
-	journeyLimit := handlers.NewRateLimiter(60, time.Minute).WithStore(rateStore, "growth-event")
+	journeyLimit := handlers.NewRateLimiter(60, time.Minute) // in memory on purpose: a shared store would persist client IPs
 	mux.Handle("POST /growth/event", httpsec.RateLimit(journeyLimit, time.Minute, handlers.NewJourneyEvents(func(ctx context.Context, path string, ev growth.Event) {
 		if pool == nil {
 			return

@@ -33,7 +33,7 @@ func TestJourneyMarkup(t *testing.T) {
 		return rec.Body.String()
 	}
 	for path, key := range map[string]string{
-		"/": "home", "/demo": "sale-demo", "/about": "about", "/features/orders": "feature-orders",
+		"/": "home", "/help": "help", "/demo": "sale-demo", "/about": "about", "/features/orders": "feature-orders",
 		"/for/grocery-stores": "industry-grocery-stores", "/tools/profit-margin-calculator": "tool-profit-margin",
 	} {
 		body := get(http.MethodGet, path, nil)
@@ -194,6 +194,26 @@ func TestJourneyThroughFirstSale(t *testing.T) {
 		if got[k] != w {
 			t.Errorf("%s: got %+v, want %+v", k, got[k], w)
 		}
+	}
+
+	// Events and sign-up must not leave client addresses behind.
+	var hits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM rate_limit_hits WHERE key LIKE 'growth-event%'`).Scan(&hits); err != nil || hits != 0 {
+		t.Fatalf("event limiter stored %d rows in rate_limit_hits, err %v", hits, err)
+	}
+	// A first sign-up with no valid entry does not lock in "unknown".
+	if err := growth.RecordSignupEntry(ctx, pool, "other@example.test", "junk"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users (email, signup_entry) VALUES ('later@example.test', 'unknown')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := growth.RecordSignupEntry(ctx, pool, "later@example.test", "sale-demo"); err != nil {
+		t.Fatal(err)
+	}
+	var later string
+	if err := pool.QueryRow(ctx, `SELECT signup_entry FROM users WHERE email = 'later@example.test'`).Scan(&later); err != nil || later != "sale-demo" {
+		t.Fatalf("unknown entry not replaced: %q, %v", later, err)
 	}
 
 	// Anonymous counts hold no identifier, address or input.

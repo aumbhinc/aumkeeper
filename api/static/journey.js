@@ -25,6 +25,15 @@
     }).catch(() => {});
   };
 
+  // The tab's first page is where a sign-up is credited, so visits and
+  // sign-ups are counted against the same entry path.
+  let entry = path;
+  try {
+    entry = sessionStorage.getItem("aum-journey-entry") || path;
+    sessionStorage.setItem("aum-journey-entry", entry);
+  } catch (_) {}
+  document.querySelectorAll('input[name="entry"]').forEach(input => { input.value = entry; });
+
   window.aumJourney = once;
   once("landing_entry");
   const done = document.querySelector("[data-journey-event]");
