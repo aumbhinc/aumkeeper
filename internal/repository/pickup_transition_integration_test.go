@@ -231,9 +231,45 @@ func TestPickupTransitionContract(t *testing.T) {
 	} else if stock() != before {
 		t.Errorf("accept won but stock moved: %s, was %s", stock(), before)
 	}
-	// Declining again (a replay with a new key) changes nothing.
-	if _, err := act(raced, PickupAction{Action: "decline", Version: 1, EventKey: key(), Reason: "Again"}); !errors.Is(err, ErrStatusChange) && errs[1] == nil {
-		t.Errorf("second decline: %v", err)
+	// Whichever won, the order ends declined with its stock back exactly
+	// once: if accept won, declining the accepted order (v1) is allowed and
+	// restocks; then a further decline (a new key) is refused and moves no
+	// stock.
+	n, _ := strconv.Atoi(before)
+	if errs[0] == nil {
+		if r := must(raced, PickupAction{Action: "decline", Version: 1, EventKey: key(), Reason: "Out of tea"}); r.Stage != "declined" || r.Version != 2 {
+			t.Errorf("decline after accept: %+v", r)
+		}
+	}
+	declined := stage(raced)
+	if !strings.HasPrefix(declined, "declined v") || stock() != strconv.Itoa(n+2) || task(raced) != domain.TaskCancelled ||
+		one(`SELECT status FROM orders WHERE id = $1`, raced) != domain.OrderStatusCancelled {
+		t.Errorf("after decline: %s, stock %s (was %s), task %s", declined, stock(), before, task(raced))
+	}
+	v, _ := strconv.Atoi(strings.TrimPrefix(declined, "declined v"))
+	for _, version := range []int{v - 1, v} {
+		refused(raced, PickupAction{Action: "decline", Version: version, EventKey: key(), Reason: "Again"}, ErrStatusChange)
+	}
+	if stock() != strconv.Itoa(n+2) {
+		t.Errorf("second decline moved stock: %s, want %d", stock(), n+2)
+	}
+
+	// One event ID per row: a key spent on accept and then sent with
+	// decline (the Back button) is refused, never reported as done, and
+	// the order stays accepted with its stock held.
+	reuse := place()
+	before = stock()
+	spent := PickupAction{Action: "accept", Version: 0, EventKey: key(), EstimateMinutes: 20}
+	must(reuse, spent)
+	if _, err := act(reuse, PickupAction{Action: "decline", Version: 0, EventKey: spent.EventKey, Reason: "Out of stock"}); !errors.Is(err, ErrPickupKeyReused) {
+		t.Errorf("decline with the accept's key: %v, want ErrPickupKeyReused", err)
+	}
+	if stage(reuse) != "accepted v1" || stock() != before || task(reuse) != domain.TaskTodo ||
+		one(`SELECT status || ' ' || (SELECT count(*) FROM pickup_events WHERE order_id = $1)::text FROM orders WHERE id = $1`, reuse) != domain.OrderStatusOpen+" 1" {
+		t.Errorf("reused key changed the order: %s, stock %s (was %s), task %s", stage(reuse), stock(), before, task(reuse))
+	}
+	if r := must(reuse, spent); !r.Replayed || r.Stage != "accepted" {
+		t.Errorf("true replay after a refused reuse: %+v", r)
 	}
 
 	// A write that fails part way rolls everything back: the event key

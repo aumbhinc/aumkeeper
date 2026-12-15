@@ -73,6 +73,10 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "The email couldn't be delivered. Contact the customer directly."
 	case "changed":
 		view.Error = "This order changed since the page loaded. Review its current status and try again."
+	case "done":
+		view.Notice = "Already done: that step was recorded earlier. Nothing changed."
+	case "reused":
+		view.Error = "That form was already used for a different step on this order, so nothing changed. Review its current status and try again."
 	case "unpaid":
 		view.Error = "This order still has money owed. Record the payment first, or hand it over unpaid with a reason."
 	case "reason":
@@ -212,18 +216,22 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		version = -1
 	}
 	estimate, _ := strconv.Atoi(r.PostForm.Get("estimate"))
-	_, err = h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
+	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
 		Action: action, Version: version, EventKey: r.PostForm.Get("event"),
 		Reason: r.PostForm.Get("reason"), EstimateMinutes: estimate,
 		AllowUnpaid: r.PostForm.Get("unpaid") == "1", Actor: account.User,
 	})
 	switch {
+	case err == nil && res.Replayed:
+		h.redirect(w, r, id, "done")
 	case err == nil:
 		h.redirect(w, r, id, "")
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrStatusChange):
 		h.redirect(w, r, id, "changed")
+	case errors.Is(err, repository.ErrPickupKeyReused):
+		h.redirect(w, r, id, "reused")
 	case errors.Is(err, repository.ErrPickupUnpaid):
 		h.redirect(w, r, id, "unpaid")
 	case errors.Is(err, repository.ErrPickupReason):

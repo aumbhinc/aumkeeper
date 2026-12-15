@@ -238,6 +238,11 @@ var ErrPickupUnpaid = errors.New("pickup has an outstanding balance")
 // estimate. Nothing changed.
 var ErrPickupReason = errors.New("pickup action needs a reason or estimate")
 
+// ErrPickupKeyReused means the form's event ID was already used for a
+// different action on this order, so this submit came from a page that
+// is out of date. Nothing changed.
+var ErrPickupKeyReused = errors.New("pickup form was already used for another action")
+
 // PickupResult is what a transition did (or did before, for a replay).
 type PickupResult struct {
 	Stage    string
@@ -294,10 +299,17 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 		return PickupResult{}, ErrPickupReason
 	}
 	// A repeated submit of a step that already happened returns its result.
+	// The key must have been used for the same action: the forms on one
+	// row share a key, so a key spent on accept and then sent with decline
+	// (say, after the Back button) is refused, never reported as done.
 	var prior PickupResult
-	err = tx.QueryRow(ctx, `SELECT e.to_stage, p.version FROM pickup_events e JOIN pickup_workflows p ON p.order_id = e.order_id
-		WHERE e.workspace_id = $1 AND e.event_key = $2 AND e.order_id = $3`, workspaceID, a.EventKey, orderID).Scan(&prior.Stage, &prior.Version)
+	var priorAction string
+	err = tx.QueryRow(ctx, `SELECT e.action, e.to_stage, p.version FROM pickup_events e JOIN pickup_workflows p ON p.order_id = e.order_id
+		WHERE e.workspace_id = $1 AND e.event_key = $2 AND e.order_id = $3`, workspaceID, a.EventKey, orderID).Scan(&priorAction, &prior.Stage, &prior.Version)
 	if err == nil {
+		if priorAction != a.Action {
+			return PickupResult{}, ErrPickupKeyReused
+		}
 		prior.Replayed = true
 		return prior, nil
 	}

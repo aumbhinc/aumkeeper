@@ -195,7 +195,17 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	apply(office, first, "collect", "changed")
 	apply(office, first, "prepare", "changed") // must be accepted first
 	apply(office, first, "accept", "", "estimate", "30")
-	requireQueue("Accepted", "Start preparing", "<dt>Ready about</dt>")
+	// The same row's forms share one event ID. Submitting Accept again is a
+	// true replay ("done"); Decline from the stale page (Back button) with
+	// that ID is refused, and the order stays accepted.
+	stale := url.Values{"version": {"0"}, "event": {fmt.Sprintf("confirm-event-%06d", events)}, "estimate": {"30"}, "reason": {"Out of stock"}}
+	stale.Set("action", "accept")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(first), stale, queue, "notice", "done")
+	stale.Set("action", "decline")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(first), stale, queue, "notice", "reused")
+	if body := requireQueue("Accepted", "Start preparing", "<dt>Ready about</dt>"); strings.Contains(body, "Out of stock") {
+		t.Fatal("a refused decline left its reason on the order")
+	}
 	apply(office, first, "prepare", "")
 	requireQueue("Preparing", "Mark ready", "<dt>Started</dt>")
 	apply(office, first, "ready", "")
