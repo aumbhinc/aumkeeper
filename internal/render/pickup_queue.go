@@ -15,6 +15,8 @@ type PickupQueueRow struct {
 	PreparingAt, ReadyAt, CollectedAt          string
 	NextAction, NextLabel                      string
 	CanNotify, CanResend, Outstanding          bool
+	// Unattended is true when a new order has waited past the escalation threshold (#529).
+	Unattended bool
 	// Version and Event go back with every action: the version the page
 	// showed, and a stable ID for this submit (#524).
 	Version              int

@@ -45,6 +45,11 @@ func FuncMap() template.FuncMap {
 		"publicAssistant": PublicAssistantEnabled,
 		// earlyAccess hides trial and pricing text while AumKeeper is free.
 		"earlyAccess": func() bool { return domain.EarlyAccess },
+		// The owner's canonical plan offer, from the plan catalog (#731).
+		// Pages use these for their early-access-off wording.
+		"offerBrief":   domain.OfferCopyBrief,
+		"offerAfter":   domain.OfferAfter,
+		"offerPromise": func() string { return domain.OfferPromise },
 		// supportReplyTime is the promised reply time, e.g. "one business
 		// day" (SUPPORT_REPLY_TIME). "" leaves the promise out.
 		"supportReplyTime": func() string { return strings.TrimSpace(os.Getenv("SUPPORT_REPLY_TIME")) },

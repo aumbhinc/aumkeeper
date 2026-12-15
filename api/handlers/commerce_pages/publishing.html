@@ -26,10 +26,16 @@
     </form>
     {{ end }}
 
-    {{ if or .Blocked .Warned }}
+    {{ if or .Blocked .Warned .StoreIssues }}
     <section class="commerce-card commerce-stack" aria-labelledby="review-h">
         <h2 id="review-h">Review before you sell</h2>
-        <p>{{ if .Blocked }}{{ .Blocked }} {{ if .WaitingOnly }}of those not yet online{{ else }}in your catalog{{ end }} can't be sold yet.{{ end }}{{ if .Warned }} {{ .Warned }} {{ if .Blocked }}more {{ end }}to double-check.{{ end }} Each product below lists what to fix.</p>
+        {{ with .StoreIssues }}
+        <h3>Your store</h3>
+        <ul aria-label="Issues for your store">
+            {{ range . }}<li>{{ if .Blocking }}<strong>Fix:</strong>{{ else }}Check:{{ end }} {{ .Message }} <a class="commerce-link" href="{{ .Link }}">{{ .LinkText }}</a></li>{{ end }}
+        </ul>
+        {{ end }}
+        {{ if or .Blocked .Warned }}<p>{{ if .Blocked }}{{ .Blocked }} {{ if .WaitingOnly }}of those not yet online{{ else }}in your catalog{{ end }} can't be sold yet.{{ end }}{{ if .Warned }} {{ .Warned }} {{ if .Blocked }}more {{ end }}to double-check.{{ end }} Each product below lists what to fix.</p>{{ end }}
         {{ if .WaitingOnly }}<p><a class="commerce-link" href="/online-store/products">Show all products</a></p>
         {{ else if .Waiting }}<p><a class="commerce-link" href="?show=waiting">Review only the {{ .Waiting }} not yet online</a></p>{{ end }}
     </section>

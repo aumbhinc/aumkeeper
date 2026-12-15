@@ -128,6 +128,10 @@ type PublicProduct struct {
 	Shipping    bool
 	// PhotoVersion changes when the picture does; 0 means no picture.
 	PhotoVersion int64
+	// Variant is the size or option of a product that has one ("" if none).
+	Variant string
+	// InStock is whether any can be ordered now. The count stays private.
+	InStock bool
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
@@ -172,7 +176,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0)
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
@@ -189,7 +193,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

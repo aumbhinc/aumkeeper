@@ -7,12 +7,7 @@
 <title>Free Business Plan Generator &amp; Startup Calculator | AumKeeper</title>
 <meta name="description" content="Find out if your business idea will make money. Free 12-month cash flow, break-even point and 90-day launch roadmap in two minutes. No account required.">
 <link rel="canonical" href="https://aumkeeper.com/tools/business-plan-generator">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="AumKeeper">
-<meta property="og:title" content="Free Business Plan Generator | AumKeeper">
-<meta property="og:description" content="Will your business idea make money? Get a 12-month cash plan, break-even point and launch roadmap free.">
-<meta property="og:url" content="https://aumkeeper.com/tools/business-plan-generator">
-<meta name="twitter:card" content="summary">
+{{ template "social_meta" (dict "Title" "Free Business Plan Generator | AumKeeper" "Description" "Will your business idea make money? Get a 12-month cash plan, break-even point and launch roadmap free." "URL" "https://aumkeeper.com/tools/business-plan-generator") }}
 {{ template "site_css" . }}
 {{ template "app_meta" . }}
 <style>
@@ -95,6 +90,8 @@
 .checklist li{display:flex;gap:10px;padding:8px 0;font-size:16px;border-bottom:1px solid var(--line)}
 .checklist .ic{flex:none;width:18px;height:18px;color:var(--green);margin-top:3px}
 .fine-print{color:var(--muted);font-size:14px;margin-top:28px}
+.save-tasks{margin-top:20px;display:grid;gap:8px;justify-items:start}
+.save-tasks .fine-print{margin-top:0}
 .closing .keep{font-size:15px;margin:14px auto 0;max-width:520px}
 
 @media(max-width:900px){.stats{grid-template-columns:1fr 1fr}.road,.gets{grid-template-columns:1fr}}
@@ -172,6 +169,15 @@
               <option value="online"{{ if eq $p.Industry "online" }} selected{{ end }}>Online store</option>
             </select></div>
             {{ with index $e "industry" }}<p class="field-error" id="bp-industry-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
+          </div>
+          <div class="field">
+            <label for="bp-stage">Where are you?</label>
+            <div class="ctl"><select id="bp-stage" name="stage"{{ with index $e "stage" }} aria-invalid="true" aria-describedby="bp-stage-err"{{ end }}>
+              <option value="idea"{{ if or (eq $p.Stage "") (eq $p.Stage "idea") }} selected{{ end }}>Just an idea</option>
+              <option value="launching"{{ if eq $p.Stage "launching" }} selected{{ end }}>Getting ready to open</option>
+              <option value="existing"{{ if eq $p.Stage "existing" }} selected{{ end }}>Already open for business</option>
+            </select></div>
+            {{ with index $e "stage" }}<p class="field-error" id="bp-stage-err">{{ icon "alert" }}{{ . }}</p>{{ end }}
           </div>
           <div class="field">
             <label for="bp-location">City and state <span class="opt">(optional)</span></label>
@@ -280,6 +286,13 @@
           {{ end }}
         </ol>
         <p class="fine-print">This preview needs no account and nothing is saved.</p>
+        <form class="save-tasks" method="post" action="/plan-tasks/handoff">
+          <input type="hidden" name="stage" value="{{ $p.Stage }}">
+          <input type="hidden" name="idea" value="{{ $p.Idea }}">
+          {{ range . }}<input type="hidden" name="key" value="{{ .Key }}">{{ end }}
+          <button class="btn primary" type="submit">Save plan and start these tasks</button>
+          <p class="fine-print">You sign in, then review the tasks and confirm before anything is created. Only your business idea and these task names are kept on this device, for one hour, while you sign in. Your numbers are not saved.</p>
+        </form>
       </section>
       {{ end }}
 

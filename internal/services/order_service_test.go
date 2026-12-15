@@ -14,6 +14,7 @@ import (
 )
 
 type fakeOrderRepo struct {
+	sameDay bool // refuse a charged sale whose order date is not the issue date, as the real repository does
 	created []domain.Order
 	err     error
 	status  map[int]string
@@ -27,6 +28,9 @@ type fakeOrderRepo struct {
 func (f *fakeOrderRepo) CreateSale(_ context.Context, o domain.Order, p []domain.InvoicePayment, _ int, issue time.Time) (domain.Order, error) {
 	if f.err != nil {
 		return domain.Order{}, f.err
+	}
+	if f.sameDay && o.OrderDate.Format(time.DateOnly) != issue.Format(time.DateOnly) {
+		return domain.Order{}, &repository.ErrSaleDateNotToday{Today: issue, Got: o.OrderDate}
 	}
 	o.ID, o.Number = len(f.created)+1, len(f.created)+1
 	o.Payments, o.Status = p, domain.OrderStatusFulfilled
@@ -330,5 +334,41 @@ func TestRegisterCashChange(t *testing.T) {
 	}
 	if p := repo.sales[0][0]; p.Amount != 18.90 || p.Note != "Cash handed over $20.00, change $1.10" {
 		t.Fatalf("payment %+v", p)
+	}
+}
+
+// A charged sale must carry today's business date in the workspace's time
+// zone, also when that is not the UTC date (#546).
+func TestCounterSaleDateUsesBusinessDate(t *testing.T) {
+	svc := NewOrderService(&fakeOrderRepo{sameDay: true}, time.UTC)
+	// 03:30 UTC on 16 Dec is 21:30 on 15 Dec in Chicago.
+	svc.now = func() time.Time { return time.Date(2026, 12, 16, 3, 30, 0, 0, time.UTC) }
+	ctx := config.WithBusinessLocation(context.Background(), "America/Chicago")
+	sale := func(date string) error {
+		o := validOrder()
+		if date != "" {
+			o.OrderDate, _ = time.Parse(time.DateOnly, date)
+		}
+		_, err := svc.CreateSale(ctx, o, SaleInput{Payments: []PaymentInput{{Method: domain.PayCash, Amount: 10}}}, domain.User{ID: 1})
+		return err
+	}
+	for _, ok := range []string{"", "2026-12-15"} {
+		if err := sale(ok); err != nil {
+			t.Fatalf("date %q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"2026-12-14", "2026-12-16"} {
+		var de *SaleDateError
+		if err := sale(bad); !errors.As(err, &de) || de.Today.Format(time.DateOnly) != "2026-12-15" || !strings.Contains(de.Error(), "Dec 15, 2026") {
+			t.Fatalf("date %s: want date error naming today, got %v", bad, err)
+		}
+	}
+
+	// An order that is not charged keeps any date.
+	repo := &fakeOrderRepo{sameDay: true}
+	o := validOrder()
+	o.OrderDate = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	if _, err := NewOrderService(repo, time.UTC).CreateOrder(context.Background(), o); err != nil || len(repo.created) != 1 {
+		t.Fatalf("unpaid order dated 30 Nov: %v", err)
 	}
 }

@@ -1,0 +1,78 @@
+{{ define "plan_tasks" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.pt-wrap{max-width:720px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.pt-wrap h1{font-size:1.5rem;font-weight:600}
+.pt-wrap h2{font-size:1.0625rem;font-weight:600}
+.pt-lead,.pt-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.pt-sub{font-size:.8125rem}
+.pt-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.pt-card p{font-size:.9375rem;line-height:1.45}
+.pt-list{list-style:none;display:flex;flex-direction:column;gap:12px}
+.pt-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.pt-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.pt-banner.soon{background:var(--soon-soft);color:var(--text)}
+.pt-tag{align-self:flex-start;font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review)}
+.pt-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.pt-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.pt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pt-check{display:flex;gap:10px;align-items:center;min-height:44px;font-size:.9375rem;cursor:pointer}
+.pt-check input{width:22px;height:22px;flex:none}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "dashboard" "Account" $.Account) }}
+{{ $v := .PlanTasks }}
+<main class="pt-wrap">
+{{ if $v.Empty }}
+  <h1>No plan is waiting</h1>
+  {{ with $v.Error }}<div class="pt-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <p class="pt-lead">Build a plan first, then choose Save plan and start these tasks. A saved plan is kept on your device for one hour.</p>
+  <div class="pt-actions"><a class="pt-btn primary" href="/tools/business-plan-generator">Build my plan</a><a class="pt-btn" href="/tasks">Go to tasks</a></div>
+{{ else }}
+  <div>
+    <h1>Start your plan's tasks</h1>
+    <p class="pt-lead">{{ $v.Idea }} · {{ $v.Stage }}</p>
+  </div>
+  {{ with $v.Error }}<div class="pt-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <div class="pt-banner soon">These {{ len $v.Tasks }} tasks are not created yet. Review them, then confirm. They will be added to your workspace's task list for your team to see.</div>
+  <form method="post" action="/plan-tasks" class="pt-list-form">
+    <input type="hidden" name="token" value="{{ $v.Token }}">
+    <input type="hidden" name="stage" value="{{ $v.StageKey }}">
+    <input type="hidden" name="idea" value="{{ $v.Idea }}">
+    {{ range $v.Keys }}<input type="hidden" name="key" value="{{ . }}">{{ end }}
+    <ol class="pt-list">
+      {{ range $v.Tasks }}
+      <li class="pt-card">
+        {{ if .First }}<span class="pt-tag">Start here</span>{{ end }}
+        <h2>{{ .Title }}</h2>
+        <p class="pt-sub">{{ .Evidence }}</p>
+        <p><strong>Why it matters:</strong> {{ .Why }}</p>
+        <p><strong>What to do:</strong> {{ .Do }}</p>
+        <p><strong>Write down:</strong> {{ .Record }}</p>
+      </li>
+      {{ end }}
+    </ol>
+    {{ if $v.PricingLink }}<p class="pt-sub">After you confirm, test your price with <a href="/pricing-checks">Pricing checks</a>.</p>{{ end }}
+    <p class="pt-sub">These are suggestions to check, not advice. Confirm permits, tax and legal setup with your local licensing office or a qualified adviser.</p>
+    <label class="pt-check"><input type="checkbox" name="confirm" value="yes" required> Yes, create these {{ len $v.Tasks }} tasks in my workspace</label>
+    <div class="pt-actions">
+      <button class="pt-btn primary" type="submit">Create tasks</button>
+      <a class="pt-btn" href="/tools/business-plan-generator">Back to my plan</a>
+    </div>
+  </form>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

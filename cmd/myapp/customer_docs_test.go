@@ -249,3 +249,163 @@ func sha256Sum(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]
 }
+
+// TestCustomerDocumentUploadConfirmation covers the customer's upload
+// confirmation, links that were cancelled or ran out, expired documents,
+// who may open a document, and the upload page on a phone. All records
+// are synthetic.
+func TestCustomerDocumentUploadConfirmation(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_customer_doc_confirm")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	accounts := repository.NewAccountRepository(repos)
+	owner := newAccount(t, ctx, pool, "confirm-owner@example.test")
+	neighbor := newAccount(t, ctx, pool, "confirm-neighbor@example.test")
+	var cust int
+	if err := pool.QueryRow(ctx, `INSERT INTO customers (workspace_id, company, email, price_level, status)
+		VALUES ($1, 'Okafor Supply', 'buyer@okafor.test', 'wholesale', 'active') RETURNING id`, owner.Workspace.ID).Scan(&cust); err != nil {
+		t.Fatal(err)
+	}
+	member, err := accounts.UpsertUser(ctx, "confirm-member@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, owner.Workspace.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	logins := 0
+	login := func(u domain.User) string {
+		t.Helper()
+		logins++
+		token := strings.Repeat("c", 40) + strconv.Itoa(100+logins)
+		if err := accounts.CreateSession(ctx, u.ID, sha256Sum(token), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, &captureMailer{}), false)
+	newBrowser := func(session string) *browser {
+		b := &browser{t: t, app: app, cookies: map[string]string{}}
+		if session != "" {
+			b.cookies["aumkeeper_session"] = session
+		}
+		return b
+	}
+	office, other, staff, visitor := newBrowser(login(owner.User)), newBrowser(login(neighbor.User)), newBrowser(login(member)), newBrowser("")
+	base := "/customers/" + strconv.Itoa(cust) + "/documents"
+	newLink := func() string {
+		t.Helper()
+		rec := office.do(http.MethodPost, base+"/request", url.Values{"kinds": {"w9", "resale_certificate"}, "send": {"link"}})
+		link := regexp.MustCompile(`/docs/[A-Za-z0-9_-]{43}`).FindString(rec.Body.String())
+		if rec.Code != http.StatusOK || link == "" {
+			t.Fatalf("creating a link: got %d, link %q", rec.Code, link)
+		}
+		return link
+	}
+
+	// The confirmation says what arrived, who reviews it and what happens next.
+	link := newLink()
+	if rec := postFile(t, visitor, link, map[string]string{"kind": "w9"}, "w9.pdf", docTestPDF); rec.Code != http.StatusSeeOther {
+		t.Fatalf("customer upload: got %d", rec.Code)
+	}
+	confirm := visitor.page(link + "?sent=w9")
+	for _, want := range []string{"Thanks! We received your W-9.", "will review it", "contact you if anything else is needed", `role="status"`} {
+		if !strings.Contains(confirm, want) {
+			t.Fatalf("the confirmation should say %q", want)
+		}
+	}
+
+	// The owner sees it as received and not yet checked; the customer's
+	// page never links to the stored file.
+	page := office.page(base)
+	if !strings.Contains(page, "From customer") || !strings.Contains(page, "Received, not checked") {
+		t.Fatal("the owner should see the customer's upload as received, not checked")
+	}
+	if strings.Contains(confirm, base) || strings.Contains(confirm, "download=1") {
+		t.Fatal("the customer page should not link to stored documents")
+	}
+	var docID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM customer_documents WHERE customer_id = $1 AND kind = 'w9'`, cust).Scan(&docID); err != nil {
+		t.Fatal(err)
+	}
+	doc := base + "/" + strconv.Itoa(docID)
+
+	// Permissions: staff without document access and other workspaces can
+	// neither view nor download the file; nor can a visitor.
+	for _, path := range []string{doc, doc + "?download=1"} {
+		if rec := staff.do(http.MethodGet, path, nil); rec.Code != http.StatusForbidden || bytes.Contains(rec.Body.Bytes(), docTestPDF) {
+			t.Fatalf("a member GET %s: got %d", path, rec.Code)
+		}
+		if rec := other.do(http.MethodGet, path, nil); rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), docTestPDF) {
+			t.Fatalf("another business GET %s: got %d", path, rec.Code)
+		}
+		if rec := visitor.do(http.MethodGet, path, nil); rec.Code == http.StatusOK || bytes.Contains(rec.Body.Bytes(), docTestPDF) {
+			t.Fatalf("a visitor GET %s: got %d", path, rec.Code)
+		}
+	}
+	if rec := staff.do(http.MethodPost, doc+"/verify", url.Values{"verified": {"1"}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("a member verifying: got %d", rec.Code)
+	}
+
+	// Cancellation: a cancelled link refuses new uploads as well as views.
+	var reqID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM customer_document_requests WHERE customer_id = $1`, cust).Scan(&reqID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := other.do(http.MethodPost, base+"/requests/"+strconv.Itoa(reqID)+"/cancel", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("another business cancelling: got %d", rec.Code)
+	}
+	office.expect(http.MethodPost, base+"/requests/"+strconv.Itoa(reqID)+"/cancel", nil, base, "msg", "cancelled")
+	before := 0
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM customer_documents WHERE customer_id = $1`, cust).Scan(&before)
+	if rec := postFile(t, visitor, link, map[string]string{"kind": "resale_certificate", "state": "Nevada"}, "late.pdf", docTestPDF); rec.Code != http.StatusNotFound {
+		t.Fatalf("an upload to a cancelled link: got %d", rec.Code)
+	}
+	after := 0
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM customer_documents WHERE customer_id = $1`, cust).Scan(&after)
+	if after != before {
+		t.Fatalf("a cancelled link stored a document: %d -> %d", before, after)
+	}
+
+	// Expiry: a link past its date refuses views and uploads.
+	link2 := newLink()
+	if _, err := pool.Exec(ctx, `UPDATE customer_document_requests SET expires_at = NOW() - INTERVAL '1 day' WHERE customer_id = $1 AND cancelled_at IS NULL`, cust); err != nil {
+		t.Fatal(err)
+	}
+	if rec := visitor.do(http.MethodGet, link2, nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "expired or was cancelled") {
+		t.Fatalf("an expired link: got %d", rec.Code)
+	}
+	if rec := postFile(t, visitor, link2, map[string]string{"kind": "w9"}, "w9.pdf", docTestPDF); rec.Code != http.StatusNotFound {
+		t.Fatalf("an upload to an expired link: got %d", rec.Code)
+	}
+
+	// Expiry: a document past its date shows as expired in the checklist.
+	if _, err := pool.Exec(ctx, `UPDATE customer_documents SET expires_on = CURRENT_DATE - 3 WHERE customer_id = $1 AND kind = 'w9'`, cust); err != nil {
+		t.Fatal(err)
+	}
+	if page := office.page(base); !strings.Contains(page, "Expired") {
+		t.Fatal("an expired document should show as expired in the checklist")
+	}
+
+	// Mobile: the upload page scales to the screen and has no fixed-width layout.
+	link3 := newLink()
+	mobile := visitor.page(link3)
+	if !strings.Contains(mobile, `name="viewport" content="width=device-width, initial-scale=1.0"`) {
+		t.Fatal("the upload page needs a viewport meta tag")
+	}
+	if regexp.MustCompile(`min-width:\s*\d+px|<table|\swidth="\d+"`).MatchString(mobile) {
+		t.Fatal("the upload page should not use a fixed-width layout")
+	}
+	for _, want := range []string{"max-width:560px", "@media (max-width:420px)", "min-height:48px", `accept="application/pdf,image/*"`} {
+		if !strings.Contains(mobile, want) {
+			t.Fatalf("the upload page should include %q for phones", want)
+		}
+	}
+}

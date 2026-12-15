@@ -121,12 +121,18 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// PricingCheck is the three pricing checks (#386).
+	PricingCheck PricingCheckView
+	// PlanTasks is the confirmation page for a saved business plan (#413).
+	PlanTasks PlanTasksView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
 	ShiftReview ShiftReviewView
 	// StaffReview is the weekly staff review for managers (#430).
 	StaffReview StaffReviewView
+	// Launch is the seven-day launch guide (#387).
+	Launch LaunchView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -1708,6 +1714,9 @@ type SalesRow struct {
 	Profit    float64
 	Margin    int
 	HasProfit bool
+	HasMargin bool
+	// ProfitUnknown: a sold or returned line has no recorded cost.
+	ProfitUnknown bool
 }
 
 // MyDayView is a team member's day: their clock, their tasks, and for
@@ -1857,7 +1866,8 @@ type CustomerDocsView struct {
 	CanEmail      bool
 	CustomerEmail string
 
-	// Upload page (customer side).
+	// Upload page (customer side). Next says what happens after an upload.
+	Next      string
 	Token     string
 	Asked     []CustomerDocAsk
 	Message   string

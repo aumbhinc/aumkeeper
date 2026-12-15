@@ -125,6 +125,10 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	switch row.Stage {
 	case "new":
 		item.Status, item.CanAccept = "New: accept or decline", true
+		if domain.PickupUnattended(row.PlacedAt, time.Now(), row.Stage, domain.UnattendedThreshold()) {
+			item.Unattended = true
+			item.Status = "Waiting too long: accept or decline"
+		}
 	case "accepted":
 		item.Status, item.NextAction, item.NextLabel = "Accepted", "prepare", "Start preparing"
 	case "preparing":
