@@ -694,6 +694,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			mux.Handle(p, counts)
 		}
 	}
+	if pool != nil {
+		// Three cost and demand checks for a pricing scenario (#386).
+		pricing := protect(handlers.NewPricingCheckHandler(renderer, pool, config.Location()))
+		for _, p := range []string{"GET /pricing-checks", "POST /pricing-checks", "GET /pricing-checks/{id}", "POST /pricing-checks/{id}"} {
+			mux.Handle(p, pricing)
+		}
+	}
 	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))
 	mux.Handle("/products/catalog", catalogHandler)
 	mux.Handle("/products/catalog.pdf", catalogHandler)
