@@ -281,7 +281,13 @@ func recordAndPostPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID
 	if err != nil {
 		return err
 	}
-	return postInvoicePayment(ctx, tx, workspaceID, invoiceID, id, number, p.PaidOn, p.Method, cents(p.Amount), recordedBy)
+	// Post the stored amount (rounded to cents by the database), so a
+	// sub-cent input cannot split the journal from the payment row.
+	var stored int64
+	if err := tx.QueryRow(ctx, `SELECT round(amount * 100)::bigint FROM invoice_payments WHERE id = $1 AND workspace_id = $2`, id, workspaceID).Scan(&stored); err != nil {
+		return fmt.Errorf("read stored payment: %w", err)
+	}
+	return postInvoicePayment(ctx, tx, workspaceID, invoiceID, id, number, p.PaidOn, p.Method, stored, recordedBy)
 }
 
 func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error {
