@@ -87,7 +87,15 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	}
 	wait := func(name, js string) {
 		t.Helper()
-		step(name, chromedp.Poll(js, nil, chromedp.WithPollingTimeout(10*time.Second)))
+		// A page change during the poll ends it early ("navigated or
+		// closed"); that is the page we are waiting for, so poll again.
+		var err error
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if err = chromedp.Run(bctx, chromedp.Poll(js, nil, chromedp.WithPollingTimeout(5*time.Second))); err == nil {
+				return
+			}
+		}
+		t.Fatalf("%s: %v (js errors %q)", name, err, jsErrs)
 	}
 	// tabTo presses Tab until the element is focused, as a keyboard user
 	// would, then checks the focused control's accessible name and size.
