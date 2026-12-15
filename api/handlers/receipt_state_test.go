@@ -111,3 +111,41 @@ func TestReceiptFirstSaleNote(t *testing.T) {
 		}
 	}
 }
+
+// The receipt points to the updated stock (#398): the product's own page
+// for one product, the products list for several, nothing for a sale of
+// lines that are not products.
+func TestReceiptLinksToUpdatedStock(t *testing.T) {
+	r := featureRenderer(t)
+	mug := render.OrderItemRow{ProductID: 7, Name: "Mug", Quantity: 1, UnitPrice: 40, LineTotal: 40}
+	tea := render.OrderItemRow{ProductID: 9, Name: "Tea", Quantity: 1, UnitPrice: 10, LineTotal: 10}
+	custom := render.OrderItemRow{Name: "Delivery", Quantity: 1, UnitPrice: 5, LineTotal: 5}
+	for _, c := range []struct {
+		name  string
+		items []render.OrderItemRow
+		want  string
+		not   string
+	}{
+		{"one product", []render.OrderItemRow{mug}, `class="secondary stock-go" href="/products/7#stock">See updated stock for Mug</a>`, `stock-go" href="/products">`},
+		{"same product on two lines", []render.OrderItemRow{mug, mug}, `href="/products/7#stock">See updated stock for Mug</a>`, `stock-go" href="/products">`},
+		{"one product and a custom line", []render.OrderItemRow{mug, custom}, `href="/products/7#stock">See updated stock for Mug</a>`, `stock-go" href="/products">`},
+		{"several products", []render.OrderItemRow{mug, tea}, `class="secondary stock-go" href="/products">See updated stock</a>`, `See updated stock for`},
+		{"no product lines", []render.OrderItemRow{custom}, `Thank you!`, `See updated stock`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data := &render.RenderData{Page: "receipt"}
+			rc := &data.Orders.Receipt
+			rc.Order = render.OrderRow{Code: "ORD-0050", Total: 40, Customer: "Walk-in customer", Items: c.items}
+			rc.PaymentState = "paid"
+			rec := httptest.NewRecorder()
+			r.OK(rec, "receipt", data)
+			body := rec.Body.String()
+			if !strings.Contains(body, c.want) {
+				t.Errorf("missing %q", c.want)
+			}
+			if strings.Contains(body, c.not) {
+				t.Errorf("should not contain %q", c.not)
+			}
+		})
+	}
+}

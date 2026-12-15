@@ -400,6 +400,34 @@ func TestPOSSaleFlow(t *testing.T) {
 		t.Fatal("a refused sale must not take stock")
 	}
 
+	// A charge with an empty or whitespace-only token is refused, and
+	// nothing is written: no order, payment, journal or stock change.
+	for _, tc := range []struct{ name, token string }{{"empty", ""}, {"whitespace", "  \t "}} {
+		name := tc.name
+		noToken := url.Values{}
+		for k, v := range sale {
+			noToken[k] = v
+		}
+		noToken["token"] = []string{tc.token}
+		rec := send(owner, http.MethodPost, "/addorder", noToken, "")
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "missing its one-time key") {
+			t.Fatalf("%s token: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var nOrders, nPayments, nJournals int
+		if err := pool.QueryRow(ctx, `
+			SELECT (SELECT COUNT(*) FROM orders WHERE workspace_id = $1),
+				(SELECT COUNT(*) FROM invoice_payments WHERE workspace_id = $1),
+				(SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1)`, ws).Scan(&nOrders, &nPayments, &nJournals); err != nil {
+			t.Fatal(err)
+		}
+		if nOrders != 0 || nPayments != 0 || nJournals != 0 {
+			t.Fatalf("%s token wrote %d orders, %d payments, %d journals", name, nOrders, nPayments, nJournals)
+		}
+		if list, _ := products.ListProducts(ctx, ws); list[0].StockQuantity != 10 || list[1].StockQuantity != 10 {
+			t.Fatalf("%s token changed stock", name)
+		}
+	}
+
 	// A request cancelled before commit leaves the token available for retry.
 	request := httptest.NewRequest(http.MethodPost, "/addorder", strings.NewReader(sale.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
