@@ -180,8 +180,11 @@ func (s *CashDrawerStore) Record(ctx context.Context, ws, actor int, day time.Ti
 	}
 	switch action.Kind {
 	case "open":
-		err = openDrawer(ctx, tx, ws, day, action.Cents, email)
-		if err == nil {
+		var fresh bool
+		fresh, err = openDrawer(ctx, tx, ws, day, action.Cents, email)
+		if err == nil && fresh {
+			// Only the request that creates the day posts; a replay of the
+			// same open finds the day and posts nothing.
 			err = postDrawerFloat(ctx, tx, ws, actor, day, action.Cents)
 		}
 	case "paid_in", "paid_out":
@@ -197,23 +200,25 @@ func (s *CashDrawerStore) Record(ctx context.Context, ws, actor int, day time.Ti
 	return tx.Commit(ctx)
 }
 
-func openDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, opening int64, email string) error {
+// openDrawer creates the day's row. fresh is true only for the request
+// that inserted it.
+func openDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, opening int64, email string) (fresh bool, err error) {
 	date := day.Format(time.DateOnly)
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO cash_drawer_days (workspace_id,business_date,opening_cents,opened_by)
 		VALUES ($1,$2,$3,$4) ON CONFLICT (workspace_id,business_date) DO NOTHING`, ws, date, opening, email)
 	if err != nil || tag.RowsAffected() != 0 {
-		return err
+		return err == nil, err
 	}
 	var saved int64
 	if err := tx.QueryRow(ctx, `SELECT opening_cents FROM cash_drawer_days WHERE workspace_id = $1 AND business_date = $2`,
 		ws, date).Scan(&saved); err != nil {
-		return err
+		return false, err
 	}
 	if saved != opening {
-		return ErrDrawerAlreadyOpen
+		return false, ErrDrawerAlreadyOpen
 	}
-	return nil
+	return false, nil
 }
 
 func recordDrawerMovement(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, a domain.DrawerAction, email string) error {

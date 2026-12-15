@@ -68,13 +68,61 @@ func postDrawer(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, so
 	return err
 }
 
+// postDrawerFloat keeps ledger cash equal to the till (imprest model).
+// The float is not new money each morning: the cash already in the till
+// is whatever the ledger holds since the first synced day (the anchor),
+// so only the difference between this float and that balance posts.
+//
+//   - First synced open (no earlier anchor): the whole float posts as
+//     Dr 1100 / Cr 1131 and the day becomes the anchor. Cash history
+//     before the anchor, including days opened before this shipped, is
+//     left alone.
+//   - Later open: delta = float - (1100 balance dated anchor..day-1).
+//     That balance is the till as last counted (close posts the over or
+//     short, so it equals the count), plus sales, pay-outs and paid-ins
+//     since, plus any cash a future deposit entry removed. A float kept
+//     overnight gives delta 0 and posts nothing. Cash taken out of the
+//     till posts Dr 1131 / Cr 1100; extra cash put in posts the reverse.
+//   - A day before the anchor posts nothing.
+//
+// The caller runs it only for the request that created the day, so a
+// retried open never posts twice.
 func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, cents int64) error {
-	if cents == 0 {
+	var anchor *time.Time
+	if err := tx.QueryRow(ctx, `SELECT MIN(business_date) FROM cash_drawer_days WHERE workspace_id = $1 AND ledger_anchor`, ws).
+		Scan(&anchor); err != nil {
+		return err
+	}
+	delta := cents
+	if anchor != nil {
+		if day.Before(*anchor) {
+			return nil
+		}
+		var till int64
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(l.debit_cents - l.credit_cents), 0)::bigint
+			FROM accounting_lines l
+			JOIN accounting_accounts a ON a.id = l.account_id AND a.workspace_id = l.workspace_id
+			JOIN accounting_journals j ON j.id = l.journal_id AND j.workspace_id = l.workspace_id
+			WHERE l.workspace_id = $1 AND j.posted AND a.code = '1100'
+			  AND j.entry_date >= $2 AND j.entry_date < $3`, ws, *anchor, day).Scan(&till); err != nil {
+			return err
+		}
+		delta = cents - till
+	}
+	if _, err := tx.Exec(ctx, `UPDATE cash_drawer_days SET ledger_anchor = TRUE WHERE workspace_id = $1 AND business_date = $2`,
+		ws, day.Format(time.DateOnly)); err != nil {
+		return err
+	}
+	if delta == 0 {
 		return nil
 	}
 	return postDrawer(ctx, tx, ws, actor, day, "drawer-float:"+day.Format(time.DateOnly), "Cash drawer opening float",
 		func(a accounting.DrawerAccounts) ([]accounting.Line, error) {
-			return accounting.DrawerCashInLines(a, cents)
+			if delta < 0 {
+				return accounting.DrawerCashOutLines(a, -delta)
+			}
+			return accounting.DrawerCashInLines(a, delta)
 		})
 }
 
