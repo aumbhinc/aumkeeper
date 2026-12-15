@@ -26,8 +26,13 @@ var (
 	ErrOpenShifts = errors.New("clock out every open shift in this period before saving the pay run")
 	// ErrPayRunExists: a run for this period already exists.
 	ErrPayRunExists = errors.New("a pay run for this period already exists")
+	// ErrPayRunOverlap: the period overlaps a run that starts on another date.
+	ErrPayRunOverlap = errors.New("this pay period overlaps an existing pay run")
 	// ErrPayRunPaid: paid runs cannot change.
 	ErrPayRunPaid = errors.New("this pay run is already paid")
+	// ErrPayHoursChanged: a shift in the period changed while the run was
+	// being saved (#541).
+	ErrPayHoursChanged = errors.New("hours changed, review the pay run again")
 )
 
 type PayrollService struct {
@@ -203,10 +208,24 @@ func round2(v float64) float64 { return math.Round(v*100) / 100 }
 // Save recomputes and stores a draft pay run. The period must have ended
 // and have no open shifts.
 func (s *PayrollService) Save(ctx context.Context, workspaceID int, start time.Time, weeks, createdBy int) (domain.PayrollRun, error) {
+	if workspaceID <= 0 {
+		return domain.PayrollRun{}, ErrNoWorkspace
+	}
+	if start.Weekday() != time.Monday || weeks < 1 || weeks > 2 {
+		return domain.PayrollRun{}, ErrPayPeriod
+	}
+	// Stamp the shifts before reading them: Create checks the stamp while
+	// it holds the pay period lock, so a correction that lands in between
+	// refuses the save instead of leaving stale hours in the run (#541).
+	stamp, err := s.repo.HoursStamp(ctx, workspaceID, start, start.AddDate(0, 0, 7*weeks-1))
+	if err != nil {
+		return domain.PayrollRun{}, err
+	}
 	p, err := s.Preview(ctx, workspaceID, start, weeks)
 	if err != nil {
 		return domain.PayrollRun{}, err
 	}
+	p.Run.HoursStamp = stamp
 	switch {
 	case !p.Ended:
 		return domain.PayrollRun{}, ErrPayPeriodOpen
@@ -216,6 +235,12 @@ func (s *PayrollService) Save(ctx context.Context, workspaceID int, start time.T
 	run, err := s.repo.Create(ctx, p.Run, createdBy)
 	if errors.Is(err, repository.ErrDuplicate) {
 		return domain.PayrollRun{}, ErrPayRunExists
+	}
+	if errors.Is(err, repository.ErrPayRunOverlap) {
+		return domain.PayrollRun{}, ErrPayRunOverlap
+	}
+	if errors.Is(err, repository.ErrHoursChanged) {
+		return domain.PayrollRun{}, ErrPayHoursChanged
 	}
 	return run, err
 }
