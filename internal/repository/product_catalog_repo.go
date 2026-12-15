@@ -530,5 +530,117 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 	if err != nil {
 		return s, fmt.Errorf("product sales: %w", err)
 	}
+	if err := r.salesProfit(ctx, workspaceID, productID, since, &s); err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+// salesProfit fills the profit figures of s in integer cents. Sold lines
+// come from fulfilled orders dated since, costed at the unit cost recorded on
+// the line when it sold (never today's catalog cost). Revenue is the line's
+// share of the order's net sales (total less tax), allocated across the lines
+// exactly as the executive report's top products do, so an order-level
+// discount reaches the product and the two reports agree. Returned lines are
+// subtracted on the day of the return, as the profit report does: the share
+// of the line's net revenue for the units returned (cumulative allocation, so
+// several partial returns lose and invent no cent), and the cost recorded on
+// the return (a restocked unit gives its cost back; a damaged unit does not).
+// A line or return with no recorded cost counts as missing, and the profit is
+// then unknown rather than guessed.
+func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
+	var revenue, cost int64
+	var missing int
+	// The window runs over every line of the order, so the product's share
+	// of the order-level discount is the same whichever product is asked for.
+	lineRows, err := r.repos.DB.Query(ctx, `
+		SELECT id, quantity, pack_units, cum, line, net, subtotal, unit_cost, sold
+		FROM (
+			SELECT i.id, i.product_id, i.quantity, i.pack_units,
+			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
+			       (i.line_total*100)::bigint AS line,
+			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
+			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
+			FROM orders o JOIN order_items i ON i.order_id = o.id
+			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
+			  AND (o.order_date >= $3 OR EXISTS (
+			    SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.reversal_date >= $3))
+		) l WHERE product_id = $2 ORDER BY id`, workspaceID, productID, since)
+	if err != nil {
+		return fmt.Errorf("product sold profit: %w", err)
+	}
+	defer lineRows.Close()
+	netShare := map[int]int64{} // net revenue cents of each line, discounts included
+	lineQty := map[int]int64{}
+	for lineRows.Next() {
+		var id, qty, pack int
+		var cum, line, net, subtotal int64
+		var unitCost *int64
+		var sold bool
+		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &unitCost, &sold); err != nil {
+			return fmt.Errorf("scan product line: %w", err)
+		}
+		share := allocatedCents(net, cum, subtotal) - allocatedCents(net, cum-line, subtotal)
+		netShare[id], lineQty[id] = share, int64(qty)
+		if !sold {
+			continue
+		}
+		revenue += share
+		if unitCost == nil {
+			missing++
+		} else {
+			cost += *unitCost * int64(qty) * int64(pack)
+		}
+	}
+	if err := lineRows.Err(); err != nil {
+		return fmt.Errorf("product sold profit: %w", err)
+	}
+	lineRows.Close()
+
+	// Every return of a line that has one in the period, oldest first, so the
+	// share of the line already returned before each one is known.
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT i.id, ri.quantity, ri.cost_cents, r.reversal_date >= $3
+		FROM order_items i JOIN orders o ON o.id = i.order_id
+		JOIN sale_reversal_items ri ON ri.item_id = i.id
+		JOIN sale_reversals r ON r.id = ri.reversal_id
+		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status = 'fulfilled'
+		  AND EXISTS (SELECT 1 FROM sale_reversal_items x JOIN sale_reversals y ON y.id = x.reversal_id
+		              WHERE x.item_id = i.id AND y.reversal_date >= $3)
+		ORDER BY i.id, r.id`, workspaceID, productID, since)
+	if err != nil {
+		return fmt.Errorf("product returns: %w", err)
+	}
+	defer rows.Close()
+	var returnedRevenue, returnedCost int64
+	lastItem, before := -1, int64(0)
+	for rows.Next() {
+		var item, qty int
+		var returnCost *int64
+		var inPeriod bool
+		if err := rows.Scan(&item, &qty, &returnCost, &inPeriod); err != nil {
+			return fmt.Errorf("scan product return: %w", err)
+		}
+		if item != lastItem {
+			lastItem, before = item, 0
+		}
+		after := before + int64(qty)
+		if inPeriod {
+			returnedRevenue += allocatedCents(netShare[item], after, lineQty[item]) - allocatedCents(netShare[item], before, lineQty[item])
+			if returnCost == nil {
+				missing++
+			} else {
+				returnedCost += *returnCost
+			}
+		}
+		before = after
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("product returns: %w", err)
+	}
+	s.RevenueCents = revenue - returnedRevenue
+	s.CostCents = cost - returnedCost
+	s.ProfitCents = s.RevenueCents - s.CostCents
+	s.MissingCost = missing
+	return nil
 }

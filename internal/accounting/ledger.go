@@ -44,6 +44,15 @@ type TrialBalance struct {
 	TotalDebit, TotalCredit int64
 }
 
+// Time zone contract. Journals are dated by calendar day, in the workspace's
+// time zone. Every date this file takes (AsOf, From, To, and a paging
+// cursor's Date) is reduced to the calendar day it shows in the location the
+// caller gives it, and nothing here reads the workspace's zone. A caller
+// holding an instant (time.Now(), a request time, a UTC timestamp) must first
+// convert it with t.In(workspaceLocation). 2026-12-31 23:30 in Chicago is
+// 2027-01-01 05:30 UTC: passed as UTC it asks for 1 January and takes in
+// that day's postings, passed in Chicago it asks for 31 December.
+//
 // calendarDay keeps the calendar day of t as the caller sees it, which is how
 // journals are dated: a sale at 11pm local time belongs to that local day.
 func calendarDay(t time.Time) time.Time {
@@ -51,7 +60,8 @@ func calendarDay(t time.Time) time.Time {
 }
 
 // TrialBalanceAsOf returns the trial balance of posted journals dated on
-// or before asOf. userID must be an owner or admin of the business, else
+// or before asOf, taken as a calendar day in the workspace's time zone (see
+// calendarDay: convert an instant with In first). userID must be an owner or admin of the business, else
 // ErrNotApprover. Archived accounts keep their rows. It returns
 // ErrOutOfBalance and no report if the two columns differ.
 func TrialBalanceAsOf(ctx context.Context, db DB, workspaceID, userID int64, asOf time.Time) (TrialBalance, error) {
@@ -135,11 +145,32 @@ type LedgerFilter struct {
 	SourcePrefix string
 	// PostedBy lists only entries posted by that user.
 	PostedBy int64
+	// Limit is the most entries one call returns: 0 means DefaultLedgerLimit,
+	// above MaxLedgerLimit means MaxLedgerLimit, below 0 is ErrBadPeriod.
+	Limit int
+	// After continues a listing: pass the Next of the previous Ledger. The
+	// zero value starts at the first entry.
+	After LedgerCursor
+}
+
+// Paging of AccountLedger. The totals and balances of a Ledger always cover
+// the whole period; only Entries is paged.
+const (
+	DefaultLedgerLimit = 500
+	MaxLedgerLimit     = 2000
+)
+
+// LedgerCursor is the position after an entry, in listing order (date, then
+// journal, then line). It is opaque to callers: copy it from Ledger.Next.
+type LedgerCursor struct {
+	Date              time.Time
+	JournalID, LineID int64
 }
 
 // LedgerEntry is one posted line of the account.
 type LedgerEntry struct {
 	JournalID   int64
+	LineID      int64
 	Date        time.Time
 	SourceKey   string
 	Description string
@@ -165,14 +196,36 @@ type Ledger struct {
 	Debits, Credits int64
 	Closing         int64
 	Entries         []LedgerEntry
+	// More is true when the filter matches entries beyond those in Entries.
+	// Call again with After set to Next to read them; an empty-looking page
+	// with More false is the end of the list, never a cut-off.
+	More bool
+	Next LedgerCursor
 }
 
 // AccountLedger returns the ledger of one account of the business for a
-// period. userID must be an owner or admin of the business, else
+// period; From and To are calendar days in the workspace's time zone (see
+// calendarDay). userID must be an owner or admin of the business, else
 // ErrNotApprover; an account of another business is ErrAccount.
+//
+// Entries come in pages of at most f.Limit, oldest first, and Ledger.More
+// says whether another page follows. The balances do not depend on the
+// page: Opening, Debits, Credits and Closing cover the whole period, and
+// each entry's Balance is its running balance within it.
 func AccountLedger(ctx context.Context, db DB, workspaceID, userID int64, f LedgerFilter) (Ledger, error) {
-	if f.To.IsZero() || f.AccountID <= 0 || f.PostedBy < 0 || len(f.SourcePrefix) > maxSourceKey {
+	if f.To.IsZero() || f.AccountID <= 0 || f.PostedBy < 0 || len(f.SourcePrefix) > maxSourceKey || f.Limit < 0 {
 		return Ledger{}, ErrBadPeriod
+	}
+	limit := min(f.Limit, MaxLedgerLimit)
+	if limit == 0 {
+		limit = DefaultLedgerLimit
+	}
+	after := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	if f.After != (LedgerCursor{}) {
+		if f.After.Date.IsZero() || f.After.JournalID <= 0 || f.After.LineID <= 0 {
+			return Ledger{}, ErrBadPeriod
+		}
+		after = calendarDay(f.After.Date)
 	}
 	from, to := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), calendarDay(f.To)
 	if !f.From.IsZero() {
@@ -220,15 +273,17 @@ func AccountLedger(ctx context.Context, db DB, workspaceID, userID int64, f Ledg
 			SELECT COALESCE(SUM(debit_cents), 0)::bigint AS debit, COALESCE(SUM(credit_cents), 0)::bigint AS credit FROM period
 		)
 		SELECT o.debit, o.credit, t.debit, t.credit,
-		       p.journal_id, p.entry_date, p.source_key, p.description, p.posted_by, p.reverses,
+		       p.journal_id, p.line_id, p.entry_date, p.source_key, p.description, p.posted_by, p.reverses,
 		       p.debit_cents, p.credit_cents, p.net_after,
 		       ARRAY(SELECT r.id FROM accounting_journals r
 		             WHERE r.workspace_id = $1 AND r.reverses_journal_id = p.journal_id AND r.posted ORDER BY r.id)::bigint[]
 		FROM opening o
 		CROSS JOIN totals t
 		LEFT JOIN period p ON ($5::text = '' OR starts_with(p.source_key, $5::text)) AND ($6::bigint = 0 OR p.posted_by = $6::bigint)
-		ORDER BY p.entry_date, p.journal_id, p.line_id`,
-		workspaceID, f.AccountID, from, to, f.SourcePrefix, f.PostedBy)
+		       AND ($9::bigint = 0 OR (p.entry_date, p.journal_id, p.line_id) > ($7::date, $8::bigint, $9::bigint))
+		ORDER BY p.entry_date, p.journal_id, p.line_id
+		LIMIT $10`,
+		workspaceID, f.AccountID, from, to, f.SourcePrefix, f.PostedBy, after, f.After.JournalID, f.After.LineID, limit+1)
 	if err != nil {
 		return Ledger{}, err
 	}
@@ -241,21 +296,25 @@ func AccountLedger(ctx context.Context, db DB, workspaceID, userID int64, f Ledg
 	seen := false
 	for rows.Next() {
 		var (
-			journalID, postedBy, reverses, debit, credit, netAfter *int64
-			date                                                   *time.Time
-			source, description                                    *string
-			reversedBy                                             []int64
+			journalID, lineID, postedBy, reverses, debit, credit, netAfter *int64
+			date                                                           *time.Time
+			source, description                                            *string
+			reversedBy                                                     []int64
 		)
 		if err := rows.Scan(&openDebit, &openCredit, &led.Debits, &led.Credits,
-			&journalID, &date, &source, &description, &postedBy, &reverses, &debit, &credit, &netAfter, &reversedBy); err != nil {
+			&journalID, &lineID, &date, &source, &description, &postedBy, &reverses, &debit, &credit, &netAfter, &reversedBy); err != nil {
 			return Ledger{}, err
 		}
 		seen = true
 		if journalID == nil { // no entry matched; the row carries the balances only
 			continue
 		}
+		if len(led.Entries) == limit { // the one row past the page: there is more
+			led.More = true
+			continue
+		}
 		led.Entries = append(led.Entries, LedgerEntry{
-			JournalID: *journalID, Date: *date, SourceKey: *source, Description: *description, PostedBy: *postedBy,
+			JournalID: *journalID, LineID: *lineID, Date: *date, SourceKey: *source, Description: *description, PostedBy: *postedBy,
 			Reverses: *reverses, ReversedBy: reversedBy, Debit: *debit, Credit: *credit,
 			Balance: sign * (openDebit - openCredit + *netAfter),
 		})
@@ -266,6 +325,10 @@ func AccountLedger(ctx context.Context, db DB, workspaceID, userID int64, f Ledg
 	rows.Close()
 	if !seen {
 		return Ledger{}, errors.New("accounting: ledger query returned no balance row")
+	}
+	if n := len(led.Entries); led.More && n > 0 {
+		last := led.Entries[n-1]
+		led.Next = LedgerCursor{Date: last.Date, JournalID: last.JournalID, LineID: last.LineID}
 	}
 	led.Opening = sign * (openDebit - openCredit)
 	led.Closing = led.Opening + sign*(led.Debits-led.Credits)
