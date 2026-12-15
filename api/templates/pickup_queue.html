@@ -135,5 +135,8 @@
     {{ if .InvoiceID }}<a href="/invoices?id={{ .InvoiceID }}">View invoice</a>{{ else if $needsInvoice }}<a href="/orders?id={{ .ID }}">Open order to invoice</a>{{ end }}
   </div>
   {{ end }}
+  <form method="POST" action="/orders/pickups/{{ .ID }}" class="pickup-actions">
+    <button class="btn" name="action" value="revoke_link" aria-label="Stop the customer's order link for {{ .Code }}">Stop customer's order link</button>
+  </form>
 </li>
 {{ end }}

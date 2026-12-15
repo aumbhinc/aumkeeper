@@ -281,6 +281,10 @@ func MergeCustomers(ctx context.Context, pool *pgxpool.Pool, workspaceID, keepID
 		return res, fmt.Errorf("move document requests: %w", err)
 	}
 	res.DocsMoved = int(docs.RowsAffected() + reqs.RowsAffected())
+	// Support cases follow the person they are about (#460).
+	if _, err := tx.Exec(ctx, `UPDATE support_cases SET customer_id = $3, updated_at = NOW() WHERE workspace_id = $1 AND customer_id = $2`, workspaceID, dropID, keepID); err != nil {
+		return res, fmt.Errorf("move support cases: %w", err)
+	}
 	if !p.Keep.HasPhoto && p.Drop.HasPhoto {
 		if _, err := tx.Exec(ctx, `UPDATE customer_photos SET customer_id = $2 WHERE customer_id = $1`, dropID, keepID); err != nil {
 			return res, fmt.Errorf("move photo: %w", err)

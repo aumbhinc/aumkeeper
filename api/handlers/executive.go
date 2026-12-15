@@ -21,6 +21,14 @@ type ExecutiveHandler struct {
 	// accountantExport shows owners and admins the CSV downloads for
 	// the accountant (#419).
 	accountantExport bool
+	// targets shows the owner's targets against the real figures (#465).
+	targets *services.TargetService
+}
+
+// WithTargets shows targets and their progress on the report.
+func (h *ExecutiveHandler) WithTargets(t *services.TargetService) *ExecutiveHandler {
+	h.targets = t
+	return h
 }
 
 func NewExecutiveHandler(r *render.Renderer, svc *services.ReportService) *ExecutiveHandler {
@@ -80,6 +88,16 @@ func (h *ExecutiveHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			view.Unavailable = true
 		default:
 			fillExecutive(view, summary)
+			if acct, ok := AccountFrom(r.Context()); ok && h.targets != nil && acct.CanManageTeam() {
+				if progress, err := h.targets.Progress(r.Context(), workspaceID(r)); err != nil {
+					log.Println("❌ Executive targets:", err)
+				} else {
+					view.Targets = targetRows(progress)
+					if len(view.Targets) > 5 {
+						view.Targets = view.Targets[:5]
+					}
+				}
+			}
 			if acct, ok := AccountFrom(r.Context()); ok && h.accountantExport && acct.CanManageTeam() {
 				view.AccountantExport = true
 			}

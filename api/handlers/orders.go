@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -305,6 +306,10 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, repository.ErrDrawerClosed):
 		h.renderForm(w, r, http.StatusConflict, form, map[string]string{"form": "Today's cash drawer is closed. See the recorded close in Cash drawer."})
 		return
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		// The sale's date is in a closed period (#587): nothing was saved.
+		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{"form": err.Error() + " Nothing was charged."})
+		return
 	case errors.As(err, &fe):
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{fe.Field: fe.Msg})
 		return
@@ -500,6 +505,8 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "An owner or administrator must record the reversal.", http.StatusForbidden)
 	case errors.Is(err, repository.ErrDrawerClosed):
 		h.receiptWithReversal(w, r, nil, "Today's cash drawer is closed. Record the reversal on the next business day.")
+	case errors.Is(err, accounting.ErrPeriodClosed):
+		h.receiptWithReversal(w, r, nil, err.Error()+" Nothing was recorded.")
 	case errors.Is(err, repository.ErrInvalidReversal):
 		h.receiptWithReversal(w, r, nil, "The reversal could not be recorded. Check the remaining quantities and review it again.")
 	case err != nil:

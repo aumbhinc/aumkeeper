@@ -159,11 +159,6 @@ func TestPublicPagesAudit(t *testing.T) {
 				faults = append(faults, "og:url is "+strconvQuote(phone.OGURL)+", want the canonical "+want)
 			}
 			switch {
-			case phone.OGImage == "" && path == "/":
-				// The home page's head lives in home.html, which draft PR
-				// 665 is rewriting; it has no og:image today. Remove this
-				// case once #665 lands so the home page is held to the
-				// same rule as every other page.
 			case phone.OGImage == "":
 				faults = append(faults, "no og:image tag")
 			default:

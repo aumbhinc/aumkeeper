@@ -341,6 +341,10 @@ func TestLaunchSubmittedDayIsNotReportedDone(t *testing.T) {
 	if err := s.Finish(ctx, 1, 1); !errors.Is(err, ErrLaunchSubmitted) {
 		t.Fatalf("retry: %v", err)
 	}
+	// Reopening while it waits for a manager says so, and touches nothing.
+	if err := s.Reopen(ctx, 1, 1); !errors.Is(err, ErrLaunchSubmitted) || errors.Is(err, ErrTaskClosed) {
+		t.Fatalf("reopen submitted: %v", err)
+	}
 	// Once a manager approves it, the week moves on.
 	repo.steps[0].Status = domain.TaskDone
 	if v, _ = s.Overview(ctx, 1); v.Done != 1 || v.Next != 2 {

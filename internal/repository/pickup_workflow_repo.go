@@ -229,7 +229,10 @@ type PickupAction struct {
 	Reason          string // decline reason, or why an unpaid handoff is allowed
 	EstimateMinutes int    // accept: minutes until ready, 1 to 1440
 	AllowUnpaid     bool   // collect: hand over with money still owed
-	Actor           domain.User
+	// SystemExpiry marks a decline as the automatic expiry of an unaccepted
+	// order. Only ExpireUnaccepted sets it, never a request from a person.
+	SystemExpiry bool
+	Actor        domain.User
 }
 
 // ErrPickupUnpaid means the order still has money owed and the handoff was
@@ -347,7 +350,8 @@ func (r *PickupWorkflowRepository) Transition(ctx context.Context, workspaceID, 
 	case "decline":
 		if err = cancelOrderTx(ctx, tx, workspaceID, orderID); err == nil {
 			if _, err = tx.Exec(ctx, `UPDATE orders SET status = $2, updated_at = NOW() WHERE id = $1`, orderID, domain.OrderStatusCancelled); err == nil {
-				_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'declined', declined_at = NOW(), decline_reason = $2 WHERE order_id = $1`, orderID, a.Reason)
+				_, err = tx.Exec(ctx, `UPDATE pickup_workflows SET stage = 'declined', declined_at = NOW(), decline_reason = $2,
+					expired_by_system_at = CASE WHEN $3 THEN NOW() END WHERE order_id = $1`, orderID, a.Reason, a.SystemExpiry)
 			}
 		}
 	case "prepare":
