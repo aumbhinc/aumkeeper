@@ -181,10 +181,13 @@ func (s *CashDrawerStore) Record(ctx context.Context, ws, actor int, day time.Ti
 	switch action.Kind {
 	case "open":
 		err = openDrawer(ctx, tx, ws, day, action.Cents, email)
+		if err == nil {
+			err = postDrawerFloat(ctx, tx, ws, actor, day, action.Cents)
+		}
 	case "paid_in", "paid_out":
-		err = recordDrawerMovement(ctx, tx, ws, day, action, email)
+		err = recordDrawerMovement(ctx, tx, ws, actor, day, action, email)
 	case "close":
-		err = closeDrawer(ctx, tx, ws, day, action, email)
+		err = closeDrawer(ctx, tx, ws, actor, day, action, email)
 	default:
 		return ErrDrawerAmount
 	}
@@ -213,7 +216,7 @@ func openDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, opening i
 	return nil
 }
 
-func recordDrawerMovement(ctx context.Context, tx pgx.Tx, ws int, day time.Time, a domain.DrawerAction, email string) error {
+func recordDrawerMovement(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, a domain.DrawerAction, email string) error {
 	if a.Cents == 0 || strings.TrimSpace(a.Note) == "" {
 		return ErrDrawerAmount
 	}
@@ -234,18 +237,19 @@ func recordDrawerMovement(ctx context.Context, tx pgx.Tx, ws int, day time.Time,
 	if err := checkDrawerDay(ctx, tx, ws, day); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `
+	var id int
+	err = tx.QueryRow(ctx, `
 		INSERT INTO cash_drawer_movements (workspace_id,business_date,token,kind,cents,reason,recorded_by)
 		SELECT workspace_id,business_date,$3,$4,$5,$6,$7 FROM cash_drawer_days
-		WHERE workspace_id = $1 AND business_date = $2`,
-		ws, day.Format(time.DateOnly), a.Token, a.Kind, a.Cents, a.Note, email)
+		WHERE workspace_id = $1 AND business_date = $2 RETURNING id`,
+		ws, day.Format(time.DateOnly), a.Token, a.Kind, a.Cents, a.Note, email).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrDrawerNotOpen
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrDrawerNotOpen
-	}
-	return nil
+	return postDrawerMovement(ctx, tx, ws, actor, day, id, a.Kind, a.Cents)
 }
 
 // CheckDrawerCounts validates a count against the current open drawer.
@@ -270,7 +274,7 @@ func CheckDrawerCounts(d domain.CashDrawer, a domain.DrawerAction) error {
 	return nil
 }
 
-func closeDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, a domain.DrawerAction, email string) error {
+func closeDrawer(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, a domain.DrawerAction, email string) error {
 	d, err := readDrawer(ctx, tx, ws, day)
 	if err != nil {
 		return err
@@ -315,5 +319,8 @@ func closeDrawer(ctx context.Context, tx pgx.Tx, ws int, day time.Time, a domain
 		UPDATE cash_drawer_days SET closed_at = $3, closed_by = $4, close_token = $5, close_record = $6::jsonb
 		WHERE workspace_id = $1 AND business_date = $2 AND closed_at IS NULL`,
 		ws, date, d.ClosedAt, email, a.Token, record)
-	return err
+	if err != nil {
+		return err
+	}
+	return postDrawerVariance(ctx, tx, ws, actor, d)
 }
