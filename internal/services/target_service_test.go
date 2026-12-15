@@ -155,7 +155,7 @@ func TestTargetServiceIntegration(t *testing.T) {
 		}
 		return n
 	}
-	december := TargetForm{Measure: "sales", Baseline: "500", Target: "1000", Budget: "200", From: "2026-12-01", To: "2026-12-07"}
+	december := TargetForm{Measure: "sales", Baseline: "500", Target: "1000", Budget: "200", From: "2026-12-01", To: "2026-12-31"}
 
 	// A member cannot set, approve or revise one; nothing is written.
 	if _, err := targets.Save(ctx, ws.ID, member.ID, december); !errors.Is(err, repository.ErrTargetForbidden) {
@@ -171,7 +171,7 @@ func TestTargetServiceIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved.TargetCents != 100000 || saved.BaselineCents == nil || *saved.BaselineCents != 50000 || saved.BudgetCents == nil || *saved.BudgetCents != 20000 ||
-		saved.OwnerUserID != owner.ID || !saved.PeriodStart.Equal(d(12, 1)) || !saved.PeriodEnd.Equal(d(12, 7)) || saved.Status != domain.TargetDraft {
+		saved.OwnerUserID != owner.ID || !saved.PeriodStart.Equal(d(12, 1)) || !saved.PeriodEnd.Equal(d(12, 31)) || saved.Status != domain.TargetDraft {
 		t.Fatalf("saved target: %+v", saved)
 	}
 	if err := targets.Approve(ctx, ws.ID, member.ID, saved.ID); !errors.Is(err, repository.ErrTargetForbidden) {
@@ -297,7 +297,7 @@ func TestTargetServiceIntegration(t *testing.T) {
 	if err := targets.Revise(ctx, ws.ID, owner.ID, saved.ID, "1000", "", "Back to the original goal"); err != nil {
 		t.Fatal(err)
 	}
-	now = d(12, 20)
+	now = time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
 	if p = progress(ws.ID); p[0].State != "missed" || p[0].Percent != 75 {
 		t.Fatalf("after the period: %+v", p[0])
 	}
