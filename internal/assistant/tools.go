@@ -24,7 +24,7 @@ type Tool struct {
 // as a platform administrator.
 var Tools = []Tool{
 	{Name: "record_sale", Autonomy: "draft-approve", Permission: "member", Intent: IntentSale, Endpoint: "POST /assistant/drafts/{id}/{action}"},
-	// Reads an invoice into lines to check; nothing is received (#572).
+	// Reads an invoice into lines matched to the catalog; nothing is received (#572).
 	{Name: "supplier_invoice", Autonomy: "read", Permission: "owner-admin", Intent: IntentSupplierInvoice, Endpoint: "POST /assistant/command"},
 	{Name: "gross_profit", Autonomy: "read", Permission: "owner-admin", Intent: IntentGrossProfit, Endpoint: "POST /assistant/command"},
 	{Name: "product_photo", Autonomy: "draft-approve", Permission: "signed-in", Endpoint: "POST /assistant/product-photo"},

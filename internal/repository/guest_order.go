@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -62,6 +63,7 @@ func (g GuestPickup) validate() error {
 	addr, err := mail.ParseAddress(g.Email)
 	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
+		strings.IndexFunc(g.Name, unicode.IsControl) >= 0 || strings.IndexFunc(g.Phone, unicode.IsControl) >= 0 ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
 		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {

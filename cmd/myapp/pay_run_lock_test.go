@@ -265,3 +265,215 @@ func TestPayRunLocksHours(t *testing.T) {
 		}
 	})
 }
+
+// TestPayPeriodLockSerializesPayRunsAndCorrections is the race in #541: a
+// shift correction and the saving of a pay run both hold one advisory lock
+// per workspace, and the pay run keeps the hours the timesheet has.
+func TestPayPeriodLockSerializesPayRunsAndCorrections(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_pay_period_lock")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	entries := repository.NewTimeEntryRepository(repos)
+	payRepo := repository.NewPayrollRepository(repos)
+	payroll := services.NewPayrollService(payRepo, entries, ny)
+
+	owner := newAccount(t, ctx, pool, "lock-owner@example.com")
+	owner.Role = domain.RoleOwner
+	ws := owner.Workspace.ID
+	by := repository.ShiftActor{UserID: owner.User.ID, Email: owner.User.Email}
+
+	var ana int
+	if err := pool.QueryRow(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, job_role, email, status, wage, payment_frequency)
+		VALUES ($1, 'Ana', 'Test', 'Cashier', 'ana@x.test', 'active', 20, 'hourly') RETURNING id`, ws).Scan(&ana); err != nil {
+		t.Fatal(err)
+	}
+	start := payroll.LastFullWeek(ctx)
+	local := func(dayOffset, hour int) time.Time {
+		return time.Date(start.Year(), start.Month(), start.Day()+dayOffset, hour, 0, 0, 0, ny)
+	}
+	shiftIn, shiftOut := local(1, 9), local(1, 17)
+	e, err := entries.ClockIn(ctx, ws, ana, shiftIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entries.ClockOut(ctx, ws, ana, shiftOut); err != nil {
+		t.Fatal(err)
+	}
+
+	version := func() int {
+		t.Helper()
+		var v int
+		if err := pool.QueryRow(ctx, `SELECT version FROM time_entries WHERE id = $1`, e.ID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	correct := func(out time.Time) error {
+		return repository.CorrectShift(ctx, pool, ws, e.ID, version(), shiftIn, &out, "Left early", by, ny)
+	}
+	runCount := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM payroll_runs WHERE workspace_id = $1`, ws).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	deleteRuns := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `DELETE FROM payroll_runs WHERE workspace_id = $1`, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := func(p services.PayPreview) float64 {
+		t.Helper()
+		for _, l := range p.Run.Lines {
+			if l.StaffID == ana {
+				return l.RegularHours
+			}
+		}
+		t.Fatalf("no pay line for Ana in %+v", p.Run.Lines)
+		return 0
+	}
+
+	// blocked holds the workspace's pay period lock from a second
+	// connection, starts fn, checks that fn has not finished, releases the
+	// lock and returns what fn returned.
+	blocked := func(t *testing.T, fn func() error) error {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		released := false
+		release := func() {
+			if !released {
+				released = true
+				tx.Rollback(ctx)
+			}
+		}
+		defer release()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, repository.PayPeriodLock, ws); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- fn() }()
+		select {
+		case err := <-done:
+			t.Fatalf("finished while another transaction held the pay period lock: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		release()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(15 * time.Second):
+			t.Fatal("still waiting after the pay period lock was released")
+		}
+		return nil
+	}
+
+	t.Run("saving a pay run waits for the lock", func(t *testing.T) {
+		err := blocked(t, func() error {
+			_, err := payroll.Save(ctx, ws, start, 1, owner.User.ID)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("save after the lock was released: %v", err)
+		}
+		if n := runCount(); n != 1 {
+			t.Fatalf("%d pay runs, want 1", n)
+		}
+		deleteRuns()
+	})
+
+	t.Run("a shift correction waits for the lock", func(t *testing.T) {
+		if err := blocked(t, func() error { return correct(local(1, 16)) }); err != nil {
+			t.Fatalf("correction after the lock was released: %v", err)
+		}
+		if got := ready(mustPreview(t, ctx, payroll, ws, start)); got != 7 {
+			t.Fatalf("hours after the correction: %v, want 7", got)
+		}
+	})
+
+	t.Run("adding a missed shift waits for the lock", func(t *testing.T) {
+		err := blocked(t, func() error {
+			_, err := repository.AddMissedShift(ctx, pool, ws, ana, local(2, 9), local(2, 17), "Forgot to punch", by, ny)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("missed shift after the lock was released: %v", err)
+		}
+		if got := ready(mustPreview(t, ctx, payroll, ws, start)); got != 15 {
+			t.Fatalf("hours after the missed shift: %v, want 15", got)
+		}
+	})
+
+	t.Run("a correction committed first is in the saved run", func(t *testing.T) {
+		run, err := payroll.Save(ctx, ws, start, 1, owner.User.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.TotalGross != 300 || run.Lines[0].RegularHours != 15 {
+			t.Fatalf("saved run %+v, want 15 hours and $300", run)
+		}
+	})
+
+	t.Run("a run saved first refuses the correction", func(t *testing.T) {
+		err := correct(local(1, 15))
+		var locked *repository.ShiftInPayRunError
+		if !errors.As(err, &locked) {
+			t.Fatalf("correction under a saved run: got %v, want a *ShiftInPayRunError", err)
+		}
+		if got := ready(mustPreview(t, ctx, payroll, ws, start)); got != 15 {
+			t.Fatalf("hours changed under the saved run: %v, want 15", got)
+		}
+		deleteRuns()
+	})
+
+	t.Run("a save refuses hours that changed after the preview", func(t *testing.T) {
+		stamp, err := payRepo.HoursStamp(ctx, ws, start, start.AddDate(0, 0, 6))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := mustPreview(t, ctx, payroll, ws, start)
+		if err := correct(local(1, 15)); err != nil {
+			t.Fatal(err)
+		}
+		p.Run.HoursStamp = stamp
+		if _, err := payRepo.Create(ctx, p.Run, owner.User.ID); !errors.Is(err, repository.ErrHoursChanged) {
+			t.Fatalf("create with stale hours: got %v, want ErrHoursChanged", err)
+		}
+		if n := runCount(); n != 0 {
+			t.Fatalf("%d pay runs saved from stale hours, want 0", n)
+		}
+		// Reviewing again gives the run the corrected hours.
+		run, err := payroll.Save(ctx, ws, start, 1, owner.User.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Lines[0].RegularHours != 14 {
+			t.Fatalf("saved run has %v hours, want 14", run.Lines[0].RegularHours)
+		}
+	})
+}
+
+func mustPreview(t *testing.T, ctx context.Context, p *services.PayrollService, ws int, start time.Time) services.PayPreview {
+	t.Helper()
+	pv, err := p.Preview(ctx, ws, start, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pv
+}
