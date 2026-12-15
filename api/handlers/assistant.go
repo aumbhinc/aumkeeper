@@ -135,9 +135,9 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 	var pv services.SalePreview
 	switch r.PathValue("action") {
 	case "":
-		pv, err = h.Drafts.Edit(ctx, ws, id, body.Version, assistant.SaleDraft{Lines: body.Lines, Payment: body.Payment, Customer: body.Customer})
+		pv, err = h.Drafts.Edit(ctx, ws, id, body.Version, acct.User, assistant.SaleDraft{Lines: body.Lines, Payment: body.Payment, Customer: body.Customer})
 	case "cancel":
-		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version)
+		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version, acct.User)
 	case "confirm":
 		pv, err = h.Drafts.Confirm(ctx, ws, id, services.Approval{Version: body.Version, Quote: body.Quote, By: acct.User})
 	default:

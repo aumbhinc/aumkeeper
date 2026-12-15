@@ -39,13 +39,20 @@ const (
 	// who use AumKeeper regularly stay signed in.
 	SessionTTL         = 90 * 24 * time.Hour
 	SessionRenewWithin = 60 * 24 * time.Hour
-	// Most sign-in emails one address can get, per hour and per day.
-	MaxLinksPerHour = 5
-	MaxLinksPerDay  = 10
-	// LoginLinkCooldown is the minimum gap between two sign-in emails to
-	// the same address, so the form cannot be used to flood an inbox.
-	LoginLinkCooldown = 2 * time.Minute
-	mailTimeout       = 8 * time.Second
+	// LoginLinkCooldown is the first gap between two sign-in emails to the
+	// same address. Each further link in 24 hours doubles it (2, 4, 8, 16
+	// minutes) up to LoginLinkMaxCooldown, so many visitors together can
+	// send one inbox about 6 emails in the first hour and 3 an hour after.
+	// There is no hourly or daily cap per address: anyone can ask for a
+	// link for any address, so a cap would let a stranger use it up and keep
+	// the real owner out for hours (#142). Instead a request inside the gap
+	// sends nothing, and the newest link in the inbox still works: the gap
+	// runs from the newest unused link and never passes LoginLinkMaxCooldown,
+	// which leaves that link at least 10 of its 30 minutes. Each visitor IP
+	// is limited as well (OnboardingHandler.SignInLimit).
+	LoginLinkCooldown    = 2 * time.Minute
+	LoginLinkMaxCooldown = 20 * time.Minute
+	mailTimeout          = 8 * time.Second
 )
 
 // Choices offered on the workspace setup form.
@@ -149,7 +156,7 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 	// for the same address that arrive together cannot each get an email.
 	now := s.now()
 	issued, err := s.repo.IssueLoginToken(ctx, user.ID, hash, now, now.Add(LoginLinkTTL), repository.LoginLinkLimits{
-		Cooldown: LoginLinkCooldown, PerHour: MaxLinksPerHour, PerDay: MaxLinksPerDay,
+		Cooldown: LoginLinkCooldown, MaxCooldown: LoginLinkMaxCooldown,
 	})
 	if err != nil {
 		return err
@@ -157,8 +164,8 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 	switch issued {
 	case repository.LoginLinkIssued:
 	case repository.LoginLinkTooSoon:
-		// A link was just sent; the user is told to check their inbox
-		// either way.
+		// A link that still works was sent recently; the user is told to
+		// use the newest email, the same answer as when one is sent.
 		return nil
 	case repository.LoginLinkTooMany:
 		return ErrTooManyLinks

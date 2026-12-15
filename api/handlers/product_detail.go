@@ -269,18 +269,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		}
 		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
-	for _, s := range []domain.ProductSales{act.Last30, act.Last90} {
-		if s.Days == 0 {
-			continue
-		}
-		row := render.SalesRow{Label: fmt.Sprintf("Last %d days", s.Days), Units: s.Units, Orders: s.Orders, Revenue: s.Revenue}
-		if p.Cost > 0 && s.Revenue > 0 {
-			row.Profit = math.Round((s.Revenue-s.CostTotal)*100) / 100
-			row.Margin = int(math.Round(row.Profit / s.Revenue * 100))
-			row.HasProfit = true
-		}
-		v.Sales = append(v.Sales, row)
-	}
+	v.Sales = salesRows([]domain.ProductSales{act.Last30, act.Last90}, v.CanPrice)
 
 	if v.CanPrice && h.Online != nil {
 		o, err := repository.GetProductOnline(r.Context(), h.Online, ws, p.ID)
@@ -726,4 +715,33 @@ func (h *ProductsHandler) transferStock(w http.ResponseWriter, r *http.Request, 
 		log.Printf("stock transfer: %v", err)
 		h.detail(w, r, id, http.StatusInternalServerError, nil, "transfer", "Could not confirm this transfer. Check the balances and history before trying again.")
 	}
+}
+
+// salesRows builds the Sales section. Profit is worked out in integer cents
+// from the cost recorded on each sale, less returns, and is filled in only
+// when the member may see cost: a member gets no profit, margin or notice
+// about missing costs. When a sold or returned line has no recorded cost the
+// profit is unknown and is not estimated from today's cost.
+func salesRows(sales []domain.ProductSales, canPrice bool) []render.SalesRow {
+	var rows []render.SalesRow
+	for _, s := range sales {
+		if s.Days == 0 {
+			continue
+		}
+		row := render.SalesRow{Label: fmt.Sprintf("Last %d days", s.Days), Units: s.Units, Orders: s.Orders, Revenue: s.Revenue}
+		if canPrice && (s.RevenueCents != 0 || s.CostCents != 0 || s.MissingCost > 0) {
+			if s.MissingCost > 0 {
+				row.ProfitUnknown = true
+			} else {
+				row.Profit = float64(s.ProfitCents) / 100
+				row.HasProfit = true
+				if s.RevenueCents > 0 {
+					row.Margin = int(math.Round(float64(s.ProfitCents) / float64(s.RevenueCents) * 100))
+				}
+				row.HasMargin = s.RevenueCents > 0
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }

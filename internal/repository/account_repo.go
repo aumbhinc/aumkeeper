@@ -17,9 +17,25 @@ var ErrWorkspaceExists = errors.New("user already has a workspace")
 
 // LoginLinkLimits caps the sign-in links one user can be sent.
 type LoginLinkLimits struct {
-	Cooldown time.Duration // minimum gap between two links
-	PerHour  int           // most links in any hour
-	PerDay   int           // most links in any 24 hours
+	Cooldown time.Duration // minimum gap after the newest unused link
+	// MaxCooldown, when set, lets the gap grow: it doubles from Cooldown
+	// with each link sent in the last 24 hours, up to MaxCooldown.
+	MaxCooldown time.Duration
+	PerHour     int // most links in any hour; 0 or less means no cap
+	PerDay      int // most links in any 24 hours; 0 or less means no cap
+}
+
+// Gap is how long to wait after the newest unused link when recent links
+// (that one included) were sent in the last 24 hours.
+func (l LoginLinkLimits) Gap(recent int) time.Duration {
+	gap := l.Cooldown
+	for i := 1; i < recent && gap < l.MaxCooldown; i++ {
+		gap *= 2
+	}
+	if l.MaxCooldown > 0 && gap > l.MaxCooldown {
+		gap = l.MaxCooldown
+	}
+	return gap
 }
 
 // LoginLinkResult is what IssueLoginToken decided.
@@ -28,8 +44,8 @@ type LoginLinkResult int
 const (
 	// LoginLinkIssued: the link was stored and should be emailed.
 	LoginLinkIssued LoginLinkResult = iota + 1
-	// LoginLinkTooSoon: a link was created within the cooldown; nothing
-	// was stored.
+	// LoginLinkTooSoon: an unused, unexpired link was created within the
+	// gap; nothing was stored.
 	LoginLinkTooSoon
 	// LoginLinkTooMany: the hourly or daily cap is reached; nothing was
 	// stored.
@@ -117,21 +133,23 @@ func (r *accountRepository) IssueLoginToken(ctx context.Context, userID int, has
 		return 0, fmt.Errorf("lock user for login token: %w", err)
 	}
 
+	// The gap runs from the newest link that still works: once the person
+	// has signed in (which ends all their links), they can ask again.
 	var last *time.Time
 	var hour, day int
 	err = tx.QueryRow(ctx, `
-		SELECT MAX(created_at),
+		SELECT MAX(created_at) FILTER (WHERE used_at IS NULL AND expires_at > $4),
 		       count(*) FILTER (WHERE created_at >= $2),
 		       count(*)
 		FROM login_tokens WHERE user_id = $1 AND created_at >= $3
-	`, userID, now.Add(-time.Hour), now.Add(-24*time.Hour)).Scan(&last, &hour, &day)
+	`, userID, now.Add(-time.Hour), now.Add(-24*time.Hour), now).Scan(&last, &hour, &day)
 	if err != nil {
 		return 0, fmt.Errorf("count login tokens: %w", err)
 	}
-	if last != nil && now.Sub(*last) < limits.Cooldown {
+	if last != nil && now.Sub(*last) < limits.Gap(day) {
 		return LoginLinkTooSoon, nil
 	}
-	if hour >= limits.PerHour || day >= limits.PerDay {
+	if (limits.PerHour > 0 && hour >= limits.PerHour) || (limits.PerDay > 0 && day >= limits.PerDay) {
 		return LoginLinkTooMany, nil
 	}
 
