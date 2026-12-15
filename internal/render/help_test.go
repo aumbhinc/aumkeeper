@@ -3,10 +3,12 @@ package render
 import (
 	"strings"
 	"testing"
+
+	"aumkeeper/internal/domain"
 )
 
 // The help page answers ten questions, each with an anchor, and its
-// prices and trial length match the plans.
+// plan offer is the canonical one from the plan catalog.
 func TestHelpContent(t *testing.T) {
 	h := Help()
 	if len(h.FAQs) != 10 {
@@ -26,9 +28,14 @@ func TestHelpContent(t *testing.T) {
 	for _, f := range h.FAQs {
 		all += f.Answer + "\n"
 	}
-	for _, want := range []string{"30 days", "$69.00 if you order within 7 days", "$169.00 after that", "$69.00 a month", "coming soon"} {
+	for _, want := range []string{domain.OfferCopyBrief(), domain.OfferCopyNote(), "$69/month", "$690/week", "not available yet"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("answers missing %q", want)
+		}
+	}
+	for _, gone := range []string{"$169", "first year", "free trial", "paused until you subscribe", "coming soon"} {
+		if strings.Contains(strings.ToLower(all), gone) {
+			t.Errorf("answers still say %q", gone)
 		}
 	}
 }

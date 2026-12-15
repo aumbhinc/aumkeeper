@@ -1,0 +1,13 @@
+{{/* Link previews for public pages. Call with
+     the template "social_meta" and a dict of Title, Description and URL:
+     URL is the page's canonical address. The picture is the app icon
+     the app already serves. */}}
+{{ define "social_meta" }}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AumKeeper">
+<meta property="og:title" content="{{ .Title }}">
+<meta property="og:description" content="{{ .Description }}">
+<meta property="og:url" content="{{ .URL }}">
+<meta property="og:image" content="https://aumkeeper.com/static/icons/icon-512.png">
+<meta name="twitter:card" content="summary">
+{{ end }}

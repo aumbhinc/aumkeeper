@@ -7,10 +7,7 @@
 <title>About AumKeeper · Your business. Under control.</title>
 <meta name="description" content="{{ .Description }}">
 <link rel="canonical" href="https://aumkeeper.com/about">
-<meta property="og:title" content="About AumKeeper">
-<meta property="og:description" content="{{ .Description }}">
-<meta property="og:url" content="https://aumkeeper.com/about">
-<meta property="og:type" content="website">
+{{ template "social_meta" (dict "Title" "About AumKeeper" "Description" .Description "URL" "https://aumkeeper.com/about") }}
 <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"AboutPage","name":"About AumKeeper","url":"https://aumkeeper.com/about","about":{"@type":"Organization","@id":"https://aumkeeper.com/#organization","name":"AumKeeper","url":"https://aumkeeper.com/"}}</script>
 {{ template "site_css" . }}
