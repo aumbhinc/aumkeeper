@@ -172,7 +172,11 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	}
 	// The grant outlives the deleted workspace, so deleting it does not
 	// free a new month.
-	pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, other.Workspace.ID)
+	// Delete it the way the app does: some of its rows restrict a bare
+	// DELETE FROM workspaces.
+	if err := repository.DeleteWorkspace(ctx, repository.New(pool), other.Workspace.ID, other.User.Email); err != nil {
+		t.Fatal(err)
+	}
 	var kept int
 	pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE workspace_id IS NULL`).Scan(&kept)
 	if kept < 1 {

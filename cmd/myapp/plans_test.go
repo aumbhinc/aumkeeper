@@ -21,8 +21,8 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// The two plans: Standard ($69/month) and Specialist ($500/location/week),
-// each paid by card or ordered and paid in person, then activated by
+// The paid plans: Intelligent, stored as standard ($69/month), and
+// Specialist ($690/location/week), each paid by card or ordered and paid in person, then activated by
 // AumKeeper staff.
 func TestPlansAndInPersonOrders(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -226,7 +226,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if loc := do(shop, http.MethodPost, "/billing/order", order).Header().Get("Location"); loc != "/billing?err=pending" {
 		t.Errorf("second open order: %q", loc)
 	}
-	if page := do(shop, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "waiting for payment") || !strings.Contains(page, "$1,000.00/week") {
+	if page := do(shop, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "waiting for payment") || !strings.Contains(page, "$1,380.00/week") {
 		t.Error("billing page should show the waiting order")
 	}
 	if s := subOf(shop); s.Status != domain.SubTrialing {
