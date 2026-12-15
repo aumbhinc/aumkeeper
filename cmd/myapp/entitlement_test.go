@@ -171,12 +171,24 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 		t.Errorf("same email signing up again got %d grants", n)
 	}
 	// The grant outlives the deleted workspace, so deleting it does not
-	// free a new month.
-	pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, other.Workspace.ID)
-	var kept int
-	pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE workspace_id IS NULL`).Scan(&kept)
-	if kept < 1 {
-		t.Error("a deleted workspace's grant must be kept")
+	// free a new month. The business is deleted the way the product does
+	// it: a bare DELETE is refused because its audit history is
+	// append-only outside a workspace deletion.
+	var otherGrant int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM entitlement_grants WHERE workspace_id = $1`, other.Workspace.ID).Scan(&otherGrant); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.DeleteWorkspace(ctx, repository.New(pool), other.Workspace.ID, other.User.Email); err != nil {
+		t.Fatal(err)
+	}
+	var keptWorkspace *int64
+	var keptOwner int
+	var keptEmail string
+	if err := pool.QueryRow(ctx, `SELECT workspace_id, COALESCE(owner_user_id, 0), COALESCE(owner_email_hash, '') FROM entitlement_grants WHERE id = $1`, otherGrant).Scan(&keptWorkspace, &keptOwner, &keptEmail); err != nil {
+		t.Fatalf("a deleted workspace's grant must be kept: %v", err)
+	}
+	if keptWorkspace != nil || keptOwner != other.User.ID || keptEmail == "" {
+		t.Errorf("deleted workspace's grant: workspace=%v owner=%d email hash=%q, want unlinked workspace with owner %d and email hash kept", keptWorkspace, keptOwner, keptEmail, other.User.ID)
 	}
 
 	// Concurrency: many businesses created at once by one owner still get
