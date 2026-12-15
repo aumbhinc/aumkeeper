@@ -69,7 +69,7 @@ func SaleTools(d SaleDrafter) []Tool {
 	}
 	return []Tool{
 		{
-			Name: ToolRecordSale, Tier: TierDraft, Rerunnable: true, Authorize: sells,
+			Name: ToolRecordSale, Tier: TierDraft, Rerunnable: true, Specialists: true, Authorize: sells,
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in RecordSaleInput
 				if err := strict(input, &in); err != nil {
@@ -111,7 +111,7 @@ func SaleTools(d SaleDrafter) []Tool {
 			},
 		},
 		{
-			Name: ToolSaleDraftStatus, Tier: TierRead, Rerunnable: true, Authorize: sells,
+			Name: ToolSaleDraftStatus, Tier: TierRead, Rerunnable: true, Specialists: true, Authorize: sells,
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in SaleDraftStatusInput
 				if err := strict(input, &in); err != nil {
