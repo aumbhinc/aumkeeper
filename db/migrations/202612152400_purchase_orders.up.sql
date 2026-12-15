@@ -93,6 +93,12 @@ CREATE TABLE purchase_order_bills (
     invoice_ref TEXT NOT NULL DEFAULT '' CHECK (char_length(invoice_ref) <= 80),
     cents BIGINT NOT NULL CHECK (cents > 0),
     billed_on DATE NOT NULL,
+    -- A bill above what had been received on the order is refused unless a
+    -- manager accepts it on purpose (a bill-first delivery). The part beyond
+    -- what had arrived, and why it was accepted, stay with the bill.
+    ahead_cents BIGINT NOT NULL DEFAULT 0 CHECK (ahead_cents >= 0 AND ahead_cents <= cents),
+    ahead_reason TEXT NOT NULL DEFAULT '' CHECK (char_length(ahead_reason) <= 200),
+    CHECK ((ahead_cents > 0) = (btrim(ahead_reason) <> '')),
     request_key TEXT NOT NULL CHECK (char_length(request_key) BETWEEN 16 AND 64),
     created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -791,3 +791,66 @@ func TestPurchaseOrderHistorySurvivesProductAndSupplierChanges(t *testing.T) {
 		t.Fatalf("history changes caused drift: %v", k)
 	}
 }
+
+// #581's first case, without the accrual (receiving posts no journal yet,
+// #578): order 50, receive 45 at $2.00 and the supplier bills 50. The shop
+// does not owe for goods that have not arrived, so the bill is refused with
+// the figures; the corrected $90.00 bill is accepted; and only 45 are on hand.
+func TestBillCannotExceedWhatWasReceived(t *testing.T) {
+	f := newPOFixture(t, "ak05match")
+	ctx := context.Background()
+	p := f.poProduct(t, "FIFTY", 0, 0, 0)
+	po := f.order(t, p, 50, 200)
+	if _, err := f.receive(po, 45, poKey("match-recv"), f.actor); err != nil {
+		t.Fatal(err)
+	}
+	journals := func() int {
+		return f.count(t, `SELECT count(*) FROM accounting_journals WHERE workspace_id = $1`, f.ws.ID)
+	}
+	bills := func() int {
+		return f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE workspace_id = $1`, f.ws.ID)
+	}
+	j0 := journals()
+
+	// Billed for all 50 ($100.00) against $90.00 received: refused, nothing posted.
+	_, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 10000, InvoiceRef: "M-100", Key: poKey("match-bill-50")}, f.actor)
+	if !errors.Is(err, ErrBillExceedsReceived) {
+		t.Fatalf("a bill for 50 against 45 received = %v, want ErrBillExceedsReceived", err)
+	}
+	if journals() != j0 || bills() != 0 {
+		t.Fatalf("a refused bill left %d journals and %d bills", journals()-j0, bills())
+	}
+	// The supplier's corrected bill for the 45 received is accepted, once.
+	good, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 9000, InvoiceRef: "M-100", Key: poKey("match-bill-45")}, f.actor)
+	if err != nil || good.AheadCents != 0 {
+		t.Fatalf("corrected bill: %+v, %v", good, err)
+	}
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 9000, InvoiceRef: "m-100", Key: poKey("match-bill-again")}, f.actor); !errors.Is(err, ErrSupplierInvoiceUsed) {
+		t.Fatalf("the same invoice again = %v, want ErrSupplierInvoiceUsed", err)
+	}
+	// Nothing more can be billed until more arrives.
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, POBillInput{Cents: 100, InvoiceRef: "M-101", Key: poKey("match-bill-extra")}, f.actor); !errors.Is(err, ErrBillExceedsReceived) {
+		t.Fatalf("a further bill with everything already billed = %v, want ErrBillExceedsReceived", err)
+	}
+	if n := f.count(t, `SELECT stock_quantity FROM products WHERE id = $1`, p.ID); n != 45 {
+		t.Fatalf("%d on hand, want 45", n)
+	}
+	// A bill-first delivery is accepted only on purpose, with a reason.
+	ahead := POBillInput{Cents: 1000, InvoiceRef: "M-102", Key: poKey("match-bill-ahead"), AcceptAhead: true}
+	if _, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, ahead, f.actor); !errors.Is(err, ErrBillAheadReason) {
+		t.Fatalf("accepting a bill ahead of delivery with no reason = %v, want ErrBillAheadReason", err)
+	}
+	ahead.AheadReason = "Supplier invoiced the last five before shipping"
+	b, err := RecordSupplierBill(ctx, f.pool, f.ws.ID, po.ID, ahead, f.actor)
+	if err != nil || b.AheadCents != 1000 {
+		t.Fatalf("bill accepted ahead of delivery: %+v, %v", b, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM purchase_order_bills WHERE id = $1 AND ahead_cents = 1000 AND ahead_reason <> ''`, b.ID); n != 1 {
+		t.Fatalf("the accepted excess and its reason were not kept")
+	}
+	rec, err := ReconcilePurchaseOrder(ctx, f.pool, f.ws.ID, po.ID)
+	if err != nil || rec.ReceivedCents != 9000 || rec.BilledCents != 10000 || rec.UnbilledCents != -1000 {
+		t.Fatalf("reconciliation: %+v, %v (received $90.00, billed $100.00, billed ahead by $10.00)", rec, err)
+	}
+	f.checkBooksBalance(t, f.ws, "after matching bills")
+}

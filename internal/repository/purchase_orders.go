@@ -50,6 +50,8 @@ var (
 	ErrPOReceiveLine       = errors.New("a received line is not on this order")
 	ErrOverReceipt         = errors.New("more units than are still outstanding on the order line")
 	ErrBillAmount          = errors.New("bill amount is out of range")
+	ErrBillExceedsReceived = errors.New("the bill is for more than has been received on this order")
+	ErrBillAheadReason     = errors.New("say why the bill is ahead of the delivery")
 	ErrBillKeyUsed         = errors.New("bill form key was used for another order")
 	ErrSupplierInvoiceUsed = errors.New("that supplier invoice was already recorded")
 	ErrNoInventoryAccount  = errors.New("the books have no active inventory or accounts payable account")
@@ -140,6 +142,9 @@ func (o PurchaseOrder) OutstandingUnits() int {
 	}
 	return n
 }
+
+// centsText formats cents as dollars for messages.
+func centsText(c int64) string { return fmt.Sprintf("$%d.%02d", c/100, c%100) }
 
 func poUnique(err error) bool {
 	var pgErr *pgconn.PgError
@@ -796,11 +801,18 @@ func ReceivePurchaseOrder(ctx context.Context, pool *pgxpool.Pool, ws int, poID 
 // POBillInput is a supplier's bill for an order. Key makes recording it
 // twice record it once; InvoiceRef (the supplier's invoice number) can be
 // recorded once per supplier.
+//
+// A bill above the value received on the order, counting earlier bills, is
+// refused with ErrBillExceedsReceived: the business does not owe for goods
+// that have not arrived. A manager can accept a bill-first delivery with
+// AcceptAhead and a reason; the excess is recorded on the bill.
 type POBillInput struct {
-	Cents      int64
-	InvoiceRef string
-	On         time.Time // zero means today
-	Key        string
+	Cents       int64
+	InvoiceRef  string
+	On          time.Time // zero means today
+	Key         string
+	AcceptAhead bool
+	AheadReason string
 }
 
 // POBill is a recorded supplier bill.
@@ -811,6 +823,9 @@ type POBill struct {
 	InvoiceRef string
 	Cents      int64
 	BilledOn   time.Time
+	// AheadCents is the part of the bill beyond what had been received when
+	// it was accepted; zero for an ordinary bill.
+	AheadCents int64
 	Duplicate  bool
 }
 
@@ -821,12 +836,13 @@ type POBill struct {
 // invoice number, never posts a second time.
 func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64, in POBillInput, by domain.User) (POBill, error) {
 	in.InvoiceRef = strings.Join(strings.Fields(in.InvoiceRef), " ")
+	in.AheadReason = strings.Join(strings.Fields(in.AheadReason), " ")
 	switch {
 	case !validReceiptKey(in.Key):
 		return POBill{}, ErrPOKey
 	case in.Cents <= 0 || in.Cents > maxCents:
 		return POBill{}, ErrBillAmount
-	case utf8.RuneCountInString(in.InvoiceRef) > 80:
+	case utf8.RuneCountInString(in.InvoiceRef) > 80 || utf8.RuneCountInString(in.AheadReason) > 200:
 		return POBill{}, ErrPOText
 	}
 	day := in.On
@@ -896,6 +912,24 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			return POBill{}, fmt.Errorf("ensure account %s: %w", a.Code, err)
 		}
 	}
+	// Do not owe for goods that have not arrived: the bill, with what was
+	// billed before, cannot pass the value received unless a manager accepts
+	// it on purpose with a reason.
+	rec, err := ReconcilePurchaseOrder(ctx, tx, ws, poID)
+	if err != nil {
+		return POBill{}, err
+	}
+	var ahead int64
+	if excess := rec.BilledCents + in.Cents - rec.ReceivedCents; excess > 0 {
+		if !in.AcceptAhead {
+			return POBill{}, fmt.Errorf("%w: %s received, %s already billed, this bill is %s",
+				ErrBillExceedsReceived, centsText(rec.ReceivedCents), centsText(rec.BilledCents), centsText(in.Cents))
+		}
+		if in.AheadReason == "" {
+			return POBill{}, ErrBillAheadReason
+		}
+		ahead = min(excess, in.Cents)
+	}
 	var inventory int64
 	err = tx.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2 AND active`, ws, accounting.CodeInventory).Scan(&inventory)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -926,11 +960,15 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 		}
 		return POBill{}, fmt.Errorf("post bill: %w", err)
 	}
-	b := POBill{POID: poID, BillKey: billKey, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day}
+	b := POBill{POID: poID, BillKey: billKey, InvoiceRef: in.InvoiceRef, Cents: in.Cents, BilledOn: day, AheadCents: ahead}
+	reason := ""
+	if ahead > 0 {
+		reason = in.AheadReason
+	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, request_key, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, in.Key, nullIfZero(by.ID)).Scan(&b.ID)
+		INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, invoice_ref, cents, billed_on, ahead_cents, ahead_reason, request_key, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+		ws, poID, supplierID, billKey, in.InvoiceRef, in.Cents, day, ahead, reason, in.Key, nullIfZero(by.ID)).Scan(&b.ID)
 	if poUnique(err) {
 		return POBill{}, ErrSupplierInvoiceUsed
 	}
@@ -946,8 +984,8 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 func billByKey(ctx context.Context, q querier, ws int, key string) (POBill, error) {
 	var b POBill
 	err := q.QueryRow(ctx, `
-		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on FROM purchase_order_bills
-		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn)
+		SELECT id, po_id, bill_key, invoice_ref, cents, billed_on, ahead_cents FROM purchase_order_bills
+		WHERE workspace_id = $1 AND request_key = $2`, ws, key).Scan(&b.ID, &b.POID, &b.BillKey, &b.InvoiceRef, &b.Cents, &b.BilledOn, &b.AheadCents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return POBill{}, ErrNotFound
 	}
