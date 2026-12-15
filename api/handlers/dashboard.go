@@ -274,7 +274,7 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 		v.FirstSaleShow = true
 		if c.Products == 0 {
 			v.FirstSaleHref, v.FirstSaleLabel = "/addproduct?next=order", "Add your first product"
-			v.FirstSaleHint = "Then you'll go straight back to your first sale."
+			v.FirstSaleHint = "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale."
 		} else {
 			v.FirstSaleHref, v.FirstSaleLabel = "/addorder", "Make your first sale"
 			v.FirstSaleHint = "Ring up a sale. Your receipt appears once it's placed."

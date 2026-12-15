@@ -136,7 +136,7 @@ func TestDashboardRendersFirstSaleCard(t *testing.T) {
 			rec := httptest.NewRecorder()
 			r.OK(rec, "dashboard", &render.RenderData{Dashboard: render.DashboardView{
 				CanManage: true, FirstSaleShow: tc.show, FirstSaleHref: tc.href,
-				FirstSaleLabel: "Add your first product", FirstSaleHint: "Then you'll go straight back to your first sale.",
+				FirstSaleLabel: "Add your first product", FirstSaleHint: "Add one thing you sell, with its price and how many you have. Then you go straight to your first sale.",
 			}})
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d", rec.Code)
