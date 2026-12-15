@@ -106,8 +106,8 @@ func StartPlanTasks(ctx context.Context, r *Repositories, workspaceID, userID in
 		// Either this key already made a plan, or the user is not an owner.
 		tx.Rollback(ctx)
 		err = r.DB.QueryRow(ctx, `SELECT id FROM startup_plans WHERE workspace_id = $1 AND client_token = $2
-			AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner')`,
-			workspaceID, userID, token).Scan(&planID)
+			AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $3 AND role = 'owner')`,
+			workspaceID, token, userID).Scan(&planID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, false, ErrNotFound
 		}
