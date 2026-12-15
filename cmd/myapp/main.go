@@ -23,6 +23,7 @@ import (
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/growth"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
@@ -355,6 +356,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if orderService != nil {
 		onboardingHandler.TaxRates = orderService
 	}
+	if pool != nil {
+		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
+			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
+				log.Print("growth sign-up entry unavailable")
+			}
+		}
+	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
@@ -420,6 +428,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Print("industry workflow click counter unavailable")
 		}
 	}))
+	journeyLimit := handlers.NewRateLimiter(60, time.Minute).WithStore(rateStore, "growth-event")
+	mux.Handle("POST /growth/event", httpsec.RateLimit(journeyLimit, time.Minute, handlers.NewJourneyEvents(func(ctx context.Context, path string, ev growth.Event) {
+		if pool == nil {
+			return
+		}
+		if err := growth.Record(ctx, pool, time.Now(), path, ev); err != nil {
+			log.Print("growth journey counter unavailable")
+		}
+	})))
 	mux.HandleFunc("GET /demo", func(w http.ResponseWriter, r *http.Request) {
 		renderer.OK(w, "sale-demo", &render.RenderData{
 			Title:       "Try a sample sale · AumKeeper",
@@ -869,6 +886,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE event_type = 'workspace_created'), count(*) FILTER (WHERE event_type = 'first_paid_sale'), count(*) FILTER (WHERE event_type = 'in_person_plan_activated') FROM growth_conversion_events`).Scan(&counts[0], &counts[1], &counts[2])
 		return counts, err
+	}
+	if pool != nil {
+		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
+			return growth.Report(ctx, pool, time.Now())
+		}
 	}
 	adminOverview := pages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)

@@ -255,6 +255,7 @@ section.alt{background:var(--bg-2)}
     {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     <form class="signup" id="start" method="POST" action="/auth/start">
+      <input type="hidden" name="entry" value="{{ .Page }}">
       <div class="row">
         <label class="sr-only" for="email">Work email</label>
         <input id="email" type="email" name="email" placeholder="you@yourbusiness.com" autocomplete="email" inputmode="email" maxlength="254" required>
@@ -312,6 +313,7 @@ section.alt{background:var(--bg-2)}
     </div>
   </div>
 </footer>
+<script src="/static/journey.js?v=1" data-page="{{ .Page }}" defer></script>
 {{ end }}
 
 {{ define "site_js" }}
