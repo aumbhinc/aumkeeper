@@ -158,16 +158,23 @@ func TestCatalogReviewOnAPhone(t *testing.T) {
 	)
 	// And one that leaves the page: the manual product's photo.
 	tea := strconv.Itoa(s.ids["Manual tea"])
-	var path string
 	step("phone: tap Add a photo on the manual product",
 		chromedp.Navigate(base+"/online-store/products"),
 		chromedp.WaitVisible(`a[href="/products/`+tea+`"]`, chromedp.ByQuery),
 		chromedp.Click(`a[href="/products/`+tea+`"]`, chromedp.ByQuery),
-		chromedp.Poll(`location.pathname === "/products/`+tea+`"`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`location.pathname`, &path),
 	)
-	if path != "/products/"+tea {
-		t.Errorf("Add a photo went to %q, want /products/%s", path, tea)
+	// The tap navigates, so read the address until it settles, riding out
+	// the navigation itself.
+	var path string
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		err := chromedp.Run(bctx, chromedp.Evaluate(`location.pathname`, &path))
+		if err == nil && path == "/products/"+tea {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Add a photo went to %q (%v), want /products/%s", path, err, tea)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	if len(jsErrs) > 0 {
 		t.Errorf("JavaScript errors: %q", jsErrs)
