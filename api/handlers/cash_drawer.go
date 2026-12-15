@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
@@ -90,6 +91,8 @@ func (h *CashDrawerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, repository.ErrDrawerChanged):
 			action.Counted = nil
 			message, status = err.Error(), http.StatusConflict
+		case errors.Is(err, accounting.ErrPeriodClosed):
+			message, status = err.Error()+" Nothing was saved.", http.StatusUnprocessableEntity
 		case errors.Is(err, repository.ErrDrawerClosed), errors.Is(err, repository.ErrDrawerNotOpen),
 			errors.Is(err, repository.ErrDrawerCounts), errors.Is(err, repository.ErrDrawerNote),
 			errors.Is(err, repository.ErrDrawerAlreadyOpen),

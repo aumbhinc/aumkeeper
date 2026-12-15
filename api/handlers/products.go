@@ -320,7 +320,7 @@ func productRows(products []domain.Product) ([]render.ProductRow, render.Product
 		} else {
 			sum.Inactive++
 		}
-		if p.Status == domain.ProductStatusActive && (row.LowStock || row.OutOfStock) {
+		if p.OnReorderList() {
 			sum.LowStock++
 			if len(sum.LowNames) < 3 {
 				sum.LowNames = append(sum.LowNames, p.Name)

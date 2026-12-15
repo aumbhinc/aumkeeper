@@ -250,7 +250,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale and sale_draft_status. The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status and the read-only reorder_list (#648). The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",
@@ -641,6 +641,30 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /ledger/close-books",
+      "surface": "form",
+      "route": "/ledger/",
+      "job": "daily-reconciliation",
+      "service": "repository.BooksLock",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner closes the books through a date (#587)."
+    },
+    {
+      "key": "POST /ledger/reopen-books",
+      "surface": "form",
+      "route": "/ledger/",
+      "job": "daily-reconciliation",
+      "service": "repository.BooksLock",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner reopens the books with a reason, recorded (#587)."
     },
     {
       "key": "POST /ledger/{}/delete",
