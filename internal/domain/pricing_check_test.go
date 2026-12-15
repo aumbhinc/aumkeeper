@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 )
@@ -135,9 +136,16 @@ func TestPricingInvalid(t *testing.T) {
 			t.Errorf("%s: err %v", name, err)
 		}
 	}
-	// The largest accepted values do not overflow.
-	big := PricingScenario{PriceCents: MaxPricingUnitCents, UnitCostCents: 0, FixedCents: MaxPricingFixedCents, Units: MaxPricingUnits}
-	if _, err := big.Evaluate(); err != nil {
-		t.Fatal(err)
+	// Break-even sales (units x price) must fit in int64: a one-cent
+	// contribution with the largest price and fixed costs would not.
+	over := PricingScenario{PriceCents: MaxPricingUnitCents, UnitCostCents: MaxPricingUnitCents - 1, FixedCents: MaxPricingFixedCents, Units: 1}
+	if _, err := over.Evaluate(); !errors.Is(err, ErrInvalidPricingScenario) {
+		t.Errorf("overflowing break-even revenue accepted: %v", err)
+	}
+	// The largest values that pass do not overflow.
+	big := PricingScenario{PriceCents: MaxPricingUnitCents, UnitCostCents: MaxPricingUnitCents - 1, FixedCents: math.MaxInt64 / MaxPricingUnitCents, Units: MaxPricingUnits}
+	r, err := big.Evaluate()
+	if err != nil || r.BreakEvenRevenueCents <= 0 {
+		t.Fatalf("%v %+v", err, r)
 	}
 }
