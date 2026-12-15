@@ -401,7 +401,7 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 		return domain.Workspace{}, fmt.Errorf("update user name: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type) VALUES ($1, 'workspace_created') ON CONFLICT (workspace_id, event_type) DO NOTHING`, ws.ID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO growth_conversion_events (workspace_id, event_type, entry_path) VALUES ($1, 'workspace_created', (SELECT signup_entry FROM users WHERE id = $2)) ON CONFLICT (workspace_id, event_type) DO NOTHING`, ws.ID, userID); err != nil {
 		return domain.Workspace{}, fmt.Errorf("record workspace conversion: %w", err)
 	}
 

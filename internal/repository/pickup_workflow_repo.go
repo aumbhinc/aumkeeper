@@ -21,6 +21,7 @@ type PickupWorkflow struct {
 	CanNotify                              bool
 	FailedMail                             int // customer emails that need a person
 	PreparingAt, ReadyAt                   *time.Time
+	PlacedAt                               time.Time
 	CollectedAt                            *time.Time
 	// Version is what the page sends back with an action (#524).
 	Version       int
@@ -66,6 +67,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			        WHERE n.order_id = o.id AND n.status = 'failed' AND n.event <> 'store_received')::int AS failed_mail,
 			       p.preparing_at, p.ready_at, p.collected_at, COALESCE(p.checkout_email, '') AS checkout_email, p.pickup_details,
 			       COALESCE(p.version, 0) AS version, p.estimate_at, COALESCE(p.decline_reason, '') AS decline_reason, p.unpaid_handoff_cents,
+			       o.created_at,
 			       o.status = 'open' AS active,
 			       row_number() OVER (PARTITION BY (o.status = 'open')
 			         ORDER BY CASE WHEN o.status <> 'open' THEN o.updated_at END DESC, o.id ASC) AS position
@@ -77,7 +79,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 			WHERE o.workspace_id = $1 AND o.channel = $2
 		)
 		SELECT id, number, invoice_id, task_id, customer, stage, due, can_notify, notice, failed_mail, preparing_at, ready_at, collected_at, checkout_email, pickup_details,
-		       version, estimate_at, decline_reason, unpaid_handoff_cents
+		       version, estimate_at, decline_reason, unpaid_handoff_cents, created_at
 		FROM pickups WHERE position <= CASE WHEN active THEN 200 ELSE 20 END
 		ORDER BY active DESC, position
 	`, workspaceID, domain.OrderChannelOnlinePickup)
@@ -90,7 +92,7 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 		var row PickupWorkflow
 		if err := rows.Scan(&row.OrderID, &row.Number, &row.InvoiceID, &row.TaskID, &row.Customer, &row.Stage,
 			&row.Due, &row.CanNotify, &row.Notice, &row.FailedMail, &row.PreparingAt, &row.ReadyAt, &row.CollectedAt, &row.CheckoutEmail, &row.Details,
-			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents); err != nil {
+			&row.Version, &row.EstimateAt, &row.DeclineReason, &row.UnpaidCents, &row.PlacedAt); err != nil {
 			return nil, err
 		}
 		queue = append(queue, row)

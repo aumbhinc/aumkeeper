@@ -55,6 +55,16 @@ type ErrPaymentTotal struct{ Total float64 }
 
 func (e *ErrPaymentTotal) Error() string { return fmt.Sprintf("payments must add up to %.2f", e.Total) }
 
+// ErrSaleDateNotToday is returned by CreateSale when the order date is not
+// the sale's business date (the day it is charged, which dates its invoice,
+// payments and journal). A charged sale cannot be back-dated or post-dated.
+// Today is that business date.
+type ErrSaleDateNotToday struct{ Today, Got time.Time }
+
+func (e *ErrSaleDateNotToday) Error() string {
+	return fmt.Sprintf("a charged sale must be dated %s, not %s", e.Today.Format(time.DateOnly), e.Got.Format(time.DateOnly))
+}
+
 type OrderRepository interface {
 	ReverseSale(context.Context, int, int, domain.User, domain.SaleReversal) (domain.SaleReversal, error)
 
@@ -73,7 +83,8 @@ type OrderRepository interface {
 	// transaction, issues its invoice (dated issue, due the same day),
 	// records the payments, which must add up to the total exactly
 	// (*ErrPaymentTotal), and marks the order fulfilled. Nothing is saved
-	// unless all of it is.
+	// unless all of it is. The order date must be issue's date, or
+	// *ErrSaleDateNotToday: a charged sale is never back-dated.
 	CreateSale(ctx context.Context, o domain.Order, payments []domain.InvoicePayment, recordedBy int, issue time.Time) (domain.Order, error)
 
 	// Get returns one of the workspace's orders with its items, customer
@@ -124,6 +135,11 @@ func (r *orderRepository) Create(ctx context.Context, o domain.Order) (domain.Or
 }
 
 func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, payments []domain.InvoicePayment, recordedBy int, issue time.Time) (domain.Order, error) {
+	// The invoice, tenders and journal take the issue date, so the order
+	// must carry the same business date (#546).
+	if o.OrderDate.Format(time.DateOnly) != issue.Format(time.DateOnly) {
+		return domain.Order{}, &ErrSaleDateNotToday{Today: issue, Got: o.OrderDate}
+	}
 	tx, err := r.repos.beginAudited(ctx)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("begin: %w", err)

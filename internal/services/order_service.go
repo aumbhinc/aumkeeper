@@ -40,6 +40,15 @@ type FieldError struct {
 
 func (e *FieldError) Error() string { return e.Msg }
 
+// SaleDateError is returned by CreateSale when a charged sale is dated other
+// than today's business date. Today is that date (midnight UTC carrier), for
+// the form to offer instead.
+type SaleDateError struct{ Today time.Time }
+
+func (e *SaleDateError) Error() string {
+	return fmt.Sprintf("The date was reset to today (%s) because a sale charged now must be dated today. Check it and charge again.", e.Today.Format("Jan 2, 2006"))
+}
+
 // MaxClientToken caps the length of an order page's one-time key.
 const MaxClientToken = 64
 
@@ -123,7 +132,10 @@ func orderError(err error) error {
 	var placed *repository.ErrAlreadyPlaced
 	var price *domain.PriceError
 	var total *repository.ErrPaymentTotal
+	var dated *repository.ErrSaleDateNotToday
 	switch {
+	case errors.As(err, &dated):
+		return &SaleDateError{Today: dated.Today}
 	case errors.As(err, &short):
 		return &FieldError{"items", fmt.Sprintf("Not enough stock: only %d of %s left.", short.Available, short.Product)}
 	case errors.Is(err, repository.ErrNotFound):

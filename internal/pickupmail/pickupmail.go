@@ -138,6 +138,13 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 		if !cancelled {
 			return mail.Message{}, false
 		}
+		if m.Expired {
+			return mail.Message{
+				To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+				Subject: "Pickup order cancelled: " + code,
+				Body:    fmt.Sprintf("%s did not confirm your pickup order %s in time, so it was cancelled. You have not been charged for it. You are welcome to order again.\n%s", m.StoreName, code, contact),
+			}, true
+		}
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
 			Subject: "Pickup order cancelled: " + code,

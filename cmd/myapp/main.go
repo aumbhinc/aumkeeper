@@ -19,10 +19,12 @@ import (
 	"aumkeeper/db"
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
+	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/growth"
 	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
@@ -355,6 +357,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if orderService != nil {
 		onboardingHandler.TaxRates = orderService
 	}
+	if pool != nil {
+		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
+			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
+				log.Print("growth sign-up entry unavailable")
+			}
+		}
+	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
@@ -420,6 +429,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Print("industry workflow click counter unavailable")
 		}
 	}))
+	journeyLimit := handlers.NewRateLimiter(60, time.Minute) // in memory on purpose: a shared store would persist client IPs
+	mux.Handle("POST /growth/event", httpsec.RateLimit(journeyLimit, time.Minute, handlers.NewJourneyEvents(func(ctx context.Context, path string, ev growth.Event) {
+		if pool == nil {
+			return
+		}
+		if err := growth.Record(ctx, pool, time.Now(), path, ev); err != nil {
+			log.Print("growth journey counter unavailable")
+		}
+	})))
 	mux.HandleFunc("GET /demo", func(w http.ResponseWriter, r *http.Request) {
 		renderer.OK(w, "sale-demo", &render.RenderData{
 			Title:       "Try a sample sale · AumKeeper",
@@ -459,6 +477,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Print("growth plan counter unavailable")
 		}
 	})
+	mux.Handle("POST /plan-tasks/handoff", handlers.PlanHandoffHandler())
 	mux.Handle("GET /tools/business-plan-generator", businessPlan)
 	mux.Handle("POST /tools/business-plan-generator", businessPlan)
 	profitMargin := handlers.NewProfitMarginHandler(renderer)
@@ -540,7 +559,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		guideEnts := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
-		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget))
+		perBusiness := handlers.NewRateLimiter(handlers.GuideBusinessDailyLimit, 24*time.Hour).WithStore(rateStore, "guide-day-ws")
+		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget, perBusiness))
 		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
@@ -646,6 +666,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET /tasks/{id}/media/{mid}", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media", tasksHandler)
 	mux.Handle("POST /tasks/{id}/media/{mid}/delete", tasksHandler)
+	if pool != nil {
+		// Seven-day launch guide: each day is a task on this board (#387).
+		launchHandler := protect(handlers.NewLaunchHandler(renderer, services.NewLaunchService(repository.NewLaunchRepository(repository.New(pool)), taskService, config.Location())))
+		mux.Handle("GET /launch", launchHandler)
+		mux.Handle("POST /launch/start", launchHandler)
+		mux.Handle("POST /launch/resume", launchHandler)
+		mux.Handle("POST /launch/days/{day}/notes", launchHandler)
+		mux.Handle("POST /launch/days/{day}/action", launchHandler)
+		mux.Handle("POST /launch/review", launchHandler)
+	}
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	var customerDocs *services.CustomerDocService
@@ -692,6 +722,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		counts := protect(handlers.NewStockCountHandler(renderer, pool, config.Location()))
 		for _, p := range []string{"GET /products/counts", "POST /products/counts", "GET /products/counts/{id}", "POST /products/counts/{id}"} {
 			mux.Handle(p, counts)
+		}
+	}
+	if pool != nil {
+		// Review and confirm the tasks from a saved business plan (#413).
+		planTasks := protect(handlers.NewPlanTasksHandler(renderer, repository.New(pool)))
+		mux.Handle("GET "+handlers.PlanTasksPath, planTasks)
+		mux.Handle("POST "+handlers.PlanTasksPath, planTasks)
+		// Three cost and demand checks for a pricing scenario (#386).
+		pricing := protect(handlers.NewPricingCheckHandler(renderer, pool, config.Location()))
+		for _, p := range []string{"GET /pricing-checks", "POST /pricing-checks", "GET /pricing-checks/{id}", "POST /pricing-checks/{id}"} {
+			mux.Handle(p, pricing)
 		}
 	}
 	catalogHandler := protect(handlers.NewCatalogHandler(renderer, catalogService, customerService, productService))
@@ -759,9 +800,26 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			router.Profits = p
 		}
 		assistantHandler := handlers.NewAssistantHandler(router)
-		assistantHandler.Drafts = &services.SaleDrafts{
+		saleDrafts := &services.SaleDrafts{
 			Drafts: repository.NewAssistantDrafts(repository.New(pool)), Orders: orderService, Products: productService,
 		}
+		assistantHandler.Drafts = saleDrafts
+		// Aum's typed tools run through one durable, idempotent executor
+		// (#641); the command bar saves its sale drafts through it too.
+		tools, err := aumtools.NewRegistry(aumtools.SaleTools(saleDrafts)...)
+		if err != nil {
+			log.Fatalf("aum tool registry: %v", err)
+		}
+		executor := &aumtools.Executor{Tools: tools, Store: aumtools.NewPGStore(pool)}
+		assistantHandler.Exec = executor
+		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
+		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
+		// Status and cancel stay available after the month ends so a
+		// business can still see and stop its own request; the executor
+		// checks membership on every call.
+		executions := protectAPI(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeExecution)))
+		mux.Handle("GET /assistant/executions/{key}", executions)
+		mux.Handle("POST /assistant/executions/{key}/{action}", executions)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
@@ -869,6 +927,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE event_type = 'workspace_created'), count(*) FILTER (WHERE event_type = 'first_paid_sale'), count(*) FILTER (WHERE event_type = 'in_person_plan_activated') FROM growth_conversion_events`).Scan(&counts[0], &counts[1], &counts[2])
 		return counts, err
+	}
+	if pool != nil {
+		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
+			return growth.Report(ctx, pool, time.Now())
+		}
 	}
 	adminOverview := pages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)

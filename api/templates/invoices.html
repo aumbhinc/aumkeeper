@@ -408,6 +408,7 @@ a.fact span{color:var(--action)}
 
           {{ if .Open }}
           <form class="payform" method="POST" action="/invoices/{{ .ID }}/payments" data-payform>
+            <input type="hidden" name="requestKey" value="{{ $v.PaymentKey }}">
             <h3>Record a payment</h3>
             <div class="pf-quick" role="group" aria-label="Amount shortcuts">
               <button type="button" data-amt="{{ printf "%.2f" .Balance }}">Full balance {{ currency .Balance }}</button>
