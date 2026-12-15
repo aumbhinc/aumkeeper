@@ -135,7 +135,7 @@ func TestEntitlementDoesNotDependOnRole(t *testing.T) {
 	login := func(userID int) string {
 		t.Helper()
 		sessions++
-		token := strings.Repeat("r", 40) + strconv.Itoa(1000+sessions)
+		token := strings.Repeat("r", 40) + strconv.Itoa(100+sessions)
 		if err := accounts.CreateSession(ctx, userID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
