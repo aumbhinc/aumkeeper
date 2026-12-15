@@ -5,7 +5,7 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
 
 ## What happens on every production deploy
 
-1. **Record the live release.** `flyctl releases --json` gives the newest completed release. Its image is what a rollback goes back to.
+1. **Record the live release.** `flyctl releases --json` gives the newest completed release. Its image is what a rollback goes back to. If that release is already a newer commit than this run's, nothing is deployed and the job ends green with a warning (see [Deploys never go backwards](#deploys-never-go-backwards)).
 2. **Check the smoke session on the live release.** If `SMOKE_SESSION` is set, the dashboard is opened with it before deploying. If the live release does not accept it (for example because it expired), the signed-in check is skipped for this deploy and the run shows a warning. An expired secret never rolls back a good deploy.
 3. **Deploy.** `flyctl deploy --image-label git-<commit>`. The label records the commit in the image name, so the next deploy knows which commit is live. The health probe from #607 still counts failed requests during the deploy.
 4. **Smoke check.** `deploycheck smoke` loads these pages, trying each up to 3 times, 5 seconds apart:
@@ -28,6 +28,28 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
 6. **Alert.** On any failure, the job emails `ALERT_EMAILS` with what failed, whether it rolled back, and the smoke output. It then fails, so the run shows red and GitHub's own failed-workflow email goes out too.
 
 The first deploy after this workflow ships has no labelled live image, so that one deploy is checked but not rolled back automatically. Every deploy after it can be.
+
+## Deploys never go backwards
+
+Tracking: #778. Deploy jobs start in the order their tests finish, not in commit order. Two rules keep production from ending on an older commit when merges land close together.
+
+1. **Deploys for one environment run one at a time, and a newer one no longer cancels the one waiting.** The job's concurrency group uses `queue: max`, so every deploy waits its turn. GitHub lets up to 100 wait and cancels any beyond that. Before, a newly waiting deploy cancelled the one already waiting, and that could be the newest commit's.
+2. **An older commit never replaces a newer one.** Before deploying to production, the job compares its commit with the live release's commit. If the live release already includes it, the session check and the deploy are skipped and the job ends green with a warning: "Production already runs ... Nothing was deployed."
+
+Together: whatever order the jobs run in, an older commit does not end up over a newer one, and the newest commit whose tests passed gets its deploy. If that deploy fails its smoke check it is rolled back as described above. A deploy that was skipped by rule 2 is not a failure.
+
+Limits of rule 2. When the comparison cannot be made, the job deploys as it did before the rule existed:
+- the live image has no full `git-<commit>` label (for example an image deployed by hand);
+- the two commits are more than 300 commits apart;
+- the live commit cannot be fetched.
+
+A re-run of the live commit's own run deploys it again. Rule 2 applies to production only; a staging deploy by hand may go back on purpose.
+
+The cost: when several merges land together, each one's deploy job still runs in turn. In the worst order every commit is deployed, one after another, before the newest is live.
+
+To put an older release back on purpose, use [Rolling back by hand](#rolling-back-by-hand). Re-running an older commit's run does not do it.
+
+Both rules live in the workflow file, and a re-run uses the workflow file of its own commit. A run created before this change (#778) has neither rule, so do not re-run one of those: it can still deploy its older commit over a newer one.
 
 ## Owner setup (one time)
 
