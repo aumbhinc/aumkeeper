@@ -11,6 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// ErrUnpaidHours is returned by MarkPaid when a line of the run has hours and
+// no pay.
+var ErrUnpaidHours = errors.New("pay run has a line with hours and no pay")
+
 // ErrPayRunOverlap is returned by Create when the workspace already has a run
 // whose period overlaps the new one but starts on a different date.
 var ErrPayRunOverlap = errors.New("pay run period overlaps an existing pay run")
@@ -29,7 +33,8 @@ type PayrollRepository interface {
 	Create(ctx context.Context, run domain.PayrollRun, createdBy int) (domain.PayrollRun, error)
 	// List returns recent runs, newest period first, with lines.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.PayrollRun, error)
-	// MarkPaid marks a draft run paid. ErrNotFound; ErrStatusChange if paid.
+	// MarkPaid marks a draft run paid. ErrNotFound; ErrStatusChange if paid;
+	// ErrUnpaidHours if a line has hours and no pay.
 	MarkPaid(ctx context.Context, workspaceID, runID int, paidOn time.Time) error
 	// DeleteDraft deletes a draft run. ErrNotFound; ErrStatusChange if paid.
 	DeleteDraft(ctx context.Context, workspaceID, runID int) error
@@ -190,17 +195,36 @@ func (r *payrollRepository) List(ctx context.Context, workspaceID, limit int) ([
 	return out, lines.Err()
 }
 
+// MarkPaid pays a draft run. The unpaid-hours check (a line with hours and no
+// gross pay) sits in the same UPDATE, so it covers every run and cannot be
+// raced by a later change.
 func (r *payrollRepository) MarkPaid(ctx context.Context, workspaceID, runID int, paidOn time.Time) error {
 	tag, err := r.repos.DB.Exec(ctx, `
 		UPDATE payroll_runs SET status = 'paid', paid_on = $3, updated_at = NOW()
-		WHERE id = $1 AND workspace_id = $2 AND status = 'draft'`, runID, workspaceID, paidOn)
+		WHERE id = $1 AND workspace_id = $2 AND status = 'draft'
+		  AND NOT EXISTS (SELECT 1 FROM payroll_lines
+		                  WHERE run_id = payroll_runs.id
+		                    AND regular_hours + overtime_hours > 0 AND gross <= 0)`, runID, workspaceID, paidOn)
 	if err != nil {
 		return fmt.Errorf("mark paid: %w", err)
 	}
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	return r.missingOrFinal(ctx, workspaceID, runID)
+	if err := r.missingOrFinal(ctx, workspaceID, runID); !errors.Is(err, ErrStatusChange) {
+		return err
+	}
+	// Still a draft, so it was the pay check that stopped the update.
+	var draft bool
+	if err := r.repos.DB.QueryRow(ctx,
+		`SELECT status = 'draft' FROM payroll_runs WHERE id = $1 AND workspace_id = $2`,
+		runID, workspaceID).Scan(&draft); err != nil {
+		return fmt.Errorf("find run: %w", err)
+	}
+	if draft {
+		return ErrUnpaidHours
+	}
+	return ErrStatusChange
 }
 
 func (r *payrollRepository) DeleteDraft(ctx context.Context, workspaceID, runID int) error {

@@ -193,6 +193,8 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 		msg = "This period has not ended yet, so it can't be saved."
 	case errors.Is(err, services.ErrOpenShifts):
 		msg = "Some staff are still clocked in during this period. Clock them out on the time clock first."
+	case errors.Is(err, services.ErrUnpaidHours):
+		msg = unpaidHoursMessage
 	case errors.Is(err, services.ErrPayRunExists):
 		msg = "A pay run for this period already exists. Delete its draft to redo it."
 	case errors.Is(err, services.ErrPayRunOverlap):
@@ -213,6 +215,8 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 	r2.URL, _ = url.Parse(back)
 	h.page(w, r2, http.StatusUnprocessableEntity, msg)
 }
+
+const unpaidHoursMessage = "Someone in this pay run has hours but no pay. Set their wage and pay frequency on the staff page, then try again."
 
 func (h *PayrollHandler) action(w http.ResponseWriter, r *http.Request) {
 	if h.Payroll == nil {
@@ -238,6 +242,10 @@ func (h *PayrollHandler) action(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, services.ErrUnpaidHours):
+		r2 := r.Clone(r.Context())
+		r2.URL, _ = url.Parse(fmt.Sprintf("/payroll?id=%d", id))
+		h.page(w, r2, http.StatusUnprocessableEntity, unpaidHoursMessage)
 	case errors.Is(err, services.ErrPayRunPaid):
 		r2 := r.Clone(r.Context())
 		r2.URL, _ = url.Parse(fmt.Sprintf("/payroll?id=%d", id))
