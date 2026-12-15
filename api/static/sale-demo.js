@@ -33,6 +33,7 @@
     quantity.disabled = true;
     button.hidden = true;
     receipt.hidden = false;
+    if (window.aumJourney) window.aumJourney("demo_completed");
     status.textContent = `Sample sale recorded. ${remaining} bottles remain.`;
     document.getElementById("sample-sale-receipt-heading").focus();
   });

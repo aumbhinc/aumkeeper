@@ -40,7 +40,7 @@ We do not sell personal information or share it for targeted advertising. [Confi
 
 ### Cookies and technical information
 
-We use a cookie to keep you signed in and, on online storefronts, a cookie that remembers your cart for up to one day. We use IP addresses to limit abusive requests, and they may appear in service logs.
+We use a cookie to keep you signed in and, on online storefronts, a cookie that remembers your cart for up to one day. We use IP addresses to limit abusive requests, and they may appear in service logs. We count visits, demo and calculator completions per page without cookies or visitor identifiers, and skip browsers that send Global Privacy Control or Do Not Track. When you sign up, we keep the key of the page where your visit began (for example "home") on your user record, and it is deleted with that record. [Confirm with counsel; export and deletion of user records are tracked in #146.]
 
 ### How long we keep information
 
