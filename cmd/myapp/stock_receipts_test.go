@@ -327,3 +327,73 @@ func TestStockReceipts(t *testing.T) {
 		t.Fatalf("cross-product race: ok %d refused %d, Cola %d→%d, Tea %d→%d", ok, used, colaBefore, colaAfter, teaBefore, teaAfter)
 	}
 }
+
+// A member's product page shows no cost after a delivery with a cost (#781):
+// not in the stock history note and not in the History list. Owners still
+// see both.
+func TestProductPageHidesDeliveryCostFromMembers(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dsn, "e2e_member_no_cost")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	owner := newAccount(t, ctx, pool, "member-no-cost@example.com")
+	owner.Role = domain.RoleOwner
+	member := owner
+	member.Role = domain.RoleMember
+	ws := owner.Workspace.ID
+	repo := repository.NewProductRepository(repository.New(pool))
+	svc := services.NewProductService(repo)
+	p, err := svc.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, Name: "Cola", SKU: "COLA-N", Unit: "can", Price: 1.5, Cost: 1, StockQuantity: 12, ReorderLevel: 62, Status: "active"}, owner.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := repo.SavePack(ctx, ws, p.ID, domain.Pack{Name: "Case", Units: 24, Price: 30, Active: true}, owner.User, "Added Case")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := handlers.NewProductsHandler(render.NewRenderer(loadTemplates(t), false), svc)
+	h.Locations = pool
+	path := "/products/" + itoa(p.ID)
+
+	form := url.Values{"reason": {"received"}, "quantity": {"2"}, "pack": {itoa(cs.ID)}, "packCost": {"26.88"},
+		"vendorRef": {"INV-77"}, "note": {"left at back door"}, "receiptKey": {"receipt-key-0101"}}
+	req := httptest.NewRequest(http.MethodPost, path+"/stock", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	asAccount(owner, h).ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("receive: %d %s", rec.Code, rec.Body.String())
+	}
+	get := func(acct domain.Account) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		asAccount(acct, h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	ownerPage := get(owner)
+	for _, want := range []string{"$26.88 per Case", "Cost $"} {
+		if !strings.Contains(ownerPage, want) {
+			t.Errorf("owner page missing %q", want)
+		}
+	}
+	memberPage := get(member)
+	for _, bad := range []string{"$26.88", "per Case", "Cost $", "from a delivery"} {
+		if strings.Contains(memberPage, bad) {
+			t.Errorf("member page shows %q", bad)
+		}
+	}
+	for _, want := range []string{"2 × Case (24 each) · Ref INV-77 · left at back door"} {
+		if !strings.Contains(memberPage, want) {
+			t.Errorf("member page missing %q", want)
+		}
+	}
+}
