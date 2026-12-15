@@ -69,7 +69,7 @@ func TestCatalogReviewStoreAndAvailability(t *testing.T) {
 
 	// Missing: we have no store yet.
 	body := get(owner)
-	has(body, "isnYour store isn't set up yet#39;t set up yet", true)
+	has(body, "set up yet", true)
 	has(body, "No pickup address", false)
 	has(body, "Pickup orders are paused", false)
 	has(body, "Not offered for pickup", false)
@@ -77,7 +77,7 @@ func TestCatalogReviewStoreAndAvailability(t *testing.T) {
 	// Missing: a store with no address and no contact details.
 	exec(`INSERT INTO storefronts (workspace_id, slug, display_name, enabled) VALUES ($1,'our-shop','Ours',false)`, owner.Workspace.ID)
 	body = get(owner)
-	has(body, "isnYour store isn't set up yet#39;t set up yet", false)
+	has(body, "set up yet", false)
 	has(body, "No pickup address", true)
 	has(body, "No phone or email", true)
 	has(body, `href="/online-store#store-details"`, true)
