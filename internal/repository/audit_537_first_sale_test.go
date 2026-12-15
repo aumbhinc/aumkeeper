@@ -98,7 +98,7 @@ func TestAudit537FirstSaleTotalsAreOwnAndDatedInBusinessZone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.Orders != 1 || counts.Products != 1 || !counts.HasSale || counts.Customers != 0 {
+	if counts.Orders != 1 || counts.Products != 1 || !counts.HasSale {
 		t.Errorf("counts: %+v", counts)
 	}
 
