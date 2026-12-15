@@ -181,3 +181,43 @@ func TestPayrollSaveRules(t *testing.T) {
 		t.Errorf("overlap: want ErrPayRunOverlap, got %v", err)
 	}
 }
+
+// Someone with hours and no pay (#582): the run can be neither saved nor
+// marked paid until the wage is set.
+func TestPayrollRefusesUnpaidHours(t *testing.T) {
+	ctx := context.Background()
+	monday := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	svc, repo, entries, loc := payrollFixture(t)
+	out := time.Date(2026, 12, 9, 17, 0, 0, 0, loc)
+	entries.all = append(entries.all, domain.TimeEntry{ID: 50, StaffID: 5, StaffName: "Eve", ClockIn: time.Date(2026, 12, 9, 9, 0, 0, 0, loc), ClockOut: &out})
+
+	if _, err := svc.Save(ctx, 1, monday, 1, 1); !errors.Is(err, ErrUnpaidHours) {
+		t.Fatalf("no wage: want ErrUnpaidHours, got %v", err)
+	}
+	if len(repo.created) != 0 {
+		t.Fatalf("a run was stored: %+v", repo.created)
+	}
+
+	// An unknown pay frequency is refused the same way.
+	repo.staff[4].Wage = 20
+	repo.staff[4].Frequency = "daily"
+	if _, err := svc.Save(ctx, 1, monday, 1, 1); !errors.Is(err, ErrUnpaidHours) {
+		t.Fatalf("unknown frequency: want ErrUnpaidHours, got %v", err)
+	}
+
+	// An older draft that already holds an unpaid line cannot be marked paid.
+	repo.created = []domain.PayrollRun{{ID: 7, Status: domain.PayrollDraft, Lines: []domain.PayrollLine{{Name: "Eve", RegularHours: 8}}}}
+	if err := svc.MarkPaid(ctx, 1, 7); !errors.Is(err, ErrUnpaidHours) {
+		t.Fatalf("mark paid: want ErrUnpaidHours, got %v", err)
+	}
+
+	// Once the wage is set both go through.
+	repo.staff[4].Frequency = "hourly"
+	repo.created = nil
+	if _, err := svc.Save(ctx, 1, monday, 1, 1); err != nil {
+		t.Fatalf("with wage: %v", err)
+	}
+	if err := svc.MarkPaid(ctx, 1, 1); err != nil {
+		t.Fatalf("mark paid with pay: %v", err)
+	}
+}
