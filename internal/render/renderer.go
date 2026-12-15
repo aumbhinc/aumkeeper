@@ -1710,6 +1710,9 @@ type SalesRow struct {
 	Profit    float64
 	Margin    int
 	HasProfit bool
+	HasMargin bool
+	// ProfitUnknown: a sold or returned line has no recorded cost.
+	ProfitUnknown bool
 }
 
 // MyDayView is a team member's day: their clock, their tasks, and for
@@ -1859,7 +1862,8 @@ type CustomerDocsView struct {
 	CanEmail      bool
 	CustomerEmail string
 
-	// Upload page (customer side).
+	// Upload page (customer side). Next says what happens after an upload.
+	Next      string
 	Token     string
 	Asked     []CustomerDocAsk
 	Message   string

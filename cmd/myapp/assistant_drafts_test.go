@@ -139,7 +139,7 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)); err == nil {
 			t.Fatal("confirmed without a payment method")
 		}
-		edited, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}})
+		edited, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +149,7 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)); !isStale(err) {
 			t.Fatalf("confirming the old version: %v", err)
 		}
-		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash"}); !isStale(err) {
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash"}); !isStale(err) {
 			t.Fatalf("editing the old version: %v", err)
 		}
 		done, err := svc.Confirm(ctx, ws, pv.ID, approve(edited, owner.User))
@@ -169,7 +169,7 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if s := stock(); s != 7 {
 			t.Fatalf("stock = %d, want 7", s)
 		}
-		if _, err := svc.Cancel(ctx, ws, pv.ID, edited.Version); err == nil {
+		if _, err := svc.Cancel(ctx, ws, pv.ID, edited.Version, owner.User); err == nil {
 			t.Fatal("cancelled a posted draft")
 		}
 	})
@@ -218,7 +218,7 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := repository.NewAssistantDrafts(repos).Claim(ctx, ws, pv.ID, pv.Version); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash"}); !isStale(err) {
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash"}); !isStale(err) {
 			t.Fatalf("edited a draft being posted: %v", err)
 		}
 		done, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
@@ -233,11 +233,11 @@ func TestAssistantSaleDrafts(t *testing.T) {
 	t.Run("cancel leaves records unchanged", func(t *testing.T) {
 		before := stock()
 		pv := draft(1, "cash")
-		c, err := svc.Cancel(ctx, ws, pv.ID, pv.Version)
+		c, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, owner.User)
 		if err != nil || c.Status != repository.DraftCancelled || c.CanConfirm {
 			t.Fatalf("cancel: %+v %v", c, err)
 		}
-		if _, err := svc.Cancel(ctx, ws, pv.ID, pv.Version); err != nil {
+		if _, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, owner.User); err != nil {
 			t.Fatalf("cancel twice: %v", err)
 		}
 		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User)); err == nil {
@@ -307,10 +307,10 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := svc.Confirm(ctx, other.Workspace.ID, pv.ID, approve(pv, other.User)); err == nil {
 			t.Fatal("other business confirmed the draft")
 		}
-		if _, err := svc.Cancel(ctx, other.Workspace.ID, pv.ID, pv.Version); err == nil {
+		if _, err := svc.Cancel(ctx, other.Workspace.ID, pv.ID, pv.Version, other.User); err == nil {
 			t.Fatal("other business cancelled the draft")
 		}
-		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: 999999, Quantity: 1}}}); err == nil {
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: 999999, Quantity: 1}}}); err == nil {
 			t.Fatal("edited in a product that isn't ours")
 		}
 	})
@@ -554,10 +554,10 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		}()
 		// C: cancel.
 		wg.Add(1)
-		go func() { defer wg.Done(); _, errC = svc.Cancel(ctx, ws, pv.ID, pv.Version) }()
+		go func() { defer wg.Done(); _, errC = svc.Cancel(ctx, ws, pv.ID, pv.Version, owner.User) }()
 		waitBlocked(t, 3)
 		// E: edit to a new version while A is in flight.
-		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}}); !isStale(err) {
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}}); !isStale(err) {
 			t.Fatalf("edited a draft being posted: %v", err)
 		}
 		release()
@@ -666,6 +666,99 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		}
 	})
 
+	t.Run("only the author, the owner or an admin may edit or cancel", func(t *testing.T) {
+		accounts := repository.NewAccountRepository(repos)
+		join := func(email, role string) domain.User {
+			t.Helper()
+			u, err := accounts.UpsertUser(ctx, email)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, ws, u.ID, role); err != nil {
+				t.Fatal(err)
+			}
+			return u
+		}
+		author := join("author@drafts.example", domain.RoleMember)
+		peer := join("peer@drafts.example", domain.RoleMember)
+		admin := join("admin@drafts.example", domain.RoleAdmin)
+		lines := []assistant.SaleLine{{ProductID: tea.ID, Quantity: 2}}
+		mine := func() services.SalePreview {
+			t.Helper()
+			pv, err := svc.Save(ctx, ws, author, assistant.SaleDraft{Payment: "cash", Lines: lines})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pv
+		}
+		gone := func(err error) bool {
+			var de *services.DraftError
+			return errors.As(err, &de) && !de.Stale && strings.Contains(de.Message, "not available")
+		}
+		_, missing := svc.Cancel(ctx, ws, 999999, 1, author)
+		if !gone(missing) {
+			t.Fatalf("missing draft answer = %v", missing)
+		}
+
+		// Another member: same answer as a draft that does not exist,
+		// and nothing changes.
+		pv := mine()
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, peer, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 5}}}); !gone(err) {
+			t.Fatalf("another member edited: %v", err)
+		}
+		if _, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, peer); !gone(err) {
+			t.Fatalf("another member cancelled: %v", err)
+		}
+		cur, err := svc.Preview(ctx, ws, pv.ID)
+		if err != nil || cur.Version != pv.Version || cur.Status != repository.DraftPending || cur.Lines[0].Quantity != 2 {
+			t.Fatalf("draft changed by a non-author: %+v %v", cur, err)
+		}
+		// Someone from another business never sees it either.
+		if _, err := svc.Edit(ctx, ws, pv.ID, pv.Version, other.User, assistant.SaleDraft{Payment: "cash", Lines: lines}); !gone(err) {
+			t.Fatalf("outsider edited: %v", err)
+		}
+		if _, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, other.User); !gone(err) {
+			t.Fatalf("outsider cancelled: %v", err)
+		}
+		// The author may edit, then cancel.
+		edited, err := svc.Edit(ctx, ws, pv.ID, pv.Version, author, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 3}}})
+		if err != nil || edited.Version != pv.Version+1 || edited.Lines[0].Quantity != 3 {
+			t.Fatalf("author edit: %+v %v", edited, err)
+		}
+		if c, err := svc.Cancel(ctx, ws, pv.ID, edited.Version, author); err != nil || c.Status != repository.DraftCancelled {
+			t.Fatalf("author cancel: %+v %v", c, err)
+		}
+		// The owner may edit and cancel someone else's draft.
+		pv = mine()
+		edited, err = svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 4}}})
+		if err != nil || edited.Lines[0].Quantity != 4 {
+			t.Fatalf("owner edit: %+v %v", edited, err)
+		}
+		if c, err := svc.Cancel(ctx, ws, pv.ID, edited.Version, owner.User); err != nil || c.Status != repository.DraftCancelled {
+			t.Fatalf("owner cancel: %+v %v", c, err)
+		}
+		// An admin may too.
+		pv = mine()
+		edited, err = svc.Edit(ctx, ws, pv.ID, pv.Version, admin, assistant.SaleDraft{Payment: "cash", Lines: lines})
+		if err != nil || edited.Version != pv.Version+1 {
+			t.Fatalf("admin edit: %+v %v", edited, err)
+		}
+		if c, err := svc.Cancel(ctx, ws, pv.ID, edited.Version, admin); err != nil || c.Status != repository.DraftCancelled {
+			t.Fatalf("admin cancel: %+v %v", c, err)
+		}
+		// A removed author loses access to their own draft.
+		pv = mine()
+		if _, err := pool.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, author.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, author); !gone(err) {
+			t.Fatalf("removed author cancelled: %v", err)
+		}
+		if st := status(pv.ID); st != repository.DraftPending {
+			t.Fatalf("status = %s", st)
+		}
+	})
+
 	t.Run("a locked draft whose author lost access can be cancelled", func(t *testing.T) {
 		gone, err := repository.NewAccountRepository(repos).UpsertUser(ctx, "gone@drafts.example")
 		if err != nil {
@@ -690,7 +783,7 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		if _, err := svc.Confirm(ctx, ws, pv.ID, approve(pv, gone)); err == nil {
 			t.Fatal("removed author confirmed")
 		}
-		c, err := svc.Cancel(ctx, ws, pv.ID, pv.Version)
+		c, err := svc.Cancel(ctx, ws, pv.ID, pv.Version, owner.User)
 		if err != nil || c.Status != repository.DraftCancelled {
 			t.Fatalf("owner cancel of a locked draft: %+v %v", c, err)
 		}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -185,6 +186,10 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	var out []checkoutFieldError
 	if f.Name == "" || utf8.RuneCountInString(f.Name) > 100 {
 		out = append(out, checkoutFieldError{"name", "Enter your name (up to 100 characters)."})
+	} else if strings.IndexFunc(f.Name, unicode.IsControl) >= 0 {
+		// The owner reads the name in a plain-text email, where a line
+		// break could pass for a line of the email itself.
+		out = append(out, checkoutFieldError{"name", "Enter your name on one line (up to 100 characters)."})
 	}
 	if addr, err := netmail.ParseAddress(f.Email); err != nil || addr.Address != f.Email || len(f.Email) > 254 {
 		out = append(out, checkoutFieldError{"email", "Enter an email address like name@example.com."})
