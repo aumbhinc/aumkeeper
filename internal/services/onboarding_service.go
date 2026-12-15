@@ -141,36 +141,29 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 		return err
 	}
 
-	now := s.now()
-	last, err := s.repo.LastLoginTokenAt(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	if !last.IsZero() && now.Sub(last) < LoginLinkCooldown {
-		// A link was just sent; the user is told to check their inbox
-		// either way.
-		return nil
-	}
-	if !last.IsZero() && now.Sub(last) < 24*time.Hour {
-		hour, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-time.Hour))
-		if err != nil {
-			return err
-		}
-		day, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-24*time.Hour))
-		if err != nil {
-			return err
-		}
-		if hour >= MaxLinksPerHour || day >= MaxLinksPerDay {
-			return ErrTooManyLinks
-		}
-	}
-
 	token, hash, err := s.newToken()
 	if err != nil {
 		return err
 	}
-	if err := s.repo.CreateLoginToken(ctx, user.ID, hash, now.Add(LoginLinkTTL)); err != nil {
+	// The limits are checked and the link stored in one step, so requests
+	// for the same address that arrive together cannot each get an email.
+	now := s.now()
+	issued, err := s.repo.IssueLoginToken(ctx, user.ID, hash, now, now.Add(LoginLinkTTL), repository.LoginLinkLimits{
+		Cooldown: LoginLinkCooldown, PerHour: MaxLinksPerHour, PerDay: MaxLinksPerDay,
+	})
+	if err != nil {
 		return err
+	}
+	switch issued {
+	case repository.LoginLinkIssued:
+	case repository.LoginLinkTooSoon:
+		// A link was just sent; the user is told to check their inbox
+		// either way.
+		return nil
+	case repository.LoginLinkTooMany:
+		return ErrTooManyLinks
+	default:
+		return fmt.Errorf("issue sign-in link: unexpected result %d", issued)
 	}
 
 	link := linkBase + "?token=" + token

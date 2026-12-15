@@ -2042,11 +2042,11 @@
       "route": "POST /assistant/guide",
       "job": "public-site",
       "service": "handlers.AssistantHandler",
-      "permission": "public",
+      "permission": "member",
       "status": "exception:read-only",
       "tool": "",
       "autonomy": "none",
-      "note": "Answers questions; changes nothing."
+      "note": "Drafts one field's value for review; changes nothing. Signed-in workspaces with Aum (Intelligent) only (#761)."
     },
     {
       "key": "POST /for/{slug}/workflow-click/{action}",
