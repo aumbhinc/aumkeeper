@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -236,6 +237,7 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		const attempts = 8
 		codes := make([]int, attempts)
 		bodies := make([]string, attempts)
+		cleared := make([]bool, attempts)
 		var wg sync.WaitGroup
 		for i := range attempts {
 			wg.Add(1)
@@ -243,6 +245,13 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 				defer wg.Done()
 				rec := submit(visitor, "shop-a", signed, "replay@example.test", "same-origin")
 				codes[i], bodies[i] = rec.Code, rec.Body.String()
+				// Placed or repeated, the store-wide cart must be emptied,
+				// or a retry after a lost response invites a second order.
+				for _, c := range rec.Result().Cookies() {
+					if c.Name == "aum_cart" && c.Path == "/shop/shop-a" && c.MaxAge < 0 && c.Domain == "" {
+						cleared[i] = true
+					}
+				}
 				if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 					t.Errorf("order response Cache-Control = %q, want no-store", cc)
 				}
@@ -254,10 +263,16 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 			switch code {
 			case http.StatusCreated:
 				placed++
+				if !cleared[i] {
+					t.Errorf("placed submit %d (201) does not delete the store-wide cart cookie", i)
+				}
 			case http.StatusConflict:
 				// A repeat must not reveal the order's code or contents.
 				if !strings.Contains(bodies[i], "already placed") || strings.Contains(bodies[i], "ORD-") || strings.Contains(bodies[i], "Coffee") {
 					t.Errorf("repeat submit page leaks order details or is unclear")
+				}
+				if !cleared[i] {
+					t.Errorf("repeat submit %d (409) does not delete the store-wide cart cookie", i)
 				}
 			default:
 				t.Errorf("submit %d: status %d", i, code)
@@ -338,6 +353,24 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 	alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2}`)
 	alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
 
+	// An order nobody has accepted escalates after the threshold, and
+	// acknowledging it stops the escalation (#529). Checkout is unaffected.
+	t.Run("unattended pickup orders escalate until acknowledged", func(t *testing.T) {
+		const wait = `UPDATE orders SET created_at = NOW() - INTERVAL '1 hour' WHERE workspace_id = $1 AND channel = 'online_pickup'`
+		if _, err := pool.Exec(ctx, wait, ownerA.Workspace.ID); err != nil {
+			t.Fatal(err)
+		}
+		alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2,"overdue":2}`)
+		// Another business's orders are not counted.
+		alert(ownerB, ownerB.Workspace.ID, http.StatusOK, `{"latest":1,"open":1}`)
+		if _, err := pool.Exec(ctx, `
+			UPDATE pickup_workflows SET stage = 'accepted', accepted_at = NOW()
+			WHERE order_id = (SELECT id FROM orders WHERE workspace_id = $1 AND channel = 'online_pickup' AND number = 1)`, ownerA.Workspace.ID); err != nil {
+			t.Fatal(err)
+		}
+		alert(ownerA, ownerA.Workspace.ID, http.StatusOK, `{"latest":2,"open":2,"overdue":1}`)
+	})
+
 	t.Run("pickup tasks follow the committed order", func(t *testing.T) {
 		repos := repository.New(pool)
 		tasks := repository.NewTaskRepository(repos)
@@ -369,7 +402,13 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		`, task.ID).Scan(&stepCount, &first); err != nil || stepCount != 5 || first != "Pick 1 × Tea" {
 			t.Fatalf("got %d steps starting with %q (%v)", stepCount, first, err)
 		}
-		if err := orderRepo.SetStatus(ctx, ownerB.Workspace.ID, task.PickupOrderID, domain.OrderStatusCancelled); err != nil {
+		// Online pickups are cancelled by declining them (#760).
+		if err := orderRepo.SetStatus(ctx, ownerB.Workspace.ID, task.PickupOrderID, domain.OrderStatusCancelled); !errors.Is(err, repository.ErrPickupDeclineRequired) {
+			t.Fatalf("cancel outside the decline contract: %v", err)
+		}
+		if _, err := repository.NewPickupWorkflowRepository(repos).Transition(ctx, ownerB.Workspace.ID, task.PickupOrderID, repository.PickupAction{
+			Action: "decline", Version: 0, EventKey: "checkout-gates-decline-0001", Reason: "Out of tea", Actor: ownerB.User,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		cancelled, err := tasks.Get(ctx, ownerB.Workspace.ID, task.ID)

@@ -111,6 +111,13 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		pay = "Nothing is left to pay."
 	}
 	switch s.Stage {
+	case "accepted":
+		v.Step, v.Title = 1, "Accepted"
+		v.Message = store.DisplayName + " accepted your order."
+		if s.EstimateAt != nil {
+			v.Message += " It should be ready about " + s.EstimateAt.In(loc).Format("3:04 PM") + "."
+		}
+		v.Next = "Wait for the store to mark it ready before you go. " + pay
 	case "preparing":
 		v.Step, v.Title = 2, "Being prepared"
 		v.Message = store.DisplayName + " is getting your order ready."
@@ -125,6 +132,9 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	case "cancelled":
 		v.Step, v.Title = 0, "Cancelled"
 		v.Message = "This order was cancelled. You will not be charged for it."
+		if s.DeclineReason != "" {
+			v.Message = "The store couldn't take this order: " + s.DeclineReason + ". You will not be charged for it."
+		}
 		v.Next = "Contact the store if you think this is a mistake."
 	default:
 		v.Step, v.Title = 1, "Received"
@@ -165,8 +175,9 @@ func storefrontUnavailable(w http.ResponseWriter, err error) {
 // NewPickupRecoverHandler emails a new status link to the address used at
 // checkout. Every request gets the same answer, so it cannot be used to
 // learn which orders or addresses exist. A new link retires the old one.
-// perAddress limits requests per store and address; the route also has a
-// per-visitor limit.
+// perAddress limits emails per store and address; it is counted only after
+// the order number and address match. The route also has a per-visitor
+// limit, which is what bounds wrong guesses.
 func NewPickupRecoverHandler(db repository.CommerceDB, mailer mail.Mailer, baseURL string, perAddress *RateLimiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		privatePage(w)
@@ -191,7 +202,7 @@ func NewPickupRecoverHandler(db repository.CommerceDB, mailer mail.Mailer, baseU
 		email := strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))
 		code := r.PostForm.Get("order")
 		done := pickupRecoverView{Store: store, Sent: true}
-		if email == "" || len(email) > 254 || (perAddress != nil && !perAddress.Allow(fmt.Sprintf("%d:%s", store.WorkspaceID, email))) {
+		if email == "" || len(email) > 254 {
 			renderPickupRecover(w, http.StatusOK, done)
 			return
 		}
@@ -200,6 +211,13 @@ func NewPickupRecoverHandler(db repository.CommerceDB, mailer mail.Mailer, baseU
 			if !errors.Is(err, repository.ErrNotFound) {
 				log.Printf("pickup link recovery for store %d: %v", store.WorkspaceID, err)
 			}
+			renderPickupRecover(w, http.StatusOK, done)
+			return
+		}
+		// Only a request that names a real order for this address uses up the
+		// address's allowance, so a stranger who guesses order numbers cannot
+		// run it out before the owner asks.
+		if perAddress != nil && !perAddress.Allow(fmt.Sprintf("%d:%s", store.WorkspaceID, email)) {
 			renderPickupRecover(w, http.StatusOK, done)
 			return
 		}

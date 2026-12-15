@@ -29,6 +29,15 @@ type OrdersHandler struct {
 	Customers *services.CustomerService // for the form's customer choices
 	Products  *services.ProductService  // for the form's product choices
 	Location  *time.Location            // for "today" in the form
+	// Pickups declines online pickup orders cancelled from this page
+	// (#760). Nil when no database is configured.
+	Pickups *repository.PickupWorkflowRepository
+}
+
+// WithPickups sets the repository that declines online pickup orders.
+func (h *OrdersHandler) WithPickups(p *repository.PickupWorkflowRepository) *OrdersHandler {
+	h.Pickups = p
+	return h
 }
 
 func NewOrdersHandler(
@@ -134,6 +143,12 @@ func (h *OrdersHandler) list(w http.ResponseWriter, r *http.Request) {
 		view.Error = "Only open orders can be fulfilled or cancelled."
 	case "invoiced":
 		view.Error = "This order has an invoice. Void the invoice before cancelling the order."
+	case "pickup-reason":
+		view.Error = "Give the customer a reason (up to 300 characters) to cancel an online pickup order."
+	case "pickup-stage":
+		view.Error = "This online pickup order changed or was already handed over, so it can't be cancelled from this page. Open the pickup queue to see where it stands."
+	case "pickup-reused":
+		view.Error = "That form was already used for a different step on this order, so nothing changed. Reload the page and try again."
 	case "cancelled":
 		view.Error = "A cancelled order cannot be invoiced."
 	}
@@ -232,6 +247,13 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	charge := r.PostFormValue("action") == "charge"
 	var sale services.SaleInput
 	if charge {
+		// The one-time key is what stops a double tap from charging twice;
+		// the database skips the check for an empty key, so refuse one here
+		// before anything is written. The form shows a fresh key again.
+		if strings.TrimSpace(form.Token) == "" {
+			form.Token = ""
+			errs["form"] = "This sale form is missing its one-time key, so nothing was charged. Reload the page and try again."
+		}
 		methods, amounts, refs := r.PostForm["payMethod"], r.PostForm["payAmount"], r.PostForm["payRef"]
 		for i, m := range methods {
 			p := services.PaymentInput{Method: m}
@@ -262,7 +284,14 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	}
 	var fe *services.FieldError
 	var placed *services.AlreadyPlacedError
+	var wrongDay *services.SaleDateError
 	switch {
+	case errors.As(err, &wrongDay):
+		// The page was open past midnight, or the date was typed: nothing
+		// was charged. Show the form again, dated today, to charge again.
+		form.OrderDate = wrongDay.Today.Format(time.DateOnly)
+		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{"orderDate": wrongDay.Error()})
+		return
 	case errors.As(err, &placed):
 		// The same form came in twice (a double tap or a resubmit after a
 		// slow network): show what the first one placed.
@@ -585,6 +614,8 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrPickupDeclineRequired):
+		h.declinePickup(w, r, id)
 	case errors.Is(err, repository.ErrPickupHandoffRequired):
 		if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() {
 			http.Redirect(w, r, fmt.Sprintf("%s#pickup-%d", PickupQueuePath, id), http.StatusSeeOther)
@@ -600,6 +631,48 @@ func (h *OrdersHandler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The order could not be updated. Please try again.", http.StatusInternalServerError)
 	default:
 		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=%s", id, status), http.StatusSeeOther)
+	}
+}
+
+// declinePickup cancels an online pickup order the way the pickup queue
+// declines it (#524, #760): owners and admins only, from a stage that
+// allows it (any stage before the handoff), with a reason the customer is shown, the
+// version the page showed and a stable event ID, so a repeated submit
+// changes nothing.
+func (h *OrdersHandler) declinePickup(w http.ResponseWriter, r *http.Request, id int) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || !acct.CanManageTeam() || acct.Workspace == nil {
+		http.Error(w, "Only an owner or admin can cancel an online pickup order.", http.StatusForbidden)
+		return
+	}
+	if h.Pickups == nil {
+		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	version, err := strconv.Atoi(r.PostFormValue("version"))
+	if err != nil || version < 0 {
+		version = -1 // can't match: refused as changed
+	}
+	_, err = h.Pickups.Transition(r.Context(), acct.Workspace.ID, id, repository.PickupAction{
+		Action: "decline", Version: version, EventKey: r.PostFormValue("event"),
+		Reason: r.PostFormValue("reason"), Actor: acct.User,
+	})
+	switch {
+	case err == nil: // a replay returns the earlier result: still cancelled
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=%s", id, domain.OrderStatusCancelled), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrPickupReason):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-reason", id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrOrderInvoiced):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=invoiced", id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrPickupKeyReused):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-reused", id), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrStatusChange):
+		http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&error=pickup-stage", id), http.StatusSeeOther)
+	default:
+		log.Printf("decline pickup order=%d from Orders: %v", id, err)
+		http.Error(w, "The order could not be updated. Please try again.", http.StatusInternalServerError)
 	}
 }
 
@@ -621,6 +694,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 	}
 	view.Form = form
 	view.RepeatNotes = notes
+	view.Today = time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
 	for len(view.Form.Lines) < 3 {
 		view.Form.Lines = append(view.Form.Lines, render.OrderLine{})
 	}

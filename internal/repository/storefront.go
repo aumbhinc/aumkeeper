@@ -17,6 +17,11 @@ type Storefront struct {
 	Slug, DisplayName, Description, ContactEmail    string
 	PickupAddress, PublicPhone, ArrivalInstructions string
 	Enabled, LegacyPickup, HasLogo, HasBanner       bool
+	// PickupPaused, PrepMinutes and CutoffMinutes feed the pickup
+	// availability rule (#523); TimeZone is the business's ("" = default).
+	PickupPaused               bool
+	PrepMinutes, CutoffMinutes int
+	TimeZone                   string
 }
 
 func (s Storefront) PickupLocationReady() bool {
@@ -38,14 +43,17 @@ const storefrontProjection = `
 	SELECT s.workspace_id, s.slug, s.display_name, s.description, s.contact_email, s.enabled,
 		s.pickup_address, s.public_phone, s.arrival_instructions, s.legacy_pickup,
 		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'logo'),
-		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'banner')
+		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'banner'),
+		s.pickup_paused, s.pickup_prep_minutes, s.pickup_cutoff_minutes,
+		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), '')
 	FROM storefronts s
 `
 
 func scanStorefront(row pgx.Row) (Storefront, error) {
 	var s Storefront
 	err := row.Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled,
-		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner)
+		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner,
+		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone)
 	return s, err
 }
 

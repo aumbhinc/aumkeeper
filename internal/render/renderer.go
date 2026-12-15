@@ -121,12 +121,18 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// PricingCheck is the three pricing checks (#386).
+	PricingCheck PricingCheckView
+	// PlanTasks is the confirmation page for a saved business plan (#413).
+	PlanTasks PlanTasksView
 	// Timesheet is the view model for the weekly timesheet page.
 	Timesheet TimesheetView
 	// ShiftReview lists a week's shifts for a manager to check (#428).
 	ShiftReview ShiftReviewView
 	// StaffReview is the weekly staff review for managers (#430).
 	StaffReview StaffReviewView
+	// Launch is the seven-day launch guide (#387).
+	Launch LaunchView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
@@ -392,6 +398,8 @@ type InvoicesView struct {
 	// Methods and Today fill the record-payment form.
 	Methods []PaymentMethodOption
 	Today   string // YYYY-MM-DD
+	// PaymentKey is the record-payment form's one-time key.
+	PaymentKey string
 
 	// MailOn is set when invoices can be emailed from this server;
 	// AutoReminders when this business has automatic overdue reminders on.
@@ -621,10 +629,18 @@ type BillingView struct {
 	// CanManage is set for owners and admins.
 	CanManage bool
 
-	StatusLabel          string // "Free trial", "Active", "Payment failed", "Ended"
-	TrialDaysLeft        int
-	TrialEndsOn          string // e.g. "Dec 21, 2026"
-	Paid                 bool   // active or past due: manage in the portal
+	StatusLabel   string // "Free trial", "Active", "Payment failed", "Ended"
+	TrialDaysLeft int
+	TrialEndsOn   string // e.g. "Dec 21, 2026"
+	// OnFree is set when the workspace pays for nothing and is on Free
+	// (#730). IntroDaysLeft and IntroEndsOn are set as well while its
+	// complimentary first month of Intelligent runs.
+	OnFree        bool
+	IntroDaysLeft int
+	IntroEndsOn   string // e.g. "Jan 14, 2027"
+	// IntelligentPrice is Intelligent's catalog price, e.g. "$69/month".
+	IntelligentPrice     string
+	Paid                 bool // active or past due: manage in the portal
 	PlanEnded            bool
 	PaymentDue           bool
 	HasPortal            bool // a Stripe customer exists
@@ -754,6 +770,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// Today is the business's calendar day (YYYY-MM-DD) in its own time
+	// zone, so the sale screen doesn't treat today as another date when
+	// the device's clock is in a different zone.
+	Today string
 	// Methods are the ways a sale can be paid, most common first.
 	Methods []PaymentMethodOption
 
@@ -1147,6 +1167,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Scope names this workspace and person ("w12u34"). Browser storage that
+	// holds work in progress is keyed by it, so a shared device never shows
+	// one account's draft to another (#547).
+	Scope string
 
 	// Plan state, for the dashboard banner.
 	TrialDaysLeft int  // > 0 while on a free trial
@@ -1155,6 +1179,10 @@ type AccountBar struct {
 	// SaveBlocked is set when the user was sent here after trying to save
 	// while PlanEnded.
 	SaveBlocked bool
+	// NoAum is set when the workspace's plan does not include Aum (Free
+	// after its first month), so the page does not offer field drafting
+	// (#761). The server refuses the request either way.
+	NoAum bool
 }
 
 // AuthView is everything the sign-in and onboarding pages render.
@@ -1179,6 +1207,12 @@ type AuthView struct {
 	Industries []string
 	TeamSizes  []string
 	States     []string
+	TimeZones  []TimeZoneChoice
+}
+
+// TimeZoneChoice is one option of the setup form's time zone select.
+type TimeZoneChoice struct {
+	Value, Label string
 }
 
 // WorkspaceForm holds the workspace setup form's values.
@@ -1188,6 +1222,8 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
+	TimeZone     string // optional IANA name; blank keeps the deployment default
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1451,8 +1487,8 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
-			mode, AumDrafting() && !data.Account.Store, endpoint)
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}
 	w.Write(body)
@@ -1580,8 +1616,14 @@ type ProductDetailView struct {
 	LowStock   bool
 	OutOfStock bool
 	Reasons    []Choice
-	Movements  []MovementRow
-	Events     []EventRow
+	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
+	// pack sizes a delivery can be counted in. Receipt explains the
+	// delivery just recorded.
+	ReceiptKey   string
+	ReceivePacks []ReceivePack
+	Receipt      *ReceiptView
+	Movements    []MovementRow
+	Events       []EventRow
 
 	Sales []SalesRow
 
@@ -1592,6 +1634,28 @@ type ProductDetailView struct {
 	Error  string
 	// Section names the part of the page an error belongs to.
 	Section string
+}
+
+// ReceivePack is a pack size a delivery can be counted in.
+type ReceivePack struct {
+	ID    int
+	Name  string
+	Units int
+}
+
+// ReceiptView explains a delivery just received on the product page.
+type ReceiptView struct {
+	Again                   bool // the form was sent twice: nothing new was added
+	Counted                 string
+	Units                   int
+	Unit                    string
+	StockBefore, StockAfter int
+	VendorRef               string
+	ReorderLevel            int
+	StillLow                bool
+	HasCost                 bool
+	UnitCost                float64
+	CostBefore, CostAfter   float64
 }
 
 // ProductOnlineView is the product page's online store section.
@@ -1663,6 +1727,9 @@ type SalesRow struct {
 	Profit    float64
 	Margin    int
 	HasProfit bool
+	HasMargin bool
+	// ProfitUnknown: a sold or returned line has no recorded cost.
+	ProfitUnknown bool
 }
 
 // MyDayView is a team member's day: their clock, their tasks, and for
@@ -1812,7 +1879,8 @@ type CustomerDocsView struct {
 	CanEmail      bool
 	CustomerEmail string
 
-	// Upload page (customer side).
+	// Upload page (customer side). Next says what happens after an upload.
+	Next      string
 	Token     string
 	Asked     []CustomerDocAsk
 	Message   string
@@ -1997,6 +2065,15 @@ type ShiftChangeView struct {
 // API key is set and AUM_GUIDE is not "off".
 func AumDrafting() bool {
 	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("AUM_GUIDE") != "off"
+}
+
+// aumDrafts reports whether this page may ask Aum to draft a field with AI.
+// POST /assistant/guide needs a signed-in workspace (#761), so public pages
+// and store logins never offer it, and neither does a workspace whose plan
+// leaves Aum out (NoAum). The plan is checked on the server for every
+// request; the script also stops offering drafts once it is refused.
+func aumDrafts(acct AccountBar) bool {
+	return AumDrafting() && acct.Email != "" && acct.WorkspaceName != "" && !acct.Store && !acct.NoAum
 }
 
 // aumSetup picks Aum's mode and where its general questions go: the command

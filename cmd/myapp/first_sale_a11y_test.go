@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -115,11 +114,7 @@ const a11yReflow = `(() => {
 // signing up to the first receipt, on a phone, and checks that each page
 // reflows at 320px (the width of 1280px at 400% zoom). Issue 412.
 func TestFirstSaleAccessibility(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +142,7 @@ func TestFirstSaleAccessibility(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
 
 	pages := []struct {
@@ -170,7 +164,7 @@ func TestFirstSaleAccessibility(t *testing.T) {
 	}
 	for _, p := range pages {
 		t.Run(p.name, func(t *testing.T) {
-			bctx, cancel := chromedp.NewContext(allocCtx)
+			bctx, cancel := newChrome(t, allocCtx)
 			defer cancel()
 			bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
 			defer cancelT()

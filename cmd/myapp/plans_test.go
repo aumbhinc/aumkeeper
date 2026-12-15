@@ -21,8 +21,8 @@ import (
 	"aumkeeper/internal/services"
 )
 
-// The two plans: Standard ($69/month) and Specialist ($500/location/week),
-// each paid by card or ordered and paid in person, then activated by
+// The paid plans: Intelligent, stored as standard ($69/month), and
+// Specialist ($690/location/week), each paid by card or ordered and paid in person, then activated by
 // AumKeeper staff.
 func TestPlansAndInPersonOrders(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -40,7 +40,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	repos := repository.New(pool)
 	stripe := &fakeStripe{subs: map[string]billing.Subscription{}, prices: map[string]billing.Price{
 		"price_std":  stripePrice("price_std", 6900, "month"),
-		"price_spec": stripePrice("price_spec", 50000, "week"),
+		"price_spec": stripePrice("price_spec", 69000, "week"),
 	}}
 	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), stripe, services.BillingConfig{
 		PriceID: "price_std", SpecialistPriceID: "price_spec", WebhookSecret: testWebhookSecret,
@@ -96,14 +96,14 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 
 	// Both plans are shown, each with card checkout.
 	page := do(card, http.MethodGet, "/billing", nil).Body.String()
-	for _, want := range []string{"Standard", "$69", "Specialist", "$500", "/week per location", `value="specialist"`, "Place order"} {
+	for _, want := range []string{"Intelligent", "$69", "Specialist", "$690", "/week per location", `value="specialist"`, "Place order"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("billing page missing %q", want)
 		}
 	}
 	for query, want := range map[string]string{
 		"review=standard&locations=12":  "$69.00/month",
-		"review=specialist&locations=3": "$1,500.00/week",
+		"review=specialist&locations=3": "$2,070.00/week",
 	} {
 		body := do(card, http.MethodGet, "/billing?"+query, nil).Body.String()
 		if !strings.Contains(body, want) || !strings.Contains(body, "Continue to payment") {
@@ -113,7 +113,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if stripe.customers != 0 || len(stripe.checkout) != 0 {
 		t.Fatal("review created a Stripe customer or session")
 	}
-	if body := do(card, http.MethodGet, "/billing?review=specialist&locations=3", nil).Body.String(); !strings.Contains(body, `name="quote" value="specialist:3:50000:week"`) {
+	if body := do(card, http.MethodGet, "/billing?review=specialist&locations=3", nil).Body.String(); !strings.Contains(body, `name="quote" value="specialist:3:69000:week"`) {
 		t.Fatal("review form did not carry the displayed quote")
 	}
 
@@ -124,10 +124,10 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if loc := do(card, http.MethodPost, "/billing/checkout", url.Values{"plan": {"specialist"}, "locations": {"501"}}).Header().Get("Location"); loc != "/billing?err=locations" {
 		t.Errorf("too many locations: %q", loc)
 	}
-	if loc := do(card, http.MethodPost, "/billing/checkout", url.Values{"plan": {"specialist"}, "locations": {"3"}, "quote": {"specialist:2:50000:week"}}).Header().Get("Location"); !strings.Contains(loc, "review=specialist#checkout-review") {
+	if loc := do(card, http.MethodPost, "/billing/checkout", url.Values{"plan": {"specialist"}, "locations": {"3"}, "quote": {"specialist:2:69000:week"}}).Header().Get("Location"); !strings.Contains(loc, "review=specialist#checkout-review") {
 		t.Errorf("changed quantity must be reviewed: %q", loc)
 	}
-	specialistCheckout := url.Values{"plan": {"specialist"}, "locations": {"3"}, "quote": {"specialist:3:50000:week"}}
+	specialistCheckout := url.Values{"plan": {"specialist"}, "locations": {"3"}, "quote": {"specialist:3:69000:week"}}
 	stripe.prices["price_spec"] = stripePrice("price_spec", 200000, "month")
 	if loc := do(card, http.MethodPost, "/billing/checkout", specialistCheckout).Header().Get("Location"); loc != "/billing?err=plan" {
 		t.Errorf("old Stripe price: %q", loc)
@@ -135,7 +135,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if stripe.customers != 0 || len(stripe.checkout) != 0 {
 		t.Fatal("invalid price or quantity created a Stripe customer or session")
 	}
-	stripe.prices["price_spec"] = stripePrice("price_spec", 50000, "week")
+	stripe.prices["price_spec"] = stripePrice("price_spec", 69000, "week")
 	if loc := do(card, http.MethodPost, "/billing/checkout", specialistCheckout).Header().Get("Location"); loc != "https://checkout.stripe.test/session" {
 		t.Fatalf("specialist checkout: %q", loc)
 	}
@@ -165,10 +165,10 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 		t.Fatalf("specialist webhook: %d", code)
 	}
 	if s := subOf(card); s.Status != domain.SubActive || s.Plan != domain.PlanSpecialist || s.Locations != 3 ||
-		s.PaymentMethod != domain.PayByCard || s.Rate.UnitCents != 50000 || s.Rate.Interval != domain.BillingWeek {
+		s.PaymentMethod != domain.PayByCard || s.Rate.UnitCents != 69000 || s.Rate.Interval != domain.BillingWeek {
 		t.Fatalf("after specialist checkout: %+v", s)
 	}
-	if page := do(card, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "Specialist plan") || !strings.Contains(page, "$1,500.00/week") {
+	if page := do(card, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "Specialist plan") || !strings.Contains(page, "$2,070.00/week") {
 		t.Error("paid page should show the plan, locations and total")
 	}
 	for _, step := range []struct {
@@ -178,7 +178,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	}{
 		{domain.SubPastDue, "customer.subscription.updated", domain.AccessGrace},
 		{domain.SubActive, "customer.subscription.updated", domain.AccessFull},
-		{domain.SubCanceled, "customer.subscription.deleted", domain.AccessReadOnly},
+		{domain.SubCanceled, "customer.subscription.deleted", domain.AccessFull}, // back to Free (#730)
 	} {
 		sub.Status = step.status
 		stripe.subs["sub_spec"] = sub
@@ -226,7 +226,7 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 	if loc := do(shop, http.MethodPost, "/billing/order", order).Header().Get("Location"); loc != "/billing?err=pending" {
 		t.Errorf("second open order: %q", loc)
 	}
-	if page := do(shop, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "waiting for payment") || !strings.Contains(page, "$1,000.00/week") {
+	if page := do(shop, http.MethodGet, "/billing", nil).Body.String(); !strings.Contains(page, "waiting for payment") || !strings.Contains(page, "$1,380.00/week") {
 		t.Error("billing page should show the waiting order")
 	}
 	if s := subOf(shop); s.Status != domain.SubTrialing {
@@ -310,13 +310,14 @@ func TestPlansAndInPersonOrders(t *testing.T) {
 		t.Fatalf("monthly renewal: %+v, want paid through %s", s, febEnd.Format(time.DateOnly))
 	}
 
-	// After the paid days: past due for 14 days, then ended (read-only).
+	// After the paid days: past due for 14 days, then ended, which is Free
+	// and still writable (#730).
 	pool.Exec(ctx, "UPDATE subscriptions SET paid_through = CURRENT_DATE - 3 WHERE workspace_id = $1", shop.Workspace.ID)
 	if s := subOf(shop); s.Status != domain.SubPastDue || !s.CanWrite(time.Now()) {
 		t.Errorf("3 days after: %s", s.Status)
 	}
 	pool.Exec(ctx, "UPDATE subscriptions SET paid_through = CURRENT_DATE - 20 WHERE workspace_id = $1", shop.Workspace.ID)
-	if s := subOf(shop); s.Status != domain.SubCanceled || s.CanWrite(time.Now()) {
+	if s := subOf(shop); s.Status != domain.SubCanceled || !s.CanWrite(time.Now()) {
 		t.Errorf("20 days after: %s", s.Status)
 	}
 

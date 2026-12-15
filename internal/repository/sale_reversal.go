@@ -208,7 +208,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return domain.SaleReversal{}, err
 	}
 	restocks := make(map[int]int)
-	var restoredCost int64
+	// restoredCost goes back to inventory; damagedCost (units not fit to
+	// sell again) moves from cost of goods sold to a write-down (#584).
+	var restoredCost, damagedCost int64
 	for _, item := range items {
 		selection, ok := request.Items[item.id]
 		if !ok {
@@ -226,6 +228,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		} else {
 			zero := int64(0)
 			cost = &zero
+			if item.unitCost != nil {
+				damagedCost += *item.unitCost * int64(item.pack*selection.Quantity)
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO sale_reversal_items (reversal_id, item_id, quantity, restocked, cost_cents)
@@ -256,7 +261,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 			return domain.SaleReversal{}, err
 		}
 	}
-	if err := postSaleReversal(ctx, tx, workspaceID, orderID, orderDate, net, tax, knownCost, originalTenders, request, restoredCost); err != nil {
+	if err := postSaleReversal(ctx, tx, workspaceID, orderID, orderDate, net, tax, knownCost, originalTenders, request, restoredCost, damagedCost); err != nil {
 		return domain.SaleReversal{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -307,61 +312,35 @@ func reversalTenders(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int,
 	return allocations, originals, nil
 }
 
-// postSaleReversal establishes a matching sale journal on the first reversal.
-// The accounting foundation does not yet journal all sales, so the legacy
-// ledger remains the source for collections across the entire workspace.
+// postSaleReversal posts a reversal's journal, linked to its sale's. Sales
+// now post their journal when they are made (#577); a sale from before
+// that gets a matching journal on its first reversal. The legacy ledger
+// remains the source for collections across the entire workspace.
 func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, saleDate string,
-	net, tax, cost int64, original []domain.ReversalTender, reversal domain.SaleReversal, returnedCost int64,
+	net, tax, cost int64, original []domain.ReversalTender, reversal domain.SaleReversal, returnedCost, damagedCost int64,
 ) error {
-	accounts := map[string]int64{}
-	templates := []accounting.AccountTemplate{
-		{Code: "4090", Name: "POS sales", Group: 4, NormalSide: "credit"},
-		{Code: "1141", Name: "Recorded POS noncash tender clearing", Group: 1, NormalSide: "debit"},
+	accounts, err := posAccounts(ctx, tx, workspaceID)
+	if err != nil {
+		return err
 	}
-	for _, account := range accounting.StarterCatalog() {
-		switch account.Code {
-		case "1100", "1160", "2130", "5100":
-			templates = append(templates, account)
-		}
-	}
-	for _, account := range templates {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounting_accounts (workspace_id,code,name,account_group,normal_side)
-			VALUES ($1,$2,$3,$4,$5) ON CONFLICT (workspace_id,code) DO NOTHING`,
-			workspaceID, account.Code, account.Name, account.Group, account.NormalSide); err != nil {
-			return err
-		}
-		var id int64
-		if err := tx.QueryRow(ctx, `
-			SELECT id FROM accounting_accounts
-			WHERE workspace_id = $1 AND code = $2 AND account_group = $3 AND normal_side = $4 AND active`,
-			workspaceID, account.Code, account.Group, account.NormalSide).Scan(&id); err != nil {
-			return fmt.Errorf("resolve POS account %s: %w", account.Code, err)
-		}
-		accounts[account.Code] = id
-	}
-	saleAccounts := accounting.SaleAccounts{
-		Revenue: accounts["4090"], TaxPayable: accounts["2130"], Inventory: accounts["1160"], COGS: accounts["5100"],
-	}
+	saleAccounts := posSaleAccounts(accounts)
 	linesFor := func(net, tax, cost int64, tenders []domain.ReversalTender) ([]accounting.Line, error) {
 		var recorded []accounting.Tender
 		for _, t := range tenders {
-			id := accounts["1141"]
-			if t.Method == domain.PayCash {
-				id = accounts["1100"]
-			}
-			recorded = append(recorded, accounting.Tender{AccountID: id, Cents: t.Cents})
+			recorded = append(recorded, posTender(accounts, t.Method, t.Cents))
 		}
 		return accounting.SaleLines(saleAccounts, net, tax, cost, recorded)
 	}
 	source := fmt.Sprintf("pos-sale:%d", orderID)
-	var posted bool
+	// The original sale's journal, if posted, is what the reversal
+	// reverses (#575).
+	var saleJournal int64
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted)`,
-		workspaceID, source).Scan(&posted); err != nil {
+		SELECT COALESCE((SELECT id FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND posted), 0)`,
+		workspaceID, source).Scan(&saleJournal); err != nil {
 		return err
 	}
-	if !posted && net+tax+cost > 0 {
+	if saleJournal == 0 && net+tax+cost > 0 {
 		lines, err := linesFor(net, tax, cost, original)
 		if err != nil {
 			return err
@@ -370,13 +349,13 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 		if err != nil {
 			return err
 		}
-		if _, err := accounting.Post(ctx, tx, accounting.Journal{
+		if saleJournal, err = accounting.Post(ctx, tx, accounting.Journal{
 			WorkspaceID: int64(workspaceID), Date: date, SourceKey: source, Description: "Original POS sale", Lines: lines,
 		}); err != nil {
 			return err
 		}
 	}
-	if reversal.NetCents+reversal.TaxCents+returnedCost == 0 {
+	if reversal.NetCents+reversal.TaxCents+returnedCost+damagedCost == 0 {
 		return nil
 	}
 	lines, err := linesFor(reversal.NetCents, reversal.TaxCents, returnedCost, reversal.Tenders)
@@ -386,9 +365,16 @@ func postSaleReversal(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, 
 	for i := range lines {
 		lines[i].DebitCents, lines[i].CreditCents = lines[i].CreditCents, lines[i].DebitCents
 	}
+	// A damaged unit doesn't come back to stock, and its cost is no longer
+	// the cost of a sale: it is an inventory loss, shown as one.
+	if damagedCost > 0 {
+		lines = append(lines,
+			accounting.Line{AccountID: accounts["5190"], DebitCents: damagedCost},
+			accounting.Line{AccountID: accounts["5100"], CreditCents: damagedCost})
+	}
 	_, err = accounting.Post(ctx, tx, accounting.Journal{
 		WorkspaceID: int64(workspaceID), Date: reversal.Date, SourceKey: fmt.Sprintf("pos-reversal:%d", reversal.ID),
-		Description: "POS sale " + reversal.Kind, Lines: lines,
+		Description: "POS sale " + reversal.Kind, Lines: lines, Reverses: saleJournal,
 	})
 	return err
 }

@@ -21,6 +21,17 @@ var (
 	ErrOverpayment = errors.New("payment is more than the balance")
 	// ErrHasPayments means an invoice with payments cannot be voided.
 	ErrHasPayments = errors.New("invoice has payments")
+	// ErrPaymentPosted means a payment belongs to a counter sale whose
+	// journal is already in the books, so it cannot be removed from the
+	// invoice. Refund or void the sale instead (#780).
+	ErrPaymentPosted = errors.New("payment is part of a posted sale")
+	// ErrPaymentKey means a payment form key is malformed, or was already
+	// used for a payment on a different invoice.
+	ErrPaymentKey = errors.New("payment form key is malformed or already used")
+	// ErrPaymentKeyChanged is an ErrPaymentKey: the key was used for a
+	// payment on this invoice, but this submit differs from it (a form
+	// brought back with Back and edited). Nothing is recorded.
+	ErrPaymentKeyChanged = fmt.Errorf("%w: the payment differs from the one recorded with this key", ErrPaymentKey)
 )
 
 type InvoiceRepository interface {
@@ -46,7 +57,9 @@ type InvoiceRepository interface {
 	AddPayment(ctx context.Context, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int) (domain.Invoice, error)
 	// DeletePayment removes a payment recorded by mistake; a paid invoice
 	// becomes unpaid again. ErrNotFound for an unknown invoice or payment;
-	// ErrStatusChange on a void invoice.
+	// ErrStatusChange on a void invoice or a reversed sale;
+	// ErrPaymentPosted when the invoice's order has a posted counter-sale
+	// journal (refund or void the sale instead).
 	DeletePayment(ctx context.Context, workspaceID, invoiceID, paymentID int) error
 }
 
@@ -223,9 +236,9 @@ func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method, reference, note, recorded_by, recorded_by_email)
-		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9)`,
-		workspaceID, invoiceID, p.PaidOn, p.Amount, p.Method, p.Reference, p.Note, nullIfZero(recordedBy), email); err != nil {
+		INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method, reference, note, recorded_by, recorded_by_email, request_key)
+		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9, $10)`,
+		workspaceID, invoiceID, p.PaidOn, p.Amount, p.Method, p.Reference, p.Note, nullIfZero(recordedBy), email, p.RequestKey); err != nil {
 		return fmt.Errorf("insert payment: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -297,6 +310,38 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 	if err != nil {
 		return domain.Invoice{}, err
 	}
+	// With the workspace and invoice locked, an earlier payment with this
+	// key is visible. A repeat returns that payment's result (the invoice
+	// as it stands), before the status and balance checks: the first
+	// submit may have paid the invoice in full.
+	if p.RequestKey != "" {
+		if len(p.RequestKey) > 64 {
+			return domain.Invoice{}, ErrPaymentKey
+		}
+		var (
+			prior          int
+			priorCents     int64
+			priorOn        time.Time
+			method, ref, n string
+		)
+		err := tx.QueryRow(ctx, `SELECT invoice_id, round(amount * 100)::bigint, paid_on, method, reference, note
+			FROM invoice_payments WHERE workspace_id = $1 AND request_key = $2`,
+			workspaceID, p.RequestKey).Scan(&prior, &priorCents, &priorOn, &method, &ref, &n)
+		switch {
+		case err == nil && prior != invoiceID:
+			return domain.Invoice{}, ErrPaymentKey
+		case err == nil:
+			// Only an exact repeat is a repeat. Anything else was not
+			// recorded, and saying "done" would be false.
+			if priorCents != int64(math.Round(p.Amount*100)) || method != p.Method || ref != p.Reference || n != p.Note ||
+				priorOn.Format("2006-01-02") != p.PaidOn.Format("2006-01-02") {
+				return domain.Invoice{}, ErrPaymentKeyChanged
+			}
+			return readInvoicePaid(ctx, tx, workspaceID, invoiceID, amount)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return domain.Invoice{}, fmt.Errorf("read payment key: %w", err)
+		}
+	}
 	if status != domain.InvoiceStatusUnpaid {
 		return domain.Invoice{}, ErrStatusChange
 	}
@@ -306,17 +351,26 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 	if err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, p.RecordedBy); err != nil {
 		return domain.Invoice{}, err
 	}
+	inv, err := readInvoicePaid(ctx, tx, workspaceID, invoiceID, amount)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
+
+// readInvoicePaid reads an invoice's status and paid total in tx.
+func readInvoicePaid(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, amount float64) (domain.Invoice, error) {
 	inv := domain.Invoice{ID: invoiceID, WorkspaceID: workspaceID, Amount: amount}
 	var paidOn *time.Time
-	if err := tx.QueryRow(ctx, `SELECT status, amount_paid::float8, paid_on FROM invoices WHERE id = $1`, invoiceID).
+	if err := tx.QueryRow(ctx, `SELECT status, amount_paid::float8, paid_on FROM invoices WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID).
 		Scan(&inv.Status, &inv.AmountPaid, &paidOn); err != nil {
 		return domain.Invoice{}, fmt.Errorf("read invoice: %w", err)
 	}
 	if paidOn != nil {
 		inv.PaidOn = *paidOn
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
 	return inv, nil
 }
@@ -358,6 +412,19 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 	}
 	if err := checkDrawerDay(ctx, tx, workspaceID, paidOn); err != nil {
 		return err
+	}
+	// A counter sale's journal holds this payment as cash and revenue.
+	// Deleting the payment would leave the books and the invoice apart.
+	var posted bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM invoices i
+		JOIN accounting_journals j ON j.workspace_id = i.workspace_id AND j.source_key = 'pos-sale:' || i.order_id::text
+		WHERE i.workspace_id = $1 AND i.id = $2 AND i.order_id IS NOT NULL AND j.posted)`,
+		workspaceID, invoiceID).Scan(&posted); err != nil {
+		return fmt.Errorf("check sale journal: %w", err)
+	}
+	if posted {
+		return ErrPaymentPosted
 	}
 	var amount float64
 	err = tx.QueryRow(ctx, `

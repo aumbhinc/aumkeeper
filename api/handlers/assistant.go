@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -10,6 +12,7 @@ import (
 	"strconv"
 
 	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/aum"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -25,12 +28,19 @@ type AssistantHandler struct {
 	Router *assistant.Router
 	// Drafts stores sale drafts for review (#569). Nil returns them unsaved.
 	Drafts *services.SaleDrafts
+	// Exec, when set, saves a proposed sale through the record_sale tool,
+	// so every draft Aum makes leaves a durable, verified execution record
+	// (#641). Drafts is still used for review, edit and confirm.
+	Exec *aum.Executor
 }
 
 // assistantReply is a Result plus, for a saved sale draft, its review.
 type assistantReply struct {
 	assistant.Result
 	Draft *services.SalePreview `json:"draft,omitempty"`
+	// Execution is the durable record of saving the draft, when it was
+	// saved through the executor.
+	Execution *aum.Result `json:"execution,omitempty"`
 }
 
 // NewAssistantHandler returns the command handler.
@@ -74,7 +84,9 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusForbidden
 	}
 	reply := assistantReply{Result: res}
-	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
+	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Exec != nil {
+		h.saveThroughExecutor(r, actor, res.Sale, &reply)
+	} else if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
 		pv, err := h.Drafts.Save(r.Context(), acct.Workspace.ID, acct.User, *res.Sale)
 		if err != nil {
 			log.Printf("⚠️ assistant: save draft (workspace %d): %v", acct.Workspace.ID, err)
@@ -85,6 +97,78 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, status, reply)
+}
+
+// saveThroughExecutor stores the proposed sale as a draft by running
+// record_sale. The client's Idempotency-Key makes a retried command return
+// the same draft; without one the server picks a fresh key, as each typed
+// command is its own request.
+func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.Actor, sale *assistant.SaleDraft, reply *assistantReply) {
+	fail := func(retry bool, msg string) {
+		reply.Result = assistant.Result{Kind: assistant.KindError, Retry: retry, Message: msg}
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			fail(true, "Could not keep that draft. Try again.")
+			return
+		}
+		key = "cmd-" + hex.EncodeToString(b[:])
+	}
+	in := aum.RecordSaleInput{Payment: sale.Payment, Customer: sale.Customer}
+	for _, l := range sale.Lines {
+		in.Lines = append(in.Lines, struct {
+			ProductID int `json:"product_id"`
+			Quantity  int `json:"quantity"`
+		}{l.ProductID, l.Quantity})
+	}
+	raw, _ := json.Marshal(in)
+	ex, err := h.Exec.Execute(r.Context(), actor, aum.ToolRecordSale, key, raw)
+	if err != nil {
+		switch {
+		case errors.Is(err, aum.ErrKeyReused), errors.Is(err, aum.ErrBadKey):
+			// Retrying the same key can never work, and the message must
+			// not say whose request holds it.
+			fail(false, "That request code can't be used. Send the command again without it.")
+		case errors.Is(err, aum.ErrDenied):
+			fail(false, "Could not keep that draft.")
+		default:
+			log.Printf("⚠️ assistant: record_sale (workspace %d): %v", actor.WorkspaceID, err)
+			fail(true, "Could not keep that draft. Try again.")
+		}
+		return
+	}
+	reply.Execution = &ex
+	if ex.Status != aum.StatusSucceeded || !ex.Verified {
+		fail(ex.Retryable, ex.Error)
+		return
+	}
+	var out aum.SaleDraftOutput
+	if err := json.Unmarshal(ex.Output, &out); err != nil {
+		fail(true, "Could not keep that draft. Try again.")
+		return
+	}
+	pv := out.Draft
+	reply.Message = "Check this sale, fix anything, then confirm. Nothing is recorded until you do."
+	if ex.Replayed && h.Drafts != nil {
+		// A retried command shows the draft as it is now, so a sale that
+		// was since recorded or cancelled never looks reviewable.
+		fresh, err := h.Drafts.Preview(r.Context(), actor.WorkspaceID, pv.ID)
+		if err != nil {
+			log.Printf("⚠️ assistant: replayed draft %d (workspace %d): %v", pv.ID, actor.WorkspaceID, err)
+			fail(true, "Could not load that draft. Try again.")
+			return
+		}
+		pv = fresh
+		switch pv.Status {
+		case "posted":
+			reply.Message = "Sale recorded."
+		case "cancelled":
+			reply.Message = "Draft cancelled. Nothing was recorded."
+		}
+	}
+	reply.Draft = &pv
 }
 
 // ServeDraft handles a sale draft's review (#569, #567):
@@ -124,6 +208,7 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 		Lines    []assistant.SaleLine `json:"lines"`
 		Payment  string               `json:"payment"`
 		Customer string               `json:"customer"`
+		Quote    string               `json:"quote"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -134,11 +219,11 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 	var pv services.SalePreview
 	switch r.PathValue("action") {
 	case "":
-		pv, err = h.Drafts.Edit(ctx, ws, id, body.Version, assistant.SaleDraft{Lines: body.Lines, Payment: body.Payment, Customer: body.Customer})
+		pv, err = h.Drafts.Edit(ctx, ws, id, body.Version, acct.User, assistant.SaleDraft{Lines: body.Lines, Payment: body.Payment, Customer: body.Customer})
 	case "cancel":
-		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version)
+		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version, acct.User)
 	case "confirm":
-		pv, err = h.Drafts.Confirm(ctx, ws, id, body.Version, acct.User)
+		pv, err = h.Drafts.Confirm(ctx, ws, id, services.Approval{Version: body.Version, Quote: body.Quote, By: acct.User})
 	default:
 		http.NotFound(w, r)
 		return

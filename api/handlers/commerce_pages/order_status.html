@@ -1,18 +1,20 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
     {{ template "commerce_head" }}
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    {{ if .Refresh }}<meta http-equiv="refresh" content="{{ .Refresh }}">{{ end }}
+    {{/* Without script the page reloads itself. With script it checks in place (below), so a failed check can't replace the order with a browser error page. */}}
+    {{ if .Refresh }}<noscript><meta http-equiv="refresh" content="{{ .Refresh }}"></noscript>{{ end }}
     <title>{{ .Code }}: {{ .Title }}</title>
 </head>
 <body>
-<main class="commerce-page commerce-narrow">
+<main class="commerce-page commerce-narrow" id="order-status" data-title="{{ .Title }}"{{ if .Refresh }} data-refresh="{{ .Refresh }}"{{ end }}>
+    <p class="commerce-notice commerce-error" id="order-stale" role="status" hidden></p>
     <header class="commerce-heading">
         <div>
             <p>Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}</p>
-            <h1 role="status" aria-live="polite">{{ .Title }}</h1>
+            <h1>{{ .Title }}</h1>
             <p>{{ .Message }}</p>
         </div>
     </header>
@@ -48,11 +50,145 @@
     </section>
 
     <p class="commerce-muted">Placed {{ .PlacedAt }}. Last update {{ .UpdatedAt }}.{{ if .Refresh }} This page checks for updates every minute.{{ end }}</p>
-    {{ if not .Terminal }}<a class="commerce-button commerce-wide" href="{{ .RefreshLink }}">Check for updates</a>{{ end }}
+    {{ if not .Terminal }}<a class="commerce-button commerce-wide" href="{{ .RefreshLink }}" data-check>Check for updates</a>{{ end }}
 
     {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
     <p class="commerce-muted">Keep this link private. Anyone with it can see this order.</p>
     {{ if .Store.Enabled }}<a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>{{ end }}
+    <p class="commerce-sr-only" id="order-announce" role="status"></p>
 </main>
-<script defer src="/static/js/ask-aum.js?v=2" data-mode="shop"></script></body>
+{{ if .Refresh }}
+<script>
+// Checks for updates without leaving the page. If a check fails, the last
+// known order stays on screen and is marked as possibly out of date. It
+// only ever reads this page again, and stops once the order is finished.
+(function () {
+    var main = document.getElementById("order-status");
+    var stale = document.getElementById("order-stale");
+    var announce = document.getElementById("order-announce");
+    if (!main || !stale || !announce) return;
+    var seconds = parseInt(main.getAttribute("data-refresh"), 10) || 0;
+    if (!seconds) return;
+    if (!window.fetch || !window.DOMParser) {
+        setTimeout(function () { location.reload(); }, seconds * 1000);
+        return;
+    }
+    var timer = 0, busy = false, done = false, checked = new Date(), seen = 0;
+
+    function order(root) {
+        return Array.prototype.filter.call(root.children, function (el) {
+            return el.id !== "order-stale" && el.id !== "order-announce";
+        });
+    }
+    function html(nodes) {
+        return nodes.map(function (el) { return el.outerHTML; }).join("");
+    }
+    function plan() {
+        clearTimeout(timer);
+        if (!done) timer = setTimeout(check, seconds * 1000);
+    }
+    function failed() {
+        if (done) return;
+        var at = checked.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        var text = "We couldn't check for updates, so this may be out of date. Last checked at " + at + ". We'll keep trying.";
+        // Show the notice first and set its words on the next tick: some
+        // screen readers ignore text set while a live region is hidden.
+        // Setting the same words again would make them repeat.
+        stale.hidden = false;
+        if (stale.textContent !== text) {
+            setTimeout(function () {
+                if (!stale.hidden && stale.textContent !== text) stale.textContent = text;
+            }, 0);
+        }
+    }
+    function show(doc) {
+        var next = doc.getElementById("order-status");
+        if (!next) throw new Error("not the order page");
+        var fresh = order(next).map(function (el) { return document.importNode(el, true); });
+        var old = order(main);
+        if (html(old) !== html(fresh)) {
+            old.forEach(function (el) { main.removeChild(el); });
+            fresh.forEach(function (el) { main.insertBefore(el, announce); });
+        }
+        var title = next.getAttribute("data-title") || "";
+        if (title !== main.getAttribute("data-title")) {
+            main.setAttribute("data-title", title);
+            document.title = doc.title;
+            announce.textContent = "Order update: " + title + ".";
+        }
+        checked = new Date();
+        stale.hidden = true;
+        stale.textContent = "";
+        seconds = parseInt(next.getAttribute("data-refresh"), 10) || 0;
+        if (seconds) {
+            main.setAttribute("data-refresh", seconds);
+        } else {
+            // Collected or cancelled: nothing more can change.
+            main.removeAttribute("data-refresh");
+            done = true;
+        }
+    }
+    function check() {
+        if (busy || done) return;
+        busy = true;
+        clearTimeout(timer);
+        // A request that hangs counts as a failed check after a while, so
+        // the notice appears and the next check is still planned. Whatever
+        // an abandoned request returns later is ignored.
+        var over = false, ctl = window.AbortController ? new AbortController() : null;
+        var limit = parseInt(main.getAttribute("data-timeout"), 10) || 15000;
+        function finish(bad) {
+            if (over) return;
+            over = true;
+            clearTimeout(cut);
+            if (bad) failed();
+            busy = false;
+            plan();
+        }
+        var cut = setTimeout(function () {
+            if (ctl) ctl.abort();
+            finish(true);
+        }, limit);
+        fetch(location.href, { cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", headers: { Accept: "text/html" }, signal: ctl ? ctl.signal : undefined })
+            .then(function (res) {
+                if (over) return;
+                if (res.status === 404) {
+                    // The link stopped working: show the page that says so.
+                    over = true;
+                    clearTimeout(cut);
+                    done = true;
+                    location.reload();
+                    return;
+                }
+                if (!res.ok) throw new Error("status " + res.status);
+                return res.text().then(function (body) {
+                    if (over) return;
+                    show(new DOMParser().parseFromString(body, "text/html"));
+                    finish(false);
+                });
+            })
+            .catch(function () { finish(true); });
+    }
+    window.addEventListener("offline", failed);
+    main.addEventListener("click", function (e) {
+        // Offline, following "Check for updates" would swap the order for a browser error page.
+        var link = e.target.closest ? e.target.closest("a[data-check]") : null;
+        if (link && navigator.onLine === false) {
+            e.preventDefault();
+            failed();
+        }
+    });
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", function () {
+        // A phone that slept may have missed checks; don't hammer the store on every tab switch.
+        if (!document.hidden && Date.now() - seen > 10000) {
+            seen = Date.now();
+            check();
+        }
+    });
+    plan();
+})();
+</script>
+{{ end }}
+<script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>
 </html>

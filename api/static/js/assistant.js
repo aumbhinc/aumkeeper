@@ -447,7 +447,7 @@
           lines: qtys.map(function (x) { return { product_id: x.id, name: "", quantity: parseInt(x.input.value, 10) || 0 }; })
         }, update, "Updating…");
       });
-      confirm.addEventListener("click", function () { post(d.id, "/confirm", { version: d.version }, confirm, "Recording…"); });
+      confirm.addEventListener("click", function () { post(d.id, "/confirm", { version: d.version, quote: d.quote }, confirm, "Recording…"); });
       cancel.addEventListener("click", function () { post(d.id, "/cancel", { version: d.version }, cancel, "Cancelling…"); });
     }
 
@@ -485,14 +485,43 @@
       return b;
     }
 
+    // A supplier invoice read into lines and matched to the catalog (#572).
+    // Each line shows what was printed, the product it matched, the single
+    // units it would add and the cost and margin before and after. Lines to
+    // check say so in words. Nothing is received from here.
     function invoice(inv) {
       if (inv.supplier) out.appendChild(p("Supplier: " + inv.supplier, "ak-note"));
       var ul = el("ul", "ak-lines");
       inv.lines.forEach(function (l) {
-        ul.appendChild(row(l.description, l.quantity + " × " + usd(Math.round(l.unit_cost * 100))));
+        var li = el("li", "ak-stack");
+        var head = el("div", "ak-row");
+        var desc = el("span");
+        desc.textContent = l.description;
+        var cost = el("span", "num");
+        cost.textContent = l.quantity + " × " + usd(Math.round(l.unit_cost * 100)) + (l.units_per_case > 1 ? " per case of " + l.units_per_case : "");
+        head.appendChild(desc);
+        head.appendChild(cost);
+        li.appendChild(head);
+        var m = l.match;
+        if (m) {
+          var parts = [m.name + (m.pack ? " (" + m.pack + ")" : ""), m.units + (m.units === 1 ? " unit" : " units")];
+          parts.push("unit cost " + (typeof m.old_unit_cost === "number" ? unitCost(m.old_unit_cost) : "not set") + " → " + unitCost(m.new_unit_cost));
+          if (typeof m.new_margin === "number") {
+            parts.push("margin " + (typeof m.old_margin === "number" ? m.old_margin + "%" : "not known") + " → " + m.new_margin + "%");
+          }
+          li.appendChild(p(parts.join(" · "), "ak-note"));
+        }
+        if (l.check) li.appendChild(p("Check: " + l.check, "ak-uncertain-text"));
+        ul.appendChild(li);
       });
       out.appendChild(ul);
-      out.appendChild(p("Nothing has been received yet.", "ak-note"));
+      out.appendChild(p("Nothing has been received yet, and no cost has changed.", "ak-note"));
+    }
+
+    // unitCost shows a cost per single unit: cents, or up to four decimals
+    // when a case does not divide evenly.
+    function unitCost(dollars) {
+      return dollars.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
     }
 
     function links(list) {

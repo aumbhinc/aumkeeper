@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -30,6 +32,8 @@ type AdminHandler struct {
 	Billing  *services.BillingService
 	Loc      *time.Location
 	Growth   func(context.Context) ([3]int64, error)
+	// Journey reports conversion by entry path (#409). Optional.
+	Journey func(context.Context) ([]growth.PathRow, error)
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -97,7 +101,7 @@ func adminView(o domain.AdminOverview, now time.Time, loc *time.Location) render
 	paying := o.PayingCard + o.PayingInPerson
 	v.Tiles = []render.AdminTile{
 		{Label: "New businesses", Value: strconv.Itoa(week), Note: fmt.Sprintf("last 7 days · %d in %d days", v.ChartTotal, domain.FunnelDays)},
-		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying"},
+		{Label: "On a free trial", Value: strconv.Itoa(o.Trialing), Note: plural(o.TrialEnded, "trial") + " ended without paying · " + strconv.Itoa(o.Free) + " on Free"},
 		{Label: "Paying", Value: strconv.Itoa(paying), Note: fmt.Sprintf("%d by card · %d in person · %s", o.PayingCard, o.PayingInPerson, plural(o.PaidLocations, "location"))},
 		{Label: "Normalized MRR", Value: money(o.MonthlyCents), Note: "from active plans"},
 		{Label: "Open plan orders", Value: strconv.Itoa(o.OpenOrders), Note: "waiting for payment", Href: "/admin/billing", Alert: o.OpenOrders > 0},
@@ -359,6 +363,16 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Growth metrics unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	journey := ""
+	if h.Journey != nil {
+		rows, err := h.Journey(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth journey:", err)
+			journey = "<p>Entry-path numbers can't be loaded right now.</p>"
+		} else {
+			journey = journeyTable(rows)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!doctype html>
 <html lang="en">
@@ -370,6 +384,10 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
     body{margin:0;font:1rem/1.5 system-ui,sans-serif;color-scheme:light dark}
     main{box-sizing:border-box;max-width:46rem;margin:auto;padding:1rem;overflow-wrap:anywhere}
     dd{margin:0 0 1rem;font-variant-numeric:tabular-nums}
+    .scroll{overflow-x:auto}
+    table{border-collapse:collapse;width:100%%;font-variant-numeric:tabular-nums}
+    th,td{padding:.4rem .5rem;text-align:right;border-bottom:1px solid GrayText}
+    th:first-child,td:first-child{text-align:left}
     a{display:inline-flex;align-items:center;min-height:44px}
   </style>
 </head>
@@ -383,8 +401,30 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
     <dt>In-person plan activations</dt><dd>%d</dd>
   </dl>
   <p>Plan activations are not independently verified cash receipts.</p>
+  %s
   <a href="/admin">Back to administration</a>
 </main>
 </body>
-</html>`, counts[0], counts[1], counts[2])
+</html>`, counts[0], counts[1], counts[2], journey)
+}
+
+// journeyTable shows conversion by entry path. The three groups are kept
+// apart: anonymous visits are counts of browser tabs, not people; activation
+// and paid columns count businesses set up in the same window.
+func journeyTable(rows []growth.PathRow) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<h2>Conversion by entry path</h2>
+  <p>Last %d days. Visits, demos and tools are anonymous counts, one per browser tab, and skip visitors who ask not to be measured. Businesses, first sales and plans activated are businesses set up in the window; businesses set up before this was recorded are under "unknown".</p>
+  <div class="scroll"><table>
+  <thead><tr><th scope="col">Entry path</th><th scope="col">Visits</th><th scope="col">Demo done</th><th scope="col">Tool result</th><th scope="col">Businesses</th><th scope="col">First sale</th><th scope="col">Plan activated</th></tr></thead><tbody>`, growth.ReportDays)
+	for _, r := range rows {
+		fmt.Fprintf(&b, `<tr><td>%s</td><td>%d</td><td>%d</td><td>%d</td><td>%d</td><td>%d (%d%%)</td><td>%d (%d%%)</td></tr>`,
+			html.EscapeString(r.Path), r.Visits, r.DemosCompleted, r.ToolsCompleted, r.Workspaces,
+			r.FirstSales, growth.Rate(r.FirstSales, r.Workspaces), r.PlansActivated, growth.Rate(r.PlansActivated, r.Workspaces))
+	}
+	if len(rows) == 0 {
+		b.WriteString(`<tr><td colspan="7">No events recorded yet.</td></tr>`)
+	}
+	b.WriteString(`</tbody></table></div>`)
+	return b.String()
 }

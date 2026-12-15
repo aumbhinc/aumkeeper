@@ -24,7 +24,7 @@
         <div class="card-icon">{{ icon "mail" }}</div>
 
         <h1>Check your email</h1>
-        {{ if .Auth.Resent }}<div class="alert alert-notice" role="status">New link sent. Use the newest email; older links stop working.</div>{{ end }}
+        {{ if .Auth.Resent }}<div class="alert alert-notice" role="status">Use the newest sign-in email. If one went out recently, we don't send another yet: that one still works.</div>{{ end }}
         <p class="lead">
             We sent a sign-in link to
             {{ if .Auth.Email }}<strong>{{ .Auth.Email }}</strong>{{ else }}your email{{ end }}.
@@ -37,7 +37,7 @@
 
         <div class="help">
             <h2>No email after a minute?</h2>
-            <p>Look in Spam or Promotions for "Your AumKeeper sign-in link". Links work once and expire after 30 minutes.</p>
+            <p>Look in Spam or Promotions for "Your AumKeeper sign-in link". Links work once and expire after 30 minutes. Asked more than once? Use the newest email: if one went out recently, we wait before sending another, and that one still works.</p>
             <div class="help-actions">
                 {{ if .Auth.Email }}
                 <form method="POST" action="/auth/start">

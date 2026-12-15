@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
     {{ template "commerce_head" }}
     <title>Shopping cart</title>
@@ -11,28 +11,39 @@
         <h1>Your cart</h1>
     </header>
 
+    {{ if .Notes }}
+    <div class="commerce-notice" role="alert">
+        <strong>Your cart changed.</strong>
+        <ul>{{ range .Notes }}<li>{{ . }}</li>{{ end }}</ul>
+    </div>
+    {{ end }}
     {{ if .Lines }}
     <form class="commerce-card commerce-stack" id="cart" method="post" action="/shop/{{ .Slug }}/cart?replace=1">
+        {{/* Pressing Enter in a quantity box saves the cart; it must not reach a Remove button first. */}}
+        <button type="submit" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">Update cart</button>
         <ul class="commerce-lines">
             {{ range .Lines }}
             <li>
                 <div>
                     <h2>{{ .Name }}</h2>
+                    {{ with .Variant }}<p class="commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <p class="commerce-muted commerce-small">{{ money .Price }} each</p>
                 </div>
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" required value="{{ .Quantity }}"
-                        aria-label="Quantity of {{ .Name }}" data-stepper="{{ .Name }}">
+                        aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}">
                 </div>
                 <strong class="commerce-price">{{ money .Total }}</strong>
+                <button class="commerce-button commerce-secondary" type="submit" formaction="/shop/{{ $.Slug }}/cart?replace=1&amp;remove={{ .ID }}" aria-label="Remove {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }} from your cart">Remove</button>
             </li>
             {{ end }}
         </ul>
         <dl class="commerce-totals"><div class="commerce-total"><dt>Subtotal</dt><dd>{{ money .Subtotal }}</dd></div></dl>
         <noscript><button class="commerce-button commerce-secondary">Update cart</button></noscript>
     </form>
+    {{ if .Ordering }}{{ template "pickup_hours" .Pickup }}{{ end }}
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">{{ if .Ordering }}Checkout{{ else }}Preview checkout{{ end }}</a>
-    <p class="commerce-muted commerce-small commerce-center">Sales tax is added at checkout. Pay when your order is ready.</p>
+    <p class="commerce-muted commerce-small commerce-center">Your cart stays on this device for 24 hours after your last change. Sales tax is added at checkout. Pay at the store when you pick up.</p>
     {{ else }}
     <p class="commerce-card">Your cart is empty.</p>
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}">Start shopping</a>
@@ -44,5 +55,5 @@
 var cart = document.getElementById("cart");
 if (cart) cart.addEventListener("change", function () { cart.requestSubmit(); });
 </script>
-<script defer src="/static/js/ask-aum.js?v=2" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>
 </html>

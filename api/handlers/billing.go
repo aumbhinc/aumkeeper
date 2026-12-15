@@ -55,6 +55,16 @@ var (
 type BillingHandler struct {
 	Renderer *render.Renderer
 	Service  *services.BillingService // nil when no database is configured
+	// Entitlements lets the page say what the workspace has now: its
+	// complimentary first month of Intelligent with the time left, or Free
+	// (#730, #731). Nil leaves the status to the subscription alone.
+	Entitlements Entitlements
+}
+
+// WithEntitlements sets where the page reads the workspace's entitlement.
+func (h *BillingHandler) WithEntitlements(e Entitlements) *BillingHandler {
+	h.Entitlements = e
+	return h
 }
 
 func NewBillingHandler(r *render.Renderer, svc *services.BillingService) *BillingHandler {
@@ -236,13 +246,44 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		if sub.Status == domain.SubActive {
 			view.Paid = true
 			view.StatusLabel = "Active"
-		} else {
+		} else if domain.EarlyAccess || (sub.Status == domain.SubTrialing && t.Before(sub.TrialEndsAt)) {
 			view.StatusLabel = "Free trial"
 			if domain.EarlyAccess {
 				view.StatusLabel = "Early access"
 			}
 			view.TrialDaysLeft = sub.TrialDaysLeft(t)
 			view.TrialEndsOn = sub.TrialEndsAt.Format("Jan 2, 2006")
+		} else {
+			// Free forever (#730): an ended trial or plan is Free, not locked.
+			view.StatusLabel = "Free"
+			view.OnFree = true
+		}
+	}
+	if plan, ok := domain.PlanByKey(domain.PlanIntelligent); ok {
+		view.IntelligentPrice = wholeDollars(plan.Rate.UnitCents) + "/" + string(plan.Rate.Interval)
+	}
+	// What the workspace has now comes from its entitlement, the same
+	// answer the server enforces (#730): the complimentary first month of
+	// Intelligent with its end, or Free. Early access keeps its own wording
+	// until it ends, because nothing runs out while it is on.
+	if h.Entitlements != nil && acct.Workspace != nil && !view.Paid && !view.PlanEnded && !domain.EarlyAccess {
+		ws := *acct.Workspace
+		ws.Subscription = sub
+		ent, err := h.Entitlements.For(r.Context(), ws)
+		switch {
+		case err != nil:
+			// Keep the subscription's own status rather than guess.
+			log.Printf("❌ billing entitlement workspace=%d: %v", ws.ID, err)
+		case ent.Source == domain.SourceIntro && ent.IntroDaysLeft(t) > 0:
+			view.StatusLabel = "Free · Intelligent included"
+			view.OnFree = true
+			view.TrialDaysLeft, view.TrialEndsOn = 0, ""
+			view.IntroDaysLeft = ent.IntroDaysLeft(t)
+			view.IntroEndsOn = ent.IntroEndsAt.In(config.BusinessLocation(r.Context(), time.UTC)).Format("Jan 2, 2006")
+		case ent.Tier == domain.TierFree:
+			view.StatusLabel = "Free"
+			view.OnFree = true
+			view.TrialDaysLeft, view.TrialEndsOn = 0, ""
 		}
 	}
 	view.HasPortal = sub.StripeCustomerID != ""

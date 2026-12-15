@@ -14,7 +14,8 @@
 .chips input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .chips label{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--field-border);border-radius:999px;background:var(--surface);font-size:15px;font-weight:500;color:var(--text);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 .chips input:checked+label{border-color:var(--action);background:var(--action-soft);color:var(--action-hover);font-weight:600}
-.chips input:focus-visible+label{outline:3px solid rgba(14,165,233,.45);outline-offset:2px}
+.chips input:focus-visible+label{outline:3px solid var(--focus);outline-offset:2px}
+.setup .hint{display:block;font-size:14px;color:var(--text-muted);margin-top:6px}
 .trial{display:flex;gap:10px;align-items:flex-start;background:var(--done-soft);color:var(--done);border-radius:12px;padding:12px 14px;font-size:14px;margin:22px 0 14px}
 .trial .ic{width:20px;height:20px;flex:none}
 .setup .btn-block{min-height:52px;font-size:16px}
@@ -87,9 +88,31 @@
                     </select>
                     {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
                 </div>
+
+                <div class="field full{{ if index $errs "timeZone" }} has-error{{ end }}">
+                    <label for="timeZone">Time zone</label>
+                    <select id="timeZone" name="timeZone" data-time-zone{{ if or $errs .Auth.Error }} data-posted{{ end }} aria-describedby="timeZone-hint{{ if index $errs "timeZone" }} timeZone-error{{ end }}"
+                            {{ if index $errs "timeZone" }}aria-invalid="true"{{ end }}>
+                        <option value="">Not sure yet: use Central time for now</option>
+                        {{ range .Auth.TimeZones }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.TimeZone }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    <span class="hint" id="timeZone-hint">Each business day starts at midnight in this time zone, so late sales count on the right day. You can change it later under Data.</span>
+                    {{ with index $errs "timeZone" }}<span class="field-error" id="timeZone-error">{{ . }}</span>{{ end }}
+                </div>
+
+                <div class="field full{{ if index $errs "salesTaxRate" }} has-error{{ end }}">
+                    <label for="salesTaxRate">Sales tax rate (%) <span class="opt">(optional)</span></label>
+                    <input id="salesTaxRate" name="salesTaxRate" type="text" inputmode="decimal" autocomplete="off" maxlength="8"
+                           value="{{ $f.SalesTaxRate }}" aria-describedby="salesTaxRate-hint{{ if index $errs "salesTaxRate" }} salesTaxRate-error{{ end }}"
+                           {{ if index $errs "salesTaxRate" }}aria-invalid="true"{{ end }}>
+                    <span class="hint" id="salesTaxRate-hint">The total rate you charge at the counter, such as 8.25. Not sure? Leave it blank and add it on your first sale. AumKeeper never guesses it.</span>
+                    {{ with index $errs "salesTaxRate" }}<span class="field-error" id="salesTaxRate-error">{{ . }}</span>{{ end }}
+                </div>
             </div>
 
-            <div class="trial">{{ icon "check" }}<span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}Your free month starts now: every feature, no card needed. Pay within a week and your first year is $69.{{ end }}</span></div>
+            <div class="trial">{{ icon "check" }}<span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}{{ offerBrief }}{{ end }}</span></div>
             <button class="btn btn-primary btn-block" type="submit">Start using AumKeeper</button>
         </form>
     </div>
@@ -104,6 +127,16 @@
     i.nextElementSibling.addEventListener("pointerdown", () => { was = i.checked; });
     i.addEventListener("click", () => { if (was) { i.checked = false; was = false; } });
   });
+  // Suggest this device's time zone. The owner sees it and can change
+  // it; a zone already chosen is kept. A form sent back with an error
+  // (data-posted) keeps the person's answer, including "Not sure yet".
+  const zone = form.querySelector("[data-time-zone]");
+  let here = "";
+  try { here = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  if (zone && !zone.hasAttribute("data-posted") && !zone.value && here.includes("/")) {
+    if (![...zone.options].some(o => o.value === here)) zone.add(new Option(here, here));
+    zone.value = here;
+  }
   // Start where the answer is needed: the first problem, else the first empty field.
   const target = form.querySelector('[aria-invalid="true"]') || [...form.querySelectorAll("#fullName,#businessName")].find(i => !i.value);
   if (target && matchMedia("(min-width: 700px)").matches) target.focus();

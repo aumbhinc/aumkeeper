@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,39 @@ import (
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
 // cost and margin. Everyone can fix details and record stock changes.
+
+// costNotePart matches the cost part of a delivery's stock note, as
+// receiptMovementNote writes it ("$26.88 per Case"). The optional tail
+// also matches a part cut off by the note's trailing "…".
+var costNotePart = regexp.MustCompile(`^\$[0-9][0-9,]*(\.[0-9]{0,2})?( (p(e(r( .*)?)?)?)?)?$`)
+
+// noteWithoutCost drops the cost part of a stock movement note and keeps
+// the rest, so staff who may not see cost still see packs, the reference
+// and the person's own note. Notes are stored as parts joined by " · ".
+func noteWithoutCost(note string) string {
+	parts := strings.Split(note, " · ")
+	kept := parts[:0]
+	for i, part := range parts {
+		p := strings.TrimSpace(part)
+		if i == len(parts)-1 && strings.HasSuffix(p, "…") {
+			p = strings.TrimSpace(strings.TrimSuffix(p, "…"))
+		}
+		if costNotePart.MatchString(p) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, " · ")
+}
+
+// isCostEvent reports whether a product event summary shows cost: the
+// manual edit ("Cost $1.00 → $1.10") and a delivery's average ("Cost $1.00
+// → $1.10 from a delivery of 48 (average with 12 on hand)"). When in doubt
+// it says yes, so the History list hides the line from staff.
+func isCostEvent(summary string) bool {
+	s := strings.ToLower(strings.TrimSpace(summary))
+	return strings.HasPrefix(s, "cost") || strings.Contains(s, "from a delivery of")
+}
 
 func canPrice(r *http.Request) bool {
 	acct, ok := AccountFrom(r.Context())
@@ -205,14 +239,22 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	if r.URL.Query().Get("receive") == "1" {
 		preselect = domain.StockReceived
 	}
+	v.ReceiptKey = newFormToken()
+	for _, pk := range p.Packs {
+		v.ReceivePacks = append(v.ReceivePacks, render.ReceivePack{ID: pk.ID, Name: pk.Name, Units: pk.Units})
+	}
 	for _, rs := range domain.StockReasons {
 		v.Reasons = append(v.Reasons, render.Choice{Key: rs.Key, Label: rs.Label, Selected: rs.Key == preselect})
 	}
 	const when = "Jan 2, 3:04 PM"
 	for _, m := range act.Movements {
+		note := m.Note
+		if !v.CanPrice {
+			note = noteWithoutCost(note)
+		}
 		row := render.MovementRow{
 			When: m.CreatedAt.Format(when), Balance: m.Balance, Reason: domain.StockReasonLabel(m.Reason),
-			Note: m.Note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
+			Note: note, Who: m.UserEmail, OrderID: m.OrderID, OrderCode: m.OrderCode, In: m.Change > 0,
 		}
 		if m.Change > 0 {
 			row.Change = "+" + strconv.Itoa(m.Change)
@@ -222,20 +264,12 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Movements = append(v.Movements, row)
 	}
 	for _, e := range act.Events {
-		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
-	}
-	for _, s := range []domain.ProductSales{act.Last30, act.Last90} {
-		if s.Days == 0 {
+		if !v.CanPrice && isCostEvent(e.Summary) {
 			continue
 		}
-		row := render.SalesRow{Label: fmt.Sprintf("Last %d days", s.Days), Units: s.Units, Orders: s.Orders, Revenue: s.Revenue}
-		if p.Cost > 0 && s.Revenue > 0 {
-			row.Profit = math.Round((s.Revenue-s.CostTotal)*100) / 100
-			row.Margin = int(math.Round(row.Profit / s.Revenue * 100))
-			row.HasProfit = true
-		}
-		v.Sales = append(v.Sales, row)
+		v.Events = append(v.Events, render.EventRow{When: e.CreatedAt.Format(when), Summary: e.Summary, Who: e.UserEmail})
 	}
+	v.Sales = salesRows([]domain.ProductSales{act.Last30, act.Last90}, v.CanPrice)
 
 	if v.CanPrice && h.Online != nil {
 		o, err := repository.GetProductOnline(r.Context(), h.Online, ws, p.ID)
@@ -267,6 +301,22 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Notice = "Stock transferred. The total is unchanged."
 	case "stock":
 		v.Notice = "Stock updated."
+	case "received", "received-again":
+		// Say a delivery was received only when its receipt is this
+		// product's, in this workspace.
+		if h.Locations != nil {
+			rid, err := strconv.ParseInt(r.URL.Query().Get("receipt"), 10, 64)
+			if err == nil && rid > 0 {
+				rc, err := repository.ReceiptByID(r.Context(), h.Locations, ws, p.ID, rid)
+				switch {
+				case err == nil:
+					v.Notice = "Delivery received."
+					v.Receipt = receiptView(rc, p, v.CanPrice, r.URL.Query().Get("msg") == "received-again")
+				case !errors.Is(err, repository.ErrNotFound):
+					log.Printf("read receipt %d: %v", rid, err)
+				}
+			}
+		}
 	case "online":
 		v.Notice = "Online store updated."
 	}
@@ -275,6 +325,24 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		data.Account = accountBar(acct)
 	}
 	h.Renderer.RenderStatus(w, status, "product", data)
+}
+
+// receiptView explains a recorded delivery: units added, the stock and
+// reorder status after it and, for owners and admins, the cost change.
+func receiptView(rc repository.Receipt, p domain.Product, canPrice, again bool) *render.ReceiptView {
+	v := &render.ReceiptView{Again: again, Units: rc.Units, StockBefore: rc.StockBefore, StockAfter: rc.StockAfter, VendorRef: rc.VendorRef, Unit: p.Unit}
+	if rc.PackName != "" {
+		v.Counted = fmt.Sprintf("%d × %s of %d", rc.Packs, rc.PackName, rc.PackUnits)
+	}
+	if p.ReorderLevel > 0 {
+		v.ReorderLevel = p.ReorderLevel
+		v.StillLow = p.StockQuantity <= p.ReorderLevel
+	}
+	if canPrice && rc.UnitCost != nil {
+		v.HasCost = true
+		v.UnitCost, v.CostBefore, v.CostAfter = *rc.UnitCost, rc.CostBefore, rc.CostAfter
+	}
+	return v
 }
 
 func productStatusLabel(key string) string {
@@ -531,12 +599,78 @@ func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter how many, as a whole number.")
 		return
 	}
+	if r.PostFormValue("reason") == domain.StockReceived && h.Locations != nil {
+		h.receiveStock(w, r, id, q)
+		return
+	}
 	c := services.StockChange{Reason: r.PostFormValue("reason"), Quantity: q, Note: r.PostFormValue("note")}
 	if _, err := h.ProductService.AdjustStock(r.Context(), workspaceID(r), id, c, actor(r)); err != nil {
 		h.productError(w, r, id, nil, "stock", err)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=stock#stock", id), http.StatusSeeOther)
+}
+
+// receiveStock records a delivery (#434): counted in single units or one
+// of the product's pack sizes, with an optional vendor reference and cost.
+// Only owners and admins enter a cost. The form's one-time key makes a
+// repeated submission show the first receipt instead of adding stock twice.
+func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, id, packs int) {
+	in := repository.ReceiptInput{Packs: packs, VendorRef: r.PostFormValue("vendorRef"), Note: r.PostFormValue("note"), Key: r.PostFormValue("receiptKey")}
+	if in.Key == "" {
+		in.Key = newFormToken() // an older form without a key: no retry protection
+	}
+	if p := strings.TrimSpace(r.PostFormValue("pack")); p != "" && p != "0" {
+		pid, err := strconv.Atoi(p)
+		if err != nil || pid <= 0 {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Choose how the delivery was counted.")
+			return
+		}
+		in.PackID = pid
+	}
+	if c := strings.TrimSpace(r.PostFormValue("packCost")); c != "" {
+		if !canPrice(r) {
+			h.detail(w, r, id, http.StatusForbidden, nil, "stock", "Only an owner or admin can record what a delivery cost. Leave the cost blank.")
+			return
+		}
+		v, ok := optAmount(c)
+		if !ok || v == nil || invalidMoney(*v) {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
+			return
+		}
+		cents := int64(math.Round(*v * 100))
+		in.PackCostCents = &cents
+	}
+	rc, err := repository.ReceiveStock(r.Context(), h.Locations, workspaceID(r), id, in, actor(r))
+	switch {
+	case err == nil:
+		msg := "received"
+		if rc.Duplicate {
+			msg = "received-again"
+		}
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=%s&receipt=%d#stock", id, msg, rc.ID), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrReceiptQuantity):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", fmt.Sprintf("Enter how many arrived, as a whole number above zero (up to %d units).", repository.MaxReceiptUnits))
+	case errors.Is(err, repository.ErrReceiptPack):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "That pack size is no longer on this product. Choose how the delivery was counted.")
+	case errors.Is(err, repository.ErrReceiptCost):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
+	case errors.Is(err, repository.ErrReceiptText):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Keep the reference under 80 characters and the note under 500.")
+	case errors.Is(err, repository.ErrReceiptKeyUsed):
+		h.detail(w, r, id, http.StatusConflict, nil, "stock", "This form was already used to receive another product, so nothing was added. Check the stock history, then try again.")
+	case errors.Is(err, repository.ErrReceiptKey):
+		h.detail(w, r, id, http.StatusBadRequest, nil, "stock", "The page was out of date. Check the stock history, then try again.")
+	default:
+		log.Printf("receive stock: %v", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "stock", "Could not confirm this delivery. Check the stock history before trying again.")
+	}
+}
+
+func invalidMoney(v float64) bool {
+	return math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 999_999_999.99
 }
 
 func (h *ProductsHandler) transferStock(w http.ResponseWriter, r *http.Request, id int) {
@@ -581,4 +715,33 @@ func (h *ProductsHandler) transferStock(w http.ResponseWriter, r *http.Request, 
 		log.Printf("stock transfer: %v", err)
 		h.detail(w, r, id, http.StatusInternalServerError, nil, "transfer", "Could not confirm this transfer. Check the balances and history before trying again.")
 	}
+}
+
+// salesRows builds the Sales section. Profit is worked out in integer cents
+// from the cost recorded on each sale, less returns, and is filled in only
+// when the member may see cost: a member gets no profit, margin or notice
+// about missing costs. When a sold or returned line has no recorded cost the
+// profit is unknown and is not estimated from today's cost.
+func salesRows(sales []domain.ProductSales, canPrice bool) []render.SalesRow {
+	var rows []render.SalesRow
+	for _, s := range sales {
+		if s.Days == 0 {
+			continue
+		}
+		row := render.SalesRow{Label: fmt.Sprintf("Last %d days", s.Days), Units: s.Units, Orders: s.Orders, Revenue: s.Revenue}
+		if canPrice && (s.RevenueCents != 0 || s.CostCents != 0 || s.MissingCost > 0) {
+			if s.MissingCost > 0 {
+				row.ProfitUnknown = true
+			} else {
+				row.Profit = float64(s.ProfitCents) / 100
+				row.HasProfit = true
+				if s.RevenueCents > 0 {
+					row.Margin = int(math.Round(float64(s.ProfitCents) / float64(s.RevenueCents) * 100))
+				}
+				row.HasMargin = s.RevenueCents > 0
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }

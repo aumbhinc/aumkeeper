@@ -1,5 +1,5 @@
 {{ define "site_css" }}
-<link rel="stylesheet" href="/static/css/tokens.css?v=b0ff713e">
+<link rel="stylesheet" href="/static/css/tokens.css?v=974f0894">
 <style>
 :root{
   --card:var(--bg); --muted:var(--text-muted); --faint:var(--field-border);
@@ -244,6 +244,7 @@ section.alt{background:var(--bg-2)}
       <a href="/features/customers"{{ if eq .Page "feature-customers" }} aria-current="page"{{ end }}>Customers</a>
       <a href="/features/staff"{{ if eq .Page "feature-staff" }} aria-current="page"{{ end }}>Staff</a>
       <a href="/#pricing">Pricing</a>
+      <a href="/about"{{ if eq .Page "about" }} aria-current="page"{{ end }}>About</a>
     </nav>
     <a class="btn ghost small" href="{{ if or (eq .Page "audiences") (eq .Page "sale-demo") }}/{{ end }}#start">Sign in</a>
   </div>
@@ -254,12 +255,13 @@ section.alt{background:var(--bg-2)}
     {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     <form class="signup" id="start" method="POST" action="/auth/start">
+      <input type="hidden" name="entry" value="{{ .Page }}">
       <div class="row">
         <label class="sr-only" for="email">Work email</label>
         <input id="email" type="email" name="email" placeholder="you@yourbusiness.com" autocomplete="email" inputmode="email" maxlength="254" required>
-        <button class="btn primary" type="submit">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</button>
+        <button class="btn primary" type="submit">{{ if earlyAccess }}Get free early access{{ else }}Start free{{ end }}</button>
       </div>
-      <p class="fine">{{ if earlyAccess }}Free during early access{{ else }}A month free{{ end }}, every feature, no card needed. We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
+      <p class="fine">{{ if earlyAccess }}Free during early access, every feature, no card needed.{{ else }}{{ offerBrief }}{{ end }} We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
     </form>
 {{ end }}
 
@@ -299,6 +301,7 @@ section.alt{background:var(--bg-2)}
             <li><a href="/demo">Try a sample sale</a></li>
             <li><a href="/tools/business-plan-generator">Business plan generator</a></li>
             <li><a href="/tools/profit-margin-calculator">Profit margin calculator</a></li>
+            <li><a href="/about"{{ if eq .Page "about" }} aria-current="page"{{ end }}>About AumKeeper</a></li>
             <li><a href="/help">Help</a></li>
           </ul>
         </div>
@@ -310,6 +313,51 @@ section.alt{background:var(--bg-2)}
     </div>
   </div>
 </footer>
+<script data-journey data-page="{{ .Page }}">
+/* Anonymous journey counts (issue 409). Sends an event name and the page key only:
+   no cookie, no id, nothing typed into the demo or tools. Each event is sent
+   once per browser tab (sessionStorage), and not at all when the browser asks
+   not to be measured. Inline, so public pages stay within the script budget. */
+(() => {
+  const path = document.currentScript && document.currentScript.dataset.page;
+  if (!path || navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
+
+  const once = event => {
+    const key = "aum-journey-" + event;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch (_) {
+      return; // storage blocked: skip rather than count every page view
+    }
+    const body = new URLSearchParams({ event, path });
+    fetch("/growth/event", {
+      method: "POST",
+      body,
+      credentials: "omit",
+      keepalive: true,
+      referrerPolicy: "no-referrer",
+    }).catch(() => {});
+  };
+  window.aumJourney = once;
+
+  // The tab's first page is where a sign-up is credited, so visits and
+  // sign-ups are counted against the same entry path.
+  const start = () => {
+    let entry = path;
+    try {
+      entry = sessionStorage.getItem("aum-journey-entry") || path;
+      sessionStorage.setItem("aum-journey-entry", entry);
+    } catch (_) {}
+    document.querySelectorAll('input[name="entry"]').forEach(input => { input.value = entry; });
+    once("landing_entry");
+    const done = document.querySelector("[data-journey-event]");
+    if (done) once(done.dataset.journeyEvent);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
+</script>
 {{ end }}
 
 {{ define "site_js" }}

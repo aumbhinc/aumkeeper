@@ -51,23 +51,16 @@ const (
 	AccessReadOnly
 )
 
-// Access says what the workspace may do at now. An unknown status is
-// read-only, so a bad value never gives free access.
+// Access says what the workspace may do at now. Free is forever (#730):
+// when a trial, the complimentary month or a paid plan ends, the workspace
+// goes back to Free and keeps saving its manual work. Paid features are
+// decided separately, by Entitle. Only a failed payment is flagged.
+// AccessReadOnly is kept for callers but no status leads to it any more.
 func (s Subscription) Access(now time.Time) Access {
-	switch s.Status {
-	case SubActive:
-		return AccessFull
-	case SubPastDue:
+	if s.Status == SubPastDue {
 		return AccessGrace
-	case SubTrialing:
-		if now.Before(s.TrialEndsAt) {
-			return AccessFull
-		}
 	}
-	if EarlyAccess {
-		return AccessFull
-	}
-	return AccessReadOnly
+	return AccessFull
 }
 
 // CanWrite reports whether the workspace may save changes at now.
@@ -135,33 +128,78 @@ func LegacySpecialistRate() BillingRate {
 type PlanOption struct {
 	Key         string
 	Name        string
+	Tier        Tier
 	Rate        BillingRate
 	PerLocation bool
 	Summary     string
 	Includes    []string
 }
 
-// Plans lists the plans, cheapest first.
+// RemoteSupportLine is the one wording for remote specialist help wherever a
+// plan lists it (#730). There is no request or consent step in the product
+// yet, so it is never offered as something available on demand: the owner
+// asks, agrees to it, and it depends on a specialist being free.
+const RemoteSupportLine = "Remote specialist help, by request, with the owner's consent and subject to availability"
+
+// The three permanent plans (#639, #730) are Free, Intelligent and
+// Specialist. Free is every workspace's plan when it pays for nothing, so
+// it is not ordered; Plans lists what can be ordered, cheapest first.
+//
+// Intelligent keeps the stored key "standard": it is the same $69/month
+// plan existing customers bought, so no agreement is migrated or repriced.
+// "intelligent" is accepted as another name for it (PlanByKey).
 var Plans = []PlanOption{
 	{
-		Key: PlanStandard, Name: "Standard", Rate: BillingRate{UnitCents: 6900, Interval: BillingMonth},
-		Summary: "Run AumKeeper yourself.",
+		Key: PlanStandard, Name: "Intelligent", Tier: TierIntelligent, Rate: BillingRate{UnitCents: 6900, Interval: BillingMonth},
+		Summary: "Free, plus Aum, the AI assistant that drafts work for you to approve.",
 		Includes: []string{
-			"Unlimited staff, products, customers and orders",
-			"Staff tasks with issue tracking and progress",
+			"Everything in Free",
+			"Aum drafts sales, supplier invoices and products for you to check",
 			"Help by email",
+			RemoteSupportLine,
 		},
 	},
 	{
-		Key: PlanSpecialist, Name: "Specialist", Rate: BillingRate{UnitCents: 50000, Interval: BillingWeek}, PerLocation: true,
+		Key: PlanSpecialist, Name: "Specialist", Tier: TierSpecialist, Rate: BillingRate{UnitCents: 69000, Interval: BillingWeek}, PerLocation: true,
 		Summary: "A dedicated product specialist on site at each location.",
 		Includes: []string{
-			"Everything in Standard",
+			"Everything in Intelligent",
 			"A dedicated on-site product specialist",
 			"Staff training at your location",
 			"Hands-on help with daily store operations",
 		},
 	},
+}
+
+// PlanFree is the key for Free. Free is never stored on a subscription:
+// a workspace with no active plan is on Free (Entitle).
+const PlanFree = "free"
+
+// FreePlan describes Free for the catalog: $0, forever, manual.
+var FreePlan = PlanOption{
+	Key: PlanFree, Name: "Free", Tier: TierFree, Rate: BillingRate{UnitCents: 0, Interval: BillingMonth},
+	Summary: "Run your business yourself, on desktop and phone, free forever.",
+	Includes: []string{
+		"Unlimited staff, products, customers and orders",
+		"Staff tasks with issue tracking and progress",
+		"Your data stays yours, with nothing locked when a plan ends",
+	},
+}
+
+// Catalog lists all three permanent plans in order: Free, Intelligent,
+// Specialist. It is the one place prices, intervals and tiers are set.
+func Catalog() []PlanOption {
+	return append([]PlanOption{FreePlan}, Plans...)
+}
+
+// MonthlyCents normalizes a recurring price to a month: weekly terms count
+// 52 / 12 weeks a month, rounded to the nearest cent (#639).
+func (r BillingRate) MonthlyCents(quantity int) int {
+	total := r.TotalCents(quantity)
+	if r.Interval == BillingWeek {
+		return int(math.Round(float64(total) * 52 / 12))
+	}
+	return total
 }
 
 // First year of Standard: a business that never paid before pays one
@@ -203,8 +241,13 @@ func (p PlanOption) Available() bool {
 	return !(p.Key == PlanSpecialist && SpecialistComingSoon)
 }
 
-// PlanByKey returns a plan by its key.
+// PlanByKey returns an orderable plan by its key. "intelligent" is the
+// same plan as "standard" and returns it, so whatever is stored stays
+// "standard". Free is not orderable and is not returned.
 func PlanByKey(key string) (PlanOption, bool) {
+	if key == PlanIntelligent {
+		key = PlanStandard
+	}
 	for _, p := range Plans {
 		if p.Key == key {
 			return p, true

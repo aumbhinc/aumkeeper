@@ -58,11 +58,27 @@ Saves (POST), all checked against the database:
 | PIN: ledger, team invite, delete business, billing, invoice payment, add customer | 403, nothing changes |
 | B: record or remove a payment on A's invoice, void it, delete A's ledger entry, remove or demote A's people | refused, A's rows unchanged |
 
-After the trial ends (`trial_ends_at` in the past, `domain.EarlyAccess` off as in tests): every read and download above gives the same answer as during the trial, for every role. Owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) go to `/dashboard?plan=ended` and change nothing. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Note: while `domain.EarlyAccess` is on in production, no trial ends, so the read-only state is reached only by a canceled plan.
+After the trial ends (`trial_ends_at` in the past, the complimentary month over, `domain.EarlyAccess` off as in tests) the business is on Free forever (#730, superseding the read-only state of #639): every read and download above gives the same answer as during the trial, for every role, and owner and admin saves (ledger add and delete, team invite, add customer, invoice payment add and remove, void, cash drawer, payroll) keep working; none is sent to `/dashboard?plan=ended`. Roles still apply: members are still refused ledger and cash-drawer saves. Billing stays reachable so the owner can subscribe, and the owner can still delete the business. Only Intelligent features (Aum) stop, on the server (`TestFreeForeverWithIntelligentFirstMonth`).
 
 Gap found and fixed with this test: members could open `/executive`, which shows sales, gross profit (from costs), collections and outstanding invoices, none of which members see elsewhere. It is now owners and admins only, like the ledger, and the Reports menu item is hidden for members.
 
-Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. Still open: `/data/time-zone` accepts a change from the owner after the trial ends (it isn't behind `RequireWritable`).
+Fixed in #718: members could void unpaid invoices and remove recorded invoice payments, a money reversal that, for sales, only owners and admins may do. `/data/time-zone` accepting a change from the owner after the trial ends is no longer a gap: since #730 every save keeps working on Free.
+
+## Background work after a role or plan change (#547)
+
+Work that runs without a request reads the person's role when it runs, not when it was queued or when they signed in.
+
+| Background work | Who it reaches or who may finish it | After demotion or removal | Test |
+|---|---|---|---|
+| Daily digest (overdue tasks, stock, overdue invoices) | current owners and admins | stops from the next run, including a digest waiting for a retry; a promoted member starts getting it; another business is unaffected | `TestBackgroundWorkFollowsRoleChanges` |
+| Invitations a person sent | — | cancelled when they are demoted or removed | `TestTeamInvitations` (demotion) |
+| Aum sale drafts waiting for approval | the approver; their role is reread inside the sale's transaction | refused; a draft whose author lost access can still be cancelled | `TestAssistantSaleDrafts` ("approval is bound to the person and their current role") |
+| Aum delegated actions | the stored role decides, not the session; an allowance given earlier is not replayed | denied | `TestDelegationDecideChecksStoredRole`, `TestAuthorizePreflightFailureAfterAllowedKey` |
+| Sale reversals | the role is reread and locked in the reversal's transaction | refused (`ErrReversalRole`) | `TestSaleReversalReconcilesFullRefund` (someone who is not an owner or admin there) |
+| Trial emails, reply-to on invoice reminders | the person who created the business (the owner, who can't be demoted or removed) | not affected by role changes | — |
+| Pickup store alert | the store's contact email, else the owner, fixed when the order is placed | not affected by role changes | `TestPickupMailQueue` |
+
+Open question for the owner (plan change, not a role gap): the daily digest goes only to businesses that are paying, retrying a payment or still in the trial (`DigestStore.Due`), so it stops when a trial ends without a plan, while automatic invoice reminders keep going on Free. Both predate #730. Whether each belongs to Free or to Intelligent's automation is undecided, so neither was changed here.
 
 ## Sessions, sign-in links and invitations (policy, #547 and #142)
 

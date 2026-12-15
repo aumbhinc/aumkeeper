@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	mailer "aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -37,13 +40,20 @@ const (
 	// who use AumKeeper regularly stay signed in.
 	SessionTTL         = 90 * 24 * time.Hour
 	SessionRenewWithin = 60 * 24 * time.Hour
-	// Most sign-in emails one address can get, per hour and per day.
-	MaxLinksPerHour = 5
-	MaxLinksPerDay  = 10
-	// LoginLinkCooldown is the minimum gap between two sign-in emails to
-	// the same address, so the form cannot be used to flood an inbox.
-	LoginLinkCooldown = 2 * time.Minute
-	mailTimeout       = 8 * time.Second
+	// LoginLinkCooldown is the first gap between two sign-in emails to the
+	// same address. Each further link in 24 hours doubles it (2, 4, 8, 16
+	// minutes) up to LoginLinkMaxCooldown, so many visitors together can
+	// send one inbox about 6 emails in the first hour and 3 an hour after.
+	// There is no hourly or daily cap per address: anyone can ask for a
+	// link for any address, so a cap would let a stranger use it up and keep
+	// the real owner out for hours (#142). Instead a request inside the gap
+	// sends nothing, and the newest link in the inbox still works: the gap
+	// runs from the newest unused link and never passes LoginLinkMaxCooldown,
+	// which leaves that link at least 10 of its 30 minutes. Each visitor IP
+	// is limited as well (OnboardingHandler.SignInLimit).
+	LoginLinkCooldown    = 2 * time.Minute
+	LoginLinkMaxCooldown = 20 * time.Minute
+	mailTimeout          = 8 * time.Second
 )
 
 // Choices offered on the workspace setup form.
@@ -66,7 +76,45 @@ var (
 		"Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
 		"West Virginia", "Wisconsin", "Wyoming",
 	}
+	// USTimeZones are the zones listed on the setup form. The page adds the
+	// browser's own zone when it is not one of these, and the server
+	// accepts any zone the Data page would (config.ParseBusinessLocation).
+	// A state can span several zones, so none is picked from the state.
+	USTimeZones = []TimeZoneChoice{
+		{"America/New_York", "Eastern time (New York)"},
+		{"America/Chicago", "Central time (Chicago)"},
+		{"America/Denver", "Mountain time (Denver)"},
+		{"America/Phoenix", "Arizona, no daylight saving (Phoenix)"},
+		{"America/Los_Angeles", "Pacific time (Los Angeles)"},
+		{"America/Anchorage", "Alaska time (Anchorage)"},
+		{"Pacific/Honolulu", "Hawaii time (Honolulu)"},
+		{"America/Puerto_Rico", "Atlantic time (Puerto Rico)"},
+	}
 )
+
+// TimeZoneChoice is one option of the setup form's time zone list.
+type TimeZoneChoice struct {
+	Value, Label string
+}
+
+// SetupTimeZones lists the setup form's zones. A valid zone that was
+// posted but is not listed (the browser's own, added by the page) stays
+// selectable when the form is shown again.
+func SetupTimeZones(posted string) []TimeZoneChoice {
+	out := append(make([]TimeZoneChoice, 0, len(USTimeZones)+1), USTimeZones...)
+	if posted == "" {
+		return out
+	}
+	for _, c := range USTimeZones {
+		if c.Value == posted {
+			return out
+		}
+	}
+	if _, err := config.ParseBusinessLocation(posted); err == nil {
+		out = append(out, TimeZoneChoice{Value: posted, Label: posted})
+	}
+	return out
+}
 
 // WorkspaceInput is the workspace setup form.
 type WorkspaceInput struct {
@@ -75,6 +123,24 @@ type WorkspaceInput struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
+	TimeZone     string // optional IANA name; blank keeps the deployment default
+}
+
+// ParseSalesTaxRate reads a sales tax rate as an owner types it ("8.25",
+// "8.25%"). Blank means not set (set is false): AumKeeper never guesses a
+// rate. Anything else must be a number from 0 to domain.MaxSalesTaxRate,
+// or ErrTaxRate.
+func ParseSalesTaxRate(s string) (rate float64, set bool, err error) {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%"))
+	if s == "" {
+		return 0, false, nil
+	}
+	v, perr := strconv.ParseFloat(s, 64)
+	if perr != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > domain.MaxSalesTaxRate {
+		return 0, false, ErrTaxRate
+	}
+	return v, true, nil
 }
 
 // ValidationErrors maps a form field name to a message.
@@ -122,36 +188,29 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 		return err
 	}
 
-	now := s.now()
-	last, err := s.repo.LastLoginTokenAt(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	if !last.IsZero() && now.Sub(last) < LoginLinkCooldown {
-		// A link was just sent; the user is told to check their inbox
-		// either way.
-		return nil
-	}
-	if !last.IsZero() && now.Sub(last) < 24*time.Hour {
-		hour, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-time.Hour))
-		if err != nil {
-			return err
-		}
-		day, err := s.repo.LoginTokensSince(ctx, user.ID, now.Add(-24*time.Hour))
-		if err != nil {
-			return err
-		}
-		if hour >= MaxLinksPerHour || day >= MaxLinksPerDay {
-			return ErrTooManyLinks
-		}
-	}
-
 	token, hash, err := s.newToken()
 	if err != nil {
 		return err
 	}
-	if err := s.repo.CreateLoginToken(ctx, user.ID, hash, now.Add(LoginLinkTTL)); err != nil {
+	// The limits are checked and the link stored in one step, so requests
+	// for the same address that arrive together cannot each get an email.
+	now := s.now()
+	issued, err := s.repo.IssueLoginToken(ctx, user.ID, hash, now, now.Add(LoginLinkTTL), repository.LoginLinkLimits{
+		Cooldown: LoginLinkCooldown, MaxCooldown: LoginLinkMaxCooldown,
+	})
+	if err != nil {
 		return err
+	}
+	switch issued {
+	case repository.LoginLinkIssued:
+	case repository.LoginLinkTooSoon:
+		// A link that still works was sent recently; the user is told to
+		// use the newest email, the same answer as when one is sent.
+		return nil
+	case repository.LoginLinkTooMany:
+		return ErrTooManyLinks
+	default:
+		return fmt.Errorf("issue sign-in link: unexpected result %d", issued)
 	}
 
 	link := linkBase + "?token=" + token
@@ -294,12 +353,24 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 	if in.State != "" && !contains(USStates, in.State) {
 		errs["state"] = "Choose a state."
 	}
+	if _, _, err := ParseSalesTaxRate(in.SalesTaxRate); err != nil {
+		errs["salesTaxRate"] = fmt.Sprintf("Enter a rate from 0 to %d, such as 8.25, or leave it blank.", domain.MaxSalesTaxRate)
+	}
+	// The same rule as the Data page, so setup cannot save a zone that
+	// page would refuse.
+	in.TimeZone = strings.TrimSpace(in.TimeZone)
+	if in.TimeZone != "" {
+		if _, err := config.ParseBusinessLocation(in.TimeZone); err != nil {
+			errs["timeZone"] = "Choose your time zone from the list, or choose Not sure yet."
+		}
+	}
 	if len(errs) > 0 {
 		return domain.Workspace{}, errs
 	}
 
 	ws, err := s.repo.CreateWorkspace(ctx, userID, in.FullName, domain.Workspace{
 		Name: in.BusinessName, Industry: in.Industry, TeamSize: in.TeamSize, State: in.State,
+		TimeZone: in.TimeZone,
 	})
 	if errors.Is(err, repository.ErrWorkspaceExists) {
 		return domain.Workspace{}, ErrAlreadyOnboarded

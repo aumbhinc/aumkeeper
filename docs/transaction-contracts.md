@@ -49,3 +49,34 @@ Reuse the [commercial release gate](commercial-release-gate.md) for first sale, 
 - [First cash sale](../cmd/myapp/first_sale_test.go) exercises the router, sale, invoice collection and reconciled reports. Include this path in the [#145 release evidence](https://github.com/aumbhinc/aumkeeper/issues/145).
 - [Financial reconciliation](../internal/repository/financial_reconciliation_integration_test.go) covers discounts, tax, split tenders, partial returns, historical cost and date-scoped totals. [Invoice collection](../internal/repository/invoice_payments_test.go) and [sale reversals](../internal/repository/sale_reversal_test.go) cover their individual state transitions.
 - [Pickup confirmation](../cmd/myapp/pickup_confirmation_test.go) and [Stripe checkout and event retries](../internal/repository/stripe_checkout_test.go) cover post-commit confirmation and callback replay. Extend pickup coverage to an authorized recovery of the original confirmation if #442 adds that path.
+
+## Online pickup transitions (#524)
+
+Owners and admins move an online pickup order from the pickup queue. `PickupWorkflowRepository.Transition` locks the order, checks the tenant and the version the page showed, makes the change and records it in `pickup_events` (append-only), all in one transaction.
+
+| Action | From | To | Side effects |
+|---|---|---|---|
+| accept | new (submitted, awaiting review) | accepted | estimated ready time shown to the customer |
+| decline | new, accepted, preparing, ready | declined (order cancelled) | reason required (shown to the customer); stock back once; pickup task cancelled; pending emails dropped and cancellation email queued; refused while the order has an invoice that isn't void, so no money moves |
+| prepare | accepted, ready | preparing | pickup task in progress |
+| ready | preparing | ready | the "ready" email is a separate, once-only action |
+| collect | ready | collected (order fulfilled) | balance must be settled, or an explicit unpaid handoff with a reason records the balance; pickup task done; never records a payment |
+
+- **Terminal:** collected and declined. A collected order can't be declined.
+- **No-shows (#530):** an owner or admin can decline at any stage before the handoff, for example "Customer didn't collect", which puts the stock back. Automatic expiry of uncollected orders is not implemented (decision open in #530).
+- **Cancelling from Orders (#760):** an online pickup can't be cancelled outside this contract (`ErrPickupDeclineRequired`). `/orders/{id}/status` with `status=cancelled` runs the same decline: owners and admins only (members get 403), from any stage before the handoff, with a reason the customer sees on their status page, the page's version and a stable event ID (a replay changes nothing; a form ID already spent on another step gets "already used, reload"). The Orders page shows no Cancel button for online pickups; managers decline from the pickup queue. Counter-sale cancels are unchanged.
+- **Replays:** each form carries a stable event ID. A repeated submit returns the earlier result and changes nothing.
+- **Conflicts:** a submit against an older version, or racing another action, gets "changed" and the page asks to refresh. Exactly one of the racing actions commits.
+- **History:** each row records actor, time, prior and new stage, reason, estimate and unpaid balance.
+- **Backfill:** the migration gives every existing online pickup order a workflow row and queues no email.
+
+## Stock for counter and online pickup orders (#527)
+
+- **One check for both channels.** A counter sale and an online pickup order both go through `createOrderWithChannel`. It locks the products in id order, checks every line against stock on hand, and refuses the whole order (`ErrInsufficientStock`, naming the product and the units left) before anything is written. So there are no partly applied orders, and two guests and a cashier racing for the last unit get exactly one winner.
+- **When stock becomes unavailable:** the moment the order is placed. For online pickup that's guest submission, so stock is held until the handoff. There is no separate hold. One `sale` stock movement per product records it against the order.
+- **No second deduction:** accepting, preparing, marking ready and collecting a pickup never move stock. Online pickups can only be fulfilled through the pickup queue (`ErrPickupHandoffRequired`).
+- **Release:** declining or cancelling an open order puts its units back exactly once, as one `cancelled` movement per product, under the order lock. A second cancel is refused (`ErrStatusChange`), and an invoiced order can't be cancelled.
+- **Retries:** a repeated checkout submit (same checkout token) returns the order already placed and takes nothing.
+- **Reconciliation:** each product's stock equals the sum of its stock movements, and every sale or cancellation movement names its order. `TestStockReconcilesAcrossCounterAndPickup` checks this after the race, the retries and the cancellations.
+- **Payment** stays separate from stock. A pickup handed over with money owed is recorded as an unpaid handoff (#524), never as paid.
+- **Not implemented, decision needed:** automatic expiry of pickup orders nobody collects, and products whose stock isn't tracked. Every product is stock-tracked today.

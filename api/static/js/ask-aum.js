@@ -10,14 +10,15 @@
 // the page is visible, with a visible listening dot.
 //
 // Attributes on this script tag: data-mode (public, workspace, shop),
-// data-ai ("true" when field drafting may call /assistant/guide) and
+// data-ai ("true" when field drafting may call /assistant/guide: signed-in
+// workspaces only, and the server checks the plan on every request) and
 // data-endpoint (where general questions go; empty for local help).
 // Answers are written with textContent only, never as HTML.
 (() => {
   if (document.querySelector("aum-guide")) return;
   const script = document.currentScript;
   const mode = script?.dataset.mode || "public";
-  const ai = script?.dataset.ai === "true";
+  let ai = script?.dataset.ai === "true"; // turned off for this page once the server refuses the plan
   const endpoint = script?.dataset.endpoint || "";
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const WAKE_KEY = "aum-wake";
@@ -27,6 +28,11 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
  :host{all:initial;font-family:var(--font,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);font-size:17px;line-height:1.45;color:var(--text,#0b0c0e)}
+ /* The host is an empty block at the end of the page, as tall as the strip
+    the round button floats over, so the last field, total or Save button can
+    always be scrolled clear of it. */
+ :host{display:block;height:calc(156px + env(safe-area-inset-bottom,0px))}
+ :host(.above-tabs){height:100px}
  *{box-sizing:border-box}
  button,textarea{font:inherit;color:inherit}
  button{min-height:44px;border-radius:999px;border:1px solid var(--line,#e6e8ec);background:var(--bg,#fff);padding:0 18px;cursor:pointer;font-weight:600;font-size:15px}
@@ -101,6 +107,12 @@
   const $ = (id) => root.getElementById(id);
   const modal = root.querySelector("dialog");
   const open = $("open");
+  // On phones the app's tab bar already keeps 56px (plus the safe area) free
+  // at the end of the page; only the strip above it is added here.
+  const tabs = document.querySelector(".appnav-tabs");
+  const room = () => host.classList.toggle("above-tabs", !!tabs && getComputedStyle(tabs).display !== "none");
+  room();
+  addEventListener("resize", room);
   const q = $("q");
   const log = $("log");
   let field = null; // the input Aum is working on
@@ -134,17 +146,30 @@
     field = eligible(e.target) ? e.target : null;
     open.classList.toggle("field", !!field);
     open.setAttribute("aria-label", field ? "Open Aum for " + label(field) : "Open Aum");
-    // Never cover the field being typed in.
-    open.style.top = open.style.bottom = "";
-    if (field) {
-      const f = field.getBoundingClientRect(), b = open.getBoundingClientRect();
-      if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left) {
-        open.style.top = "12px";
-        open.style.bottom = "auto";
-      }
-    }
+    clear();
   }
   document.addEventListener("focusin", track);
+
+  // Never cover the control being used, whether or not Aum can help with it:
+  // while one is focused and under the button, the button waits at the top.
+  function clear() {
+    open.style.top = open.style.bottom = "";
+    const el = document.activeElement;
+    // Buttons count only when reached by keyboard, so tapping one doesn't make the button jump.
+    if (!el || el === host || modal.open || !el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return;
+    const f = el.getBoundingClientRect(), b = open.getBoundingClientRect();
+    if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
+      open.style.top = "12px";
+      open.style.bottom = "auto";
+    }
+  }
+  document.addEventListener("focusout", () => setTimeout(clear));
+  let clearing = false;
+  addEventListener("scroll", () => {
+    if (clearing) return;
+    clearing = true;
+    requestAnimationFrame(() => { clearing = false; clear(); });
+  }, { passive: true });
 
   // ---- The job each page exists for (jobs to be done) ----
   function jobs() {
@@ -307,6 +332,15 @@
     const context = "Field: " + label(field) + ".\nCurrent value: " + (original || "(empty)") + "\nRequest: " + request;
     try {
       const res = await post("/assistant/guide", { question: context.slice(0, 600), draft: true });
+      // Free plan (402) or an account that cannot use Aum (403): the server
+      // refused before any model call. Say why and stop offering AI drafts.
+      if (res.status === 402 || res.status === 403) {
+        ai = false;
+        const r = await res.json().catch(() => ({}));
+        return say((r.message || "Drafting with AI is part of Intelligent.") + " You can still type or dictate the value here.");
+      }
+      // A session that ended is redirected to a page; never offer that as a draft.
+      if (res.redirected) return say("Sign in again to draft with Aum. You can still type or dictate.", "bad");
       const text = res.ok ? (await res.text()).trim() : "";
       if (!text) return say("I need a little more to go on. Say what it's for, or type it yourself.");
       propose(text);

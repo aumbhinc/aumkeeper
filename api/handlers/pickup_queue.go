@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -49,7 +51,7 @@ func (h *PickupQueueHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		h.apply(w, r, account.Workspace.ID)
+		h.apply(w, r, account)
 		return
 	}
 	h.show(w, r, account.Workspace.ID)
@@ -70,7 +72,17 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	case "failed":
 		view.Error = "The email couldn't be delivered. Contact the customer directly."
 	case "changed":
-		view.Error = "That action is no longer available. Review the order’s current status."
+		view.Error = "This order changed since the page loaded. Review its current status and try again."
+	case "done":
+		view.Notice = "Already done: that step was recorded earlier. Nothing changed."
+	case "reused":
+		view.Error = "That form was already used for a different step on this order, so nothing changed. Review its current status and try again."
+	case "unpaid":
+		view.Error = "This order still has money owed. Record the payment first, or hand it over unpaid with a reason."
+	case "reason":
+		view.Error = "Give a reason (up to 300 characters), and for accepting, minutes until ready (1 to 1440)."
+	case "invoiced":
+		view.Error = "This order has an invoice, so it can't be declined. Void the invoice first."
 	}
 	rows, err := h.repo.Queue(r.Context(), workspaceID)
 	if err != nil {
@@ -99,15 +111,26 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		return value.In(loc).Format("Jan 2, 3:04 PM MST")
 	}
 	item := render.PickupQueueRow{
-		ID: row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
+		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
+		EstimateAt: date(row.EstimateAt),
+		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
 		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
 	}
+	if row.UnpaidCents != nil {
+		item.UnpaidHandoff = render.USD(float64(*row.UnpaidCents) / 100)
+	}
 	switch row.Stage {
 	case "new":
-		item.Status, item.NextAction, item.NextLabel = "New", "prepare", "Start preparing"
+		item.Status, item.CanAccept = "New: accept or decline", true
+		if domain.PickupUnattended(row.PlacedAt, time.Now(), row.Stage, domain.UnattendedThreshold()) {
+			item.Unattended = true
+			item.Status = "Waiting too long: accept or decline"
+		}
+	case "accepted":
+		item.Status, item.NextAction, item.NextLabel = "Accepted", "prepare", "Start preparing"
 	case "preparing":
 		item.Status, item.NextAction, item.NextLabel = "Preparing", "ready", "Mark ready"
 	case "ready":
@@ -139,20 +162,23 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 	return item
 }
 
-func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, workspaceID int) {
+func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, account domain.Account) {
+	workspaceID := account.Workspace.ID
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil || id < 1 {
 		http.NotFound(w, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
 	if err := r.ParseForm(); err != nil || len(r.PostForm["action"]) != 1 {
 		http.Error(w, "Choose a pickup action.", http.StatusBadRequest)
 		return
 	}
 	action := r.PostForm.Get("action")
 	switch action {
-	case "prepare", "ready", "collect":
+	case "accept", "decline", "prepare", "ready", "collect":
+		h.transition(w, r, account, id, action)
+		return
 	case "notify", "resend":
 		if h.mailer == nil {
 			http.Error(w, "Pickup email is unavailable.", http.StatusServiceUnavailable)
@@ -179,12 +205,56 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, works
 		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
 		return
 	}
-	if action == "notify" {
-		result := h.sendNotice(r.Context(), workspaceID, id, notice)
-		h.redirect(w, r, id, result)
-		return
+	result := h.sendNotice(r.Context(), workspaceID, id, notice)
+	h.redirect(w, r, id, result)
+}
+
+// transition applies one step of the pickup contract (#524): the page
+// sends the version it showed and a stable event ID, so a stale page gets
+// "changed" and a repeated submit gets the earlier result.
+func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, account domain.Account, id int, action string) {
+	// A missing version can't match, but the order is still looked up
+	// first, so another business's ID answers 404 like any other.
+	version, err := strconv.Atoi(r.PostForm.Get("version"))
+	if err != nil || version < 0 {
+		version = -1
 	}
-	h.redirect(w, r, id, "")
+	estimate, _ := strconv.Atoi(r.PostForm.Get("estimate"))
+	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
+		Action: action, Version: version, EventKey: r.PostForm.Get("event"),
+		Reason: r.PostForm.Get("reason"), EstimateMinutes: estimate,
+		AllowUnpaid: r.PostForm.Get("unpaid") == "1", Actor: account.User,
+	})
+	switch {
+	case err == nil && res.Replayed:
+		h.redirect(w, r, id, "done")
+	case err == nil:
+		h.redirect(w, r, id, "")
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrStatusChange):
+		h.redirect(w, r, id, "changed")
+	case errors.Is(err, repository.ErrPickupKeyReused):
+		h.redirect(w, r, id, "reused")
+	case errors.Is(err, repository.ErrPickupUnpaid):
+		h.redirect(w, r, id, "unpaid")
+	case errors.Is(err, repository.ErrPickupReason):
+		h.redirect(w, r, id, "reason")
+	case errors.Is(err, repository.ErrOrderInvoiced):
+		h.redirect(w, r, id, "invoiced")
+	default:
+		log.Printf("pickup transition order=%d action=%s: %v", id, action, err)
+		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
+	}
+}
+
+// newPickupEventKey is a random ID for one submit of one action form.
+func newPickupEventKey() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
 }
 
 func (h *PickupQueueHandler) redirect(w http.ResponseWriter, r *http.Request, id int, notice string) {

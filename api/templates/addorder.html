@@ -82,7 +82,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .search>.ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--text-muted);pointer-events:none}
 .search input{width:100%;height:52px;border:1px solid var(--line);border-radius:14px;background:var(--surface);font-size:17px;padding:0 84px 0 44px;outline:none;-webkit-appearance:none;appearance:none}
 .search input::placeholder{color:var(--text-muted)}
-.search input:focus-visible,.field:focus-visible{outline:2px solid var(--keyboard-focus);outline-offset:2px}
+.search input:focus-visible,.field:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .search input:focus{border-color:var(--action);box-shadow:0 0 0 3px color-mix(in srgb,var(--action) 22%,transparent)}
 .search .hint{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}
 .search .clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:none;color:var(--text-muted);display:grid;place-items:center;border-radius:50%}
@@ -202,6 +202,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .more[open] summary .ic{transform:rotate(90deg)}
 .more .mrow{display:flex;align-items:center;gap:10px;padding:0 0 10px}
 .more .mrow label{font-size:14px;color:var(--text-muted);width:44px}
+.more .srow{color:var(--text)}
+.more .srow .v{color:var(--text-muted);margin-left:auto}
+.more .opt-hint{margin:0 0 8px;font-size:14px;color:var(--text-muted)}
 .more textarea.field{height:auto;min-height:72px;padding:8px 10px;flex:1;resize:vertical}
 .more input[type=date].field{flex:1}
 
@@ -215,12 +218,16 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .primary:active{transform:scale(.98)}
 .primary[aria-disabled="true"]{background:var(--fill);color:var(--text-muted);cursor:not-allowed;transform:none}
 .primary.go{background:var(--done)}
-.primary.go[aria-disabled="false"]:hover{background:color-mix(in srgb,var(--done) 85%,#000)}
+.primary.go[aria-disabled="false"]:hover{background:color-mix(in srgb,var(--done) 85%,var(--text))}
 .primary.go[aria-disabled="true"]{background:var(--fill)}
 .primary .amt{font-variant-numeric:tabular-nums}
 .secondary{min-height:44px;border:0;border-radius:12px;background:var(--fill);font-size:15px;font-weight:600;color:var(--text)}
 .secondary:hover{background:var(--fill)}
 .secondary[aria-disabled="true"]{color:var(--text-muted);cursor:not-allowed}
+/* Saving for later is the less common path: a quiet button under Charge. */
+.secondary.quiet{background:none;color:var(--action)}
+.secondary.quiet:hover{background:var(--fill)}
+.secondary.quiet[aria-disabled="true"]{color:var(--text-muted)}
 
 /* Taking payment */
 .pay{display:flex;flex-direction:column;flex:1;min-height:0}
@@ -336,8 +343,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <button type="button" class="btn-quiet" id="parkedToggle" aria-expanded="false" aria-controls="parkedList">Parked sales (<span id="parkedN">0</span>)</button>
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
-  <form method="POST" action="/addorder" id="orderForm" novalidate
-        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}"
+  <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
+        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -442,38 +449,44 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             <div id="cart" aria-live="polite" aria-relevant="additions removals"></div>
             <div class="cart-empty" id="cartEmpty">{{ icon "cart" }}Scan a barcode or tap a product to start the sale.</div>
 
+            <!-- Less common choices stay folded away, so the counter sale is
+                 products, Charge, payment. Opening this also shows Discount
+                 on each line. -->
             <details class="more" id="more" hidden>
-              <summary>{{ icon "chevron" }}Date and note</summary>
+              <summary>{{ icon "chevron" }}{{ if $v.CanDiscount }}Discount, tax, date or note{{ else }}Date or note{{ end }}</summary>
+              <div class="srow" id="rOrderDisc"><span id="lOrderDisc">Order discount</span><span class="v num" id="sOrderDiscSet"></span><button type="button" class="btn-quiet act" id="editOrderDisc">Add discount</button></div>
+              <div class="inline-edit" id="orderDiscEdit" hidden>
+                <label class="sr-only" for="orderDiscInput">Order discount</label>
+                <input class="field num" id="orderDiscInput" placeholder="10% or 5.00" inputmode="decimal" autocomplete="off">
+                <button type="button" class="secondary" id="orderDiscApply" style="padding:0 14px">Apply</button>
+                <button type="button" class="btn-quiet" id="orderDiscRemove">Remove</button>
+              </div>
+              <div class="sum-err" id="orderDiscErr" role="alert" hidden></div>
+              <p class="opt-hint" id="lineDiscHint" hidden>To take money off one item, use Discount on its line.</p>
+              <div class="srow" id="rTax"><span id="lTax">Sales tax</span><span class="v num" id="sTax"></span>
+                <button type="button" class="btn-quiet act" id="editTax" hidden>Edit</button></div>
+              <div class="inline-edit" id="taxEdit" hidden>
+                <label class="sr-only" for="taxRateInput">Sales tax rate (percent)</label>
+                <input class="field num" id="taxRateInput" placeholder="8.25" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
+                <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
+                <span class="msg" id="taxMsg" role="alert"></span>
+              </div>
+              <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
               <div class="mrow"><label for="dateInput">Date</label><input type="date" class="field" id="dateInput"></div>
               <div class="mrow"><label for="noteInput">Note</label><textarea class="field" id="noteInput" maxlength="2000" placeholder="Delivery instructions, PO number…"></textarea></div>
             </details>
           </div>
           <div class="t-foot">
             <div class="sum" id="sum" hidden>
-            <div class="srow"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
+            <div class="srow" id="rSub"><span>Subtotal</span><span class="v num" id="sSub"></span></div>
             <div class="srow" id="rItemDisc" hidden><span>Item discounts</span><span class="v off num" id="sItemDisc"></span></div>
-            <div class="srow" id="rOrderDisc"><span id="lOrderDisc">Order discount</span><span class="v off num" id="sOrderDisc" hidden></span><button type="button" class="btn-quiet act" id="editOrderDisc">Add discount</button></div>
-            <div class="inline-edit" id="orderDiscEdit" hidden>
-              <label class="sr-only" for="orderDiscInput">Order discount</label>
-              <input class="field num" id="orderDiscInput" placeholder="10% or 5.00" inputmode="decimal" autocomplete="off">
-              <button type="button" class="secondary" id="orderDiscApply" style="padding:0 14px">Apply</button>
-              <button type="button" class="btn-quiet" id="orderDiscRemove">Remove</button>
-            </div>
-            <div class="sum-err" id="orderDiscErr" role="alert" hidden></div>
-            <div class="srow" id="rTax"><span id="lTax">Sales tax</span><span class="v num" id="sTax"></span>
-              <button type="button" class="btn-quiet act" id="editTax" hidden>Edit</button></div>
-            <div class="inline-edit" id="taxEdit" hidden>
-              <label class="sr-only" for="taxRateInput">Sales tax rate (percent)</label>
-              <input class="field num" id="taxRateInput" placeholder="8.25" inputmode="decimal" autocomplete="off" style="width:90px"><span>%</span>
-              <button type="button" class="secondary" id="taxSave" style="padding:0 14px">Save rate</button>
-              <span class="msg" id="taxMsg" role="alert"></span>
-            </div>
-            <label class="srow" id="rExempt" hidden><span>No sales tax on this sale</span><input type="checkbox" id="exempt" style="width:22px;height:22px"></label>
+            <div class="srow" id="rOrderDiscSum" hidden><span id="lOrderDiscSum">Order discount</span><span class="v off num" id="sOrderDisc"></span></div>
+            <div class="srow" id="rTaxSum" hidden><span id="lTaxSum">Sales tax</span><span class="v num" id="sTaxSum"></span><button type="button" class="btn-quiet act" id="setTaxNow" hidden>Set rate</button></div>
             <div class="srow grand"><span>Total</span><span class="num" id="sTotal"></span></div>
           </div>
             <span class="need" id="need" aria-live="polite"></span>
             <button type="button" class="primary" id="charge" aria-keyshortcuts="F9">Charge <span class="amt" id="chargeAmt"></span></button>
-            <button type="button" class="secondary" id="saveLater">Save order · pay later</button>
+            <button type="button" class="secondary quiet" id="saveLater">Save order · pay later</button>
           </div>
         </div>
 
@@ -564,7 +577,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const form = document.getElementById("orderForm");
   if (!form) return;
   const $ = id => document.getElementById(id);
-  const DRAFT = "aumkeeper.pos.draft";
+  // The draft lives under this workspace and person, so another account on the
+  // same device never opens with it. The old shared key is dropped (issue 547).
+  const DRAFT = "aumkeeper.pos.draft." + (form.dataset.scope || "none");
+  try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {}
   const MAX = 100000;
   const canDiscount = form.dataset.canDiscount === "1";
   const phone = matchMedia("(max-width: 699px)");
@@ -796,7 +812,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
         '<button type="button" data-k="plus" aria-label="One more">+</button></div>' +
       (p.packs.length ? '<select class="unit-sel" data-k="unit"></select>' : '') +
       '<span class="sp"></span>' +
-      (canDiscount ? '<button type="button" class="disc-btn" data-k="disc">Discount</button>' : "") +
+      (canDiscount && (l.disc || $("more").open) ? '<button type="button" class="disc-btn" data-k="disc">Discount</button>' : "") +
       '<button type="button" class="icon-btn" data-k="rm">{{ icon "trash" }}</button></div>';
     const photo = byId.get(l.id)?.querySelector(".pic img");
     if (photo) {
@@ -834,8 +850,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       setQty(l, q);
     });
     qty.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); qty.blur(); prodSearch.focus(); } });
-    if (canDiscount) {
-      const btn = row.querySelector('[data-k="disc"]');
+    const btn = row.querySelector('[data-k="disc"]');
+    if (btn) {
       btn.textContent = l.disc ? "−" + (parseDiscount(l.disc) && parseDiscount(l.disc).pct ? l.disc : fmt(x.disc)) : "Discount";
       btn.setAttribute("aria-label", l.disc ? "Change discount on " + p.name : "Add a discount to " + p.name);
       btn.addEventListener("click", () => {
@@ -875,19 +891,30 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const has = S.lines.length > 0;
     $("cartEmpty").hidden = has; $("sum").hidden = !has; $("more").hidden = !has; $("clearSale").hidden = !has; $("parkSale").hidden = !has || S.sending;
 
-    $("sSub").textContent = fmt(P.sub);
-    $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
+    // The totals show only what changes the sale: a plain counter sale
+    // reads as one Total.
     const od = parseDiscount(S.orderDisc);
-    $("rOrderDisc").hidden = !canDiscount && !P.disc;
-    $("sOrderDisc").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc);
-    $("lOrderDisc").textContent = "Order discount" + (od && od.pct ? " (" + od.pct + "%)" : "");
+    const odLabel = "Order discount" + (od && od.pct ? " (" + od.pct + "%)" : "");
+    $("rSub").hidden = !(P.itemDisc || P.disc || S.rate); $("sSub").textContent = fmt(P.sub);
+    $("rItemDisc").hidden = !P.itemDisc; $("sItemDisc").textContent = "−" + fmt(P.itemDisc);
+    $("rOrderDiscSum").hidden = !P.disc; $("sOrderDisc").textContent = "−" + fmt(P.disc); $("lOrderDiscSum").textContent = odLabel;
+    // An owner who hasn't set a sales tax rate still sees that here, so
+    // a first sale isn't rung up without tax by accident.
+    $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
+    $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
+    $("setTaxNow").hidden = !canDiscount || !!S.rate;
+    // The choices behind "Discount, tax, date or note" (owners and admins).
+    $("rOrderDisc").hidden = !canDiscount;
+    $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
     $("editOrderDisc").hidden = !canDiscount; $("editOrderDisc").textContent = S.orderDisc ? "Change" : "Add discount";
     $("orderDiscErr").hidden = !P.odErr; $("orderDiscErr").textContent = P.odErr;
-    $("rTax").hidden = !S.rate && !canDiscount;
-    $("lTax").textContent = S.exempt ? "Sales tax (removed)" : S.rate ? "Sales tax (" + S.rate + "%)" : "Sales tax";
-    $("sTax").textContent = S.rate || S.exempt ? fmt(P.tax) : "Not set";
+    $("lineDiscHint").hidden = !canDiscount;
+    $("rTax").hidden = !canDiscount;
+    $("sTax").textContent = S.rate ? S.rate + "%" : "Not set";
     $("editTax").hidden = !canDiscount; $("editTax").textContent = S.rate ? "Edit" : "Set rate";
     $("rExempt").hidden = !canDiscount || !S.rate; $("exempt").checked = S.exempt;
+    // A discount that needs fixing is never folded away.
+    if ((P.odErr || P.lineErr) && has && !$("more").open) $("more").open = true;
     $("sTotal").textContent = fmt(P.total);
     $("chargeAmt").textContent = has ? fmt(P.total) : "";
     $("barTotal").textContent = fmt(P.total);
@@ -929,6 +956,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Sales tax rate (owners and admins): saved for the workspace right away.
   const taxEdit = open => { $("taxEdit").hidden = !open; $("taxMsg").textContent = ""; if (open) { $("taxRateInput").value = S.rate || ""; $("taxRateInput").focus(); } };
   $("editTax").addEventListener("click", () => taxEdit($("taxEdit").hidden));
+  $("setTaxNow").addEventListener("click", () => { $("more").open = true; taxEdit(true); });
   const saveTax = async () => {
     const btn = $("taxSave"); btn.disabled = true; $("taxMsg").textContent = "";
     try {
@@ -960,11 +988,16 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const newToken = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(b => b.toString(16).padStart(2, "0")).join(""); };
 
   // Date and note
-  const today = (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
+  // Today is the business's day from the server, not the device's: a phone
+  // or till on another time zone (or a clock just past midnight) must not
+  // see today's sale as back-dated and open the options.
+  const today = form.dataset.today || (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
   $("dateInput").value = $("orderDate").value || today;
   $("noteInput").value = $("notes").value;
   if ($("notes").value.trim() || $("dateInput").value !== today) $("more").open = true;
   $("noteInput").addEventListener("input", saveDraft);
+  // Opening the options shows Discount on each line; closing hides it again.
+  $("more").addEventListener("toggle", () => render());
   $("dateInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
@@ -1015,7 +1048,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     setMethod(S.method); renderPay();
     $("payErr").hidden = !form.dataset.payError; $("payErr").textContent = form.dataset.payError;
     form.dataset.payError = "";
-    $("backToSale").focus({ preventScroll: true });
+    // On a computer the cursor goes to the amount, ready to type. (On a
+    // button, the Enter of Ctrl+Enter would press it straight away.) On a
+    // phone, focus stays off the field so the keyboard doesn't cover the
+    // quick amounts.
+    if (phone.matches || $("tender").hidden) $("backToSale").focus({ preventScroll: true });
+    else $("tenderAmt").focus({ preventScroll: true });
   };
   const closePay = () => { S.view = "sale"; ticket.dataset.view = "sale"; $("charge").focus(); };
   $("charge").addEventListener("click", openPay);

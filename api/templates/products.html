@@ -208,9 +208,9 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
 .uploading .s-actions{opacity:.5;pointer-events:none}
 
 /* Toast */
-.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:40;width:max-content;max-width:calc(100% - 32px);text-align:center;background:rgba(28,28,30,.92);color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.2);transition:opacity .3s,transform .4s var(--ease);pointer-events:none;display:flex;gap:8px;align-items:center}
+.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:40;width:max-content;max-width:calc(100% - 32px);text-align:center;background:var(--text);color:var(--surface);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:var(--shadow);transition:opacity .3s,transform .4s var(--ease);pointer-events:none;display:flex;gap:8px;align-items:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.toast.error{background:rgba(215,0,21,.94)}
+.toast.error{background:var(--problem);color:var(--on-status)}
 @media (min-width:768px){ .toast{bottom:32px} }
 
 @media (prefers-reduced-motion: reduce){
@@ -241,6 +241,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
     <h1 id="title">Products</h1>
     <div class="head-actions">
       {{ if .Account.CanManageCash }}<a class="btn plain" href="/products/counts">Count stock</a>{{ end }}
+      {{ if .Account.CanManageCash }}<a class="btn plain" href="/pricing-checks">Pricing checks</a>{{ end }}
       <a class="btn primary" href="/addproduct">Add product</a>
     </div>
   </div>

@@ -176,12 +176,12 @@ func (r *orderTimelineRepository) Events(ctx context.Context, workspaceID, order
 
 	var pickupCollectedAt *time.Time
 	if channel == domain.OrderChannelOnlinePickup {
-		var preparingAt, readyAt *time.Time
+		var acceptedAt, declinedAt, preparingAt, readyAt *time.Time
 		err := r.repos.DB.QueryRow(ctx, `
-			SELECT p.preparing_at, p.ready_at, p.collected_at
+			SELECT p.accepted_at, p.declined_at, p.preparing_at, p.ready_at, p.collected_at
 			FROM pickup_workflows p JOIN orders o ON o.id = p.order_id
 			WHERE p.order_id = $1 AND o.workspace_id = $2
-		`, orderID, workspaceID).Scan(&preparingAt, &readyAt, &pickupCollectedAt)
+		`, orderID, workspaceID).Scan(&acceptedAt, &declinedAt, &preparingAt, &readyAt, &pickupCollectedAt)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("pickup history: %w", err)
 		}
@@ -189,6 +189,8 @@ func (r *orderTimelineRepository) Events(ctx context.Context, workspaceID, order
 			at    *time.Time
 			title string
 		}{
+			{acceptedAt, "Pickup accepted"},
+			{declinedAt, "Pickup declined"},
 			{preparingAt, "Pickup preparation started"},
 			{readyAt, "Pickup ready"},
 			{pickupCollectedAt, "Pickup collected"},

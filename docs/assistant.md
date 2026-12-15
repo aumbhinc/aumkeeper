@@ -17,7 +17,7 @@ The response is always JSON with a `kind`:
 | kind | meaning | extra field |
 |---|---|---|
 | `sale_draft` | products matched in this business's catalog, quantities, optional customer and payment | `sale` |
-| `invoice_draft` | supplier invoice lines (description, quantity, unit cost) | `invoice` |
+| `invoice_draft` | supplier invoice lines (description, quantity, unit cost), each matched to the catalog with old and new cost and margin | `invoice` |
 | `profit_query` | a shop-local `[from, to)` range for a gross profit question (no figures) | `profit` |
 | `profit_answer` | the same, answered from the dashboard's own profit calculation: net sales, cost, gross profit and margin, with links to the report, the sales CSV and the ledger for those days | `profit` |
 | `clarify` | something is missing or ambiguous; `message` is the question | |
@@ -58,6 +58,16 @@ Owners and admins tap **Invoice photo** in the command bar (on a phone it opens 
 
 The server does not store invoice photos. The upload is read into memory for the one request (multipart spill files are removed before the model is called), sent once to the Claude API, and dropped when the response is written; the response is `Cache-Control: no-store`. The page shows the owner's own copy from the browser (a `blob:` URL), which is released when they pick another photo or leave the page. Nothing to delete afterwards. Under Anthropic's commercial terms API inputs are not used for training; see their data-retention policy for how long the provider keeps request logs. If a future change keeps the original for audit, it must be stored per workspace, served only to that workspace's owners and admins, and deleted with the workspace.
 
+## Matching supplier invoice lines (#572)
+
+An `invoice_draft` matches every line to this workspace's catalog and shows what the new cost does to the margin. It is read-only: nothing is received and no cost changes.
+
+- **Matching.** A SKU or barcode printed on the line wins (the product's own or one of its packs'). Otherwise the line is matched like a sale (exact name, or every word found in a name), then by a product whose whole name appears in the description. Only active products match. Each line has a `status`: `matched` (with `match`), `ambiguous` (with up to five `choices`) or `unmatched`. A line with more than one candidate is never picked for the owner; `unresolved` counts those lines.
+- **Cases.** The model reports the line as printed: `quantity`, `unit_cost` of one counted item, and `units_per_case` (0 for single units). The server does the arithmetic in cents: `match.units` = quantity × units per case, and `match.new_unit_cost` = case cost ÷ units, kept to four decimals as stock receipts do. `match.pack` names the product's own pack of that size, if it has one.
+- **Cost and margin.** `match` carries `price` (retail, per unit), `old_unit_cost` and `new_unit_cost`, and `old_margin` and `new_margin` in percent, (price − cost) ÷ price. At $10 retail a cost going from $6 to $7 shows 40% → 30% with the `margin_drop` flag, and `margin_drops` counts such lines. Other flags: `below_cost` (the new cost is at or above the retail price) and `no_price`. Both unit costs keep four decimals, and `margin_drop` is set only when the new unit cost is higher than the old one at that precision. A product with no cost on file has no old margin. `check` is the sentence shown for a line that needs a look. The new margin is at the invoice's cost; receiving averages cost with the stock on hand (#434), so the saved cost can be lower.
+- **Access.** Owners and admins only, checked before the catalog is read; products, prices and costs come from the session's workspace only.
+- **Not yet (#572).** Choosing the product for an ambiguous or unmatched line in the card, a warning for an invoice number already received, and the confirm-once step that receives the stock and updates the costs together.
+
 ## Rules
 
 - Business and role come from the session. The body cannot name a workspace; unknown fields are rejected.
@@ -79,7 +89,7 @@ Requests use low effort, a 20-second limit, and Anthropic's server-side refusal 
 ## Not yet
 
 - Per-business usage metering and limits for billing.
-- Supplier invoice drafts and restock posting (#572); customer matching and split payments (#571).
+- Restock posting from a matched supplier invoice (#572); customer matching and split payments (#571).
 
 ## Aum: one assistant on every page (#604)
 
@@ -98,8 +108,17 @@ There is one assistant, **Aum**. `static/js/ask-aum.js` puts one round Aum butto
 
 ### Drafting with AI
 
-`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
+`POST /assistant/guide` is on whenever `ANTHROPIC_API_KEY` is set, unless `AUM_GUIDE=off`. It reaches the model, so it is part of Intelligent like the rest of Aum (#761): the server requires a signed-in workspace and the Aum entitlement on every request, and answers 402 on Free before any limit or model call. Public pages never offer it; there, and on Free after the first refusal, typing and dictation become the suggestion. Field drafts send only the field's label, its current value and the request, never the rest of the page. Limits: 5 per address per minute and 500 a day overall. Store logins and shops never call it. `PUBLIC_ASSISTANT=off` turns off public answers.
 
 Local help, dashboard summaries and the practice shop work without a model. Only owners and admins can open `/assistant/practice/`.
 
 Run `python examples/ask-aum/check_guide.py` with Playwright and Chromium to test the launcher with intercepted network calls.
+
+## Tools run through one durable executor (#641)
+
+Aum's typed tools (`internal/aum`) are reachable over HTTP, signed-in members only, workspace and person from the session:
+
+- `POST /assistant/tools/{tool}` with an `Idempotency-Key` header (8 to 128 characters) and the tool's JSON input. Today: `record_sale` (saves a draft; nothing is recorded until a person confirms) and `sale_draft_status` (read).
+- `GET /assistant/executions/{key}` returns the stored state. `POST /assistant/executions/{key}/cancel` stops a running request.
+
+Every run is one row in `aum_executions`: the same key returns the stored result (`replayed: true`) and never runs the tool again; the same key with different input is a 409; a draft counts as done only after `Verify` re-reads it (`verified: true`). `POST /assistant/command` saves its sale drafts through `record_sale`, and its reply carries the `execution`. Send an `Idempotency-Key` with a command to make a retry return the same draft; without one each command is its own request.

@@ -12,6 +12,7 @@
 .pickup-head h3{margin:0;font-size:17px}
 .pickup-head a,.pickup-actions a{color:var(--action)}
 .pickup-stage{background:var(--bg-2);padding:3px 10px;border-radius:var(--radius-lg);font-size:14px;font-weight:600}
+.pickup-stage.unattended{background:var(--problem-soft);color:var(--problem);border:1px solid currentColor}
 .pickup-stage.ready{background:var(--done-soft);color:var(--done)}
 .pickup-times{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0;font-size:14px;color:var(--text-muted)}
 .pickup-times div{display:flex;gap:4px;flex-wrap:wrap}
@@ -57,13 +58,16 @@
 <li id="pickup-{{ .ID }}">
   <div class="pickup-head">
     <h3><a href="/orders?id={{ .ID }}">{{ .Code }}</a> · {{ .Customer }}</h3>
-    <span class="pickup-stage {{ .Stage }}">{{ .Status }}</span>
+    <span class="pickup-stage {{ .Stage }}{{ if .Unattended }} unattended{{ end }}">{{ .Status }}</span>
   </div>
   {{ if ne .Stage "cancelled" }}
   <p>{{ if .Outstanding }}<strong>{{ .Due }} due</strong>{{ if ne .Stage "collected" }} at pickup{{ end }}{{ else }}<strong>No balance due</strong>{{ end }}</p>
   {{ end }}
-  {{ if or .PreparingAt .ReadyAt .CollectedAt }}
+  {{ with .Declined }}<p>Declined: {{ . }}</p>{{ end }}
+  {{ with .UnpaidHandoff }}<p><strong>Handed over unpaid: {{ . }} owed.</strong></p>{{ end }}
+  {{ if or .EstimateAt .PreparingAt .ReadyAt .CollectedAt }}
   <dl class="pickup-times">
+    {{ with .EstimateAt }}<div><dt>Ready about</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .PreparingAt }}<div><dt>Started</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .ReadyAt }}<div><dt>Marked ready</dt><dd>{{ . }}</dd></div>{{ end }}
     {{ with .CollectedAt }}<div><dt>Collected</dt><dd>{{ . }}</dd></div>{{ end }}
@@ -80,11 +84,35 @@
   {{ if .CheckoutEmail }}<p><a href="mailto:{{ .CheckoutEmail }}?subject=Pickup%20update%20{{ .Code }}">Email a pickup correction</a></p>{{ end }}
   {{ if .Notice }}<p>{{ .Notice }}</p>{{ end }}
   {{ $needsInvoice := and .Outstanding (or (eq .Stage "ready") (eq .Stage "collected")) }}
-  {{ if or .NextAction .TaskID .InvoiceID $needsInvoice .CanResend }}
+  {{ if or .NextAction .CanAccept .TaskID .InvoiceID $needsInvoice .CanResend }}
   <div class="pickup-actions">
+    {{ if .CanAccept }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <label>Ready in <input type="number" name="estimate" min="1" max="1440" value="20" required inputmode="numeric" style="width:5em"> minutes</label>
+      <button class="btn primary" name="action" value="accept">Accept</button>
+    </form>
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <label>Reason <input name="reason" maxlength="300" required placeholder="Out of stock"></label>
+      <button class="btn" name="action" value="decline">Decline</button>
+    </form>
+    {{ end }}
     {{ if .NextAction }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      {{ if and (eq .NextAction "collect") .Outstanding }}
+      <label><input type="checkbox" name="unpaid" value="1"> Hand over unpaid ({{ .Due }} owed)</label>
+      <label>Reason <input name="reason" maxlength="300" placeholder="Paying on account"></label>
+      {{ end }}
       <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
+    </form>
+    {{ end }}
+    {{ if or (eq .Stage "accepted") (eq .Stage "preparing") (eq .Stage "ready") }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <label>Reason <input name="reason" maxlength="300" required{{ if ne .Stage "accepted" }} placeholder="Customer didn't collect"{{ end }}></label>
+      <button class="btn" name="action" value="decline">Decline</button>
     </form>
     {{ end }}
     {{ if .TaskID }}<a href="/tasks?status=all#task-{{ .TaskID }}" aria-label="Open fulfillment checklist for {{ .Code }}">Open fulfillment checklist</a>{{ end }}
@@ -100,6 +128,7 @@
     {{ end }}
     {{ if eq .Stage "ready" }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
       <button class="btn" name="action" value="prepare">Return to preparing</button>
     </form>
     {{ end }}
