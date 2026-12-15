@@ -184,7 +184,7 @@ func (r *orderRepository) CreateSale(ctx context.Context, o domain.Order, paymen
 		if p.PaidOn.IsZero() {
 			p.PaidOn = issue
 		}
-		if err := insertPayment(ctx, tx, o.WorkspaceID, o.InvoiceID, p, recordedBy, p.RecordedBy); err != nil {
+		if _, err := insertPayment(ctx, tx, o.WorkspaceID, o.InvoiceID, p, recordedBy, p.RecordedBy); err != nil {
 			return domain.Order{}, err
 		}
 		p.InvoiceID = o.InvoiceID
