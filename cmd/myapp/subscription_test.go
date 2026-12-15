@@ -92,7 +92,7 @@ func TestTrialThenFreeForever(t *testing.T) {
 	if status != "trialing" || days < 29.9 || days > 30.01 {
 		t.Fatalf("new workspace: status %q, %.2f trial days", status, days)
 	}
-	if !strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Free trial: 30 days left.") {
+	if !strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Intelligent included: 30 days left.") {
 		t.Error("dashboard should show the trial")
 	}
 
@@ -134,8 +134,8 @@ func TestTrialThenFreeForever(t *testing.T) {
 	if loc := addStaff("c@example.com"); strings.Contains(loc, "plan=ended") || staffCount() != 2 {
 		t.Fatalf("active plan save blocked: %q", loc)
 	}
-	if strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Free trial") {
-		t.Error("paid workspace should not show a trial banner")
+	if strings.Contains(do(cookie, http.MethodGet, "/dashboard", nil).Body.String(), "Intelligent included") {
+		t.Error("paid workspace should not show the included-month banner")
 	}
 
 	// Payment failed: still works, with a warning.

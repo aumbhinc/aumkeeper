@@ -117,8 +117,12 @@ func PublicFacts(supportEmail string) string {
 	if domain.EarlyAccess {
 		line("AumKeeper is free during early access: every feature, no card, nothing to pay. Visitors sign up with their email. AumKeeper will email before any pricing starts, and nobody is charged unless they choose a plan.")
 	} else {
-		line("New businesses get a free month with every feature, no card needed. One payment covers the first 12 months of Standard: $69 if ordered within a week of signing up, or $169 after that. From the second year Standard is $69 a month. Payment is by card online or in person; plans are chosen under Billing after sign-up.")
+		line("%s", domain.OfferCopyNote())
+		line("Plans are chosen under Billing after sign-up. Do not describe or offer on-site or remote support: Specialist is not available yet.")
 		for _, p := range domain.Plans {
+			if p.Tier == domain.TierSpecialist {
+				continue
+			}
 			line("%s plan: %s %s", p.Name, p.Summary, strings.Join(p.Includes, "; "))
 		}
 	}
