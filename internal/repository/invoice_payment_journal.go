@@ -101,40 +101,29 @@ func reverseInvoicePayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceI
 //
 // A counter sale's invoice is covered by the sale's own journal
 // (pos-sale:<order id>), so it never posts an issue entry. Invoices issued
-// before this shipped have none; ensureInvoiceIssued posts the missing one
-// at the first new payment on them, dated the invoice's issue date, so a
-// payment can never take receivables negative. No bulk back-post.
+// before this shipped have none; ensureInvoiceOpening opens what they
+// still owe at the first new payment on them, so a payment can never take
+// receivables negative. No bulk back-post, no revenue in earlier periods.
 func invoiceIssueSource(invoiceID int) string { return fmt.Sprintf("invoice-issue:%d", invoiceID) }
 
 func invoiceIssueReversalSource(invoiceID int) string {
 	return fmt.Sprintf("invoice-issue-reversal:%d", invoiceID)
 }
 
-// ensureInvoiceIssued posts invoice invoiceID's issue journal in tx unless
-// the invoice's counter sale journal or an issue journal already exists.
-// Idempotent: the source key admits one issue journal per invoice.
-func ensureInvoiceIssued(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, actorID int) error {
+// postInvoiceIssue posts the issue journal of a newly created invoice in
+// tx. It has no existing entry to check: the invoice was just inserted,
+// and the source key keeps a repeat to one journal anyway.
+func postInvoiceIssue(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, actorID int) error {
 	var number int
 	var issue time.Time
 	var total, tax int64
-	var orderID *int
 	if err := tx.QueryRow(ctx, `
-		SELECT i.number, i.issue_date, round(i.amount * 100)::bigint, COALESCE(round(o.tax * 100), 0)::bigint, i.order_id
+		SELECT i.number, i.issue_date, round(i.amount * 100)::bigint, COALESCE(round(o.tax * 100), 0)::bigint
 		FROM invoices i LEFT JOIN orders o ON o.id = i.order_id AND o.workspace_id = i.workspace_id
-		WHERE i.id = $1 AND i.workspace_id = $2`, invoiceID, workspaceID).Scan(&number, &issue, &total, &tax, &orderID); err != nil {
+		WHERE i.id = $1 AND i.workspace_id = $2`, invoiceID, workspaceID).Scan(&number, &issue, &total, &tax); err != nil {
 		return fmt.Errorf("read invoice to issue: %w", err)
 	}
 	if total <= 0 {
-		return nil
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND posted AND
-		       (source_key = $2 OR ($3::int IS NOT NULL AND source_key = 'pos-sale:' || $3::text)))`,
-		workspaceID, invoiceIssueSource(invoiceID), orderID).Scan(&exists); err != nil {
-		return fmt.Errorf("check issue journal: %w", err)
-	}
-	if exists {
 		return nil
 	}
 	if tax > total {
@@ -153,6 +142,69 @@ func ensureInvoiceIssued(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID 
 		Description: fmt.Sprintf("Invoice %d issued", number), Lines: lines, PostedBy: int64(actorID),
 	}); err != nil {
 		return fmt.Errorf("invoice issue journal: %w", err)
+	}
+	return nil
+}
+
+func invoiceOpeningSource(invoiceID int) string {
+	return fmt.Sprintf("invoice-ar-opening:%d", invoiceID)
+}
+
+// ensureInvoiceOpening is called before a new payment is inserted. An
+// invoice issued before issue journals existed has no receivable in the
+// books, so a payment would take receivables negative. At its first new
+// payment it gets one opening entry for what it still owed before this
+// payment: Dr 1150 / Cr 3150 retained earnings, dated the payment's day.
+// Revenue and tax for the sale are not posted: they belong to periods
+// before the books held invoices. Payments recorded before this shipped
+// have no journal, which is why the owed balance, not the invoice amount,
+// is opened. Nothing is posted for an invoice that has an issue journal or
+// whose counter sale journal holds it, and the source key admits one
+// opening per invoice.
+func ensureInvoiceOpening(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, day time.Time, actorID int) error {
+	var number int
+	var owed int64
+	var orderID *int
+	if err := tx.QueryRow(ctx, `
+		SELECT number, round((amount - amount_paid) * 100)::bigint, order_id FROM invoices
+		WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID).Scan(&number, &owed, &orderID); err != nil {
+		return fmt.Errorf("read invoice to open: %w", err)
+	}
+	if owed <= 0 {
+		return nil
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND posted AND
+		       (source_key = $2 OR source_key = $3 OR ($4::int IS NOT NULL AND source_key = 'pos-sale:' || $4::text)))`,
+		workspaceID, invoiceIssueSource(invoiceID), invoiceOpeningSource(invoiceID), orderID).Scan(&exists); err != nil {
+		return fmt.Errorf("check invoice journals: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	accounts, err := posAccounts(ctx, tx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO accounting_accounts (workspace_id,code,name,account_group,normal_side)
+		VALUES ($1,'3150','Retained earnings',3,'credit') ON CONFLICT (workspace_id,code) DO NOTHING`, workspaceID); err != nil {
+		return err
+	}
+	var equity int64
+	if err := tx.QueryRow(ctx, `
+		SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '3150' AND account_group = 3 AND normal_side = 'credit' AND active`,
+		workspaceID).Scan(&equity); err != nil {
+		return fmt.Errorf("resolve account 3150: %w", err)
+	}
+	if _, err := accounting.PostEntry(ctx, tx, accounting.Journal{
+		WorkspaceID: int64(workspaceID), Date: day, SourceKey: invoiceOpeningSource(invoiceID),
+		Description: fmt.Sprintf("Invoice %d: balance owed when invoice journals began", number),
+		Lines:       []accounting.Line{{AccountID: accounts["1150"], DebitCents: owed}, {AccountID: equity, CreditCents: owed}},
+		PostedBy:    int64(actorID),
+	}); err != nil {
+		return fmt.Errorf("invoice opening journal: %w", err)
 	}
 	return nil
 }

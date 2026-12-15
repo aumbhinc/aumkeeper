@@ -176,9 +176,8 @@ func TestInvoicePaymentReversalMirrors(t *testing.T) {
 // A payment recorded before payments posted has no journal; removing it
 // must not invent a reversal.
 func TestInvoicePaymentReversalOfUnpostedHistoricalPayment(t *testing.T) {
-	f := newPayKeyFixture(t)
+	f := newPayKeyFixtureAs(t, true)
 	ctx := context.Background()
-	f.makeHistorical(t)
 	if _, err := f.pool.Exec(ctx, `INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method)
 		VALUES ($1, $2, $3, 100, 'cash')`, f.ws.ID, f.inv.ID, f.day); err != nil {
 		t.Fatal(err)
@@ -191,15 +190,6 @@ func TestInvoicePaymentReversalOfUnpostedHistoricalPayment(t *testing.T) {
 	}
 	if n := f.countJournals(t, f.ws.ID); n != 0 {
 		t.Errorf("journals = %d, want none", n)
-	}
-}
-
-// makeHistorical removes the invoice's issue journal, as if it had been
-// issued before issue journals existed.
-func (f *payKeyFixture) makeHistorical(t *testing.T) {
-	t.Helper()
-	if _, err := f.pool.Exec(context.Background(), `DELETE FROM accounting_journals WHERE workspace_id = $1`, f.ws.ID); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -273,8 +263,7 @@ func TestInvoiceVoidMirrorsIssue(t *testing.T) {
 }
 
 func TestInvoiceVoidOfHistoricalInvoicePostsNothing(t *testing.T) {
-	f := newPayKeyFixture(t)
-	f.makeHistorical(t)
+	f := newPayKeyFixtureAs(t, true)
 	if err := f.repo.SetStatus(context.Background(), f.ws.ID, f.inv.ID, domain.InvoiceStatusVoid, f.day); err != nil {
 		t.Fatal(err)
 	}
@@ -283,22 +272,32 @@ func TestInvoiceVoidOfHistoricalInvoicePostsNothing(t *testing.T) {
 	}
 }
 
-func TestHistoricalInvoiceGetsCatchUpIssueOnce(t *testing.T) {
-	f := newPayKeyFixture(t)
-	f.makeHistorical(t)
+func TestHistoricalInvoiceGetsOpeningOnce(t *testing.T) {
+	f := newPayKeyFixtureAs(t, true)
+	ctx := context.Background()
+	// An old payment of $84 made before payments posted: no journal.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method) VALUES ($1, $2, $3, 84, 'cash')`,
+		f.ws.ID, f.inv.ID, f.day); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE invoices SET amount_paid = 84 WHERE id = $1`, f.inv.ID); err != nil {
+		t.Fatal(err)
+	}
 	for i, key := range []string{"form-key-catchup01", "form-key-catchup02", "form-key-catchup02"} {
 		if _, err := f.pay(100, key); err != nil {
 			t.Fatalf("payment %d: %v", i, err)
 		}
 	}
 	var n int
-	if err := f.pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2 AND entry_date = $3`,
-		f.ws.ID, invoiceIssueSource(f.inv.ID), f.day).Scan(&n); err != nil || n != 1 {
-		t.Errorf("catch-up issue journals %d %v, want 1 dated the issue date", n, err)
+	if err := f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = $2`,
+		f.ws.ID, invoiceOpeningSource(f.inv.ID)).Scan(&n); err != nil || n != 1 {
+		t.Errorf("opening journals %d %v, want 1", n, err)
 	}
-	// Two $100 payments on a $284 invoice (the repeat posted nothing).
-	if b := f.codeBalances(t, f.ws.ID); b["1100"] != 20000 || b["1150"] != 8400 || b["4090"] != -28400 {
-		t.Errorf("books %v, want cash 20000, A/R 8400, revenue 28400", b)
+	// $200 was owed before the new payments (284 - 84). Two new $100
+	// payments (the repeat posted nothing) leave A/R at zero, never below.
+	b := f.codeBalances(t, f.ws.ID)
+	if b["1100"] != 20000 || b["1150"] != 0 || b["3150"] != -20000 || b["4090"] != 0 || b["2130"] != 0 {
+		t.Errorf("books %v, want cash 20000, A/R 0, retained earnings 20000 credit, no revenue", b)
 	}
 	f.trialBalanced(t)
 }
@@ -323,7 +322,7 @@ func TestCounterSaleInvoiceDoesNotPostIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureInvoiceIssued(ctx, tx, f.ws.ID, sale.InvoiceID, 0); err != nil {
+	if err := ensureInvoiceOpening(ctx, tx, f.ws.ID, sale.InvoiceID, f.day, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -332,7 +331,7 @@ func TestCounterSaleInvoiceDoesNotPostIssue(t *testing.T) {
 	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1`, f.ws.ID); n != before {
 		t.Errorf("journals %d -> %d: a counter sale must not post an issue entry", before, n)
 	}
-	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key LIKE 'invoice-issue:%'`, f.ws.ID); n != 0 {
+	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND (source_key LIKE 'invoice-issue:%' OR source_key LIKE 'invoice-ar-opening:%')`, f.ws.ID); n != 0 {
 		t.Errorf("counter sale has %d issue journals", n)
 	}
 }

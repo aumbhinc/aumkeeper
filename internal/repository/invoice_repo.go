@@ -112,7 +112,7 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
 
-	if err := ensureInvoiceIssued(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, 0); err != nil {
 		return domain.Invoice{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -268,9 +268,9 @@ func invoiceNumber(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int) (
 
 // recordAndPostPayment inserts a payment and posts its journal, in tx.
 func recordAndPostPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
-	// An invoice issued before issue journals existed gets its missing
-	// issue entry now, so the payment cannot take receivables negative.
-	if err := ensureInvoiceIssued(ctx, tx, workspaceID, invoiceID, recordedBy); err != nil {
+	// An invoice issued before issue journals existed gets its owed
+	// balance opened now, so the payment cannot take receivables negative.
+	if err := ensureInvoiceOpening(ctx, tx, workspaceID, invoiceID, p.PaidOn, recordedBy); err != nil {
 		return err
 	}
 	id, err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, email)
