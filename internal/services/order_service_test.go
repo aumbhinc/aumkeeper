@@ -301,6 +301,7 @@ func TestPOSUsesEachBusinessDateAtTheSameInstant(t *testing.T) {
 		{"America/New_York", "2026-03-08"},
 		{"America/Chicago", "2026-03-08"},
 		{"America/Denver", "2026-03-07"},
+		{"America/Phoenix", "2026-03-07"},
 		{"America/Los_Angeles", "2026-03-07"},
 		{"America/Anchorage", "2026-03-07"},
 		{"Pacific/Honolulu", "2026-03-07"},

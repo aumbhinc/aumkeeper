@@ -305,6 +305,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		TeamSize:     r.PostFormValue("teamSize"),
 		State:        r.PostFormValue("state"),
 		SalesTaxRate: r.PostFormValue("salesTaxRate"),
+		TimeZone:     r.PostFormValue("timeZone"),
 	}
 
 	ws, err := h.Service.CreateWorkspace(r.Context(), acct.User.ID, services.WorkspaceInput(form))
@@ -346,8 +347,18 @@ func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct 
 			Industries: services.Industries,
 			TeamSizes:  services.TeamSizes,
 			States:     services.USStates,
+			TimeZones:  setupTimeZones(form.TimeZone),
 		},
 	})
+}
+
+func setupTimeZones(posted string) []render.TimeZoneChoice {
+	choices := services.SetupTimeZones(posted)
+	out := make([]render.TimeZoneChoice, len(choices))
+	for i, c := range choices {
+		out[i] = render.TimeZoneChoice(c)
+	}
+	return out
 }
 
 // account loads the signed-in account, or redirects home and returns false.
