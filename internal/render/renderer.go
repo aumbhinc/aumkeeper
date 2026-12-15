@@ -1167,6 +1167,10 @@ type AccountBar struct {
 	// SaveBlocked is set when the user was sent here after trying to save
 	// while PlanEnded.
 	SaveBlocked bool
+	// NoAum is set when the workspace's plan does not include Aum (Free
+	// after its first month), so the page does not offer field drafting
+	// (#761). The server refuses the request either way.
+	NoAum bool
 }
 
 // AuthView is everything the sign-in and onboarding pages render.
@@ -2042,10 +2046,11 @@ func AumDrafting() bool {
 
 // aumDrafts reports whether this page may ask Aum to draft a field with AI.
 // POST /assistant/guide needs a signed-in workspace (#761), so public pages
-// and store logins never offer it. The plan is checked on the server for
-// every request; the script stops offering drafts once it is refused.
+// and store logins never offer it, and neither does a workspace whose plan
+// leaves Aum out (NoAum). The plan is checked on the server for every
+// request; the script also stops offering drafts once it is refused.
 func aumDrafts(acct AccountBar) bool {
-	return AumDrafting() && acct.Email != "" && acct.WorkspaceName != "" && !acct.Store
+	return AumDrafting() && acct.Email != "" && acct.WorkspaceName != "" && !acct.Store && !acct.NoAum
 }
 
 // aumSetup picks Aum's mode and where its general questions go: the command

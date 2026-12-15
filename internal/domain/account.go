@@ -44,6 +44,16 @@ type Account struct {
 	// a store device. User then has no ID; it carries their name only, and
 	// the session reaches My Day and their own tasks, nothing else.
 	StoreStaffID int
+	// Entitlement is what the workspace may use now, set once per request
+	// by handlers.WithEntitlement for pages that offer paid features. Nil
+	// means it was not read (or could not be), so nothing paid is offered.
+	Entitlement *Entitlement
+}
+
+// AllowsAum reports whether pages may offer Aum to this account (#761).
+// It fails closed: an entitlement that was not read allows nothing.
+func (a Account) AllowsAum() bool {
+	return a.Entitlement != nil && a.Entitlement.Allows(FeatureAum)
 }
 
 // IsStore reports whether this is a PIN sign-in on a store device.
