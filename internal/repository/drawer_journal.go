@@ -83,19 +83,31 @@ func postDrawer(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, so
 //     since, plus any cash a future deposit entry removed. A float kept
 //     overnight gives delta 0 and posts nothing. Cash taken out of the
 //     till posts Dr 1131 / Cr 1100; extra cash put in posts the reverse.
-//   - A day before the anchor posts nothing.
+//   - A day that is not after the latest synced day (a day before the
+//     anchor, or a gap day opened late) is history: its float, pay-outs,
+//     paid-ins and variance post nothing, because a later counted float
+//     already re-pegged 1100 and posting them again would double count
+//     (#831). Cash before the anchor is cleared by the one-time, owner
+//     confirmed opening adjustment (AdjustCashOpening).
+//   - A day that is never closed posts no variance; the difference between
+//     its expected cash and the next float lands in 1131 (cash moved to or
+//     from the till), not 6235, because nobody counted the drawer.
+//
+// Only till journals count toward the baseline (drawerBaselineSources), so a
+// payment, bill or opening balance that a user posts to 1100 outside the
+// till cannot shift the next float (#831).
 //
 // The caller runs it only for the request that created the day, so a
 // retried open never posts twice.
 func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, cents int64) error {
-	var anchor *time.Time
-	if err := tx.QueryRow(ctx, `SELECT MIN(business_date) FROM cash_drawer_ledger_days WHERE workspace_id = $1`, ws).
-		Scan(&anchor); err != nil {
+	var anchor, latest *time.Time
+	if err := tx.QueryRow(ctx, `SELECT MIN(business_date), MAX(business_date) FROM cash_drawer_ledger_days WHERE workspace_id = $1`, ws).
+		Scan(&anchor, &latest); err != nil {
 		return err
 	}
 	delta := cents
 	if anchor != nil {
-		if day.Before(*anchor) {
+		if day.Before(*anchor) || !day.After(*latest) {
 			return nil
 		}
 		var till int64
@@ -105,7 +117,8 @@ func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Tim
 			JOIN accounting_accounts a ON a.id = l.account_id AND a.workspace_id = l.workspace_id
 			JOIN accounting_journals j ON j.id = l.journal_id AND j.workspace_id = l.workspace_id
 			WHERE l.workspace_id = $1 AND j.posted AND a.code = '1100'
-			  AND j.entry_date >= $2 AND j.entry_date < $3`, ws, *anchor, day).Scan(&till); err != nil {
+			  AND j.entry_date >= $2 AND j.entry_date < $3
+			  AND `+drawerBaselineSources, ws, *anchor, day).Scan(&till); err != nil {
 			return err
 		}
 		delta = cents - till
@@ -126,7 +139,29 @@ func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Tim
 		})
 }
 
+// drawerBaselineSources limits the till baseline to journals the till
+// itself produces: counter sales and their reversals, cash invoice payments
+// taken at the counter and their reversals (the drawer's expected cash counts
+// them as till cash), and drawer events. Vendor payments and opening balances
+// that name 1100 are not till movements. The baseline sums account 1100 lines
+// only, and non-cash invoice payments post to clearing 1141, so these prefixes
+// cannot pull in non-cash tenders.
+const drawerBaselineSources = `(j.source_key LIKE 'pos-sale:%' OR j.source_key LIKE 'pos-reversal:%' OR j.source_key LIKE 'invoice-payment:%' OR j.source_key LIKE 'invoice-payment-reversal:%' OR j.source_key LIKE 'drawer-%')`
+
+// drawerDayInLedger reports whether the day's float was reconciled with
+// the ledger. Pay-outs, paid-ins and variance of any other day are history
+// (see postDrawerFloat) and post nothing.
+func drawerDayInLedger(ctx context.Context, tx pgx.Tx, ws int, day time.Time) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cash_drawer_ledger_days WHERE workspace_id = $1 AND business_date = $2)`,
+		ws, day.Format(time.DateOnly)).Scan(&ok)
+	return ok, err
+}
+
 func postDrawerMovement(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Time, id int, kind string, cents int64) error {
+	if ok, err := drawerDayInLedger(ctx, tx, ws, day); err != nil || !ok {
+		return err
+	}
 	build := func(a accounting.DrawerAccounts) ([]accounting.Line, error) {
 		return accounting.DrawerCashInLines(a, cents)
 	}
@@ -143,6 +178,9 @@ func postDrawerMovement(ctx context.Context, tx pgx.Tx, ws, actor int, day time.
 // postDrawerVariance posts the cash tender's over/short from a closed
 // drawer's record.
 func postDrawerVariance(ctx context.Context, tx pgx.Tx, ws, actor int, d domain.CashDrawer) error {
+	if ok, err := drawerDayInLedger(ctx, tx, ws, d.Date); err != nil || !ok {
+		return err
+	}
 	for _, t := range d.Tenders {
 		if t.Method != domain.PayCash || t.Counted == t.Expected {
 			continue
