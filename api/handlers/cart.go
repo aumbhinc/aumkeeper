@@ -172,10 +172,27 @@ func NewCartHandler(db repository.CommerceDB, ordering bool) http.Handler {
 			http.Error(w, "Cart unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if adding {
-			// Something being added cannot be ordered: say why and leave
-			// the saved cart exactly as it was.
-			for _, a := range added {
+		// Something being added cannot be ordered: say why and leave the
+		// saved cart exactly as it was. A quantity form that names a product
+		// the shopper does not hold counts as an addition too, so "lowered
+		// from 2 to 1" is only ever said about a line already in the cart.
+		guard := added
+		if !adding {
+			guard = nil
+			if r.Method == http.MethodPost {
+				held := map[int]bool{}
+				for _, it := range saved {
+					held[it.ID] = true
+				}
+				for _, a := range added {
+					if !held[a.ID] {
+						guard = append(guard, a)
+					}
+				}
+			}
+		}
+		{
+			for _, a := range guard {
 				if is, bad := check.Issues[a.ID]; bad {
 					text := "The store doesn't have that many right now. Try a smaller quantity."
 					title := "Not enough in stock"

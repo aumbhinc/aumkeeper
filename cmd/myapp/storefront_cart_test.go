@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"html"
 	"net/http"
 	"net/url"
@@ -173,6 +174,21 @@ func TestStorefrontCartAcceptance(t *testing.T) {
 	}
 	if rec := shopper.do(http.MethodPost, store+"/cart?replace=1&remove="+coffee, url.Values{"qty_" + coffee: {"2"}}); !strings.Contains(rec.Body.String(), "Your cart is empty") {
 		t.Error("removing the last line should empty the cart")
+	}
+
+	// The cart cookie's prices are only hints: a tampered price changes
+	// nothing the shopper is charged. Totals come from the database.
+	var ws int
+	if err := pool.QueryRow(ctx, `SELECT workspace_id FROM products WHERE id = $1`, coffee).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"WorkspaceID":` + strconv.Itoa(ws) + `,"Items":[{"ID":` + coffee + `,"Quantity":2}],"Prices":{"` + coffee + `":1}}`))
+	shopper.cookies["aum_cart"] = forged
+	if body := get(shopper, store+"/cart"); !strings.Contains(body, "$10.00") || strings.Contains(body, "$0.02") {
+		t.Error("a tampered cart price must not change the cart total")
+	}
+	if body := get(shopper, store+"/cart/checkout"); !strings.Contains(body, "$10.00") || strings.Contains(body, "$0.02") {
+		t.Error("a tampered cart price must not change the checkout total")
 	}
 
 	// Page two of a search, with the search kept, and no hidden product.
