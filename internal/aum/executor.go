@@ -72,7 +72,8 @@ type Finish struct {
 // an existing one means: run is true when the caller now owns a run
 // (a new request, a retryable failure, or an interrupted rerunnable one,
 // with Attempts counting up); otherwise the returned execution is final.
-// It returns ErrKeyReused when the key's tool or input differ, and
+// It returns ErrKeyReused when the key's tool or input differ or it was
+// made by someone else (only the requester may replay it), and
 // ErrInProgress while another run holds the lease.
 //
 // Finish stores the outcome only if the run still owns the record (status
@@ -255,8 +256,10 @@ func (e *Executor) Cancel(ctx context.Context, actor Actor, key string) (Result,
 	if actor.Role == RoleSpecialist && exec.RequestedBy != actor.UserID {
 		return Result{}, ErrNotFound
 	}
+	// Someone else's key answers as a key that does not exist, so a denial
+	// does not reveal that it is there.
 	if exec.RequestedBy != actor.UserID && actor.Role != domain.RoleOwner && actor.Role != domain.RoleAdmin {
-		return Result{}, ErrDenied
+		return Result{}, ErrNotFound
 	}
 	exec, err = e.Store.Cancel(ctx, actor.WorkspaceID, actor.UserID, key)
 	if err != nil {
@@ -278,8 +281,13 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 	if err != nil {
 		return Result{}, err
 	}
-	// A specialist sees only their own requests.
+	// A specialist sees only their own requests. A member sees their own;
+	// an owner or admin sees any in the workspace. Anyone else gets the
+	// answer given for a key that does not exist.
 	if actor.Role == RoleSpecialist && exec.RequestedBy != actor.UserID {
+		return Result{}, ErrNotFound
+	}
+	if exec.RequestedBy != actor.UserID && actor.Role != domain.RoleOwner && actor.Role != domain.RoleAdmin {
 		return Result{}, ErrNotFound
 	}
 	return result(exec), nil

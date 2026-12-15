@@ -194,11 +194,17 @@ type ProductEvent struct {
 
 // ProductSales is how a product sold over a period (orders not cancelled).
 type ProductSales struct {
-	Days      int
-	Units     int     // in single units, packs counted by their size
-	Revenue   float64 // after line discounts, before tax
-	Orders    int
-	CostTotal float64 // Units × today's cost (0 when cost isn't set)
+	Days    int
+	Units   int     // in single units, packs counted by their size
+	Revenue float64 // after line discounts, before tax
+	Orders  int
+
+	// Profit of fulfilled orders in integer cents: the cost recorded on each
+	// sale line, less returns. RevenueCents and CostCents are net of returns.
+	RevenueCents int64
+	CostCents    int64
+	ProfitCents  int64
+	MissingCost  int // sold or returned lines with no recorded cost; profit is unknown when > 0
 }
 
 // SellPrice is what one selling unit (the product, or one of its packs)

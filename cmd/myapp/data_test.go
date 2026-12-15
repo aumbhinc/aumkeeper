@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -273,4 +274,97 @@ func TestBusinessTimeZoneSettingsPersistForTheOwnerWorkspace(t *testing.T) {
 	}
 	checkSessionZone(owner, "America/Los_Angeles")
 	checkSessionZone(neighbor, "")
+}
+
+// The order_items export carries the cost recorded on each sale line and the
+// pack size, so quantity can be turned into stock units and cost of goods
+// sold can be worked out. A line sold with no recorded cost exports an empty
+// cost cell.
+func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_data_cost")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repos := repository.New(pool)
+	customers := services.NewCustomerService(repository.NewCustomerRepository(repos))
+	products := services.NewProductService(repository.NewProductRepository(repos))
+	orders := services.NewOrderService(repository.NewOrderRepository(repos), nil)
+
+	owner := newAccount(t, ctx, pool, "cost-owner@example.com")
+	owner.Role = domain.RoleOwner
+	ws := owner.Workspace.ID
+	c, err := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, FirstName: "Carl", LastName: "Cost", Email: "cost@client.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCost, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "WITHCOST", Name: "With cost", Price: 10, StockQuantity: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noCost, err := products.CreateProduct(ctx, domain.Product{WorkspaceID: ws, SKU: "NOCOST", Name: "No cost", Price: 10, StockQuantity: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE products SET cost = 4 WHERE id = $1`, withCost.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orders.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: c.ID, Items: []domain.OrderItem{
+		{ProductID: withCost.ID, Quantity: 2},
+		{ProductID: noCost.ID, Quantity: 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h := handlers.NewDataHandler(render.NewRenderer(loadTemplates(t), false), repository.NewWorkspaceDataStore(repos), nil)
+	asAccount(owner, h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/data/export.zip", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records [][]string
+	for _, f := range zr.File {
+		if f.Name != "order_items.csv" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err = csv.NewReader(rc).ReadAll()
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(records) != 3 {
+		t.Fatalf("order_items.csv should have a header and two lines: %v", records)
+	}
+	col := map[string]int{}
+	for i, name := range records[0] {
+		col[name] = i
+	}
+	for _, name := range []string{"unit_cost_snapshot", "pack_units", "pack_id"} {
+		if _, ok := col[name]; !ok {
+			t.Fatalf("order_items.csv header lacks %s: %v", name, records[0])
+		}
+	}
+	bySKU := map[string][]string{}
+	for _, row := range records[1:] {
+		bySKU[row[col["sku"]]] = row
+	}
+	if row := bySKU["WITHCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "4.00" || row[col["pack_units"]] != "1" || row[col["pack_id"]] != "" {
+		t.Errorf("line with a cost should carry cost 4.00, pack_units 1 and an empty pack_id: %v", row)
+	}
+	if row := bySKU["NOCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "" || row[col["pack_units"]] != "1" {
+		t.Errorf("line with no recorded cost should export an empty cost cell: %v", row)
+	}
 }

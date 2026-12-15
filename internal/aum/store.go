@@ -116,7 +116,10 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 	if err != nil {
 		return Execution{}, false, err
 	}
-	if x.Tool != st.Tool || x.InputHash != st.InputHash {
+	// Only the person who made the request may replay or resume it; anyone
+	// else gets the same answer as for a key used for something else, and
+	// no output.
+	if x.RequestedBy != st.ActorID || x.Tool != st.Tool || x.InputHash != st.InputHash {
 		return Execution{}, false, ErrKeyReused
 	}
 	rerun := false

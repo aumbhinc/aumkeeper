@@ -247,6 +247,13 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	charge := r.PostFormValue("action") == "charge"
 	var sale services.SaleInput
 	if charge {
+		// The one-time key is what stops a double tap from charging twice;
+		// the database skips the check for an empty key, so refuse one here
+		// before anything is written. The form shows a fresh key again.
+		if strings.TrimSpace(form.Token) == "" {
+			form.Token = ""
+			errs["form"] = "This sale form is missing its one-time key, so nothing was charged. Reload the page and try again."
+		}
 		methods, amounts, refs := r.PostForm["payMethod"], r.PostForm["payAmount"], r.PostForm["payRef"]
 		for i, m := range methods {
 			p := services.PaymentInput{Method: m}
