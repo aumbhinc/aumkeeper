@@ -84,7 +84,7 @@ func TestAudit547PlanDowngradeRefusesAumKeepsManualData(t *testing.T) {
 	login := func(u domain.User) *browser {
 		t.Helper()
 		n++
-		tok := strings.Repeat("p", 40) + itoa(n)
+		tok := strings.Repeat("p", 42) + itoa(n)
 		if err := accounts.CreateSession(ctx, u.ID, scheduleTokenHash(tok), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}

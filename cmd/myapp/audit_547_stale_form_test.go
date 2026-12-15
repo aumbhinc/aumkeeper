@@ -81,7 +81,7 @@ func TestAudit547StaleFormAfterSessionMoves(t *testing.T) {
 
 	token := func(u domain.User, n string) string {
 		t.Helper()
-		tok := strings.Repeat("s", 40) + n
+		tok := strings.Repeat("s", 42) + n
 		if err := accounts.CreateSession(ctx, u.ID, scheduleTokenHash(tok), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
