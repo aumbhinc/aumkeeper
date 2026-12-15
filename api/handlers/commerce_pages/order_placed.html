@@ -3,19 +3,24 @@
 <head>
     {{ template "commerce_head" }}
     <meta name="robots" content="noindex">
-    <title>{{ if .Code }}Order received{{ else }}Order already received{{ end }}</title>
+    <title>{{ if .Repeat }}Order already received{{ else }}Order received{{ end }}</title>
 </head>
 <body>
 <main class="commerce-page commerce-narrow">
     <header class="commerce-heading commerce-center">
         <div>
             <div class="commerce-done" aria-hidden="true">✓</div>
-            <h1>{{ if .Code }}Order received{{ else }}You already placed this order{{ end }}</h1>
-            <p>{{ if .Code }}Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}{{ else }}{{ .Store.DisplayName }} has your order. It was not placed twice.{{ end }}</p>
+            <h1>{{ if .Repeat }}You already placed this order{{ else }}Order received{{ end }}</h1>
+            <p>{{ if .Code }}Order <strong>{{ .Code }}</strong> from {{ .Store.DisplayName }}{{ else }}{{ .Store.DisplayName }} has your order.{{ end }}{{ if .Repeat }} It was not placed twice.{{ end }}</p>
         </div>
     </header>
 
-    {{ if .Code }}
+    <p class="commerce-notice" role="status" id="order-next">Order received. Wait for the store to confirm it’s ready before traveling.</p>
+    {{ if .Repeat }}<p>Use the link in your confirmation email to follow it, or <a class="commerce-link" href="/shop/{{ .Store.Slug }}/order">get a new link by email</a>.</p>{{ end }}
+    {{ with .StatusLink }}<a class="commerce-button commerce-wide" href="{{ . }}">Track your order</a>
+    <p class="commerce-muted commerce-small">This page shows when the store accepts your order and when it’s ready. Bookmark it and keep the link private.</p>{{ end }}
+
+    {{ if not .Repeat }}
     {{ with .Pickup }}{{ template "pickup_location" . }}{{ end }}
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
@@ -29,15 +34,18 @@
         </ul>
         <dl class="commerce-totals">
             <div><dt>Sales tax</dt><dd>{{ money .Tax }}</dd></div>
-            <div class="commerce-total"><dt>Total due</dt><dd>{{ money .Total }}</dd></div>
+            <div class="commerce-total"><dt>Total due at pickup</dt><dd>{{ money .Total }}</dd></div>
         </dl>
     </section>
-    <p class="commerce-notice" role="status">Pay when your order is ready. The store will let you know.{{ if .Emailed }} We emailed you a copy.{{ else }} Save your order number: {{ .Code }}.{{ end }}</p>
-    {{ with .StatusLink }}<a class="commerce-button commerce-wide" href="{{ . }}">Track your order</a>
-    <p class="commerce-muted commerce-small">Bookmark that page to check on your order. Keep the link private.</p>{{ end }}
+    <p>Pay at the store when you pick up.
+    {{ if and .Emailed .Email }}We sent a confirmation to {{ .Email }}. If it doesn’t arrive, use your order number {{ .Code }}.{{ else }}We couldn’t confirm that an email was sent, so save your order number: <strong>{{ .Code }}</strong>.{{ end }}</p>
     {{ end }}
 
-    {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+    <section class="commerce-card commerce-stack" aria-label="Contact the store">
+        <p>Questions, or need to change something? Contact {{ .Store.DisplayName }}{{ if .Code }} and give your order number {{ .Code }}{{ end }}.</p>
+        {{ with .Pickup }}{{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">Call {{ . }}</a>{{ end }}{{ end }}
+        {{ with .Store.ContactEmail }}<a class="commerce-link" href="mailto:{{ . }}">Email {{ . }}</a>{{ end }}
+    </section>
     <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
 </main>
 <script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>

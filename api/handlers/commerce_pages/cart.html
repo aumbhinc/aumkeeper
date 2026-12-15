@@ -33,7 +33,7 @@
     </form>
     {{ if .Ordering }}{{ template "pickup_hours" .Pickup }}{{ end }}
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}/cart/checkout">{{ if .Ordering }}Checkout{{ else }}Preview checkout{{ end }}</a>
-    <p class="commerce-muted commerce-small commerce-center">Sales tax is added at checkout. Pay when your order is ready.</p>
+    <p class="commerce-muted commerce-small commerce-center">Sales tax is added at checkout. Pay at the store when you pick up.</p>
     {{ else }}
     <p class="commerce-card">Your cart is empty.</p>
     <a class="commerce-button commerce-wide" href="/shop/{{ .Slug }}">Start shopping</a>
