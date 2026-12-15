@@ -177,6 +177,73 @@ func TestStockReceipts(t *testing.T) {
 	if _, err := repository.ReceiptByKey(ctx, pool, other.Workspace.ID, "receipt-key-0001"); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("other workspace read: %v", err)
 	}
+	colaFirst, err := repository.ReceiptByKey(ctx, pool, ws, "receipt-key-0001")
+	if err != nil || colaFirst.ProductID != p.ID {
+		t.Fatalf("first receipt by key: %+v %v", colaFirst, err)
+	}
+	if _, err := repository.ReceiptByID(ctx, pool, other.Workspace.ID, p.ID, colaFirst.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("other workspace read by id: %v", err)
+	}
+
+	// A form key already used for Cola cannot receive another product: it
+	// is refused, nothing is added to either product, and Cola's receipt is
+	// never shown as the other product's.
+	tea, err := svc.CreateProductAs(ctx, domain.Product{WorkspaceID: ws, Name: "Tea", SKU: "TEA-R", Unit: "box", Price: 3, Cost: 2, StockQuantity: 5, Status: "active"}, owner.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teaPath := "/products/" + itoa(tea.ID)
+	teaState := func() (stock int, cost float64, receipts int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT p.stock_quantity, p.cost::float8, (SELECT count(*) FROM stock_receipts r WHERE r.product_id = p.id)
+			FROM products p WHERE p.id = $1`, tea.ID).Scan(&stock, &cost, &receipts); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	reuse := url.Values{"reason": {"received"}, "quantity": {"4"}, "packCost": {"9.00"}, "receiptKey": {"receipt-key-0001"}}
+	req := httptest.NewRequest(http.MethodPost, teaPath+"/stock", strings.NewReader(reuse.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reused := httptest.NewRecorder()
+	asAccount(owner, h).ServeHTTP(reused, req)
+	if reused.Code != http.StatusConflict || !strings.Contains(reused.Body.String(), "already used to receive another product") ||
+		strings.Contains(reused.Body.String(), "Delivery received") {
+		t.Fatalf("key reused on another product: %d %s", reused.Code, reused.Header().Get("Location"))
+	}
+	cents4 := int64(900)
+	if _, err := repository.ReceiveStock(ctx, pool, ws, tea.ID, repository.ReceiptInput{Packs: 4, PackCostCents: &cents4, Key: "receipt-key-0001"}, owner.User); !errors.Is(err, repository.ErrReceiptKeyUsed) {
+		t.Fatalf("repo key reused on another product: %v", err)
+	}
+	if stock, cost, n := teaState(); stock != 5 || cost != 2 || n != 0 {
+		t.Fatalf("reused key changed Tea: stock %d cost %.2f receipts %d", stock, cost, n)
+	}
+	if stock, cost, n, m := state(); stock != 65 || cost != 1.10 || n != 2 || m != 2 {
+		t.Fatalf("reused key changed Cola: %d %.2f %d %d", stock, cost, n, m)
+	}
+	// "Delivery received" shows only when the receipt is this product's.
+	for _, target := range []string{
+		teaPath + "?msg=received&receipt=" + itoa(int(colaFirst.ID)),
+		teaPath + "?msg=received-again&receipt=" + itoa(int(colaFirst.ID)),
+		path + "?msg=received&receipt=0",
+		path + "?msg=received&receipt=abc",
+		path + "?msg=received",
+	} {
+		if page := get(owner, target); strings.Contains(page, "Delivery received") || strings.Contains(page, `id="receipt"`) {
+			t.Errorf("%s claims a delivery was received", target)
+		}
+	}
+	if page := get(owner, path+"?msg=received&receipt="+itoa(int(colaFirst.ID))); !strings.Contains(page, "Delivery received") {
+		t.Error("Cola's own receipt should still show")
+	}
+	// Another workspace's page for its own product never shows Cola's receipt.
+	otherProduct, err := svc.CreateProductAs(ctx, domain.Product{WorkspaceID: other.Workspace.ID, Name: "Other", SKU: "OTHER-R", Unit: "unit", Price: 1, StockQuantity: 1, Status: "active"}, other.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := get(other, "/products/"+itoa(otherProduct.ID)+"?msg=received&receipt="+itoa(int(colaFirst.ID))); strings.Contains(page, "Delivery received") || strings.Contains(page, "INV-77") {
+		t.Error("another workspace was shown Cola's receipt")
+	}
+
 	if _, err := repository.ReceiveStock(ctx, pool, ws, p.ID, repository.ReceiptInput{Packs: 1, Key: "short"}, owner.User); !errors.Is(err, repository.ErrReceiptKey) {
 		t.Fatalf("short key: %v", err)
 	}
@@ -228,5 +295,35 @@ func TestStockReceipts(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_receipts r LEFT JOIN stock_movements m ON m.id = r.movement_id
 		WHERE r.product_id = $1 AND (m.id IS NULL OR m.change <> r.units OR m.balance <> r.stock_before + r.units)`, p.ID).Scan(&mismatched); err != nil || mismatched != 0 {
 		t.Fatalf("receipts without a matching movement: %d %v", mismatched, err)
+	}
+
+	// One key sent for two products at once receives exactly one of them;
+	// the other is refused, never reported as received.
+	colaBefore, _, _, _ := state()
+	teaBefore, _, _ := teaState()
+	crossErrs := make([]error, 2)
+	for i, pid := range []int{p.ID, tea.ID} {
+		wg.Add(1)
+		go func(i, pid int) {
+			defer wg.Done()
+			_, crossErrs[i] = repository.ReceiveStock(ctx, pool, ws, pid, repository.ReceiptInput{Packs: 1, Key: "receipt-key-crossrace"}, owner.User)
+		}(i, pid)
+	}
+	wg.Wait()
+	ok, used := 0, 0
+	for _, err := range crossErrs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, repository.ErrReceiptKeyUsed):
+			used++
+		default:
+			t.Fatalf("cross-product race: %v", err)
+		}
+	}
+	colaAfter, _, _, _ := state()
+	teaAfter, _, _ := teaState()
+	if ok != 1 || used != 1 || (colaAfter-colaBefore)+(teaAfter-teaBefore) != 1 {
+		t.Fatalf("cross-product race: ok %d refused %d, Cola %d→%d, Tea %d→%d", ok, used, colaBefore, colaAfter, teaBefore, teaAfter)
 	}
 }

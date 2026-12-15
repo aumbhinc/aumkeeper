@@ -1,2 +1,2 @@
 -- Stock movements and product costs stay; only the receipt detail goes.
-DROP TABLE stock_receipts;
+DROP TABLE IF EXISTS stock_receipts;

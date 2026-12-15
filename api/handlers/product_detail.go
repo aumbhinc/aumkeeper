@@ -272,11 +272,19 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	case "stock":
 		v.Notice = "Stock updated."
 	case "received", "received-again":
-		v.Notice = "Delivery received."
+		// Say a delivery was received only when its receipt is this
+		// product's, in this workspace.
 		if h.Locations != nil {
-			rid, _ := strconv.ParseInt(r.URL.Query().Get("receipt"), 10, 64)
-			if rc, err := repository.ReceiptByID(r.Context(), h.Locations, ws, p.ID, rid); err == nil {
-				v.Receipt = receiptView(rc, p, v.CanPrice, r.URL.Query().Get("msg") == "received-again")
+			rid, err := strconv.ParseInt(r.URL.Query().Get("receipt"), 10, 64)
+			if err == nil && rid > 0 {
+				rc, err := repository.ReceiptByID(r.Context(), h.Locations, ws, p.ID, rid)
+				switch {
+				case err == nil:
+					v.Notice = "Delivery received."
+					v.Receipt = receiptView(rc, p, v.CanPrice, r.URL.Query().Get("msg") == "received-again")
+				case !errors.Is(err, repository.ErrNotFound):
+					log.Printf("read receipt %d: %v", rid, err)
+				}
 			}
 		}
 	case "online":
@@ -621,6 +629,8 @@ func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, i
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Enter the cost as an amount, like 12.50, or leave it blank.")
 	case errors.Is(err, repository.ErrReceiptText):
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "Keep the reference under 80 characters and the note under 500.")
+	case errors.Is(err, repository.ErrReceiptKeyUsed):
+		h.detail(w, r, id, http.StatusConflict, nil, "stock", "This form was already used to receive another product, so nothing was added. Check the stock history, then try again.")
 	case errors.Is(err, repository.ErrReceiptKey):
 		h.detail(w, r, id, http.StatusBadRequest, nil, "stock", "The page was out of date. Check the stock history, then try again.")
 	default:

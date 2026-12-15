@@ -58,6 +58,10 @@ var (
 	ErrReceiptCost     = errors.New("receipt cost is out of range")
 	ErrReceiptText     = errors.New("receipt reference or note is too long")
 	ErrReceiptKey      = errors.New("receipt form key is missing or malformed")
+	// ErrReceiptKeyUsed: the form key already recorded a delivery of
+	// another product. Nothing is received, and the other product's
+	// receipt is never reported as this one.
+	ErrReceiptKeyUsed = errors.New("receipt form key was used for another product")
 )
 
 // MaxReceiptUnits caps one delivery, in single units.
@@ -91,7 +95,7 @@ func ReceiveStock(ctx context.Context, pool *pgxpool.Pool, ws, productID int, in
 	rc, err := ReceiveStockTx(ctx, tx, ws, productID, in, by)
 	if errors.Is(err, errReceiptRace) {
 		_ = tx.Rollback(ctx)
-		return ReceiptByKey(ctx, pool, ws, in.Key)
+		return priorReceipt(ctx, pool, ws, productID, in.Key)
 	}
 	if err != nil {
 		return Receipt{}, err
@@ -102,7 +106,7 @@ func ReceiveStock(ctx context.Context, pool *pgxpool.Pool, ws, productID int, in
 	if err := tx.Commit(ctx); err != nil {
 		var pgErr interface{ SQLState() string }
 		if errors.As(err, &pgErr) && pgErr.SQLState() == "23505" {
-			return ReceiptByKey(ctx, pool, ws, in.Key)
+			return priorReceipt(ctx, pool, ws, productID, in.Key)
 		}
 		return Receipt{}, fmt.Errorf("commit: %w", err)
 	}
@@ -137,6 +141,9 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	}
 	// With the product locked, an earlier receipt with this key is visible.
 	if prior, err := receiptBy(ctx, tx, ws, `r.request_key = $2`, in.Key); err == nil {
+		if prior.ProductID != productID {
+			return Receipt{}, ErrReceiptKeyUsed
+		}
 		prior.Duplicate = true
 		return prior, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -267,6 +274,20 @@ func receiptBy(ctx context.Context, q querier, ws int, where string, arg any) (R
 		rc.MovementID = *movement
 	}
 	rc.StockAfter = rc.StockBefore + rc.Units
+	return rc, nil
+}
+
+// priorReceipt is the receipt a concurrent submission of the same key
+// recorded: a duplicate when it is this product's, ErrReceiptKeyUsed when
+// it is another product's.
+func priorReceipt(ctx context.Context, pool *pgxpool.Pool, ws, productID int, key string) (Receipt, error) {
+	rc, err := ReceiptByKey(ctx, pool, ws, key)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if rc.ProductID != productID {
+		return Receipt{}, ErrReceiptKeyUsed
+	}
 	return rc, nil
 }
 
