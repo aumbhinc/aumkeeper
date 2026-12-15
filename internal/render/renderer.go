@@ -1188,6 +1188,7 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1451,7 +1452,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=3" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, AumDrafting() && !data.Account.Store, endpoint)
 		body = body[i:]
 	}

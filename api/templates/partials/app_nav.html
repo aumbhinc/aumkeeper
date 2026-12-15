@@ -103,7 +103,7 @@ body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bott
     <a href="/orders"{{ if or (eq $a "orders") (eq $a "invoices") }} aria-current="page"{{ end }}>{{ icon "cart" }}Orders</a>
     <div class="appnav-h">Finance</div>
     {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/ledger"{{ if eq $a "ledger" }} aria-current="page"{{ end }}>{{ icon "bank" }}Ledger</a>{{ end }}
-    <a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>
+    {{ if or .Account.CanManageCash (not .Account.Email) }}<a href="/executive"{{ if eq $a "reports" }} aria-current="page"{{ end }}>{{ icon "chart" }}Reports</a>{{ end }}
     <div class="appnav-h">Settings</div>
     <a href="/team"{{ if eq $a "team" }} aria-current="page"{{ end }}>{{ icon "team" }}Team</a>
     <a href="/billing"{{ if eq $a "billing" }} aria-current="page"{{ end }}>{{ icon "card" }}Billing</a>

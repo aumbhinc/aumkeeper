@@ -1,5 +1,5 @@
 {{ define "site_css" }}
-<link rel="stylesheet" href="/static/css/tokens.css?v=b0ff713e">
+<link rel="stylesheet" href="/static/css/tokens.css?v=974f0894">
 <style>
 :root{
   --card:var(--bg); --muted:var(--text-muted); --faint:var(--field-border);
@@ -244,6 +244,7 @@ section.alt{background:var(--bg-2)}
       <a href="/features/customers"{{ if eq .Page "feature-customers" }} aria-current="page"{{ end }}>Customers</a>
       <a href="/features/staff"{{ if eq .Page "feature-staff" }} aria-current="page"{{ end }}>Staff</a>
       <a href="/#pricing">Pricing</a>
+      <a href="/about"{{ if eq .Page "about" }} aria-current="page"{{ end }}>About</a>
     </nav>
     <a class="btn ghost small" href="{{ if or (eq .Page "audiences") (eq .Page "sale-demo") }}/{{ end }}#start">Sign in</a>
   </div>
@@ -299,6 +300,7 @@ section.alt{background:var(--bg-2)}
             <li><a href="/demo">Try a sample sale</a></li>
             <li><a href="/tools/business-plan-generator">Business plan generator</a></li>
             <li><a href="/tools/profit-margin-calculator">Profit margin calculator</a></li>
+            <li><a href="/about"{{ if eq .Page "about" }} aria-current="page"{{ end }}>About AumKeeper</a></li>
             <li><a href="/help">Help</a></li>
           </ul>
         </div>
