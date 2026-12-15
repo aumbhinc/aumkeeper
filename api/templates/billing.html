@@ -33,6 +33,10 @@
         <p>Your subscription is active. Thank you for using AumKeeper.</p>
         {{ else if earlyAccess }}
         <p>AumKeeper is free during early access. Every feature is unlocked and there is nothing to pay. We'll email you before any pricing starts.</p>
+        {{ else if .IntroDaysLeft }}
+        <p>You're on Free, and your first month of Intelligent is included: {{ .IntroDaysLeft }} day{{ if ne .IntroDaysLeft 1 }}s{{ end }} left (ends {{ .IntroEndsOn }}). After that you stay on Free{{ with .IntelligentPrice }}, unless you choose Intelligent at {{ . }}{{ end }}. No card is needed and nothing is charged automatically. Everything you entered stays yours.</p>
+        {{ else if .OnFree }}
+        <p>You're on Free, forever. Everything you entered stays yours, and the work you do by hand keeps saving.{{ with .IntelligentPrice }} You can choose Intelligent at {{ . }} any time.{{ end }}</p>
         {{ else }}
         <p>You're on a free trial with everything unlocked: {{ .TrialDaysLeft }} day{{ if ne .TrialDaysLeft 1 }}s{{ end }} left (ends {{ .TrialEndsOn }}).{{ if not .CardSubscriptionOpen }} Subscribe any time; you won't lose anything you've entered.{{ end }}</p>
         {{ end }}
