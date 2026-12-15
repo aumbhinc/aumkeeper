@@ -1,0 +1,376 @@
+package memory
+
+// The memory store against a real database: tenant isolation, private
+// memories, roles, review, correction with provenance, deletion and
+// retention (#642). Skipped without TEST_DATABASE_URL; CI sets it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// memPool gives the test its own schema with every migration applied.
+func memPool(t *testing.T, schema string) *pgxpool.Pool {
+	t.Helper()
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE; CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		if c, err := pgxpool.New(context.Background(), dbURL); err == nil {
+			c.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+			c.Close()
+		}
+	})
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// biz is one business with an owner, an admin and a member.
+type biz struct {
+	ws                   int
+	owner, admin, member Actor
+}
+
+type memFixture struct {
+	pool  *pgxpool.Pool
+	store *Store
+	a, b  biz
+	now   time.Time
+}
+
+func newMemFixture(t *testing.T, schema string) *memFixture {
+	t.Helper()
+	ctx := context.Background()
+	pool := memPool(t, schema)
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	f := &memFixture{pool: pool, store: NewStore(pool), now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}
+	mk := func(name string) biz {
+		owner, err := accounts.UpsertUser(ctx, "owner@"+name+".example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := accounts.CreateWorkspace(ctx, owner.ID, "Owner", domain.Workspace{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := biz{ws: ws.ID, owner: Actor{WorkspaceID: ws.ID, UserID: owner.ID}}
+		for _, r := range []string{"admin", "member"} {
+			u, err := accounts.UpsertUser(ctx, r+"@"+name+".example")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`,
+				ws.ID, u.ID, r); err != nil {
+				t.Fatal(err)
+			}
+			if r == "admin" {
+				b.admin = Actor{WorkspaceID: ws.ID, UserID: u.ID}
+			} else {
+				b.member = Actor{WorkspaceID: ws.ID, UserID: u.ID}
+			}
+		}
+		return b
+	}
+	f.a, f.b = mk("alpha"), mk("bravo")
+	return f
+}
+
+func (f *memFixture) remember(t *testing.T, a Actor, n New) Memory {
+	t.Helper()
+	if n.Source == "" {
+		n.Source = SourcePerson
+	}
+	if n.Kind == "" {
+		n.Kind = KindPolicy
+	}
+	m, err := f.store.Remember(context.Background(), a, n, f.now)
+	if err != nil {
+		t.Fatalf("remember %q: %v", n.Content, err)
+	}
+	return m
+}
+
+func contents(ms []Memory) string {
+	var s []string
+	for _, m := range ms {
+		s = append(s, m.Content)
+	}
+	return strings.Join(s, "|")
+}
+
+// No call made as one business reads, changes or deletes another's
+// memory, even with a guessed id or a forged workspace.
+func TestMemoryCrossTenantIsolation(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_tenants")
+	secretA := f.remember(t, f.a.owner, New{Content: "Alpha supplier margin is 42%"})
+	privA := f.remember(t, f.a.member, New{Content: "Alpha member private note", Private: true})
+	f.remember(t, f.b.owner, New{Content: "Bravo opens at 8"})
+
+	for _, ms := range [][]Memory{
+		must(f.store.List(ctx, f.b.owner)),
+		must(f.store.Retrieve(ctx, f.b.owner, MaxRetrieve, f.now)),
+		must(f.store.List(ctx, f.b.member)),
+	} {
+		if got := contents(ms); strings.Contains(got, "Alpha") || got != "Bravo opens at 8" {
+			t.Fatalf("bravo sees %q", got)
+		}
+	}
+	for _, id := range []int64{secretA.ID, privA.ID} {
+		if _, err := f.store.Get(ctx, f.b.owner, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("get %d across tenants: %v", id, err)
+		}
+		if _, err := f.store.History(ctx, f.b.owner, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("history %d across tenants: %v", id, err)
+		}
+		if _, err := f.store.Correct(ctx, f.b.owner, id, "hijacked", f.now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("correct %d across tenants: %v", id, err)
+		}
+		if _, err := f.store.Confirm(ctx, f.b.owner, id, f.now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("confirm %d across tenants: %v", id, err)
+		}
+		if _, err := f.store.Forget(ctx, f.b.owner, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("forget %d across tenants: %v", id, err)
+		}
+	}
+	// A forged actor: bravo's owner claiming alpha's workspace is not a
+	// member there.
+	forged := Actor{WorkspaceID: f.a.ws, UserID: f.b.owner.UserID}
+	if _, err := f.store.List(ctx, forged); !errors.Is(err, ErrDenied) {
+		t.Errorf("list with forged workspace: %v", err)
+	}
+	if _, err := f.store.Remember(ctx, forged, New{Kind: KindPolicy, Content: "planted", Source: SourcePerson}, f.now); !errors.Is(err, ErrDenied) {
+		t.Errorf("remember with forged workspace: %v", err)
+	}
+	if _, err := f.store.ForgetPerson(ctx, f.b.owner, f.a.member.UserID); err != nil {
+		t.Fatal(err)
+	}
+	// Alpha's data is untouched.
+	got := contents(must(f.store.List(ctx, f.a.member)))
+	if got != "Alpha member private note|Alpha supplier margin is 42%" {
+		t.Fatalf("alpha's memories changed: %q", got)
+	}
+	var planted int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM aum_memories WHERE content IN ('hijacked', 'planted')`).Scan(&planted); err != nil || planted != 0 {
+		t.Fatalf("cross-tenant write landed: %d, %v", planted, err)
+	}
+}
+
+// Private memories are seen only by their person, even by the owner.
+func TestMemoryPrivateToPerson(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_private")
+	p := f.remember(t, f.a.member, New{Kind: KindPreference, Content: "Call me Sam", Private: true})
+	shared := f.remember(t, f.a.owner, New{Content: "No discounts above 20%"})
+
+	if got := contents(must(f.store.Retrieve(ctx, f.a.member, 0, f.now))); got != "No discounts above 20%|Call me Sam" {
+		t.Fatalf("member retrieves %q", got)
+	}
+	for _, other := range []Actor{f.a.owner, f.a.admin} {
+		if got := contents(must(f.store.Retrieve(ctx, other, 0, f.now))); got != "No discounts above 20%" {
+			t.Fatalf("user %d retrieves %q", other.UserID, got)
+		}
+		if _, err := f.store.Get(ctx, other, p.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("user %d reads another's private memory: %v", other.UserID, err)
+		}
+		if _, err := f.store.Forget(ctx, other, p.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("user %d forgets another's private memory: %v", other.UserID, err)
+		}
+	}
+	if m := must(f.store.Get(ctx, f.a.member, shared.ID)); m.Private() {
+		t.Fatal("shared memory reported as private")
+	}
+}
+
+// Members cannot write business-wide memory; owners and admins can. A
+// removed member loses access at once.
+func TestMemoryRoles(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_roles")
+	if _, err := f.store.Remember(ctx, f.a.member, New{Kind: KindPolicy, Content: "Free shipping", Source: SourcePerson}, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("member wrote shared memory: %v", err)
+	}
+	fromAdmin := f.remember(t, f.a.admin, New{Content: "Close at 6 on Fridays"})
+	if _, err := f.store.Correct(ctx, f.a.member, fromAdmin.ID, "Close at 9", f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("member corrected shared memory: %v", err)
+	}
+	if _, err := f.store.Forget(ctx, f.a.member, fromAdmin.ID); !errors.Is(err, ErrDenied) {
+		t.Fatalf("member forgot shared memory: %v", err)
+	}
+	if _, err := f.store.ForgetPerson(ctx, f.a.admin, f.a.member.UserID); !errors.Is(err, ErrDenied) {
+		t.Fatalf("admin erased another person's memories: %v", err)
+	}
+	f.remember(t, f.a.member, New{Content: "My shift notes", Private: true})
+	if _, err := f.pool.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`,
+		f.a.ws, f.a.member.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Retrieve(ctx, f.a.member, 0, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("removed member still retrieves: %v", err)
+	}
+	if _, err := f.store.Remember(ctx, f.a.member, New{Kind: KindPolicy, Content: "x", Source: SourcePerson, Private: true}, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("removed member still writes: %v", err)
+	}
+	if _, err := f.store.Retrieve(ctx, Actor{}, 0, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("empty actor: %v", err)
+	}
+}
+
+// What Aum proposes is reviewable but unused until a person confirms it.
+// A correction keeps the old version as provenance; forgetting deletes the
+// whole chain.
+func TestMemoryReviewCorrectForget(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_review")
+	prop := f.remember(t, f.a.member, New{Kind: KindObjective, Content: "Grow online sales 10%", Source: SourceAum,
+		SourceRef: "conversation:17"})
+	if prop.Status != StatusProposed || prop.Private() || prop.CreatedBy != f.a.member.UserID {
+		t.Fatalf("proposal = %+v", prop)
+	}
+	if got := contents(must(f.store.Retrieve(ctx, f.a.owner, 0, f.now))); got != "" {
+		t.Fatalf("unconfirmed proposal retrieved: %q", got)
+	}
+	if got := contents(must(f.store.List(ctx, f.a.owner))); got != "Grow online sales 10%" {
+		t.Fatalf("proposal not listed for review: %q", got)
+	}
+	if _, err := f.store.Confirm(ctx, f.a.member, prop.ID, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatalf("member confirmed shared memory: %v", err)
+	}
+	conf := must(f.store.Confirm(ctx, f.a.owner, prop.ID, f.now.Add(time.Minute)))
+	if conf.Status != StatusActive {
+		t.Fatalf("confirm: %+v", conf)
+	}
+
+	later := f.now.Add(time.Hour)
+	fixed := must(f.store.Correct(ctx, f.a.owner, prop.ID, "Grow online sales 15%", later))
+	if fixed.Supersedes != prop.ID || fixed.Source != SourcePerson || fixed.SourceRef != "conversation:17" ||
+		fixed.CreatedBy != f.a.owner.UserID || fixed.Kind != KindObjective {
+		t.Fatalf("correction provenance = %+v", fixed)
+	}
+	if _, err := f.store.Correct(ctx, f.a.owner, prop.ID, "again", later); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("corrected a superseded version: %v", err)
+	}
+	if got := contents(must(f.store.Retrieve(ctx, f.a.owner, 0, later))); got != "Grow online sales 15%" {
+		t.Fatalf("after correction retrieves %q", got)
+	}
+	fixed2 := must(f.store.Correct(ctx, f.a.admin, fixed.ID, "Grow online sales 20%", later.Add(time.Minute)))
+	hist := must(f.store.History(ctx, f.a.member, fixed2.ID))
+	if got := contents(hist); got != "Grow online sales 20%|Grow online sales 15%|Grow online sales 10%" {
+		t.Fatalf("history = %q", got)
+	}
+	if hist[2].Source != SourceAum || hist[1].Status != StatusSuperseded {
+		t.Fatalf("history provenance lost: %+v", hist)
+	}
+
+	n, err := f.store.Forget(ctx, f.a.owner, fixed2.ID)
+	if err != nil || n != 3 {
+		t.Fatalf("forget deleted %d, %v; want the 3 versions", n, err)
+	}
+	var left int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM aum_memories WHERE workspace_id = $1`, f.a.ws).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d rows left after forget, %v", left, err)
+	}
+	if _, err := f.store.Correct(ctx, f.a.owner, fixed2.ID, "x", later); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("correct after forget: %v", err)
+	}
+}
+
+// Expired memories are not retrieved and the retention job deletes them;
+// erasing a person removes only their private memories.
+func TestMemoryRetentionAndErasure(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_retention")
+	soon := f.now.Add(24 * time.Hour)
+	f.remember(t, f.a.owner, New{Content: "Holiday hours this week", ExpiresAt: &soon})
+	f.remember(t, f.a.owner, New{Content: "Permanent policy"})
+	f.remember(t, f.b.owner, New{Content: "Bravo promo", ExpiresAt: &soon})
+	f.remember(t, f.a.member, New{Content: "Member note one", Private: true})
+	f.remember(t, f.a.member, New{Kind: KindProject, Content: "Member note two", Private: true})
+	f.remember(t, f.a.admin, New{Content: "Admin note", Private: true})
+
+	after := soon.Add(time.Second)
+	if got := contents(must(f.store.Retrieve(ctx, f.a.owner, 0, after))); got != "Permanent policy" {
+		t.Fatalf("expired memory retrieved: %q", got)
+	}
+	n, err := f.store.PurgeExpired(ctx, after)
+	if err != nil || n != 2 {
+		t.Fatalf("purge removed %d, %v; want 2", n, err)
+	}
+	if n, err := f.store.PurgeExpired(ctx, after); err != nil || n != 0 {
+		t.Fatalf("second purge removed %d, %v", n, err)
+	}
+
+	if n, err := f.store.ForgetPerson(ctx, f.a.owner, f.a.member.UserID); err != nil || n != 2 {
+		t.Fatalf("owner erased %d, %v; want 2", n, err)
+	}
+	if n, err := f.store.ForgetPerson(ctx, f.a.admin, f.a.admin.UserID); err != nil || n != 1 {
+		t.Fatalf("admin erased own %d, %v; want 1", n, err)
+	}
+	if got := contents(must(f.store.List(ctx, f.a.owner))); got != "Permanent policy" {
+		t.Fatalf("left after erasure: %q", got)
+	}
+}
+
+// Retrieval is capped, and a full workspace refuses new memories.
+func TestMemoryLimits(t *testing.T) {
+	ctx := context.Background()
+	f := newMemFixture(t, "aum_memory_limits")
+	if _, err := f.pool.Exec(ctx, `INSERT INTO aum_memories (workspace_id, kind, content, source, created_by, created_at)
+		SELECT $1, 'outcome', 'note ' || g, 'person', $2, $3::timestamptz + g * interval '1 second'
+		FROM generate_series(1, $4::int) g`, f.a.ws, f.a.owner.UserID, f.now, MaxPerWorkspace-1); err != nil {
+		t.Fatal(err)
+	}
+	ms := must(f.store.Retrieve(ctx, f.a.owner, 1000, f.now.Add(time.Hour)))
+	if len(ms) != MaxRetrieve || ms[0].Content != fmt.Sprintf("note %d", MaxPerWorkspace-1) {
+		t.Fatalf("retrieved %d, first %q", len(ms), ms[0].Content)
+	}
+	if got := len(must(f.store.Retrieve(ctx, f.a.owner, 0, f.now.Add(time.Hour)))); got != DefaultRetrieve {
+		t.Fatalf("default retrieve %d", got)
+	}
+	f.remember(t, f.a.owner, New{Content: "the last one"})
+	if _, err := f.store.Remember(ctx, f.a.owner, New{Kind: KindPolicy, Content: "one too many", Source: SourcePerson}, f.now); !errors.Is(err, ErrFull) {
+		t.Fatalf("full workspace accepted: %v", err)
+	}
+	// Another business is not affected by alpha's count.
+	f.remember(t, f.b.owner, New{Content: "bravo still has room"})
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
