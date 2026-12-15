@@ -867,7 +867,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}
-	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
+	ledgerPage := handlers.NewLedgerHandler(renderer, ledgerService)
+	if pool != nil {
+		ledgerPage = ledgerPage.WithBooks(repository.NewBooksLock(repository.New(pool)))
+	}
+	ledgerHandler := protect(ledgerPage)
 	mux.Handle("/ledger", ledgerHandler)
 	mux.Handle("/ledger/", ledgerHandler)
 	var drawerStore handlers.CashDrawerStore

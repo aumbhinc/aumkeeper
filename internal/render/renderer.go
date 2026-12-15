@@ -283,6 +283,24 @@ type LedgerView struct {
 	Form              LedgerForm
 	IncomeCategories  []string
 	ExpenseCategories []string
+
+	// Books is the close-the-books panel (#587), shown to the owner only.
+	Books BooksLockView
+}
+
+// BooksLockView is the owner's "Close books through" panel.
+type BooksLockView struct {
+	Show          bool
+	Closed        bool
+	ClosedThrough string // YYYY-MM-DD
+	ClosedLabel   string
+	MaxDate       string // latest date the books can be closed through (today)
+	History       []BooksLockRow
+}
+
+// BooksLockRow is one close or reopen.
+type BooksLockRow struct {
+	When, What, Reason string
 }
 
 // LedgerRow is one ledger line.

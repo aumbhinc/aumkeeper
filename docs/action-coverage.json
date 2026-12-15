@@ -643,6 +643,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /ledger/close-books",
+      "surface": "form",
+      "route": "/ledger/",
+      "job": "daily-reconciliation",
+      "service": "repository.BooksLock",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner closes the books through a date (#587)."
+    },
+    {
+      "key": "POST /ledger/reopen-books",
+      "surface": "form",
+      "route": "/ledger/",
+      "job": "daily-reconciliation",
+      "service": "repository.BooksLock",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner reopens the books with a reason, recorded (#587)."
+    },
+    {
       "key": "POST /ledger/{}/delete",
       "surface": "form",
       "route": "/ledger/",
