@@ -236,8 +236,9 @@ func TestPickupMailQueue(t *testing.T) {
 	// Cancelling drops the queued confirmation and queues a cancellation.
 	fifth := place("f", "fi@example.test")
 	now = time.Now().Add(time.Second)
-	orders := repository.NewOrderRepository(repository.New(pool))
-	if err := orders.SetStatus(ctx, ws.ID, fifth.ID, domain.OrderStatusCancelled); err != nil {
+	if _, err := repo.Transition(ctx, ws.ID, fifth.ID, repository.PickupAction{
+		Action: "decline", Version: 0, EventKey: "queue-decline-fifth-0001", Reason: "Closed today", Actor: owner,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, _ := state(fifth.ID, repository.PickupEventReceived); status != "suppressed" {

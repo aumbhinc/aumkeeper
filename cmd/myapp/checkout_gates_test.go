@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -369,7 +370,13 @@ func TestGuestCheckoutReleaseGates(t *testing.T) {
 		`, task.ID).Scan(&stepCount, &first); err != nil || stepCount != 5 || first != "Pick 1 × Tea" {
 			t.Fatalf("got %d steps starting with %q (%v)", stepCount, first, err)
 		}
-		if err := orderRepo.SetStatus(ctx, ownerB.Workspace.ID, task.PickupOrderID, domain.OrderStatusCancelled); err != nil {
+		// Online pickups are cancelled by declining them (#760).
+		if err := orderRepo.SetStatus(ctx, ownerB.Workspace.ID, task.PickupOrderID, domain.OrderStatusCancelled); !errors.Is(err, repository.ErrPickupDeclineRequired) {
+			t.Fatalf("cancel outside the decline contract: %v", err)
+		}
+		if _, err := repository.NewPickupWorkflowRepository(repos).Transition(ctx, ownerB.Workspace.ID, task.PickupOrderID, repository.PickupAction{
+			Action: "decline", Version: 0, EventKey: "checkout-gates-decline-0001", Reason: "Out of tea", Actor: ownerB.User,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		cancelled, err := tasks.Get(ctx, ownerB.Workspace.ID, task.ID)

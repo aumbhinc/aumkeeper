@@ -271,16 +271,183 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	apply(office, paid.ID, "collect", "")
 	requireQueue("Paid buyer", "No balance due", "View invoice")
 
+	// Cancelling an online pickup from Orders follows the decline contract
+	// (#760): owners and admins only, a reason the customer sees, and a
+	// stable event ID so a repeated submit changes nothing.
 	cancelled := place(strings.Repeat("c", 32), "Cancelled buyer", "cancelled@example.test")
 	apply(office, cancelled.ID, "accept", "", "estimate", "15")
-	apply(office, cancelled.ID, "prepare", "")
-
 	cancelledPath := "/orders/" + strconv.Itoa(cancelled.ID) + "/status"
-	office.expect(http.MethodPost, cancelledPath, url.Values{"status": {"cancelled"}}, "/orders", "done", "cancelled")
+	pickupState := func(id int) string {
+		t.Helper()
+		var v string
+		if err := pool.QueryRow(ctx, `SELECT o.status || ' ' || p.stage || ' v' || p.version || ' ' ||
+			(SELECT count(*) FROM pickup_events e WHERE e.order_id = o.id) || ' ' || (SELECT stock_quantity FROM products WHERE id = $2)
+			FROM orders o JOIN pickup_workflows p ON p.order_id = o.id WHERE o.id = $1`, id, p.ID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	ordersAs := func(acct domain.Account) http.Handler {
+		return asAccount(acct, handlers.NewOrdersHandler(render.NewRenderer(loadTemplates(t), false),
+			services.NewOrderService(repository.NewOrderRepository(repos), nil), nil, nil, time.UTC).
+			WithPickups(repository.NewPickupWorkflowRepository(repos)))
+	}
+	cancelForm := url.Values{"status": {"cancelled"}, "version": {"1"}, "event": {"orders-cancel-event-0001"}, "reason": {"Out of beans today"}}
+	before := pickupState(cancelled.ID) // open accepted v1, 1 event
+	memberReq := httptest.NewRequest(http.MethodPost, cancelledPath, strings.NewReader(cancelForm.Encode()))
+	memberReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	memberRec := httptest.NewRecorder()
+	ordersAs(member).ServeHTTP(memberRec, memberReq)
+	if memberRec.Code != http.StatusForbidden || pickupState(cancelled.ID) != before {
+		t.Fatalf("member cancel of an online pickup: %d, %s (was %s)", memberRec.Code, pickupState(cancelled.ID), before)
+	}
+	noReason := url.Values{"status": {"cancelled"}, "version": {"1"}, "event": {"orders-cancel-event-0002"}}
+	office.expect(http.MethodPost, cancelledPath, noReason, "/orders", "error", "pickup-reason")
+	office.expect(http.MethodPost, cancelledPath, url.Values{"status": {"cancelled"}}, "/orders", "error", "pickup-stage") // no version or event ID: an old page
+	if pickupState(cancelled.ID) != before {
+		t.Fatalf("refused cancel changed the order: %s (was %s)", pickupState(cancelled.ID), before)
+	}
+	office.expect(http.MethodPost, cancelledPath, cancelForm, "/orders", "done", "cancelled")
+	afterCancel := pickupState(cancelled.ID)
+	if !strings.HasPrefix(afterCancel, "cancelled declined v2 2 ") {
+		t.Fatalf("after owner cancel: %s", afterCancel)
+	}
+	var lastAction, lastReason, lastActor string
+	if err := pool.QueryRow(ctx, `SELECT action || ' ' || from_stage || '>' || to_stage, reason, actor_label FROM pickup_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1`,
+		cancelled.ID).Scan(&lastAction, &lastReason, &lastActor); err != nil || lastAction != "decline accepted>declined" ||
+		lastReason != "Out of beans today" || lastActor != owner.User.Email {
+		t.Fatalf("decline history: %q %q %q (%v)", lastAction, lastReason, lastActor, err)
+	}
+	// Replaying the same submit is idempotent: same answer, nothing moves.
+	office.expect(http.MethodPost, cancelledPath, cancelForm, "/orders", "done", "cancelled")
+	if pickupState(cancelled.ID) != afterCancel {
+		t.Fatalf("replayed cancel changed the order: %s (was %s)", pickupState(cancelled.ID), afterCancel)
+	}
+	statusToken, err := repository.IssuePickupStatusLink(ctx, pool, ws, cancelled.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusPage := shopper.page(handlers.PickupStatusPath("coffee-shop", statusToken))
+	if !strings.Contains(statusPage, "Out of beans today") || strings.Contains(statusPage, "Cancelled from Orders") {
+		t.Fatal("the customer status page should give the store's reason")
+	}
 	apply(office, cancelled.ID, "ready", "changed")
 	requireQueue("No pickups are waiting.", "Cancelled buyer", "Cancelled")
 	storedProduct, err := repository.NewProductRepository(repos).Get(ctx, ws, p.ID)
 	if err != nil || storedProduct.StockQuantity != 2 {
 		t.Fatalf("stock after two handoffs and a cancellation: %+v, %v", storedProduct, err)
+	}
+
+	// No-shows (#530): before the handoff an owner can still decline a
+	// preparing or ready order, which puts its stock back exactly once.
+	// Members can't; an invoiced or collected order is refused.
+	memberCancel := func(id int, form url.Values) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/orders/"+strconv.Itoa(id)+"/status", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		ordersAs(member).ServeHTTP(rec, req)
+		return rec.Code
+	}
+	lastStep := func(id int) string {
+		t.Helper()
+		var v string
+		if err := pool.QueryRow(ctx, `SELECT action || ' ' || from_stage || '>' || to_stage || ' ' || reason || ' ' || actor_label
+			FROM pickup_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	customerSees := func(id int, reason string) {
+		t.Helper()
+		token, err := repository.IssuePickupStatusLink(ctx, pool, ws, id, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page := shopper.page(handlers.PickupStatusPath("coffee-shop", token)); !strings.Contains(page, html.EscapeString(reason)) {
+			t.Errorf("order %d: the customer status page should give the reason %q", id, reason)
+		}
+	}
+	const noShow = "Customer didn't collect"
+
+	late := place(strings.Repeat("l", 32), "Late buyer", "late@example.test")
+	apply(office, late.ID, "accept", "", "estimate", "15")
+	apply(office, late.ID, "prepare", "")
+	held := pickupState(late.ID)
+	if held != "open preparing v2 2 1" {
+		t.Fatalf("preparing order: %s", held)
+	}
+	latePath := "/orders/" + strconv.Itoa(late.ID) + "/status"
+	lateForm := url.Values{"status": {"cancelled"}, "version": {"2"}, "event": {"orders-cancel-event-0003"}, "reason": {noShow}}
+	if code := memberCancel(late.ID, lateForm); code != http.StatusForbidden || pickupState(late.ID) != held {
+		t.Fatalf("member cancel while preparing: %d, %s (was %s)", code, pickupState(late.ID), held)
+	}
+	office.expect(http.MethodPost, latePath, lateForm, "/orders", "done", "cancelled")
+	if got := pickupState(late.ID); got != "cancelled declined v3 3 2" {
+		t.Fatalf("owner decline while preparing: %s, want stock back to 2", got)
+	}
+	if got := lastStep(late.ID); got != "decline preparing>declined "+noShow+" "+owner.User.Email {
+		t.Errorf("history: %q", got)
+	}
+	customerSees(late.ID, noShow)
+	office.expect(http.MethodPost, latePath, lateForm, "/orders", "done", "cancelled") // replay
+	if got := pickupState(late.ID); got != "cancelled declined v3 3 2" {
+		t.Fatalf("replayed decline changed the order: %s", got)
+	}
+	// A form ID already spent on another step is "already used", not "changed".
+	var prepareKey string
+	if err := pool.QueryRow(ctx, `SELECT event_key FROM pickup_events WHERE order_id = $1 AND action = 'prepare'`, late.ID).Scan(&prepareKey); err != nil {
+		t.Fatal(err)
+	}
+	office.expect(http.MethodPost, latePath, url.Values{"status": {"cancelled"}, "version": {"2"}, "event": {prepareKey}, "reason": {noShow}},
+		"/orders", "error", "pickup-reused")
+	if got := pickupState(late.ID); got != "cancelled declined v3 3 2" {
+		t.Fatalf("reused form ID changed the order: %s", got)
+	}
+
+	// Ready: declined from the pickup queue, which now offers Decline there.
+	readyOrder := place(strings.Repeat("r", 32), "Ready buyer", "ready@example.test")
+	apply(office, readyOrder.ID, "accept", "", "estimate", "15")
+	apply(office, readyOrder.ID, "prepare", "")
+	apply(office, readyOrder.ID, "ready", "")
+	if !strings.Contains(requireQueue("Ready buyer", "Customer didn"), `value="decline"`) {
+		t.Fatal("the queue should offer Decline for a ready order")
+	}
+	readyHeld := pickupState(readyOrder.ID)
+	if code := memberCancel(readyOrder.ID, url.Values{"status": {"cancelled"}, "version": {"3"}, "event": {"orders-cancel-event-0004"}, "reason": {noShow}}); code != http.StatusForbidden ||
+		pickupState(readyOrder.ID) != readyHeld {
+		t.Fatalf("member cancel while ready: %d, %s (was %s)", code, pickupState(readyOrder.ID), readyHeld)
+	}
+	apply(office, readyOrder.ID, "decline", "", "reason", noShow)
+	if got := pickupState(readyOrder.ID); got != "cancelled declined v4 4 2" {
+		t.Fatalf("owner decline while ready: %s, want stock back to 2", got)
+	}
+	if got := lastStep(readyOrder.ID); got != "decline ready>declined "+noShow+" "+owner.User.Email {
+		t.Errorf("history: %q", got)
+	}
+	customerSees(readyOrder.ID, noShow)
+
+	// Invoiced: refused, nothing moves (no money moves in a decline).
+	billed := place(strings.Repeat("b", 32), "Billed buyer", "billed@example.test")
+	apply(office, billed.ID, "accept", "", "estimate", "15")
+	apply(office, billed.ID, "prepare", "")
+	apply(office, billed.ID, "ready", "")
+	if _, err := invoices.CreateInvoice(ctx, ws, billed.ID); err != nil {
+		t.Fatal(err)
+	}
+	billedHeld := pickupState(billed.ID)
+	office.expect(http.MethodPost, "/orders/"+strconv.Itoa(billed.ID)+"/status",
+		url.Values{"status": {"cancelled"}, "version": {"3"}, "event": {"orders-cancel-event-0005"}, "reason": {noShow}}, "/orders", "error", "invoiced")
+	apply(office, billed.ID, "decline", "invoiced", "reason", noShow)
+	if got := pickupState(billed.ID); got != billedHeld || got != "open ready v3 3 1" {
+		t.Fatalf("invoiced decline changed the order: %s (was %s)", got, billedHeld)
+	}
+
+	// Collected is final.
+	collected := pickupState(paid.ID)
+	office.expect(http.MethodPost, "/orders/"+strconv.Itoa(paid.ID)+"/status",
+		url.Values{"status": {"cancelled"}, "version": {"4"}, "event": {"orders-cancel-event-0006"}, "reason": {noShow}}, "/orders", "error", "pickup-stage")
+	if got := pickupState(paid.ID); got != collected || !strings.HasPrefix(got, "fulfilled collected v4 4 ") {
+		t.Fatalf("collected order changed: %s (was %s)", got, collected)
 	}
 }
