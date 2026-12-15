@@ -59,9 +59,41 @@ type screen struct {
 	// filling a form, pressing keys and so on.
 	Steps []chromedp.Action
 	Note  string // what the picture shows, for reviewers
+	// Widths names the widths to capture (see screenshotWidths). Empty means
+	// the three default widths; the 1440px width is only taken by screens
+	// that list it, which keeps the run short (#700 asks for it on the
+	// public pages).
+	Widths []string
 }
 
-// shot is one captured picture, as listed in manifest.json.
+const wideDesktop = "desktop-1440"
+
+// wants reports whether the screen is captured at the named width.
+func (s screen) wants(width string) bool {
+	if len(s.Widths) == 0 {
+		return width != wideDesktop
+	}
+	for _, w := range s.Widths {
+		if w == width {
+			return true
+		}
+	}
+	return false
+}
+
+// publicWidths is every width, for the public marketing pages (#700).
+var publicWidths = []string{"desktop", "mobile", "mobile-dark", wideDesktop}
+
+// screenshotCommit is the commit the pictures were made from: GITHUB_SHA in
+// CI, "local" otherwise.
+func screenshotCommit() string {
+	if sha := strings.TrimSpace(os.Getenv("GITHUB_SHA")); sha != "" {
+		return sha
+	}
+	return "local"
+}
+
+// shot is one captured picture, as listed in manifest.json (under "shots").
 type shot struct {
 	Screen  string `json:"screen"`
 	Group   string `json:"group"`
@@ -84,6 +116,8 @@ var screenshotWidths = []struct {
 	// Pages with class="dark-ready" switch to the dark tokens (issue 147);
 	// the rest stay light, which the pictures make easy to spot.
 	{"mobile-dark", 390, 844, true, true},
+	// The width #700 audits desktop pages at.
+	{wideDesktop, 1440, 900, false, false},
 }
 
 func TestScreenshots(t *testing.T) {
@@ -131,9 +165,16 @@ func TestScreenshots(t *testing.T) {
 	allocCtx, cancelAlloc := chromeAllocator(ctx, os.Getenv("CHROME_PATH"), chromedp.Flag("hide-scrollbars", true))
 	defer cancelAlloc()
 
+	// The public pages are the audit test's routes (the sitemap and /help),
+	// so a page added to the sitemap is photographed without editing this
+	// file.
+	screens := screenshotScreens(base, publicPageRoutes(t, base))
 	var shots []shot
 	for _, width := range screenshotWidths {
-		for _, sc := range screenshotScreens(base) {
+		for _, sc := range screens {
+			if !sc.wants(width.Name) {
+				continue
+			}
 			t.Run(width.Name+"/"+sc.Name, func(t *testing.T) {
 				// A fresh browser per screen, so cookies (sign-in, cart)
 				// never leak from one screen to the next.
@@ -177,6 +218,9 @@ func TestScreenshots(t *testing.T) {
 					t.Fatalf("ended on %s, want %s (redirect or error page)", location, want)
 				}
 				heading = strings.Join(strings.Fields(heading), " ")
+				if sc.Heading == "" && heading == "" {
+					t.Fatalf("%s has no <h1> (error page?)", sc.Path)
+				}
 				if !strings.Contains(strings.ToLower(heading), strings.ToLower(sc.Heading)) {
 					t.Fatalf("heading %q, want it to contain %q", heading, sc.Heading)
 				}
@@ -199,22 +243,26 @@ func TestScreenshots(t *testing.T) {
 }
 
 // screenshotScreens lists what to capture, grouped as in the #349 audit.
-func screenshotScreens(base string) []screen {
+//
+// publicRoutes are the public marketing routes from publicPageRoutes. Those
+// without a screen of their own below get one, named after the route, at
+// every width.
+func screenshotScreens(base string, publicRoutes []string) []screen {
 	submit := func(sel string) chromedp.Action {
 		return chromedp.ActionFunc(func(ctx context.Context) error {
 			return chromedp.Run(ctx, chromedp.Submit(sel, chromedp.ByQuery), chromedp.Sleep(300*time.Millisecond), chromedp.WaitReady("body"))
 		})
 	}
-	return []screen{
+	screens := []screen{
 		// Public site and tools.
-		{Name: "home", Group: "public", Path: "/", Heading: "Own your business"},
+		{Name: "home", Group: "public", Path: "/", Heading: "Own your business", Widths: publicWidths},
 		{Name: "home-keyboard-focus", Group: "public", Path: "/", Heading: "Own your business",
 			Steps: []chromedp.Action{chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab)},
 			Note:  "after pressing Tab three times: the focused link must be visible"},
-		{Name: "help", Group: "public", Path: "/help", Heading: "help"},
-		{Name: "about", Group: "public", Path: "/about", Heading: "Under control"},
-		{Name: "profit-margin-calculator", Group: "public", Path: "/tools/profit-margin-calculator", Heading: "margin"},
-		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea"},
+		{Name: "help", Group: "public", Path: "/help", Heading: "help", Widths: publicWidths},
+		{Name: "about", Group: "public", Path: "/about", Heading: "Under control", Widths: publicWidths},
+		{Name: "profit-margin-calculator", Group: "public", Path: "/tools/profit-margin-calculator", Heading: "margin", Widths: publicWidths},
+		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea", Widths: publicWidths},
 
 		// First run: signed in, no business yet.
 		{Name: "onboarding", Group: "onboarding", As: "fresh", Path: "/onboarding", Heading: "Set up your business"},
@@ -277,6 +325,18 @@ func screenshotScreens(base string) []screen {
 			},
 			Note: "a synthetic pickup order placed and confirmed"},
 	}
+	covered := map[string]bool{}
+	for _, sc := range screens {
+		covered[sc.Path] = true
+	}
+	for _, route := range publicRoutes {
+		if covered[route] {
+			continue
+		}
+		name := "public" + strings.ReplaceAll(strings.TrimSuffix(route, "/"), "/", "-")
+		screens = append(screens, screen{Name: name, Group: "public", Path: route, Widths: publicWidths})
+	}
+	return screens
 }
 
 // seedScreenshotData creates the made-up businesses and returns a session
@@ -387,7 +447,7 @@ var screenshotIndex = template.Must(template.New("index").Parse(`<!doctype html>
 figure{margin:0}figcaption{color:#555;margin-bottom:6px}
 img{border:1px solid #ccc;max-width:100%}.desktop img{width:640px}.mobile img{width:195px}</style></head>
 <body><h1>AumKeeper screens</h1>
-<p>Synthetic data only. Generated {{ .When }}. Screen inventory: issue #349.</p>
+<p>Synthetic data only. Commit {{ .Commit }}, generated {{ .When }}. Screen inventory: issue #349.</p>
 {{ range .Screens }}<h2 id="{{ .Name }}">{{ .Name }} <small>({{ .Group }})</small></h2>
 <p><code>{{ .URL }}</code> · heading: “{{ .Heading }}”{{ with .Note }} · {{ . }}{{ end }}</p>
 <div class="row">{{ range .Shots }}<figure class="{{ .Kind }}"><figcaption>{{ .Width }}px</figcaption>
@@ -396,7 +456,11 @@ img{border:1px solid #ccc;max-width:100%}.desktop img{width:640px}.mobile img{wi
 
 func writeScreenshotIndex(t *testing.T, out string, shots []shot) {
 	t.Helper()
-	b, err := json.MarshalIndent(shots, "", "  ")
+	b, err := json.MarshalIndent(struct {
+		Commit    string `json:"commit"`
+		Generated string `json:"generated"`
+		Shots     []shot `json:"shots"`
+	}{screenshotCommit(), time.Now().UTC().Format(time.RFC3339), shots}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,9 +495,10 @@ func writeScreenshotIndex(t *testing.T, out string, shots []shot) {
 	}
 	view := struct {
 		When    string
+		Commit  string
 		Alt     string
 		Screens []*group
-	}{When: time.Now().UTC().Format(time.RFC3339), Alt: "screenshot"}
+	}{When: time.Now().UTC().Format(time.RFC3339), Commit: screenshotCommit(), Alt: "screenshot"}
 	for _, n := range order {
 		view.Screens = append(view.Screens, byName[n])
 	}

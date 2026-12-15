@@ -1,6 +1,6 @@
 # Screenshots
 
-Repeatable desktop (1280px), phone (390px) and phone dark-mode screenshots of the main screens (#390), for design reviews against the screen inventory in #349.
+Repeatable desktop (1280px), phone (390px) and phone dark-mode screenshots (and, for the public pages, desktop at 1440px) of the main screens (#390), for design reviews against the screen inventory in #349.
 
 ## Get them
 
@@ -19,9 +19,11 @@ Without `SCREENSHOT_DIR` the test is skipped, so normal test runs don't need a b
 
 ## What it covers
 
-Public pages and tools, first-run onboarding, an owner with data and a brand-new owner with empty pages, a staff member, a form error (validation recovery), a keyboard focus state, and the online store from catalog through cart and checkout to a placed pickup order.
+Every public marketing page (the sitemap's routes plus `/help`, the same list `TestPublicPagesAudit` checks) at 1280, 1440, 390 and 390 dark, first-run onboarding, an owner with data and a brand-new owner with empty pages, a staff member, a form error (validation recovery), a keyboard focus state, and the online store from catalog through cart and checkout to a placed pickup order.
 
 Each screen lists the path it must end on and the heading it must show. A redirect, a sign-in page or an error page fails the run instead of producing a misleading picture.
+
+`manifest.json` in the artifact records the commit (`GITHUB_SHA` in CI, `local` otherwise), the time, and for every picture its route, width and file name. Check it before judging a picture: it says which build you are looking at.
 
 ## Data
 
@@ -29,4 +31,4 @@ Everything is synthetic: a made-up "Corner Shop" with `.example` and `.test` add
 
 ## Adding a screen
 
-Add an entry to `screenshotScreens` in `cmd/myapp/screenshots_test.go` with its path, who it is viewed as (`owner`, `empty`, `member`, `fresh` or nobody) and the heading it must show. Seed any extra records in `seedScreenshotData`.
+A new public page needs no entry here: add it to the sitemap and it is captured. For any other screen, add an entry to `screenshotScreens` in `cmd/myapp/screenshots_test.go` with its path, who it is viewed as (`owner`, `empty`, `member`, `fresh` or nobody) and the heading it must show. Seed any extra records in `seedScreenshotData`.

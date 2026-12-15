@@ -336,7 +336,7 @@ legend { padding: 0; font-weight: 650; }
 .commerce-stepper.is-empty button:first-child, .commerce-stepper.is-empty input { display: none; }
 .commerce-stepper.is-empty button { width: 100%; font-size: 1rem; }
 .commerce-cartbar[hidden] { display: none; }
-.commerce-lines .commerce-quantity { width: 8.5rem; align-self: center; }
+.commerce-lines .commerce-quantity { width: 9rem; align-self: center; }
 
 /* Keep each amount beside its label, even on the narrowest phone. */
 .commerce-totals div { flex-wrap: nowrap; }
