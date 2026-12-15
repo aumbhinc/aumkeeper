@@ -124,6 +124,7 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 		Lines    []assistant.SaleLine `json:"lines"`
 		Payment  string               `json:"payment"`
 		Customer string               `json:"customer"`
+		Quote    string               `json:"quote"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -138,7 +139,7 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		pv, err = h.Drafts.Cancel(ctx, ws, id, body.Version)
 	case "confirm":
-		pv, err = h.Drafts.Confirm(ctx, ws, id, body.Version, acct.User)
+		pv, err = h.Drafts.Confirm(ctx, ws, id, services.Approval{Version: body.Version, Quote: body.Quote, By: acct.User})
 	default:
 		http.NotFound(w, r)
 		return

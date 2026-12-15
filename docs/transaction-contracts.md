@@ -49,3 +49,14 @@ Reuse the [commercial release gate](commercial-release-gate.md) for first sale, 
 - [First cash sale](../cmd/myapp/first_sale_test.go) exercises the router, sale, invoice collection and reconciled reports. Include this path in the [#145 release evidence](https://github.com/aumbhinc/aumkeeper/issues/145).
 - [Financial reconciliation](../internal/repository/financial_reconciliation_integration_test.go) covers discounts, tax, split tenders, partial returns, historical cost and date-scoped totals. [Invoice collection](../internal/repository/invoice_payments_test.go) and [sale reversals](../internal/repository/sale_reversal_test.go) cover their individual state transitions.
 - [Pickup confirmation](../cmd/myapp/pickup_confirmation_test.go) and [Stripe checkout and event retries](../internal/repository/stripe_checkout_test.go) cover post-commit confirmation and callback replay. Extend pickup coverage to an authorized recovery of the original confirmation if #442 adds that path.
+
+## Stock for counter and online pickup orders (#527)
+
+- **One check for both channels.** A counter sale and an online pickup order both go through `createOrderWithChannel`. It locks the products in id order, checks every line against stock on hand, and refuses the whole order (`ErrInsufficientStock`, naming the product and the units left) before anything is written. So there are no partly applied orders, and two guests and a cashier racing for the last unit get exactly one winner.
+- **When stock becomes unavailable:** the moment the order is placed. For online pickup that's guest submission, so stock is held until the handoff. There is no separate hold. One `sale` stock movement per product records it against the order.
+- **No second deduction:** accepting, preparing, marking ready and collecting a pickup never move stock. Online pickups can only be fulfilled through the pickup queue (`ErrPickupHandoffRequired`).
+- **Release:** declining or cancelling an open order puts its units back exactly once, as one `cancelled` movement per product, under the order lock. A second cancel is refused (`ErrStatusChange`), and an invoiced order can't be cancelled.
+- **Retries:** a repeated checkout submit (same checkout token) returns the order already placed and takes nothing.
+- **Reconciliation:** each product's stock equals the sum of its stock movements, and every sale or cancellation movement names its order. `TestStockReconcilesAcrossCounterAndPickup` checks this after the race, the retries and the cancellations.
+- **Payment** stays separate from stock. A pickup handed over with money owed is recorded as an unpaid handoff (#524), never as paid.
+- **Not implemented, decision needed:** automatic expiry of pickup orders nobody collects, and products whose stock isn't tracked. Every product is stock-tracked today.
