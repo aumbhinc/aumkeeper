@@ -16,7 +16,7 @@ import (
 	"aumkeeper/internal/render"
 )
 
-// Public pages carry the journey script and the entry field; tool results
+// Public pages carry the (inline) journey script and the entry field; tool results
 // and the demo mark completion without carrying anything typed.
 func TestJourneyMarkup(t *testing.T) {
 	app := buildRoutes(render.NewRenderer(loadTemplates(t), false), nil)
@@ -37,7 +37,7 @@ func TestJourneyMarkup(t *testing.T) {
 		"/for/grocery-stores": "industry-grocery-stores", "/tools/profit-margin-calculator": "tool-profit-margin",
 	} {
 		body := get(http.MethodGet, path, nil)
-		if !strings.Contains(body, `src="/static/journey.js?v=1" data-page="`+key+`"`) {
+		if !strings.Contains(body, `<script data-journey data-page="`+key+`">`) {
 			t.Errorf("%s: journey script for %q missing", path, key)
 		}
 		if !growth.ValidPath(key) {
@@ -46,7 +46,7 @@ func TestJourneyMarkup(t *testing.T) {
 		if strings.Contains(body, `id="start"`) && !strings.Contains(body, `name="entry" value="`+key+`"`) {
 			t.Errorf("%s: sign-up form lacks entry %q", path, key)
 		}
-		if strings.Contains(body, "data-journey-event") {
+		if strings.Contains(body, `data-journey-event="`) {
 			t.Errorf("%s: completion marked before anything was done", path)
 		}
 	}

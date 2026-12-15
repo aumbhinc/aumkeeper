@@ -313,7 +313,51 @@ section.alt{background:var(--bg-2)}
     </div>
   </div>
 </footer>
-<script src="/static/journey.js?v=1" data-page="{{ .Page }}" defer></script>
+<script data-journey data-page="{{ .Page }}">
+/* Anonymous journey counts (issue 409). Sends an event name and the page key only:
+   no cookie, no id, nothing typed into the demo or tools. Each event is sent
+   once per browser tab (sessionStorage), and not at all when the browser asks
+   not to be measured. Inline, so public pages stay within the script budget. */
+(() => {
+  const path = document.currentScript && document.currentScript.dataset.page;
+  if (!path || navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
+
+  const once = event => {
+    const key = "aum-journey-" + event;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch (_) {
+      return; // storage blocked: skip rather than count every page view
+    }
+    const body = new URLSearchParams({ event, path });
+    fetch("/growth/event", {
+      method: "POST",
+      body,
+      credentials: "omit",
+      keepalive: true,
+      referrerPolicy: "no-referrer",
+    }).catch(() => {});
+  };
+  window.aumJourney = once;
+
+  // The tab's first page is where a sign-up is credited, so visits and
+  // sign-ups are counted against the same entry path.
+  const start = () => {
+    let entry = path;
+    try {
+      entry = sessionStorage.getItem("aum-journey-entry") || path;
+      sessionStorage.setItem("aum-journey-entry", entry);
+    } catch (_) {}
+    document.querySelectorAll('input[name="entry"]').forEach(input => { input.value = entry; });
+    once("landing_entry");
+    const done = document.querySelector("[data-journey-event]");
+    if (done) once(done.dataset.journeyEvent);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
+</script>
 {{ end }}
 
 {{ define "site_js" }}
