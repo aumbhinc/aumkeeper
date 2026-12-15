@@ -258,9 +258,9 @@ section.alt{background:var(--bg-2)}
       <div class="row">
         <label class="sr-only" for="email">Work email</label>
         <input id="email" type="email" name="email" placeholder="you@yourbusiness.com" autocomplete="email" inputmode="email" maxlength="254" required>
-        <button class="btn primary" type="submit">{{ if earlyAccess }}Get free early access{{ else }}Start free trial{{ end }}</button>
+        <button class="btn primary" type="submit">{{ if earlyAccess }}Get free early access{{ else }}Start free{{ end }}</button>
       </div>
-      <p class="fine">{{ if earlyAccess }}Free during early access{{ else }}A month free{{ end }}, every feature, no card needed. We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
+      <p class="fine">{{ if earlyAccess }}Free during early access, every feature, no card needed.{{ else }}{{ offerBrief }}{{ end }} We email you a sign-in link, so there's no password. Already a customer? Enter your email to sign in.</p>
     </form>
 {{ end }}
 
