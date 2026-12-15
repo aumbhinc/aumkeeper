@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -54,6 +55,11 @@ type OnboardingHandler struct {
 	// SignInLimit caps sign-in emails per visitor IP, so the form cannot be
 	// used to send mail to many different addresses.
 	SignInLimit *RateLimiter
+	// TaxRates saves the sales tax rate given at setup (optional; nil
+	// skips it). The order service implements it.
+	TaxRates interface {
+		SetTaxRate(ctx context.Context, workspaceID int, rate float64) error
+	}
 }
 
 func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, baseURL string, dev bool) *OnboardingHandler {
@@ -298,6 +304,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		Industry:     r.PostFormValue("industry"),
 		TeamSize:     r.PostFormValue("teamSize"),
 		State:        r.PostFormValue("state"),
+		SalesTaxRate: r.PostFormValue("salesTaxRate"),
 	}
 
 	ws, err := h.Service.CreateWorkspace(r.Context(), acct.User.ID, services.WorkspaceInput(form))
@@ -306,6 +313,14 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 	case err == nil:
 		log.Printf("🏢 workspace id=%d created by user id=%d", ws.ID, acct.User.ID)
 		log.Printf("growth_event=workspace_created workspace_id=%d", ws.ID)
+		// The rate was checked with the rest of the form. If saving it
+		// fails the business still exists, and New sale shows the rate as
+		// not set, so the owner can enter it there.
+		if rate, set, _ := services.ParseSalesTaxRate(form.SalesTaxRate); set && h.TaxRates != nil {
+			if err := h.TaxRates.SetTaxRate(r.Context(), ws.ID, rate); err != nil {
+				log.Printf("❌ workspace id=%d: sales tax rate from setup not saved: %v", ws.ID, err)
+			}
+		}
 		http.Redirect(w, r, "/dashboard?welcome=1", http.StatusSeeOther)
 	case errors.Is(err, services.ErrAlreadyOnboarded):
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)

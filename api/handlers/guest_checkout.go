@@ -32,6 +32,9 @@ type guestCheckoutView struct {
 	Total           int64
 	Quote           string
 	CanSubmit       bool
+	// PickupNotice explains why orders are off now (paused, closed).
+	PickupNotice string
+	PickupReady  string
 }
 
 func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]byte) http.Handler {
@@ -117,6 +120,10 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 		}
 		if view.Quote == "" {
 			view.CanSubmit = false
+		}
+		if view.CanSubmit {
+			p := pickupFor(r, db, store)
+			view.CanSubmit, view.PickupNotice, view.PickupReady = p.Open, p.Notice, p.Ready
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "guest_checkout.html", view)
