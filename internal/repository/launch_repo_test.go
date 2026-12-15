@@ -148,7 +148,7 @@ func TestLaunchRepositoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, steps2, _ := repo.Latest(ctx, ws.ID)
-	if !steps2[2].Due.Equal(later) || !steps2[5].Due.Equal(steps[5].Due) || !steps2[6].Due.Equal(steps[6].Due) {
+	if !steps2[2].Due.Equal(later) || !steps2[5].Due.Equal(*steps[5].Due) || !steps2[6].Due.Equal(*steps[6].Due) {
 		t.Fatalf("closed days were re-dated: %v %v %v", steps2[2].Due, steps2[5].Due, steps2[6].Due)
 	}
 	if n := count("SELECT count(*) FROM tasks WHERE workspace_id = $1", ws.ID); n != 7 {

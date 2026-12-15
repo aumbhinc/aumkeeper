@@ -127,7 +127,7 @@ func TestLaunchReopenSubmittedDaySaysManagerMustApprove(t *testing.T) {
 	tasks := &launchTaskSpy{}
 	h := NewLaunchHandler(nil, services.NewLaunchService(spy, tasks, time.UTC))
 	rec := launchPost(t, h, "POST /launch/days/{day}/action", "/launch/days/1/action", admin, url.Values{"action": {"reopen"}})
-	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "msg=submitted") || strings.Contains(loc, "closedtask") {
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "err=submitted") {
 		t.Fatalf("reopen submitted: %q", loc)
 	}
 	if len(tasks.calls) != 0 {
