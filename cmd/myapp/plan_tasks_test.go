@@ -183,4 +183,17 @@ func TestPlanTasks(t *testing.T) {
 			t.Errorf("neighbour: %d, their tasks %d, our tasks %d", rec.Code, count("tasks", theirWS), count("tasks", ws))
 		}
 	})
+
+	t.Run("a long accented idea makes a title that fits", func(t *testing.T) {
+		before := count("startup_plans", ws)
+		form := confirmForm("long-idea", "demand")
+		form.Set("idea", strings.Repeat("é", 200)) // 400 bytes, 200 characters
+		if rec := office.do(http.MethodPost, "/plan-tasks", form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("confirm: %d", rec.Code)
+		}
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT char_length(title) FROM startup_plans WHERE workspace_id = $1 AND client_token = 'long-idea'`, ws).Scan(&n); err != nil || n != 200 || count("startup_plans", ws) != before+1 {
+			t.Errorf("title length %d (%v)", n, err)
+		}
+	})
 }

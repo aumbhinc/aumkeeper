@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -78,12 +79,12 @@ type PlanTask struct{ Title, Notes string }
 // not an owner of workspaceID gets ErrNotFound and nothing is saved.
 func StartPlanTasks(ctx context.Context, r *Repositories, workspaceID, userID int, token, title string, tasks []PlanTask) (planID int, created bool, err error) {
 	title = strings.TrimSpace(title)
-	if token == "" || len(token) > 64 || title == "" || len(title) > 200 || len(tasks) == 0 || len(tasks) > 30 {
+	if token == "" || len(token) > 64 || title == "" || utf8.RuneCountInString(title) > 200 || len(tasks) == 0 || len(tasks) > 30 {
 		return 0, false, fmt.Errorf("invalid plan tasks")
 	}
 	titles := make([]string, len(tasks))
 	for i, t := range tasks {
-		if strings.TrimSpace(t.Title) == "" || len(t.Title) > 200 || len(t.Notes) > 2000 {
+		if strings.TrimSpace(t.Title) == "" || utf8.RuneCountInString(t.Title) > 200 || utf8.RuneCountInString(t.Notes) > 2000 {
 			return 0, false, fmt.Errorf("invalid plan task")
 		}
 		titles[i] = t.Title

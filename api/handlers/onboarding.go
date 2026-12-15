@@ -254,7 +254,7 @@ func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
 
 	setSessionCookie(w, session, h.secureCookies())
 	log.Printf("🔑 user id=%d signed in", acct.User.ID)
-	http.Redirect(w, r, afterSignIn(r, nextStep(acct)), http.StatusSeeOther)
+	http.Redirect(w, r, afterSignIn(r, nextStep(acct), acct.Role), http.StatusSeeOther)
 }
 
 func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +321,7 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 				log.Printf("❌ workspace id=%d: sales tax rate from setup not saved: %v", ws.ID, err)
 			}
 		}
-		if afterSignIn(r, "/dashboard") == PlanTasksPath {
+		if afterSignIn(r, "/dashboard", domain.RoleOwner) == PlanTasksPath {
 			// A plan is waiting for confirmation: show it before the tour.
 			http.Redirect(w, r, PlanTasksPath, http.StatusSeeOther)
 			return

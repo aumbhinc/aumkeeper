@@ -66,17 +66,23 @@ func TestPlanHandoff(t *testing.T) {
 
 func TestAfterSignIn(t *testing.T) {
 	plain := httptest.NewRequest("POST", "/auth/verify", nil)
-	if got := afterSignIn(plain, "/dashboard"); got != "/dashboard" {
+	if got := afterSignIn(plain, "/dashboard", "owner"); got != "/dashboard" {
 		t.Errorf("no plan: %q", got)
 	}
 	w := postHandoff(url.Values{"stage": {"idea"}, "idea": {"A"}, "key": {"demand"}})
 	withPlan := httptest.NewRequest("POST", "/auth/verify", nil)
 	withPlan.AddCookie(w.Result().Cookies()[0])
-	if got := afterSignIn(withPlan, "/dashboard"); got != PlanTasksPath {
+	if got := afterSignIn(withPlan, "/dashboard", "owner"); got != PlanTasksPath {
 		t.Errorf("waiting plan: %q", got)
 	}
+	// Admins and members go to their usual page, not to a page they cannot use.
+	for _, role := range []string{"admin", "member", ""} {
+		if got := afterSignIn(withPlan, "/dashboard", role); got != "/dashboard" {
+			t.Errorf("role %q: %q", role, got)
+		}
+	}
 	// Someone who still has to set up their workspace goes there first.
-	if got := afterSignIn(withPlan, "/onboarding"); got != "/onboarding" {
+	if got := afterSignIn(withPlan, "/onboarding", "owner"); got != "/onboarding" {
 		t.Errorf("no workspace yet: %q", got)
 	}
 }

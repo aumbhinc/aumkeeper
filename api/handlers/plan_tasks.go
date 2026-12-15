@@ -82,9 +82,11 @@ func clearPlanHandoff(w http.ResponseWriter, r *http.Request) {
 
 // afterSignIn is where someone who just signed in, or just made their
 // workspace, goes: to the plan waiting for their confirmation if there is
-// one and they have a workspace, otherwise to the usual place.
-func afterSignIn(r *http.Request, dest string) string {
-	if dest == "/dashboard" && hasPlanHandoff(r) {
+// one and they own a workspace, otherwise to the usual place.
+func afterSignIn(r *http.Request, dest, role string) string {
+	// Only the owner can confirm, and a plan left in a shared browser is
+	// not shown to anyone else.
+	if dest == "/dashboard" && role == domain.RoleOwner && hasPlanHandoff(r) {
 		return PlanTasksPath
 	}
 	return dest
@@ -217,8 +219,8 @@ func (h *PlanTasksHandler) confirm(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	title := "Plan: " + ph.Idea
-	if utf8.RuneCountInString(title) > 200 {
-		title = string([]rune(title)[:200])
+	if r := []rune(title); len(r) > 200 {
+		title = string(r[:200])
 	}
 	tasks := make([]repository.PlanTask, 0, len(ph.Keys))
 	for _, k := range ph.Keys {
