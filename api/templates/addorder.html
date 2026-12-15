@@ -344,7 +344,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
   <form method="POST" action="/addorder" id="orderForm" novalidate
-        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}"
+        data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
     <input type="hidden" name="token" id="token" value="{{ $form.Token }}">
@@ -985,7 +985,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const newToken = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(b => b.toString(16).padStart(2, "0")).join(""); };
 
   // Date and note
-  const today = (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
+  // Today is the business's day from the server, not the device's: a phone
+  // or till on another time zone (or a clock just past midnight) must not
+  // see today's sale as back-dated and open the options.
+  const today = form.dataset.today || (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
   $("dateInput").value = $("orderDate").value || today;
   $("noteInput").value = $("notes").value;
   if ($("notes").value.trim() || $("dateInput").value !== today) $("more").open = true;
