@@ -94,8 +94,14 @@ func TestNewWorkspaceHasNoSeededData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Rows setup is meant to create: the owner's membership and the trial.
-	allowed := map[string]bool{"workspace_members": true, "subscriptions": true}
+	// Records setup is meant to create: the owner's membership, the trial and
+	// its entitlement, the signed-in session, and the audit and conversion
+	// events that record the creation. None is a product, customer, sale or
+	// other business record.
+	allowed := map[string]bool{
+		"workspace_members": true, "subscriptions": true, "entitlement_grants": true,
+		"sessions": true, "audit_events": true, "growth_conversion_events": true,
+	}
 	rows, err := pool.Query(ctx, `
 		SELECT c.table_name
 		FROM information_schema.columns c
