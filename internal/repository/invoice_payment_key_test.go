@@ -24,7 +24,11 @@ type payKeyFixture struct {
 	day       time.Time
 }
 
-func newPayKeyFixture(t *testing.T) *payKeyFixture {
+func newPayKeyFixture(t *testing.T) *payKeyFixture { return newPayKeyFixtureAs(t, false) }
+
+// newPayKeyFixtureAs builds the fixture; historical stores the invoice
+// with no issue journal, as one issued before issue journals existed.
+func newPayKeyFixtureAs(t *testing.T, historical bool) *payKeyFixture {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -56,6 +60,14 @@ func newPayKeyFixture(t *testing.T) *payKeyFixture {
 		t.Fatal(err)
 	}
 	f.repo = NewInvoiceRepository(New(pool))
+	if historical {
+		f.inv = domain.Invoice{WorkspaceID: f.ws.ID, OrderID: o.ID}
+		if err := pool.QueryRow(ctx, `INSERT INTO invoices (workspace_id, number, order_id, issue_date, due_date, amount, status)
+			VALUES ($1, 1, $2, $3, $3, 284, 'unpaid') RETURNING id`, f.ws.ID, o.ID, f.day).Scan(&f.inv.ID); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
 	f.inv, err = f.repo.Create(ctx, f.ws.ID, o.ID, f.day, f.day.AddDate(0, 0, 30))
 	if err != nil {
 		t.Fatal(err)
@@ -87,12 +99,12 @@ func (f *payKeyFixture) state(t *testing.T) (rows, journals int, paid float64) {
 
 func TestRecordPaymentDoubleSubmit(t *testing.T) {
 	f := newPayKeyFixture(t)
-	_, journals0, _ := f.state(t)
 	key := "form-key-0000001a"
 	first, err := f.pay(100, key)
 	if err != nil || first.AmountPaid != 100 || first.Status != domain.InvoiceStatusUnpaid {
 		t.Fatalf("first submit: %+v %v", first, err)
 	}
+	_, journals0, _ := f.state(t) // the first payment's own journal (#583)
 	again, err := f.pay(100, key)
 	if err != nil {
 		t.Fatalf("second submit must not be an error: %v", err)
