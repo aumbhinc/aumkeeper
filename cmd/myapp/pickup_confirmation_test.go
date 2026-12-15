@@ -84,7 +84,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("place order: status %d %s", rec.Code, rec.Body)
 	}
-	for _, want := range []string{"Order received", "ORD-", "$20.00", "We emailed you a copy"} {
+	for _, want := range []string{"Order received", "ORD-", "$20.00", "We sent a confirmation to ana@example.test", "Wait for the store to confirm it’s ready before traveling."} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("confirmation should show %q", want)
 		}
