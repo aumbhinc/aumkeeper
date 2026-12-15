@@ -49,6 +49,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 .r{display:flex;justify-content:space-between;padding:2px 0;font-size:15px;color:var(--text-muted)}
 .r.g{font-size:20px;font-weight:700;color:var(--text);padding:6px 0}
 .r .off{color:var(--done)}
+.stock-go{padding:0 12px;text-align:center}
 .stock-link{font-size:13px;font-weight:600;color:var(--action);padding:4px 0;display:inline-block}
 .foot{text-align:center;font-size:13px;color:var(--text-muted);margin-top:12px}
 .links{text-align:center;margin-top:16px}
@@ -66,7 +67,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 @media print{
   @page{margin:6mm}
   body{background:var(--bg);color:var(--text)}
-  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab,.stock-link{display:none !important}
+  .appnav-side,.appnav-tabs,.actions,.links,.done,.change,.again,.reverse,.fb-fab,.stock-link,.stock-go{display:none !important}
   body{margin-left:0 !important}
   .wrap{max-width:80mm;padding:0}
   .paper{box-shadow:none;padding:0;border-radius:0}
@@ -114,6 +115,12 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ with $rc.PDFURL }}<a class="secondary" href="{{ . }}">{{ icon "mail" }}Invoice PDF</a>{{ else }}<a class="secondary" href="/orders?id={{ $o.ID }}">View order</a>{{ end }}
       <a class="secondary" href="/addorder?repeat={{ $o.ID }}">Repeat order</a>
     </div>
+    {{/* Where the owner sees what is left: the product's own page for one
+         product, the products list (stock per product) for several (#398). */}}
+    {{ $one := 0 }}{{ $oneName := "" }}{{ $many := false }}
+    {{ range $o.Items }}{{ if .ProductID }}{{ if and $one (ne $one .ProductID) }}{{ $many = true }}{{ else }}{{ $one = .ProductID }}{{ $oneName = .Name }}{{ end }}{{ end }}{{ end }}
+    {{ if $many }}<a class="secondary stock-go" href="/products">See updated stock</a>
+    {{ else if $one }}<a class="secondary stock-go" href="/products/{{ $one }}#stock">See updated stock for {{ $oneName }}</a>{{ end }}
   </div>
 
   <article class="paper" aria-label="Receipt">

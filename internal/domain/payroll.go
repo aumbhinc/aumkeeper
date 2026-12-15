@@ -26,6 +26,9 @@ type PayrollRun struct {
 	TotalGross  float64
 	Lines       []PayrollLine
 	CreatedAt   time.Time
+	// HoursStamp is set by Save from the shifts the lines were computed
+	// from; Create refuses the run if they changed (#541). Not stored.
+	HoursStamp string
 }
 
 // Weeks is the number of weeks the run covers.
