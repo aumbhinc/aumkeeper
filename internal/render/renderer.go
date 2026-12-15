@@ -1165,6 +1165,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Scope names this workspace and person ("w12u34"). Browser storage that
+	// holds work in progress is keyed by it, so a shared device never shows
+	// one account's draft to another (#547).
+	Scope string
 
 	// Plan state, for the dashboard banner.
 	TrialDaysLeft int  // > 0 while on a free trial
