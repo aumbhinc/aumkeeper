@@ -107,7 +107,7 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 	items := readCartCookie(r, store.WorkspaceID)
 	if len(items) == 0 {
 		http.Redirect(w, r, "/shop/"+slug+"/cart", http.StatusSeeOther)
-		return view, false
+		return guestCheckoutView{}, false
 	}
 	view := guestCheckoutView{
 		Slug: slug, StoreName: store.DisplayName, Pickup: store.PickupDetails(),
