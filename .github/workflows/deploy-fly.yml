@@ -52,7 +52,16 @@ jobs:
   deploy:
     name: Deploy, smoke check, roll back on failure
     runs-on: ubuntu-latest
-    concurrency: deploy-${{ inputs.environment }}
+    # One deploy per environment at a time, and a newer one no longer
+    # cancels the one waiting (#778). By default a newly waiting job cancels
+    # the one already waiting, and that could be the newest commit's deploy.
+    # With queue: max every deploy waits its turn (GitHub lets up to 100
+    # wait). They can still run in any order, so the
+    # "Stop if production already runs a newer commit" step below keeps an
+    # older commit from replacing a newer one.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      queue: max
     env:
       FLY_API_TOKEN: ${{ secrets.fly-api-token }}
       FLY_CONFIG: ${{ inputs.fly-config }}
@@ -95,10 +104,40 @@ jobs:
             echo "::warning::Could not read the live release; automatic rollback is off for this deploy"
           fi
 
+      - name: Stop if production already runs a newer commit
+        id: order
+        # An older commit must never replace a newer one (#778). Deploy jobs
+        # queue in the order their tests finish, not in commit order, and an
+        # old run can be re-run. Production only: a staging deploy by hand
+        # may go back on purpose. If the two commits cannot be compared (no
+        # full git-<commit> label on the live image, more than 300 commits
+        # apart, or the fetch fails), the deploy goes ahead as it did before
+        # this check existed. A re-run of the live commit itself deploys it
+        # again.
+        env:
+          LIVE_COMMIT: ${{ steps.live.outputs.commit }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          older=false
+          if [ "$ENVIRONMENT" = "production" ] && [ -n "$LIVE_COMMIT" ] && [ "$LIVE_COMMIT" != "$GITHUB_SHA" ]; then
+            if git fetch --quiet --depth=300 origin "$LIVE_COMMIT" \
+               && git merge-base --is-ancestor "$GITHUB_SHA" "$LIVE_COMMIT"; then
+              older=true
+              echo "::warning::Production already runs $LIVE_COMMIT, which includes this commit ($GITHUB_SHA). Nothing was deployed."
+              {
+                echo "### Not deployed: production already runs a newer commit"
+                echo "Live: \`$LIVE_COMMIT\`. This run: \`$GITHUB_SHA\`, which the live commit already includes."
+                echo "To go back to an older release on purpose, see docs/deploy-smoke.md, Rolling back by hand."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "older=$older" >> "$GITHUB_OUTPUT"
+
       - name: Check the smoke account's session on the live release
         id: session
         # Only a session the live release accepts is used after the deploy,
         # so an expired SMOKE_SESSION secret never rolls back a good deploy.
+        if: steps.order.outputs.older != 'true'
         env:
           SMOKE_SESSION: ${{ secrets.smoke-session }}
         run: |
@@ -116,6 +155,11 @@ jobs:
 
       - name: Deploy
         id: deploy
+        # Skipped when production already runs a newer commit. The smoke
+        # check, rollback and alert steps all depend on this step's outcome,
+        # so a skip here ends the job green, with a warning, and nothing
+        # changed.
+        if: steps.order.outputs.older != 'true'
         continue-on-error: true
         run: |
           # Count failed requests while the deploy runs (#607): with two
