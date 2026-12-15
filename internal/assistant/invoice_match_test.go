@@ -115,6 +115,46 @@ func TestInvoiceConvertsCasesToUnits(t *testing.T) {
 	}
 }
 
+// Stored costs keep four decimals (#572). Black Tea retails at $8.00; a
+// case of 3 at $10.00 is $3.3333 a unit. With that same cost on file
+// nothing changed, so nothing is flagged; a real rise or fall is judged on
+// the unit costs at four decimals.
+func TestInvoiceFractionalCentCost(t *testing.T) {
+	c := pricedShops()
+	for i := range c.byWorkspace[shopA] {
+		if c.byWorkspace[shopA][i].ID == 3 {
+			c.byWorkspace[shopA][i].Cost = 3.3333
+		}
+	}
+	got := routeInvoice(t, owner, c,
+		invLine("Black Tea", 1, 10, 3),
+		invLine("Black Tea", 1, 10.5, 3),
+		invLine("Black Tea", 1, 9, 3))
+	if got.Kind != KindInvoiceDraft || len(got.Invoice.Lines) != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	same := got.Invoice.Lines[0]
+	if same.Status != InvoiceMatched || len(same.Match.Flags) != 0 || same.Check != "" ||
+		*same.Match.OldUnitCost != 3.3333 || same.Match.NewUnitCost != 3.3333 ||
+		*same.Match.OldMargin != 58.3 || *same.Match.NewMargin != 58.3 {
+		t.Fatalf("unchanged cost: %+v", same.Match)
+	}
+	// $10.50 for 3 is $3.5000 a unit: 58.3% falls to 56.3%.
+	up := got.Invoice.Lines[1]
+	if !reflect.DeepEqual(up.Match.Flags, []string{FlagMarginDrop}) || *up.Match.OldUnitCost != 3.3333 || up.Match.NewUnitCost != 3.5 ||
+		*up.Match.OldMargin != 58.3 || *up.Match.NewMargin != 56.3 ||
+		up.Check != "Margin drops from 58.3% to 56.3% at the $8.00 retail price." {
+		t.Fatalf("rise: %+v check %q", up.Match, up.Check)
+	}
+	down := got.Invoice.Lines[2]
+	if len(down.Match.Flags) != 0 || down.Match.NewUnitCost != 3 || *down.Match.NewMargin != 62.5 || down.Check != "" {
+		t.Fatalf("fall: %+v", down.Match)
+	}
+	if got.Invoice.MarginDrops != 1 {
+		t.Fatalf("margin drops = %d", got.Invoice.MarginDrops)
+	}
+}
+
 // Ambiguous and unknown lines are reported, never guessed.
 func TestInvoiceAmbiguousAndUnknownLinesAreNotGuessed(t *testing.T) {
 	got := routeInvoice(t, owner, pricedShops(), invLine("Tea", 4, 5, 0), invLine("Widget 9000", 1, 2, 0), invLine("Old Mug", 1, 2, 0))

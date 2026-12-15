@@ -155,8 +155,9 @@ func nameWords(s string) []string {
 }
 
 // invoiceMatch works out units, unit cost and margins for a line matched
-// to p. All arithmetic is in whole cents; the model's figures are only
-// the line's quantity, case size and printed cost.
+// to p. Prices and case costs are in whole cents; unit costs are compared
+// in ten-thousandths of a dollar, the precision stock receipts keep. The
+// model's figures are only the line's quantity, case size and printed cost.
 func invoiceMatch(p domain.Product, l InvoiceLine) *InvoiceMatch {
 	per := max(l.UnitsPerCase, 1)
 	m := &InvoiceMatch{ProductID: p.ID, Name: p.Name, SKU: p.SKU, Units: l.Quantity * per, Price: math.Round(p.Price*100) / 100}
@@ -170,10 +171,13 @@ func invoiceMatch(p domain.Product, l InvoiceLine) *InvoiceMatch {
 	}
 	caseCents := domain.Cents(l.UnitCost) // one counted item: a case, or a unit
 	price := domain.Cents(p.Price)
-	old := domain.Cents(p.Cost)
-	m.NewUnitCost = math.Round(float64(caseCents)*100/float64(per)) / 1e4
-	if old > 0 {
-		c := domain.Dollars(old)
+	// Both unit costs in ten-thousandths of a dollar, so an unchanged cost
+	// compares equal however many fractional cents it has.
+	oldTenK := int64(math.Round(p.Cost * 1e4))
+	newTenK := int64(math.Round(float64(caseCents) * 100 / float64(per)))
+	m.NewUnitCost = float64(newTenK) / 1e4
+	if oldTenK > 0 {
+		c := float64(oldTenK) / 1e4
 		m.OldUnitCost = &c
 	}
 	if price <= 0 {
@@ -185,10 +189,12 @@ func invoiceMatch(p domain.Product, l InvoiceLine) *InvoiceMatch {
 	retail := float64(price) * float64(per)
 	after := percent((retail - float64(caseCents)) / retail)
 	m.NewMargin = &after
-	if old > 0 {
-		before := percent(float64(price-old) / float64(price))
+	if oldTenK > 0 {
+		priceTenK := float64(price) * 100
+		before := percent((priceTenK - float64(oldTenK)) / priceTenK)
 		m.OldMargin = &before
-		if after < before {
+		// Only a higher unit cost can be a margin drop.
+		if newTenK > oldTenK && after < before {
 			m.Flags = append(m.Flags, FlagMarginDrop)
 		}
 	}
