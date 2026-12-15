@@ -239,7 +239,7 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := drafts.Cancel(ctx, ws, id, pv.Version); err != nil {
+		if _, err := drafts.Cancel(ctx, ws, id, pv.Version, owner.User); err != nil {
 			t.Fatal(err)
 		}
 		third := post("cmd-key-00001")
