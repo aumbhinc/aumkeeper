@@ -685,6 +685,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /launch/days/{day}/action", launchHandler)
 		mux.Handle("POST /launch/review", launchHandler)
 	}
+	if pool != nil {
+		// Support cases: complaints, questions, returns and warranty (#460).
+		supportHandler := protect(handlers.NewSupportHandler(renderer, repository.NewSupportRepository(repository.New(pool))))
+		mux.Handle("GET /support", supportHandler)
+		mux.Handle("GET /support/new", supportHandler)
+		mux.Handle("POST /support", supportHandler)
+		mux.Handle("GET /support/{id}", supportHandler)
+		mux.Handle("POST /support/{id}/notes", supportHandler)
+		mux.Handle("POST /support/{id}/assign", supportHandler)
+		mux.Handle("POST /support/{id}/status", supportHandler)
+		mux.Handle("POST /support/{id}/resolve", supportHandler)
+		mux.Handle("POST /support/{id}/reopen", supportHandler)
+	}
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	var customerDocs *services.CustomerDocService

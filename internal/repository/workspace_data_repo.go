@@ -73,6 +73,10 @@ var exportQueries = []exportQuery{
 		"FROM launch_guide_steps WHERE workspace_id = $1", "guide_id, day"},
 	{"pricing_checks", []string{"id", "created_email", "created_at", "label", "price_cents", "unit_cost_cents", "fixed_cents", "units", "costs_verified_at", "costs_note", "test_price_cents", "compared_at", "decision", "decision_note", "decided_at", "plan_price_cents", "plan_updated_at"},
 		"FROM pricing_checks WHERE workspace_id = $1", "id"},
+	{"support_cases", []string{"id", "customer_id", "customer_name", "order_id", "kind", "subject", "details", "status", "assigned_to", "due_date", "resolution", "resolved_at", "reopened_count", "reopened_at", "opened_by", "created_at", "updated_at"},
+		"FROM support_cases WHERE workspace_id = $1", "id"},
+	{"support_case_events", []string{"id", "case_id", "kind", "body", "actor_id", "actor_name", "created_at"},
+		"FROM support_case_events WHERE workspace_id = $1", "id"},
 	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }

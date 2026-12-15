@@ -133,6 +133,8 @@ type RenderData struct {
 	StaffReview StaffReviewView
 	// Launch is the seven-day launch guide (#387).
 	Launch LaunchView
+	// Support is the support cases pages (#460).
+	Support SupportView
 	// ShiftEdit corrects one shift or adds a missed one (#428).
 	ShiftEdit ShiftEditView
 	// Customers is the view model for the customer list and add form.
