@@ -1207,6 +1207,12 @@ type AuthView struct {
 	Industries []string
 	TeamSizes  []string
 	States     []string
+	TimeZones  []TimeZoneChoice
+}
+
+// TimeZoneChoice is one option of the setup form's time zone select.
+type TimeZoneChoice struct {
+	Value, Label string
 }
 
 // WorkspaceForm holds the workspace setup form's values.
@@ -1217,6 +1223,7 @@ type WorkspaceForm struct {
 	TeamSize     string
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
+	TimeZone     string // optional IANA name; blank keeps the deployment default
 }
 
 // TimesheetView is everything the weekly timesheet page renders.

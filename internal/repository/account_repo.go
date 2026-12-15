@@ -371,10 +371,10 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 	}
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO workspaces (name, industry, team_size, state, created_by)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO workspaces (name, industry, team_size, state, time_zone, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at
-	`, ws.Name, ws.Industry, ws.TeamSize, ws.State, userID).Scan(&ws.ID, &ws.CreatedAt)
+	`, ws.Name, ws.Industry, ws.TeamSize, ws.State, ws.TimeZone, userID).Scan(&ws.ID, &ws.CreatedAt)
 	if err != nil {
 		return domain.Workspace{}, fmt.Errorf("insert workspace: %w", err)
 	}
