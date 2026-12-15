@@ -308,6 +308,9 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	}
 
 	// Pay $10.00 of it: $20.00 is still owed, and payables agree.
+	if err := accounting.SeedCatalog(ctx, f.pool, int64(ws.ID)); err != nil {
+		t.Fatal(err)
+	}
 	var checking int64
 	if err := f.pool.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = '1110'`, ws.ID).Scan(&checking); err != nil {
 		t.Fatal(err)

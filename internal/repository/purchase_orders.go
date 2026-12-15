@@ -52,7 +52,7 @@ var (
 	ErrBillAmount          = errors.New("bill amount is out of range")
 	ErrBillKeyUsed         = errors.New("bill form key was used for another order")
 	ErrSupplierInvoiceUsed = errors.New("that supplier invoice was already recorded")
-	ErrNoInventoryAccount  = errors.New("the books have no active inventory account")
+	ErrNoInventoryAccount  = errors.New("the books have no active inventory or accounts payable account")
 	ErrNoReorder           = errors.New("no product needs reordering")
 )
 
@@ -882,6 +882,20 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 			return POBill{}, fmt.Errorf("check invoice: %w", err)
 		}
 	}
+	// A business that has not posted to these accounts yet has no row for
+	// them: create what a bill needs, as POS journals do, never overwriting
+	// an account the business already has.
+	for _, a := range accounting.StarterCatalog() {
+		if a.Code != accounting.CodeInventory && a.Code != accounting.CodeAccountsPayable {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, code) DO NOTHING`,
+			ws, a.Code, a.Name, a.Group, a.NormalSide); err != nil {
+			return POBill{}, fmt.Errorf("ensure account %s: %w", a.Code, err)
+		}
+	}
 	var inventory int64
 	err = tx.QueryRow(ctx, `SELECT id FROM accounting_accounts WHERE workspace_id = $1 AND code = $2 AND active`, ws, accounting.CodeInventory).Scan(&inventory)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -906,6 +920,9 @@ func RecordSupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID in
 	}, int64(by.ID)); err != nil {
 		if errors.Is(err, accounting.ErrNotApprover) {
 			return POBill{}, ErrNotManager
+		}
+		if errors.Is(err, accounting.ErrAccount) {
+			return POBill{}, ErrNoInventoryAccount
 		}
 		return POBill{}, fmt.Errorf("post bill: %w", err)
 	}
