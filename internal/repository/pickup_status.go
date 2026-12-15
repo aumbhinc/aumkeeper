@@ -29,12 +29,16 @@ var ErrStatusLink = errors.New("pickup status link not valid")
 type PickupStatus struct {
 	OrderID    int
 	Number     int
-	Stage      string // new, preparing, ready, collected or cancelled
+	Stage      string // new, accepted, preparing, ready, collected or cancelled
 	PlacedAt   time.Time
 	UpdatedAt  time.Time
 	DueCents   int64
 	TotalCents int64
 	Lines      []PickupStatusLine
+	// EstimateAt is when the store said an accepted order is ready.
+	EstimateAt *time.Time
+	// DeclineReason is why the store declined, if it did.
+	DeclineReason string
 }
 
 type PickupStatusLine struct {
@@ -118,9 +122,10 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		         ELSE COALESCE(p.stage, 'new')
 		       END,
 		       o.created_at,
-		       GREATEST(o.created_at, o.updated_at, p.preparing_at, p.ready_at, p.collected_at),
+		       GREATEST(o.created_at, o.updated_at, p.accepted_at, p.preparing_at, p.ready_at, p.collected_at),
 		       ROUND(GREATEST(0, COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100)::bigint,
-		       ROUND(o.total * 100)::bigint
+		       ROUND(o.total * 100)::bigint,
+		       p.estimate_at, COALESCE(p.decline_reason, '')
 		FROM pickup_status_links l
 		JOIN orders o ON o.id = l.order_id AND o.workspace_id = l.workspace_id
 		LEFT JOIN pickup_workflows p ON p.order_id = o.id
@@ -128,7 +133,7 @@ func PickupStatusByToken(ctx context.Context, db pickupStatusDB, workspaceID int
 		WHERE l.token_digest = $1 AND l.workspace_id = $2 AND o.channel = $3
 		  AND l.revoked_at IS NULL AND l.expires_at > $4
 	`, statusLinkDigest(token), workspaceID, domain.OrderChannelOnlinePickup, now.UTC()).Scan(
-		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents)
+		&s.OrderID, &s.Number, &s.Stage, &s.PlacedAt, &s.UpdatedAt, &s.DueCents, &s.TotalCents, &s.EstimateAt, &s.DeclineReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrStatusLink
 	}
