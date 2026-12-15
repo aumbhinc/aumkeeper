@@ -7,6 +7,7 @@
 <title>{{ .Title }}</title>
 <meta name="description" content="{{ .Description }}">
 <link rel="canonical" href="https://aumkeeper.com/for">
+{{ template "social_meta" (dict "Title" .Title "Description" .Description "URL" "https://aumkeeper.com/for") }}
 {{ template "site_css" . }}
 {{ template "app_meta" . }}
 {{ adsTag }}

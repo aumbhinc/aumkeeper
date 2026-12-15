@@ -52,7 +52,7 @@
   <h1>Hi {{ .CustomerName }}, please upload your documents</h1>
   <p class="lead">Take a photo with your phone or upload a PDF. Only {{ .Business }} can see them. This link works until {{ .ExpiresOn }}.</p>
   {{ with .Message }}<p class="note">{{ . }}</p>{{ end }}
-  {{ with .Notice }}<p class="msg ok" role="status">{{ . }}</p>{{ end }}
+  {{ with .Notice }}<p class="msg ok" role="status">{{ . }}{{ with $v.Next }}<br><span style="font-weight:400">{{ . }}</span>{{ end }}</p>{{ end }}
   {{ with .Error }}<p class="msg err" role="alert">{{ . }}</p>{{ end }}
   {{ if .Done }}
   <div class="done">
