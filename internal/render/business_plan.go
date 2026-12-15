@@ -6,7 +6,10 @@ import "strconv"
 // (/tools/business-plan-generator). The inputs are echoed back as typed so a
 // failed submit keeps them; field errors go in RenderData.Errors.
 type BusinessPlanView struct {
-	Idea, Industry, Location, Audience       string
+	Idea, Industry, Location, Audience string
+	// Stage is where the founder is: "idea", "launching" or "existing".
+	// Empty means idea.
+	Stage                                    string
 	Capital, Startup, Revenue, Fixed, Margin string
 
 	// Error is the summary shown above the form when a field is invalid.
@@ -37,6 +40,9 @@ type BusinessPlanView struct {
 // PlanNextStep is one suggested check. Everything in it is derived from
 // the numbers the visitor typed; none of it is stored or sent anywhere.
 type PlanNextStep struct {
+	// Key names the check ("demand", "pricing", ...) so a saved plan can
+	// rebuild it without carrying any text or numbers.
+	Key      string
 	Title    string
 	Evidence PlanEvidence
 	// Why it matters for this plan, What to do, and Record what to write down.
@@ -77,9 +83,12 @@ func WholeUSD(v int64) string {
 // MarginView is the free profit margin calculator
 // (/tools/profit-margin-calculator).
 type MarginView struct {
-	Cost, Price, Units                     string
-	Error                                  string
-	Ready, HasMarkup                       bool
+	Cost, Price, Units string
+	Error              string
+	Ready, HasMarkup   bool
+	// Submitted is true when the person sent the form, so the page shows
+	// their result and not the sample one (#409).
+	Submitted                              bool
 	Margin, Markup, Profit, Revenue, Total float64
 	UnitPrice                              float64
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
@@ -34,6 +35,13 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	old := newAssistantModel
 	newAssistantModel = func() assistant.Interpreter { return scriptedModel{} }
 	t.Cleanup(func() { newAssistantModel = old })
+	// Field drafting (#761) is gated like the rest of Aum. The stub counts
+	// calls, so a refusal is shown to stop before the model.
+	t.Setenv("AUM_GUIDE", "")
+	guide := new(countingGuide)
+	oldGuide := newGuideModel
+	newGuideModel = func() handlers.GuideModel { return guide }
+	t.Cleanup(func() { newGuideModel = oldGuide })
 
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_entitlements")
@@ -71,6 +79,33 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &res)
 		return rec.Code, res
 	}
+	// draft asks Aum to draft a field; it reports the status, the refusal
+	// (if any) and whether the model was called.
+	draft := func(session string) (int, assistant.Result, bool) {
+		t.Helper()
+		before := guide.calls
+		rec := send(session, http.MethodPost, "/assistant/guide", "application/json", `{"question":"Field: Note.","draft":true}`)
+		var res assistant.Result
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		return rec.Code, res, guide.calls != before
+	}
+	// offer reports what the dashboard tells Aum's script: data-ai is the
+	// value ask-aum.js reads to decide whether to offer field drafting.
+	offer := func(session string) string {
+		t.Helper()
+		rec := send(session, http.MethodGet, "/dashboard", "", "")
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || strings.Count(body, "ask-aum.js") != 1 {
+			t.Fatalf("dashboard: %d, ask-aum.js %d times", rec.Code, strings.Count(body, "ask-aum.js"))
+		}
+		for _, v := range []string{"true", "false"} {
+			if strings.Contains(body, `data-mode="workspace" data-ai="`+v+`"`) {
+				return v
+			}
+		}
+		t.Fatal("dashboard has no workspace data-ai attribute")
+		return ""
+	}
 	grant := func(wsID int) (g domain.IntroGrant, n int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM entitlement_grants WHERE workspace_id = $1`, wsID).Scan(&n); err != nil {
@@ -101,6 +136,16 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	if code, res := ask(ownerSession); code != http.StatusOK {
 		t.Fatalf("first month: Aum answered %d %+v", code, res)
 	}
+	if code, _, called := draft(ownerSession); code != http.StatusOK || !called {
+		t.Fatalf("first month: drafting answered %d, model called %t", code, called)
+	}
+	if got := offer(ownerSession); got != "true" {
+		t.Fatalf("first month: page offers drafting data-ai=%s, want true", got)
+	}
+	// Drafting needs a signed-in workspace: no session never reaches the model.
+	if code, _, called := draft(""); code == http.StatusOK || called {
+		t.Fatalf("signed out: drafting answered %d, model called %t", code, called)
+	}
 
 	// Another business, already past its month, gets nothing from the
 	// first one's grant (tenant isolation).
@@ -109,6 +154,15 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	otherSession := login(other.User.ID)
 	if code, res := ask(otherSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied {
 		t.Fatalf("other business after its month: %d %+v", code, res)
+	}
+	if code, res, called := draft(otherSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied || called {
+		t.Fatalf("other business after its month: drafting %d %+v, model called %t", code, res, called)
+	}
+	if got := offer(otherSession); got != "false" {
+		t.Fatalf("Free past its month: page offers drafting data-ai=%s, want false (#761)", got)
+	}
+	if got := offer(ownerSession); got != "true" {
+		t.Fatalf("first business lost the offer because of the other: data-ai=%s", got)
 	}
 	if code, _ := ask(ownerSession); code != http.StatusOK {
 		t.Fatalf("first business lost its month because of the other: %d", code)
@@ -120,6 +174,12 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	pool.Exec(ctx, `UPDATE subscriptions SET trial_ends_at = NOW() - INTERVAL '1 minute' WHERE workspace_id = $1`, ws.ID)
 	if code, res := ask(ownerSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied || !strings.Contains(res.Message, "Free") {
 		t.Fatalf("after the month: %d %+v", code, res)
+	}
+	if code, res, called := draft(ownerSession); code != http.StatusPaymentRequired || res.Kind != assistant.KindDenied || !strings.Contains(res.Message, "Free") || called {
+		t.Fatalf("after the month: drafting %d %+v, model called %t", code, res, called)
+	}
+	if got := offer(ownerSession); got != "false" {
+		t.Fatalf("after the month: page offers drafting data-ai=%s, want false (#761)", got)
 	}
 	for _, path := range []string{"/assistant/product-photo", "/assistant/invoice-photo"} {
 		if rec := send(ownerSession, http.MethodPost, path, "application/json", `{}`); rec.Code != http.StatusPaymentRequired {
@@ -146,10 +206,22 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 		if code, _ := ask(ownerSession); code != http.StatusOK {
 			t.Fatalf("%s plan: Aum answered %d", p, code)
 		}
+		if code, _, called := draft(ownerSession); code != http.StatusOK || !called {
+			t.Fatalf("%s plan: drafting answered %d, model called %t", p, code, called)
+		}
+		if got := offer(ownerSession); got != "true" {
+			t.Fatalf("%s plan: page offers drafting data-ai=%s, want true", p, got)
+		}
 	}
 	pool.Exec(ctx, `UPDATE subscriptions SET status = 'canceled' WHERE workspace_id = $1`, ws.ID)
 	if code, _ := ask(ownerSession); code != http.StatusPaymentRequired {
 		t.Fatalf("canceled plan: Aum answered %d", code)
+	}
+	if code, _, called := draft(ownerSession); code != http.StatusPaymentRequired || called {
+		t.Fatalf("canceled plan: drafting answered %d, model called %t", code, called)
+	}
+	if got := offer(ownerSession); got != "false" {
+		t.Fatalf("canceled plan: page offers drafting data-ai=%s, want false", got)
 	}
 
 	// Abuse safeguards. A second business of the same owner gets no month.
@@ -211,4 +283,12 @@ func TestFreeForeverWithIntelligentFirstMonth(t *testing.T) {
 	if racers != 1 {
 		t.Errorf("concurrent businesses of one owner got %d grants, want 1", racers)
 	}
+}
+
+// countingGuide stands in for the drafting model and counts its calls.
+type countingGuide struct{ calls int }
+
+func (g *countingGuide) Guide(context.Context, string, bool) (string, error) {
+	g.calls++
+	return "A draft", nil
 }

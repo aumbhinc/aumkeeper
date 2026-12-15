@@ -230,10 +230,13 @@ func (h *ShiftReviewHandler) save(w http.ResponseWriter, r *http.Request, acct d
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
-	err = repository.CorrectShift(r.Context(), h.DB, workspaceID(r), id, version, in, out, form.Reason, by)
+	err = repository.CorrectShift(r.Context(), h.DB, workspaceID(r), id, version, in, out, form.Reason, by, loc)
+	var locked *repository.ShiftInPayRunError
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.As(err, &locked):
+		fail(http.StatusConflict, payRunLockMessage(locked))
 	case errors.Is(err, repository.ErrShiftChanged):
 		fail(http.StatusConflict, "This shift changed since you opened it. Check the latest times and try again.")
 	case errors.Is(err, repository.ErrShiftOverlap):
@@ -246,6 +249,16 @@ func (h *ShiftReviewHandler) save(w http.ResponseWriter, r *http.Request, acct d
 	default:
 		http.Redirect(w, r, reviewURL(week, "corrected"), http.StatusSeeOther)
 	}
+}
+
+// payRunLockMessage tells a manager why hours inside a saved pay run were
+// not changed, and what they can do about it.
+func payRunLockMessage(e *repository.ShiftInPayRunError) string {
+	period := e.PeriodStart.Format(payDay) + " – " + e.PeriodEnd.Format("Jan 2, 2006")
+	if e.Paid {
+		return "These hours are in the pay run for " + period + ", which is already paid, so they can't be changed. Nothing was saved."
+	}
+	return "These hours are in the draft pay run for " + period + ". Delete that draft on the Payroll page, change the hours, then save the pay run again. Nothing was saved."
 }
 
 // parseShiftTimes reads datetime-local values in the business time zone.
@@ -312,10 +325,13 @@ func (h *ShiftReviewHandler) add(w http.ResponseWriter, r *http.Request, acct do
 		return
 	}
 	by := repository.ShiftActor{UserID: acct.User.ID, Email: acct.User.Email}
-	_, err = repository.AddMissedShift(r.Context(), h.DB, workspaceID(r), staffID, in, *out, v.Reason, by)
+	_, err = repository.AddMissedShift(r.Context(), h.DB, workspaceID(r), staffID, in, *out, v.Reason, by, loc)
+	var locked *repository.ShiftInPayRunError
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		fail(http.StatusBadRequest, "Choose who the shift is for.")
+	case errors.As(err, &locked):
+		fail(http.StatusConflict, payRunLockMessage(locked))
 	case errors.Is(err, repository.ErrShiftOverlap):
 		fail(http.StatusConflict, "This shift overlaps one already recorded for this person, so it was not added again.")
 	case err != nil:

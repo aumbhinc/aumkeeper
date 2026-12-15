@@ -1,0 +1,177 @@
+{{ define "pricing_check" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.pc-wrap{max-width:820px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.pc-wrap h1{font-size:1.5rem;font-weight:600}
+.pc-wrap h2{font-size:1.0625rem;font-weight:600}
+.pc-lead,.pc-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.pc-sub{font-size:.8125rem}
+.pc-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.pc-card.locked{opacity:.65}
+.pc-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.pc-banner.ok{background:var(--done-soft);color:var(--done)}
+.pc-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.pc-banner.soon{background:var(--soon-soft);color:var(--text)}
+.pc-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.pc-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.pc-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pc-label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+.pc-label input,.pc-label textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
+.pc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pc-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9375rem}
+.pc-table th,.pc-table td{text-align:right;padding:8px 6px;border-top:1px solid var(--line)}
+.pc-table th:first-child,.pc-table td:first-child{text-align:left}
+.pc-table thead th{border-top:0;color:var(--text-muted);font-size:.8125rem;font-weight:600}
+.pc-neg{color:var(--problem);font-weight:600}
+.pc-ok{color:var(--done);font-weight:600}
+.pc-step{display:flex;gap:8px;align-items:center}
+.pc-tag{font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review)}
+.pc-tag.done{background:var(--done-soft);color:var(--done)}
+.pc-list{list-style:none;display:flex;flex-direction:column}
+.pc-list li{border-top:1px solid var(--line)}
+.pc-list li:first-child{border-top:0}
+.pc-list a{display:flex;justify-content:space-between;gap:10px;min-height:44px;align-items:center;padding:8px 0;color:var(--text);text-decoration:none}
+.pc-radio{display:flex;gap:10px;align-items:center;min-height:44px;font-size:.9375rem;cursor:pointer}
+.pc-radio input{width:22px;height:22px;flex:none}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
+{{ template "products_tabs" "products" }}
+{{ $v := .PricingCheck }}
+<main class="pc-wrap">
+{{ with $v.Check }}
+  <div>
+    <h1>{{ .Label }}</h1>
+    <p class="pc-lead">Started by {{ .StartedBy }}, {{ .StartedAt }}. The numbers below were copied when you started, so they stay put while you work.</p>
+  </div>
+  {{ with $v.Notice }}<div class="pc-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pc-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="pc-card" aria-labelledby="snap-title">
+    <h2 id="snap-title">Your scenario</h2>
+    <p class="pc-sub">Price {{ .Snapshot.Price }} · cost per unit {{ .Snapshot.UnitCost }} · fixed costs {{ .Fixed }} a month · {{ .Units }} units a month expected</p>
+    {{ template "pc_table" .Snapshot }}
+  </section>
+
+  <section class="pc-card{{ if lt .Step 1 }} locked{{ end }}" aria-labelledby="s1">
+    <div class="pc-step"><h2 id="s1">1. Verify your costs</h2>{{ if .CostsVerified }}<span class="pc-tag done">Done</span>{{ end }}</div>
+    <p class="pc-lead">Check the cost per unit and monthly fixed costs against a supplier quote, receipt or bill. Edit nothing here: if a number is wrong, start new checks with the right one.</p>
+    {{ if .CostsVerified }}
+      <p class="pc-sub">Verified {{ .CostsVerified }}{{ with .CostsNote }} · {{ . }}{{ end }}</p>
+    {{ else }}
+    <form method="post" action="/pricing-checks/{{ .ID }}" class="pc-card" style="border:0;padding:0">
+      <label class="pc-label">What did you check? (optional)<input type="text" name="note" maxlength="300" placeholder="For example: Supplier quote from March"></label>
+      <div class="pc-actions"><button class="pc-btn primary" type="submit" name="action" value="verify">My costs are checked</button></div>
+    </form>
+    {{ end }}
+  </section>
+
+  <section class="pc-card{{ if lt .Step 2 }} locked{{ end }}" aria-labelledby="s2">
+    <div class="pc-step"><h2 id="s2">2. Test a price</h2>{{ if .TestSaved }}<span class="pc-tag done">Saved</span>{{ end }}</div>
+    <p class="pc-lead">Try a price to see the effect. Trying a price saves nothing and does not change your plan price ({{ .PlanPrice }}).</p>
+    {{ if ge .Step 2 }}{{ if lt .Step 5 }}
+    <form method="get" action="/pricing-checks/{{ .ID }}" class="pc-card" style="border:0;padding:0">
+      <label class="pc-label">Price to try (dollars)<input type="text" inputmode="decimal" name="try" value="{{ .TestPrice }}" placeholder="12.50"></label>
+      <div class="pc-actions"><button class="pc-btn" type="submit">Preview</button></div>
+    </form>
+    {{ if .Exploring }}<div class="pc-banner soon" role="status">Preview only. Nothing is saved until you save this price.</div>{{ end }}
+    {{ end }}{{ end }}
+    {{ with .Test }}
+      <h3 style="font-size:.9375rem">At {{ .Price }}</h3>
+      {{ template "pc_table" . }}
+    {{ end }}
+    {{ if and .Exploring (ge .Step 2) }}
+    <form method="post" action="/pricing-checks/{{ .ID }}" class="pc-actions">
+      <input type="hidden" name="test_price" value="{{ .TestPrice }}">
+      <button class="pc-btn primary" type="submit" name="action" value="test">Save {{ .TestPrice }} as the test price</button>
+    </form>
+    {{ end }}
+  </section>
+
+  <section class="pc-card{{ if lt .Step 3 }} locked{{ end }}" aria-labelledby="s3">
+    <div class="pc-step"><h2 id="s3">3. Compare demand with break-even</h2>{{ if .Compared }}<span class="pc-tag done">Done</span>{{ end }}</div>
+    <p class="pc-lead">Look at the three rows at your test price. Can you honestly expect to sell the units at 75% of your estimate? If not, the price is a risk.</p>
+    {{ if and (eq .Step 3) .TestSaved }}
+    <form method="post" action="/pricing-checks/{{ .ID }}" class="pc-actions">
+      <button class="pc-btn primary" type="submit" name="action" value="compare">I compared demand with break-even</button>
+    </form>
+    {{ end }}
+  </section>
+
+  <section class="pc-card{{ if lt .Step 4 }} locked{{ end }}" aria-labelledby="s4">
+    <div class="pc-step"><h2 id="s4">4. Record your decision</h2>{{ if .Decision }}<span class="pc-tag done">Recorded</span>{{ end }}</div>
+    {{ if eq .Step 4 }}
+    <form method="post" action="/pricing-checks/{{ .ID }}" class="pc-card" style="border:0;padding:0">
+      <label class="pc-radio"><input type="radio" name="decision" value="keep" required> Keep the plan price ({{ .PlanPrice }})</label>
+      <label class="pc-radio"><input type="radio" name="decision" value="change"> Change to the tested price ({{ .TestPriceValue }})</label>
+      <label class="pc-radio"><input type="radio" name="decision" value="rework"> Rework costs or price first</label>
+      <label class="pc-label">Why? (optional)<input type="text" name="note" maxlength="300"></label>
+      <div class="pc-actions"><button class="pc-btn primary" type="submit" name="action" value="decide">Record decision</button></div>
+      <p class="pc-sub">Recording a decision does not change your plan price. You confirm that separately.</p>
+    </form>
+    {{ else if .Decision }}
+      <p><b>{{ .DecisionLabel }}</b> · {{ .DecidedAt }}{{ with .DecisionNote }} · {{ . }}{{ end }}</p>
+      {{ if .CanUpdatePlan }}
+      <form method="post" action="/pricing-checks/{{ .ID }}" class="pc-card" style="border:0;padding:0">
+        <div class="pc-banner soon">Your plan price is {{ .PlanPrice }}. Update it to {{ .TestPriceValue }}?</div>
+        <label class="pc-radio"><input type="checkbox" name="confirm" value="yes" required> Yes, update my plan price</label>
+        <div class="pc-actions"><button class="pc-btn primary" type="submit" name="action" value="update_plan">Update plan price</button></div>
+      </form>
+      {{ else if .PlanChanged }}<p class="pc-sub">Plan price updated to {{ .PlanPrice }}.</p>{{ end }}
+    {{ end }}
+  </section>
+  <div class="pc-actions"><a class="pc-btn" href="/pricing-checks">All pricing checks</a></div>
+{{ else }}
+  <div>
+    <h1>Pricing checks</h1>
+    <p class="pc-lead">Turn a pricing scenario into three checks: what you break even at, what you earn at 75%, 100% and 125% of the units you expect, and whether your price holds up. Your numbers are copied when you start.</p>
+  </div>
+  {{ with $v.Notice }}<div class="pc-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pc-banner problem" role="alert">{{ . }}</div>{{ end }}
+  <form method="post" action="/pricing-checks" class="pc-card">
+    <input type="hidden" name="token" value="{{ $v.Token }}">
+    <label class="pc-label">Name (optional)<input type="text" name="label" maxlength="120" value="{{ $v.Label }}" placeholder="For example: Large coffee"></label>
+    <div class="pc-grid">
+      <label class="pc-label">Selling price of one unit ($)<input type="text" inputmode="decimal" name="price" value="{{ $v.Price }}" required placeholder="12.50"></label>
+      <label class="pc-label">Cost of one unit ($)<input type="text" inputmode="decimal" name="cost" value="{{ $v.UnitCost }}" required placeholder="7.25"></label>
+      <label class="pc-label">Fixed costs a month ($)<input type="text" inputmode="decimal" name="fixed" value="{{ $v.Fixed }}" required placeholder="1500"></label>
+      <label class="pc-label">Units you expect to sell a month<input type="text" inputmode="numeric" name="units" value="{{ $v.Units }}" required placeholder="400"></label>
+    </div>
+    <div class="pc-actions"><button class="pc-btn primary" type="submit">Start the checks</button></div>
+  </form>
+  {{ with $v.Recent }}
+  <section class="pc-card" aria-labelledby="recent-title">
+    <h2 id="recent-title">Recent checks</h2>
+    <ul class="pc-list">
+      {{ range . }}<li><a href="/pricing-checks/{{ .ID }}"><span>{{ .Label }}<span class="pc-sub"> · {{ .When }} · plan price {{ .Price }}</span></span><span class="pc-tag">{{ .Status }}</span></a></li>{{ end }}
+    </ul>
+  </section>
+  {{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "pc_table" }}
+  <p>Contribution per unit: <b class="{{ if .ContributionLoss }}pc-neg{{ end }}">{{ .Contribution }}</b> ({{ .Price }} price minus {{ .UnitCost }} cost)</p>
+  <p>Break-even: <b class="{{ if .NoBreakEven }}pc-neg{{ end }}">{{ .BreakEven }}</b></p>
+  {{ with .Explanation }}<div class="pc-banner problem" role="note">{{ . }}</div>{{ end }}
+  <table class="pc-table">
+    <thead><tr><th scope="col">Volume</th><th scope="col">Units</th><th scope="col">Sales</th><th scope="col">Operating profit</th><th scope="col">Break-even</th></tr></thead>
+    <tbody>
+    {{ range .Rows }}<tr><th scope="row">{{ .Percent }}%</th><td>{{ .Units }}</td><td>{{ .Revenue }}</td><td class="{{ if .Loss }}pc-neg{{ end }}">{{ .Profit }}</td><td class="{{ if .Covers }}pc-ok{{ else }}pc-neg{{ end }}">{{ .Verdict }}</td></tr>{{ end }}
+    </tbody>
+  </table>
+{{ end }}

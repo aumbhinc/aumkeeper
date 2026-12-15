@@ -73,6 +73,9 @@ func (h *InvoicesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
+	// The payment form carries a one-time key. A page restored by Back
+	// would resend the old one, so it is always fetched fresh (#583).
+	w.Header().Set("Cache-Control", "private, no-store")
 	data := &render.RenderData{Title: "Invoices", Description: "Bills for customer orders", Page: "invoices"}
 	view := &data.Invoices
 	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
@@ -152,6 +155,7 @@ func (h *InvoicesHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Invoices != nil {
 		view.Today = h.Invoices.Today(r.Context()).Format("2006-01-02")
+		view.PaymentKey = newFormToken()
 	}
 	view.MailOn = h.Mail.Enabled()
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -345,25 +349,28 @@ func canReverse(r *http.Request) bool {
 
 // invoiceErrors are messages for ?error= on the invoices page.
 var invoiceErrors = map[string]string{
-	"status":        "Only unpaid invoices can be marked paid or voided.",
-	"has_payments":  "This invoice has payments. Remove them before voiding it.",
-	"closed":        "This invoice is already paid or void.",
-	"amount":        "Enter the amount received, up to the balance due.",
-	"overpaid":      "That's more than the balance due. Enter the balance or less.",
-	"paid_on":       "Enter the day the money was received (not in the future).",
-	"method":        "Choose how they paid.",
-	"reference":     "Keep the reference under 100 characters.",
-	"note":          "Keep the note under 500 characters.",
-	"drawer_closed": "The cash drawer is closed for the payment date.",
-	"no_payment":    "That payment was already removed.",
-	"role":          "Only an owner or administrator can remove a payment or void an invoice.",
-	"no_email":      "This customer has no email address. Add one on their customer page, then try again.",
-	"not_open":      "Only unpaid invoices can get a payment reminder.",
-	"void_email":    "Void invoices can't be emailed.",
-	"mail_off":      "Email isn't set up on this server yet, so invoices can't be emailed. Download the PDF instead.",
-	"mail_limit":    "Too many invoice emails in the last hour. Please try again later.",
-	"mail_note":     "Keep the note under 1,000 characters.",
-	"mail_failed":   "The email could not be sent. Please try again in a moment.",
+	"status":           "Only unpaid invoices can be marked paid or voided.",
+	"has_payments":     "This invoice has payments. Remove them before voiding it.",
+	"closed":           "This invoice is already paid or void.",
+	"amount":           "Enter the amount received, up to the balance due.",
+	"overpaid":         "That's more than the balance due. Enter the balance or less.",
+	"paid_on":          "Enter the day the money was received (not in the future).",
+	"method":           "Choose how they paid.",
+	"reference":        "Keep the reference under 100 characters.",
+	"note":             "Keep the note under 500 characters.",
+	"drawer_closed":    "The cash drawer is closed for the payment date.",
+	"request_key":      "This form expired. Reload the page and try again.",
+	"request_key_used": "That form was already used to record a payment, and this one is different, so nothing new was saved. Reload the page and check the invoice's payments before trying again.",
+	"no_payment":       "That payment was already removed.",
+	"payment_posted":   "This payment is part of a sale that is already in the books. To undo it, refund or void the sale from the order.",
+	"role":             "Only an owner or administrator can remove a payment or void an invoice.",
+	"no_email":         "This customer has no email address. Add one on their customer page, then try again.",
+	"not_open":         "Only unpaid invoices can get a payment reminder.",
+	"void_email":       "Void invoices can't be emailed.",
+	"mail_off":         "Email isn't set up on this server yet, so invoices can't be emailed. Download the PDF instead.",
+	"mail_limit":       "Too many invoice emails in the last hour. Please try again later.",
+	"mail_note":        "Keep the note under 1,000 characters.",
+	"mail_failed":      "The email could not be sent. Please try again in a moment.",
 }
 
 // payments handles POST /invoices/{id}/payments (record a payment) and
@@ -395,6 +402,8 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, repository.ErrDrawerClosed):
 			back("error=drawer_closed")
+		case errors.Is(err, repository.ErrPaymentPosted):
+			back("error=payment_posted")
 		case errors.Is(err, services.ErrPaymentNotFound):
 			back("error=no_payment")
 		case errors.Is(err, services.ErrInvoiceClosed):
@@ -415,6 +424,7 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 	in := services.PaymentInput{
 		Amount: services.ParseAmount(r.PostFormValue("amount")), Method: r.PostFormValue("method"),
 		Reference: r.PostFormValue("reference"), Note: r.PostFormValue("note"),
+		RequestKey: strings.TrimSpace(r.PostFormValue("requestKey")),
 	}
 	if d := strings.TrimSpace(r.PostFormValue("paid_on")); d != "" {
 		t, err := time.Parse("2006-01-02", d)
@@ -434,7 +444,7 @@ func (h *InvoicesHandler) payments(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, repository.ErrDrawerClosed):
 		back("error=drawer_closed")
 	case errors.As(err, &pe):
-		for _, k := range []string{"amount", "paid_on", "method", "reference", "note"} {
+		for _, k := range []string{"amount", "paid_on", "method", "reference", "note", "request_key", "request_key_used"} {
 			if msg, ok := pe[k]; ok {
 				if k == "amount" && strings.Contains(msg, "more than") {
 					k = "overpaid"

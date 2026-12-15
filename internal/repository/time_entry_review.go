@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,86 @@ var (
 	// in progress.
 	ErrShiftOpen = errors.New("shift is still open")
 )
+
+// ShiftInPayRunError is returned when a correction or a missed shift would
+// change hours inside a pay period that already has a saved pay run. The
+// run's hours are a snapshot, so changing the shifts under it would leave
+// the timesheet and the pay run disagreeing (#541). A draft can be deleted
+// and saved again; a paid run is final.
+type ShiftInPayRunError struct {
+	PeriodStart, PeriodEnd time.Time // date-only, as stored on the run
+	Paid                   bool
+}
+
+func (e *ShiftInPayRunError) Error() string {
+	state := "draft"
+	if e.Paid {
+		state = "paid"
+	}
+	return fmt.Sprintf("shift is inside the %s pay run for %s to %s", state,
+		e.PeriodStart.Format(time.DateOnly), e.PeriodEnd.Format(time.DateOnly))
+}
+
+// shiftSpan is a shift's time range; a nil out means still open.
+type shiftSpan struct {
+	in  time.Time
+	out *time.Time
+}
+
+// payRunLock returns a *ShiftInPayRunError when any of spans overlaps the
+// period of one of workspaceID's pay runs. Periods are whole business days
+// in loc, cut the same way payroll prep cuts them. A paid run is reported
+// ahead of a draft.
+func payRunLock(ctx context.Context, tx pgx.Tx, workspaceID int, loc *time.Location, spans ...shiftSpan) error {
+	if loc == nil {
+		loc = time.UTC
+	}
+	if len(spans) == 0 {
+		return nil
+	}
+	earliest := spans[0].in
+	for _, s := range spans[1:] {
+		if s.in.Before(earliest) {
+			earliest = s.in
+		}
+	}
+	// One day of slack so the date filter can never hide a run the exact
+	// comparison below would match.
+	rows, err := tx.Query(ctx, `
+		SELECT period_start, period_end, status FROM payroll_runs
+		WHERE workspace_id = $1 AND period_end >= $2
+		ORDER BY period_start`, workspaceID, config.BusinessDate(earliest, loc).AddDate(0, 0, -1))
+	if err != nil {
+		return fmt.Errorf("pay runs over shift: %w", err)
+	}
+	defer rows.Close()
+	var locked *ShiftInPayRunError
+	for rows.Next() {
+		var start, end time.Time
+		var status string
+		if err := rows.Scan(&start, &end, &status); err != nil {
+			return fmt.Errorf("scan pay run: %w", err)
+		}
+		from := config.BusinessDayStart(start, loc)
+		to := config.BusinessDayStart(end.AddDate(0, 0, 1), loc)
+		for _, s := range spans {
+			if s.in.Before(to) && (s.out == nil || s.out.After(from)) {
+				paid := status == domain.PayrollPaid
+				if locked == nil || (paid && !locked.Paid) {
+					locked = &ShiftInPayRunError{PeriodStart: start, PeriodEnd: end, Paid: paid}
+				}
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("pay runs over shift: %w", err)
+	}
+	if locked != nil {
+		return locked
+	}
+	return nil
+}
 
 // ShiftDB is the database access shift review needs.
 type ShiftDB interface {
@@ -102,12 +183,18 @@ func overlaps(ctx context.Context, tx pgx.Tx, staffID, exceptID int, in time.Tim
 // it reviewed, recording the old and new times, the reason and the actor.
 // version must be the shift's current version: a stale or repeated form
 // gets ErrShiftChanged and changes nothing. The caller validates the times.
-func CorrectShift(ctx context.Context, db ShiftDB, workspaceID, entryID, version int, in time.Time, out *time.Time, reason string, by ShiftActor) error {
+// If the old or the new times fall in a pay period that already has a pay
+// run, nothing changes and the error is a *ShiftInPayRunError; loc is the
+// business time zone pay periods are cut in.
+func CorrectShift(ctx context.Context, db ShiftDB, workspaceID, entryID, version int, in time.Time, out *time.Time, reason string, by ShiftActor, loc *time.Location) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPayPeriod(ctx, tx, workspaceID); err != nil {
+		return err
+	}
 
 	var staffID int
 	err = tx.QueryRow(ctx, `
@@ -138,6 +225,9 @@ func CorrectShift(ctx context.Context, db ShiftDB, workspaceID, entryID, version
 	if oldIn.Equal(in) && ((oldOut == nil && out == nil) || (oldOut != nil && out != nil && oldOut.Equal(*out))) {
 		return ErrShiftUnchanged
 	}
+	if err := payRunLock(ctx, tx, workspaceID, loc, shiftSpan{oldIn, oldOut}, shiftSpan{in, out}); err != nil {
+		return err
+	}
 	if found, err := overlaps(ctx, tx, staffID, entryID, in, out); err != nil {
 		return fmt.Errorf("check overlap: %w", err)
 	} else if found {
@@ -160,12 +250,17 @@ func CorrectShift(ctx context.Context, db ShiftDB, workspaceID, entryID, version
 // AddMissedShift records a shift the employee forgot to punch, already
 // reviewed, and returns its ID. A shift that overlaps one of the person's
 // shifts, including the same shift submitted twice, gets ErrShiftOverlap.
-func AddMissedShift(ctx context.Context, db ShiftDB, workspaceID, staffID int, in, out time.Time, reason string, by ShiftActor) (int, error) {
+// A shift in a pay period that already has a pay run is not added and the
+// error is a *ShiftInPayRunError; loc is the business time zone.
+func AddMissedShift(ctx context.Context, db ShiftDB, workspaceID, staffID int, in, out time.Time, reason string, by ShiftActor, loc *time.Location) (int, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPayPeriod(ctx, tx, workspaceID); err != nil {
+		return 0, err
+	}
 	if err := lockStaff(ctx, tx, workspaceID, staffID); err != nil {
 		return 0, err
 	}
@@ -173,6 +268,9 @@ func AddMissedShift(ctx context.Context, db ShiftDB, workspaceID, staffID int, i
 		return 0, fmt.Errorf("check overlap: %w", err)
 	} else if found {
 		return 0, ErrShiftOverlap
+	}
+	if err := payRunLock(ctx, tx, workspaceID, loc, shiftSpan{in, &out}); err != nil {
+		return 0, err
 	}
 	var id int
 	if err := tx.QueryRow(ctx, `

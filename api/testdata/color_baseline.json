@@ -1,14 +1,3 @@
 {
-  "static/css/commerce.css": 15,
-  "templates/addorder.html": 1,
-  "templates/customers.html": 4,
-  "templates/feature.html": 2,
-  "templates/help.html": 2,
-  "templates/home.html": 2,
-  "templates/invoices.html": 6,
-  "templates/partials/app_meta.html": 1,
-  "templates/products.html": 1,
-  "templates/receipt.html": 3,
-  "templates/staffs.html": 4,
-  "templates/timeclock.html": 2
+  "templates/receipt.html": 1
 }

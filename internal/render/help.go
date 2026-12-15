@@ -1,8 +1,6 @@
 package render
 
 import (
-	"fmt"
-
 	"aumkeeper/internal/domain"
 )
 
@@ -18,24 +16,17 @@ type HelpFAQ struct {
 }
 
 // Help returns the help page's questions: the ten new businesses ask most,
-// in the order they meet them. Prices and the trial length come from the
-// plans themselves, so the page can't drift from billing.
+// in the order they meet them. The plan offer comes from the plan catalog
+// (domain.OfferCopy), so the page can't drift from billing.
 func Help() HelpView {
-	trialDays := int(domain.TrialLength.Hours() / 24)
-	price := func(key string) string {
-		p, _ := domain.PlanByKey(key)
-		return fmt.Sprintf("%s a %s", USD(domain.Dollars(int64(p.Rate.UnitCents))), p.Rate.Interval)
-	}
 	view := HelpView{FAQs: []HelpFAQ{
 		{ID: "sign-in", Question: "How do I sign in?",
 			Answer: "Enter your email on the home page and we send you a sign-in link. There's no password to remember. If the email doesn't arrive in a few minutes, check your spam folder or ask for a new link."},
-		{ID: "trial", Question: "How does the free trial work?",
-			Answer:    fmt.Sprintf("You get %d days with every feature, and no card is needed to start. When the trial ends nothing is deleted: you can still view everything, and saving pauses until you choose a plan.", trialDays),
+		{ID: "trial", Question: "How does the first month of Intelligent work?",
+			Answer:    domain.OfferCopyBrief(),
 			LinkLabel: "See plans", LinkHref: "/billing"},
 		{ID: "price", Question: "What does it cost?",
-			Answer: fmt.Sprintf("Standard includes product, order, customer, and staff management, including task issues and progress. Your first %d months are one payment: %s if you order within %d days of signing up, or %s after that. From the second year, Standard is %s. Specialist, with a dedicated product specialist on site, is coming soon.",
-				domain.LaunchOfferMonths, USD(domain.Dollars(domain.SignupFeeCents)), int(domain.SignupPriceWindow.Hours()/24),
-				USD(domain.Dollars(domain.FirstYearFeeCents)), price(domain.PlanStandard)),
+			Answer:    domain.OfferCopyNote(),
 			LinkLabel: "Pricing", LinkHref: "/#pricing"},
 		{ID: "pay-in-person", Question: "Can I pay in person instead of by card?",
 			Answer:    "Yes. On the Billing page, choose to pay in person and leave your contact details. We'll get in touch, and your plan starts as soon as the payment is recorded.",

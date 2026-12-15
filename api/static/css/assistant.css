@@ -37,6 +37,10 @@
 .ak-lines li{display:flex;justify-content:space-between;gap:var(--space-3);padding:var(--space-2) 0;border-bottom:1px solid var(--line)}
 .ak-lines li:last-child{border-bottom:0}
 .ak-lines .num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+/* Supplier invoice lines, issue 572: the printed line, then its match and anything to check. */
+.ak-lines li.ak-stack{display:block}
+.ak-lines .ak-row{display:flex;justify-content:space-between;gap:var(--space-3)}
+.ak-lines .ak-stack p{margin:var(--space-1) 0 0}
 .ak-links{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);margin-top:var(--space-2)}
 .ak-links a{display:inline-flex;align-items:center;min-height:var(--tap);color:var(--action);font-weight:600;text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.ak-ask *{transition:none !important;animation:none !important}}
@@ -61,7 +65,7 @@
 .ak-review select.ak-input{margin-bottom:var(--space-3)}
 /* Invoice photo, issue 566: the photo beside editable lines; fields to check are marked. */
 .ak-photo svg{width:20px;height:20px;flex:none}
-.ak-photo-review{display:grid;gap:var(--space-4);grid-template-columns:1fr;margin-top:var(--space-3)}
+.ak-photo-review{display:grid;gap:var(--space-4);grid-template-columns:minmax(0,1fr);margin-top:var(--space-3)}
 @media (min-width:900px){.ak-photo-review{grid-template-columns:minmax(220px,2fr) 3fr;align-items:start}.ak-photo-review .ak-photo-preview{position:sticky;top:var(--space-4)}}
 .ak-photo-preview{margin:0}
 .ak-photo-preview img{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-sm)}

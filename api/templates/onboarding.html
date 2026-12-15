@@ -89,6 +89,19 @@
                     {{ with index $errs "state" }}<span class="field-error">{{ . }}</span>{{ end }}
                 </div>
 
+                <div class="field full{{ if index $errs "timeZone" }} has-error{{ end }}">
+                    <label for="timeZone">Time zone</label>
+                    <select id="timeZone" name="timeZone" data-time-zone{{ if or $errs .Auth.Error }} data-posted{{ end }} aria-describedby="timeZone-hint{{ if index $errs "timeZone" }} timeZone-error{{ end }}"
+                            {{ if index $errs "timeZone" }}aria-invalid="true"{{ end }}>
+                        <option value="">Not sure yet: use Central time for now</option>
+                        {{ range .Auth.TimeZones }}
+                        <option value="{{ .Value }}"{{ if eq .Value $f.TimeZone }} selected{{ end }}>{{ .Label }}</option>
+                        {{ end }}
+                    </select>
+                    <span class="hint" id="timeZone-hint">Each business day starts at midnight in this time zone, so late sales count on the right day. You can change it later under Data.</span>
+                    {{ with index $errs "timeZone" }}<span class="field-error" id="timeZone-error">{{ . }}</span>{{ end }}
+                </div>
+
                 <div class="field full{{ if index $errs "salesTaxRate" }} has-error{{ end }}">
                     <label for="salesTaxRate">Sales tax rate (%) <span class="opt">(optional)</span></label>
                     <input id="salesTaxRate" name="salesTaxRate" type="text" inputmode="decimal" autocomplete="off" maxlength="8"
@@ -99,7 +112,7 @@
                 </div>
             </div>
 
-            <div class="trial">{{ icon "check" }}<span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}Your free month starts now: every feature, no card needed. Pay within a week and your first year is $69.{{ end }}</span></div>
+            <div class="trial">{{ icon "check" }}<span>{{ if earlyAccess }}You have free early access: every feature, no card needed.{{ else }}{{ offerBrief }}{{ end }}</span></div>
             <button class="btn btn-primary btn-block" type="submit">Start using AumKeeper</button>
         </form>
     </div>
@@ -114,6 +127,16 @@
     i.nextElementSibling.addEventListener("pointerdown", () => { was = i.checked; });
     i.addEventListener("click", () => { if (was) { i.checked = false; was = false; } });
   });
+  // Suggest this device's time zone. The owner sees it and can change
+  // it; a zone already chosen is kept. A form sent back with an error
+  // (data-posted) keeps the person's answer, including "Not sure yet".
+  const zone = form.querySelector("[data-time-zone]");
+  let here = "";
+  try { here = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  if (zone && !zone.hasAttribute("data-posted") && !zone.value && here.includes("/")) {
+    if (![...zone.options].some(o => o.value === here)) zone.add(new Option(here, here));
+    zone.value = here;
+  }
   // Start where the answer is needed: the first problem, else the first empty field.
   const target = form.querySelector('[aria-invalid="true"]') || [...form.querySelectorAll("#fullName,#businessName")].find(i => !i.value);
   if (target && matchMedia("(min-width: 700px)").matches) target.focus();

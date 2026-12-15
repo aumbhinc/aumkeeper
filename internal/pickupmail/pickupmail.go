@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
+	"unicode"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
@@ -49,6 +50,19 @@ func Classify(err error) repository.PickupMailOutcome {
 	// A timeout or dropped connection mid-conversation: the provider may
 	// have taken it. Sending again could send it twice.
 	return repository.PickupMailOutcome{Status: repository.PickupMailFailed, Reason: "unconfirmed"}
+}
+
+// plain makes a value typed by a shopper safe for a plain-text email: every
+// control character, line breaks included, becomes a space, so it can't
+// start a line of its own. Rows stored before checkout refused such
+// characters may still hold them.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 func money(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
@@ -97,7 +111,7 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 			Subject: "New pickup order " + code,
 			ReplyTo: m.CheckoutEmail,
 			Body: fmt.Sprintf("New online pickup order %s, payment due when the order is ready.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n\n%s\nSee it: %s/orders?id=%d\n",
-				code, m.CustomerName, m.CheckoutEmail, m.CustomerPhone, lines.String(), base, m.OrderID),
+				code, plain(m.CustomerName), plain(m.CheckoutEmail), plain(m.CustomerPhone), lines.String(), base, m.OrderID),
 		}, true
 	case repository.PickupEventReceived:
 		if cancelled {
@@ -123,6 +137,13 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 	case repository.PickupEventCancelled:
 		if !cancelled {
 			return mail.Message{}, false
+		}
+		if m.Expired {
+			return mail.Message{
+				To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,
+				Subject: "Pickup order cancelled: " + code,
+				Body:    fmt.Sprintf("%s did not confirm your pickup order %s in time, so it was cancelled. You have not been charged for it. You are welcome to order again.\n%s", m.StoreName, code, contact),
+			}, true
 		}
 		return mail.Message{
 			To: m.Recipient, FromName: from, ReplyTo: m.StoreReplyTo,

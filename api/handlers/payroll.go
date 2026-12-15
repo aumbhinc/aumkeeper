@@ -132,10 +132,14 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 			default:
 				d.CanSave = true
 			}
+			end := start.AddDate(0, 0, 7*v.Weeks-1)
 			for _, run := range runs {
 				if run.PeriodStart.Equal(start) {
 					d.CanSave = false
 					d.Blocker = "A pay run for this period already exists. Delete its draft to redo it."
+				} else if !run.PeriodStart.After(end) && !run.PeriodEnd.Before(start) {
+					d.CanSave = false
+					d.Blocker = payOverlapMessage
 				}
 			}
 			v.Detail = d
@@ -145,6 +149,8 @@ func (h *PayrollHandler) page(w http.ResponseWriter, r *http.Request, status int
 	data.Account = accountFor(r)
 	h.Renderer.RenderStatus(w, status, "payroll", data)
 }
+
+const payOverlapMessage = "This period overlaps a pay run that already exists. Choose a period that does not overlap, or delete that run's draft to redo it."
 
 func runDetail(run domain.PayrollRun, preview bool) *render.PayRunDetail {
 	d := &render.PayRunDetail{ID: run.ID, Period: period(run), Status: run.Status, Total: run.TotalGross,
@@ -187,8 +193,14 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 		msg = "This period has not ended yet, so it can't be saved."
 	case errors.Is(err, services.ErrOpenShifts):
 		msg = "Some staff are still clocked in during this period. Clock them out on the time clock first."
+	case errors.Is(err, services.ErrUnpaidHours):
+		msg = unpaidHoursMessage
 	case errors.Is(err, services.ErrPayRunExists):
 		msg = "A pay run for this period already exists. Delete its draft to redo it."
+	case errors.Is(err, services.ErrPayRunOverlap):
+		msg = payOverlapMessage
+	case errors.Is(err, services.ErrPayHoursChanged):
+		msg = "Shifts in this period changed while saving. Review the pay run again, then save."
 	case err != nil:
 		log.Println("❌ Payroll save error:", err)
 		http.Error(w, "The pay run could not be saved. Please try again.", http.StatusInternalServerError)
@@ -203,6 +215,8 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 	r2.URL, _ = url.Parse(back)
 	h.page(w, r2, http.StatusUnprocessableEntity, msg)
 }
+
+const unpaidHoursMessage = "Someone in this pay run has hours but no pay. Set their wage and pay frequency on the staff page, then try again."
 
 func (h *PayrollHandler) action(w http.ResponseWriter, r *http.Request) {
 	if h.Payroll == nil {
@@ -228,6 +242,10 @@ func (h *PayrollHandler) action(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
+	case errors.Is(err, services.ErrUnpaidHours):
+		r2 := r.Clone(r.Context())
+		r2.URL, _ = url.Parse(fmt.Sprintf("/payroll?id=%d", id))
+		h.page(w, r2, http.StatusUnprocessableEntity, unpaidHoursMessage)
 	case errors.Is(err, services.ErrPayRunPaid):
 		r2 := r.Clone(r.Context())
 		r2.URL, _ = url.Parse(fmt.Sprintf("/payroll?id=%d", id))

@@ -343,7 +343,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     <button type="button" class="btn-quiet" id="parkedToggle" aria-expanded="false" aria-controls="parkedList">Parked sales (<span id="parkedN">0</span>)</button>
     <ul class="parked-list" id="parkedList" hidden></ul>
   </div>
-  <form method="POST" action="/addorder" id="orderForm" novalidate
+  <form method="POST" action="/addorder" id="orderForm" novalidate data-scope="{{ $.Account.Scope }}"
         data-rate="{{ $v.TaxRate }}" data-can-discount="{{ if $v.CanDiscount }}1{{ end }}" data-today="{{ $v.Today }}"
         data-order-discount="{{ $form.OrderDiscount }}" data-tax-exempt="{{ if $form.TaxExempt }}1{{ end }}"
         data-pay-error="{{ index $errs "payment" }}">
@@ -577,7 +577,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const form = document.getElementById("orderForm");
   if (!form) return;
   const $ = id => document.getElementById(id);
-  const DRAFT = "aumkeeper.pos.draft";
+  // The draft lives under this workspace and person, so another account on the
+  // same device never opens with it. The old shared key is dropped (issue 547).
+  const DRAFT = "aumkeeper.pos.draft." + (form.dataset.scope || "none");
+  try { localStorage.removeItem("aumkeeper.pos.draft"); } catch (e) {}
   const MAX = 100000;
   const canDiscount = form.dataset.canDiscount === "1";
   const phone = matchMedia("(max-width: 699px)");
