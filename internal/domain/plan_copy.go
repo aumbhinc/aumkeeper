@@ -24,17 +24,49 @@ const (
 	SpecialistNotYet = "Specialist is not available yet."
 )
 
+// rateLabel is a rate as customers read it: "$69/month".
+func rateLabel(r BillingRate) string {
+	c := r.UnitCents
+	if c%100 == 0 {
+		return fmt.Sprintf("$%d/%s", c/100, r.Interval)
+	}
+	return fmt.Sprintf("$%d.%02d/%s", c/100, c%100, r.Interval)
+}
+
 // planPrice is a plan's price as customers read it: "$69/month".
 func planPrice(key string) string {
 	p, ok := PlanByKey(key)
 	if !ok {
 		return ""
 	}
-	c := p.Rate.UnitCents
-	if c%100 == 0 {
-		return fmt.Sprintf("$%d/%s", c/100, p.Rate.Interval)
+	return rateLabel(p.Rate)
+}
+
+// PublicPlanPrice is a catalog plan's price for a pricing card: "$0" for
+// Free, otherwise "$69/month", with "per location" where the plan is
+// charged by location. Pricing cards read it so no page types an amount.
+func PublicPlanPrice(p PlanOption) string {
+	if p.Rate.UnitCents == 0 {
+		return "$0"
 	}
-	return fmt.Sprintf("$%d.%02d/%s", c/100, c%100, p.Rate.Interval)
+	s := rateLabel(p.Rate)
+	if p.PerLocation {
+		s += " per location"
+	}
+	return s
+}
+
+// PublicPlanIncludes is what a pricing card lists for a plan. The remote
+// specialist line is left out: there is no request step in the product
+// yet, so a public page must not offer it (#731).
+func PublicPlanIncludes(p PlanOption) []string {
+	out := make([]string, 0, len(p.Includes))
+	for _, line := range p.Includes {
+		if line != RemoteSupportLine {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // IntelligentPrice is "$69/month", from the catalog.

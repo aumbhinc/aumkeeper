@@ -13,21 +13,18 @@ import (
 	"aumkeeper/internal/render"
 )
 
-// Customer-facing plan copy (#731). When early access ends, every page
-// outside the homepage must show the owner's canonical offer, built from the
-// plan catalog (domain.OfferCopy), and nothing of the older offer.
-//
-// api/templates/home.html is left out on purpose: draft PR #665 owns it and
-// still carries the old early-access-off wording.
+// Customer-facing plan copy (#731). When early access ends, every page,
+// the homepage included, must show the owner's canonical offer, built from
+// the plan catalog (domain.OfferCopy), and nothing of the older offer.
 
 // planCopySurfaces renders every public or signed-in surface that has an
-// early-access-off branch (home.html excluded), keyed by what it is.
+// early-access-off branch, keyed by what it is.
 func planCopySurfaces(t *testing.T) map[string]string {
 	t.Helper()
 	r := render.NewRenderer(loadTemplates(t), false)
 	app := buildRoutes(r, nil)
 	out := map[string]string{}
-	paths := []string{"/help", "/for", "/demo"}
+	paths := []string{"/", "/help", "/for", "/demo"}
 	for _, s := range handlers.FeatureSlugs {
 		paths = append(paths, "/features/"+s)
 	}
@@ -99,6 +96,21 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 	}
 	has("/help", domain.OfferCopyBrief())
 	has("/help", domain.OfferCopyNote())
+	// The homepage: the offer, one pricing card per catalog plan with its
+	// catalog price, Specialist marked as not available, no remote support
+	// line, and the same Start free button as every other page.
+	has("/", domain.OfferCopyBrief())
+	has("/", domain.SpecialistNotYet)
+	for _, p := range domain.Catalog() {
+		has("/", p.Name)
+		has("/", domain.PublicPlanPrice(p))
+	}
+	if strings.Contains(pages["/"], template.HTMLEscapeString(domain.RemoteSupportLine)) {
+		t.Error("the homepage offers remote specialist help, which is not available")
+	}
+	if !strings.Contains(pages["/"], ">Start free<") {
+		t.Error("the homepage is missing the Start free button")
+	}
 	has("public assistant facts", domain.OfferCopyNote())
 	has("onboarding", domain.OfferCopyBrief())
 	has("dashboard, plan ended", domain.OfferPromise)
@@ -171,6 +183,7 @@ func TestEarlyAccessOnPagesKeepTheirWording(t *testing.T) {
 		"/help":                   {"What is early access?", "Every feature is unlocked and no card is needed. We&#39;ll email you before any pricing starts.", "Nothing during early access. You won&#39;t be charged unless you choose a plan."},
 		"/for/convenience-stores": {"AumKeeper is free during early access, with every feature included.", "Free during early access, every feature, no card needed. We email you a sign-in link, so there's no password."},
 		"/features/orders":        {"Get free early access", "Free during early access, every feature"},
+		"/":                       {"Get free early access", "Free during early access."},
 		"/for":                    {"Get free early access"},
 		"/demo":                   {"Start my business workspace"},
 		"onboarding":              {"You have free early access: every feature, no card needed."},
