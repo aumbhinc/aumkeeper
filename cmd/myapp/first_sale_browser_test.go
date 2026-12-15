@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strconv"
 	"testing"
@@ -30,11 +29,7 @@ import (
 // product and sale. (Signing up by email is covered without a browser in
 // TestNewOwnerFirstCashSale.) Each step's time is logged as evidence.
 func TestFirstSaleJourneyInBrowser(t *testing.T) {
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	chrome := chromePath()
-	if dbURL == "" || chrome == "" {
-		t.Skip("needs TEST_DATABASE_URL and Chrome")
-	}
+	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +66,9 @@ func TestFirstSaleJourneyInBrowser(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
 	defer cancelAlloc()
-	bctx, cancel := chromedp.NewContext(allocCtx)
+	bctx, cancel := newChrome(t, allocCtx)
 	defer cancel()
 	bctx, cancelT := context.WithTimeout(bctx, 120*time.Second)
 	defer cancelT()
