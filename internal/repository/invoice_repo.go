@@ -112,6 +112,9 @@ func (r *invoiceRepository) Create(ctx context.Context, workspaceID, orderID int
 		return domain.Invoice{}, fmt.Errorf("insert invoice: %w", err)
 	}
 
+	if err := postInvoiceIssue(ctx, tx, workspaceID, inv.ID, 0); err != nil {
+		return domain.Invoice{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Invoice{}, fmt.Errorf("commit: %w", err)
 	}
@@ -231,15 +234,16 @@ func cents(v float64) int64 { return int64(math.Round(v * 100)) }
 
 // insertPayment adds a payment and updates the invoice's total paid and
 // status, inside tx. balance is what was owed before it.
-func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
+func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) (int, error) {
 	if err := checkDrawerDay(ctx, tx, workspaceID, p.PaidOn); err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `
+	var id int
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO invoice_payments (workspace_id, invoice_id, paid_on, amount, method, reference, note, recorded_by, recorded_by_email, request_key)
-		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9, $10)`,
-		workspaceID, invoiceID, p.PaidOn, p.Amount, p.Method, p.Reference, p.Note, nullIfZero(recordedBy), email, p.RequestKey); err != nil {
-		return fmt.Errorf("insert payment: %w", err)
+		VALUES ($1, $2, $3, round($4::numeric, 2), $5, $6, $7, $8, $9, $10) RETURNING id`,
+		workspaceID, invoiceID, p.PaidOn, p.Amount, p.Method, p.Reference, p.Note, nullIfZero(recordedBy), email, p.RequestKey).Scan(&id); err != nil {
+		return 0, fmt.Errorf("insert payment: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE invoices
@@ -248,9 +252,42 @@ func insertPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p
 		    paid_on = CASE WHEN amount_paid + round($3::numeric, 2) >= amount THEN $4::date ELSE paid_on END,
 		    updated_at = NOW()
 		WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID, p.Amount, p.PaidOn); err != nil {
-		return fmt.Errorf("update invoice paid: %w", err)
+		return 0, fmt.Errorf("update invoice paid: %w", err)
 	}
-	return nil
+	return id, nil
+}
+
+// invoiceNumber reads an invoice's number in tx, for journal descriptions.
+func invoiceNumber(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int) (int, error) {
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT number FROM invoices WHERE id = $1 AND workspace_id = $2`, invoiceID, workspaceID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("read invoice number: %w", err)
+	}
+	return n, nil
+}
+
+// recordAndPostPayment inserts a payment and posts its journal, in tx.
+func recordAndPostPayment(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, p domain.InvoicePayment, recordedBy int, email string) error {
+	// An invoice issued before issue journals existed gets its owed
+	// balance opened now, so the payment cannot take receivables negative.
+	if err := ensureInvoiceOpening(ctx, tx, workspaceID, invoiceID, p.PaidOn, recordedBy); err != nil {
+		return err
+	}
+	id, err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, email)
+	if err != nil {
+		return err
+	}
+	number, err := invoiceNumber(ctx, tx, workspaceID, invoiceID)
+	if err != nil {
+		return err
+	}
+	// Post the stored amount (rounded to cents by the database), so a
+	// sub-cent input cannot split the journal from the payment row.
+	var stored int64
+	if err := tx.QueryRow(ctx, `SELECT round(amount * 100)::bigint FROM invoice_payments WHERE id = $1 AND workspace_id = $2`, id, workspaceID).Scan(&stored); err != nil {
+		return fmt.Errorf("read stored payment: %w", err)
+	}
+	return postInvoicePayment(ctx, tx, workspaceID, invoiceID, id, number, p.PaidOn, p.Method, stored, recordedBy)
 }
 
 func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceID int, status string, paidOn time.Time) error {
@@ -272,7 +309,7 @@ func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceI
 	switch status {
 	case domain.InvoiceStatusPaid:
 		if bal := cents(amount) - cents(paid); bal > 0 {
-			if err := insertPayment(ctx, tx, workspaceID, invoiceID, domain.InvoicePayment{
+			if err := recordAndPostPayment(ctx, tx, workspaceID, invoiceID, domain.InvoicePayment{
 				PaidOn: paidOn, Amount: float64(bal) / 100, Method: domain.PayOther,
 			}, 0, ""); err != nil {
 				return err
@@ -285,6 +322,9 @@ func (r *invoiceRepository) SetStatus(ctx context.Context, workspaceID, invoiceI
 	case domain.InvoiceStatusVoid:
 		if cents(paid) > 0 {
 			return ErrHasPayments
+		}
+		if err := reverseInvoiceIssued(ctx, tx, workspaceID, invoiceID, paidOn, 0); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE invoices SET status = 'void', paid_on = NULL, updated_at = NOW()
@@ -348,7 +388,7 @@ func (r *invoiceRepository) AddPayment(ctx context.Context, workspaceID, invoice
 	if cents(p.Amount) <= 0 || cents(p.Amount) > cents(amount)-cents(paid) {
 		return domain.Invoice{}, ErrOverpayment
 	}
-	if err := insertPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, p.RecordedBy); err != nil {
+	if err := recordAndPostPayment(ctx, tx, workspaceID, invoiceID, p, recordedBy, p.RecordedBy); err != nil {
 		return domain.Invoice{}, err
 	}
 	inv, err := readInvoicePaid(ctx, tx, workspaceID, invoiceID, amount)
@@ -401,9 +441,10 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 		return ErrStatusChange
 	}
 	var paidOn time.Time
+	var method string
 	err = tx.QueryRow(ctx, `
-		SELECT paid_on FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3`,
-		paymentID, invoiceID, workspaceID).Scan(&paidOn)
+		SELECT paid_on, method FROM invoice_payments WHERE id = $1 AND invoice_id = $2 AND workspace_id = $3`,
+		paymentID, invoiceID, workspaceID).Scan(&paidOn, &method)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -435,6 +476,9 @@ func (r *invoiceRepository) DeletePayment(ctx context.Context, workspaceID, invo
 	}
 	if err != nil {
 		return fmt.Errorf("delete payment: %w", err)
+	}
+	if err := reverseInvoicePayment(ctx, tx, workspaceID, invoiceID, paymentID, paidOn, method, cents(amount)); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE invoices
