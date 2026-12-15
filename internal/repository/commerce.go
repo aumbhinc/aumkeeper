@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -131,6 +132,43 @@ type PublicProduct struct {
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
 func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID int) ([]PublicProduct, error) {
+	return PublicCatalogFiltered(ctx, db, store, CatalogFilter{AfterID: afterID})
+}
+
+// CatalogFilter narrows a store's public catalog (issue 522). Search holds
+// what a customer typed: every word must appear in the product's name,
+// description or category, in any case. Category, when set, must match
+// exactly. Empty fields mean no filter.
+type CatalogFilter struct {
+	AfterID  int
+	Search   string
+	Category string
+}
+
+// likeEscaper makes typed text literal inside an ILIKE pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// searchPatterns turns typed text into one ILIKE pattern per word, at most
+// eight words of at most 64 characters each.
+func searchPatterns(search string) []string {
+	words := strings.Fields(search)
+	if len(words) > 8 {
+		words = words[:8]
+	}
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		if r := []rune(w); len(r) > 64 {
+			w = string(r[:64])
+		}
+		out = append(out, "%"+likeEscaper.Replace(w)+"%")
+	}
+	return out
+}
+
+// PublicCatalogFiltered is PublicCatalog with a search and category filter,
+// 100 products a page in ID order (AfterID is the last ID of the page
+// before).
+func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront, f CatalogFilter) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,
@@ -139,8 +177,11 @@ func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
 		AND p.online_price IS NOT NULL AND p.id>$2
+		AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) AS w(pattern)
+			WHERE NOT (p.name ILIKE w.pattern OR p.description ILIKE w.pattern OR p.category ILIKE w.pattern))
+		AND ($5::text = '' OR p.category = $5::text)
 		ORDER BY p.id LIMIT 100
-	`, store.Slug, afterID, store.WorkspaceID)
+	`, store.Slug, f.AfterID, store.WorkspaceID, searchPatterns(f.Search), strings.TrimSpace(f.Category))
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +193,30 @@ func PublicCatalog(ctx context.Context, db CommerceDB, store Storefront, afterID
 			return nil, err
 		}
 		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// PublicCategories lists the categories of a store's published products,
+// for the catalog's category filter.
+func PublicCategories(ctx context.Context, db CommerceDB, store Storefront) ([]string, error) {
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT p.category FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
+		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.online_published AND p.status='active'
+		AND p.online_price IS NOT NULL AND p.category <> ''
+		ORDER BY 1 LIMIT 50
+	`, store.Slug, store.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

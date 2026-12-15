@@ -131,13 +131,15 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			view.Emailed = sendCheckoutMail(r.Context(), db, mailer, baseURL, store.WorkspaceID, o.ID, statusURL)
 			// The cart has been ordered: empty it.
-			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+			setCartCookie(w, r, store.Slug, "", -1)
 			renderOrderPlaced(w, http.StatusCreated, view)
 		case errors.As(err, &duplicate):
 			// A double tap, a refresh or a retry after a lost response. The
 			// order was placed once. Its details stay private: the guest
 			// has the confirmation email or the recovery page (#526).
-			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+			// Empty the cart here too (both copies), or a retry would
+			// invite a second order.
+			setCartCookie(w, r, store.Slug, "", -1)
 			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store, Repeat: true})
 		case errors.As(err, &soldOut):
 			// Another shopper took the last units first.
