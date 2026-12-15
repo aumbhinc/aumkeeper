@@ -19,6 +19,9 @@ type fakePayrollRepo struct {
 func (f *fakePayrollRepo) StaffPay(context.Context, int) ([]domain.StaffPay, error) {
 	return f.staff, nil
 }
+func (f *fakePayrollRepo) HoursStamp(context.Context, int, time.Time, time.Time) (string, error) {
+	return "", nil
+}
 func (f *fakePayrollRepo) Create(_ context.Context, run domain.PayrollRun, _ int) (domain.PayrollRun, error) {
 	if f.dupe {
 		return run, repository.ErrDuplicate

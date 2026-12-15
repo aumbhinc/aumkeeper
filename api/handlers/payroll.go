@@ -189,6 +189,8 @@ func (h *PayrollHandler) save(w http.ResponseWriter, r *http.Request) {
 		msg = "Some staff are still clocked in during this period. Clock them out on the time clock first."
 	case errors.Is(err, services.ErrPayRunExists):
 		msg = "A pay run for this period already exists. Delete its draft to redo it."
+	case errors.Is(err, services.ErrPayHoursChanged):
+		msg = "Shifts in this period changed while saving. Review the pay run again, then save."
 	case err != nil:
 		log.Println("❌ Payroll save error:", err)
 		http.Error(w, "The pay run could not be saved. Please try again.", http.StatusInternalServerError)
