@@ -74,10 +74,16 @@ type VendorCredit struct {
 	AccountID   int64
 }
 
-// bill is an unpaid bill's journal, locked for this transaction.
+// bill is an unpaid bill's journal, locked for this transaction. open is
+// what is owed after everything applied to it so far, whatever its date.
+// room is the most a new payment or credit dated on lockBills' date can
+// take without the bill owing less than nothing at that date or any later
+// one: an entry dated before a payment that was reversed later counts at
+// the dates in between, when that payment still stood.
 type bill struct {
 	id   int64
 	open int64
+	room int64
 }
 
 // lockBills locks the journals of the bills posted under keys, in journal
@@ -124,21 +130,49 @@ func lockBills(ctx context.Context, tx pgx.Tx, workspaceID, payable int64, keys 
 		if !ok {
 			return nil, fmt.Errorf("%w: %q", ErrNoBill, k)
 		}
-		var billed, applied int64
-		err := tx.QueryRow(ctx, `SELECT
-			(SELECT COALESCE(SUM(credit_cents - debit_cents), 0)::bigint FROM accounting_lines
-			  WHERE workspace_id = $1 AND journal_id = $2 AND account_id = $3),
-			(SELECT COALESCE(SUM(cents), 0)::bigint FROM accounting_bill_allocations
-			  WHERE workspace_id = $1 AND bill_journal_id = $2)`, workspaceID, id, payable).Scan(&billed, &applied)
+		var billed int64
+		err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(credit_cents - debit_cents), 0)::bigint FROM accounting_lines
+			WHERE workspace_id = $1 AND journal_id = $2 AND account_id = $3`, workspaceID, id, payable).Scan(&billed)
 		if err != nil {
 			return nil, err
 		}
 		if billed <= 0 {
 			return nil, fmt.Errorf("%w: %q", ErrNoBill, k)
 		}
-		bills[k] = bill{id: id, open: billed - applied}
+		applied, peak, err := appliedByDate(ctx, tx, workspaceID, id, on)
+		if err != nil {
+			return nil, err
+		}
+		bills[k] = bill{id: id, open: billed - applied, room: billed - peak}
 	}
 	return bills, nil
+}
+
+// appliedByDate returns everything applied to a bill journal, and the most
+// that was applied to it as of on or of any later date, counting each
+// payment, credit and reversal from its journal's date.
+func appliedByDate(ctx context.Context, tx pgx.Tx, workspaceID, billID int64, on time.Time) (applied, peak int64, err error) {
+	rows, err := tx.Query(ctx, `SELECT j.entry_date, SUM(a.cents)::bigint FROM accounting_bill_allocations a
+		JOIN accounting_journals j ON j.workspace_id = a.workspace_id AND j.id = a.journal_id
+		WHERE a.workspace_id = $1 AND a.bill_journal_id = $2
+		GROUP BY j.entry_date ORDER BY j.entry_date`, workspaceID, billID)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	day := on.Format(time.DateOnly)
+	for rows.Next() {
+		var d time.Time
+		var cents int64
+		if err := rows.Scan(&d, &cents); err != nil {
+			return 0, 0, err
+		}
+		applied += cents
+		if d.Format(time.DateOnly) <= day || applied > peak {
+			peak = applied
+		}
+	}
+	return applied, peak, rows.Err()
 }
 
 // postedJournal returns the posted journal of an event, or 0.
@@ -258,8 +292,8 @@ func PayBills(ctx context.Context, db DB, p VendorPayment, userID int64) (Posted
 	var total int64
 	for _, b := range p.Bills {
 		owed := bills[b.BillKey]
-		if existing == 0 && b.Cents > owed.open {
-			return Posted{}, fmt.Errorf("%w: %d cents to bill %q, %d owed", ErrOverpayment, b.Cents, b.BillKey, owed.open)
+		if existing == 0 && b.Cents > owed.room {
+			return Posted{}, fmt.Errorf("%w: %d cents to bill %q, %d owed from %s on", ErrOverpayment, b.Cents, b.BillKey, owed.room, p.Date.Format(time.DateOnly))
 		}
 		if total > total+b.Cents {
 			return Posted{}, fmt.Errorf("%w: totals too large", ErrInvalidJournal)
@@ -348,8 +382,8 @@ func ApplyVendorCredit(ctx context.Context, db DB, c VendorCredit, userID int64)
 		return Posted{}, err
 	}
 	owed := bills[c.BillKey]
-	if existing == 0 && c.Cents > owed.open {
-		return Posted{}, fmt.Errorf("%w: %d cents credit to bill %q, %d owed", ErrOverpayment, c.Cents, c.BillKey, owed.open)
+	if existing == 0 && c.Cents > owed.room {
+		return Posted{}, fmt.Errorf("%w: %d cents credit to bill %q, %d owed from %s on", ErrOverpayment, c.Cents, c.BillKey, owed.room, c.Date.Format(time.DateOnly))
 	}
 	posted, err := PostEntry(ctx, tx, Journal{
 		WorkspaceID: c.WorkspaceID, Date: c.Date, SourceKey: creditSource(c.Ref), Description: "Vendor credit " + c.Ref,

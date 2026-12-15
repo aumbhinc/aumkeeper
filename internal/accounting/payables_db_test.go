@@ -442,3 +442,101 @@ func TestVendorPaymentBoundaries(t *testing.T) {
 		t.Errorf("open after refused requests: %v, want 6000", open)
 	}
 }
+
+// A payment, credit or settlement dated before a payment that was
+// reversed later must fit at every date in between, when that payment
+// still stood: no bill may owe less than nothing, or more than it was
+// billed, at any cutoff.
+func TestBackdatedCreditAfterReversal(t *testing.T) {
+	pool := booksPool(t, "books_vendor_backdated")
+	ctx := context.Background()
+	a := newBook(t, pool, "shop-a")
+	owner := int64(a.owner.ID)
+	day := func(n int) time.Time { return receiptDay.AddDate(0, 0, n) }
+	consistent := func(when string) {
+		t.Helper()
+		for n := 0; n <= 6; n++ {
+			list, err := accounting.OpenBills(ctx, pool, a.ws, day(n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var total int64
+			for _, b := range list {
+				if b.OpenCents < 0 || b.OpenCents > b.BilledCents {
+					t.Errorf("%s: bill %s owes %d of %d as of day %d", when, b.Key, b.OpenCents, b.BilledCents, n)
+				}
+				total += b.OpenCents
+			}
+			if p := payablesAt(t, pool, a.ws, a.id("2100"), day(n)); p != total {
+				t.Errorf("%s: open bills %d, payables %d as of day %d", when, total, p, n)
+			}
+		}
+	}
+
+	// Bill $1,000 on day 0; paid in full on day 2; reversed on day 3.
+	unpaidBill(t, pool, a, "inv-2001", a.id("1160"), 100000)
+	pay := accounting.VendorPayment{WorkspaceID: a.ws, Ref: "chk-201", Date: day(2), PaymentAccountID: a.id("1110"),
+		Bills: []accounting.BillAmount{{BillKey: "inv-2001", Cents: 100000}}}
+	if _, err := accounting.PayBills(ctx, pool, pay, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounting.ReverseVendorPayment(ctx, pool, a.ws, "chk-201", day(3), owner); err != nil {
+		t.Fatal(err)
+	}
+
+	// A $1,000 credit dated day 1 would leave -$1,000 open on day 2.
+	credit := accounting.VendorCredit{WorkspaceID: a.ws, Ref: "cm-201", Date: day(1), BillKey: "inv-2001", Cents: 100000, AccountID: a.id("1160")}
+	if _, err := accounting.ApplyVendorCredit(ctx, pool, credit, owner); !errors.Is(err, accounting.ErrOverpayment) {
+		t.Errorf("backdated credit across a reversed payment: %v", err)
+	}
+	// So would a $1,000 payment, or settling the bill, dated day 1.
+	early := accounting.VendorPayment{WorkspaceID: a.ws, Ref: "chk-202", Date: day(1), PaymentAccountID: a.id("1110"),
+		Bills: []accounting.BillAmount{{BillKey: "inv-2001", Cents: 100000}}}
+	if _, err := accounting.PayBills(ctx, pool, early, owner); !errors.Is(err, accounting.ErrOverpayment) {
+		t.Errorf("backdated payment across a reversed payment: %v", err)
+	}
+	if _, err := accounting.SettleBill(ctx, pool, a.ws, "inv-2001", a.id("1110"), day(1), owner); !errors.Is(err, accounting.ErrOverpayment) {
+		t.Errorf("backdated settlement across a reversed payment: %v", err)
+	}
+	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1`, a.ws); n != 3 {
+		t.Errorf("%d journals, want 3 (bill, payment, reversal)", n)
+	}
+	consistent("after refusals")
+
+	// Dated on the reversal or later, the whole credit fits.
+	credit.Date = day(3)
+	if _, err := accounting.ApplyVendorCredit(ctx, pool, credit, owner); err != nil {
+		t.Fatalf("credit dated on the reversal: %v", err)
+	}
+	if open, _ := openBills(t, pool, a.ws, day(6)); len(open) != 0 {
+		t.Errorf("open after the credit: %v", open)
+	}
+	consistent("after the credit")
+
+	// A second bill: a credit dated day 1 may still take what the
+	// reversed payment left owing on day 2, and no more.
+	unpaidBill(t, pool, a, "inv-2002", a.id("1160"), 100000)
+	part := accounting.VendorPayment{WorkspaceID: a.ws, Ref: "chk-203", Date: day(2), PaymentAccountID: a.id("1110"),
+		Bills: []accounting.BillAmount{{BillKey: "inv-2002", Cents: 60000}}}
+	if _, err := accounting.PayBills(ctx, pool, part, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounting.ReverseVendorPayment(ctx, pool, a.ws, "chk-203", day(3), owner); err != nil {
+		t.Fatal(err)
+	}
+	small := accounting.VendorCredit{WorkspaceID: a.ws, Ref: "cm-202", Date: day(1), BillKey: "inv-2002", Cents: 40001, AccountID: a.id("1160")}
+	if _, err := accounting.ApplyVendorCredit(ctx, pool, small, owner); !errors.Is(err, accounting.ErrOverpayment) {
+		t.Errorf("backdated credit one cent too large: %v", err)
+	}
+	small.Cents = 40000
+	if _, err := accounting.ApplyVendorCredit(ctx, pool, small, owner); err != nil {
+		t.Fatalf("backdated credit that fits: %v", err)
+	}
+	if open, _ := openBills(t, pool, a.ws, day(2)); open["inv-2002"] != 0 {
+		t.Errorf("open on day 2: %v, want inv-2002 paid off", open)
+	}
+	if open, _ := openBills(t, pool, a.ws, day(6)); open["inv-2002"] != 60000 {
+		t.Errorf("open on day 6: %v, want 60000", open)
+	}
+	consistent("after the part credit")
+}

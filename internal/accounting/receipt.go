@@ -247,6 +247,11 @@ func SettleBill(ctx context.Context, db DB, workspaceID int64, key string, payme
 	if owed <= 0 {
 		return Posted{}, fmt.Errorf("%w: %q", ErrNothingDue, key)
 	}
+	// Dated before a payment that was reversed later, paying all that is
+	// owed now would pay too much at the dates in between.
+	if existing == 0 && owed > b.room {
+		return Posted{}, fmt.Errorf("%w: %d cents to bill %q, %d owed from %s on", ErrOverpayment, owed, key, b.room, date.Format(time.DateOnly))
+	}
 	p, err := PostEntry(ctx, tx, Journal{
 		WorkspaceID: workspaceID, Date: date, SourceKey: settleSource(key), Description: "Bill paid",
 		Lines:    []Line{{AccountID: payable, DebitCents: owed}, {AccountID: paymentAccountID, CreditCents: owed}},
