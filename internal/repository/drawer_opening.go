@@ -92,7 +92,7 @@ func (s *CashDrawerStore) AdjustCashOpening(ctx context.Context, ws, actor int, 
 	var member int
 	err = tx.QueryRow(ctx, `
 		SELECT m.user_id FROM workspace_members m
-		WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role IN ('owner', 'admin')
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.role = 'owner'
 		FOR SHARE OF m`, ws, actor).Scan(&member)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CashOpening{}, ErrDrawerRole

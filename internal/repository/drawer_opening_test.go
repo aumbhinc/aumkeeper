@@ -69,6 +69,19 @@ func TestCashOpeningAdjustmentClearsHistoryOnce(t *testing.T) {
 	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.other.CreatedBy, 8_000); !errors.Is(err, ErrDrawerRole) {
 		t.Fatalf("other owner: %v", err)
 	}
+	// An admin is refused: only the owner confirms the adjustment.
+	setRole := func(role string) {
+		t.Helper()
+		if _, err := d.f.pool.Exec(ctx, `UPDATE workspace_members SET role = $3 WHERE workspace_id = $1 AND user_id = $2`,
+			d.f.ws.ID, d.f.ws.CreatedBy, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRole("admin")
+	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 8_000); !errors.Is(err, ErrDrawerRole) {
+		t.Fatalf("admin: %v", err)
+	}
+	setRole("owner")
 	if _, err := d.drawers.AdjustCashOpening(ctx, d.f.ws.ID, d.f.ws.CreatedBy, 7_999); !errors.Is(err, ErrOpeningChanged) {
 		t.Fatalf("stale amount: %v", err)
 	}
@@ -212,4 +225,59 @@ func (f posFixture) journalDate(t *testing.T, ws int, source string) time.Time {
 		t.Fatal(err)
 	}
 	return day
+}
+
+// postInvoiceCash posts what #838 posts for a cash invoice payment (Dr 1100,
+// Cr 1150) or its reversal (Dr 1150, Cr 1100) on the given source key.
+func (d *drawerDays) postInvoiceCash(day time.Time, source string, cents int64, reversal bool) {
+	d.t.Helper()
+	ctx := context.Background()
+	tx, err := d.f.pool.Begin(ctx)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	ids, err := resolveLedgerAccounts(ctx, tx, d.f.ws.ID, starterAccounts("1100", "1150"))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	cash, rec := accounting.Line{AccountID: ids["1100"], DebitCents: cents}, accounting.Line{AccountID: ids["1150"], CreditCents: cents}
+	if reversal {
+		cash, rec = accounting.Line{AccountID: ids["1100"], CreditCents: cents}, accounting.Line{AccountID: ids["1150"], DebitCents: cents}
+	}
+	if _, err := accounting.PostEntry(ctx, tx, accounting.Journal{
+		WorkspaceID: int64(d.f.ws.ID), Date: day, SourceKey: source, Description: "Invoice payment in cash",
+		Lines: []accounting.Line{cash, rec},
+	}); err != nil {
+		d.t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// A cash invoice payment taken at the counter is till cash: the next open
+// with the counted float posts no float journal, and a reversal of such a
+// payment is counted too.
+func TestDrawerBaselineCountsCashInvoicePayments(t *testing.T) {
+	d := newDrawerDays(t, "drawer-invoice-cash")
+	d1, d2, d3 := d.f.day, d.f.day.AddDate(0, 0, 1), d.f.day.AddDate(0, 0, 2)
+	d.open(d1, 10_000)
+	d.postInvoiceCash(d1, "invoice-payment:test-1", 5_000, false)
+	if d.balance("1100") != 15_000 {
+		t.Fatalf("cash after the invoice payment %d, want 15000", d.balance("1100"))
+	}
+	d.open(d2, 15_000)
+	if d.floatJournals() != 1 || d.balance("1100") != 15_000 {
+		t.Errorf("day 2: %d float journals, cash %d; want 1 and 15000", d.floatJournals(), d.balance("1100"))
+	}
+
+	d.postInvoiceCash(d2, "invoice-payment-reversal:test-1", 2_000, true)
+	if d.balance("1100") != 13_000 {
+		t.Fatalf("cash after the reversal %d, want 13000", d.balance("1100"))
+	}
+	d.open(d3, 13_000)
+	if d.floatJournals() != 1 || d.balance("1100") != 13_000 {
+		t.Errorf("day 3: %d float journals, cash %d; want 1 and 13000", d.floatJournals(), d.balance("1100"))
+	}
 }
