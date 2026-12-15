@@ -71,13 +71,30 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 			jsErrs = append(jsErrs, msg)
 		}
 	})
+	// run gives every step its own short deadline, so a hang names its step.
+	run := func(d time.Duration, actions ...chromedp.Action) error {
+		c, cancelStep := context.WithTimeout(bctx, d)
+		defer cancelStep()
+		return chromedp.Run(c, actions...)
+	}
+	// state describes the page, for the Back diagnostics.
+	state := func() string {
+		var st string
+		if err := run(15*time.Second, chromedp.Evaluate(`[location.href, document.title, "history=" + history.length, document.readyState,
+			"search box=" + JSON.stringify(document.getElementById("shop-q") ? document.getElementById("shop-q").value : null)].join(" | ")`, &st)); err != nil {
+			return "unreadable: " + err.Error()
+		}
+		return st
+	}
+	started := time.Now()
 	step := func(name string, actions ...chromedp.Action) {
 		t.Helper()
-		if err := chromedp.Run(bctx, actions...); err != nil {
+		if err := run(15*time.Second, actions...); err != nil {
 			var where string
-			_ = chromedp.Run(bctx, chromedp.Evaluate(`location.pathname + location.search + " focus=" + (document.activeElement ? document.activeElement.tagName + "#" + document.activeElement.id : "")`, &where))
+			_ = run(15*time.Second, chromedp.Evaluate(`location.pathname + location.search + " focus=" + (document.activeElement ? document.activeElement.tagName + "#" + document.activeElement.id : "")`, &where))
 			t.Fatalf("%s: %v (at %s; js errors %q)", name, err, where, jsErrs)
 		}
+		t.Logf("%-34s done at %s", name, time.Since(started).Round(time.Millisecond))
 	}
 	text := func(sel string) string {
 		t.Helper()
@@ -91,11 +108,11 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 		// closed"); that is the page we are waiting for, so poll again.
 		var err error
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if err = chromedp.Run(bctx, chromedp.Poll(js, nil, chromedp.WithPollingTimeout(5*time.Second))); err == nil {
+			if err = run(8*time.Second, chromedp.Poll(js, nil, chromedp.WithPollingTimeout(5*time.Second))); err == nil {
 				return
 			}
 		}
-		t.Fatalf("%s: %v (js errors %q)", name, err, jsErrs)
+		t.Fatalf("%s: %v (page: %s; js errors %q)", name, err, state(), jsErrs)
 	}
 	// tabTo presses Tab until the element is focused, as a keyboard user
 	// would, then checks the focused control's accessible name and size.
@@ -103,7 +120,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 		t.Helper()
 		for n := 0; n < 40; n++ {
 			var on bool
-			if err := chromedp.Run(bctx, chromedp.Evaluate(js, &on)); err != nil {
+			if err := run(15*time.Second, chromedp.Evaluate(js, &on)); err != nil {
 				t.Fatal(err)
 			}
 			if on {
@@ -111,7 +128,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 					Name string  `json:"name"`
 					Min  float64 `json:"min"`
 				}
-				if err := chromedp.Run(bctx, chromedp.Evaluate(`(function () {
+				if err := run(15*time.Second, chromedp.Evaluate(`(function () {
 					var e = document.activeElement, r = e.getBoundingClientRect();
 					var name = e.getAttribute("aria-label") || "";
 					if (!name && e.labels && e.labels.length) name = e.labels[0].textContent;
@@ -125,7 +142,7 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 				}
 				return
 			}
-			if err := chromedp.Run(bctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+			if err := run(15*time.Second, chromedp.KeyEvent(kb.Tab)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -160,6 +177,8 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	// keyboard sets the exact number by typing.
 	tabTo("Add one Cold brew coffee", `document.activeElement && document.activeElement.getAttribute("aria-label") === "Add one Cold brew coffee"`)
 	step("Enter on Add", chromedp.KeyEvent(kb.Enter))
+	step("Space on +", chromedp.KeyEvent(" "))
+	wait("two in the box", `document.querySelector("input[name^=qty_]").value === "2"`)
 	step("back to the box", chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(input.ModifierShift)))
 	tabTo("the quantity box", `document.activeElement && document.activeElement.name && document.activeElement.name.indexOf("qty_") === 0`)
 	step("type 3", chromedp.Evaluate(`document.activeElement.select()`, nil), chromedp.KeyEvent("3"))
@@ -181,8 +200,11 @@ func TestStorefrontCartInBrowser(t *testing.T) {
 	}
 	search("honey")
 	search("bagel")
+	beforeBack := state()
+	t.Logf("before Back: %s", beforeBack)
 	step("browser Back", chromedp.Evaluate(`history.back()`, nil))
-	wait("the honey search again", `location.search.indexOf("q=honey") >= 0 && document.readyState === "complete"`)
+	wait("the honey search again (before Back: "+beforeBack+")", `location.search.indexOf("q=honey") >= 0 && document.getElementById("shop-q") !== null`)
+	t.Logf("after Back: %s", state())
 	var kept string
 	step("read the search box", chromedp.Value(`#shop-q`, &kept, chromedp.ByQuery))
 	if kept != "honey" {
