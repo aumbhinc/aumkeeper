@@ -210,6 +210,46 @@ func TestInvoiceMatchesCodesAndLongDescriptions(t *testing.T) {
 	}
 }
 
+// A description is matched to a name by whole words only, never by a
+// fragment of a word.
+func TestInvoiceNameMatchNeedsWholeWords(t *testing.T) {
+	active := domain.ProductStatusActive
+	steak := domain.Product{ID: 11, WorkspaceID: shopA, Name: "Steak Sauce", SKU: "SS-77", Status: active, Price: 10, Cost: 6}
+	black := domain.Product{ID: 12, WorkspaceID: shopA, Name: "Black Tea", Status: active, Price: 10, Cost: 6}
+	green := domain.Product{ID: 13, WorkspaceID: shopA, Name: "Green Tea", Status: active, Price: 10, Cost: 6}
+	shop := func(ps ...domain.Product) *fakeCatalog {
+		return &fakeCatalog{byWorkspace: map[int][]domain.Product{shopA: ps}}
+	}
+	for _, tc := range []struct {
+		name   string
+		desc   string
+		c      *fakeCatalog
+		status string
+		want   int
+	}{
+		{"fragment of a word", "Tea", shop(steak), InvoiceUnmatched, 0},
+		{"whole name", "Black Tea", shop(black, steak), InvoiceMatched, 12},
+		{"two whole-word hits", "Tea", shop(black, green), InvoiceAmbiguous, 0},
+		{"code", "SS-77 sauce", shop(steak), InvoiceMatched, 11},
+	} {
+		got := routeInvoice(t, owner, tc.c, invLine(tc.desc, 1, 7, 0))
+		if got.Kind != KindInvoiceDraft {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+		l := got.Invoice.Lines[0]
+		id := 0
+		if l.Match != nil {
+			id = l.Match.ProductID
+		}
+		if l.Status != tc.status || id != tc.want {
+			t.Fatalf("%s: status %s product %d, want %s %d", tc.name, l.Status, id, tc.status, tc.want)
+		}
+		if tc.status != InvoiceMatched && (l.Match != nil || l.Check == "") {
+			t.Fatalf("%s: line = %+v", tc.name, l)
+		}
+	}
+}
+
 // Costs and margins come only from the actor's own workspace.
 func TestInvoiceMatchStaysInTheActorsWorkspace(t *testing.T) {
 	c := pricedShops()

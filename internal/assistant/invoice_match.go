@@ -100,7 +100,8 @@ func matchInvoiceLines(draft *InvoiceDraft, products []domain.Product) {
 
 // matchInvoiceProducts finds the active products a printed description
 // refers to. A SKU or barcode printed on the line wins (the product's own
-// or one of its packs'); then the same matching as a sale; then products
+// or one of its packs'); then products whose name has every word of the description as a whole
+// word (never a fragment of one); then products
 // whose whole name appears in the description, since suppliers print more
 // than the name ("Green Tea 100ct box"). Several results mean the line is
 // ambiguous: the caller asks, it never picks.
@@ -132,10 +133,10 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 	if len(byCode) > 0 {
 		return byCode
 	}
-	if m := matchProducts(products, desc); len(m) > 0 {
+	words := nameWords(desc)
+	if m := wholeWordMatches(products, words); len(m) > 0 {
 		return m
 	}
-	words := nameWords(desc)
 	var byName []domain.Product
 	for _, p := range products {
 		if p.Status != domain.ProductStatusActive {
@@ -147,6 +148,35 @@ func matchInvoiceProducts(products []domain.Product, desc string) []domain.Produ
 		}
 	}
 	return byName
+}
+
+// wholeWordMatches finds the active products whose name contains every
+// word of the description as a whole word, never as part of a longer one
+// ("tea" is not in "Steak Sauce"). A product whose name is exactly the
+// description's words wins over longer names, as for a sale.
+func wholeWordMatches(products []domain.Product, words []string) []domain.Product {
+	if len(words) == 0 {
+		return nil
+	}
+	var exact, partial []domain.Product
+	for _, p := range products {
+		if p.Status != domain.ProductStatusActive {
+			continue
+		}
+		name := nameWords(p.Name)
+		if slices.ContainsFunc(words, func(w string) bool { return !slices.Contains(name, w) }) {
+			continue
+		}
+		if slices.Equal(name, words) {
+			exact = append(exact, p)
+		} else {
+			partial = append(partial, p)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return partial
 }
 
 // nameWords splits text into lower-case words of letters and digits.
