@@ -581,3 +581,77 @@ func TestCancelAndFailures(t *testing.T) {
 		t.Errorf("refused requests left %d records", n)
 	}
 }
+
+// A key belongs to the person who made the request: nobody else can replay
+// it and receive the stored output, and only an owner or admin may read
+// the status of someone else's request.
+func TestReplayBoundToRequester(t *testing.T) {
+	f := newFixture(t, "aum_requester")
+	ctx := context.Background()
+	calls := 0
+	report := Tool{
+		Name: "role_report", Tier: TierRead,
+		Authorize: func(context.Context, Actor) error { return nil },
+		Run: func(_ context.Context, a Actor, _ json.RawMessage) (json.RawMessage, error) {
+			calls++
+			return json.RawMessage(fmt.Sprintf(`{"seen_as":%q}`, a.Role)), nil
+		},
+	}
+	ex := f.executor(t, report)
+	in := json.RawMessage(`{}`)
+
+	first, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "owner-key-0001", in)
+	if err != nil || first.Status != StatusSucceeded || first.Replayed || !strings.Contains(string(first.Output), domain.RoleOwner) {
+		t.Fatalf("owner run: %+v, %v", first, err)
+	}
+	before := f.events(t, f.a.ws, first.ExecutionID)
+
+	// A member with the same tool, input and key gets no output.
+	got, err := ex.Execute(ctx, f.a.asMember(), "role_report", "owner-key-0001", in)
+	if !errors.Is(err, ErrKeyReused) || len(got.Output) != 0 || got.ExecutionID != 0 {
+		t.Errorf("member replay: %+v, %v", got, err)
+	}
+	if calls != 1 {
+		t.Errorf("tool ran %d times, want 1", calls)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND idempotency_key = 'owner-key-0001'`, f.a.ws); n != 1 {
+		t.Errorf("%d executions for the key, want 1", n)
+	}
+	if after := f.events(t, f.a.ws, first.ExecutionID); after != before {
+		t.Errorf("events changed from %s to %s", before, after)
+	}
+
+	// The owner replaying their own request still gets the stored result.
+	again, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "owner-key-0001", in)
+	if err != nil || !again.Replayed || again.ExecutionID != first.ExecutionID || string(again.Output) != string(first.Output) {
+		t.Errorf("owner replay: %+v, %v", again, err)
+	}
+
+	// Status: a member cannot read the owner's request; it looks like a
+	// key that does not exist.
+	if _, err := ex.Status(ctx, f.a.asMember(), "owner-key-0001"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("member read the owner's status: %v", err)
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "owner-key-0001"); err != nil || st.ExecutionID != first.ExecutionID {
+		t.Errorf("owner read own status: %+v, %v", st, err)
+	}
+
+	// The owner may read a member's request; the member may read their own.
+	mine, err := ex.Execute(ctx, f.a.asMember(), "role_report", "member-key-001", in)
+	if err != nil || mine.Status != StatusSucceeded {
+		t.Fatalf("member run: %+v, %v", mine, err)
+	}
+	if st, err := ex.Status(ctx, f.a.asOwner(), "member-key-001"); err != nil || st.ExecutionID != mine.ExecutionID {
+		t.Errorf("owner read the member's status: %+v, %v", st, err)
+	}
+	if st, err := ex.Status(ctx, f.a.asMember(), "member-key-001"); err != nil || st.ExecutionID != mine.ExecutionID {
+		t.Errorf("member read own status: %+v, %v", st, err)
+	}
+	// And the owner cannot replay the member's request either.
+	if _, err := ex.Execute(ctx, f.a.asOwner(), "role_report", "member-key-001", in); !errors.Is(err, ErrKeyReused) {
+		t.Errorf("owner replay of a member's key: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("tool ran %d times, want 2", calls)
+	}
+}
