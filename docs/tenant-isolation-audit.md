@@ -89,7 +89,7 @@ There are no passwords. The one-time email link is how people sign in and how th
 | A sign-in link works | once, within 30 minutes, after the person confirms (opening the link doesn't use it) | `TestSignInLinksAndSessions`, `TestOnboardingFlow` |
 | Devices racing to use one link | exactly one session is created | `TestSignInLinksAndSessions` |
 | Signing in | ends the person's other unused links | `TestSignInLinksAndSessions` (#715) |
-| Sign-in emails | at most 5 per visitor (IP) every 15 minutes, plus a per-address cooldown and hourly and daily caps | `TestSignInLinksAndSessions`, `TestSignInLinkCaps` |
+| Sign-in emails | at most 5 per visitor (IP) every 15 minutes, plus a per-address cooldown and hourly and daily caps | `TestSignInLinksAndSessions`, `TestSignInLinkLimitsHoldUnderConcurrency` |
 | A session lasts | 90 days without use; using it in its last 60 days renews it to 90 | `TestSignInLinksAndSessions` |
 | An expired session | can't open pages or save; the person is sent to sign in | `TestSignInLinksAndSessions`, `TestRoleMatrix` |
 | Signing out | deletes that session on the server; other devices stay signed in | `TestSignInLinksAndSessions` |
