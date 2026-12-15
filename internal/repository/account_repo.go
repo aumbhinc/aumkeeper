@@ -18,8 +18,8 @@ var ErrWorkspaceExists = errors.New("user already has a workspace")
 // LoginLinkLimits caps the sign-in links one user can be sent.
 type LoginLinkLimits struct {
 	Cooldown time.Duration // minimum gap between two links
-	PerHour  int           // most links in any hour
-	PerDay   int           // most links in any 24 hours
+	PerHour  int           // most links in any hour; 0 or less means no cap
+	PerDay   int           // most links in any 24 hours; 0 or less means no cap
 }
 
 // LoginLinkResult is what IssueLoginToken decided.
@@ -131,7 +131,7 @@ func (r *accountRepository) IssueLoginToken(ctx context.Context, userID int, has
 	if last != nil && now.Sub(*last) < limits.Cooldown {
 		return LoginLinkTooSoon, nil
 	}
-	if hour >= limits.PerHour || day >= limits.PerDay {
+	if (limits.PerHour > 0 && hour >= limits.PerHour) || (limits.PerDay > 0 && day >= limits.PerDay) {
 		return LoginLinkTooMany, nil
 	}
 

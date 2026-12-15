@@ -39,11 +39,12 @@ const (
 	// who use AumKeeper regularly stay signed in.
 	SessionTTL         = 90 * 24 * time.Hour
 	SessionRenewWithin = 60 * 24 * time.Hour
-	// Most sign-in emails one address can get, per hour and per day.
-	MaxLinksPerHour = 5
-	MaxLinksPerDay  = 10
 	// LoginLinkCooldown is the minimum gap between two sign-in emails to
-	// the same address, so the form cannot be used to flood an inbox.
+	// the same address, so the form cannot be used to flood an inbox. It is
+	// the only per-address limit: anyone can ask for a link for any address,
+	// so an hourly or daily cap per address would let a stranger use it up
+	// and keep the real owner from signing in for hours (#142). Abuse is
+	// held back per visitor IP instead (OnboardingHandler.SignInLimit).
 	LoginLinkCooldown = 2 * time.Minute
 	mailTimeout       = 8 * time.Second
 )
@@ -149,7 +150,7 @@ func (s *OnboardingService) StartSignIn(ctx context.Context, rawEmail, linkBase 
 	// for the same address that arrive together cannot each get an email.
 	now := s.now()
 	issued, err := s.repo.IssueLoginToken(ctx, user.ID, hash, now, now.Add(LoginLinkTTL), repository.LoginLinkLimits{
-		Cooldown: LoginLinkCooldown, PerHour: MaxLinksPerHour, PerDay: MaxLinksPerDay,
+		Cooldown: LoginLinkCooldown,
 	})
 	if err != nil {
 		return err

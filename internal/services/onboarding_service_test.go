@@ -48,7 +48,7 @@ func (f *fakeAccounts) IssueLoginToken(ctx context.Context, id int, h []byte, no
 	if last := f.lastToken[id]; !last.IsZero() && now.Sub(last) < limits.Cooldown {
 		return repository.LoginLinkTooSoon, nil
 	}
-	hour, day := 0, 0
+	hour, day := 0, 0 // caps only apply when set; the service sets none
 	for _, t := range f.tokens {
 		created := t.expires.Add(-LoginLinkTTL)
 		if t.userID != id || created.Before(now.Add(-24*time.Hour)) {
@@ -59,7 +59,7 @@ func (f *fakeAccounts) IssueLoginToken(ctx context.Context, id int, h []byte, no
 			hour++
 		}
 	}
-	if hour >= limits.PerHour || day >= limits.PerDay {
+	if (limits.PerHour > 0 && hour >= limits.PerHour) || (limits.PerDay > 0 && day >= limits.PerDay) {
 		return repository.LoginLinkTooMany, nil
 	}
 	return repository.LoginLinkIssued, f.CreateLoginToken(ctx, id, h, exp)
@@ -312,8 +312,10 @@ func TestCreateWorkspace(t *testing.T) {
 	}
 }
 
-// One address can't flood its own inbox with sign-in links.
-func TestSignInLinkCaps(t *testing.T) {
+// One address can't flood its own inbox: a 2-minute gap, and nothing longer.
+// A stranger asking again and again for someone else's address must not be
+// able to keep the owner from getting a link (#142).
+func TestSignInLinkCooldownOnly(t *testing.T) {
 	ctx := context.Background()
 	mail := &captureMail{}
 	svc := NewOnboardingService(newFakeAccounts(), mail)
@@ -327,36 +329,52 @@ func TestSignInLinkCaps(t *testing.T) {
 	if len(mail.sent) != 1 {
 		t.Fatalf("cooldown: %d emails", len(mail.sent))
 	}
-	// Spaced out: at most MaxLinksPerHour in an hour.
-	for i := 1; i < MaxLinksPerHour; i++ {
+	// An attacker keeps asking as often as the gap allows for a whole day.
+	for i := 0; i < 24*30; i++ {
 		now = now.Add(LoginLinkCooldown + time.Second)
 		if err := send(); err != nil {
-			t.Fatal(err)
+			t.Fatalf("request %d: %v", i+1, err)
 		}
 	}
+	// The real owner asks right after the gap and still gets an email.
+	before := len(mail.sent)
 	now = now.Add(LoginLinkCooldown + time.Second)
-	if err := send(); !errors.Is(err, ErrTooManyLinks) {
-		t.Fatalf("over the hourly cap: %v", err)
-	}
-	if len(mail.sent) != MaxLinksPerHour {
-		t.Fatalf("sent %d, want %d", len(mail.sent), MaxLinksPerHour)
-	}
-	// An hour later it works again, up to the daily cap.
-	now = now.Add(time.Hour)
-	for len(mail.sent) < MaxLinksPerDay {
-		if err := send(); err != nil {
-			t.Fatalf("email %d: %v", len(mail.sent)+1, err)
-		}
-		now = now.Add(LoginLinkCooldown + time.Second)
-	}
-	now = now.Add(time.Hour)
-	if err := send(); !errors.Is(err, ErrTooManyLinks) {
-		t.Fatalf("over the daily cap: %v", err)
-	}
-	// The next day is fine.
-	now = now.Add(24 * time.Hour)
 	if err := send(); err != nil {
-		t.Fatalf("next day: %v", err)
+		t.Fatalf("owner after the attack: %v", err)
+	}
+	if len(mail.sent) != before+1 {
+		t.Fatalf("owner got no email after the attack (%d -> %d)", before, len(mail.sent))
+	}
+	// Still no more than one email per gap, however often they ask.
+	send()
+	send()
+	if len(mail.sent) != before+1 {
+		t.Fatalf("gap not held: %d emails", len(mail.sent)-before)
+	}
+}
+
+// Known and unknown addresses get the same answer.
+func TestSignInSameAnswerForKnownAndUnknown(t *testing.T) {
+	ctx := context.Background()
+	mail := &captureMail{}
+	accounts := newFakeAccounts()
+	svc := NewOnboardingService(accounts, mail)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	if _, err := accounts.UpsertUser(ctx, "known@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"known@example.com", "unknown@example.com"} {
+		if err := svc.StartSignIn(ctx, email, "https://app.test/auth/verify"); err != nil {
+			t.Errorf("%s: %v", email, err)
+		}
+		// Asked again inside the gap: same answer again.
+		if err := svc.StartSignIn(ctx, email, "https://app.test/auth/verify"); err != nil {
+			t.Errorf("%s again: %v", email, err)
+		}
+	}
+	if len(mail.sent) != 2 {
+		t.Errorf("%d emails, want one per address", len(mail.sent))
 	}
 }
 
