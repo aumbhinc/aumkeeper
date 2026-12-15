@@ -786,6 +786,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
+	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// Park and resume a counter sale (#443). More specific than /addorder/.

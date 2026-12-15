@@ -119,6 +119,9 @@ type RenderData struct {
 	OrderFind     OrderFindView
 	OrderTimeline OrderTimelineView
 	PickupQueue   PickupQueueView
+	// PickupReview lists online pickup orders whose stock, money and stage
+	// records disagree (#527).
+	PickupReview PickupReviewView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
 	// PricingCheck is the three pricing checks (#386).
