@@ -97,7 +97,7 @@ func prefillBusinessPlan(v *render.BusinessPlanView, f map[string][]string) {
 		}
 		return ""
 	}
-	v.Idea, v.Industry, v.Location, v.Audience = get("idea"), get("industry"), get("location"), get("audience")
+	v.Idea, v.Industry, v.Location, v.Audience, v.Stage = get("idea"), get("industry"), get("location"), get("audience"), get("stage")
 	v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin = get("capital"), get("startup"), get("revenue"), get("fixed"), get("margin")
 }
 
@@ -110,7 +110,7 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 		}
 		return ""
 	}
-	v.Idea, v.Industry, v.Location, v.Audience = get("idea"), get("industry"), get("location"), get("audience")
+	v.Idea, v.Industry, v.Location, v.Audience, v.Stage = get("idea"), get("industry"), get("location"), get("audience"), get("stage")
 	v.Capital, v.Startup, v.Revenue, v.Fixed, v.Margin = get("capital"), get("startup"), get("revenue"), get("fixed"), get("margin")
 
 	switch {
@@ -121,6 +121,9 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 	}
 	if !validStartupIndustry(v.Industry) {
 		errs["industry"] = "Choose an industry from the list."
+	}
+	if !validPlanStage(v.Stage) {
+		errs["stage"] = "Choose where you are from the list."
 	}
 	if len(v.Location) > 120 {
 		errs["location"] = "Keep the city and state under 120 characters."
@@ -156,7 +159,7 @@ func buildBusinessPlan(v *render.BusinessPlanView, f map[string][]string, errs m
 	v.Market, v.Pricing, v.Licensing, v.Readiness = startupAdvice(v.Industry, profit, cash)
 	v.LaunchTasks = startupLaunchTasks(v.Industry, v.Startup, v.Revenue, v.Fixed)
 	v.RoadmapEvidence = render.PractitionerMethod
-	v.NextSteps = startupNextSteps(capital, startup, revenue, fixed, margin)
+	v.NextSteps = startupNextSteps(capital, startup, revenue, fixed, margin, v.Stage)
 
 	switch {
 	case margin > 0:

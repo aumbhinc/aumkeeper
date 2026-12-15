@@ -459,6 +459,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Print("growth plan counter unavailable")
 		}
 	})
+	mux.Handle("POST /plan-tasks/handoff", handlers.PlanHandoffHandler())
 	mux.Handle("GET /tools/business-plan-generator", businessPlan)
 	mux.Handle("POST /tools/business-plan-generator", businessPlan)
 	profitMargin := handlers.NewProfitMarginHandler(renderer)
@@ -705,6 +706,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 	}
 	if pool != nil {
+		// Review and confirm the tasks from a saved business plan (#413).
+		planTasks := protect(handlers.NewPlanTasksHandler(renderer, repository.New(pool)))
+		mux.Handle("GET "+handlers.PlanTasksPath, planTasks)
+		mux.Handle("POST "+handlers.PlanTasksPath, planTasks)
 		// Three cost and demand checks for a pricing scenario (#386).
 		pricing := protect(handlers.NewPricingCheckHandler(renderer, pool, config.Location()))
 		for _, p := range []string{"GET /pricing-checks", "POST /pricing-checks", "GET /pricing-checks/{id}", "POST /pricing-checks/{id}"} {
