@@ -350,7 +350,7 @@ func TestRoleMatrix(t *testing.T) {
 	unchanged("cash drawer movements after the trial ended", 1, `SELECT count(*) FROM cash_drawer_movements WHERE workspace_id = $1`, ws)
 
 	// Payroll: each saves a pay run for a different past week.
-	monday := today.UTC().AddDate(0, 0, -((int(today.UTC().Weekday())+6)%7))
+	monday := today.UTC().AddDate(0, 0, -((int(today.UTC().Weekday()) + 6) % 7))
 	payRuns := `SELECT count(*) FROM payroll_runs WHERE workspace_id = $1`
 	runsBefore := count(payRuns, ws)
 	saved("owner", ownerB, "/payroll", url.Values{"start": {monday.AddDate(0, 0, -21).Format(time.DateOnly)}, "weeks": {"1"}}, "->/payroll?id=")
