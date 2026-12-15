@@ -1,11 +1,11 @@
 {{ define "audit" }}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark-ready">
 <head>
 {{ template "auth_head" . }}
 <style>
 .audit-list{list-style:none;padding:0;margin:1rem 0}
-.audit-list li{padding:14px 0;border-bottom:1px solid #9898a44d;overflow-wrap:anywhere}
+.audit-list li{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .audit-list li p{margin:.25rem 0}
 .audit-list time{display:block;font-size:.88rem}
 .audit-actions{display:flex;gap:8px;flex-wrap:wrap}

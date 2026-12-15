@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -135,6 +136,21 @@ func TestCustomerStatementReconciles(t *testing.T) {
 	}
 	if got := int64(acts[ann.ID].Unpaid*100 + 0.5); got != st.Closing {
 		t.Errorf("closing %d disagrees with customer unpaid %d", st.Closing, got)
+	}
+
+	// The customer card's latest payments, returns and refunds come from
+	// the same entries, newest first, and never from another customer or
+	// the void invoice.
+	var money []string
+	for _, l := range acts[ann.ID].RecentMoney {
+		money = append(money, fmt.Sprintf("%s %d %d", l.Kind, l.Date.Day(), l.Cents))
+	}
+	wantMoney := []string{"refund 9 1300", "credit 9 -1300", "payment 8 -1300", "payment 5 -1000", "payment 1 -1300"}
+	if fmt.Sprint(money) != fmt.Sprint(wantMoney) {
+		t.Errorf("recent money = %v, want %v", money, wantMoney)
+	}
+	if len(acts[bo.ID].RecentMoney) != 0 {
+		t.Errorf("Bo paid nothing: %+v", acts[bo.ID].RecentMoney)
 	}
 
 	// Date boundaries are inclusive and the opening carries earlier activity.

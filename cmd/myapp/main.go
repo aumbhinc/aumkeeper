@@ -102,6 +102,12 @@ func main() {
 	app.set(buildRoutes(renderer, nil))
 
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
+		// Staging must never reach production data (#612).
+		if config.Staging() {
+			if err := config.CheckStagingDatabase(dbURL); err != nil {
+				log.Fatalf("❌ %v", err)
+			}
+		}
 
 		// pgxpool.New does not connect yet; it only fails on a bad URL.
 		poolCfg, err := db.PoolConfig(dbURL, os.Getenv)
@@ -332,6 +338,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		feedbackService = services.NewFeedbackService(repository.NewFeedbackRepository(repos), mailer,
 			feedbackInbox, strings.Split(os.Getenv("ADMIN_EMAILS"), ","), os.Getenv("BASE_URL"))
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
+		// Shared by every app machine, like the other limits (#607).
+		catalogService.Limit = handlers.NewRateLimiter(services.CatalogEmailsPerHour, time.Hour).WithStore(rateStore, "catalog-email")
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -344,6 +352,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
+	if orderService != nil {
+		onboardingHandler.TaxRates = orderService
+	}
 	teamHandler := handlers.NewTeamHandler(renderer, teamService, baseURL, devMode)
 
 	mux := http.NewServeMux()
@@ -417,6 +428,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /auth/\nSitemap: https://aumkeeper.com/sitemap.xml\n"))
@@ -428,6 +440,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/</loc></url>
   <url><loc>https://aumkeeper.com/for</loc></url>
   <url><loc>https://aumkeeper.com/demo</loc></url>
+  <url><loc>https://aumkeeper.com/about</loc></url>
   <url><loc>https://aumkeeper.com/features/orders</loc></url>
   <url><loc>https://aumkeeper.com/features/products</loc></url>
   <url><loc>https://aumkeeper.com/features/customers</loc></url>
@@ -690,6 +703,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
+	// Park and resume a counter sale (#443). More specific than /addorder/.
+	if pool != nil {
+		parked := protect(&handlers.ParkedSalesHandler{Sales: &services.ParkedSales{
+			Store: repository.NewParkedSales(repository.New(pool)), Products: productService,
+		}})
+		mux.Handle("GET /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked", parked)
+		mux.Handle("POST /addorder/parked/{id}/{action}", parked)
+	}
 	// The command bar's server contract (#565). Off unless a Claude API key
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
@@ -697,6 +719,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
 		addProduct.PhotoAI = true
 		mux.Handle("POST /assistant/product-photo", protect(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
+		mux.Handle("POST "+handlers.InvoicePhotoPath, protect(httpsec.RateLimit(commands, time.Minute, handlers.InvoicePhotoHandler(model.InvoicePhoto))))
 		router := &assistant.Router{
 			Model:    newAssistantModel(),
 			Catalog:  productService,
@@ -857,7 +880,14 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
 	}
 	var api services.StripeAPI
-	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+	key := os.Getenv("STRIPE_SECRET_KEY")
+	if config.Staging() {
+		var err error
+		if key, err = config.StagingStripeKey(key); err != nil {
+			log.Printf("⚠️ %v", err)
+		}
+	}
+	if key != "" {
 		api = billing.NewClient(key)
 	}
 	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)

@@ -754,6 +754,10 @@ type OrdersView struct {
 	TaxRate     float64
 	CanDiscount bool
 	Cashier     string
+	// Today is the business's calendar day (YYYY-MM-DD) in its own time
+	// zone, so the sale screen doesn't treat today as another date when
+	// the device's clock is in a different zone.
+	Today string
 	// Methods are the ways a sale can be paid, most common first.
 	Methods []PaymentMethodOption
 
@@ -770,9 +774,12 @@ type OrderReceipt struct {
 	// PaymentState is "paid", "partial" or "unpaid" (#401). The receipt
 	// never says a sale is complete or collected unless it is paid.
 	PaymentState string
-	Balance      float64 // still owed; zero once paid
-	Change       float64 // cash handed back, from the cash payment's note
-	Payments     []InvoicePaymentRow
+	// FirstSale is set on the receipt of the workspace's first order, which
+	// closes the first-sale path from the dashboard (#398).
+	FirstSale bool
+	Balance   float64 // still owed; zero once paid
+	Change    float64 // cash handed back, from the cash payment's note
+	Payments  []InvoicePaymentRow
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
@@ -786,7 +793,7 @@ type OrderReceipt struct {
 	// is the refund including tax, before anything is recorded (#447).
 	QuoteLines       []ReturnLine
 	QuoteTotal       float64
-	Reversals        []InvoicePaymentRow
+	Reversals        []ReceiptReversal
 	ReversalRecorded bool
 	ReversalError    string
 }
@@ -804,6 +811,19 @@ type ReturnLine struct {
 	Name     string
 	Quantity int
 	Restock  bool
+	// Href links a recorded line to the product, whose stock history
+	// shows the return; empty while a return is only under review.
+	Href string
+}
+
+// ReceiptReversal is a recorded refund or void on a receipt, with the
+// items it returned and whether each went back to stock (#447).
+type ReceiptReversal struct {
+	Date   string
+	Method string
+	Amount float64
+	Note   string
+	Lines  []ReturnLine
 }
 
 // OrderRow is one order in the list and detail panel.
@@ -1026,6 +1046,19 @@ type CustomerRow struct {
 	CanDocs bool
 	// CanStatement: the viewer may open the customer's account statement.
 	CanStatement bool
+	// Money is the latest payments, returns and refunds, newest first.
+	// Shown only with CanStatement.
+	Money []CustomerMoneyRow
+}
+
+// CustomerMoneyRow is one payment, return credit or refund on a customer's
+// account.
+type CustomerMoneyRow struct {
+	Date   string // e.g. "Dec 6, 2026"
+	Label  string // e.g. "Payment (cash) on INV-0003"
+	Amount string // e.g. "$10.00"
+	// In is money received; a refund or return credit is not.
+	In bool
 }
 
 // CustomerOrderRow is one of a customer's latest orders.
@@ -1039,6 +1072,12 @@ type CustomerOrderRow struct {
 	InvoiceID     int
 	InvoiceCode   string
 	InvoiceStatus string
+	// InvoicePaid and InvoiceDue are set for a partly paid invoice.
+	InvoicePaid, InvoiceDue float64
+	// Returned is what was refunded or voided, tax included; Voided means
+	// the whole sale was voided. Both link to the receipt.
+	Returned float64
+	Voided   bool
 }
 
 // CustomerForm holds the add customer form's values.
@@ -1153,6 +1192,7 @@ type WorkspaceForm struct {
 	Industry     string
 	TeamSize     string
 	State        string
+	SalesTaxRate string // optional, percent as typed; blank means not set yet
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1193,6 +1233,9 @@ type TimeClockView struct {
 	Unavailable bool
 	// SelectedID preselects a staff member (after a clock action).
 	SelectedID int
+	// CanClock: the viewer may clock people in and out (owners and
+	// admins). Members clock themselves from My day.
+	CanClock bool
 	// Notice / Error are one-line messages from the last action.
 	Notice string
 	Error  string
@@ -1413,7 +1456,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		w.Write(body[:i])
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=2" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=3" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, AumDrafting() && !data.Account.Store, endpoint)
 		body = body[i:]
 	}
@@ -1470,6 +1513,8 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	// CanClock: the viewer may clock staff in and out from this page.
+	CanClock bool
 }
 
 // FeedbackAdminView is AumKeeper's own team's inbox of in-app feedback.

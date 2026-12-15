@@ -253,7 +253,8 @@ func (s *ScheduleService) Delete(ctx context.Context, workspaceID, id int) error
 
 // CopyPrevious copies last week's shifts into the week starting at start,
 // as drafts, keeping each shift's local times (also across daylight-saving
-// changes) and skipping any already there.
+// changes) and skipping any already there or for staff no longer active.
+// It returns how many shifts it created.
 func (s *ScheduleService) CopyPrevious(ctx context.Context, workspaceID int, start time.Time, loc *time.Location, userID int) (int, error) {
 	prev, err := s.repo.List(ctx, workspaceID, 0, start.AddDate(0, 0, -7), start, false)
 	if err != nil {
@@ -276,7 +277,11 @@ func (s *ScheduleService) CopyPrevious(ctx context.Context, workspaceID int, sta
 			continue
 		}
 		cp := domain.Shift{WorkspaceID: workspaceID, StaffID: p.StaffID, Start: ns, End: ne, Position: p.Position, Notes: p.Notes}
-		if _, err := s.repo.Create(ctx, cp, userID); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		_, err := s.repo.Create(ctx, cp, userID)
+		if errors.Is(err, repository.ErrNotFound) {
+			continue // no longer active: don't schedule someone who left
+		}
+		if err != nil {
 			return n, err
 		}
 		exists[shiftKey(p.StaffID, ns)] = true

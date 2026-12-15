@@ -77,3 +77,37 @@ func TestReceiptHeadlineFollowsPaymentState(t *testing.T) {
 		})
 	}
 }
+
+// The receipt of a workspace's first order closes the first-sale path
+// (#398) without claiming an unpaid order counts as a sale today.
+func TestReceiptFirstSaleNote(t *testing.T) {
+	r := featureRenderer(t)
+	for _, c := range []struct {
+		state string
+		first bool
+		want  string
+		not   string
+	}{
+		{"paid", true, "It counts in today's sales", "until it's paid"},
+		{"unpaid", true, "It is on your orders list until it's paid", "It counts in today's sales"},
+		{"paid", false, "", "Your first sale is recorded"},
+	} {
+		data := &render.RenderData{Page: "receipt"}
+		rc := &data.Orders.Receipt
+		rc.Order = render.OrderRow{Code: "ORD-0001", Total: 10, Customer: "Walk-in customer",
+			Items: []render.OrderItemRow{{ProductID: 3, Name: "Tea", Quantity: 1, UnitPrice: 10, LineTotal: 10}}}
+		rc.PaymentState, rc.FirstSale = c.state, c.first
+		rec := httptest.NewRecorder()
+		r.OK(rec, "receipt", data)
+		body := rec.Body.String()
+		if c.want != "" && !strings.Contains(body, c.want) {
+			t.Errorf("%s first=%v: missing %q", c.state, c.first, c.want)
+		}
+		if strings.Contains(body, c.not) {
+			t.Errorf("%s first=%v: should not contain %q", c.state, c.first, c.not)
+		}
+		if c.first && !strings.Contains(body, `href="/dashboard"`) {
+			t.Errorf("%s: first sale should link back to the dashboard", c.state)
+		}
+	}
+}

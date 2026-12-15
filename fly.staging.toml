@@ -1,0 +1,37 @@
+# Staging (#612): its own Fly app and its own database, never production's.
+# The owner creates the app, database and secrets once; see docs/staging.md.
+# Deployed by the staging job in .github/workflows/ci.yml before production.
+app = "aumkeeper-staging"
+primary_region = "dfw"
+
+[build]
+
+[deploy]
+  strategy = "rolling"
+
+[env]
+  # APP_ENV=staging turns on the staging guards: the app refuses a
+  # DATABASE_URL that could be production's, refuses live Stripe keys, and
+  # emails only STAGING_MAIL_ALLOW recipients (the rest is logged).
+  APP_ENV = "staging"
+  BASE_URL = "https://aumkeeper-staging.fly.dev"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

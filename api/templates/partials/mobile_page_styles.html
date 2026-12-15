@@ -1,4 +1,5 @@
 {{ define "workspace_form_theme" }}
+{{/* Colours, light and dark, come from tokens.css and auth.css; every page using this is dark-ready. */}}
 <style>
 header.nav .brand, header.nav .link-button, main.page .link-button,
 main.page .back-link, main.page .btn { min-width:44px; min-height:44px }
@@ -9,18 +10,6 @@ main.page :is(.form-grid,.invite-row) > * { min-width:0 }
 main.page .people td { overflow-wrap:anywhere }
 main.page .people { table-layout:fixed }
 main.page .people th:last-child:empty { width:64px }
-@media (prefers-color-scheme:dark) {
-  :root { color-scheme:dark; --bg:#121214; --card:#1c1c1e; --text:#f5f5f7;
-    --muted:#b2b2ba; --border:#45454a; --primary:#2563eb;
-    --primary-dark:#93c5fd; --danger:#fca5a5 }
-  header.nav { background:var(--card) }
-  main.page :is(input,select,textarea) { background:#242428; color:var(--text); border-color:var(--border) }
-  main.page label,main.page .lead { color:var(--muted) }
-  main.page .btn-primary:hover { background:#1d4ed8 }
-  main.page .badge.owner { color:#075985 }
-  main.page .alert-error { background:#3a1d20; border-color:#74383c }
-  main.page .alert-notice { background:#14322a; color:#a7f3d0; border-color:#315c4d }
-}
 </style>
 {{ end }}
 

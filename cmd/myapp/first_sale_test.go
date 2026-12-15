@@ -217,7 +217,8 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 		"payAmount": {"10.83"}, "tendered": {"11.00"},
 	}
 	receipt := redirect("complete cash sale", post("/addorder", sale, owner), "/orders/")
-	page("receipt", receipt, owner, "Sale complete", "Breakfast Tea", "$10.83", "$0.17")
+	page("receipt", receipt, owner, "Sale complete", "Breakfast Tea", "$10.83", "$0.17",
+		"Your first sale is recorded", "It counts in today's sales", `href="/dashboard"`)
 	t.Logf("first-sale route verification took %s with captured email and no human entry", time.Since(started).Round(time.Millisecond))
 	if repeated := redirect("repeat sale", post("/addorder", sale, owner), receipt); repeated != receipt+"?again=1" {
 		t.Fatalf("repeat sale did not return the original receipt: %q", repeated)
@@ -321,6 +322,45 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 	page("second workspace reporting", reportPath, otherOwner,
 		`Net sales</div><div class="value">$0.00`,
 		`Net collections</div><div class="value">$0.00`)
+
+	// A product saved without a cost still sells (issue 401): the receipt
+	// reports what was collected, links the stock record, and stock drops.
+	// An order saved without payment never claims it was collected.
+	noCost := url.Values{"name": {"Loose Leaf Sample"}, "sku": {"NO-COST"}, "price": {"5.00"}, "cost": {""}, "stockQuantity": {"3"}}
+	noCostSale := redirect("add product without a cost", post("/addproduct?next=order", noCost, owner), "/addorder?product=")
+	noCostPOS := page("sale with a product without a cost", noCostSale, owner, "Loose Leaf Sample")
+	noCostTile := regexp.MustCompile(`class="tile" data-id="([0-9]+)" data-just-added="true" data-name="Loose Leaf Sample"`).FindStringSubmatch(noCostPOS)
+	noCostToken := submissionToken.FindStringSubmatch(noCostPOS)
+	if len(noCostTile) != 2 || len(noCostToken) != 2 {
+		t.Fatal("sale page did not provide the no-cost product ID and submission token")
+	}
+	noCostReceipt := redirect("sell a product without a cost", post("/addorder", url.Values{
+		"token": {noCostToken[1]}, "customer": {"walkin"}, "action": {"charge"},
+		"product": {noCostTile[1]}, "quantity": {"1"}, "payMethod": {"cash"},
+		"payAmount": {"5.41"}, "tendered": {"5.41"},
+	}, owner), "/orders/")
+	noCostBody := page("receipt without a product cost", noCostReceipt, owner, "Sale complete", "Loose Leaf Sample", "$5.41",
+		`href="/products/`+noCostTile[1]+`#stock"`, `href="/addorder"`)
+	if strings.Contains(noCostBody, "Your first sale is recorded") {
+		t.Fatal("a later sale's receipt repeated the first-sale note")
+	}
+	if strings.Contains(noCostBody, "still due") || strings.Contains(noCostBody, "not paid") {
+		t.Fatal("a fully paid sale of a product without a cost was shown as owing money")
+	}
+	page("stock after selling a product without a cost", "/products/"+noCostTile[1], owner, `<small>On hand</small><b class="num">2</b>`)
+
+	unpaidToken := submissionToken.FindStringSubmatch(page("order to leave unpaid", "/addorder?customer="+redirectParam(orderForm, "customer"), owner, "Release Buyer"))
+	if len(unpaidToken) != 2 {
+		t.Fatal("order form did not provide a submission token for the unpaid order")
+	}
+	unpaid := redirect("save an unpaid order", post("/addorder", url.Values{
+		"token": {unpaidToken[1]}, "customer": {redirectParam(orderForm, "customer")},
+		"action": {"save"}, "product": {noCostTile[1]}, "quantity": {"1"},
+	}, owner), "/orders?id=")
+	unpaidBody := page("receipt for an unpaid order", "/orders/"+redirectParam(unpaid, "id")+"/receipt", owner, "placed, not paid")
+	if strings.Contains(unpaidBody, "Sale complete") {
+		t.Fatal("an unpaid order's receipt claimed the sale was complete")
+	}
 
 	// The sign-in IP limit uses a shared store and survives a rebuilt router.
 	for n := range 5 {

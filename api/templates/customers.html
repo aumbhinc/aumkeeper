@@ -72,7 +72,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .item:active,.item[aria-current="true"]{background:var(--fill)}
 @media (min-width:1024px){ .item[aria-current="true"]{background:color-mix(in srgb,var(--action) 12%,transparent)} }
 .item:focus-visible{outline-offset:-3px;border-radius:var(--radius)}
-.av{position:relative;width:44px;height:44px;border-radius:22px;flex:none;display:grid;place-items:center;font-size:16px;font-weight:600;color:#fff;background:linear-gradient(135deg,#a3aab6,#79808c)}
+.av{position:relative;width:44px;height:44px;border-radius:22px;flex:none;display:grid;place-items:center;font-size:16px;font-weight:600;color:var(--on-action);background:var(--text-muted)}
 .av.active{background:var(--action)}
 .item.inactive .av{opacity:.45}
 .item .body{flex:1;min-width:0}
@@ -142,7 +142,8 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 @media (prefers-color-scheme: light){ .orders{background:var(--canvas)} }
 .order{position:relative}
 .order + .order::before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--line)}
-.order a.row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
+.order a.row,.money .row{display:flex;align-items:center;gap:10px;padding:11px 14px;min-height:56px}
+.money .amt.in{color:var(--done)}
 .order a.row:active{background:var(--fill)}
 .order .obody{flex:1;min-width:0}
 .order .code{display:block;font-size:16px;font-weight:600}
@@ -155,6 +156,7 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 .st.open{color:var(--action)}
 .st.fulfilled{color:var(--done)}
 .inv .unpaid{color:var(--soon);font-weight:600}
+.order .inv.rev{color:var(--text-muted)}
 .more-note{font-size:13px;color:var(--text-muted);margin:8px 2px 0}
 .no-orders{font-size:15px;color:var(--text-muted);padding:14px;border-radius:12px;background:var(--fill)}
 .no-orders a{color:var(--action)}
@@ -179,9 +181,9 @@ a.fact span{color:var(--action)}
 @media (min-width:1024px){ .toolbar{display:none} }
 
 /* Toast */
-.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;background:rgba(28,28,30,.92);color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.2);transition:opacity .3s,transform .4s var(--ease);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,20px);opacity:0;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;background:var(--text);color:var(--surface);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:12px 18px;border-radius:14px;font-size:15px;font-weight:500;box-shadow:var(--shadow);transition:opacity .3s,transform .4s var(--ease);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.toast.error{background:rgba(215,0,21,.94)}
+.toast.error{background:var(--problem);color:var(--on-status)}
 @media (min-width:1024px){ .toast{bottom:32px} }
 
 @media (prefers-reduced-motion: reduce){
@@ -290,6 +292,20 @@ a.fact span{color:var(--action)}
 
           {{ if .CanStatement }}<p class="statement-link"><a href="/customers/{{ .ID }}/statement">Account statement</a></p>{{ end }}
 
+          {{ if and .CanStatement .Money }}
+          <div class="sec"><h3>Payments and returns</h3><a href="/customers/{{ .ID }}/statement">Statement</a></div>
+          <ul class="orders money">
+            {{ range .Money }}
+            <li class="order">
+              <span class="row">
+                <span class="obody"><span class="code">{{ .Label }}</span><span class="meta">{{ .Date }}</span></span>
+                <span class="amt num{{ if .In }} in{{ end }}">{{ .Amount }}</span>
+              </span>
+            </li>
+            {{ end }}
+          </ul>
+          {{ end }}
+
           <div class="sec"><h3>Recent orders</h3>{{ if gt .Orders 0 }}<a href="/orders">See all</a>{{ end }}</div>
           {{ if .Recent }}
           <ul class="orders">
@@ -299,7 +315,8 @@ a.fact span{color:var(--action)}
                 <span class="obody"><span class="code">{{ .Code }}</span><span class="meta">{{ .Date }} · <span class="st {{ .Status }}">{{ .StatusLabel }}</span></span></span>
                 <span class="amt num">{{ currency .Total }}</span>{{ icon "chevron" }}
               </a>
-              {{ if .InvoiceID }}<a class="inv" href="/invoices?id={{ .InvoiceID }}">Invoice {{ .InvoiceCode }} · <span class="{{ .InvoiceStatus }}">{{ if eq .InvoiceStatus "unpaid" }}Unpaid{{ else if eq .InvoiceStatus "paid" }}Paid{{ else if eq .InvoiceStatus "void" }}Void{{ else }}{{ .InvoiceStatus }}{{ end }}</span></a>{{ end }}
+              {{ if .InvoiceID }}<a class="inv" href="/invoices?id={{ .InvoiceID }}">Invoice {{ .InvoiceCode }} · <span class="{{ .InvoiceStatus }}">{{ if eq .InvoiceStatus "unpaid" }}Unpaid{{ else if eq .InvoiceStatus "paid" }}Paid{{ else if eq .InvoiceStatus "void" }}Void{{ else }}{{ .InvoiceStatus }}{{ end }}</span>{{ if gt .InvoicePaid 0.0 }} · <span class="num">{{ currency .InvoicePaid }}</span> paid, <span class="num">{{ currency .InvoiceDue }}</span> due{{ end }}</a>{{ end }}
+              {{ if .Voided }}<a class="inv rev" href="/orders/{{ .ID }}/receipt">Voided · <span class="num">{{ currency .Returned }}</span> reversed</a>{{ else if gt .Returned 0.0 }}<a class="inv rev" href="/orders/{{ .ID }}/receipt">Returned · <span class="num">{{ currency .Returned }}</span> refunded</a>{{ end }}
             </li>
             {{ end }}
           </ul>

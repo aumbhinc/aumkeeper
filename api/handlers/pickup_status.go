@@ -70,7 +70,7 @@ func NewPickupStatusHandler(db repository.CommerceDB, loc *time.Location) http.H
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		store, err := repository.PublicStorefront(r.Context(), db, r.PathValue("slug"))
+		store, err := repository.TrackingStorefront(r.Context(), db, r.PathValue("slug"))
 		if err != nil {
 			storefrontUnavailable(w, err)
 			return
@@ -183,7 +183,7 @@ func NewPickupRecoverHandler(db repository.CommerceDB, mailer mail.Mailer, baseU
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
-		store, err := repository.PublicStorefront(r.Context(), db, r.PathValue("slug"))
+		store, err := repository.TrackingStorefront(r.Context(), db, r.PathValue("slug"))
 		if err != nil {
 			storefrontUnavailable(w, err)
 			return

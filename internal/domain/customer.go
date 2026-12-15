@@ -56,6 +56,9 @@ type CustomerActivity struct {
 	OldestUnpaidBalance                float64
 	LastOrderOn                        *time.Time
 	RecentOrders                       []CustomerOrder // newest first
+	// RecentMoney is the latest payments, returns and refunds on the
+	// customer's account, newest first, signed like a statement line.
+	RecentMoney []StatementLine
 }
 
 // CustomerOrder is one order in a customer's history.
@@ -69,4 +72,11 @@ type CustomerOrder struct {
 	InvoiceID     int
 	InvoiceNumber int
 	InvoiceStatus string
+	// InvoicePaid is what has been collected on the invoice so far and
+	// InvoiceDue what is still owed on it.
+	InvoicePaid, InvoiceDue float64
+	// Returned is what was refunded or voided on the order, tax included;
+	// Voided is set when the whole sale was voided.
+	Returned float64
+	Voided   bool
 }

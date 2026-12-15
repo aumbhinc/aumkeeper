@@ -57,7 +57,16 @@ type Mailer interface {
 //     to the log, so sign-in links can be followed locally.
 //   - otherwise: refuse to send, so links are never written to
 //     production logs.
+//   - on staging (APP_ENV=staging): only STAGING_MAIL_ALLOW recipients get
+//     real email; the rest is logged and not sent (StagingMailer, #612).
 func FromEnv() Mailer {
+	if os.Getenv("APP_ENV") == "staging" {
+		return NewStagingMailer(fromEnv(), os.Getenv("STAGING_MAIL_ALLOW"))
+	}
+	return fromEnv()
+}
+
+func fromEnv() Mailer {
 	if host := os.Getenv("SMTP_HOST"); host != "" {
 		port := os.Getenv("SMTP_PORT")
 		if port == "" {

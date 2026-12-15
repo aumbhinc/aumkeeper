@@ -3,11 +3,14 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	netmail "net/mail"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
@@ -69,21 +72,46 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone"))}
+		// again shows checkout once more with what the shopper typed, the
+		// current totals and what to fix. No order was placed (#528).
+		again := func(status int, problems []checkoutFieldError, changed string) {
+			if len(readCartCookie(r, store.WorkspaceID)) == 0 {
+				// No cart in this browser to show again.
+				text := changed
+				if text == "" {
+					text = "Check your name, email and phone number."
+				}
+				renderShopMessage(w, status, "Let's check your order again", text+" No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+				return
+			}
+			view, ok := checkoutPage(w, r, db, store, true, key)
+			if !ok {
+				return
+			}
+			view.Form, view.Errors, view.Changed = form, problems, changed
+			renderCheckout(w, status, view)
+		}
 		q, err := verifyCheckoutQuote(key, r.PostForm.Get("quote"), store.WorkspaceID, slug, time.Now())
 		if err != nil {
-			renderShopMessage(w, http.StatusBadRequest, "Let's check the price again", "This checkout page is out of date. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+			again(http.StatusBadRequest, nil, "This checkout page expired, so we checked your order again. Review the total and place your order again.")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps}
+		if problems := contactProblems(form); len(problems) > 0 {
+			again(http.StatusBadRequest, problems, "")
+			return
+		}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
 		o, err := repository.CreateGuestPickup(r.Context(), db, g)
 		var duplicate *repository.ErrAlreadyPlaced
 		var soldOut *repository.ErrInsufficientStock
+		var unavailable *repository.ErrPickupUnavailable
 		switch {
 		case err == nil:
-			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total)}
+			view := orderPlacedView{Store: store, Pickup: o.PickupDetails, Code: o.Code(), Tax: domain.Cents(o.Tax), Total: domain.Cents(o.Total), Email: form.Email}
 			if o.PickupDetails != nil {
 				view.Store.DisplayName = o.PickupDetails.StoreName
 				view.Store.ContactEmail = o.PickupDetails.ContactEmail
@@ -106,14 +134,22 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 			renderOrderPlaced(w, http.StatusCreated, view)
 		case errors.As(err, &duplicate):
-			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store})
+			// A double tap, a refresh or a retry after a lost response. The
+			// order was placed once. Its details stay private: the guest
+			// has the confirmation email or the recovery page (#526).
+			http.SetCookie(w, &http.Cookie{Name: "aum_cart", Path: "/shop/" + store.Slug + "/cart", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+			renderOrderPlaced(w, http.StatusConflict, orderPlacedView{Store: store, Repeat: true})
 		case errors.As(err, &soldOut):
 			// Another shopper took the last units first.
 			renderShopMessage(w, http.StatusConflict, "Some items just sold out", "There isn't enough "+soldOut.Product+" left for your order. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.As(err, &unavailable):
+			// Paused, closed or past the last order time since checkout
+			// opened. The cart cookie is kept.
+			renderShopMessage(w, http.StatusConflict, "Pickup orders aren't being taken right now", unavailable.Availability.Message(time.Now())+" No order was placed, and your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
-			renderShopMessage(w, http.StatusConflict, "Let's check the price again", "A price changed since you opened checkout. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
+			again(http.StatusConflict, nil, "A price or the sales tax changed since you opened checkout. Your total was "+formatCents(q.Total)+". Review the new total below and place your order again.")
 		case errors.Is(err, repository.ErrStoreOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "This store can't take more online orders right now", "It has received a lot of orders in the last hour. No order was placed. Try again later, or contact the store. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
@@ -121,7 +157,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "Too many orders for this email", "This email address has placed several online orders in the last hour. No order was placed. Try again later.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
-			renderShopMessage(w, http.StatusBadRequest, "Check your details", "Enter your name, a valid email and a phone number. No order was placed.", "/shop/"+store.Slug+"/cart/checkout", "Try again")
+			again(http.StatusBadRequest, []checkoutFieldError{{Field: "name", Message: "Check your name, email and phone number."}}, "")
 		default:
 			renderShopMessage(w, http.StatusConflict, "We couldn't confirm your order", "Contact the store before you try again. "+store.ContactEmail, "/shop/"+store.Slug, "Back to the store")
 		}
@@ -131,11 +167,35 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 type orderPlacedView struct {
 	Store      repository.Storefront
 	Pickup     *domain.PickupDetails
-	Code       string // empty for a repeated submit
+	Code       string // the order reference
 	Lines      []cartLine
 	Tax, Total int64
-	Emailed    bool
+	Emailed    bool   // the mail server accepted the confirmation
+	Email      string // where the confirmation went
 	StatusLink string // relative link to the private status page
+	// Repeat is a submit of an order that was already placed.
+	Repeat bool
+}
+
+// contactProblems checks the checkout contact form, so each problem is
+// named next to its field and nothing typed is lost.
+func contactProblems(f checkoutForm) []checkoutFieldError {
+	var out []checkoutFieldError
+	if f.Name == "" || utf8.RuneCountInString(f.Name) > 100 {
+		out = append(out, checkoutFieldError{"name", "Enter your name (up to 100 characters)."})
+	}
+	if addr, err := netmail.ParseAddress(f.Email); err != nil || addr.Address != f.Email || len(f.Email) > 254 {
+		out = append(out, checkoutFieldError{"email", "Enter an email address like name@example.com."})
+	}
+	if f.Phone == "" || !validStorePhone(f.Phone) {
+		out = append(out, checkoutFieldError{"phone", "Enter a phone number with 7 to 15 digits."})
+	}
+	return out
+}
+
+// formatCents writes cents as dollars, "$12.50".
+func formatCents(c int64) string {
+	return fmt.Sprintf("$%d.%02d", c/100, c%100)
 }
 
 func renderOrderPlaced(w http.ResponseWriter, status int, view orderPlacedView) {
