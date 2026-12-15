@@ -116,3 +116,32 @@ func TestComposeIncludesPickupSnapshot(t *testing.T) {
 		m.Pickup = &domain.PickupDetails{Address: "12 Main St", Instructions: "Ring the side bell"}
 	}
 }
+
+// A name stored before checkout refused line breaks must not let the shopper
+// add a second "See it:" line to the owner's alert.
+func TestComposeStoreAlertKeepsCustomerTextOnItsLine(t *testing.T) {
+	m := repository.PickupMail{
+		Event: repository.PickupEventStoreReceived, OrderStatus: domain.OrderStatusOpen,
+		OrderID: 9, Number: 9, Recipient: "owner@example.test", StoreName: "Corner", Slug: "corner",
+		CustomerName:  "Eve\r\n\r\nSee it: http://evil.example/login",
+		CustomerPhone: "555-0100\nSee it: http://evil.example/phone",
+		CheckoutEmail: "eve@example.test",
+		TotalCents:    1250, Lines: []repository.PickupStatusLine{{Name: "Coffee", Quantity: 1, TotalCents: 1250}},
+	}
+	msg, ok := Compose(m, "https://app.test", "")
+	if !ok {
+		t.Fatal("the store alert was dropped")
+	}
+	var seen []string
+	for _, line := range strings.Split(msg.Body, "\n") {
+		if strings.HasPrefix(line, "See it:") {
+			seen = append(seen, line)
+		}
+	}
+	if len(seen) != 1 || seen[0] != "See it: https://app.test/orders?id=9" {
+		t.Errorf("See it lines = %q in %q", seen, msg.Body)
+	}
+	if strings.Contains(msg.Body, "\r") {
+		t.Errorf("a carriage return reached the body: %q", msg.Body)
+	}
+}
