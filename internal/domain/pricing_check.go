@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // Limits for a pricing scenario. Amounts are whole cents, so the largest
@@ -39,6 +40,10 @@ func (s PricingScenario) Validate() error {
 		return fmt.Errorf("%w: monthly fixed costs must be from $0 to $1,000,000,000", ErrInvalidPricingScenario)
 	case s.Units <= 0 || s.Units > MaxPricingUnits:
 		return fmt.Errorf("%w: expected units must be from 1 to 10,000,000", ErrInvalidPricingScenario)
+	// Break-even sales are break-even units x price, and break-even units
+	// can be as high as the fixed costs in cents (a contribution of one cent).
+	case s.FixedCents > math.MaxInt64/s.PriceCents:
+		return fmt.Errorf("%w: fixed costs are too large for this price", ErrInvalidPricingScenario)
 	}
 	return nil
 }

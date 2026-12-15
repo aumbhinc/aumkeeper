@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
@@ -287,8 +288,8 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	ctx, ws, f := r.Context(), workspaceID(r), r.PostForm
 	back := fmt.Sprintf("/pricing-checks/%d", id)
 	note := strings.TrimSpace(f.Get("note"))
-	if len(note) > 300 {
-		note = note[:300]
+	if utf8.RuneCountInString(note) > 300 {
+		note = string([]rune(note)[:300]) // by character, so an accent is never cut in half
 	}
 	var err error
 	var done string

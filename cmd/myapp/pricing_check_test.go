@@ -228,6 +228,37 @@ func TestPricingChecks(t *testing.T) {
 		}
 	})
 
+	t.Run("long notes with accents are cut by character", func(t *testing.T) {
+		fresh, _ := start(office, "s4", "10", "4", "100", "10")
+		note := "a" + strings.Repeat("é", 400) // 801 bytes: a byte cut at 300 would split an accent
+		if res := step(office, fresh, url.Values{"action": {"verify"}, "note": {note}}); res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("verify with a long accented note: %d", res.StatusCode)
+		}
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT char_length(costs_note) FROM pricing_checks WHERE id = $1`, fresh).Scan(&n); err != nil || n != 300 {
+			t.Errorf("note length %d (%v), want 300", n, err)
+		}
+	})
+
+	t.Run("revenue that would overflow is refused", func(t *testing.T) {
+		before := count("workspace_id = $1", ws)
+		if _, res := start(office, "s5", "1000000", "999999.99", "1000000000", "1"); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("overflowing scenario: %d, want 400", res.StatusCode)
+		}
+		if count("workspace_id = $1", ws) != before {
+			t.Error("a refused scenario was saved")
+		}
+	})
+
+	t.Run("the link is for people who can open the page", func(t *testing.T) {
+		if strings.Contains(clerk.page("/products"), "/pricing-checks") {
+			t.Error("members should not see the Pricing checks link")
+		}
+		if !strings.Contains(office.page("/products"), "/pricing-checks") {
+			t.Error("owners should see the Pricing checks link")
+		}
+	})
+
 	t.Run("update_plan is refused unless the decision was to change", func(t *testing.T) {
 		keep, _ := start(office, "s2", "10", "4", "100", "10")
 		step(office, keep, url.Values{"action": {"verify"}})
@@ -263,5 +294,27 @@ func TestPricingChecks(t *testing.T) {
 		if theirs == 0 || theirs == id {
 			t.Errorf("neighbour start with the same token: %d", theirs)
 		}
+	})
+
+	t.Run("the workspace export includes this workspace's checks only", func(t *testing.T) {
+		tables, err := repository.ExportWorkspace(ctx, repository.New(pool), ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tb := range tables {
+			if tb.Name != "pricing_checks" {
+				continue
+			}
+			if len(tb.Rows) != count("workspace_id = $1", ws) || len(tb.Rows) == 0 {
+				t.Errorf("%d exported rows, want %d", len(tb.Rows), count("workspace_id = $1", ws))
+			}
+			for _, row := range tb.Rows {
+				if row[1] == "pricing-neighbor@example.test" {
+					t.Error("export leaked another workspace's check")
+				}
+			}
+			return
+		}
+		t.Error("pricing_checks is missing from the export")
 	})
 }
