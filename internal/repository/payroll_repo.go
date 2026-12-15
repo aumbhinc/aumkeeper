@@ -8,14 +8,23 @@ import (
 
 	"aumkeeper/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// ErrPayRunOverlap is returned by Create when the workspace already has a run
+// whose period overlaps the new one but starts on a different date.
+var ErrPayRunOverlap = errors.New("pay run period overlaps an existing pay run")
+
+// payrollLock serializes pay-run writes within a workspace.
+const payrollLock = 727053
 
 type PayrollRepository interface {
 	// StaffPay returns every staff member's pay settings.
 	StaffPay(ctx context.Context, workspaceID int) ([]domain.StaffPay, error)
 	// Create stores a draft run and its lines. ErrDuplicate if the
-	// workspace already has a run starting on that date.
+	// workspace already has a run starting on that date; ErrPayRunOverlap if
+	// an existing run starting on another date covers any of the same days.
 	Create(ctx context.Context, run domain.PayrollRun, createdBy int) (domain.PayrollRun, error)
 	// List returns recent runs, newest period first, with lines.
 	List(ctx context.Context, workspaceID, limit int) ([]domain.PayrollRun, error)
@@ -54,12 +63,44 @@ func (r *payrollRepository) StaffPay(ctx context.Context, workspaceID int) ([]do
 	return out, rows.Err()
 }
 
+// lockPayroll takes a transaction-level advisory lock for the workspace's
+// pay runs, released at commit or rollback. Create uses it so two saves at
+// the same moment cannot both pass the overlap check. The pay-run lock race
+// tracked on #541 can reuse it.
+func lockPayroll(ctx context.Context, tx pgx.Tx, workspaceID int) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, payrollLock, workspaceID); err != nil {
+		return fmt.Errorf("lock payroll: %w", err)
+	}
+	return nil
+}
+
 func (r *payrollRepository) Create(ctx context.Context, run domain.PayrollRun, createdBy int) (domain.PayrollRun, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return run, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	if err := lockPayroll(ctx, tx, run.WorkspaceID); err != nil {
+		return run, err
+	}
+	// Dates are inclusive, so runs overlap when each starts on or before the
+	// other's last day.
+	var sameStart, otherStart bool
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(period_start = $2), false), COALESCE(bool_or(period_start <> $2), false)
+		FROM payroll_runs
+		WHERE workspace_id = $1 AND period_start <= $3 AND period_end >= $2`,
+		run.WorkspaceID, run.PeriodStart, run.PeriodEnd,
+	).Scan(&sameStart, &otherStart); err != nil {
+		return run, fmt.Errorf("check overlap: %w", err)
+	}
+	if sameStart {
+		return run, ErrDuplicate
+	}
+	if otherStart {
+		return run, ErrPayRunOverlap
+	}
 
 	var by any
 	if createdBy > 0 {

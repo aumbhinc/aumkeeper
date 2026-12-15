@@ -26,6 +26,8 @@ var (
 	ErrOpenShifts = errors.New("clock out every open shift in this period before saving the pay run")
 	// ErrPayRunExists: a run for this period already exists.
 	ErrPayRunExists = errors.New("a pay run for this period already exists")
+	// ErrPayRunOverlap: the period overlaps a run that starts on another date.
+	ErrPayRunOverlap = errors.New("this pay period overlaps an existing pay run")
 	// ErrPayRunPaid: paid runs cannot change.
 	ErrPayRunPaid = errors.New("this pay run is already paid")
 )
@@ -216,6 +218,9 @@ func (s *PayrollService) Save(ctx context.Context, workspaceID int, start time.T
 	run, err := s.repo.Create(ctx, p.Run, createdBy)
 	if errors.Is(err, repository.ErrDuplicate) {
 		return domain.PayrollRun{}, ErrPayRunExists
+	}
+	if errors.Is(err, repository.ErrPayRunOverlap) {
+		return domain.PayrollRun{}, ErrPayRunOverlap
 	}
 	return run, err
 }

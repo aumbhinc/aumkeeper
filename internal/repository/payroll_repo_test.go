@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,5 +121,94 @@ func TestPayrollRepositoryIntegration(t *testing.T) {
 	}
 	if list, _ := repo.List(ctx, ws.ID, 10); len(list) != 1 {
 		t.Fatalf("after delete: %d runs", len(list))
+	}
+}
+
+func payrollTestPool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, "TRUNCATE payroll_lines, payroll_runs, ledger_entries, staff, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, pool
+}
+
+func TestPayrollCreateRejectsOverlappingRuns(t *testing.T) {
+	ctx, pool := payrollTestPool(t)
+	ws := newWorkspace(t, ctx, pool, "a@example.com")
+	other := newWorkspace(t, ctx, pool, "b@example.com")
+	repo := NewPayrollRepository(New(pool))
+
+	d := func(year int, month time.Month, day int) time.Time {
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	}
+	run := func(workspaceID int, start, end time.Time) domain.PayrollRun {
+		return domain.PayrollRun{WorkspaceID: workspaceID, PeriodStart: start, PeriodEnd: end}
+	}
+
+	if _, err := repo.Create(ctx, run(ws.ID, d(2026, 1, 5), d(2026, 1, 18)), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name       string
+		start, end time.Time
+		want       error
+	}{
+		{"second week of the run", d(2026, 1, 12), d(2026, 1, 18), ErrPayRunOverlap},
+		{"week before, running into the run", d(2025, 12, 29), d(2026, 1, 11), ErrPayRunOverlap},
+		{"same start", d(2026, 1, 5), d(2026, 1, 11), ErrDuplicate},
+	} {
+		if _, err := repo.Create(ctx, run(ws.ID, c.start, c.end), 0); !errors.Is(err, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
+		}
+	}
+	if _, err := repo.Create(ctx, run(ws.ID, d(2026, 1, 19), d(2026, 1, 25)), 0); err != nil {
+		t.Errorf("adjacent run: %v", err)
+	}
+	if _, err := repo.Create(ctx, run(other.ID, d(2026, 1, 12), d(2026, 1, 18)), 0); err != nil {
+		t.Errorf("same dates in another workspace: %v", err)
+	}
+
+	for id, want := range map[int]int{ws.ID: 2, other.ID: 1} {
+		list, err := repo.List(ctx, id, 10)
+		if err != nil || len(list) != want {
+			t.Errorf("workspace %d: %d runs, %v; want %d", id, len(list), err, want)
+		}
+	}
+}
+
+func TestPayrollCreateConcurrentOverlap(t *testing.T) {
+	ctx, pool := payrollTestPool(t)
+	ws := newWorkspace(t, ctx, pool, "a@example.com")
+	repo := NewPayrollRepository(New(pool))
+
+	runs := []domain.PayrollRun{
+		{WorkspaceID: ws.ID, PeriodStart: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), PeriodEnd: time.Date(2026, 1, 18, 0, 0, 0, 0, time.UTC)},
+		{WorkspaceID: ws.ID, PeriodStart: time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC), PeriodEnd: time.Date(2026, 1, 18, 0, 0, 0, 0, time.UTC)},
+	}
+	var wg sync.WaitGroup
+	results := make([]error, len(runs))
+	for i := range runs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, results[i] = repo.Create(ctx, runs[i], 0)
+		}(i)
+	}
+	wg.Wait()
+	if (results[0] == nil) == (results[1] == nil) || !(errors.Is(results[0], ErrPayRunOverlap) || errors.Is(results[1], ErrPayRunOverlap)) {
+		t.Errorf("racing saves: %v, %v; want exactly one success and one ErrPayRunOverlap", results[0], results[1])
+	}
+	if list, err := repo.List(ctx, ws.ID, 10); err != nil || len(list) != 1 {
+		t.Errorf("after the race: %d runs, %v; want 1", len(list), err)
 	}
 }

@@ -128,6 +128,21 @@ func TestPayrollFlow(t *testing.T) {
 		t.Fatalf("second save: %d", rec.Code)
 	}
 
+	// A two-week run that starts the week before covers the saved week too.
+	earlier := start.AddDate(0, 0, -7).Format("2006-01-02")
+	if body := get("/payroll?start=" + earlier + "&weeks=2"); !strings.Contains(body, "overlaps a pay run that already exists") ||
+		strings.Contains(body, "Save pay run") {
+		t.Fatal("an overlapping preview must show the blocker and no Save")
+	}
+	if rec := post("/payroll", url.Values{"start": {earlier}, "weeks": {"2"}}); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "overlaps a pay run that already exists") {
+		t.Fatalf("overlapping save: %d", rec.Code)
+	}
+	var runCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM payroll_runs WHERE workspace_id = $1`, owner.Workspace.ID).Scan(&runCount); err != nil || runCount != 1 {
+		t.Fatalf("overlapping run was saved: %d runs, %v", runCount, err)
+	}
+
 	if rec := post("/payroll/"+id+"/paid", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("mark paid: %d", rec.Code)
 	}
