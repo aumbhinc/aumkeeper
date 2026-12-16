@@ -151,7 +151,9 @@ func EditProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, ws,
 }
 
 // RemoveProspectItem archives an item (products.status = archived). The row
-// stays for history and is hidden from the preview.
+// stays for history and is hidden from the preview. Under a support
+// delegation a live (published) item cannot be removed: only the owner takes
+// a live item down.
 func RemoveProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, ws, product int) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -165,7 +167,8 @@ func RemoveProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, w
 	tag, err := tx.Exec(ctx, `
 		UPDATE products p SET status='archived', updated_at=now()
 		FROM prospect_menu_items m
-		WHERE m.workspace_id=$1 AND m.product_id=$2 AND p.id=m.product_id AND p.workspace_id=m.workspace_id AND p.status<>'archived'`, ws, product)
+		WHERE m.workspace_id=$1 AND m.product_id=$2 AND p.id=m.product_id AND p.workspace_id=m.workspace_id AND p.status<>'archived'
+		  AND (NOT $3 OR NOT p.online_published)`, ws, product, delegated)
 	if err != nil {
 		return err
 	}

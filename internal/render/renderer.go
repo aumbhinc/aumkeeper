@@ -105,6 +105,9 @@ type RenderData struct {
 	Welcome bool
 	// Joined is set on the first dashboard visit after accepting an invite.
 	Joined bool
+	// ReviewBusiness shows the owner of a claimed business a link to review
+	// prices and turn on online ordering (#870).
+	ReviewBusiness bool
 
 	// Team is the view model for the team page and invitation page.
 	Team TeamView

@@ -596,6 +596,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		reviewBusiness := protect(handlers.NewOwnerActivationHandler(pool))
+		mux.Handle("GET /review-business", reviewBusiness)
+		mux.Handle("POST /review-business/prices", reviewBusiness)
+		mux.Handle("POST /review-business/activate", reviewBusiness)
+		dashboard.ReviewNeeded = func(ctx context.Context, ws int) bool { return repository.ReviewNeeded(ctx, pool, ws) }
 		supportAccess := protect(handlers.NewSupportAccessHandler(pool))
 		mux.Handle("GET /support-access", supportAccess)
 		mux.Handle("POST /support-access/grant", supportAccess)

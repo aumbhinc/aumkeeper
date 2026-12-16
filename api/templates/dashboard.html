@@ -374,6 +374,13 @@ a.row:active{background:var(--fill)}
   {{ end }}
   {{ end }}
 
+  {{ if .ReviewBusiness }}
+  <div class="banner" role="status">
+    <span class="badge-ic">{{ icon "check" }}</span>
+    <div class="txt"><strong>Your business is ready to review.</strong> <span>Set your prices, then turn on online ordering when you are ready.</span></div>
+    <a class="btn" href="/review-business">Review your business</a>
+  </div>
+  {{ end }}
   {{ if .Joined }}
   <div class="banner" role="status">
     <span class="badge-ic">{{ icon "team" }}</span>
