@@ -64,6 +64,11 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			return
 		}
 		acct, err := svc.Account(r.Context(), c.Value)
+		if errors.Is(err, services.ErrSecondFactorNeeded) {
+			// The email link was used; the authenticator code is next.
+			http.Redirect(w, r, TwoFactorCodePath, http.StatusSeeOther)
+			return
+		}
 		if errors.Is(err, services.ErrNotSignedIn) {
 			homeWith(w, r, "signin")
 			return
@@ -78,6 +83,17 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		}
 		if acct.Workspace == nil {
 			http.Redirect(w, r, "/onboarding", http.StatusSeeOther)
+			return
+		}
+		// The business requires two-factor of its owner and admins (#468):
+		// until this person sets it up, only the setup pages open.
+		if acct.NeedsTwoFactorSetup() && !twoFactorSetupExempt(r.URL.Path) {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				http.Redirect(w, r, TwoFactorSettingsPath, http.StatusSeeOther)
+				return
+			}
+			http.Error(w, "Your business requires two-factor sign-in. Set it up at "+TwoFactorSettingsPath+" first. Nothing was saved.", http.StatusForbidden)
 			return
 		}
 		// Keep regularly used sessions alive (writes about once a month).
