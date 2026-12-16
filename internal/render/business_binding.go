@@ -3,7 +3,6 @@ package render
 import (
 	"bytes"
 	"html"
-	"regexp"
 )
 
 // Business binding (#841). Every signed-in page names the business it was
@@ -16,37 +15,163 @@ const (
 	BusinessHeader = "X-AumKeeper-Business"
 )
 
-var (
-	formTag     = regexp.MustCompile(`(?is)<form\b[^>]*>`)
-	postMethod  = regexp.MustCompile(`(?i)\bmethod\s*=\s*["']?post\b`)
-	scriptBlock = regexp.MustCompile(`(?is)<script\b.*?</script\s*>`)
-)
-
 // BindForms adds a hidden BusinessField with business right after the
 // opening tag of every POST form in page. Script blocks are left alone, so
 // form markup built in JavaScript strings is not changed. An empty business
 // returns page unchanged.
+//
+// The busiest pages run to 20 MB with thousands of forms, and the regexp
+// passes this replaced cost more than the page speed budget allows, so it
+// is one forward scan over '<' bytes: a <script> element is copied as
+// is up to its closing tag, and a <form> opening tag (up to its first '>')
+// gets the field when its method is POST.
 func BindForms(page []byte, business string) []byte {
 	if business == "" {
 		return page
 	}
 	field := []byte(`<input type="hidden" name="` + BusinessField + `" value="` + html.EscapeString(business) + `">`)
-	bind := func(segment []byte) []byte {
-		return formTag.ReplaceAllFunc(segment, func(tag []byte) []byte {
-			if !postMethod.Match(tag) {
-				return tag
-			}
-			return append(append(make([]byte, 0, len(tag)+len(field)), tag...), field...)
-		})
-	}
 	var out bytes.Buffer
-	out.Grow(len(page) + 256)
-	last := 0
-	for _, s := range scriptBlock.FindAllIndex(page, -1) {
-		out.Write(bind(page[last:s[0]]))
-		out.Write(page[s[0]:s[1]])
-		last = s[1]
+	out.Grow(len(page) + len(page)/64)
+	last, i := 0, 0
+	for {
+		j := bytes.IndexByte(page[i:], '<')
+		if j < 0 {
+			break
+		}
+		i += j
+		switch {
+		case hasTagName(page[i+1:], "script"):
+			end := indexFold(page[i:], "</script")
+			if end < 0 {
+				// Unclosed script: the rest of the page is script text.
+				out.Write(page[last:])
+				return out.Bytes()
+			}
+			i += end + len("</script")
+		case hasTagName(page[i+1:], "form"):
+			close := bytes.IndexByte(page[i:], '>')
+			if close < 0 {
+				out.Write(page[last:])
+				return out.Bytes()
+			}
+			tagEnd := i + close + 1
+			if isPostForm(page[i:tagEnd]) {
+				out.Write(page[last:tagEnd])
+				out.Write(field)
+				last = tagEnd
+			}
+			i = tagEnd
+		default:
+			i++
+		}
 	}
-	out.Write(bind(page[last:]))
+	out.Write(page[last:])
 	return out.Bytes()
+}
+
+// hasTagName reports whether b starts with name (any case) followed by a
+// byte that ends a tag name, so "form" matches "<form " and "<FORM>" but
+// not "<formula>".
+func hasTagName(b []byte, name string) bool {
+	if len(b) <= len(name) {
+		return false
+	}
+	for k := 0; k < len(name); k++ {
+		if lower(b[k]) != name[k] {
+			return false
+		}
+	}
+	switch b[len(name)] {
+	case ' ', '\t', '\n', '\r', '\f', '>', '/':
+		return true
+	}
+	return false
+}
+
+// indexFold is the index of the first case-insensitive match of the
+// lower-case ASCII needle in b, or -1.
+func indexFold(b []byte, needle string) int {
+	first, upper := needle[0], needle[0]
+	if 'a' <= first && first <= 'z' {
+		upper = first - ('a' - 'A')
+	}
+	for i := 0; i+len(needle) <= len(b); {
+		j := bytes.IndexByte(b[i:], first)
+		if upper != first {
+			if k := bytes.IndexByte(b[i:], upper); k >= 0 && (j < 0 || k < j) {
+				j = k
+			}
+		}
+		if j < 0 {
+			return -1
+		}
+		i += j
+		if len(b)-i < len(needle) {
+			return -1
+		}
+		match := true
+		for k := 1; k < len(needle); k++ {
+			if lower(b[i+k]) != needle[k] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+		i++
+	}
+	return -1
+}
+
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+// isPostForm reports whether an opening form tag has method=post, in any
+// case, with or without quotes or spaces around '=' (the same tags as the
+// pattern \bmethod\s*=\s*["']?post\b).
+func isPostForm(tag []byte) bool {
+	for i := 0; ; {
+		j := indexFold(tag[i:], "method")
+		if j < 0 {
+			return false
+		}
+		at := i + j
+		i = at + len("method")
+		if at > 0 && isWord(tag[at-1]) {
+			continue
+		}
+		k := skipSpace(tag, i)
+		if k >= len(tag) || tag[k] != '=' {
+			continue
+		}
+		k = skipSpace(tag, k+1)
+		if k < len(tag) && (tag[k] == '"' || tag[k] == '\'') {
+			k++
+		}
+		if len(tag)-k >= 4 && lower(tag[k]) == 'p' && lower(tag[k+1]) == 'o' && lower(tag[k+2]) == 's' && lower(tag[k+3]) == 't' &&
+			(len(tag)-k == 4 || !isWord(tag[k+4])) {
+			return true
+		}
+	}
+}
+
+func skipSpace(b []byte, i int) int {
+	for i < len(b) {
+		switch b[i] {
+		case ' ', '\t', '\n', '\r', '\f', '\v':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func isWord(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
