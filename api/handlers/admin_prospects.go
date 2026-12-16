@@ -3,10 +3,13 @@ package handlers
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"aumkeeper/internal/prospectimport"
 	"aumkeeper/internal/repository"
@@ -23,6 +26,10 @@ import (
 //	POST /admin/prospects                     create an unclaimed business
 //	POST /admin/prospects/{id}/import-delfina load the Delfina's Kitchen draft
 //	GET  /admin/prospects/{id}/preview        private, read-only storefront preview
+//	GET  /admin/prospects/{id}/edit           edit business info, hours and menu items
+//	POST /admin/prospects/{id}/info           save business info and hours
+//	POST /admin/prospects/{id}/items/{item}/edit    save an item (reference price is unconfirmed)
+//	POST /admin/prospects/{id}/items/{item}/remove  archive an item
 func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -38,6 +45,7 @@ func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) boo
 			return
 		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
+		item, _ := strconv.Atoi(r.PathValue("item"))
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/prospects":
 			rows, err := repository.ListProspects(r.Context(), pool)
@@ -89,11 +97,111 @@ func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) boo
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			if hours, err := repository.ProspectHours(r.Context(), pool, id); err == nil {
+				p.HoursLines = pickupHoursLines(hours)
+			}
 			prospectPage(w, prospectPreviewTmpl, p)
+		case r.Method == http.MethodGet && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/edit":
+			p, hours, items, err := repository.ProspectForEdit(r.Context(), pool, id)
+			if errors.Is(err, repository.ErrNotProspect) {
+				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			days := make([]pickupDayRow, 7)
+			for d := range days {
+				days[d] = pickupDayRow{Weekday: d, Name: time.Weekday(d).String()}
+			}
+			for _, h := range hours {
+				if days[h.Weekday].Opens == "" { // one interval per day on this form
+					days[h.Weekday].Opens, days[h.Weekday].Closes = clockInput(h.Opens), clockInput(h.Closes)
+				}
+			}
+			rows := make([]prospectItemRow, len(items))
+			for i, it := range items {
+				rows[i] = prospectItemRow{ProductID: it.ProductID, Name: it.Name, Category: it.Category, Description: it.Description}
+				if it.HistoricalPriceCents != nil {
+					c := *it.HistoricalPriceCents
+					rows[i].Price = fmt.Sprintf("%d.%02d", c/100, c%100)
+				}
+			}
+			prospectPage(w, prospectEditTmpl, map[string]any{"P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
+		case r.Method == http.MethodPost && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/info":
+			r.Body = http.MaxBytesReader(w, r.Body, 16384)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form", http.StatusBadRequest)
+				return
+			}
+			hours, _, _, ok := parsePickupHours(r.PostForm)
+			if !ok {
+				http.Error(w, "Check the opening hours: enter both times for each open day", http.StatusBadRequest)
+				return
+			}
+			err := repository.EditProspectInfo(r.Context(), pool, admin, id, repository.ProspectInput{
+				Name: r.PostForm.Get("name"), Address: r.PostForm.Get("address"), Phone: r.PostForm.Get("phone"),
+				TimeZone: r.PostForm.Get("timezone"), Category: r.PostForm.Get("category")}, hours)
+			prospectEditDone(w, r, id, err, "info-saved")
+		case r.Method == http.MethodPost && id > 0 && item > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/items/"+r.PathValue("item")+"/edit":
+			r.Body = http.MaxBytesReader(w, r.Body, 8192)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form", http.StatusBadRequest)
+				return
+			}
+			cents, ok := parseReferencePrice(r.PostForm.Get("price"))
+			if !ok {
+				http.Error(w, "Reference price must be a number such as 12.50", http.StatusBadRequest)
+				return
+			}
+			err := repository.EditProspectItem(r.Context(), pool, admin, id, item, r.PostForm.Get("name"), r.PostForm.Get("category"), r.PostForm.Get("description"), cents)
+			prospectEditDone(w, r, id, err, "item-saved")
+		case r.Method == http.MethodPost && id > 0 && item > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/items/"+r.PathValue("item")+"/remove":
+			prospectEditDone(w, r, id, repository.RemoveProspectItem(r.Context(), pool, admin, id, item), "item-removed")
 		default:
 			http.NotFound(w, r)
 		}
 	})
+}
+
+func prospectEditDone(w http.ResponseWriter, r *http.Request, id int, err error, msg string) {
+	switch {
+	case errors.Is(err, repository.ErrNotProspect):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrProspectInvalid):
+		http.Error(w, "Could not save: check the values (time zone must be a valid name such as America/Denver; name and address are required)", http.StatusBadRequest)
+	case err != nil:
+		log.Println("❌ prospect edit:", err)
+		http.Error(w, "Could not save", http.StatusServiceUnavailable)
+	default:
+		http.Redirect(w, r, "/admin/prospects/"+strconv.Itoa(id)+"/edit?msg="+msg, http.StatusSeeOther)
+	}
+}
+
+type prospectItemRow struct {
+	ProductID                          int
+	Name, Category, Description, Price string
+}
+
+// parseReferencePrice reads "12.50" into cents; blank means no reference.
+func parseReferencePrice(v string) (*int64, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil, true
+	}
+	whole, frac, _ := strings.Cut(v, ".")
+	if whole == "" || len(whole) > 7 || len(frac) > 2 {
+		return nil, false
+	}
+	var c int64
+	for _, ch := range whole + frac + strings.Repeat("0", 2-len(frac)) {
+		if ch < '0' || ch > '9' {
+			return nil, false
+		}
+		c = c*10 + int64(ch-'0')
+	}
+	return &c, true
 }
 
 func prospectPage(w http.ResponseWriter, t *template.Template, data any) {
@@ -113,7 +221,8 @@ var prospectListTmpl = template.Must(template.New("l").Parse(`<!doctype html><ht
 <h1>Unclaimed businesses</h1><p class="note">Private. No owner account, no public store, no orders. <a href="/admin">Back to admin</a></p>
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
 <ul>{{range .Rows}}<li><strong>{{.Name}}</strong> · {{.Address}} · {{.Products}} items
-<a href="/admin/prospects/{{.ID}}/preview">Open private preview</a>
+<a href="/admin/prospects/{{.ID}}/preview">Open private preview</a> ·
+<a href="/admin/prospects/{{.ID}}/edit">Edit</a>
 <form method="post" action="/admin/prospects/{{.ID}}/import-delfina"><button>Import Delfina's Kitchen draft</button></form></li>{{else}}<li>None yet.</li>{{end}}</ul>
 <h2>Create</h2><form method="post" action="/admin/prospects">
 <label>Name<input name="name" required maxlength="120"></label>
@@ -126,7 +235,32 @@ var prospectListTmpl = template.Must(template.New("l").Parse(`<!doctype html><ht
 var prospectPreviewTmpl = template.Must(template.New("p").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Private preview</title>` + prospectStyle + `
 <p class="note">Private preview for AumKeeper staff only. Not public. Ordering is off. <a href="/admin/prospects">Back</a></p>
 <h1>{{.Name}}</h1><p>{{.Address}}{{if .Phone}} · {{.Phone}}{{end}}</p>
+<p><a href="/admin/prospects/{{.ID}}/edit">Edit business, hours and menu</a></p>
+{{if .HoursLines}}<ul>{{range .HoursLines}}<li>{{.}}</li>{{end}}</ul>{{end}}
 <p class="note">Prices below are historical references from the source, unconfirmed. No item is priced or published.</p>
 <ul>{{range .Items}}<li><strong>{{.Name}}</strong> <span class="note">{{.Category}} ·
-{{.PriceNote}}</span></li>{{else}}<li>No menu imported yet.</li>{{end}}</ul>
+{{.PriceNote}}</span>{{if .Description}}<br>{{.Description}}{{end}}</li>{{else}}<li>No menu imported yet.</li>{{end}}</ul>
 </body></html>`))
+
+var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Edit unclaimed business</title>` + prospectStyle + `
+<p class="note">Private. Nothing here publishes the business or takes orders. <a href="/admin/prospects">Back</a> · <a href="/admin/prospects/{{.P.ID}}/preview">Private preview</a></p>
+<h1>Edit {{.P.Name}}</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
+<form method="post" action="/admin/prospects/{{.P.ID}}/info">
+<label>Name<input name="name" required maxlength="120" value="{{.P.Name}}"></label>
+<label>Address<input name="address" required maxlength="320" value="{{.P.Address}}"></label>
+<label>Phone<input name="phone" maxlength="40" value="{{.P.Phone}}"></label>
+<label>Time zone<input name="timezone" placeholder="America/Denver" maxlength="64" value="{{.P.TimeZone}}"></label>
+<label>Category<input name="category" maxlength="64" value="{{.P.Category}}"></label>
+<h2>Opening hours</h2><p class="note">Leave both times blank for a closed day.</p>
+{{range .Days}}<label>{{.Name}} opens<input type="time" name="opens-{{.Weekday}}" value="{{.Opens}}"></label>
+<label>{{.Name}} closes<input type="time" name="closes-{{.Weekday}}" value="{{.Closes}}"></label>
+{{end}}<button>Save business and hours</button></form>
+<h2>Menu items</h2><p class="note">Reference prices are unconfirmed history, never a selling price. Items stay unpublished.</p>
+{{range .Items}}<form method="post" action="/admin/prospects/{{$.P.ID}}/items/{{.ProductID}}/edit">
+<label>Name<input name="name" required maxlength="120" value="{{.Name}}"></label>
+<label>Category<input name="category" maxlength="64" value="{{.Category}}"></label>
+<label>Description<input name="description" maxlength="1000" value="{{.Description}}"></label>
+<label>Unconfirmed reference price (dollars)<input name="price" inputmode="decimal" maxlength="10" value="{{.Price}}"></label>
+<button>Save item</button></form>
+<form method="post" action="/admin/prospects/{{$.P.ID}}/items/{{.ProductID}}/remove"><button>Remove item</button></form><hr>
+{{else}}<p>No menu items.</p>{{end}}</body></html>`))

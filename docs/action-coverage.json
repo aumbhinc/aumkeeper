@@ -2092,6 +2092,39 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/{}/info",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/info",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/edit",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/edit",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/remove",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/remove",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "ANY /admin/feedback",
       "surface": "route",
       "route": "/admin/feedback",
