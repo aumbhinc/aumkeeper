@@ -149,7 +149,7 @@
     },
     {
       "key": "POST /claim/{}",
-      "surface": "form",
+      "surface": "route",
       "route": "POST /claim/{token}",
       "job": "signup-to-first-sale",
       "service": "services.OwnerClaimService",
