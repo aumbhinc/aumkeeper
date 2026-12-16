@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -391,9 +392,12 @@ func TestSettlementRacesAndWorkspaceDeletion(t *testing.T) {
 	s := SettlementInput{Provider: "stripe", Reference: "po_race", SettledOn: day, GrossCents: 10_000, FeeCents: 300, NetCents: 9_700}
 	var settlementID int64
 	var replays int
+	var mu sync.Mutex // both goroutines record their result
 	a, b := registerRace(func(string) error {
 		r, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s})
 		if err == nil {
+			mu.Lock()
+			defer mu.Unlock()
 			settlementID = r[0].ID
 			if r[0].Replayed {
 				replays++
