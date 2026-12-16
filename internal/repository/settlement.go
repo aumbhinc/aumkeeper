@@ -14,7 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Processor settlement, bank deposit matching and period close (#546).
+// Processor settlement and bank deposit matching (#546). Closed periods are
+// the books' one lock date (#846, accounting.CloseBooks).
 // See internal/accounting/settlement.go for the journals. Every write here
 // takes the workspace lock first (the order tender writers use), runs in one
 // transaction with its journal, and is idempotent on its reference.
@@ -28,7 +29,9 @@ var (
 	ErrMatchReason        = errors.New("a manual match or a reversal needs a reason")
 	ErrMatchDate          = errors.New("a deposit or its reversal cannot be dated before what it settles or reverses")
 	ErrMatchNotFound      = errors.New("deposit match not found")
-	ErrPeriodClosed       = errors.New("that date is in a closed accounting period")
+	// ErrPeriodClosed is accounting.ErrPeriodClosed: the books have one lock
+	// date (#846), and one error for it wherever a posting is refused.
+	ErrPeriodClosed = accounting.ErrPeriodClosed
 )
 
 var (
@@ -120,7 +123,7 @@ func checkOpenPeriod(ctx context.Context, tx pgx.Tx, ws int, day time.Time) erro
 		return err
 	}
 	if closed && !day.After(through) {
-		return ErrPeriodClosed
+		return &accounting.PeriodClosedError{ClosedThrough: through, Posting: day}
 	}
 	return nil
 }
@@ -435,7 +438,10 @@ type SettlementPosition struct {
 // records on one date, in one consistent snapshot. A match counts from its
 // deposit date until its reversal date, so a position at a period boundary
 // shows the timing difference between settlement and deposit.
-func (s *SettlementStore) SettlementPositionAsOf(ctx context.Context, ws int, asOf time.Time) (SettlementPosition, error) {
+//
+// Only the business's owner or an admin reads it (ErrSettlementRole), as
+// for every settlement write.
+func (s *SettlementStore) SettlementPositionAsOf(ctx context.Context, ws, actor int, asOf time.Time) (SettlementPosition, error) {
 	if !validDay(asOf) {
 		return SettlementPosition{}, ErrSettlementInput
 	}
@@ -445,6 +451,14 @@ func (s *SettlementStore) SettlementPositionAsOf(ctx context.Context, ws int, as
 		return SettlementPosition{}, err
 	}
 	defer tx.Rollback(ctx)
+	var manager bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members
+		WHERE workspace_id = $1 AND user_id = $2 AND role IN ('owner', 'admin'))`, ws, actor).Scan(&manager); err != nil {
+		return SettlementPosition{}, err
+	}
+	if !manager {
+		return SettlementPosition{}, ErrSettlementRole
+	}
 	p := SettlementPosition{AsOf: day}
 	balance := func(code string, out *int64) error {
 		return tx.QueryRow(ctx, `

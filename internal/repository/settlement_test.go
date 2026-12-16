@@ -84,7 +84,7 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	}
 	position := func(when string, day time.Time, recorded, transit, fees, open int64) accounting.TrialBalance {
 		t.Helper()
-		p, err := store.SettlementPositionAsOf(ctx, f.ws.ID, day)
+		p, err := store.SettlementPositionAsOf(ctx, f.ws.ID, owner, day)
 		check(err)
 		if p.RecordedClearingCents != recorded || p.InTransitCents != transit || p.FeesCents != fees || p.UnexplainedCents != 0 {
 			t.Errorf("%s: position %+v, want recorded %d, in transit %d, fees %d, unexplained 0", when, p, recorded, transit, fees)
@@ -234,7 +234,9 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 		t.Errorf("a second period-close table exists: %s", *oldTable)
 	}
 	late := SettlementInput{Provider: "stripe", Reference: "po_late", SettledOn: d(2), GrossCents: 1_000, NetCents: 1_000}
-	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{late}); !errors.Is(err, ErrPeriodClosed) {
+	_, err = store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{late})
+	var closedErr *accounting.PeriodClosedError
+	if !errors.Is(err, accounting.ErrPeriodClosed) || !errors.As(err, &closedErr) || !closedErr.ClosedThrough.Equal(d(3)) {
 		t.Errorf("settlement in a closed period: %v", err)
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1 AND reference = 'po_late'`, f.ws.ID); n != 0 {
@@ -342,7 +344,7 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	// in clearing or in transit.
 	expect("final", map[string]int64{"1110": 23_950, "1141": 0, "1140": 0, "6230": 1_050, "4090": -25_000})
 	tb := position("final", d(8), 0, 0, 1_050, 0)
-	final, err := store.SettlementPositionAsOf(ctx, f.ws.ID, d(8))
+	final, err := store.SettlementPositionAsOf(ctx, f.ws.ID, owner, d(8))
 	check(err)
 	if final.SettledNetCents != 23_950 || final.MatchedCents != 23_950 {
 		t.Errorf("records: settled %d, matched %d, want both 23950", final.SettledNetCents, final.MatchedCents)
@@ -361,7 +363,10 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	}
 
 	// The other business sees none of it.
-	p, err := store.SettlementPositionAsOf(ctx, f.other.ID, d(8))
+	if _, err := store.SettlementPositionAsOf(ctx, f.ws.ID, outsider, d(8)); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("another business's owner read this position: %v", err)
+	}
+	p, err := store.SettlementPositionAsOf(ctx, f.other.ID, outsider, d(8))
 	check(err)
 	if p.RecordedClearingCents != 0 || p.InTransitCents != 0 || p.FeesCents != 0 || p.SettledNetCents != 0 || len(p.Open) != 0 {
 		t.Errorf("the other business's position: %+v", p)
@@ -371,5 +376,55 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	}
 	if err := store.ReverseMatch(ctx, f.other.ID, outsider, m1.ID, d(8), "x"); !errors.Is(err, ErrMatchNotFound) {
 		t.Errorf("reversing another business's match: %v", err)
+	}
+}
+
+// First-time imports and deposit matches racing each other: one settlement
+// and one journal, and two matches can never take more than the net (#546).
+// Then the business can still be deleted with its settlement records.
+func TestSettlementRacesAndWorkspaceDeletion(t *testing.T) {
+	f := newPOSFixture(t, "settlement-race")
+	ctx := context.Background()
+	store := NewSettlementStore(f.repos)
+	owner := f.ws.CreatedBy
+	day := f.day.AddDate(0, 0, 1)
+	s := SettlementInput{Provider: "stripe", Reference: "po_race", SettledOn: day, GrossCents: 10_000, FeeCents: 300, NetCents: 9_700}
+	var settlementID int64
+	var replays int
+	a, b := registerRace(func(string) error {
+		r, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s})
+		if err == nil {
+			settlementID = r[0].ID
+			if r[0].Replayed {
+				replays++
+			}
+		}
+		return err
+	})
+	if a != nil || b != nil {
+		t.Fatalf("racing first imports: %v / %v", a, b)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1`, f.ws.ID); n != 1 || replays != 1 {
+		t.Fatalf("racing first imports: %d settlements, %d replays, want 1 and 1", n, replays)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key LIKE 'settlement:%'`, f.ws.ID); n != 1 {
+		t.Fatalf("racing first imports: %d journals, want 1", n)
+	}
+	// Two $60 deposits against a $97 net: one fits, the other is refused.
+	a, b = registerRace(func(token string) error {
+		_, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: settlementID, DepositRef: token, DepositedOn: day, Cents: 6_000})
+		return err
+	})
+	if a != nil || !errors.Is(b, ErrMatchOverpay) {
+		t.Fatalf("racing matches: %v / %v, want one match and ErrMatchOverpay", a, b)
+	}
+	if n := f.count(t, `SELECT COALESCE(SUM(cents), 0)::int FROM bank_deposit_matches WHERE workspace_id = $1`, f.ws.ID); n != 6_000 {
+		t.Fatalf("matched %d cents, want 6000", n)
+	}
+	if err := DeleteWorkspace(ctx, f.repos, f.ws.ID, "settlement-race@example.test"); err != nil {
+		t.Fatalf("deleting a business with settlement records: %v", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1`, f.ws.ID); n != 0 {
+		t.Errorf("%d settlements outlived their business", n)
 	}
 }
