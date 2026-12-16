@@ -64,6 +64,7 @@ jobs:
     secrets:
       fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
       smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}
+      smoke-admin-session: ${{ secrets.STAGING_SMOKE_ADMIN_SESSION }}
       alert-emails: ${{ secrets.ALERT_EMAILS }}
       smtp-host: ${{ secrets.SMTP_HOST }}
       smtp-port: ${{ secrets.SMTP_PORT }}
@@ -91,6 +92,7 @@ jobs:
     secrets:
       fly-api-token: ${{ secrets.FLY_API_TOKEN }}
       smoke-session: ${{ secrets.SMOKE_SESSION }}
+      smoke-admin-session: ${{ secrets.SMOKE_ADMIN_SESSION }}
       alert-emails: ${{ secrets.ALERT_EMAILS }}
       smtp-host: ${{ secrets.SMTP_HOST }}
       smtp-port: ${{ secrets.SMTP_PORT }}
