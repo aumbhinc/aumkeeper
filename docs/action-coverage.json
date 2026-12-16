@@ -1989,6 +1989,30 @@
       "note": "Invites and role changes stay with people."
     },
     {
+      "key": "POST /team/specialists",
+      "surface": "route",
+      "route": "POST /team/specialists",
+      "job": "account-and-data",
+      "service": "handlers.AumToolsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Only the owner grants or revokes outside help."
+    },
+    {
+      "key": "POST /team/specialists/{}/revoke",
+      "surface": "route",
+      "route": "POST /team/specialists/{id}/revoke",
+      "job": "account-and-data",
+      "service": "handlers.AumToolsHandler",
+      "permission": "owner",
+      "status": "blocked:access-change",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Only the owner grants or revokes outside help."
+    },
+    {
       "key": "POST /team/invite",
       "surface": "form",
       "route": "/team/",

@@ -847,6 +847,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		executor := &aumtools.Executor{Tools: tools, Store: execStore}
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
+		// The owner grants and revokes outside help on those tools (#870).
+		specialists := protect(handlers.NewSpecialistAccessHandler(executor, pool))
+		mux.Handle("GET /team/specialists", specialists)
+		mux.Handle("POST /team/specialists", specialists)
+		mux.Handle("POST /team/specialists/{id}/revoke", specialists)
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
 		// Status and cancel stay available after the month ends so a
 		// business can still see and stop its own request; the executor
