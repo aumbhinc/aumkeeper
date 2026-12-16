@@ -956,6 +956,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
+	// Private unclaimed business workspaces, staff only (#868).
+	if pool != nil {
+		prospects := pages(handlers.NewAdminProspectsHandler(pool, billingService.IsAdmin))
+		mux.Handle("GET /admin/prospects", prospects)
+		mux.Handle("POST /admin/prospects", prospects)
+		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
+		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
+	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
 	adminHandler.Growth = func(ctx context.Context) ([3]int64, error) {
