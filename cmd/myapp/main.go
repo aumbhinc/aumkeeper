@@ -856,11 +856,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assistant/executions/{key}/{action}", executions)
 		// Multi-step objectives run on that executor (#641). Like cancel
 		// above they stay reachable after the month ends, so a business can
-		// still see, approve or stop its own work; each step still passes the
-		// executor's membership check, and a step that needs the feature is
-		// refused there.
+		// still see, approve or stop its own work. Every step is checked
+		// when it runs, not only at submit: the executor rechecks
+		// membership, and the engine refuses the step if the plan no longer
+		// includes Aum.
 		engine := &aumtools.Engine{
 			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
+			Plans: services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents},
 		}
 		aumEngine.Store(engine)
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}

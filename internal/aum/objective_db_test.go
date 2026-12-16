@@ -20,13 +20,18 @@ import (
 	"aumkeeper/internal/domain"
 )
 
+// allPlans is a plan check under which every business has Aum.
+type allPlans struct{}
+
+func (allPlans) AllowsAum(context.Context, int) (bool, error) { return true, nil }
+
 func (f *fixture) engine(t *testing.T, store ObjectiveStore, extra ...Tool) *Engine {
 	t.Helper()
 	ex := f.executor(t, extra...)
 	if store == nil {
 		store = NewPGObjectives(f.pool)
 	}
-	return &Engine{Runner: ex, Tools: ex.Tools, Store: store, Roles: f.store, Backoff: 5 * time.Millisecond}
+	return &Engine{Runner: ex, Tools: ex.Tools, Store: store, Roles: f.store, Plans: allPlans{}, Backoff: 5 * time.Millisecond}
 }
 
 // createOnly stores a plan without starting it, so a test decides who

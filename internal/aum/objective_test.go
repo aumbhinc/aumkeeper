@@ -498,7 +498,33 @@ type rig struct {
 	store  *memStore
 	runner *fakeRunner
 	clock  *clock
+	plans  *fakePlans
 	eng    *Engine
+}
+
+// fakePlans is the plan check: every workspace has Aum unless it is listed
+// in off, and err makes the check itself fail.
+type fakePlans struct {
+	mu     sync.Mutex
+	off    map[int]bool
+	err    error
+	checks int
+}
+
+func (p *fakePlans) AllowsAum(_ context.Context, ws int) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checks++
+	if p.err != nil {
+		return false, p.err
+	}
+	return !p.off[ws], nil
+}
+
+func (p *fakePlans) set(ws int, on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.off[ws] = !on
 }
 
 func newRig(t *testing.T, names ...string) *rig {
@@ -517,14 +543,15 @@ func newRig(t *testing.T, names ...string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{store: newMemStore(), runner: newRunner(), clock: &clock{t: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}}
+	r := &rig{store: newMemStore(), runner: newRunner(), clock: &clock{t: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)},
+		plans: &fakePlans{off: map[int]bool{}}}
 	for _, n := range names {
 		r.runner.tools[n] = func(context.Context, int, json.RawMessage) (json.RawMessage, error) {
 			return json.RawMessage(`{}`), nil
 		}
 	}
 	r.eng = &Engine{
-		Runner: r.runner, Tools: reg, Store: r.store, Now: r.clock.Now, Sleep: r.clock.Sleep,
+		Runner: r.runner, Tools: reg, Store: r.store, Now: r.clock.Now, Sleep: r.clock.Sleep, Plans: r.plans,
 		Roles: roles{{wsA, ownerA}: domain.RoleOwner, {wsA, memberA}: domain.RoleMember, {wsA, memberA2}: domain.RoleMember,
 			{wsB, ownerB}: domain.RoleOwner},
 	}
@@ -1008,4 +1035,83 @@ func TestResolveInputErrors(t *testing.T) {
 	if err != nil || !strings.Contains(string(got), `"v":2`) || !strings.Contains(string(got), `["hi"]`) {
 		t.Errorf("resolved %s, %v", got, err)
 	}
+}
+
+// The plan is checked when each step runs, not only at submit (#641): an
+// objective started on a plan that later lost Aum stops at its next step,
+// and nothing behind that step runs.
+func TestPlanCheckedWhenEachStepRuns(t *testing.T) {
+	t.Run("downgrade while running", func(t *testing.T) {
+		r := newRig(t, "one", "two")
+		r.runner.tools["one"] = func(context.Context, int, json.RawMessage) (json.RawMessage, error) {
+			r.plans.set(wsA, false) // the plan ends while the first step runs
+			return json.RawMessage(`{}`), nil
+		}
+		obj := r.submit(t, r.as(wsA, memberA), "objective-plan-1",
+			Plan{Title: "Downgraded", Steps: []Step{step("one", "one"), step("two", "two", "one"), step("three", "two", "two")}})
+		if r.runner.ran(ExecKey(obj.ID, "two")) != 0 || r.runner.ran(ExecKey(obj.ID, "three")) != 0 {
+			t.Fatal("a step ran after the plan lost Aum")
+		}
+		if obj.Status != ObjectiveFailed || r.store.status(t, obj.ID, "two") != TaskFailed || r.store.status(t, obj.ID, "three") != TaskSkipped {
+			t.Errorf("objective %s, two=%s, three=%s", obj.Status, r.store.status(t, obj.ID, "two"), r.store.status(t, obj.ID, "three"))
+		}
+		if tsk := r.store.byRef(obj.ID, "two"); tsk.Error != msgPlanRemoved {
+			t.Errorf("error = %q", tsk.Error)
+		}
+	})
+
+	t.Run("approval after downgrade", func(t *testing.T) {
+		r := newRig(t, "draft", "report")
+		plan := Plan{Title: "Sale", Steps: []Step{step("draft", "draft"), {Ref: "ok", Approval: true, After: []string{"draft"}}, step("report", "report", "ok")}}
+		obj := r.submit(t, r.as(wsA, memberA), "objective-plan-2", plan)
+		if r.store.status(t, obj.ID, "ok") != TaskAwaitingApproval {
+			t.Fatalf("gate %s", r.store.status(t, obj.ID, "ok"))
+		}
+		r.plans.set(wsA, false) // weeks later, the month is over
+		if _, err := r.eng.Decide(context.Background(), r.as(wsA, ownerA), obj.ID, "ok", true); err != nil {
+			t.Fatal(err)
+		}
+		r.eng.Wait()
+		if r.runner.ran(ExecKey(obj.ID, "report")) != 0 {
+			t.Fatal("approving a waiting step ran a tool for a business whose plan lost Aum")
+		}
+		if got := r.store.status(t, obj.ID, "report"); got != TaskFailed {
+			t.Errorf("report = %s", got)
+		}
+	})
+
+	t.Run("other business unaffected", func(t *testing.T) {
+		r := newRig(t, "one")
+		r.plans.set(wsB, false)
+		obj := r.submit(t, r.as(wsA, memberA), "objective-plan-3", Plan{Title: "Fine", Steps: []Step{step("one", "one")}})
+		if obj.Status != ObjectiveSucceeded {
+			t.Errorf("objective %s", obj.Status)
+		}
+	})
+
+	t.Run("check fails: retried, never run", func(t *testing.T) {
+		r := newRig(t, "one")
+		r.plans.err = errors.New("db down")
+		obj := r.submit(t, r.as(wsA, memberA), "objective-plan-4", Plan{Title: "Unknown", Steps: []Step{{Ref: "one", Tool: "one", MaxAttempts: 2}}})
+		r.clock.Advance(time.Hour)
+		if _, err := r.eng.ResumeOpen(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if r.runner.ran(ExecKey(obj.ID, "one")) != 0 {
+			t.Fatal("a step ran when the plan could not be checked")
+		}
+		o, _, _ := r.store.Get(context.Background(), wsA, obj.ID)
+		if o.Status != ObjectiveFailed || r.plans.checks < 2 {
+			t.Errorf("objective %s after %d checks", o.Status, r.plans.checks)
+		}
+	})
+
+	t.Run("no plan check wired runs nothing", func(t *testing.T) {
+		r := newRig(t, "one")
+		r.eng.Plans = nil
+		obj := r.submit(t, r.as(wsA, memberA), "objective-plan-5", Plan{Title: "Unwired", Steps: []Step{step("one", "one")}})
+		if r.runner.ran(ExecKey(obj.ID, "one")) != 0 || obj.Status != ObjectiveFailed {
+			t.Errorf("objective %s, ran %d", obj.Status, r.runner.ran(ExecKey(obj.ID, "one")))
+		}
+	})
 }

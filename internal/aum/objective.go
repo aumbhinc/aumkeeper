@@ -258,12 +258,24 @@ type RoleLookup interface {
 	MemberRole(ctx context.Context, workspaceID, userID int) (string, error)
 }
 
+// PlanCheck says whether a business's plan includes Aum now. The engine asks
+// it before every step it dispatches, not only when the objective is
+// submitted, because an objective can outlive the plan that started it: a
+// downgrade, the end of the complimentary month, or a person approving a
+// waiting step weeks later.
+type PlanCheck interface {
+	AllowsAum(ctx context.Context, workspaceID int) (bool, error)
+}
+
 // Engine drives objectives.
 type Engine struct {
 	Runner StepRunner
 	Tools  *Registry
 	Store  ObjectiveStore
 	Roles  RoleLookup
+	// Plans is checked before each step runs. Nil refuses every step, so
+	// an engine wired without it runs nothing (fail closed).
+	Plans PlanCheck
 
 	// Workers bounds the tasks running at once in this process, across all
 	// objectives. Zero means 8.
@@ -885,6 +897,25 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 		} else {
 			fail(msgInternal)
 		}
+		return
+	}
+	// The plan is checked when the step runs, not only when the objective
+	// was submitted (#641).
+	if e.Plans == nil {
+		fail(msgPlanRemoved)
+		return
+	}
+	allowed, err := e.Plans.AllowsAum(ctx, actor.WorkspaceID)
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		log.Printf("⚠️ aum objective %d task %s: checking the plan: %v", t.ObjectiveID, t.Ref, err)
+		retry(msgPlanUnknown)
+		return
+	}
+	if !allowed {
+		fail(msgPlanRemoved)
 		return
 	}
 	res, err := e.Runner.Execute(ctx, actor, t.Tool, t.ExecKey(), input)

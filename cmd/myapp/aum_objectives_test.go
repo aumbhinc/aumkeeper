@@ -52,7 +52,13 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 	}
 	execStore := aumtools.NewPGStore(pool)
 	exec := &aumtools.Executor{Tools: registry, Store: execStore}
-	engine := &aumtools.Engine{Runner: exec, Tools: registry, Store: aumtools.NewPGObjectives(pool), Roles: execStore}
+	// The business is on Intelligent; the engine reads that from the
+	// database before every step, as main wires it.
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	engine := &aumtools.Engine{Runner: exec, Tools: registry, Store: aumtools.NewPGObjectives(pool), Roles: execStore, Plans: plans}
 	h := &handlers.AumObjectivesHandler{Engine: engine}
 
 	mux := http.NewServeMux()
@@ -214,6 +220,33 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 	}
 	if code, _ := call(owner, "POST", "/assistant/objectives/"+wid+"/steps/ok/approve", "", ""); code != http.StatusConflict {
 		t.Errorf("approving a cancelled objective: %d", code)
+	}
+
+	// The plan ends while a step waits for approval. Approving it later
+	// runs nothing: the plan is checked when the step runs, not only when
+	// the objective was submitted.
+	code, d := call(owner, "POST", "/assistant/objectives", "objective-http-4", plan)
+	if code != http.StatusAccepted {
+		t.Fatalf("submit before downgrade: %d %v", code, d)
+	}
+	did := itoa(int(d["objective"].(map[string]any)["id"].(float64)))
+	waitFor(owner, did, "running", "approve", "awaiting_approval")
+	// The plan is cancelled and any complimentary month is over.
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'canceled' WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM entitlement_grants WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := plans.AllowsAum(ctx, ws); err != nil || allowed {
+		t.Fatalf("after cancelling, AllowsAum = %v, %v", allowed, err)
+	}
+	if code, res := call(owner, "POST", "/assistant/objectives/"+did+"/steps/approve/approve", "", ""); code != http.StatusOK {
+		t.Fatalf("approve after downgrade: %d %v", code, res)
+	}
+	waitFor(owner, did, "failed", "recheck", "failed")
+	if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1 AND idempotency_key = $2`, ws, "aumobj-"+did+"-recheck"); n != 0 {
+		t.Errorf("the step after approval ran %d times for a business whose plan ended", n)
 	}
 	engine.Wait()
 }
