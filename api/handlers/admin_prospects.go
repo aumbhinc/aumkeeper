@@ -13,6 +13,7 @@ import (
 
 	"aumkeeper/internal/prospectimport"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,7 +31,16 @@ import (
 //	POST /admin/prospects/{id}/info           save business info and hours
 //	POST /admin/prospects/{id}/items/{item}/edit    save an item (reference price is unconfirmed)
 //	POST /admin/prospects/{id}/items/{item}/remove  archive an item
+//	POST /admin/prospects/{id}/claim          email an owner claim link (sends email now)
+//	POST /admin/prospects/{id}/claim/revoke   revoke the open owner claim
 func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) bool) http.Handler {
+	return NewAdminProspectsHandlerWithClaims(pool, isAdmin, nil, "")
+}
+
+// NewAdminProspectsHandlerWithClaims adds owner claim invitations (#869).
+// Without a claim service the claim routes answer 404. baseURL is the app's
+// public URL used to build the emailed claim link.
+func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email string) bool, claims *services.OwnerClaimService, baseURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -128,7 +138,8 @@ func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) boo
 					rows[i].Price = fmt.Sprintf("%d.%02d", c/100, c%100)
 				}
 			}
-			prospectPage(w, prospectEditTmpl, map[string]any{"P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
+			cl, _ := repository.OwnerClaimStatuses(r.Context(), pool, id, time.Now())
+			prospectPage(w, prospectEditTmpl, map[string]any{"Claims": cl, "CanClaim": claims != nil, "P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
 		case r.Method == http.MethodPost && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/info":
 			r.Body = http.MaxBytesReader(w, r.Body, 16384)
 			if err := r.ParseForm(); err != nil {
@@ -159,6 +170,34 @@ func NewAdminProspectsHandler(pool *pgxpool.Pool, isAdmin func(email string) boo
 			prospectEditDone(w, r, id, err, "item-saved")
 		case r.Method == http.MethodPost && id > 0 && item > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/items/"+r.PathValue("item")+"/remove":
 			prospectEditDone(w, r, id, repository.RemoveProspectItem(r.Context(), pool, admin, id, item), "item-removed")
+		case r.Method == http.MethodPost && id > 0 && claims != nil && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/claim":
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form", http.StatusBadRequest)
+				return
+			}
+			if r.PostForm.Get("confirm") != "yes" {
+				http.Error(w, "Tick the box to confirm that an email is sent to this address now", http.StatusBadRequest)
+				return
+			}
+			err := claims.Invite(r.Context(), admin, id, r.PostForm.Get("email"), strings.TrimRight(baseURL, "/")+"/claim")
+			switch {
+			case errors.Is(err, services.ErrClaimNotProspect):
+				http.NotFound(w, r)
+			case errors.Is(err, services.ErrInvalidEmail):
+				http.Error(w, "Enter a valid email address", http.StatusBadRequest)
+			case errors.Is(err, services.ErrAlreadyMember):
+				http.Error(w, "That email already belongs to a business, so it cannot own another one", http.StatusConflict)
+			case errors.Is(err, services.ErrMailUnavailable):
+				http.Error(w, "The email could not be sent, so no claim was created. Try again.", http.StatusServiceUnavailable)
+			case err != nil:
+				log.Println("❌ owner claim invite:", err)
+				http.Error(w, "Could not create the claim", http.StatusServiceUnavailable)
+			default:
+				http.Redirect(w, r, "/admin/prospects/"+strconv.Itoa(id)+"/edit?msg=claim-email-sent", http.StatusSeeOther)
+			}
+		case r.Method == http.MethodPost && id > 0 && claims != nil && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/claim/revoke":
+			prospectEditDone(w, r, id, repository.RevokeOwnerClaim(r.Context(), pool, admin, id, 0, time.Now()), "claim-revoked")
 		default:
 			http.NotFound(w, r)
 		}
@@ -255,6 +294,16 @@ var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><ht
 {{range .Days}}<label>{{.Name}} opens<input type="time" name="opens-{{.Weekday}}" value="{{.Opens}}"></label>
 <label>{{.Name}} closes<input type="time" name="closes-{{.Weekday}}" value="{{.Closes}}"></label>
 {{end}}<button>Save business and hours</button></form>
+{{if .CanClaim}}<h2>Hand over to the owner</h2>
+<p class="note">The owner gets a one-time link by email. You never see the link. Status only below.</p>
+{{range .Claims}}<p>{{.Email}} · sent {{.CreatedAt.Format "2006-01-02 15:04"}} UTC · expires {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC ·
+{{if .Accepted}}accepted{{else if .Revoked}}revoked{{else if .Expired}}expired{{else}}open{{end}}</p>{{end}}
+<form method="post" action="/admin/prospects/{{.P.ID}}/claim">
+<label>Owner email<input type="email" name="email" required maxlength="254" autocomplete="off"></label>
+<p><strong>This sends an email to this address now.</strong> A new claim cancels the previous open one.</p>
+<label><input type="checkbox" name="confirm" value="yes" required style="width:auto;min-height:24px"> I confirm: send the email to this address now</label>
+<button>Send owner claim email</button></form>
+<form method="post" action="/admin/prospects/{{.P.ID}}/claim/revoke"><button>Revoke open claim</button></form>{{end}}
 <h2>Menu items</h2><p class="note">Reference prices are unconfirmed history, never a selling price. Items stay unpublished.</p>
 {{range .Items}}<form method="post" action="/admin/prospects/{{$.P.ID}}/items/{{.ProductID}}/edit">
 <label>Name<input name="name" required maxlength="120" value="{{.Name}}"></label>

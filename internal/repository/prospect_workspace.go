@@ -109,7 +109,7 @@ func itemKey(category, name string) string {
 
 // ImportProspectDraft loads a validated draft into an unclaimed workspace.
 // It is idempotent: items are matched by a stable key, so a re-import
-// updates names in place and creates nothing twice. Products are never
+// creates only missing items and never overwrites edits. Products are never
 // published and never priced from historical prices.
 func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, ws int, d prospectimport.Draft) (created, existing int, err error) {
 	if err := d.Validate(); err != nil {
@@ -130,10 +130,10 @@ func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, 
 		err := tx.QueryRow(ctx, `SELECT product_id FROM prospect_menu_items WHERE workspace_id=$1 AND item_key=$2`, ws, key).Scan(&pid)
 		switch {
 		case err == nil:
+			// Already there: leave the admin's edits (name, category,
+			// reference price) and any removal untouched.
 			existing++
-			if _, err := tx.Exec(ctx, `UPDATE products SET name=$3, category=$4, updated_at=now() WHERE id=$1 AND workspace_id=$2`, pid, ws, it.Name, it.Category); err != nil {
-				return 0, 0, err
-			}
+			continue
 		case errors.Is(err, pgx.ErrNoRows):
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO products (workspace_id, sku, name, category, price, online_published)

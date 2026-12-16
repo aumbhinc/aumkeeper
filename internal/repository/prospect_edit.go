@@ -51,13 +51,11 @@ func EditProspectInfo(ctx context.Context, pool *pgxpool.Pool, admin string, ws 
 		!okText(in.Phone, 40) || !okText(in.Category, 64) || len(hours) > 28 {
 		return ErrProspectInvalid
 	}
-	if in.TimeZone != "" {
-		if in.TimeZone == "Local" || len(in.TimeZone) > 64 {
-			return ErrProspectInvalid
-		}
-		if _, err := time.LoadLocation(in.TimeZone); err != nil {
-			return ErrProspectInvalid
-		}
+	if in.TimeZone == "" || in.TimeZone == "Local" || len(in.TimeZone) > 64 {
+		return ErrProspectInvalid
+	}
+	if _, err := time.LoadLocation(in.TimeZone); err != nil {
+		return ErrProspectInvalid
 	}
 	for _, h := range hours {
 		if !h.Valid() {

@@ -227,6 +227,11 @@ func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
 		t.Fatalf("rejected edit changed the name to %q", cur)
 	}
 
+	noTZ := url.Values{"name": {"Renamed " + name}, "address": {"2 Side St"}}
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/info", noTZ); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty time zone: %d, want 400", w.Code)
+	}
+
 	good := url.Values{"name": {"Renamed " + name}, "address": {"2 Side St"}, "phone": {"555-0100"}, "timezone": {"America/Denver"},
 		"category": {"Cafe"}, "opens-1": {"09:00"}, "closes-1": {"17:30"}}
 	if w := prospectDo(mux, prospectAdmin, "POST", base+"/info", good); w.Code != http.StatusSeeOther {
@@ -241,6 +246,20 @@ func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
 	}
 	if w := prospectDo(mux, prospectAdmin, "POST", fmt.Sprintf("%s/items/%d/edit", base, pid), url.Values{"name": {"x"}, "price": {"abc"}}); w.Code != http.StatusBadRequest {
 		t.Fatalf("bad price: %d, want 400", w.Code)
+	}
+
+	// Re-import creates only missing items: edits and removals survive.
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/import-delfina", nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("re-import: %d", w.Code)
+	}
+	var reimpCount int
+	pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE id=$1 AND name='Edited Dish' AND category='Specials'`, pid).Scan(&reimpCount)
+	var refPrice int64
+	pool.QueryRow(ctx, `SELECT historical_price_cents FROM prospect_menu_items WHERE product_id=$1`, pid).Scan(&refPrice)
+	var st2 string
+	pool.QueryRow(ctx, `SELECT status FROM products WHERE id=$1`, pid2).Scan(&st2)
+	if reimpCount != 1 || refPrice != 1250 || st2 != "archived" {
+		t.Fatalf("re-import overwrote edits: edited=%d price=%d status=%s", reimpCount, refPrice, st2)
 	}
 
 	prev := prospectDo(mux, prospectAdmin, "GET", base+"/preview", nil).Body.String()
