@@ -110,6 +110,8 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// TwoFactor is the two-factor sign-in settings and code pages (#468).
+	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
@@ -1211,6 +1213,28 @@ type AccountBar struct {
 }
 
 // AuthView is everything the sign-in and onboarding pages render.
+// TwoFactorView is the two-factor sign-in pages (#468).
+type TwoFactorView struct {
+	Notice, Error string
+	Enabled       bool
+	CodesLeft     int
+	// SetupKey and SetupURI are shown while a new authenticator waits for
+	// its first code. SetupURI is an otpauth:// link the server built, so
+	// it is marked safe for the link's href.
+	SetupKey string
+	SetupURI template.URL
+	// RecoveryCodes are shown once, right after they are made.
+	RecoveryCodes []string
+	// Required is set when the business requires two-factor of this person.
+	Required bool
+	// IsOwner shows the business requirement setting; BusinessRequires is
+	// its current value.
+	IsOwner, BusinessRequires bool
+	BusinessName              string
+	// TriesLeft is shown on the sign-in code page after a wrong code.
+	TriesLeft int
+}
+
 type AuthView struct {
 	// Notice / Error are one-line messages for the page.
 	Notice string

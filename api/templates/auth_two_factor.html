@@ -1,0 +1,29 @@
+{{ define "auth_two_factor" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+</head>
+<body>
+{{ template "auth_nav" . }}
+{{ $v := .TwoFactor }}
+<main class="page">
+    <div class="card">
+        <div class="card-icon">{{ icon "unlock" }}</div>
+        <h1>Enter your sign-in code</h1>
+        <p class="lead">Open your authenticator app and enter the 6-digit code for AumKeeper. If you don't have your phone, enter one of your recovery codes.</p>
+        {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+        <form method="POST" action="/auth/two-factor">
+            <div class="field">
+                <label for="code">Code</label>
+                <input id="code" name="code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"
+                       maxlength="16" required autofocus>
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">Sign in →</button>
+        </form>
+        <form method="POST" action="/auth/logout"><button class="btn btn-block" type="submit">Cancel and sign out</button></form>
+    </div>
+</main>
+</body>
+</html>
+{{ end }}
