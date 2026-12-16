@@ -1,4 +1,5 @@
--- Processor settlements, bank deposit matching and period close (#546).
+-- Processor settlements and bank deposit matching (#546), with a journal
+-- guard on the books' lock date from #846.
 --
 -- A settlement is the processor's statement for one batch: sales it
 -- settled, refunds it netted, its fee and the net it will pay out. It
@@ -78,23 +79,21 @@ CREATE TRIGGER processor_settlements_immutable BEFORE UPDATE ON processor_settle
 CREATE TRIGGER bank_deposit_matches_reverse_only BEFORE UPDATE ON bank_deposit_matches
     FOR EACH ROW EXECUTE FUNCTION settlement_guard();
 
--- Period close: nothing may be posted on or before closed_through. The
--- guard sits on the journal table, so every poster is covered.
-CREATE TABLE accounting_period_closes (
-    workspace_id BIGINT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
-    closed_through DATE NOT NULL,
-    closed_by BIGINT NOT NULL CHECK (closed_by > 0),
-    closed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
+-- Defence in depth for the books' lock date (#846, accounting_period_locks).
+-- accounting.PostEntry refuses a journal dated on or before closed_through
+-- with ErrPeriodClosed before it posts. This guard refuses the same date
+-- for any writer that skips PostEntry. It fires when a journal is posted
+-- (posted turns true; a journal is never inserted posted), so a replay,
+-- which inserts nothing, is never refused, and PostEntry's own typed error
+-- still reaches its callers.
 CREATE OR REPLACE FUNCTION accounting_guard_period() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE closed DATE;
 BEGIN
-    SELECT closed_through INTO closed FROM accounting_period_closes WHERE workspace_id = NEW.workspace_id;
+    SELECT closed_through INTO closed FROM accounting_period_locks WHERE workspace_id = NEW.workspace_id;
     IF closed IS NOT NULL AND NEW.entry_date <= closed THEN
         RAISE EXCEPTION 'accounting period closed through %', closed USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER accounting_journal_period BEFORE INSERT ON accounting_journals
-    FOR EACH ROW EXECUTE FUNCTION accounting_guard_period();
+CREATE TRIGGER accounting_journal_period BEFORE UPDATE OF posted ON accounting_journals
+    FOR EACH ROW WHEN (NEW.posted AND NOT OLD.posted) EXECUTE FUNCTION accounting_guard_period();

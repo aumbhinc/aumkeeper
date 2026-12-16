@@ -29,7 +29,6 @@ var (
 	ErrMatchDate          = errors.New("a deposit or its reversal cannot be dated before what it settles or reverses")
 	ErrMatchNotFound      = errors.New("deposit match not found")
 	ErrPeriodClosed       = errors.New("that date is in a closed accounting period")
-	ErrPeriodFuture       = errors.New("only a period that has ended can be closed")
 )
 
 var (
@@ -111,15 +110,16 @@ func requireSettlementManager(ctx context.Context, tx pgx.Tx, ws, actor int) (st
 	return email, err
 }
 
-// checkOpenPeriod refuses a date on or before the workspace's close.
+// checkOpenPeriod refuses a date on or before the books' lock date (#846,
+// accounting.CloseBooks). accounting.PostEntry refuses the same date under
+// the period lock; checking first gives the caller ErrPeriodClosed before
+// any settlement or match row is written.
 func checkOpenPeriod(ctx context.Context, tx pgx.Tx, ws int, day time.Time) error {
-	var closed bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM accounting_period_closes WHERE workspace_id = $1 AND closed_through >= $2)`,
-		ws, day.Format(time.DateOnly)).Scan(&closed); err != nil {
+	through, closed, err := accounting.LockedThrough(ctx, tx, int64(ws))
+	if err != nil {
 		return err
 	}
-	if closed {
+	if closed && !day.After(through) {
 		return ErrPeriodClosed
 	}
 	return nil
@@ -397,44 +397,6 @@ func (s *SettlementStore) ReverseMatch(ctx context.Context, ws, actor int, match
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-// ClosePeriod closes the books through a date that has ended: no journal
-// may then be posted on or before it, by any writer (the database enforces
-// it). A close never moves backwards; closing an earlier date again returns
-// the date already closed. through must be before today.
-func (s *SettlementStore) ClosePeriod(ctx context.Context, ws, actor int, through, today time.Time) (time.Time, error) {
-	if !validDay(through) || !validDay(today) {
-		return time.Time{}, ErrSettlementInput
-	}
-	through = calendarDate(through)
-	if !through.Before(calendarDate(today)) {
-		return time.Time{}, ErrPeriodFuture
-	}
-	tx, err := s.repos.DB.Begin(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
-	defer tx.Rollback(ctx)
-	if err := lockDrawerWorkspace(ctx, tx, ws); err != nil {
-		return time.Time{}, err
-	}
-	if _, err := requireSettlementManager(ctx, tx, ws, actor); err != nil {
-		return time.Time{}, err
-	}
-	var closed time.Time
-	if err := tx.QueryRow(ctx, `
-		INSERT INTO accounting_period_closes (workspace_id, closed_through, closed_by) VALUES ($1,$2,$3)
-		ON CONFLICT (workspace_id) DO UPDATE SET
-			closed_through = GREATEST(accounting_period_closes.closed_through, EXCLUDED.closed_through),
-			closed_by = EXCLUDED.closed_by, closed_at = NOW()
-		RETURNING closed_through`, ws, through.Format(time.DateOnly), actor).Scan(&closed); err != nil {
-		return time.Time{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return time.Time{}, err
-	}
-	return closed, nil
 }
 
 // OpenSettlement is a settlement that still has cents to receive.

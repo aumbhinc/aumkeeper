@@ -2,7 +2,7 @@ package repository
 
 // #546 and #590 against a real database: card sales, a processor settlement
 // with a fee, a partial and a manual bank deposit, a reversed match, a
-// refund after settlement in a later period, period close and a second
+// refund after settlement in a later period, the books' lock date and a second
 // business. After every step the books are compared with balances worked out
 // independently of the code under test. Skipped without TEST_DATABASE_URL.
 
@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,31 +205,46 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	}
 	position("fully deposited", d(3), 5_000, 0, 300, 0)
 
-	// Close the books through day 3. Nothing can be posted on or before it,
-	// by this code or by any other writer; a close never moves back.
-	closed, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(3), d(5))
+	// A journal posted on day 3 before the books close, replayed after it.
+	beforeClose := func() (accounting.Posted, error) {
+		tx, err := f.pool.Begin(ctx)
+		check(err)
+		defer tx.Rollback(ctx)
+		acct, err := resolveLedgerAccounts(ctx, tx, f.ws.ID, starterAccounts("1100", "6150"))
+		check(err)
+		p, err := accounting.PostEntry(ctx, tx, accounting.Journal{WorkspaceID: int64(f.ws.ID), Date: d(3), SourceKey: "bill-payment:before-close",
+			Description: "posted before the close", Lines: []accounting.Line{{AccountID: acct["6150"], DebitCents: 100}, {AccountID: acct["1100"], CreditCents: 100}}})
+		if err != nil {
+			return p, err
+		}
+		return p, tx.Commit(ctx)
+	}
+	first, err := beforeClose()
 	check(err)
-	if !closed.Equal(d(3)) {
-		t.Fatalf("closed through %v", closed)
-	}
-	if again, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(1), d(5)); err != nil || !again.Equal(d(3)) {
-		t.Errorf("an earlier close moved the date to %v, %v", again, err)
-	}
-	if _, err := store.ClosePeriod(ctx, f.ws.ID, owner, d(5), d(5)); !errors.Is(err, ErrPeriodFuture) {
-		t.Errorf("closing today: %v", err)
-	}
-	if _, err := store.ClosePeriod(ctx, f.ws.ID, outsider, d(2), d(5)); !errors.Is(err, ErrSettlementRole) {
+
+	// Close the books through day 3 with the one lock date (#846). Nothing
+	// can be posted on or before it, by this code or by any other writer.
+	if err := accounting.CloseBooks(ctx, f.pool, int64(f.ws.ID), int64(outsider), d(3)); !errors.Is(err, accounting.ErrLockNotOwner) {
 		t.Errorf("another business's owner closed the books: %v", err)
+	}
+	check(accounting.CloseBooks(ctx, f.pool, int64(f.ws.ID), int64(owner), d(3)))
+	var oldTable *string
+	check(f.pool.QueryRow(ctx, `SELECT to_regclass('accounting_period_closes')::text`).Scan(&oldTable))
+	if oldTable != nil {
+		t.Errorf("a second period-close table exists: %s", *oldTable)
 	}
 	late := SettlementInput{Provider: "stripe", Reference: "po_late", SettledOn: d(2), GrossCents: 1_000, NetCents: 1_000}
 	if _, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{late}); !errors.Is(err, ErrPeriodClosed) {
 		t.Errorf("settlement in a closed period: %v", err)
 	}
+	if n := f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1 AND reference = 'po_late'`, f.ws.ID); n != 0 {
+		t.Errorf("a refused settlement left %d rows", n)
+	}
 	// A replay of an old import still works after the close.
 	if r, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{s1}); err != nil || !r[0].Replayed {
 		t.Errorf("replay after close: %v", err)
 	}
-	// The database itself refuses a journal in a closed period.
+	// PostEntry refuses a new journal in the closed period.
 	tx, err := f.pool.Begin(ctx)
 	check(err)
 	ids, err := resolveLedgerAccounts(ctx, tx, f.ws.ID, starterAccounts("1100", "6150"))
@@ -236,8 +252,43 @@ func TestSettlementFeesDepositsRefundsAndPeriodClose(t *testing.T) {
 	_, err = accounting.PostEntry(ctx, tx, accounting.Journal{WorkspaceID: int64(f.ws.ID), Date: d(3), SourceKey: "bill-payment:closed",
 		Lines: []accounting.Line{{AccountID: ids["6150"], DebitCents: 100}, {AccountID: ids["1100"], CreditCents: 100}}})
 	tx.Rollback(ctx)
-	if err == nil {
-		t.Errorf("a journal was posted into a closed period")
+	if !errors.Is(err, accounting.ErrPeriodClosed) {
+		t.Errorf("a journal was posted into a closed period: %v", err)
+	}
+	// The database guard refuses a writer that skips PostEntry, on the same
+	// lock date, when it posts a balanced journal...
+	rawPost := func(key string, day time.Time) error {
+		t.Helper()
+		tx, err := f.pool.Begin(ctx)
+		check(err)
+		defer tx.Rollback(ctx)
+		acct, err := resolveLedgerAccounts(ctx, tx, f.ws.ID, starterAccounts("1100", "6150"))
+		check(err)
+		var id int64
+		check(tx.QueryRow(ctx, `INSERT INTO accounting_journals (workspace_id, entry_date, source_key, description)
+			VALUES ($1, $2, $3, 'raw writer') RETURNING id`, f.ws.ID, day.Format(time.DateOnly), key).Scan(&id))
+		_, err = tx.Exec(ctx, `INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents)
+			VALUES ($1, $2, $3, 100, 0), ($1, $2, $4, 0, 100)`, f.ws.ID, id, acct["6150"], acct["1100"])
+		check(err)
+		// Rolled back either way: an accepted raw journal stays out of the books.
+		_, err = tx.Exec(ctx, `UPDATE accounting_journals SET posted = true WHERE workspace_id = $1 AND id = $2`, f.ws.ID, id)
+		return err
+	}
+	if err := rawPost("raw:closed", d(3)); err == nil || !strings.Contains(err.Error(), "accounting period closed through") {
+		t.Errorf("a raw writer posted into a closed period: %v", err)
+	}
+	if err := rawPost("raw:open", d(4)); err != nil {
+		t.Errorf("the guard refused a date after the lock: %v", err)
+	}
+	// ...but a replay through PostEntry of a journal posted before the
+	// close returns that journal: nothing is inserted or posted, so neither
+	// PostEntry nor the guard refuses it.
+	if again, err := beforeClose(); err != nil || !again.Replayed || again.JournalID != first.JournalID {
+		t.Errorf("PostEntry replay after the close: %+v, %v", again, err)
+	}
+	// Another business's books stay open.
+	if n := f.count(t, `SELECT COUNT(*) FROM accounting_period_locks WHERE workspace_id = $1`, f.other.ID); n != 0 {
+		t.Errorf("closing one business closed another")
 	}
 
 	// The wrong deposit match is undone by a journal on day 4, not edited.
