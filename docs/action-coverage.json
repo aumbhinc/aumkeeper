@@ -148,6 +148,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /claim/{}",
+      "surface": "route",
+      "route": "POST /claim/{token}",
+      "job": "signup-to-first-sale",
+      "service": "services.OwnerClaimService",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /onboarding",
       "surface": "form",
       "route": "/onboarding",
@@ -2084,6 +2095,61 @@
       "key": "POST /admin/prospects/{}/import-delfina",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/import-delfina",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/info",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/info",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/edit",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/edit",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/remove",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/remove",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/claim",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/claim",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/claim/revoke",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/claim/revoke",
       "job": "platform-admin",
       "service": "services.AdminService",
       "permission": "platform-admin",

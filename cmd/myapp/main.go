@@ -303,6 +303,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
 	var teamService *services.TeamService
+	var ownerClaims *services.OwnerClaimService
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
 	var feedbackService *services.FeedbackService
@@ -362,6 +363,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
 		// Shared by every app machine, like the other limits (#607).
 		catalogService.Limit = handlers.NewRateLimiter(services.CatalogEmailsPerHour, time.Hour).WithStore(rateStore, "catalog-email")
+		ownerClaims = services.NewOwnerClaimService(pool, onboardingService, mailer)
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -991,11 +993,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/admin/billing/", adminBilling)
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
-		prospects := pages(handlers.NewAdminProspectsHandler(pool, billingService.IsAdmin))
+		prospects := pages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
+		claimHandler := handlers.NewOwnerClaimHandler(ownerClaims, baseURL, devMode)
+		mux.Handle("GET /claim/{token}", claimHandler)
+		mux.Handle("POST /claim/{token}", claimHandler)
+		mux.Handle("POST /admin/prospects/{id}/claim", prospects)
+		mux.Handle("POST /admin/prospects/{id}/claim/revoke", prospects)
 		mux.Handle("GET /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
+		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
+		mux.Handle("POST /admin/prospects/{id}/info", prospects)
+		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
+		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
