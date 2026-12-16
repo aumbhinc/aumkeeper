@@ -1192,6 +1192,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Business is the workspace's id for the business binding (#841):
+	// every POST form and script write on the page carries it. Empty
+	// outside a business.
+	Business string
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1507,9 +1511,12 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	// Install once per complete document, including pages without app_nav.
-	body := buf.Bytes()
+	body := BindForms(buf.Bytes(), data.Account.Business)
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
+		if b := data.Account.Business; b != "" {
+			fmt.Fprintf(w, `<script src="/static/js/business-binding.js?v=1" data-business="%s"></script>`, template.HTMLEscapeString(b))
+		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
 		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
