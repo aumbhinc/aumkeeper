@@ -95,7 +95,10 @@ func TestAudit547StaleFormAfterSessionMoves(t *testing.T) {
 	for path, want := range map[string]string{
 		"/customers/" + itoa(custA.ID) + "/edit": "Alpha",
 		"/products/" + itoa(prodA.ID):            `action="/products/` + itoa(prodA.ID) + `/stock"`,
-		"/ledger":                                `action="/ledger/` + itoa(ledgerA) + `/delete"`,
+		// Explicit wide range: the entry is dated with the database's UTC
+		// CURRENT_DATE, while /ledger defaults to month to date in store time,
+		// which hides it for part of each evening (and on the 1st).
+		"/ledger?from=2000-01-01&to=2999-12-31": `action="/ledger/` + itoa(ledgerA) + `/delete"`,
 	} {
 		if body := jar.page(path); !strings.Contains(body, want) {
 			t.Fatalf("A's form %s does not carry %q", path, want)
