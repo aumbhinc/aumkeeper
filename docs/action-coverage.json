@@ -159,6 +159,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /support-access/grant",
+      "surface": "route",
+      "route": "POST /support-access/grant",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
+      "key": "POST /support-access/revoke",
+      "surface": "route",
+      "route": "POST /support-access/revoke",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
       "key": "POST /onboarding",
       "surface": "form",
       "route": "/onboarding",
