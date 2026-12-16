@@ -183,16 +183,23 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	// 7. The owner accepts it from the pickup queue.
 	queue := handlers.PickupQueuePath
 	board := page("pickup queue", owner, queue, "Ana Lee")
-	accept := regexp.MustCompile(`<form method="POST" action="(` + regexp.QuoteMeta(queue) + `/([0-9]+))">\s*(?:<input type="hidden" name="_business" value="[0-9]+">\s*)?` +
+	// Signed-in pages bind each POST form to its business (#841): the
+	// renderer puts a hidden _business field right after the form tag.
+	accept := regexp.MustCompile(`<form method="POST" action="(` + regexp.QuoteMeta(queue) + `/([0-9]+))">` +
+		`(?:<input type="hidden" name="_business" value="([^"]*)">)?\s*` +
 		`<input type="hidden" name="version" value="([0-9]+)"><input type="hidden" name="event" value="([^"]+)">\s*` +
 		`<label>Ready in <input type="number" name="estimate"[^>]*value="([0-9]+)"`).FindStringSubmatch(board)
 	if accept == nil || !strings.Contains(board, `name="action" value="accept"`) {
 		t.Fatal("pickup queue has no Accept form for the new order")
 	}
 	orderID, _ := strconv.Atoi(accept[2])
-	owner.expect(http.MethodPost, accept[1], url.Values{
-		"action": {"accept"}, "version": {accept[3]}, "event": {html.UnescapeString(accept[4])}, "estimate": {accept[5]},
-	}, queue, "", "")
+	form := url.Values{
+		"action": {"accept"}, "version": {accept[4]}, "event": {html.UnescapeString(accept[5])}, "estimate": {accept[6]},
+	}
+	if accept[3] != "" {
+		form.Set("_business", html.UnescapeString(accept[3]))
+	}
+	owner.expect(http.MethodPost, accept[1], form, queue, "", "")
 	var state string
 	if err := pool.QueryRow(ctx, `SELECT stage FROM pickup_workflows WHERE order_id = $1`, orderID).Scan(&state); err != nil || state != "accepted" {
 		t.Fatalf("pickup order stage = %q (error %v), want accepted", state, err)
