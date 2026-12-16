@@ -136,6 +136,15 @@ func TestKeyboardOnlySignupToFirstSale(t *testing.T) {
 	var stops, unnamed []string
 	check := func(page string) {
 		t.Helper()
+		// Tab past the last control leaves the page for the browser's own
+		// controls and focus sits on the body: that is the end of the tab
+		// order, not an unlabelled control.
+		var onBody bool
+		run("check for the end of the page", chromedp.Evaluate(`!document.activeElement || document.activeElement === document.body`, &onBody))
+		if onBody {
+			stops = append(stops, page+": (end of page)")
+			return
+		}
 		role, name := announced()
 		stops = append(stops, fmt.Sprintf("%s: %s %q", page, role, name))
 		if role == "" || strings.TrimSpace(name) == "" {
