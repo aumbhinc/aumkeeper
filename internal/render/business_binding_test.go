@@ -58,6 +58,9 @@ func TestBindFormsScanEdges(t *testing.T) {
 		{"<form\nmethod=post\n>", "<form\nmethod=post\n>" + field},
 		{`<form method=post`, `<form method=post`},
 		{`a < b <form method="dialog"><form method="post">`, `a < b <form method="dialog"><form method="post">` + field},
+		{`<script>"</scripts><form method=post>"</script><form method=post>`,
+			`<script>"</scripts><form method=post>"</script><form method=post>` + field},
+		{`<script>x</script foo><form method=post>`, `<script>x</script foo><form method=post>` + field},
 		{`<`, `<`},
 		{``, ``},
 	}

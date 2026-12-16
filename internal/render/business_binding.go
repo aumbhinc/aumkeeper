@@ -41,7 +41,7 @@ func BindForms(page []byte, business string) []byte {
 		i += j
 		switch {
 		case hasTagName(page[i+1:], "script"):
-			end := indexFold(page[i:], "</script")
+			end := scriptEnd(page[i:])
 			if end < 0 {
 				// Unclosed script: the rest of the page is script text.
 				out.Write(page[last:])
@@ -88,8 +88,27 @@ func hasTagName(b []byte, name string) bool {
 	return false
 }
 
+// scriptEnd is the index of the "</script" that closes a script element
+// starting at b[0]: one followed by whitespace, '/' or '>', so text such as
+// "</scripts>" inside the script does not end it. -1 if none.
+func scriptEnd(b []byte) int {
+	for i := 0; ; {
+		j := indexFold(b[i:], "</script")
+		if j < 0 {
+			return -1
+		}
+		i += j
+		if hasTagName(b[i+2:], "script") {
+			return i
+		}
+		i++
+	}
+}
+
 // indexFold is the index of the first case-insensitive match of the
-// lower-case ASCII needle in b, or -1.
+// lower-case ASCII needle in b, or -1. A needle that starts with a letter
+// scans for both cases on every pass, so use it on short input (one tag);
+// on a whole page, start the needle with a non-letter such as '<'.
 func indexFold(b []byte, needle string) int {
 	first, upper := needle[0], needle[0]
 	if 'a' <= first && first <= 'z' {
@@ -163,7 +182,7 @@ func isPostForm(tag []byte) bool {
 func skipSpace(b []byte, i int) int {
 	for i < len(b) {
 		switch b[i] {
-		case ' ', '\t', '\n', '\r', '\f', '\v':
+		case ' ', '\t', '\n', '\r', '\f':
 			i++
 		default:
 			return i
