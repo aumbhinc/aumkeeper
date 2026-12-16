@@ -1,0 +1,67 @@
+name: Aum overlap audit (#891)
+# Runs the D01-01 audit (cmd/myapp/aum_overlap_audit_test.go): every page in
+# the screenshot suite on a 390x844 phone, light and dark, scrolled to the end
+# and tabbed through. Posts the findings on issue #891. Reports, never fails.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/891-*']
+permissions:
+  contents: read
+  issues: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run audit
+        run: AUM_AUDIT=1 AUM_AUDIT_OUT=$PWD/aum-audit.json go test -count=1 -timeout 40m -run '^TestAumOverlapAudit$' -v ./cmd/myapp | tee audit.log | grep -E 'FINDING|audited|^(ok|FAIL|---)' || true
+      - name: Summarize
+        if: always()
+        run: |
+          python3 - <<'PY' > summary.md
+          import json, os
+          try: rows = json.load(open("aum-audit.json"))
+          except Exception as e:
+              print(f"Audit produced no report: {e}"); raise SystemExit
+          bad = [r for r in rows if r.get("covered_at_end") or r.get("covered_when_focused") or r.get("error")]
+          nob = sorted({r["path"] for r in rows if r.get("no_button")})
+          print(f"## #891 audit result (commit {os.environ['GITHUB_SHA'][:7]}, run {os.environ['GITHUB_RUN_ID']})")
+          print(f"{len(rows)} page states checked (390x844, light and dark, scrolled to the end and tabbed through up to 80 controls).")
+          print(f"**Page states with findings: {len(bad)}**\n")
+          if bad:
+              print("| Screen | Path | Mode | Covered at end | Covered when focused | Error |\n|---|---|---|---|---|---|")
+              for r in bad:
+                  print(f"| {r['screen']} | `{r['path']}` | {'dark' if r['dark'] else 'light'} | {', '.join(r.get('covered_at_end') or []) or '-'} | {'; '.join(r.get('covered_when_focused') or []) or '-'} | {(r.get('error') or '-')[:80]} |")
+          if nob: print("\nPages with no Aum button: " + ", ".join(f"`{p}`" for p in nob))
+          PY
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post to #891
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment 891 --repo "$GITHUB_REPOSITORY" --body-file summary.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aum-overlap-audit
+          path: |
+            aum-audit.json
+            audit.log
+          retention-days: 14
