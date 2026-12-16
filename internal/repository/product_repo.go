@@ -98,7 +98,41 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 		return domain.Product{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	p, err = createProduct(ctx, tx, p, by)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Product{}, fmt.Errorf("commit: %w", err)
+	}
+	return p, nil
+}
 
+// CreateMany stores several new products in one transaction: all of them
+// or none. On failure the error is a *BatchError naming the product that
+// failed (its index in ps), wrapping the reason Create would return.
+func (r *productRepository) CreateMany(ctx context.Context, ps []domain.Product, by domain.User) ([]domain.Product, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	out := make([]domain.Product, 0, len(ps))
+	for i, p := range ps {
+		created, err := createProduct(ctx, tx, p, by)
+		if err != nil {
+			return nil, &BatchError{Index: i, Err: err}
+		}
+		out = append(out, created)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return out, nil
+}
+
+// createProduct is Create inside the caller's transaction.
+func createProduct(ctx context.Context, tx pgx.Tx, p domain.Product, by domain.User) (domain.Product, error) {
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, 0, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
@@ -136,9 +170,6 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	}
 	if err := tx.QueryRow(ctx, `SELECT updated_at FROM products WHERE id = $1`, p.ID).Scan(&p.UpdatedAt); err != nil {
 		return domain.Product{}, fmt.Errorf("read product: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Product{}, fmt.Errorf("commit: %w", err)
 	}
 	return p, nil
 }

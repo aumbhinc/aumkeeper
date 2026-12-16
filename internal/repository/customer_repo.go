@@ -49,10 +49,37 @@ func NewCustomerRepository(r *Repositories) CustomerRepository {
 }
 
 func (r *customerRepository) Create(ctx context.Context, c domain.Customer) (domain.Customer, error) {
+	return insertCustomer(ctx, r.repos.DB, c)
+}
+
+// CreateMany stores several new customers in one transaction: all of them
+// or none. On failure the error is a *BatchError naming the customer that
+// failed (its index in cs).
+func (r *customerRepository) CreateMany(ctx context.Context, cs []domain.Customer) ([]domain.Customer, error) {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	out := make([]domain.Customer, 0, len(cs))
+	for i, c := range cs {
+		created, err := insertCustomer(ctx, tx, c)
+		if err != nil {
+			return nil, &BatchError{Index: i, Err: err}
+		}
+		out = append(out, created)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return out, nil
+}
+
+func insertCustomer(ctx context.Context, q db, c domain.Customer) (domain.Customer, error) {
 	if c.PriceLevel == "" {
 		c.PriceLevel = domain.PriceLevelRetail
 	}
-	err := r.repos.DB.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		INSERT INTO customers (
 			workspace_id, first_name, last_name, company, email, phone_number,
 			street_address, city, state, zip_code, notes, status, price_level
