@@ -266,6 +266,9 @@ func (s *LaunchService) Reopen(ctx context.Context, workspaceID, day int) error 
 	if d.State == LaunchDayMissing {
 		return repository.ErrNotFound
 	}
+	if d.State == LaunchDaySubmitted {
+		return ErrLaunchSubmitted // a manager decides; not "closed"
+	}
 	return translateTaskErr(s.tasks.ApplyAction(ctx, workspaceID, d.Step.TaskID, TaskActionReopen))
 }
 

@@ -2,11 +2,13 @@ package handlers
 
 import "aumkeeper/internal/render"
 
-func startupLaunchTasks(industry, startup, revenue, fixed string) []render.PlanRecommendation {
+// startupLaunchTasks builds the launch checklist. Amounts are whole US
+// dollars, shown with thousands separators like the rest of the plan.
+func startupLaunchTasks(industry string, startup, revenue, fixed int64) []render.PlanRecommendation {
 	tasks := []render.PlanRecommendation{
-		{Text: "Budget: review estimated startup expenses of $" + startup + ".", Evidence: render.AumKeeperEstimate},
-		{Text: "Budget: review monthly fixed expenses of $" + fixed + ".", Evidence: render.AumKeeperEstimate},
-		{Text: "Financial targets: review monthly sales goal of $" + revenue + ".", Evidence: render.AumKeeperEstimate},
+		{Text: "Budget: review estimated startup expenses of " + render.WholeUSD(startup) + ".", Evidence: render.AumKeeperEstimate},
+		{Text: "Budget: review monthly fixed expenses of " + render.WholeUSD(fixed) + ".", Evidence: render.AumKeeperEstimate},
+		{Text: "Financial targets: review monthly sales goal of " + render.WholeUSD(revenue) + ".", Evidence: render.AumKeeperEstimate},
 		{Text: "Customers: validate the target customer segment.", Evidence: render.PractitionerMethod},
 		{Text: "Assets: list required equipment and compare supplier quotes.", Evidence: render.PractitionerMethod},
 		{Text: "Compliance: confirm applicable permits before opening.", Evidence: render.UntestedAssumption},

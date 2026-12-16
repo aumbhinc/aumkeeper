@@ -1,0 +1,119 @@
+{{ define "targets" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.tg-lead{color:var(--text-muted);margin:6px 0 0;max-width:62ch}
+.tg-list{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:12px}
+.tg-row{display:grid;gap:10px}
+.tg-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;justify-content:space-between}
+.tg-head h2{margin:0;font-size:18px}
+.tg-meta{font-size:14px;color:var(--text-muted);margin:0}
+.tg-tag{font-size:14px;font-weight:600}
+.tg-tag.reached{color:var(--done)}
+.tg-tag.missed{color:var(--problem)}
+.tg-bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden}
+.tg-bar span{display:block;height:100%;background:var(--action)}
+.tg-bar.reached span{background:var(--done)}
+.tg-figs{display:flex;flex-wrap:wrap;gap:6px 24px;font-size:15px}
+.tg-form{display:grid;gap:10px}
+.tg-form label{font-weight:600;font-size:14px;display:grid;gap:4px}
+.tg-form input,.tg-form select{width:100%;box-sizing:border-box;font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit}
+.tg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.tg-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.tg-actions .btn{min-height:44px}
+details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:var(--action);cursor:pointer}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+{{ with .Targets }}
+  {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="card">
+    <h1>Targets</h1>
+    <p class="tg-lead">Set a number for the period, then watch the real figure against it. The figure always comes from your recorded orders and payments, the same as the <a href="/executive">business summary</a>. It is never typed in, and finishing a task does not change it.</p>
+    <p class="tg-lead">A target is a draft until you approve it. An approved target stays as it is unless you change it on purpose, and each change is recorded with your reason.</p>
+  </section>
+
+  {{ if .Unavailable }}
+  <section class="card"><p class="empty">Targets can't be loaded right now. Please refresh in a few seconds.</p></section>
+  {{ else }}
+  <ul class="tg-list">
+    {{ range .Rows }}
+    <li class="card tg-row" id="target-{{ .ID }}">
+      <div class="tg-head">
+        <h2>{{ .Measure }}: {{ currency .Target }}</h2>
+        <p class="tg-meta">{{ .Period }}{{ with .Owner }} · owner {{ . }}{{ end }} · {{ if .Approved }}Approved{{ else }}Draft{{ end }}{{ if .Revised }} · changed {{ .Revised }} time{{ if ne .Revised 1 }}s{{ end }}{{ end }}</p>
+      </div>
+      {{ if .Known }}
+      <div class="tg-bar {{ .State }}" role="img" aria-label="{{ .Percent }} percent of target"><span style="width:{{ .Bar }}%"></span></div>
+      <div class="tg-figs">
+        <span><strong>{{ currency .Actual }}</strong> so far</span>
+        <span><strong>{{ .Percent }}%</strong> of target</span>
+        <span>{{ if .Over }}<strong>{{ currency .Gap }}</strong> over{{ else }}<strong>{{ currency .Gap }}</strong> to go{{ end }}</span>
+        <span class="tg-tag {{ .State }}">{{ .StateLabel }}</span>
+      </div>
+      {{ else }}
+      <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from $0.{{ end }}</p>
+      {{ end }}
+      <p class="tg-meta">{{ if .HasBaseline }}Baseline {{ currency .Baseline }}{{ else }}No baseline given{{ end }}{{ if .HasBudget }} · budget {{ currency .Budget }}{{ end }}</p>
+      <div class="tg-actions">
+        {{ if not .Approved }}
+        <form method="POST" action="/targets/{{ .ID }}/approve"><button class="btn btn-primary" type="submit">Approve target</button></form>
+        {{ end }}
+      </div>
+      {{ if .Approved }}
+      <details class="tg-revise">
+        <summary>Change target</summary>
+        <form class="tg-form" method="POST" action="/targets/{{ .ID }}/revise">
+          <div class="tg-grid">
+            <label>New target ($)<input name="target" inputmode="decimal" value="{{ .TargetInput }}" required></label>
+            <label>Budget ($, optional)<input name="budget" inputmode="decimal" value="{{ .BudgetInput }}"></label>
+          </div>
+          <label>Why are you changing it?<input name="reason" maxlength="500" required></label>
+          <div class="tg-actions"><button class="btn" type="submit">Record the change</button></div>
+        </form>
+      </details>
+      {{ end }}
+    </li>
+    {{ else }}
+    <li class="card"><p class="empty">No targets yet. Set your first one below.</p></li>
+    {{ end }}
+  </ul>
+
+  <section class="card" id="new-target" style="margin-top:16px">
+    <h2>Set a target</h2>
+    <p class="tg-meta">One target for each measure and period. Saving the same measure and period again updates the draft; it never makes a second one.</p>
+    <form class="tg-form" method="POST" action="/targets">
+      <div class="tg-grid">
+        <label>What to measure
+          <select name="measure" required>
+            <option value="sales">Net sales (excluding tax)</option>
+            <option value="collected">Net collections (payments less refunds)</option>
+          </select>
+        </label>
+        <label>Target ($)<input name="target" inputmode="decimal" placeholder="1000.00" required></label>
+        <label>Baseline ($, optional)<input name="baseline" inputmode="decimal" placeholder="where it is now"></label>
+        <label>Budget ($, optional)<input name="budget" inputmode="decimal" placeholder="what you will spend"></label>
+        <label>From<input type="date" name="from" value="{{ .Today }}" required></label>
+        <label>To<input type="date" name="to" value="{{ .Today }}" required></label>
+        <label>Owner
+          <select name="owner">
+            {{ range .Owners }}<option value="{{ .ID }}"{{ if eq .ID $.Targets.FormOwner }} selected{{ end }}>{{ .Name }}</option>{{ end }}
+          </select>
+        </label>
+      </div>
+      <div class="tg-actions"><button class="btn btn-primary" type="submit">Save target</button></div>
+    </form>
+  </section>
+  {{ end }}
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

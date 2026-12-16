@@ -135,6 +135,39 @@ func TestPickupStatusLinks(t *testing.T) {
 		t.Errorf("revoked link: got %v, want ErrStatusLink", err)
 	}
 
+	// Staff revoke (#526): scoped to their own business's online pickup
+	// orders, idempotent, and the guest can still recover a new link.
+	staff := NewPickupWorkflowRepository(New(pool))
+	live, err := IssuePickupStatusLink(ctx, pool, a.ID, order.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staff.RevokeStatusLink(ctx, b.ID, order.ID, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("staff revoke of another business's order: got %v, want ErrNotFound", err)
+	}
+	if _, err := PickupStatusByToken(ctx, pool, a.ID, live, now); err != nil {
+		t.Errorf("another business's revoke stopped the link: %v", err)
+	}
+	if stopped, err := staff.RevokeStatusLink(ctx, a.ID, order.ID, now); err != nil || !stopped {
+		t.Errorf("staff revoke: stopped %t, err %v", stopped, err)
+	}
+	if _, err := PickupStatusByToken(ctx, pool, a.ID, live, now); !errors.Is(err, ErrStatusLink) {
+		t.Errorf("forwarded link after staff revoke: got %v, want ErrStatusLink", err)
+	}
+	if stopped, err := staff.RevokeStatusLink(ctx, a.ID, order.ID, now); err != nil || stopped {
+		t.Errorf("second staff revoke: stopped %t, err %v, want false and nil", stopped, err)
+	}
+	if _, err := staff.RevokeStatusLink(ctx, a.ID, order.ID+9999, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("staff revoke of an unknown order: got %v, want ErrNotFound", err)
+	}
+	again, err := IssuePickupStatusLink(ctx, pool, a.ID, order.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PickupStatusByToken(ctx, pool, a.ID, again, now); err != nil {
+		t.Errorf("recovered link after staff revoke: %v", err)
+	}
+
 	// Recovery matches the checkout email in any letter case, in its store only.
 	code := domain.Order{Number: order.Number}.Code()
 	id, to, err := FindPickupForRecovery(ctx, pool, a.ID, strings.ToLower(code), "ana@example.TEST")

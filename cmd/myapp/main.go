@@ -29,6 +29,7 @@ import (
 	"aumkeeper/internal/invoicemail"
 	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/mail"
+	"aumkeeper/internal/pickupexpiry"
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -182,6 +183,14 @@ func main() {
 			// retried with backoff every minute. Safe on every machine.
 			pickupMail := &pickupmail.Sender{DB: pool, Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}
 			go pickupMail.Run(ctx, 30*time.Second, time.Minute)
+
+			// Online pickup orders staff never accepted within 48 hours are
+			// cancelled and their stock returns (#527). Only orders placed
+			// after the recorded go-live moment, capped per run, one machine
+			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
+			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
+				go expiry.Run(ctx, 2*time.Minute, 15*time.Minute)
+			}
 		}()
 
 	} else {
@@ -687,6 +696,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /launch/days/{day}/action", launchHandler)
 		mux.Handle("POST /launch/review", launchHandler)
 	}
+	if pool != nil {
+		// Support cases: complaints, questions, returns and warranty (#460).
+		supportHandler := protect(handlers.NewSupportHandler(renderer, repository.NewSupportRepository(repository.New(pool))))
+		mux.Handle("GET /support", supportHandler)
+		mux.Handle("GET /support/new", supportHandler)
+		mux.Handle("POST /support", supportHandler)
+		mux.Handle("GET /support/{id}", supportHandler)
+		mux.Handle("POST /support/{id}/notes", supportHandler)
+		mux.Handle("POST /support/{id}/assign", supportHandler)
+		mux.Handle("POST /support/{id}/status", supportHandler)
+		mux.Handle("POST /support/{id}/resolve", supportHandler)
+		mux.Handle("POST /support/{id}/reopen", supportHandler)
+	}
 	// Staff performance: owners and admins only (checked by the handler).
 	handlers.NewPerformanceHandler(renderer, performanceService).Register(mux, protect)
 	var customerDocs *services.CustomerDocService
@@ -817,7 +839,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Drafts = saleDrafts
 		// Aum's typed tools run through one durable, idempotent executor
 		// (#641); the command bar saves its sale drafts through it too.
-		tools, err := aumtools.NewRegistry(aumtools.SaleTools(saleDrafts)...)
+		tools, err := newAumRegistry(saleDrafts, productService)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
@@ -885,11 +907,27 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Accountant CSV export (#419). ACCOUNTANT_EXPORT_DISABLED=true turns it
 	// off without a deploy; it only reads, so turning it off loses nothing.
 	accountantExport := pool != nil && os.Getenv("ACCOUNTANT_EXPORT_DISABLED") != "true"
-	mux.Handle("/executive", protect(handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)))
+	execHandler := handlers.NewExecutiveHandler(renderer, reportService).WithAccountantExport(accountantExport)
+	if pool != nil {
+		// Targets against the real figures, for owners and admins (#465).
+		targetRepos := repository.New(pool)
+		targetService := services.NewTargetService(repository.NewTargetRepository(targetRepos), reportService, repository.NewTeamRepository(targetRepos))
+		execHandler.WithTargets(targetService)
+		targetsHandler := protect(handlers.NewTargetsHandler(renderer, targetService))
+		mux.Handle("GET /targets", targetsHandler)
+		mux.Handle("POST /targets", targetsHandler)
+		mux.Handle("POST /targets/{id}/approve", targetsHandler)
+		mux.Handle("POST /targets/{id}/revise", targetsHandler)
+	}
+	mux.Handle("/executive", protect(execHandler))
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}
-	ledgerHandler := protect(handlers.NewLedgerHandler(renderer, ledgerService))
+	ledgerPage := handlers.NewLedgerHandler(renderer, ledgerService)
+	if pool != nil {
+		ledgerPage = ledgerPage.WithBooks(repository.NewBooksLock(repository.New(pool)))
+	}
+	ledgerHandler := protect(ledgerPage)
 	mux.Handle("/ledger", ledgerHandler)
 	mux.Handle("/ledger/", ledgerHandler)
 	var drawerStore handlers.CashDrawerStore
@@ -949,6 +987,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
+	// Private unclaimed business workspaces, staff only (#868).
+	if pool != nil {
+		prospects := pages(handlers.NewAdminProspectsHandler(pool, billingService.IsAdmin))
+		mux.Handle("GET /admin/prospects", prospects)
+		mux.Handle("POST /admin/prospects", prospects)
+		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
+		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
+	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
 	adminHandler.Growth = func(ctx context.Context) ([3]int64, error) {
