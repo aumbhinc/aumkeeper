@@ -8,13 +8,10 @@ package repository
 // At the end each account is checked against values worked out by hand, to
 // the cent, and each workflow is tied back to its own documents.
 //
-// Two workflows do not reach the ledger on main yet, and the test pins each
-// gap to its exact amount so it cannot grow unnoticed:
-//   - an online pickup order posts revenue and payment, but never the cost of
-//     the goods that left stock (COGS and inventory stay unrelieved);
-//   - a paid pay run posts nothing (#582).
-// When either is fixed, its "known gap" assertion fails on purpose: replace it
-// with the tie-out written next to it.
+// One workflow does not reach the ledger on main yet, and the test pins the
+// gap to its exact amount so it cannot grow unnoticed: a paid pay run posts
+// nothing (#582). When that is fixed, its "known gap" assertion fails on
+// purpose: replace it with the tie-out written next to it.
 
 import (
 	"context"
@@ -233,16 +230,16 @@ func TestBooksMonthPurchasesPickupPayrollAndClose(t *testing.T) {
 	//   checking  2,000.00 - 300.00 - 42.17          = 1,657.83
 	//   cash      30.00 (soap sale)
 	//   clearing  10.00 (pickup card payment)
-	//   inventory 500.00 - 25.00 - 12.00 (soap cost)  = 463.00  (- 4.00 tea cost: gap)
+	//   inventory 500.00 - 25.00 - 12.00 - 4.00       = 459.00  (soap and tea cost)
 	//   payables  500.00 - 25.00 - 300.00             = 175.00
 	//   capital   2,000.00
 	//   sales     30.00 + 10.00                       = 40.00
-	//   COGS      12.00                                        (+ 4.00 tea cost: gap)
+	//   COGS      12.00 + 4.00                        = 16.00
 	//   supplies  42.17
 	//   wages     0.00                                         (795.50: gap, #582)
 	want := map[string]int64{
-		"1110": 165783, "1100": 3000, "1141": 1000, "1150": 0, "1160": 46300,
-		"2100": 17500, "3100": 200000, "4090": 4000, "5100": 1200, "6260": 4217, "6100": 0,
+		"1110": 165783, "1100": 3000, "1141": 1000, "1150": 0, "1160": 45900,
+		"2100": 17500, "3100": 200000, "4090": 4000, "5100": 1600, "6260": 4217, "6100": 0,
 	}
 	for code, cents := range want {
 		if got := f.codeBalance(t, f.ws.ID, code); got != cents {
@@ -291,10 +288,8 @@ func TestBooksMonthPurchasesPickupPayrollAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	postedCost = f.codeBalance(t, f.ws.ID, "5100")
-	// Known gap: the pickup order's $4.00 of cost never posts. When it does,
-	// replace this with: postedCost == soldCost.
-	if soldCost-postedCost != 400 {
-		t.Errorf("known gap changed: goods sold cost %d cents, COGS posted %d (gap was 400, the pickup order's tea)", soldCost, postedCost)
+	if postedCost != soldCost {
+		t.Errorf("cost of goods %d cents, cost of goods sold on documents %d", postedCost, soldCost)
 	}
 	var grossPaid int64
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(round(total_gross * 100)), 0)::bigint FROM payroll_runs WHERE workspace_id = $1 AND status = 'paid'`, f.ws.ID).Scan(&grossPaid); err != nil {
