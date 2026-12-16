@@ -997,6 +997,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 	}
+	// Owner invitation and claim for those businesses (#869). Staff make the
+	// link (never emailed by AumKeeper); the owner claims it signed in with
+	// that email, before they have a business, so /claim is not behind
+	// RequireWorkspace.
+	if pool != nil && onboardingService != nil {
+		ownerInvites := pages(handlers.NewProspectOwnerInviteHandler(pool, billingService.IsAdmin, baseURL, devMode))
+		mux.Handle("GET /admin/prospects/{id}/owner", ownerInvites)
+		mux.Handle("POST /admin/prospects/{id}/owner-invite", ownerInvites)
+		mux.Handle("POST /admin/prospects/{id}/owner-invite/revoke", ownerInvites)
+		mux.Handle("/claim", handlers.NewProspectClaimHandler(pool, onboardingService.Account))
+	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
 	adminHandler.Growth = func(ctx context.Context) ([3]int64, error) {

@@ -2081,6 +2081,40 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/{}/owner-invite",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/owner-invite",
+      "job": "platform-admin",
+      "service": "repository.OwnerInvite",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/owner-invite/revoke",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/owner-invite/revoke",
+      "job": "platform-admin",
+      "service": "repository.OwnerInvite",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /claim",
+      "surface": "route",
+      "route": "/claim",
+      "job": "signup-to-first-sale",
+      "service": "repository.OwnerInvite",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner claims a prepared business while signed in with the invited email."
+    },
+    {
       "key": "POST /admin/prospects/{}/import-delfina",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/import-delfina",
