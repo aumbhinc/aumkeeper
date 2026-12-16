@@ -97,9 +97,9 @@ func calendarDate(t time.Time) time.Time {
 
 func validDay(t time.Time) bool { return !t.IsZero() && t.Year() >= 2000 && t.Year() <= 9999 }
 
-// requireManager checks the actor is an owner or admin of the workspace and
+// requireSettlementManager checks the actor is an owner or admin of the workspace and
 // returns their email, holding a share lock on the membership.
-func requireManager(ctx context.Context, tx pgx.Tx, ws, actor int) (string, error) {
+func requireSettlementManager(ctx context.Context, tx pgx.Tx, ws, actor int) (string, error) {
 	var email string
 	err := tx.QueryRow(ctx, `
 		SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -156,7 +156,7 @@ func (s *SettlementStore) ImportSettlements(ctx context.Context, ws, actor int, 
 	if err := lockDrawerWorkspace(ctx, tx, ws); err != nil {
 		return nil, err
 	}
-	if _, err := requireManager(ctx, tx, ws, actor); err != nil {
+	if _, err := requireSettlementManager(ctx, tx, ws, actor); err != nil {
 		return nil, err
 	}
 	accts, err := settlementAccounts(ctx, tx, ws, "1110")
@@ -244,7 +244,7 @@ func (s *SettlementStore) MatchDeposit(ctx context.Context, ws, actor int, m Dep
 	if err := lockDrawerWorkspace(ctx, tx, ws); err != nil {
 		return MatchResult{}, err
 	}
-	email, err := requireManager(ctx, tx, ws, actor)
+	email, err := requireSettlementManager(ctx, tx, ws, actor)
 	if err != nil {
 		return MatchResult{}, err
 	}
@@ -346,7 +346,7 @@ func (s *SettlementStore) ReverseMatch(ctx context.Context, ws, actor int, match
 	if err := lockDrawerWorkspace(ctx, tx, ws); err != nil {
 		return err
 	}
-	if _, err := requireManager(ctx, tx, ws, actor); err != nil {
+	if _, err := requireSettlementManager(ctx, tx, ws, actor); err != nil {
 		return err
 	}
 	var journalID, settlementID int64
@@ -419,7 +419,7 @@ func (s *SettlementStore) ClosePeriod(ctx context.Context, ws, actor int, throug
 	if err := lockDrawerWorkspace(ctx, tx, ws); err != nil {
 		return time.Time{}, err
 	}
-	if _, err := requireManager(ctx, tx, ws, actor); err != nil {
+	if _, err := requireSettlementManager(ctx, tx, ws, actor); err != nil {
 		return time.Time{}, err
 	}
 	var closed time.Time
