@@ -143,6 +143,68 @@ func postInvoiceIssue(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int
 	}); err != nil {
 		return fmt.Errorf("invoice issue journal: %w", err)
 	}
+	return postInvoiceCost(ctx, tx, workspaceID, invoiceID, issue, actorID)
+}
+
+func invoiceCostSource(invoiceID int) string { return fmt.Sprintf("invoice-cost:%d", invoiceID) }
+
+func invoiceCostReversalSource(invoiceID int) string {
+	return fmt.Sprintf("invoice-cost-reversal:%d", invoiceID)
+}
+
+// postInvoiceCost posts the cost of the goods on an invoiced order, the
+// same way a counter sale posts it: Dr 5100 cost of goods sold, Cr 1160
+// inventory, from the items' cost snapshots. The stock left when the order
+// was placed; the cost becomes a sale's cost when the order is invoiced,
+// and comes back to inventory if the invoice is voided (the order then
+// still only holds the stock). The source key is per invoice, so a later
+// invoice for the same order posts its own cost. Nothing is posted for an
+// order whose counter sale journal already holds its cost, for an invoice
+// with no order, or when the cost is already posted.
+func postInvoiceCost(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, day time.Time, actorID int) error {
+	var orderID *int
+	var number int
+	if err := tx.QueryRow(ctx, `SELECT order_id, number FROM invoices WHERE id = $1 AND workspace_id = $2`,
+		invoiceID, workspaceID).Scan(&orderID, &number); err != nil {
+		return fmt.Errorf("read invoice for cost: %w", err)
+	}
+	if orderID == nil {
+		return nil
+	}
+	var posted bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM accounting_journals WHERE workspace_id = $1 AND posted AND
+		       (source_key = $2 OR source_key = 'pos-sale:' || $3::int::text))`,
+		workspaceID, invoiceCostSource(invoiceID), *orderID).Scan(&posted); err != nil {
+		return fmt.Errorf("check invoice cost journal: %w", err)
+	}
+	if posted {
+		return nil
+	}
+	var cost int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM((unit_cost_snapshot * 100)::bigint * quantity * pack_units), 0)::bigint
+		FROM order_items WHERE order_id = $1 AND unit_cost_snapshot IS NOT NULL`, *orderID).Scan(&cost); err != nil {
+		return fmt.Errorf("invoice cost: %w", err)
+	}
+	if cost <= 0 {
+		return nil
+	}
+	accounts, err := posAccounts(ctx, tx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if _, err := accounting.PostEntry(ctx, tx, accounting.Journal{
+		WorkspaceID: int64(workspaceID), Date: day, SourceKey: invoiceCostSource(invoiceID),
+		Description: fmt.Sprintf("Invoice %d: cost of goods", number),
+		Lines: []accounting.Line{
+			{AccountID: accounts["5100"], DebitCents: cost},
+			{AccountID: accounts["1160"], CreditCents: cost},
+		},
+		PostedBy: int64(actorID),
+	}); err != nil {
+		return fmt.Errorf("invoice cost journal: %w", err)
+	}
 	return nil
 }
 
@@ -209,10 +271,14 @@ func ensureInvoiceOpening(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID
 	return nil
 }
 
-// reverseInvoiceIssued posts the mirror of an invoice's issue journal and
-// of its opening entry, as the invoice is voided, each only if it exists.
+// reverseInvoiceIssued posts the mirror of an invoice's issue journal, of
+// its cost of goods and of its opening entry, as the invoice is voided,
+// each only if it exists.
 func reverseInvoiceIssued(ctx context.Context, tx pgx.Tx, workspaceID, invoiceID int, day time.Time, actorID int) error {
 	if err := mirrorInvoiceJournal(ctx, tx, workspaceID, invoiceID, day, actorID, invoiceIssueSource(invoiceID), invoiceIssueReversalSource(invoiceID)); err != nil {
+		return err
+	}
+	if err := mirrorInvoiceJournal(ctx, tx, workspaceID, invoiceID, day, actorID, invoiceCostSource(invoiceID), invoiceCostReversalSource(invoiceID)); err != nil {
 		return err
 	}
 	return mirrorInvoiceJournal(ctx, tx, workspaceID, invoiceID, day, actorID, invoiceOpeningSource(invoiceID),
