@@ -34,6 +34,17 @@ func site(t *testing.T, ready bool) string {
 		}
 		w.Write([]byte(`<form action="/auth/logout">`))
 	})
+	mux.HandleFunc("GET /admin/prospects", func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("aumkeeper_session")
+		switch {
+		case err != nil || (c.Value != "good" && c.Value != "admin"):
+			http.Redirect(w, r, "/?err=signin", http.StatusSeeOther)
+		case c.Value != "admin":
+			http.NotFound(w, r)
+		default:
+			w.Write([]byte(`<h1>Unclaimed businesses</h1>`))
+		}
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -53,6 +64,10 @@ func TestSmokeExitCodes(t *testing.T) {
 		{"stale session only", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "stale"}, exitSessionRejected},
 		{"preflight ok", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "good"}, exitOK},
 		{"preflight no session", []string{"smoke", "-base", healthy, "-only", "signed-in"}, nil, exitSessionRejected},
+		{"admin passes", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"}, exitOK},
+		{"admin session not staff blocks", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "good"}, exitFailed},
+		{"stale admin session only", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "stale"}, exitSessionRejected},
+		{"preflight with admin", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"}, exitOK},
 		{"drill always fails", []string{"smoke", "-base", healthy, "-attempts", "1", "-drill"}, nil, exitFailed},
 		{"plain http elsewhere refused", []string{"smoke", "-base", "http://aumkeeper.com"}, nil, exitUsage},
 		{"path refused", []string{"smoke", "-base", "https://aumkeeper.com/x"}, nil, exitUsage},

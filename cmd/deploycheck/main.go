@@ -2,7 +2,8 @@
 //
 //	deploycheck smoke -base https://aumkeeper.com [-only signed-in] [-drill]
 //	    Load /readyz, the home page, the sign-in form and a features page,
-//	    and, when SMOKE_SESSION is set, the dashboard as the smoke account.
+//	    and, when SMOKE_SESSION is set, the dashboard as the smoke account;
+//	    when SMOKE_ADMIN_SESSION is set, /admin/prospects as the admin one.
 //	    Exit 0 when all pass, 3 when only the session was rejected, 1
 //	    otherwise. -drill fails on purpose (rollback rehearsal; staging only).
 //	deploycheck live-image < releases.json
@@ -81,6 +82,14 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return exitUsage
 	}
 	session := strings.TrimSpace(getenv("SMOKE_SESSION"))
+	adminSession := strings.TrimSpace(getenv("SMOKE_ADMIN_SESSION"))
+	adminChecks := func() []smoke.Check {
+		if adminSession == "" {
+			fmt.Fprintln(stdout, "SKIP signed-in admin prospects: SMOKE_ADMIN_SESSION is not set")
+			return nil
+		}
+		return smoke.AdminSignedIn
+	}
 	var checks []smoke.Check
 	switch *only {
 	case "":
@@ -90,17 +99,18 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		} else {
 			fmt.Fprintln(stdout, "SKIP signed-in dashboard: SMOKE_SESSION is not set")
 		}
+		checks = append(checks, adminChecks()...)
 	case "signed-in":
 		if session == "" {
 			fmt.Fprintln(stdout, "SKIP signed-in dashboard: SMOKE_SESSION is not set")
 			return exitSessionRejected
 		}
-		checks = smoke.SignedIn
+		checks = append(append(checks, smoke.SignedIn...), adminChecks()...)
 	default:
 		fmt.Fprintf(stderr, "-only %q: want signed-in\n", *only)
 		return exitUsage
 	}
-	r := &smoke.Runner{BaseURL: *base, Session: session, Attempts: *attempts, Delay: *delay}
+	r := &smoke.Runner{BaseURL: *base, Session: session, AdminSession: adminSession, Attempts: *attempts, Delay: *delay}
 	results, err := r.Run(context.Background(), checks)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

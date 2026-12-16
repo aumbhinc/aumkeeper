@@ -28,21 +28,30 @@ func TestDeploySmokeAgainstApp(t *testing.T) {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	// Dedicated test identities only: an ordinary owner, and a staff
+	// account listed in ADMIN_EMAILS for the admin page.
+	t.Setenv("ADMIN_EMAILS", "smoke-admin@example.test")
 	owner := newAccount(t, ctx, pool, "smoke-owner@example.test")
+	staff := newAccount(t, ctx, pool, "smoke-admin@example.test")
 	token := strings.Repeat("s", 40) + "613"
 	accounts := repository.NewAccountRepository(repository.New(pool))
 	if err := accounts.CreateSession(ctx, owner.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	adminToken := strings.Repeat("a", 40) + "613"
+	if err := accounts.CreateSession(ctx, staff.User.ID, scheduleTokenHash(adminToken), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
 	templates := loadTemplates(t)
 	srv := httptest.NewServer(secureHandler(buildRoutes(render.NewRenderer(templates, false), pool), false))
 	defer srv.Close()
-	checks := append(append([]smoke.Check(nil), smoke.Public...), smoke.SignedIn...)
+	checks := append(append(append([]smoke.Check(nil), smoke.Public...), smoke.SignedIn...), smoke.AdminSignedIn...)
 
+	admin := adminToken
 	run := func(base, session string) []smoke.Result {
 		t.Helper()
-		r := &smoke.Runner{BaseURL: base, Session: session, Attempts: 1, Delay: time.Millisecond}
+		r := &smoke.Runner{BaseURL: base, Session: session, AdminSession: admin, Attempts: 1, Delay: time.Millisecond}
 		results, err := r.Run(ctx, checks)
 		if err != nil {
 			t.Fatal(err)
@@ -57,21 +66,40 @@ func TestDeploySmokeAgainstApp(t *testing.T) {
 		if smoke.Failed(results) {
 			t.Fatalf("smoke failed against a healthy app:\n%s", out.String())
 		}
-		if strings.Contains(out.String(), token) {
-			t.Error("the report must never print the session")
+		if strings.Contains(out.String(), token) || strings.Contains(out.String(), adminToken) {
+			t.Error("the report must never print a session")
+		}
+	})
+
+	t.Run("a signed-in account that is not staff fails the admin check", func(t *testing.T) {
+		admin = token
+		defer func() { admin = adminToken }()
+		results := run(srv.URL, token)
+		last := results[len(results)-1]
+		if last.Check.Path != "/admin/prospects" || last.Err == nil || errors.Is(last.Err, smoke.ErrSessionRejected) {
+			t.Fatalf("admin check with an owner session: %+v, want a hard failure", last)
 		}
 	})
 
 	t.Run("unknown session is reported as rejected", func(t *testing.T) {
 		results := run(srv.URL, strings.Repeat("x", 43))
-		last := results[len(results)-1]
+		last := results[len(results)-2] // the dashboard; the admin page follows
 		if !errors.Is(last.Err, smoke.ErrSessionRejected) {
 			t.Fatalf("signed-in check: got %v, want ErrSessionRejected", last.Err)
 		}
-		for _, res := range results[:len(results)-1] {
+		for _, res := range results[:len(results)-2] {
 			if res.Err != nil {
 				t.Errorf("%s: %v", res.Check.Name, res.Err)
 			}
+		}
+	})
+
+	t.Run("unknown admin session is reported as rejected", func(t *testing.T) {
+		admin = strings.Repeat("y", 43)
+		defer func() { admin = adminToken }()
+		results := run(srv.URL, token)
+		if last := results[len(results)-1]; !errors.Is(last.Err, smoke.ErrSessionRejected) {
+			t.Fatalf("admin check: got %v, want ErrSessionRejected", last.Err)
 		}
 	})
 

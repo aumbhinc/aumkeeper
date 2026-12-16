@@ -28,6 +28,9 @@ type Check struct {
 	Want string
 	// SignedIn sends the session cookie.
 	SignedIn bool
+	// Admin checks use the admin smoke account's session (Runner.AdminSession)
+	// instead: a page only AumKeeper staff (ADMIN_EMAILS) can open.
+	Admin bool
 }
 
 // Public are the checks that need no account.
@@ -44,6 +47,13 @@ var Public = []Check{
 // The sign-out button only renders for a signed-in user.
 var SignedIn = []Check{
 	{Name: "signed-in dashboard", Path: "/dashboard", Want: `action="/auth/logout"`, SignedIn: true},
+}
+
+// AdminSignedIn is the read-only staff page opened with the admin smoke
+// account's session. A session that is valid but not an admin gets a 404
+// and fails the check, so a release that loses admin access is rolled back.
+var AdminSignedIn = []Check{
+	{Name: "signed-in admin prospects", Path: "/admin/prospects", Want: "<h1>Unclaimed businesses</h1>", SignedIn: true, Admin: true},
 }
 
 // ErrSessionRejected means the app sent a signed-in check to sign in: the
@@ -65,6 +75,9 @@ type Runner struct {
 	BaseURL string
 	// Session is the aumkeeper_session cookie value for signed-in checks.
 	Session string
+	// AdminSession is the same cookie for the admin smoke account, used by
+	// Admin checks only.
+	AdminSession string
 	// Client defaults to one that never follows redirects, so the session
 	// cookie only ever goes to BaseURL.
 	Client *http.Client
@@ -105,7 +118,10 @@ func (r *Runner) Run(ctx context.Context, checks []Check) ([]Result, error) {
 	}
 	results := make([]Result, 0, len(checks))
 	for _, c := range checks {
-		if c.SignedIn && r.Session == "" {
+		if c.Admin && r.AdminSession == "" {
+			return nil, fmt.Errorf("%s needs an admin session", c.Name)
+		}
+		if c.SignedIn && !c.Admin && r.Session == "" {
 			return nil, fmt.Errorf("%s needs a session", c.Name)
 		}
 		res := Result{Check: c}
@@ -141,7 +157,11 @@ func (r *Runner) once(ctx context.Context, client *http.Client, target string, c
 	req.Header.Set("User-Agent", "AumKeeper-deploy-smoke/1")
 	req.Header.Set("Accept", "text/html")
 	if c.SignedIn {
-		req.AddCookie(&http.Cookie{Name: SessionCookie, Value: r.Session})
+		value := r.Session
+		if c.Admin {
+			value = r.AdminSession
+		}
+		req.AddCookie(&http.Cookie{Name: SessionCookie, Value: value})
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -182,7 +202,7 @@ func Failed(results []Result) bool {
 }
 
 // Report writes one line per check, e.g. "PASS home page (GET /) 200 in 120ms".
-// It never prints the session.
+// It never prints a session.
 func Report(w io.Writer, results []Result) {
 	for _, res := range results {
 		verdict := "PASS"

@@ -17,6 +17,7 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
    | Sign-in form | `GET /` | the passwordless sign-in form (`action="/auth/start"`) is on the page |
    | Features page | `GET /features/orders` | 200 |
    | Signed-in page | `GET /dashboard` with the smoke account's session | 200 with the Sign out button, not a redirect to sign in |
+   | Signed-in staff page | `GET /admin/prospects` with the admin smoke account's session (`SMOKE_ADMIN_SESSION`, optional) | 200 with "Unclaimed businesses". A signed-in account that is not in `ADMIN_EMAILS` gets a 404 and fails the check |
 
    The checks only read. They never submit the sign-in form, so a deploy sends no email. Redirects are not followed, so the session cookie goes only to `https://aumkeeper.com`. The output never prints the session.
 5. **Roll back if the deploy or the smoke check failed.** This happens automatically only when all of these are true:
@@ -62,6 +63,8 @@ These steps need the owner's accounts. Until they are done, the workflow still r
    4. Save it: `gh secret set SMOKE_SESSION --repo aumbhinc/aumkeeper` and paste the value.
 
    A session lasts 90 days without use and every deploy uses it, so it normally stays valid. If a run warns that the live release did not accept `SMOKE_SESSION`, repeat steps 1.1 to 1.4, signing in to the same account. The check only reads `/dashboard`, which still works after the trial ends.
+   **Admin smoke account (optional, staff page check).** Repeat steps 1.1 to 1.3 with a second mailbox used only for this, for example `smoke-admin@<your domain>`, and add that address to the app's `ADMIN_EMAILS` Fly secret. Save its cookie with `gh secret set SMOKE_ADMIN_SESSION --repo aumbhinc/aumkeeper`. This account can open every staff page, so keep the mailbox private and renew or delete the secret when someone leaves. The check only reads `/admin/prospects`. Without the secret, the check is skipped with a SKIP line. If the live release rejects either session before a deploy, both signed-in checks are skipped for that deploy, as for `SMOKE_SESSION`.
+
 2. **Alert email.** Add these repository secrets with the same values as the Fly secrets the app already uses (`fly secrets list` shows the names):
    `ALERT_EMAILS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`.
    Without them, the job still fails and GitHub emails you, but `ALERT_EMAILS` gets nothing.
