@@ -45,6 +45,9 @@ jobs:
       - name: Test (includes automatic-migration test)
         run: go test -p 1 -race -count=1 ./...
 
+      - name: Golden path timing (sign-up to first sale)
+        run: go test -count=1 -run '^TestGoldenPathSignupToFirstSale$' -v ./cmd/myapp
+
       - name: Build
         run: go build -o /dev/null ./cmd/myapp
 
