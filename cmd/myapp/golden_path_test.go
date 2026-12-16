@@ -183,7 +183,7 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	// 7. The owner accepts it from the pickup queue.
 	queue := handlers.PickupQueuePath
 	board := page("pickup queue", owner, queue, "Ana Lee")
-	accept := regexp.MustCompile(`<form method="POST" action="(` + regexp.QuoteMeta(queue) + `/([0-9]+))">\s*` +
+	accept := regexp.MustCompile(`<form method="POST" action="(` + regexp.QuoteMeta(queue) + `/([0-9]+))">\s*(?:<input type="hidden" name="_business" value="[0-9]+">\s*)?` +
 		`<input type="hidden" name="version" value="([0-9]+)"><input type="hidden" name="event" value="([^"]+)">\s*` +
 		`<label>Ready in <input type="number" name="estimate"[^>]*value="([0-9]+)"`).FindStringSubmatch(board)
 	if accept == nil || !strings.Contains(board, `name="action" value="accept"`) {

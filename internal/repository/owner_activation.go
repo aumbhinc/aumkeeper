@@ -60,8 +60,11 @@ func ReviewItems(ctx context.Context, pool *pgxpool.Pool, ws int) ([]ReviewItem,
 }
 
 func lockOwnedClaimed(ctx context.Context, tx pgx.Tx, userID, ws int) error {
-	var unclaimed, owner bool
+	var unclaimed, owner, fromClaim bool
 	if err := tx.QueryRow(ctx, `SELECT unclaimed FROM workspaces WHERE id=$1 FOR UPDATE`, ws).Scan(&unclaimed); err != nil || unclaimed {
+		return ErrNotProspect
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ownership_claims WHERE workspace_id=$1 AND accepted_at IS NOT NULL)`, ws).Scan(&fromClaim); err != nil || !fromClaim {
 		return ErrNotProspect
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2 AND role='owner')`, ws, userID).Scan(&owner); err != nil || !owner {
