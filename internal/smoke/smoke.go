@@ -24,8 +24,10 @@ const SessionCookie = "aumkeeper_session"
 type Check struct {
 	Name string
 	Path string
-	// Want must appear in the response body.
+	// Want must appear in the response body (unless empty).
 	Want string
+	// WantStatus is the status the page must answer with; 0 means 200.
+	WantStatus int
 	// SignedIn sends the session cookie.
 	SignedIn bool
 	// Admin checks use the admin smoke account's session (Runner.AdminSession)
@@ -43,10 +45,14 @@ var Public = []Check{
 	{Name: "features page", Path: "/features/orders", Want: "AumKeeper"},
 }
 
-// SignedIn is the read-only page opened with the smoke account's session.
-// The sign-out button only renders for a signed-in user.
+// SignedIn are the read-only pages opened with the smoke account's session,
+// an ordinary merchant. The sign-out button only renders for a signed-in
+// user. The staff page must answer 404 to that account: it proves the
+// merchant identity is not staff, and a release that lets a non-staff user
+// open a staff page fails the check and is rolled back.
 var SignedIn = []Check{
 	{Name: "signed-in dashboard", Path: "/dashboard", Want: `action="/auth/logout"`, SignedIn: true},
+	{Name: "signed-in merchant kept out of admin prospects", Path: "/admin/prospects", WantStatus: http.StatusNotFound, SignedIn: true},
 }
 
 // AdminSignedIn is the read-only staff page opened with the admin smoke
@@ -177,13 +183,17 @@ func (r *Runner) once(ctx context.Context, client *http.Client, target string, c
 			return resp.StatusCode, ErrSessionRejected
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
-		if loc := resp.Header.Get("Location"); loc != "" {
-			return resp.StatusCode, fmt.Errorf("status %d (redirect to %s), want 200", resp.StatusCode, loc)
-		}
-		return resp.StatusCode, fmt.Errorf("status %d, want 200", resp.StatusCode)
+	want := c.WantStatus
+	if want == 0 {
+		want = http.StatusOK
 	}
-	if !strings.Contains(string(body), c.Want) {
+	if resp.StatusCode != want {
+		if loc := resp.Header.Get("Location"); loc != "" {
+			return resp.StatusCode, fmt.Errorf("status %d (redirect to %s), want %d", resp.StatusCode, loc, want)
+		}
+		return resp.StatusCode, fmt.Errorf("status %d, want %d", resp.StatusCode, want)
+	}
+	if c.Want != "" && !strings.Contains(string(body), c.Want) {
 		return resp.StatusCode, fmt.Errorf("page does not contain %q", c.Want)
 	}
 	return resp.StatusCode, nil

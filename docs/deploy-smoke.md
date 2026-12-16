@@ -6,7 +6,7 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
 ## What happens on every production deploy
 
 1. **Record the live release.** `flyctl releases --json` gives the newest completed release. Its image is what a rollback goes back to. If that release is already a newer commit than this run's, nothing is deployed and the job ends green with a warning (see [Deploys never go backwards](#deploys-never-go-backwards)).
-2. **Check the smoke session on the live release.** If `SMOKE_SESSION` is set, the dashboard is opened with it before deploying. If the live release does not accept it (for example because it expired), the signed-in check is skipped for this deploy and the run shows a warning. An expired secret never rolls back a good deploy.
+2. **Check the smoke session on the live release.** If `SMOKE_SESSION` is set, the dashboard is opened with it before deploying. If the live release does not accept it (for example because it expired), the signed-in checks are reported UNVERIFIED for this deploy, not passed, and the run shows a warning. An expired secret never rolls back a good deploy.
 3. **Deploy.** `flyctl deploy --image-label git-<commit>`. The label records the commit in the image name, so the next deploy knows which commit is live. The health probe from #607 still counts failed requests during the deploy.
 4. **Smoke check.** `deploycheck smoke` loads these pages, trying each up to 3 times, 5 seconds apart:
 
@@ -17,6 +17,7 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
    | Sign-in form | `GET /` | the passwordless sign-in form (`action="/auth/start"`) is on the page |
    | Features page | `GET /features/orders` | 200 |
    | Signed-in page | `GET /dashboard` with the smoke account's session | 200 with the Sign out button, not a redirect to sign in |
+   | Merchant kept out of staff pages | `GET /admin/prospects` with the same smoke account's session | 404. A 200 means the merchant account is staff, or staff pages opened to everyone, and fails the check |
    | Signed-in staff page | `GET /admin/prospects` with the admin smoke account's session (`SMOKE_ADMIN_SESSION`, optional) | 200 with "Unclaimed businesses". A signed-in account that is not in `ADMIN_EMAILS` gets a 404 and fails the check |
 
    The checks only read. They never submit the sign-in form, so a deploy sends no email. Redirects are not followed, so the session cookie goes only to `https://aumkeeper.com`. The output never prints the session.
@@ -54,7 +55,7 @@ Both rules live in the workflow file, and a re-run uses the workflow file of its
 
 ## Owner setup (one time)
 
-These steps need the owner's accounts. Until they are done, the workflow still runs the public checks and the rollback, and skips the parts it cannot do, with a warning.
+These steps need the owner's accounts. Until they are done, the workflow still runs the public checks and the rollback, and lists the checks it cannot run as UNVERIFIED (never PASS), with a warning and a NOT VERIFIED line in the run summary.
 
 1. **Smoke account (signed-in check).**
    1. In a private browser window, sign up on https://aumkeeper.com with a mailbox only you use for this, for example `smoke@<your domain>`. Create a workspace named `AumKeeper smoke check`. Do not add real data.
@@ -63,7 +64,7 @@ These steps need the owner's accounts. Until they are done, the workflow still r
    4. Save it: `gh secret set SMOKE_SESSION --repo aumbhinc/aumkeeper` and paste the value.
 
    A session lasts 90 days without use and every deploy uses it, so it normally stays valid. If a run warns that the live release did not accept `SMOKE_SESSION`, repeat steps 1.1 to 1.4, signing in to the same account. The check only reads `/dashboard`, which still works after the trial ends.
-   **Admin smoke account (optional, staff page check).** Repeat steps 1.1 to 1.3 with a second mailbox used only for this, for example `smoke-admin@<your domain>`, and add that address to the app's `ADMIN_EMAILS` Fly secret. Save its cookie with `gh secret set SMOKE_ADMIN_SESSION --repo aumbhinc/aumkeeper`. This account can open every staff page, so keep the mailbox private and renew or delete the secret when someone leaves. The check only reads `/admin/prospects`. Without the secret, the check is skipped with a SKIP line. If the live release rejects either session before a deploy, both signed-in checks are skipped for that deploy, as for `SMOKE_SESSION`.
+   **Admin smoke account (optional, staff page check).** Repeat steps 1.1 to 1.3 with a second mailbox used only for this, for example `smoke-admin@<your domain>`, and add that address to the app's `ADMIN_EMAILS` Fly secret. Save its cookie with `gh secret set SMOKE_ADMIN_SESSION --repo aumbhinc/aumkeeper`. This account can open every staff page, so keep the mailbox private and renew or delete the secret when someone leaves. The check only reads `/admin/prospects`. The smoke account in step 1 must be an ordinary merchant, not in `ADMIN_EMAILS`, and the two secrets must hold sessions of different accounts: deploycheck refuses the same session in both. Without the secret, the check is reported UNVERIFIED. If the live release rejects either session before a deploy, both signed-in checks are reported UNVERIFIED for that deploy, as for `SMOKE_SESSION`.
 
 2. **Alert email.** Add these repository secrets with the same values as the Fly secrets the app already uses (`fly secrets list` shows the names):
    `ALERT_EMAILS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`.

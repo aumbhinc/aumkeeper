@@ -29,7 +29,7 @@ func fakeApp(t *testing.T, readyFailures int32) (*httptest.Server, *atomic.Int32
 		w.Write([]byte(`AumKeeper orders`))
 	})
 	mux.HandleFunc("GET /dashboard", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(SessionCookie); err != nil || c.Value != "good" {
+		if c, err := r.Cookie(SessionCookie); err != nil || (c.Value != "good" && c.Value != "admin") {
 			http.Redirect(w, r, "/?err=signin", http.StatusSeeOther)
 			return
 		}
@@ -217,12 +217,19 @@ func TestAdminCheck(t *testing.T) {
 	if results := run("good", "admin"); Failed(results) {
 		t.Fatalf("owner and admin sessions: %+v", results)
 	}
+	last := len(SignedIn) // index of the admin check
 	notStaff := run("good", "good")
-	if notStaff[0].Err != nil || notStaff[1].Err == nil || errors.Is(notStaff[1].Err, ErrSessionRejected) {
+	if notStaff[0].Err != nil || notStaff[last].Err == nil || errors.Is(notStaff[last].Err, ErrSessionRejected) {
 		t.Fatalf("a signed-in non-admin must fail the admin check outright: %+v", notStaff)
 	}
-	if expired := run("good", "stale"); !errors.Is(expired[1].Err, ErrSessionRejected) {
-		t.Fatalf("an expired admin session: %v, want ErrSessionRejected", expired[1].Err)
+	if expired := run("good", "stale"); !errors.Is(expired[last].Err, ErrSessionRejected) {
+		t.Fatalf("an expired admin session: %v, want ErrSessionRejected", expired[last].Err)
+	}
+	// The merchant account must not be staff: if it can open the staff
+	// page, the merchant check fails outright.
+	staffMerchant := run("admin", "admin")
+	if staffMerchant[0].Err != nil || staffMerchant[1].Err == nil || errors.Is(staffMerchant[1].Err, ErrSessionRejected) {
+		t.Fatalf("a merchant session that is staff must fail: %+v", staffMerchant)
 	}
 	var b strings.Builder
 	Report(&b, run("good", "admin-secret-value"))

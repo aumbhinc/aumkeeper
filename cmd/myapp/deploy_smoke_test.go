@@ -83,15 +83,29 @@ func TestDeploySmokeAgainstApp(t *testing.T) {
 
 	t.Run("unknown session is reported as rejected", func(t *testing.T) {
 		results := run(srv.URL, strings.Repeat("x", 43))
-		last := results[len(results)-2] // the dashboard; the admin page follows
-		if !errors.Is(last.Err, smoke.ErrSessionRejected) {
-			t.Fatalf("signed-in check: got %v, want ErrSessionRejected", last.Err)
-		}
-		for _, res := range results[:len(results)-2] {
-			if res.Err != nil {
+		for _, res := range results {
+			switch {
+			case res.Check.SignedIn && !res.Check.Admin:
+				if !errors.Is(res.Err, smoke.ErrSessionRejected) {
+					t.Errorf("%s: got %v, want ErrSessionRejected", res.Check.Name, res.Err)
+				}
+			case res.Err != nil:
 				t.Errorf("%s: %v", res.Check.Name, res.Err)
 			}
 		}
+	})
+
+	t.Run("a merchant session that is staff fails the merchant check", func(t *testing.T) {
+		results := run(srv.URL, adminToken)
+		for _, res := range results {
+			if res.Check.Name == "signed-in merchant kept out of admin prospects" {
+				if res.Err == nil || errors.Is(res.Err, smoke.ErrSessionRejected) || res.Status != 200 {
+					t.Fatalf("merchant check with a staff session: %+v, want a hard failure on a 200", res)
+				}
+				return
+			}
+		}
+		t.Fatal("merchant check did not run")
 	})
 
 	t.Run("unknown admin session is reported as rejected", func(t *testing.T) {

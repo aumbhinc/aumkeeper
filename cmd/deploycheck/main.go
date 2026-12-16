@@ -2,10 +2,15 @@
 //
 //	deploycheck smoke -base https://aumkeeper.com [-only signed-in] [-drill]
 //	    Load /readyz, the home page, the sign-in form and a features page,
-//	    and, when SMOKE_SESSION is set, the dashboard as the smoke account;
+//	    and, when SMOKE_SESSION is set, the dashboard as the smoke account
+//	    (an ordinary merchant, which must get 404 from /admin/prospects);
 //	    when SMOKE_ADMIN_SESSION is set, /admin/prospects as the admin one.
-//	    Exit 0 when all pass, 3 when only the session was rejected, 1
-//	    otherwise. -drill fails on purpose (rollback rehearsal; staging only).
+//	    The two must be different accounts. A check whose session is not
+//	    set is reported UNVERIFIED, never PASS, and the last line says
+//	    which signed-in checks were not verified.
+//	    Exit 0 when all checks that ran pass, 3 when only a session was
+//	    rejected, 2 when the two sessions are the same, 1 otherwise.
+//	    -drill fails on purpose (rollback rehearsal; staging only).
 //	deploycheck live-image < releases.json
 //	    Print image=… and commit=… for the newest completed release in
 //	    `flyctl releases --json`, in the GITHUB_OUTPUT format.
@@ -83,9 +88,29 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	session := strings.TrimSpace(getenv("SMOKE_SESSION"))
 	adminSession := strings.TrimSpace(getenv("SMOKE_ADMIN_SESSION"))
+	if session != "" && session == adminSession {
+		// The merchant check proves that account is not staff, so one
+		// account cannot stand in for both.
+		fmt.Fprintln(stderr, "SMOKE_SESSION and SMOKE_ADMIN_SESSION are the same session; use an ordinary merchant account and a separate staff account (docs/deploy-smoke.md)")
+		return exitUsage
+	}
+	var unverified []string
+	unverify := func(list []smoke.Check, envName string) {
+		for _, c := range list {
+			fmt.Fprintf(stdout, "UNVERIFIED %s (GET %s): %s is not set, so this was not checked\n", c.Name, c.Path, envName)
+			unverified = append(unverified, c.Name)
+		}
+	}
+	signedIn := func() []smoke.Check {
+		if session == "" {
+			unverify(smoke.SignedIn, "SMOKE_SESSION")
+			return nil
+		}
+		return smoke.SignedIn
+	}
 	adminChecks := func() []smoke.Check {
 		if adminSession == "" {
-			fmt.Fprintln(stdout, "SKIP signed-in admin prospects: SMOKE_ADMIN_SESSION is not set")
+			unverify(smoke.AdminSignedIn, "SMOKE_ADMIN_SESSION")
 			return nil
 		}
 		return smoke.AdminSignedIn
@@ -94,18 +119,13 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	switch *only {
 	case "":
 		checks = append(checks, smoke.Public...)
-		if session != "" {
-			checks = append(checks, smoke.SignedIn...)
-		} else {
-			fmt.Fprintln(stdout, "SKIP signed-in dashboard: SMOKE_SESSION is not set")
-		}
+		checks = append(checks, signedIn()...)
 		checks = append(checks, adminChecks()...)
 	case "signed-in":
+		checks = append(append(checks, signedIn()...), adminChecks()...)
 		if session == "" {
-			fmt.Fprintln(stdout, "SKIP signed-in dashboard: SMOKE_SESSION is not set")
 			return exitSessionRejected
 		}
-		checks = append(append(checks, smoke.SignedIn...), adminChecks()...)
 	default:
 		fmt.Fprintf(stderr, "-only %q: want signed-in\n", *only)
 		return exitUsage
@@ -117,6 +137,9 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return exitFailed
 	}
 	smoke.Report(stdout, results)
+	if len(unverified) > 0 {
+		fmt.Fprintf(stdout, "NOT VERIFIED: %d signed-in check(s) did not run: %s\n", len(unverified), strings.Join(unverified, "; "))
+	}
 	if *drill {
 		fmt.Fprintln(stdout, "FAIL rollback drill: failing on purpose")
 		return exitFailed
