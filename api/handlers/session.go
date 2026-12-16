@@ -49,9 +49,13 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A PIN sign-in on a store device, already checked and limited to
 		// store routes by StoreSessions.
-		if _, ok := storeAccountFrom(r); ok {
+		if store, ok := storeAccountFrom(r); ok {
 			w.Header().Set("Cache-Control", "private, no-store")
-			next.ServeHTTP(w, r)
+			if store.Workspace == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			boundToSession(w, r, store.Workspace.ID, func() { next.ServeHTTP(w, r) })
 			return
 		}
 		c, err := r.Cookie(SessionCookie)
@@ -83,7 +87,10 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		// Pages with staff data must not be cached by shared caches or
 		// kept after sign-out.
 		w.Header().Set("Cache-Control", "private, no-store")
-		next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+		// A page rendered for another business saves nothing here (#841).
+		boundToSession(w, r, acct.Workspace.ID, func() {
+			next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+		})
 	})
 }
 
