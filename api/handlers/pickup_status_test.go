@@ -2,12 +2,14 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 )
 
@@ -39,7 +41,7 @@ func TestPickupStatusPage(t *testing.T) {
 			Number: 42, Stage: stage, PlacedAt: placed, UpdatedAt: placed.Add(time.Hour),
 			DueCents: 1250, TotalCents: 1250,
 			Lines: []repository.PickupStatusLine{{Name: "Coffee", Quantity: 1, TotalCents: 1250}},
-		}, "secret-token", time.UTC)
+		}, "secret-token", time.UTC, placed.Add(2*time.Hour))
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "order_status.html", v); err != nil {
 			t.Fatalf("%s: %v", stage, err)
@@ -105,5 +107,73 @@ func TestPickupStatusHandlersWithoutDatabase(t *testing.T) {
 	NewPickupRecoverHandler(nil, nil, "", nil).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/shop/x/order/recover", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("recover: got %d, want 503", w.Code)
+	}
+}
+
+// A store estimate that has passed on an order that is still not ready
+// shows as running late, and says so plainly (#526 "delayed").
+func TestPickupStatusDelayedAndEstimate(t *testing.T) {
+	store := repository.Storefront{
+		Slug: "corner", DisplayName: "Corner Shop", ContactEmail: "hi@corner.test",
+		PickupAddress: "12 Main St", PublicPhone: "555-0100", ArrivalInstructions: "Use the side door.",
+	}
+	placed := time.Date(2026, 12, 12, 18, 30, 0, 0, time.UTC)
+	estimate := placed.Add(30 * time.Minute)
+	view := func(stage string, now time.Time) pickupStatusView {
+		return pickupStatusFor(store, repository.PickupStatus{
+			Number: 42, Stage: stage, PlacedAt: placed, UpdatedAt: placed, DueCents: 500, TotalCents: 500,
+			EstimateAt: &estimate,
+		}, "secret-token", time.UTC, now)
+	}
+	if v := view("accepted", placed.Add(10*time.Minute)); v.Delayed || v.Title != "Accepted" || !strings.Contains(v.Message, "about 7:00 PM") {
+		t.Errorf("before the estimate: %+v", v)
+	}
+	if v := view("accepted", placed.Add(24*time.Hour)); !strings.Contains(v.Message, "Sat, Dec 12 at 7:00 PM") {
+		t.Errorf("an estimate on another day should name the day: %q", v.Message)
+	}
+	for _, stage := range []string{"accepted", "preparing"} {
+		v := view(stage, estimate.Add(time.Minute))
+		if !v.Delayed || v.Title != "Running late" || v.Refresh == 0 || v.Terminal {
+			t.Errorf("%s past the estimate: %+v", stage, v)
+		}
+		if !strings.Contains(v.Next, "You pay when you pick up") {
+			t.Errorf("%s: next step lost the payment note: %q", stage, v.Next)
+		}
+	}
+	for _, stage := range []string{"ready", "collected", "cancelled", "new"} {
+		if v := view(stage, estimate.Add(time.Hour)); v.Delayed {
+			t.Errorf("%s is never shown as delayed", stage)
+		}
+	}
+	v := view("preparing", estimate.Add(time.Minute))
+	var buf bytes.Buffer
+	if err := commercePages.ExecuteTemplate(&buf, "order_status.html", v); err != nil {
+		t.Fatal(err)
+	}
+	page := buf.String()
+	for _, want := range []string{"Running late", "12 Main St", "Use the side door.", "555-0100", "hi@corner.test"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+// Only an owner or admin can stop a customer's order link; the repository is
+// never reached for anyone else.
+func TestPickupQueueRevokeLinkNeedsOwnerOrAdmin(t *testing.T) {
+	h := NewPickupQueueHandler(nil, nil, nil, time.UTC)
+	for _, acct := range []domain.Account{
+		{Role: domain.RoleMember, Workspace: &domain.Workspace{}},
+		{},
+	} {
+		body := strings.NewReader("action=revoke_link")
+		r := httptest.NewRequest(http.MethodPost, "/orders/pickups/7", body)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r = r.WithContext(context.WithValue(r.Context(), accountKey{}, acct))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("role %q: status = %d, want 403", acct.Role, rec.Code)
+		}
 	}
 }

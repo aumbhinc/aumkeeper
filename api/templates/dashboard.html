@@ -285,6 +285,7 @@ a.row:active{background:var(--fill)}
       <a href="/customers">{{ icon "customers" }}Customers</a>
       <a href="/staffs">{{ icon "staff" }}Staff</a>
       <a href="/orders"><span class="orders-nav-icon">{{ icon "cart" }}{{ if $d.PickupAlertWorkspace }}<span class="orders-nav-count" data-pickup-count hidden aria-hidden="true"></span>{{ end }}</span>Orders</a>
+      <a href="/support">{{ icon "message" }}Support</a>
     </div>
 
     {{/* Owners and admins only, as in the shared app menu: members get a 403 there (issue 547). */}}

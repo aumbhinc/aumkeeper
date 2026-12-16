@@ -43,6 +43,9 @@ type pickupStatusView struct {
 	Refresh     int
 	RefreshLink string
 	Terminal    bool
+	// Delayed is true when the store's own estimate has passed and the order
+	// is still not ready.
+	Delayed bool
 }
 
 type pickupRecoverView struct {
@@ -91,11 +94,11 @@ func NewPickupStatusHandler(db repository.CommerceDB, loc *time.Location) http.H
 			renderPickupRecover(w, http.StatusNotFound, pickupRecoverView{Store: store, Invalid: true})
 			return
 		}
-		renderPickupStatus(w, pickupStatusFor(store, status, token, loc))
+		renderPickupStatus(w, pickupStatusFor(store, status, token, loc, time.Now()))
 	})
 }
 
-func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, token string, loc *time.Location) pickupStatusView {
+func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, token string, loc *time.Location, now time.Time) pickupStatusView {
 	when := func(t time.Time) string { return t.In(loc).Format("Mon, Jan 2 at 3:04 PM MST") }
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
@@ -106,6 +109,19 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	for _, line := range s.Lines {
 		v.Lines = append(v.Lines, cartLine{Name: line.Name, Quantity: line.Quantity, Total: line.TotalCents})
 	}
+	// The store's estimate: a time today, or the day too when it is another day.
+	estimate := ""
+	late := false
+	if s.EstimateAt != nil {
+		at := s.EstimateAt.In(loc)
+		estimate = at.Format("3:04 PM")
+		y, m, d := at.Date()
+		ny, nm, nd := now.In(loc).Date()
+		if y != ny || m != nm || d != nd {
+			estimate = at.Format("Mon, Jan 2 at 3:04 PM")
+		}
+		late = now.After(*s.EstimateAt)
+	}
 	pay := "You pay when you pick up."
 	if s.DueCents == 0 {
 		pay = "Nothing is left to pay."
@@ -114,13 +130,16 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	case "accepted":
 		v.Step, v.Title = 1, "Accepted"
 		v.Message = store.DisplayName + " accepted your order."
-		if s.EstimateAt != nil {
-			v.Message += " It should be ready about " + s.EstimateAt.In(loc).Format("3:04 PM") + "."
+		if estimate != "" {
+			v.Message += " It should be ready about " + estimate + "."
 		}
 		v.Next = "Wait for the store to mark it ready before you go. " + pay
 	case "preparing":
 		v.Step, v.Title = 2, "Being prepared"
 		v.Message = store.DisplayName + " is getting your order ready."
+		if estimate != "" {
+			v.Message += " It should be ready about " + estimate + "."
+		}
 		v.Next = "Wait for the store to mark it ready before you go. " + pay
 	case "ready":
 		v.Step, v.Title = 3, "Ready for pickup"
@@ -140,6 +159,12 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 		v.Step, v.Title = 1, "Received"
 		v.Message = store.DisplayName + " has your order and will start preparing it soon."
 		v.Next = "We'll show it here when it's ready. " + pay
+	}
+	if late && (s.Stage == "accepted" || s.Stage == "preparing") {
+		// Past the store's own estimate and still not ready.
+		v.Delayed, v.Title = true, "Running late"
+		v.Message = store.DisplayName + " is taking longer than expected to get your order ready. It was due about " + estimate + "."
+		v.Next = "Wait for the store to mark it ready before you go, or contact the store. " + pay
 	}
 	if !v.Terminal {
 		v.Refresh = pickupStatusRefresh

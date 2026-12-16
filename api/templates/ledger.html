@@ -41,6 +41,44 @@
   {{ with $v.Notice }}<div class="banner" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="banner error" role="alert">{{ . }}</div>{{ end }}
 
+  {{ if $v.Books.Show }}
+  <section aria-labelledby="books-title">
+    <h2 id="books-title">Close books</h2>
+    {{ if $v.Books.Closed }}
+    <p class="hint">Books are closed through {{ $v.Books.ClosedLabel }}. Nothing can be posted on or before that day.</p>
+    <form method="POST" action="/ledger/reopen-books" novalidate>
+      <input type="hidden" name="from" value="{{ $v.From }}">
+      <input type="hidden" name="to" value="{{ $v.To }}">
+      <div class="pair">
+        <div class="field">
+          <label for="reopen-through">Reopen to <span class="muted">(leave empty to open everything)</span></label>
+          <input type="date" id="reopen-through" name="through" max="{{ $v.Books.ClosedThrough }}">
+        </div>
+        <div class="field">
+          <label for="reopen-reason">Reason</label>
+          <input type="text" id="reopen-reason" name="reason" maxlength="500" required>
+        </div>
+      </div>
+      <button class="btn" type="submit">Reopen books</button>
+    </form>
+    {{ else }}
+    <p class="hint">Closing the books stops any entry dated on or before the day you choose.</p>
+    {{ end }}
+    <form method="POST" action="/ledger/close-books" novalidate>
+      <input type="hidden" name="from" value="{{ $v.From }}">
+      <input type="hidden" name="to" value="{{ $v.To }}">
+      <div class="field">
+        <label for="close-through">Close books through</label>
+        <input type="date" id="close-through" name="through" max="{{ $v.Books.MaxDate }}" required>
+      </div>
+      <button class="btn primary" type="submit">Close books</button>
+    </form>
+    {{ with $v.Books.History }}
+    <ul class="hint">{{ range . }}<li>{{ .When }}: {{ .What }}{{ with .Reason }} ({{ . }}){{ end }}</li>{{ end }}</ul>
+    {{ end }}
+  </section>
+  {{ end }}
+
   {{ if not $v.Error }}
   <div class="kpis three">
     <div class="kpi wide"><div class="label">Net cash activity</div><div class="value{{ if lt $v.Net 0.0 }} red{{ else }} green{{ end }}">{{ if lt $v.Net 0.0 }}−{{ currency (neg $v.Net) }}{{ else }}{{ currency $v.Net }}{{ end }}</div><div class="sub">Cash in less cash out</div></div>

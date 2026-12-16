@@ -108,6 +108,11 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	other := newAccount(t, ctx, pool, "other@example.com")
 	fill(ws, "a")
 	fill(other.Workspace.ID, "b")
+	// Its invoice posts an issue journal (#583) beside the test journal.
+	otherLines := count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, other.Workspace.ID)
+	if otherLines < 2 {
+		t.Fatalf("other business has %d journal lines", otherLines)
+	}
 
 	// Without the deletion flag, posted journals stay immutable.
 	if _, err := pool.Exec(ctx, `DELETE FROM accounting_journals WHERE workspace_id = $1 AND posted`, ws); err == nil {
@@ -212,7 +217,7 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Error("deletion should be recorded")
 	}
 	ows := other.Workspace.ID
-	if count(`SELECT count(*) FROM orders WHERE workspace_id = $1`, ows) != 1 || count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, ows) != 2 {
+	if count(`SELECT count(*) FROM orders WHERE workspace_id = $1`, ows) != 1 || count(`SELECT count(*) FROM accounting_lines WHERE workspace_id = $1`, ows) != otherLines {
 		t.Error("another business must be untouched")
 	}
 	if count(`SELECT count(*) FROM task_issues WHERE title IN ('Check register a', 'Check window a')`) != 0 ||

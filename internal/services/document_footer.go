@@ -2,6 +2,7 @@ package services
 
 import (
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/domain"
 
 	"github.com/go-pdf/fpdf"
 )
@@ -41,7 +42,7 @@ func drawDocumentFooter(pdf *fpdf.Fpdf, margin float64, left, right string, last
 		setTextColor(pdf, brand.Bg)
 		pdf.SetFont("Helvetica", "B", 9)
 		pdf.SetXY(buttonX, top+3.4)
-		pdf.CellFormat(buttonWidth, 4.6, "Start your free trial", "", 0, "C", false, 0, "")
+		pdf.CellFormat(buttonWidth, 4.6, domain.DocumentFooterButton, "", 0, "C", false, 0, "")
 		pdf.SetFont("Helvetica", "", 8)
 		pdf.SetXY(buttonX, top+8)
 		pdf.CellFormat(buttonWidth, 4.6, "aumkeeper.com", "", 0, "C", false, 0, "")

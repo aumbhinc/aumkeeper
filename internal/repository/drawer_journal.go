@@ -140,10 +140,13 @@ func postDrawerFloat(ctx context.Context, tx pgx.Tx, ws, actor int, day time.Tim
 }
 
 // drawerBaselineSources limits the till baseline to journals the till
-// itself produces: counter sales and their reversals, and drawer events.
-// Invoice payments, vendor payments and opening balances that name 1100 as
-// the payment account are not till movements.
-const drawerBaselineSources = `(j.source_key LIKE 'pos-sale:%' OR j.source_key LIKE 'pos-reversal:%' OR j.source_key LIKE 'drawer-%')`
+// itself produces: counter sales and their reversals, cash invoice payments
+// taken at the counter and their reversals (the drawer's expected cash counts
+// them as till cash), and drawer events. Vendor payments and opening balances
+// that name 1100 are not till movements. The baseline sums account 1100 lines
+// only, and non-cash invoice payments post to clearing 1141, so these prefixes
+// cannot pull in non-cash tenders.
+const drawerBaselineSources = `(j.source_key LIKE 'pos-sale:%' OR j.source_key LIKE 'pos-reversal:%' OR j.source_key LIKE 'invoice-payment:%' OR j.source_key LIKE 'invoice-payment-reversal:%' OR j.source_key LIKE 'drawer-%')`
 
 // drawerDayInLedger reports whether the day's float was reconciled with
 // the ledger. Pay-outs, paid-ins and variance of any other day are history

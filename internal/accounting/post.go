@@ -151,6 +151,10 @@ func Post(ctx context.Context, db DB, j Journal) (int64, error) {
 // ErrReplayConflict; either way nothing is written. Concurrent posts of
 // one event wait for each other and commit once.
 //
+// A journal dated on or before the business's closed-through date is
+// refused with a *PeriodClosedError (ErrPeriodClosed) and nothing is
+// written; replays of events posted earlier are never refused.
+//
 // Callers authorize the workspace, the user and the event before calling.
 // Pass the business transaction as db to post atomically with it.
 func PostEntry(ctx context.Context, db DB, j Journal) (Posted, error) {
@@ -187,6 +191,11 @@ func PostEntry(ctx context.Context, db DB, j Journal) (Posted, error) {
 	}
 	if err != nil {
 		return Posted{}, fmt.Errorf("create journal: %w", err)
+	}
+	// A new journal in a closed period is refused (#587); the rollback
+	// removes the header just written. A replay returned above, untouched.
+	if err = checkPeriod(ctx, tx, j.WorkspaceID, day); err != nil {
+		return Posted{}, err
 	}
 	for i, l := range j.Lines {
 		tag, err := tx.Exec(ctx, `INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents)

@@ -186,7 +186,7 @@ func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company, ''),
 		       COALESCE(c.phone_number, ''), o.notes, COALESCE(p.checkout_email, ''),
 		       ROUND(o.tax * 100)::bigint, ROUND(o.total * 100)::bigint, p.pickup_details,
-		       EXISTS (SELECT 1 FROM pickup_events e WHERE e.order_id = o.id AND e.event_key LIKE 'expire-unaccepted-%')
+		       p.expired_by_system_at IS NOT NULL
 		FROM pickup_notifications n
 		JOIN orders o ON o.id = n.order_id AND o.workspace_id = n.workspace_id
 		JOIN workspaces w ON w.id = o.workspace_id

@@ -52,7 +52,7 @@ var launchErrors = map[string]string{
 	"reviewed":   "The weekly review was already recorded, so nothing changed.",
 	"invalid":    "Check what you entered. Notes can be up to 2,000 characters; the outcome is required.",
 	"cancelled":  "That day was cancelled on the board. Restore it here, then finish it.",
-	"submitted":  "Sent for check. A manager must approve that day on the task board before the next one opens.",
+	"submitted":  "A manager needs to approve that day on the task board before it can move on.",
 	"closedtask": "That day's task is already closed on the board. Restore it first.",
 	"failed":     "Something went wrong. Please try again.",
 }

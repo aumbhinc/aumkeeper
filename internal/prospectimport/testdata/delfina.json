@@ -1,0 +1,116 @@
+{
+  "Name": "Delfina’s Kitchen",
+  "Address": "101 E Octavia St, Sierra Blanca, TX 79851",
+  "Phone": "+1 915-369-2901",
+  "TimeZone": "America/Denver",
+  "Menu": [
+    {
+      "Name": "Machaca with Eggs",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Machaca a la Mexicana",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 799,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Huevos Rancheros",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Huevos a la Mexicana",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Country Breakfast with Ham",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Bacon & Eggs",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Sausage & Eggs",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Steer Burger & Eggs",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 699,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Breakfast Plate",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 699,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Combo Breakfast",
+      "Category": "Breakfast",
+      "HistoricalPriceCents": 899,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Beef or Chicken Fajitas",
+      "Category": "Plates",
+      "HistoricalPriceCents": 899,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Chile Rellenos Plate",
+      "Category": "Plates",
+      "HistoricalPriceCents": 899,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Chicken Fajita Quesadilla",
+      "Category": "Quesadillas",
+      "HistoricalPriceCents": 899,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Steak Quesadilla",
+      "Category": "Quesadillas",
+      "HistoricalPriceCents": 799,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Supreme Burrito",
+      "Category": "Burritos",
+      "HistoricalPriceCents": 499,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Southwest Burrito",
+      "Category": "Burritos",
+      "HistoricalPriceCents": 599,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Brisket Burrito",
+      "Category": "Burritos",
+      "HistoricalPriceCents": 499,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    },
+    {
+      "Name": "Orange juice",
+      "Category": "Drinks",
+      "HistoricalPriceCents": null,
+      "Source": "https://github.com/aumbhinc/aumkeeper/issues/866"
+    }
+  ]
+}
