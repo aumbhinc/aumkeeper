@@ -92,6 +92,9 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 		t.Fatal("sign-in email has no verification link")
 	}
 	page("open link", owner, "/auth/verify?token="+token[1])
+	if owner.cookies[handlers.SessionCookie] != "" {
+		t.Fatal("opening the link alone must not start a session")
+	}
 	redirect("confirm email", http.MethodPost, "/auth/verify", url.Values{"token": {token[1]}}, "/onboarding")
 	if owner.cookies[handlers.SessionCookie] == "" {
 		t.Fatal("confirming the link did not start a session")
@@ -146,7 +149,9 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 		"pickup-address": {"12 Main St\r\nSuite 4\r\nPhoenix, AZ"}, "arrival-instructions": {"Use the side door.\r\nShow your order number."},
 	}
 	redirect("save store details", http.MethodPost, "/online-store", details, "/online-store?saved=1")
-	page("reload store details", owner, "/online-store", `value="Golden Path Goods"`, "golden-path-goods", "Suite 4", "(555) 010-0199")
+	page("reload store details", owner, "/online-store", `value="Golden Path Goods"`, `value="golden-path-goods"`,
+		"Tea, snacks and groceries ☕", `value="hello@example.test"`, "12 Main St\r\nSuite 4\r\nPhoenix, AZ",
+		`value="(555) 010-0199"`, "Use the side door.\r\nShow your order number.")
 	redirect("publish store", http.MethodPost, "/online-store", url.Values{"action": {"publish"}}, "/online-store?saved=live")
 	step("store opened")
 
@@ -164,21 +169,29 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	if placed.Code != http.StatusCreated || !strings.Contains(placed.Body.String(), "Order received") {
 		t.Fatalf("place pickup order: status %d", placed.Code)
 	}
+	var lines, qty int
+	var total float64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(oi.*), COALESCE(sum(oi.quantity), 0), o.total FROM orders o
+		JOIN order_items oi ON oi.order_id = o.id
+		JOIN pickup_workflows pw ON pw.order_id = o.id
+		WHERE oi.product_id = $1 GROUP BY o.id`, product).Scan(&lines, &qty, &total); err != nil || lines != 1 || qty != 2 || total != 21.65 {
+		t.Fatalf("pickup order holds %d lines, %d units, total %v (error %v); want 1 line of 2 units, total 21.65 (20.00 plus 8.25%% tax)", lines, qty, total, err)
+	}
 	step("online pickup order")
 
 	// 7. The owner accepts it from the pickup queue.
-	var orderID, version int
-	if err := pool.QueryRow(ctx, `
-		SELECT pw.order_id, pw.version FROM pickup_workflows pw
-		JOIN orders o ON o.id = pw.order_id
-		JOIN workspaces w ON w.id = o.workspace_id
-		WHERE w.name = 'Golden Path Goods'`).Scan(&orderID, &version); err != nil {
-		t.Fatalf("find the pickup order: %v", err)
-	}
 	queue := handlers.PickupQueuePath
-	page("pickup queue", owner, queue, "Ana Lee", "Accept")
-	owner.expect(http.MethodPost, queue+"/"+strconv.Itoa(orderID), url.Values{
-		"action": {"accept"}, "version": {strconv.Itoa(version)}, "event": {"golden-path-accept-1"}, "estimate": {"15"},
+	board := page("pickup queue", owner, queue, "Ana Lee")
+	accept := regexp.MustCompile(`<form method="POST" action="(` + regexp.QuoteMeta(queue) + `/([0-9]+))">\s*` +
+		`<input type="hidden" name="version" value="([0-9]+)"><input type="hidden" name="event" value="([^"]+)">\s*` +
+		`<label>Ready in <input type="number" name="estimate"[^>]*value="([0-9]+)"`).FindStringSubmatch(board)
+	if accept == nil || !strings.Contains(board, `name="action" value="accept"`) {
+		t.Fatal("pickup queue has no Accept form for the new order")
+	}
+	orderID, _ := strconv.Atoi(accept[2])
+	owner.expect(http.MethodPost, accept[1], url.Values{
+		"action": {"accept"}, "version": {accept[3]}, "event": {html.UnescapeString(accept[4])}, "estimate": {accept[5]},
 	}, queue, "", "")
 	var state string
 	if err := pool.QueryRow(ctx, `SELECT stage FROM pickup_workflows WHERE order_id = $1`, orderID).Scan(&state); err != nil || state != "accepted" {
