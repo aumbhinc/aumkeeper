@@ -199,6 +199,15 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	}
 	step("owner accepted")
 
-	t.Logf("golden path: sign-up to first sale %s; whole path %s; steps: %s",
+	summary := fmt.Sprintf("golden path: sign-up to first sale %s; whole path %s; steps: %s",
 		firstSale.Round(time.Millisecond), time.Since(started).Round(time.Millisecond), strings.Join(timings, ", "))
+	t.Log(summary)
+	// CI runs tests without -v, which hides t.Log on a pass, so the timing
+	// also goes to the GitHub Actions job summary when one is available.
+	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644); err == nil {
+			fmt.Fprintf(f, "### Golden path\n\n%s\n", summary)
+			f.Close()
+		}
+	}
 }
