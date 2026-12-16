@@ -265,6 +265,42 @@
       "note": "Cancels a running Aum request (#641). Changes only the execution record; the requester, an owner or an admin."
     },
     {
+      "key": "POST /assistant/objectives",
+      "surface": "route",
+      "route": "POST /assistant/objectives",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Submits a multi-step Aum objective once per Idempotency-Key (#641). Every step runs through the executor as a read or draft tool; nothing is recorded until a person confirms."
+    },
+    {
+      "key": "POST /assistant/objectives/{id}/{action}",
+      "surface": "route",
+      "route": "POST /assistant/objectives/{id}/{action}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Cancels an objective (#641): waiting steps are cancelled and nothing more is dispatched. The requester, an owner or an admin."
+    },
+    {
+      "key": "POST /assistant/objectives/{id}/steps/{ref}/{decision}",
+      "surface": "route",
+      "route": "POST /assistant/objectives/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Approves or rejects a step that waits for a person (#641). The requester, an owner or an admin; this is the person's approval, not Aum's."
+    },
+    {
       "key": "POST /assistant/practice/scan",
       "surface": "route",
       "route": "POST /assistant/practice/scan",

@@ -141,6 +141,13 @@ func main() {
 			log.Println("✅ Postgres connected, schema up to date")
 			app.set(buildRoutes(renderer, pool))
 			log.Println("✅ Services initialized (DB mode)")
+			// Objectives left unfinished by a restart or a crash, and
+			// retries that have come due, are picked up by a worker that
+			// asks the database once a minute and drives nothing while
+			// every objective waits for a person or a later retry (#641).
+			if e := aumEngine.Load(); e != nil {
+				go e.Run(ctx, time.Minute)
+			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
 			// Automatic overdue invoice reminders for businesses that turn
@@ -286,6 +293,10 @@ func cacheControlMiddleware(next http.Handler) http.Handler {
 func buildRoutes(renderer *render.Renderer, pool *pgxpool.Pool) http.Handler {
 	return buildRoutesWithMailer(renderer, pool, mail.FromEnv())
 }
+
+// aumEngine is the objective engine of the routes built last. main starts
+// its worker; tests that build routes never do.
+var aumEngine atomic.Pointer[aumtools.Engine]
 
 func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer mail.Mailer) http.Handler {
 	var staffService *services.StaffService
@@ -832,7 +843,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
-		executor := &aumtools.Executor{Tools: tools, Store: aumtools.NewPGStore(pool)}
+		execStore := aumtools.NewPGStore(pool)
+		executor := &aumtools.Executor{Tools: tools, Store: execStore}
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -842,6 +854,27 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		executions := protectAPI(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeExecution)))
 		mux.Handle("GET /assistant/executions/{key}", executions)
 		mux.Handle("POST /assistant/executions/{key}/{action}", executions)
+		// Multi-step objectives run on that executor (#641). Like cancel
+		// above they stay reachable after the month ends, so a business can
+		// still see, approve or stop its own work. Every step is checked
+		// when it runs, not only at submit: the executor rechecks
+		// membership, and the engine refuses the step if the plan no longer
+		// includes Aum.
+		engine := &aumtools.Engine{
+			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
+			Plans: services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents},
+		}
+		aumEngine.Store(engine)
+		objectives := &handlers.AumObjectivesHandler{Engine: engine}
+		objectiveRoute := func(h http.HandlerFunc) http.Handler {
+			return protectAPI(httpsec.RateLimit(commands, time.Minute, h))
+		}
+		mux.Handle("POST /assistant/objectives", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(objectives.ServeSubmit))))
+		mux.Handle("GET /assistant/objectives/summary", objectiveRoute(objectives.ServeSummary))
+		mux.Handle("GET /assistant/objectives/{id}", objectiveRoute(objectives.ServeObjective))
+		mux.Handle("GET /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
+		mux.Handle("POST /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
+		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
