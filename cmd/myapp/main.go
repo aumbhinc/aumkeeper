@@ -302,6 +302,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
+	var twoFactorService *services.TwoFactorService
 	var teamService *services.TeamService
 	var ownerClaims *services.OwnerClaimService
 	var customerService *services.CustomerService
@@ -352,6 +353,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
+		twoFactorService = services.NewTwoFactorService(repository.NewTwoFactorRepository(repos))
 		billingService = newBillingService(repos).WithMailer(mailer)
 		adminService = services.NewAdminService(repository.NewAdminRepository(repos), config.Location())
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
@@ -376,6 +378,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
+	onboardingHandler.TwoFactor = twoFactorService
 	if orderService != nil {
 		onboardingHandler.TaxRates = orderService
 	}
@@ -963,6 +966,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		auditStore = repository.NewAuditStore(repository.New(pool))
 	}
 	mux.Handle("/data/audit", pages(handlers.NewAuditHandler(renderer, auditStore, config.Location())))
+	// Two-factor sign-in settings (#468). Open when saving is paused, so
+	// nobody is kept from securing their account.
+	twoFactorSettings := pages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
+	mux.Handle(handlers.TwoFactorSettingsPath, twoFactorSettings)
+	mux.Handle(handlers.TwoFactorSettingsPath+"/", twoFactorSettings)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)

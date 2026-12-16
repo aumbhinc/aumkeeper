@@ -88,6 +88,83 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /auth/two-factor",
+      "surface": "form",
+      "route": "/auth/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/setup",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/confirm",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/recovery-codes",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/disable",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/require",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "owner",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "ANY /account/two-factor",
+      "surface": "route",
+      "route": "/account/two-factor",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /auth/start",
       "surface": "form",
       "route": "/auth/",

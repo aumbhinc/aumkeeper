@@ -1,0 +1,75 @@
+{{ define "account_two_factor" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;margin:12px 0 18px}
+.key{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;word-break:break-all;padding:12px;border:1px solid var(--line);border-radius:8px}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "two-factor" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .TwoFactor }}
+<main class="page wide">
+    <a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>
+    {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <h1>Two-factor sign-in</h1>
+        {{ if $v.Required }}<p class="lead"><strong>{{ $v.BusinessName }} requires two-factor sign-in for its owner and admins.</strong> Set it up to keep using AumKeeper.</p>{{ end }}
+
+        {{ if $v.RecoveryCodes }}
+        <h2>Your recovery codes</h2>
+        <p>Each code works once, if you lose your phone. Save them somewhere safe now: they won't be shown again.</p>
+        <div class="codes">{{ range $v.RecoveryCodes }}<span>{{ . }}</span>{{ end }}</div>
+        <a class="btn btn-primary" href="/account/two-factor">I've saved them</a>
+        {{ else if $v.Enabled }}
+        <p class="lead">On. After the email link, AumKeeper asks for a code from your authenticator app. You have {{ $v.CodesLeft }} unused recovery code{{ if ne $v.CodesLeft 1 }}s{{ end }}.</p>
+        <form method="POST" action="/account/two-factor/recovery-codes">
+            <div class="field"><label for="codeNew">Code from your app</label>
+                <input id="codeNew" name="code" type="text" autocomplete="one-time-code" maxlength="16" required></div>
+            <button class="btn" type="submit">Make new recovery codes</button>
+        </form>
+        {{ if not $v.Required }}
+        <form method="POST" action="/account/two-factor/disable">
+            <div class="field"><label for="codeOff">Code from your app</label>
+                <input id="codeOff" name="code" type="text" autocomplete="one-time-code" maxlength="16" required></div>
+            <button class="btn" type="submit">Turn off two-factor sign-in</button>
+        </form>
+        {{ end }}
+        {{ else if $v.SetupKey }}
+        <p class="lead">Add AumKeeper to an authenticator app (such as Google Authenticator, Microsoft Authenticator or 1Password), then enter the 6-digit code it shows.</p>
+        <p><a class="btn" href="{{ $v.SetupURI }}">Open in my authenticator app</a></p>
+        <p>Or add it by hand with this key:</p>
+        <p class="key">{{ $v.SetupKey }}</p>
+        <form method="POST" action="/account/two-factor/confirm">
+            <div class="field"><label for="codeSetup">6-digit code</label>
+                <input id="codeSetup" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autofocus></div>
+            <button class="btn btn-primary" type="submit">Turn on</button>
+        </form>
+        <p>Turning it on signs you out on your other devices.</p>
+        {{ else }}
+        <p class="lead">Add a code from an authenticator app to the email link, so someone who gets into your email still can't open your business.</p>
+        <form method="POST" action="/account/two-factor/setup"><button class="btn btn-primary" type="submit">Set up two-factor sign-in</button></form>
+        {{ end }}
+    </section>
+
+    {{ if $v.IsOwner }}
+    <section class="card">
+        <h2>Require it for {{ $v.BusinessName }}</h2>
+        {{ if $v.BusinessRequires }}
+        <p class="lead">Required. You and every admin must use two-factor sign-in. Members and store PIN sign-ins are not affected.</p>
+        <form method="POST" action="/account/two-factor/require"><input type="hidden" name="on" value="0"><button class="btn" type="submit">Stop requiring it</button></form>
+        {{ else }}
+        <p class="lead">When required, you and every admin must use two-factor sign-in. Admins without it are asked to set it up before they can do anything else.{{ if not $v.Enabled }} Turn it on for yourself first.{{ end }}</p>
+        {{ if $v.Enabled }}<form method="POST" action="/account/two-factor/require"><input type="hidden" name="on" value="1"><button class="btn" type="submit">Require two-factor sign-in</button></form>{{ end }}
+        {{ end }}
+    </section>
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
