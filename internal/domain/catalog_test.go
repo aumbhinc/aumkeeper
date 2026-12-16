@@ -21,7 +21,7 @@ func TestCatalog(t *testing.T) {
 	}{
 		{PlanFree, "Free", TierFree, 0, BillingMonth},
 		{PlanStandard, "Intelligent", TierIntelligent, 6900, BillingMonth},
-		{PlanSpecialist, "Specialist", TierSpecialist, 69000, BillingWeek},
+		{PlanSpecialist, "Specialist", TierSpecialist, 50000, BillingWeek},
 	}
 	for i, w := range want {
 		p := c[i]
@@ -55,9 +55,9 @@ func TestMonthlyCents(t *testing.T) {
 		want int
 	}{
 		{BillingRate{6900, BillingMonth}, 1, 6900},
-		{BillingRate{69000, BillingWeek}, 1, 299000}, // 690 × 52 / 12
-		{BillingRate{69000, BillingWeek}, 2, 598000},
-		{BillingRate{50000, BillingWeek}, 3, 650000}, // legacy weekly Specialist
+		{BillingRate{50000, BillingWeek}, 1, 216667}, // 500 × 52 / 12, rounded to the cent
+		{BillingRate{50000, BillingWeek}, 3, 650000}, // Specialist, three locations
+		{BillingRate{69000, BillingWeek}, 2, 598000}, // a stored $690 weekly rate still normalizes
 		{BillingRate{0, BillingMonth}, 1, 0},
 	} {
 		if got := c.rate.MonthlyCents(c.qty); got != c.want {

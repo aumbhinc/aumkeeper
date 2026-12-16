@@ -160,7 +160,7 @@ var Plans = []PlanOption{
 		},
 	},
 	{
-		Key: PlanSpecialist, Name: "Specialist", Tier: TierSpecialist, Rate: BillingRate{UnitCents: 69000, Interval: BillingWeek}, PerLocation: true,
+		Key: PlanSpecialist, Name: "Specialist", Tier: TierSpecialist, Rate: BillingRate{UnitCents: 50000, Interval: BillingWeek}, PerLocation: true,
 		Summary: "A dedicated product specialist on site at each location.",
 		Includes: []string{
 			"Everything in Intelligent",

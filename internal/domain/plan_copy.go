@@ -10,7 +10,7 @@ import (
 //
 //	Free forever. The first month of Intelligent is included for new
 //	eligible customers. After that, continue on Free or choose Intelligent
-//	at $69/month. Specialist is $690/week. No automatic charges and no
+//	at $69/month. Specialist is $500/week. No automatic charges and no
 //	credit card required. Your business data and manual functions stay.
 //
 // The sentences are built here, next to the plan catalog, and the amounts
@@ -72,7 +72,7 @@ func PublicPlanIncludes(p PlanOption) []string {
 // IntelligentPrice is "$69/month", from the catalog.
 func IntelligentPrice() string { return planPrice(PlanIntelligent) }
 
-// SpecialistPrice is "$690/week", from the catalog.
+// SpecialistPrice is "$500/week", from the catalog.
 func SpecialistPrice() string { return planPrice(PlanSpecialist) }
 
 // OfferAfter says what happens once the included month ends.

@@ -76,7 +76,9 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 			}
 		}
 		// Amounts come only from the catalog: every "$X/month" or "$X/week"
-		// is a catalog price, and no other $69 or $690 is typed.
+		// is a catalog price, no other $69 is typed, and the old $690
+		// Specialist price appears nowhere. ($500 is not checked here: the
+		// sample partial payments on the homepage and Orders page use it.)
 		for _, m := range priceForm.FindAllString(body, -1) {
 			if !allowed[m] {
 				t.Errorf("%s shows %q, which is not a catalog price", name, m)
@@ -131,7 +133,7 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 	}
 	// The canonical sentence, word for word.
 	want := "Free forever. The first month of Intelligent is included for new eligible customers. " +
-		"After that, continue on Free or choose Intelligent at $69/month. Specialist is $690/week. " +
+		"After that, continue on Free or choose Intelligent at $69/month. Specialist is $500/week. " +
 		"No automatic charges and no credit card required. Your business data and manual functions stay."
 	if got := domain.OfferCopy(); got != want {
 		t.Errorf("OfferCopy() = %q, want %q", got, want)
@@ -161,7 +163,7 @@ func TestOfferCopyFollowsTheCatalog(t *testing.T) {
 	domain.Plans = plans
 
 	for name, body := range planCopySurfaces(t) {
-		for _, old := range []string{"$69/month", "$690/week"} {
+		for _, old := range []string{"$69/month", "$500/week"} {
 			if strings.Contains(body, old) {
 				t.Errorf("%s still shows %q after the catalog changed", name, old)
 			}
