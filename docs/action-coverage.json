@@ -2034,6 +2034,28 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects",
+      "surface": "route",
+      "route": "POST /admin/prospects",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/import-delfina",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/import-delfina",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "ANY /admin/feedback",
       "surface": "route",
       "route": "/admin/feedback",
