@@ -153,7 +153,7 @@ func TestOnboardingFlow(t *testing.T) {
 		"industry": {"Retail"}, "teamSize": {"2–10"}, "state": {"Texas"},
 	}
 	rec = do(http.MethodPost, "/onboarding", valid)
-	if loc := rec.Header().Get("Location"); loc != "/dashboard?welcome=1" {
+	if loc := rec.Header().Get("Location"); loc != handlers.BusinessSetupPath {
 		t.Fatalf("create workspace: %d %q\n%s", rec.Code, loc, rec.Body.String())
 	}
 
