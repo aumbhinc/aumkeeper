@@ -277,7 +277,7 @@ func (s *storeSpy) Begin(context.Context, Start) (Execution, bool, error) {
 func TestExecutorRefusesBadInputBeforeRunning(t *testing.T) {
 	r := allTools(t)
 	spy := &storeSpy{}
-	ex := &Executor{Tools: r, Store: spy, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
+	ex := &Executor{Tools: r, Store: spy, Plans: allPlans{}, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
 	actor := Actor{WorkspaceID: 1, UserID: 1, Role: "owner"}
 	for _, name := range r.Names() {
 		for _, in := range []string{`{"unexpected":1}`, `{"workspace_id":2}`, `[]`} {
