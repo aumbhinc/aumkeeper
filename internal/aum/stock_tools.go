@@ -75,7 +75,7 @@ type ReorderListOutput struct {
 // business reads its stock or costs through this tool.
 func StockTools(products ProductLister) []Tool {
 	return []Tool{{
-		Name: ToolReorderList, Tier: TierRead, Rerunnable: true,
+		Name: ToolReorderList, Tier: TierRead, Rerunnable: true, Input: ReorderListInput{},
 		Authorize: func(_ context.Context, a Actor) error {
 			if a.Role == domain.RoleOwner || a.Role == domain.RoleAdmin || a.Role == domain.RoleMember {
 				return nil
