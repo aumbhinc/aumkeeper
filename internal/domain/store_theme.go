@@ -88,9 +88,9 @@ type StoreHero struct {
 // Approved choices. Contrast for each accent is checked in #923 before the
 // storefront template uses it.
 var (
-	StoreAccents         = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
-	StoreTypeScales      = []string{"standard", "large", "compact"}
-	StoreSections = []string{"hero", "pickup", "categories", "products"}
+	StoreAccents    = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
+	StoreTypeScales = []string{"standard", "large", "compact"}
+	StoreSections   = []string{"hero", "pickup", "categories", "products"}
 	// DefaultStoreSections is the order stores had before Studio.
 	DefaultStoreSections = []string{"hero", "pickup", "categories", "products"}
 )

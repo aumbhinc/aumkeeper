@@ -48,8 +48,8 @@ func TestDecodeStoreThemeRefuses(t *testing.T) {
 		`[]`,                                         // not an object
 		`{"accent":"navy"`,
 		`{"sections":"hero,products"}`,
-		`{"sections":["products","hero,pickup"]}`,                           // truncated
-		"{\"hero\":{\"headline\":\"\xff\"}}",         // not UTF-8
+		`{"sections":["products","hero,pickup"]}`, // truncated
+		"{\"hero\":{\"headline\":\"\xff\"}}",      // not UTF-8
 		`{"hero":{"headline":"` + strings.Repeat("x", MaxStoreThemeBytes) + `"}}`, // too large
 	} {
 		if _, err := DecodeStoreTheme([]byte(raw)); !errors.Is(err, ErrInvalidStoreTheme) {
