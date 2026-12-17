@@ -40,6 +40,8 @@ type StoreTheme struct {
 	// categories left out of it (#927). Empty means every category, as
 	// products have them.
 	Categories StoreCategories `json:"categories,omitempty"`
+	// Promo is the store's one promotion banner (#929); see store_promo.go.
+	Promo StorePromo `json:"promo,omitzero"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -168,6 +170,7 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Type = strings.TrimSpace(t.Type)
 	t.Hero.Headline = strings.TrimSpace(t.Hero.Headline)
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
+	t.Promo = t.Promo.trimmed()
 	t.SEO.Title = strings.TrimSpace(t.SEO.Title)
 	t.SEO.Description = strings.TrimSpace(t.SEO.Description)
 	t.Hero.ButtonLabel = strings.TrimSpace(t.Hero.ButtonLabel)
@@ -196,6 +199,9 @@ func (t StoreTheme) Validate() error {
 	}
 	if !plainStoreCopy(t.Hero.Subline, MaxStoreSublineRunes) {
 		return themeError("subline must be plain text of at most %d characters", MaxStoreSublineRunes)
+	}
+	if err := t.Promo.validate(); err != nil {
+		return err
 	}
 	if !plainStoreCopy(t.SEO.Title, MaxStoreSEOTitleRunes) {
 		return themeError("search title must be plain text of at most %d characters", MaxStoreSEOTitleRunes)

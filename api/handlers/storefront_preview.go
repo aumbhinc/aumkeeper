@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"aumkeeper/internal/repository"
 
@@ -90,6 +91,7 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 		// The category list follows the look being shown (#927).
 		allCategories, _ := repository.StoreCategories(r.Context(), db, ws)
 		view.Categories = store.Theme.Categories.Apply(allCategories)
+		view.applyPromo(store.Theme, store, time.Now())
 		if r.URL.Query().Get("draft") == "1" {
 			d, err := repository.LoadStudioDraft(r.Context(), db, ws)
 			if err != nil {
@@ -103,6 +105,7 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 			}
 			view.applyTheme(d.Theme)
 			view.Categories = d.Theme.Categories.Apply(allCategories)
+			view.applyPromo(d.Theme, store, time.Now())
 		}
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {

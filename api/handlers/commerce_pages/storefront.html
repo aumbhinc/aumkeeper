@@ -39,6 +39,7 @@
         {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
     {{ with .NavItems }}<nav class="shop-nav" aria-label="Store menu"><ul>{{ range . }}<li>{{ if .Href }}<a class="commerce-link" href="{{ .Href }}">{{ .Label }}</a>{{ else }}<span>{{ .Label }}</span>{{ end }}</li>{{ end }}</ul></nav>{{ end }}
+    {{ template "shop_promo" . }}
     {{/* Sections in the order the owner chose (Store Studio, issue 921); the
          default order is the page as it was before Studio. */}}
     {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}
@@ -177,4 +178,12 @@ addEventListener("pageshow", function () {
         {{ end }}
     </form>
     {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
+{{ end }}
+{{ define "shop_promo" }}
+    {{ with .Promo }}
+    <section class="commerce-notice shop-promo" aria-label="Promotion">
+        <p><strong>{{ .Text }}</strong>{{ with .Link }} <a class="commerce-link" href="{{ . }}" rel="noopener noreferrer" target="_blank">Learn more</a>{{ end }}</p>
+        {{ if .Scheduled }}<p class="commerce-muted">Customers see this banner from {{ .Starts }} to {{ .Ends }}.</p>{{ end }}
+    </section>
+    {{ end }}
 {{ end }}

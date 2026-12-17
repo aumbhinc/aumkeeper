@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -33,6 +34,8 @@ type storefrontView struct {
 	// the chosen accent, "" for the default.
 	Theme  domain.StoreTheme
 	Accent string
+	// Promo is the promotion banner to show, if any (#929).
+	Promo *storePromoView
 	// TypeScale is the chosen type scale (#924), "" for the standard one.
 	TypeScale string
 	// SEOTitle and SEODescription are the page's <title> and meta
@@ -128,6 +131,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		}
 		// Customers only ever see the published theme.
 		view.applyTheme(store.Theme)
+		view.applyPromo(store.Theme, store, time.Now())
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)

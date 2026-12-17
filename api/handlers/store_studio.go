@@ -275,6 +275,7 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 		// Search text is one line: a textarea's line breaks become spaces.
 		SEO: domain.StoreSEO{Title: oneLine(get("seo_title")), Description: oneLine(get("seo_description"))},
 	}
+	t.Promo = promoFromForm(get)
 	if t.Accent == domain.StoreAccents[0] {
 		t.Accent = "" // the default stays unset
 	}
