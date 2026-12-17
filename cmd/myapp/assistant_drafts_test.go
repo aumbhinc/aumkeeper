@@ -490,6 +490,11 @@ func TestAssistantSaleDrafts(t *testing.T) {
 			rec.DraftHash != payloadHash(first.ID) || rec.Quote != first.Quote {
 			t.Fatalf("audit record = %+v", rec)
 		}
+		// Put back the unit this sale used: the subtests after this one
+		// were written for the stock left before it.
+		if _, err := pool.Exec(ctx, `UPDATE products SET stock_quantity = stock_quantity + 1 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
 	})
 
 	invoiceRows := func() (inv, pay int) {
