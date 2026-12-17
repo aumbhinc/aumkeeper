@@ -296,9 +296,16 @@
         if (res.status === 429) {
           return { kind: "error", retry: true, message: "Too many requests at once. Wait a minute, then try again." };
         }
-        return res.json().catch(function () {
-          return { kind: "error", retry: true, message: "Something went wrong on our side. Your words are still here; try again." };
-        });
+        // A sign-in that ended is redirected to a page (#906): say so
+        // rather than blame a fault, and offer no Try again that would fail.
+        if (res.redirected) {
+          return { kind: "error", message: "Your sign-in has ended. Reload the page and sign in again; your words are still here." };
+        }
+        var fault = { kind: "error", retry: true, message: "Something went wrong on our side. Your words are still here; try again." };
+        // Never show a raw error, or nothing at all (#906).
+        return res.json().then(function (r) {
+          return r && r.kind && (r.message || r.kind !== "error") ? r : fault;
+        }, function () { return fault; });
       }, function () {
         return { kind: "error", retry: true, message: "No connection, or it took too long. Your words are still here; try again." };
       }).then(function (result) {
