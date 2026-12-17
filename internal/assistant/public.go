@@ -170,7 +170,7 @@ func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, page
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:

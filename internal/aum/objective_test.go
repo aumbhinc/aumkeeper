@@ -1165,3 +1165,26 @@ func TestListFilterNormalize(t *testing.T) {
 		}
 	}
 }
+
+// The stalled-worker alert (#960) reads the time of the last completed
+// pass. It is unset until Run starts and moves forward with each pass.
+func TestRunRecordsHeartbeatEachPass(t *testing.T) {
+	r := newRig(t, "x")
+	if !r.eng.LastPass().IsZero() {
+		t.Fatal("LastPass is set before Run starts")
+	}
+	start := r.clock.Now()
+	var seen []time.Time
+	r.eng.Sleep = func(ctx context.Context, d time.Duration) error {
+		seen = append(seen, r.eng.LastPass())
+		if len(seen) == 2 {
+			return context.Canceled
+		}
+		r.clock.Advance(time.Minute)
+		return nil
+	}
+	r.eng.Run(context.Background(), time.Minute)
+	if len(seen) != 2 || !seen[0].Equal(start) || !seen[1].Equal(start.Add(time.Minute)) {
+		t.Fatalf("heartbeats %v, want %v then a minute later", seen, start)
+	}
+}
