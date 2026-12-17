@@ -9,6 +9,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"aumkeeper/internal/aispend"
 )
 
 // ClaudePlanner is the PlanModel backed by the Claude API (#969). It asks
@@ -24,7 +26,7 @@ const DefaultPlannerModel = "claude-opus-5-5"
 
 // NewClaudePlanner builds a planner model. apiKey empty means the SDK's own
 // credential lookup; model empty means DefaultPlannerModel.
-func NewClaudePlanner(apiKey, model string) *ClaudePlanner {
+func NewClaudePlanner(apiKey, model string, extra ...option.RequestOption) *ClaudePlanner {
 	var opts []option.RequestOption
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
@@ -33,11 +35,15 @@ func NewClaudePlanner(apiKey, model string) *ClaudePlanner {
 	if model == "" {
 		model = DefaultPlannerModel
 	}
+	// extra carries the AI spending meter and cap (#905), so a plan's
+	// model call counts against the business like any other.
+	opts = append(opts, extra...)
 	return &ClaudePlanner{client: anthropic.NewClient(opts...), model: model}
 }
 
 // DraftPlan implements PlanModel.
 func (c *ClaudePlanner) DraftPlan(ctx context.Context, req PlanRequest) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "planner")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 4096,

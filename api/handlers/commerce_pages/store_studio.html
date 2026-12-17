@@ -48,6 +48,13 @@
             <span class="commerce-muted">Used for buttons and links on your store. Every choice is easy to read in light and dark mode.</span>
         </label>
         <label class="commerce-field">
+            Text size
+            <select name="type">
+                {{ range .Types }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Your store always uses each customer's own phone or computer font, so pages load fast and look familiar.</span>
+        </label>
+        <label class="commerce-field">
             <span>Headline <span class="commerce-optional">(optional)</span></span>
             <input name="headline" maxlength="80" value="{{ .Draft.Theme.Hero.Headline }}" placeholder="Fresh groceries on Main Street">
         </label>

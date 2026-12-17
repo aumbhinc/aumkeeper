@@ -17,6 +17,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
@@ -122,6 +123,19 @@ func main() {
 			log.Fatalf("❌ invalid DATABASE_URL: %v", err)
 		}
 		defer pool.Close()
+
+		// AI spending caps (#905): every model client below is built with
+		// this guard in front of it. A bad cap setting stops startup.
+		spendCfg, err := aispend.ConfigFromEnv(os.Getenv)
+		if err != nil {
+			log.Fatalf("❌ AI spending settings: %v", err)
+		}
+		spendEnts := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
+		aiSpend = &aispend.Guard{Pool: pool, Config: spendCfg,
+			Tier: func(ctx context.Context, ws domain.Workspace) (domain.Tier, error) {
+				ent, err := spendEnts.For(ctx, ws)
+				return ent.Tier, err
+			}}
 
 		go func() {
 			err := retryUntil(ctx, "database", time.Second, 30*time.Second, func(ctx context.Context) error {
@@ -821,7 +835,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
-		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 		// Aum is part of Intelligent (#730): Free, or the first month,
 		// or a plan, checked on the server for every request. Saved
 		// drafts stay reviewable after the month ends.
@@ -892,7 +906,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// a plan from its catalog only; the engine validates and runs it.
 		// Same plan check and rate limit as POST /assistant/objectives.
 		planner := &aumtools.Planner{
-			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL")),
+			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option()),
 			Tools:   tools,
 			Catalog: aumtools.DefaultPlannerCatalog(),
 		}
@@ -1007,6 +1021,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	billingPage := handlers.NewBillingHandler(renderer, billingService)
 	if pool != nil {
 		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
+		if aiSpend != nil {
+			billingPage.WithAISpend(aiSpend)
+		}
 	}
 	billingHandler := withDeadline(stripeBudget, billingPage)
 	mux.Handle("/billing", pages(billingHandler))
@@ -1127,17 +1144,21 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // newAssistantModel builds the assistant's model; tests swap it for a
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
+
+// aiSpend meters and caps model calls (#905). Set once the database is up;
+// nil (no database) still honours AI_SPEND_KILL.
+var aiSpend *aispend.Guard
 
 // newGuideModel builds the model that drafts field values; tests swap it.
 var newGuideModel = func() handlers.GuideModel {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 // newVisitorModel builds the website helper's model; tests swap it.
 var newVisitorModel = func() assistant.VisitorModel {
-	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

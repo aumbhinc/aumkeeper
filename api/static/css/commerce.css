@@ -222,7 +222,11 @@ legend { padding: 0; font-weight: 650; }
     font-size: 1.375rem;
     font-weight: 600;
 }
-.commerce-product-info { display: grid; gap: 3px; }
+.commerce-product-info { display: grid; gap: 3px; min-width: 0; }
+/* Phone cards (issue 895): a long product name wraps between words and is
+   hyphenated where the browser can, instead of breaking mid-word at any
+   letter; only a single word too long for the line is split. */
+.commerce-product h3 { overflow-wrap: break-word; hyphens: auto; }
 .commerce-product h3, .commerce-product strong { font-size: inherit; font-weight: 600; }
 .commerce-product .commerce-quantity { width: 9rem; align-self: center; }
 .commerce-product .commerce-quantity:has(.is-empty) { width: 4.5rem; }
@@ -432,3 +436,16 @@ body[data-accent="charcoal"] {
     --commerce-tint: var(--store-charcoal-soft);
     --commerce-focus: var(--store-charcoal);
 }
+
+/* Store Studio type scales (issue 924). Always the system font
+   (docs/type-and-layout.md); set on <html> by storefront.html. Large scales
+   every rem size, so the customer's own text-size setting still applies.
+   Compact tightens headings only: body text and inputs keep their size, so
+   nothing drops under 16px and phones don't zoom into fields. */
+html[data-type="large"] { font-size: 112.5%; }
+html[data-type="compact"] h1,
+html[data-type="compact"] .commerce-shop-head h1 { font-size: clamp(1.375rem, 5vw, 1.875rem); }
+html[data-type="compact"] h2,
+html[data-type="compact"] .shop-intro h2 { font-size: 1.125rem; }
+html[data-type="compact"] h3 { font-size: 1rem; }
+html[data-type="compact"] .commerce-page { gap: 12px; }

@@ -2589,6 +2589,18 @@
       "note": "Changes an approved target on purpose, with a reason that is recorded."
     },
     {
+      "key": "POST /billing/ai-cap",
+      "surface": "form",
+      "route": "/billing/",
+      "job": "account-and-data",
+      "service": "handlers.BillingHandler",
+      "permission": "owner-admin",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner's own monthly AI spending cap (#905). Spending limits are the owner's decision, never Aum's."
+    },
+    {
       "key": "POST /online-store/design",
       "surface": "form",
       "route": "POST /online-store/design",
