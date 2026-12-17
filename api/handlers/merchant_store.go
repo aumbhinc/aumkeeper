@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/mail"
@@ -43,6 +44,9 @@ type merchantStoreView struct {
 	PickupStatus string
 	PickupError  string
 	Today        string
+	// Scheduled pickup times (#531).
+	SlotMinutes, SlotCapacity int
+	SlotSummary               string
 	repository.Storefront
 }
 
@@ -57,6 +61,7 @@ type pickupDayRow struct {
 var pickupErrors = map[string]string{
 	"hours":   "Check the pickup hours: enter both an opening and a closing time for each day you take orders, and prep and last-order times of 0 to 720 minutes.",
 	"closure": "Choose a date for the closed day, and keep its note to 120 characters.",
+	"slots":   "Check the pickup times: a time length of 5 to 240 minutes and 1 to 100 orders per time, or leave the length blank to let customers order without choosing a time.",
 }
 
 // parsePickupHours reads the weekly hours form. A day with both times
@@ -126,6 +131,7 @@ var onlineStoreNotices = map[string]string{
 	"branding": "Store branding saved.",
 	"pickup":   "Pickup hours saved.",
 	"closure":  "Closed days saved.",
+	"slots":    "Pickup times saved. Orders already placed keep their times.",
 	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
 	"resumed":  "Pickup orders are on again.",
 }
@@ -351,6 +357,19 @@ func fillPickupSettings(ctx context.Context, db repository.CommerceDB, view *mer
 		view.PickupDays = append(view.PickupDays, row)
 	}
 	view.Today = now.In(sched.Location).Format(time.DateOnly)
+	open, cfg, err := repository.OpenPickupSlots(ctx, db, view.Storefront, now)
+	if err != nil {
+		return err
+	}
+	view.SlotMinutes, view.SlotCapacity = cfg.SlotMinutes, cfg.Capacity
+	switch {
+	case !cfg.Enabled():
+		view.SlotSummary = "Customers do not choose a pickup time."
+	case len(sched.Hours) == 0:
+		view.SlotSummary = "Add pickup hours above for these settings to apply. Until then customers do not choose a pickup time."
+	default:
+		view.SlotSummary = fmt.Sprintf("Customers can choose from %d open pickup times in the next %d days (at most %d orders each).", len(open), domain.PickupSlotHorizonDays, cfg.Capacity)
+	}
 	switch a := sched.At(now); {
 	case a.Open && a.HoursSet:
 		view.PickupStatus = "Customers can place pickup orders now."
@@ -387,6 +406,14 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 			err = repository.SavePickupSchedule(r.Context(), beginner, ws, hours, prep, cutoff)
 		}
 		saved, problem = "pickup", "hours"
+	case "pickup-slots":
+		minutes, capacity, valid := parsePickupSlots(r.PostForm)
+		if !valid {
+			err = repository.ErrPickupSchedule
+		} else {
+			err = repository.SavePickupSlots(r.Context(), beginner, ws, minutes, capacity)
+		}
+		saved, problem = "slots", "slots"
 	case "pickup-closure-add", "pickup-closure-remove":
 		err = repository.SetPickupClosure(r.Context(), beginner, ws, r.PostForm.Get("day"), r.PostForm.Get("note"), action == "pickup-closure-remove")
 		saved, problem = "closure", "closure"
@@ -406,4 +433,25 @@ func handlePickupSettings(w http.ResponseWriter, r *http.Request, db repository.
 		log.Printf("pickup settings workspace=%d action=%s by user=%d", ws, action, actor.ID)
 		http.Redirect(w, r, "/online-store?saved="+saved+"#pickup", http.StatusSeeOther)
 	}
+}
+
+// parsePickupSlots reads the pickup times form. A blank length turns
+// scheduled pickup off; otherwise the length is 5 to 240 minutes and the
+// capacity 1 to 100 orders.
+func parsePickupSlots(form map[string][]string) (minutes, capacity int, ok bool) {
+	get := func(k string) string {
+		if v := form[k]; len(v) > 0 {
+			return strings.TrimSpace(v[0])
+		}
+		return ""
+	}
+	if get("slot-minutes") == "" {
+		return 0, 0, true
+	}
+	minutes, err1 := strconv.Atoi(get("slot-minutes"))
+	capacity, err2 := strconv.Atoi(get("slot-capacity"))
+	if err1 != nil || err2 != nil || minutes < 5 || minutes > 240 || capacity < 1 || capacity > 100 {
+		return 0, 0, false
+	}
+	return minutes, capacity, true
 }
