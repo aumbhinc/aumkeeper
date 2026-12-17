@@ -44,7 +44,11 @@ func TestStorefrontSEOOwnTextIsEscaped(t *testing.T) {
 		Description: `Order ahead & pick up. It's fresh.`,
 	}})
 	page := renderStorefront(t, v)
-	if strings.Contains(page, "Mi Tienda | Online store") || strings.Contains(page, "Fallback blurb zq") {
+	// The store description still shows in the page body; only the search
+	// title and description in the head are replaced.
+	if strings.Contains(page, "Mi Tienda | Online store") ||
+		strings.Contains(page, `name="description" content="Fallback blurb zq"`) ||
+		strings.Contains(page, `og:description" content="Fallback blurb zq"`) {
 		t.Error("the owner's text must replace the fallbacks")
 	}
 	if !strings.Contains(page, "<title>Tamales &amp; &#34;atole&#34;</title>") {
