@@ -875,6 +875,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return protectAPI(httpsec.RateLimit(commands, time.Minute, h))
 		}
 		mux.Handle("POST /assistant/objectives", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(objectives.ServeSubmit))))
+		mux.Handle("GET /assistant/objectives", objectiveRoute(objectives.ServeList))
 		mux.Handle("GET /assistant/objectives/summary", objectiveRoute(objectives.ServeSummary))
 		mux.Handle("GET /assistant/objectives/{id}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("GET /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
