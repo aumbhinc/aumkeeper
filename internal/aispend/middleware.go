@@ -1,0 +1,163 @@
+package aispend
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+// imageTokens is what one image is assumed to cost before the call: the
+// provider resizes large images to about 1.15 megapixels, about 1,600
+// tokens, so this is an upper bound for one image.
+const imageTokens = 1600
+
+// maxBody is the most of a request or response the guard reads.
+const maxBody = 32 << 20
+
+// Option returns the client option that puts g in front of every model
+// call. A nil Guard still honours AI_SPEND_KILL, so the platform stop works
+// even where no database is configured.
+func (g *Guard) Option() option.RequestOption {
+	return option.WithMiddleware(g.middleware)
+}
+
+func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	if g == nil {
+		if os.Getenv("AI_SPEND_KILL") == "1" {
+			return nil, &LimitError{Message: msgPlatform, Platform: true}
+		}
+		return next(req)
+	}
+	// Only message creation is billed; token counting and the like pass.
+	if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/messages") {
+		return next(req)
+	}
+	body, err := readBody(req)
+	if err != nil {
+		return nil, err
+	}
+	model, estimate := g.estimate(body)
+	ctx := req.Context()
+	_, feature := scope(ctx)
+	id, err := g.Reserve(ctx, feature, model, estimate)
+	if err != nil {
+		return nil, err
+	}
+	// Settling must happen even if the caller gave up.
+	after := context.WithoutCancel(ctx)
+	resp, err := next(req)
+	if err != nil || resp == nil || resp.StatusCode >= 300 {
+		if rerr := g.Release(after, id); rerr != nil {
+			log.Printf("⚠️ aispend release %d: %v", id, rerr)
+		}
+		return resp, err
+	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		// A stream's usage arrives at its end; charge the reservation.
+		if serr := g.settleEstimate(after, id, model, estimate); serr != nil {
+			log.Printf("⚠️ aispend settle %d: %v", id, serr)
+		}
+		return resp, nil
+	}
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	var answer struct {
+		Model string `json:"model"`
+		Usage struct {
+			In          int64 `json:"input_tokens"`
+			Out         int64 `json:"output_tokens"`
+			CacheCreate int64 `json:"cache_creation_input_tokens"`
+			CacheRead   int64 `json:"cache_read_input_tokens"`
+		} `json:"usage"`
+	}
+	if rerr != nil || json.Unmarshal(raw, &answer) != nil || (answer.Usage.In == 0 && answer.Usage.Out == 0) {
+		// Billed but unreadable: keep the worst case.
+		if serr := g.settleEstimate(after, id, model, estimate); serr != nil {
+			log.Printf("⚠️ aispend settle %d: %v", id, serr)
+		}
+		return resp, nil
+	}
+	if answer.Model != "" {
+		model = answer.Model
+	}
+	u := answer.Usage
+	// Cache reads and writes are priced as plain input: never cheaper.
+	if serr := g.Settle(after, id, model, u.In+u.CacheCreate+u.CacheRead, u.Out); serr != nil {
+		log.Printf("⚠️ aispend settle %d: %v", id, serr)
+	}
+	return resp, nil
+}
+
+// settleEstimate settles a reservation at its own amount.
+func (g *Guard) settleEstimate(ctx context.Context, id int64, model string, estimate int64) error {
+	_, err := g.Pool.Exec(ctx, `UPDATE ai_spend_events SET status = 'settled', model = $2,
+		cost_millicents = reserved_millicents, settled_at = now() WHERE id = $1 AND status = 'reserved'`, id, clip(model, 80))
+	return err
+}
+
+// readBody reads the request body and puts it back for the next handler.
+func readBody(req *http.Request) ([]byte, error) {
+	if req.Body == nil {
+		return nil, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(req.Body, maxBody))
+	req.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	req.Body = io.NopCloser(bytes.NewReader(b))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+	req.ContentLength = int64(len(b))
+	return b, nil
+}
+
+// estimate is the worst-case cost of a request body, in millicents: its
+// text at about 3 bytes a token, each image at imageTokens, and max_tokens
+// of output, at the model's price.
+func (g *Guard) estimate(body []byte) (string, int64) {
+	var req struct {
+		Model     string `json:"model"`
+		MaxTokens int64  `json:"max_tokens"`
+	}
+	_ = json.Unmarshal(body, &req)
+	var tree any
+	textBytes, images := int64(len(body)), int64(0)
+	if json.Unmarshal(body, &tree) == nil {
+		walkImages(tree, &textBytes, &images)
+	}
+	in := (textBytes+2)/3 + images*imageTokens
+	out := req.MaxTokens
+	if out <= 0 {
+		out = 4096
+	}
+	return req.Model, g.Config.Prices.For(req.Model).Millicents(in, out)
+}
+
+// walkImages finds base64 sources, takes their bytes out of the text count
+// and counts them as images.
+func walkImages(v any, textBytes, images *int64) {
+	switch x := v.(type) {
+	case map[string]any:
+		if t, _ := x["type"].(string); t == "base64" {
+			if d, ok := x["data"].(string); ok {
+				*textBytes -= int64(len(d))
+				*images++
+			}
+		}
+		for _, c := range x {
+			walkImages(c, textBytes, images)
+		}
+	case []any:
+		for _, c := range x {
+			walkImages(c, textBytes, images)
+		}
+	}
+}
