@@ -147,6 +147,19 @@ func (s *PGStore) Access(ctx context.Context, workspaceID, userID int, tool stri
 	return id, err
 }
 
+// Refused records, on the grant's audit trail, that userID was turned away
+// from tool in the workspace because no live grant names it there (#914).
+// It is written against the newest grant of theirs in that workspace that
+// named tool, which by then is revoked or expired; with no such grant
+// there is nothing to record. It never writes outside the workspace.
+func (s *PGStore) Refused(ctx context.Context, workspaceID, userID int, tool string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO aum_access_events (grant_id, workspace_id, actor_id, event, tool)
+		SELECT id, workspace_id, specialist_id, 'refused', $3 FROM aum_access_grants
+		WHERE workspace_id = $1 AND specialist_id = $2 AND $3 = ANY(tools)
+		ORDER BY id DESC LIMIT 1`, workspaceID, userID, tool)
+	return err
+}
+
 // GrantAccess implements Store.
 func (s *PGStore) GrantAccess(ctx context.Context, workspaceID, ownerID int, g Grant) (Grant, error) {
 	tx, err := s.Pool.Begin(ctx)

@@ -40,7 +40,8 @@ type TeamRepository interface {
 	// workspace. ErrNotFound for an unknown, used or expired invitation;
 	// ErrAlreadyMember if that user already belongs to a workspace.
 	AcceptInvite(ctx context.Context, hash []byte, now time.Time) (userID int, err error)
-	// RemoveMember takes someone out of the workspace, signs them out and
+	// RemoveMember takes someone out of the workspace, ends their sessions
+	// there (not those pinned to another business they belong to) and
 	// cancels the open invitations they sent. SetMemberRole changes their
 	// role, cancelling those invitations if they stop being an admin.
 	// Both check actorID's current role: owners manage admins and members,
@@ -340,7 +341,13 @@ func (r *teamRepository) RemoveMember(ctx context.Context, workspaceID, actorID,
 	if err := cancelInvitesFrom(ctx, tx, workspaceID, userID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
+	// End the sessions open on this business, and any not yet pinned to
+	// one, which could otherwise still open it (#547). Sessions pinned to
+	// another business the person belongs to are left alone (#541).
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM sessions
+		WHERE user_id = $1 AND (workspace_id = $2 OR workspace_id IS NULL)
+	`, userID, workspaceID); err != nil {
 		return fmt.Errorf("sign out removed member: %w", err)
 	}
 	return tx.Commit(ctx)

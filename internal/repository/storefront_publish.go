@@ -71,6 +71,9 @@ func PublishStudioDraft(ctx context.Context, db txBeginner, workspaceID int, act
 	if err != nil {
 		return StoreVersion{}, err
 	}
+	if err := publishStudioHeroImage(ctx, tx, workspaceID); err != nil {
+		return StoreVersion{}, err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM storefront_studio_drafts WHERE workspace_id = $1`, workspaceID); err != nil {
 		return StoreVersion{}, err
 	}

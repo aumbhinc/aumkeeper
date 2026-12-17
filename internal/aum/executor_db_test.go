@@ -132,7 +132,9 @@ func (f *fixture) executor(t *testing.T, extra ...Tool) *Executor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Executor{Tools: r, Store: f.store}
+	// Every business here has Aum; plan checks are tested with their own
+	// PlanCheck (dispatch_policy_db_test.go).
+	return &Executor{Tools: r, Store: f.store, Plans: allPlans{}}
 }
 
 func (f *fixture) count(t *testing.T, query string, args ...any) int {
