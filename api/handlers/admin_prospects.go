@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +65,8 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			prospectPage(w, prospectListTmpl, map[string]any{"Rows": rows, "Msg": r.URL.Query().Get("msg")})
+			deleg, _ := repository.AdminDelegations(r.Context(), pool)
+			prospectPage(w, prospectListTmpl, map[string]any{"Delegations": deleg, "Rows": rows, "Msg": r.URL.Query().Get("msg")})
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/prospects":
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 			if err := r.ParseForm(); err != nil {
@@ -112,6 +114,15 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 			}
 			prospectPage(w, prospectPreviewTmpl, p)
 		case r.Method == http.MethodGet && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/edit":
+			unclaimed, scopes, err := repository.ProspectAccess(r.Context(), pool, id)
+			if errors.Is(err, repository.ErrNotProspect) {
+				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			p, hours, items, err := repository.ProspectForEdit(r.Context(), pool, id)
 			if errors.Is(err, repository.ErrNotProspect) {
 				http.NotFound(w, r)
@@ -139,7 +150,9 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				}
 			}
 			cl, _ := repository.OwnerClaimStatuses(r.Context(), pool, id, time.Now())
-			prospectPage(w, prospectEditTmpl, map[string]any{"Claims": cl, "CanClaim": claims != nil, "P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
+			canInfo, canCatalog := unclaimed || slices.Contains(scopes, "info"), unclaimed || slices.Contains(scopes, "catalog")
+			prospectPage(w, prospectEditTmpl, map[string]any{"Claims": cl, "CanClaim": claims != nil && unclaimed, "Delegated": !unclaimed,
+				"CanInfo": canInfo, "CanCatalog": canCatalog, "P": p, "Days": days, "Items": rows, "Msg": r.URL.Query().Get("msg")})
 		case r.Method == http.MethodPost && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/info":
 			r.Body = http.MaxBytesReader(w, r.Body, 16384)
 			if err := r.ParseForm(); err != nil {
@@ -263,6 +276,8 @@ var prospectListTmpl = template.Must(template.New("l").Parse(`<!doctype html><ht
 <a href="/admin/prospects/{{.ID}}/preview">Open private preview</a> ·
 <a href="/admin/prospects/{{.ID}}/edit">Edit</a>
 <form method="post" action="/admin/prospects/{{.ID}}/import-delfina"><button>Import Delfina's Kitchen draft</button></form></li>{{else}}<li>None yet.</li>{{end}}</ul>
+{{if .Delegations}}<h2>Owner-granted support access</h2><ul>{{range .Delegations}}<li>{{.Name}} · {{range .Scopes}}{{.}} {{end}}· until {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC
+<a href="/admin/prospects/{{.WorkspaceID}}/edit">Open</a></li>{{end}}</ul>{{end}}
 <h2>Create</h2><form method="post" action="/admin/prospects">
 <label>Name<input name="name" required maxlength="120"></label>
 <label>Address<input name="address" required maxlength="320"></label>
@@ -284,7 +299,8 @@ var prospectPreviewTmpl = template.Must(template.New("p").Parse(`<!doctype html>
 var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Edit unclaimed business</title>` + prospectStyle + `
 <p class="note">Private. Nothing here publishes the business or takes orders. <a href="/admin/prospects">Back</a> · <a href="/admin/prospects/{{.P.ID}}/preview">Private preview</a></p>
 <h1>Edit {{.P.Name}}</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
-<form method="post" action="/admin/prospects/{{.P.ID}}/info">
+{{if .Delegated}}<p class="note">Owner-granted support access. Publishing, selling prices, the store switch and orders are not available here.</p>{{end}}
+{{if .CanInfo}}<form method="post" action="/admin/prospects/{{.P.ID}}/info">
 <label>Name<input name="name" required maxlength="120" value="{{.P.Name}}"></label>
 <label>Address<input name="address" required maxlength="320" value="{{.P.Address}}"></label>
 <label>Phone<input name="phone" maxlength="40" value="{{.P.Phone}}"></label>
@@ -293,7 +309,7 @@ var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><ht
 <h2>Opening hours</h2><p class="note">Leave both times blank for a closed day.</p>
 {{range .Days}}<label>{{.Name}} opens<input type="time" name="opens-{{.Weekday}}" value="{{.Opens}}"></label>
 <label>{{.Name}} closes<input type="time" name="closes-{{.Weekday}}" value="{{.Closes}}"></label>
-{{end}}<button>Save business and hours</button></form>
+{{end}}<button>Save business and hours</button></form>{{end}}
 {{if .CanClaim}}<h2>Hand over to the owner</h2>
 <p class="note">The owner gets a one-time link by email. You never see the link. Status only below.</p>
 {{range .Claims}}<p>{{.Email}} · sent {{.CreatedAt.Format "2006-01-02 15:04"}} UTC · expires {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC ·
@@ -304,7 +320,7 @@ var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><ht
 <label><input type="checkbox" name="confirm" value="yes" required style="width:auto;min-height:24px"> I confirm: send the email to this address now</label>
 <button>Send owner claim email</button></form>
 <form method="post" action="/admin/prospects/{{.P.ID}}/claim/revoke"><button>Revoke open claim</button></form>{{end}}
-<h2>Menu items</h2><p class="note">Reference prices are unconfirmed history, never a selling price. Items stay unpublished.</p>
+{{if .CanCatalog}}<h2>Menu items</h2><p class="note">Reference prices are unconfirmed history, never a selling price. Items stay unpublished.</p>
 {{range .Items}}<form method="post" action="/admin/prospects/{{$.P.ID}}/items/{{.ProductID}}/edit">
 <label>Name<input name="name" required maxlength="120" value="{{.Name}}"></label>
 <label>Category<input name="category" maxlength="64" value="{{.Category}}"></label>
@@ -312,4 +328,9 @@ var prospectEditTmpl = template.Must(template.New("e").Parse(`<!doctype html><ht
 <label>Unconfirmed reference price (dollars)<input name="price" inputmode="decimal" maxlength="10" value="{{.Price}}"></label>
 <button>Save item</button></form>
 <form method="post" action="/admin/prospects/{{$.P.ID}}/items/{{.ProductID}}/remove"><button>Remove item</button></form><hr>
-{{else}}<p>No menu items.</p>{{end}}</body></html>`))
+{{else}}<p>No menu items.</p>{{end}}{{end}}</body></html>`))
+
+// mustProspectTemplate wraps body in the shared private-page shell.
+func mustProspectTemplate(body string) *template.Template {
+	return template.Must(template.New("p").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Support access</title>` + prospectStyle + body + `</body></html>`))
+}

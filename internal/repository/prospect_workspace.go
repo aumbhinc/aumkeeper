@@ -165,7 +165,7 @@ func PreviewProspect(ctx context.Context, pool *pgxpool.Pool, admin string, ws i
 	err := pool.QueryRow(ctx, `
 		SELECT w.name, COALESCE(s.pickup_address,''), COALESCE(s.public_phone,''), w.time_zone
 		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
-		WHERE w.id=$1 AND w.unclaimed`, ws).Scan(&p.Name, &p.Address, &p.Phone, &p.TimeZone)
+		WHERE w.id=$1 AND (w.unclaimed OR `+anyDelegation+`)`, ws).Scan(&p.Name, &p.Address, &p.Phone, &p.TimeZone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotProspect
 	}
