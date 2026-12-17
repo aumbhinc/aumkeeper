@@ -639,6 +639,57 @@ func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, o
 	if err == nil {
 		log.Printf("💵 plan order %d activated by %s: workspace %d paid through %s",
 			o.ID, admin.Email, o.WorkspaceID, through.Format("2006-01-02"))
+		s.sendReceipt(ctx, o, periods, through)
 	}
 	return o, through, err
+}
+
+// ReceiptAmountCents is what was collected for an activated order: the
+// start fee for a launch offer, otherwise the periods paid for.
+func ReceiptAmountCents(o domain.PlanOrder, periods int) int {
+	if o.LaunchOffer {
+		return o.StartFeeCents
+	}
+	return o.Rate.TotalCents(o.Locations) * max(1, periods)
+}
+
+// sendReceipt emails the owner who placed the order a receipt once staff
+// record its payment. Failures are only logged: the payment is recorded
+// either way.
+func (s *BillingService) sendReceipt(ctx context.Context, o domain.PlanOrder, periods int, through time.Time) {
+	if s.mail == nil || strings.TrimSpace(o.CreatedByEmail) == "" {
+		return
+	}
+	plan, ok := domain.PlanByKey(o.Plan)
+	name := o.Plan
+	if ok {
+		name = plan.Name
+	}
+	amount := render.USD(domain.Dollars(int64(ReceiptAmountCents(o, periods))))
+	body := fmt.Sprintf(`Payment received. Thank you.
+
+Invoice:       %s
+Business:      %s
+Plan:          %s
+Locations:     %d
+Amount paid:   %s
+Active until:  %s (inclusive)
+
+Your plan is active now. See it on your billing page:
+%s/billing
+
+Questions? Reply to this email.
+`, InvoiceNumber(o), o.WorkspaceName, name, o.Locations, amount,
+		through.Format("2 Jan 2006"), s.cfg.BaseURL)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyTimeout)
+	defer cancel()
+	if err := s.mail.Send(mctx, mailer.Message{
+		To:       o.CreatedByEmail,
+		Subject:  fmt.Sprintf("Receipt for %s: %s paid, AumKeeper %s", InvoiceNumber(o), amount, name),
+		Body:     body,
+		FromName: "AumKeeper",
+		ReplyTo:  s.cfg.SalesEmail,
+	}); err != nil {
+		log.Printf("❌ plan order %d: receipt email failed: %v", o.ID, err)
+	}
 }
