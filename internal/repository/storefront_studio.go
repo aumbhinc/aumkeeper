@@ -80,16 +80,8 @@ func SaveStudioDraft(ctx context.Context, db StorefrontQueryer, workspaceID int,
 	if workspaceID <= 0 || baseRevision < 0 {
 		return StudioDraft{}, errors.New("invalid store draft request")
 	}
-	if err := theme.Validate(); err != nil {
-		return StudioDraft{}, err
-	}
-	raw, err := json.Marshal(theme)
+	raw, err := marshalTheme(theme)
 	if err != nil {
-		return StudioDraft{}, err
-	}
-	// Re-read what we store through the same strict decoder, so nothing
-	// reaches the table that would not load again.
-	if _, err := domain.DecodeStoreTheme(raw); err != nil {
 		return StudioDraft{}, err
 	}
 	var by *int64
@@ -105,13 +97,13 @@ func SaveStudioDraft(ctx context.Context, db StorefrontQueryer, workspaceID int,
 			INSERT INTO storefront_studio_drafts (workspace_id, theme, revision, updated_by, updated_at)
 			SELECT s.workspace_id, $2, 1, $3, now() FROM storefronts s WHERE s.workspace_id = $1
 			ON CONFLICT (workspace_id) DO NOTHING
-			RETURNING revision`, workspaceID, string(raw), by).Scan(&revision)
+			RETURNING revision`, workspaceID, raw, by).Scan(&revision)
 	} else {
 		err = db.QueryRow(ctx, `
 			UPDATE storefront_studio_drafts
 			SET theme = $2, revision = revision + 1, updated_by = $3, updated_at = now()
 			WHERE workspace_id = $1 AND revision = $4
-			RETURNING revision`, workspaceID, string(raw), by, baseRevision).Scan(&revision)
+			RETURNING revision`, workspaceID, raw, by, baseRevision).Scan(&revision)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, serr := OwnerStorefront(ctx, db, workspaceID); errors.Is(serr, pgx.ErrNoRows) {
@@ -133,4 +125,21 @@ func DiscardStudioDraft(ctx context.Context, db CommerceDB, workspaceID int) err
 	}
 	_, err := db.Exec(ctx, `DELETE FROM storefront_studio_drafts WHERE workspace_id = $1`, workspaceID)
 	return err
+}
+
+// marshalTheme validates theme and returns the JSON to store. What is
+// stored is re-read through the same strict decoder, so nothing reaches a
+// table that would not load again.
+func marshalTheme(theme domain.StoreTheme) (string, error) {
+	if err := theme.Validate(); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(theme)
+	if err != nil {
+		return "", err
+	}
+	if _, err := domain.DecodeStoreTheme(b); err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
