@@ -518,6 +518,8 @@ type DashboardLifecycle struct {
 }
 
 type DashboardView struct {
+	// BusinessSetUp is set when the workspace has its time zone (#940).
+	BusinessSetUp    bool
 	Lifecycle        *DashboardLifecycle
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
