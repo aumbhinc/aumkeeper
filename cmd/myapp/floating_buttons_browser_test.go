@@ -191,7 +191,13 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 						})
 					}
 					acts = append(acts, mark("loaded"))
-					acts = append(acts, sc.Steps...)
+					if store && len(sc.Steps) > 0 {
+						// The suite's chromedp.Submit steps hang in this test, so
+						// the storefront flow is driven with requestSubmit here.
+						acts = append(acts, storeFlow(base, sc.Name)...)
+					} else {
+						acts = append(acts, sc.Steps...)
+					}
 					acts = append(acts,
 						mark("steps done"),
 						chromedp.WaitReady("body"),
@@ -267,4 +273,37 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	close(jobs)
 	wg.Wait()
+}
+
+// storeFlow puts one item in the cart and, for the later screens, goes on
+// to checkout and places a pickup order, using the page's own forms.
+func storeFlow(base, name string) []chromedp.Action {
+	send := func(js string) []chromedp.Action {
+		return []chromedp.Action{
+			chromedp.Evaluate(js, nil),
+			chromedp.Sleep(1500 * time.Millisecond),
+			chromedp.WaitReady("body"),
+		}
+	}
+	acts := send(`(() => {
+	  const f = document.querySelector("form.commerce-stack");
+	  f.querySelector("input[data-cents]").value = "1";
+	  f.requestSubmit();
+	  return true;
+	})()`)
+	if name == "store-cart" {
+		return acts
+	}
+	acts = append(acts, chromedp.Navigate(base+"/shop/corner-shop/cart/checkout"), chromedp.WaitReady("body"))
+	if name == "store-checkout" {
+		return acts
+	}
+	return append(acts, send(`(() => {
+	  const f = document.querySelector("form[method=post]");
+	  f.querySelector("input[name=name]").value = "Pat Example";
+	  f.querySelector("input[name=email]").value = "pat@example.test";
+	  f.querySelector("input[name=phone]").value = "555-0100";
+	  f.requestSubmit();
+	  return true;
+	})()`)...)
 }
