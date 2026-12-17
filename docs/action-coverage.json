@@ -406,11 +406,11 @@
       "route": "POST /assistant/product-photo",
       "job": "signup-to-first-sale",
       "service": "assistant.Claude",
-      "permission": "signed-in",
+      "permission": "member",
       "status": "supported",
       "tool": "product_photo",
       "autonomy": "draft-approve",
-      "note": "Drafts product fields from a photo; a person saves them on the add product form."
+      "note": "Drafts product fields from a photo for owners, admins and members (#962); a person saves them on the add product form."
     },
     {
       "key": "POST /dashboard/first-run/dismiss",
