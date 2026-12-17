@@ -102,3 +102,40 @@ func TestPlaceOrderSendsInvoice(t *testing.T) {
 func render2(cents int) string {
 	return render.USD(domain.Dollars(int64(cents)))
 }
+
+func (r *invoiceRepo) ActivateOrder(_ context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	o := domain.PlanOrder{ID: orderID, WorkspaceName: "G Mart", Plan: domain.PlanStandard, Locations: 1,
+		Rate: domain.BillingRate{UnitCents: 6900, Interval: domain.BillingMonth}, Status: "activated",
+		CreatedByEmail: "owner@shop.test", PeriodsPaid: periods, ActivatedBy: by}
+	return o, today.AddDate(0, periods, -1), nil
+}
+
+// #938: recording a payment sends the owner a receipt for that invoice
+// with the amount collected and the paid-through day.
+func TestActivateOrderSendsReceipt(t *testing.T) {
+	box := &invoiceMail{}
+	svc := NewBillingService(&invoiceRepo{}, nil,
+		BillingConfig{BaseURL: "https://app.test", SalesEmail: "sales@aumkeeper.test"}).WithMailer(box)
+	svc.now = func() time.Time { return time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC) }
+	if _, _, err := svc.ActivateOrder(context.Background(), domain.User{Email: "staff@aumkeeper.test"}, 42, 3, domain.BillingMonth); err != nil {
+		t.Fatal(err)
+	}
+	if len(box.sent) != 1 || box.sent[0].To != "owner@shop.test" {
+		t.Fatalf("sent %+v, want one receipt to the owner", box.sent)
+	}
+	r := box.sent[0]
+	for _, want := range []string{"Invoice:       AK-000042", "Amount paid:   $207.00", "Active until:  15 Mar 2027", "https://app.test/billing"} {
+		if !strings.Contains(r.Body, want) {
+			t.Errorf("receipt lacks %q:\n%s", want, r.Body)
+		}
+	}
+	if !strings.Contains(r.Subject, "AK-000042") || !strings.Contains(r.Subject, "$207.00") {
+		t.Errorf("subject = %q", r.Subject)
+	}
+	if _, _, err := svc.ActivateOrder(context.Background(), domain.User{}, 42, 0, domain.BillingMonth); err == nil {
+		t.Error("0 periods accepted")
+	}
+	if len(box.sent) != 1 {
+		t.Errorf("a refused activation sent mail: %d", len(box.sent))
+	}
+}
