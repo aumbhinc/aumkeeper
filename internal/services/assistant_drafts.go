@@ -92,8 +92,15 @@ var (
 	errDraftChanged = &DraftError{Message: "This draft changed since you looked. Check it again, then confirm.", Stale: true}
 )
 
-// Save stores a router's sale draft and returns its preview.
+// Save stores a sale draft and returns its preview. The draft is checked
+// with Clean first, whoever made it (#912): the preview, and the sale an
+// approval commits, are built from the same validated lines, never from
+// input that skipped the check.
 func (s *SaleDrafts) Save(ctx context.Context, ws int, by domain.User, d assistant.SaleDraft) (SalePreview, error) {
+	d, err := s.Clean(ctx, ws, d)
+	if err != nil {
+		return SalePreview{}, err
+	}
 	payload, err := json.Marshal(d)
 	if err != nil {
 		return SalePreview{}, err
