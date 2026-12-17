@@ -22,6 +22,7 @@ import (
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/aum/conversation"
+	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
@@ -900,7 +901,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Drafts = saleDrafts
 		// Aum's typed tools run through one durable, idempotent executor
 		// (#641); the command bar saves its sale drafts through it too.
-		tools, err := newAumRegistry(saleDrafts, productService)
+		// Business memory (#642): Aum recalls what a business confirmed and
+		// can only propose something new; a person confirms, corrects or
+		// forgets it on /aum/memory.
+		memoryStore := aummemory.NewStore(pool)
+		tools, err := newAumRegistry(saleDrafts, productService, memoryStore)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
@@ -962,6 +967,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /aum/sessions/{id}/cancel", sessionAction)
 		mux.Handle("POST /aum/sessions/{id}/steps/{ref}/{decision}", sessionAction)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		// A person reviews and corrects what Aum remembers. These stay
+		// available after the month ends: a person can always see and
+		// delete what is stored (no entitlement check, session and CSRF
+		// only); the store checks membership and ownership every call.
+		memoryRoutes := protectAPI(httpsec.RateLimit(commands, time.Minute, &handlers.AumMemoryHandler{Store: memoryStore}))
+		mux.Handle("GET /aum/memory", memoryRoutes)
+		mux.Handle("POST /aum/memory", memoryRoutes)
+		mux.Handle("POST /aum/memory/{id}/{action}", memoryRoutes)
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
 		mux.Handle("POST /assistant/drafts/{id}", drafts)
