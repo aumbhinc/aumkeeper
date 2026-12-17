@@ -68,7 +68,7 @@
         </div>
     </section>
 
-    {{ with .Billing.AIUsage }}
+    {{ with $.Billing.AIUsage }}
     <section class="card" id="ai-usage" aria-labelledby="ai-usage-title">
         <h2 id="ai-usage-title">Aum's AI use this month</h2>
         <p class="lead">{{ .Spent }} of {{ .Cap }} used{{ if .AtCap }}. Aum is paused until the 1st; everything you do by hand keeps working{{ end }}.</p>
