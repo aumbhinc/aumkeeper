@@ -174,6 +174,10 @@ func main() {
 					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
 				}
 				go stall.Run(ctx, time.Minute)
+				// Recurring objectives (#647): each due run is submitted
+				// once through the same engine, in the business's time zone.
+				sched := &aumtools.Scheduler{Engine: e, Store: aumtools.NewPGSchedules(pool, config.Location())}
+				go sched.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 			// Saved Ask Aum conversations idle past their retention are
@@ -940,7 +944,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// The sessions page (#950) reads through the same engine, so who
 		// sees which session is the engine's rule.
 		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}
+		// Starting a session from plain words (#969): the planner drafts
+		// a plan from its catalog only; the engine validates and runs it.
+		// Same plan check and rate limit as POST /assistant/objectives.
+		planner := &aumtools.Planner{
+			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option()),
+			Tools:   tools,
+			Catalog: aumtools.DefaultPlannerCatalog(),
+		}
+		sessions.Start = func(ctx context.Context, actor aumtools.Actor, key, job string) (aumtools.Objective, error) {
+			obj, _, _, err := engine.StartFromWords(ctx, actor, key, job, planner)
+			return obj, err
+		}
 		mux.Handle("GET /aum/sessions", protect(sessions))
+		mux.Handle("POST /aum/sessions", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(sessions.ServeStart))))
 		sessionAction := protect(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(sessions.ServeAction)))
 		mux.Handle("POST /aum/sessions/{id}/cancel", sessionAction)
 		mux.Handle("POST /aum/sessions/{id}/steps/{ref}/{decision}", sessionAction)

@@ -1,9 +1,12 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,6 +174,24 @@ func (s *AssistantDrafts) MemberRole(ctx context.Context, ws, userID int) (strin
 	return role, err
 }
 
+// DraftHash fingerprints a draft's stored payload, so an approval can be
+// bound to the exact content the person reviewed (#913). Insignificant
+// whitespace does not count.
+func DraftHash(payload json.RawMessage) string {
+	var buf bytes.Buffer
+	raw := []byte(payload)
+	if err := json.Compact(&buf, payload); err == nil {
+		raw = buf.Bytes()
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// ErrDraftAltered is returned by CreateSale when the guarded draft's
+// payload no longer matches the hash that was approved, although its
+// version did not change. Nothing is placed.
+var ErrDraftAltered = errors.New("draft content differs from the approved draft")
+
 // ErrApproverNotAllowed is returned by CreateSale when the approver in
 // its SaleGuard is no longer a member with one of the guard's roles.
 var ErrApproverNotAllowed = errors.New("approver not allowed")
@@ -180,17 +201,22 @@ var ErrApproverNotAllowed = errors.New("approver not allowed")
 //   - locks the draft row and requires it to be 'posting' at Version, so
 //     an edit, cancel or release that got in first stops the sale
 //     (ErrDraftChanged) and one that comes later waits for it;
+//   - requires the locked payload to hash to PayloadHash (DraftHash), so
+//     only the exact draft that was approved can be sold (ErrDraftAltered);
 //   - rereads the approver's role (FOR SHARE), before the workspace row
 //     is locked, in the same order as role changes take their locks;
 //   - calls Posted with the placed order, and marks the draft posted with
 //     the approval it returns, in the same commit as the sale. An error
 //     from Posted rolls the whole sale back.
 type SaleGuard struct {
-	DraftID    int
-	Version    int
-	ApproverID int
-	Roles      []string
-	Posted     func(o domain.Order) (json.RawMessage, error)
+	DraftID int
+	Version int
+	// PayloadHash is DraftHash of the payload that was approved. It is
+	// required: a guard without it places nothing.
+	PayloadHash string
+	ApproverID  int
+	Roles       []string
+	Posted      func(o domain.Order) (json.RawMessage, error)
 }
 
 type saleGuardKey struct{}
@@ -207,14 +233,17 @@ func lockSaleGuard(ctx context.Context, tx pgx.Tx, ws int) (*SaleGuard, error) {
 	if !ok {
 		return nil, nil
 	}
-	var one int
-	err := tx.QueryRow(ctx, `SELECT 1 FROM assistant_drafts
-		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'posting' FOR UPDATE`, ws, g.DraftID, g.Version).Scan(&one)
+	var payload json.RawMessage
+	err := tx.QueryRow(ctx, `SELECT payload FROM assistant_drafts
+		WHERE workspace_id = $1 AND id = $2 AND version = $3 AND status = 'posting' FOR UPDATE`, ws, g.DraftID, g.Version).Scan(&payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrDraftChanged
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock draft: %w", err)
+	}
+	if g.PayloadHash == "" || DraftHash(payload) != g.PayloadHash {
+		return nil, ErrDraftAltered
 	}
 	var role string
 	err = tx.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`, ws, g.ApproverID).Scan(&role)
