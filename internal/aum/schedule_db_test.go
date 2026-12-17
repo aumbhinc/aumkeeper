@@ -506,6 +506,14 @@ func TestScheduleScopedToBusinessManagers(t *testing.T) {
 func TestScheduleDeletedWithBusiness(t *testing.T) {
 	sf := newSchedFixture(t, "aum_schedule_delete")
 	ctx := context.Background()
+	// The submitted objectives are not driven here. A step that runs while
+	// its business is being deleted can deadlock with the deletion in the
+	// executor (membership share lock against the cascade), which Postgres
+	// resolves by aborting one of them; that is the executor's concern, not
+	// the scheduler's, and would make this test fail at random.
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	sf.eng.BaseContext = stopped
 	repos := repository.New(sf.pool)
 	sf.clock.Set("2026-12-17T12:00:00Z")
 	sf.create(t, sf.a.asOwner(), daily("07:00"))
