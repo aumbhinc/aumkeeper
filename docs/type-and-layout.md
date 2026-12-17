@@ -90,6 +90,22 @@ A 4px base scale. Use only these values.
 - Corner radius: `--radius-sm` 10px (inputs, small buttons), `--radius` 14px
   (buttons), `--radius-lg` 20px (cards), 999px (pills).
 
+## Floating buttons
+
+Floating buttons share one stack in the bottom-right corner (#892), set by the `--fab-*` tokens in `api/static/css/tokens.css`:
+
+| Slot | Control |
+|---|---|
+| 1 (`--fab-slot-1`) | Aum, always the lowest |
+| 2 (`--fab-slot-2`) | a page's own floating action (`data-fab="page"`), otherwise Send feedback |
+| 3 (`--fab-slot-3`) | Send feedback, when the page has its own floating action |
+
+- Give every floating control `data-fab` and a slot token. Never give it a pixel bottom of its own.
+- A bar fixed along the bottom of a page gets `data-fab-bar`, and the page sets `--fab-lift` on `body` to the bar's height, so the whole stack moves up above it.
+- `--fab-safe` is the bottom safe-area inset, and every slot includes it.
+- `--fab-room` is the space left free at the end of every page, so the last field or button can always be scrolled out from under the stack.
+- `TestFloatingButtonsOnPhones` (cmd/myapp) checks every page in the screenshot suite: at 360, 390 and 430px, light and dark, with a 34px safe area, and tabbing through with the keyboard.
+
 ## Icons
 
 - One set only: the shared icon helper (`render.Icon`), outline, 1.8px stroke.

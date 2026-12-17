@@ -469,10 +469,10 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations, Rate: plan.Rate,
 		ContactName: name, ContactPhone: phone, Notes: notes,
 		CreatedBy: acct.User.ID, CreatedByEmail: acct.User.Email,
-		// A first Standard order buys the first year for a one-time fee;
-		// the repository places a normal monthly order for a business that
-		// already paid.
-		LaunchOffer: plan.Key == domain.PlanStandard,
+		// The first-year launch offer is retired (founder, 16 Dec 2026, #690):
+		// every new order is billed per period from the first one. Orders
+		// already placed or paid on the offer keep their terms.
+		LaunchOffer: false,
 	})
 	if errors.Is(err, repository.ErrOrderPending) {
 		return domain.PlanOrder{}, ErrOrderPending
@@ -482,7 +482,69 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 	}
 	o.WorkspaceName = acct.Workspace.Name
 	s.notifySales(ctx, o, plan)
+	s.sendInvoice(ctx, o, plan)
 	return o, nil
+}
+
+// InvoiceNumber is the reference on a plan order's invoice, e.g. "AK-000042".
+func InvoiceNumber(o domain.PlanOrder) string { return fmt.Sprintf("AK-%06d", o.ID) }
+
+// InvoiceAmountCents is what a plan order's invoice asks for: the
+// one-time start fee for a launch offer, otherwise one billing period.
+func InvoiceAmountCents(o domain.PlanOrder) int {
+	if o.LaunchOffer {
+		return o.StartFeeCents
+	}
+	return o.Rate.TotalCents(o.Locations)
+}
+
+// InvoicePeriod says what the invoice pays for, counted from activation.
+func InvoicePeriod(o domain.PlanOrder) string {
+	if o.LaunchOffer {
+		return fmt.Sprintf("the first %d months, starting the day your payment is recorded", domain.LaunchOfferMonths)
+	}
+	return "1 " + string(o.Rate.Interval) + ", starting the day your payment is recorded"
+}
+
+// sendInvoice emails the owner who placed the order an invoice for it.
+// Nothing is charged: payment is collected and recorded by our team
+// while card billing is paused. Failures are only logged; the order is
+// saved and shown on the billing page either way.
+func (s *BillingService) sendInvoice(ctx context.Context, o domain.PlanOrder, plan domain.PlanOption) {
+	if s.mail == nil || strings.TrimSpace(o.CreatedByEmail) == "" {
+		return
+	}
+	amount := render.USD(domain.Dollars(int64(InvoiceAmountCents(o))))
+	body := fmt.Sprintf(`Thank you for choosing AumKeeper %s.
+
+Invoice:     %s
+Date:        %s
+Business:    %s
+Plan:        %s
+Locations:   %d
+Amount due:  %s
+Covers:      %s
+
+How to pay: our team will contact %s to collect payment in person.
+No card has been charged. Your plan starts as soon as we record
+your payment, and you will see it on your billing page:
+%s/billing
+
+You can cancel this order on the billing page until it is paid.
+Questions? Reply to this email.
+`, plan.Name, InvoiceNumber(o), o.CreatedAt.Format("2 Jan 2006"), o.WorkspaceName,
+		plan.Name, o.Locations, amount, InvoicePeriod(o), o.ContactName, s.cfg.BaseURL)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyTimeout)
+	defer cancel()
+	if err := s.mail.Send(mctx, mailer.Message{
+		To:       o.CreatedByEmail,
+		Subject:  fmt.Sprintf("Invoice %s: AumKeeper %s, %s due", InvoiceNumber(o), plan.Name, amount),
+		Body:     body,
+		FromName: "AumKeeper",
+		ReplyTo:  s.cfg.SalesEmail,
+	}); err != nil {
+		log.Printf("❌ plan order %d: invoice email failed: %v", o.ID, err)
+	}
 }
 
 // LaunchOffer reports the first-year start fee and whether the
@@ -577,6 +639,57 @@ func (s *BillingService) ActivateOrder(ctx context.Context, admin domain.User, o
 	if err == nil {
 		log.Printf("💵 plan order %d activated by %s: workspace %d paid through %s",
 			o.ID, admin.Email, o.WorkspaceID, through.Format("2006-01-02"))
+		s.sendReceipt(ctx, o, periods, through)
 	}
 	return o, through, err
+}
+
+// ReceiptAmountCents is what was collected for an activated order: the
+// start fee for a launch offer, otherwise the periods paid for.
+func ReceiptAmountCents(o domain.PlanOrder, periods int) int {
+	if o.LaunchOffer {
+		return o.StartFeeCents
+	}
+	return o.Rate.TotalCents(o.Locations) * max(1, periods)
+}
+
+// sendReceipt emails the owner who placed the order a receipt once staff
+// record its payment. Failures are only logged: the payment is recorded
+// either way.
+func (s *BillingService) sendReceipt(ctx context.Context, o domain.PlanOrder, periods int, through time.Time) {
+	if s.mail == nil || strings.TrimSpace(o.CreatedByEmail) == "" {
+		return
+	}
+	plan, ok := domain.PlanByKey(o.Plan)
+	name := o.Plan
+	if ok {
+		name = plan.Name
+	}
+	amount := render.USD(domain.Dollars(int64(ReceiptAmountCents(o, periods))))
+	body := fmt.Sprintf(`Payment received. Thank you.
+
+Invoice:       %s
+Business:      %s
+Plan:          %s
+Locations:     %d
+Amount paid:   %s
+Active until:  %s (inclusive)
+
+Your plan is active now. See it on your billing page:
+%s/billing
+
+Questions? Reply to this email.
+`, InvoiceNumber(o), o.WorkspaceName, name, o.Locations, amount,
+		through.Format("2 Jan 2006"), s.cfg.BaseURL)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyTimeout)
+	defer cancel()
+	if err := s.mail.Send(mctx, mailer.Message{
+		To:       o.CreatedByEmail,
+		Subject:  fmt.Sprintf("Receipt for %s: %s paid, AumKeeper %s", InvoiceNumber(o), amount, name),
+		Body:     body,
+		FromName: "AumKeeper",
+		ReplyTo:  s.cfg.SalesEmail,
+	}); err != nil {
+		log.Printf("❌ plan order %d: receipt email failed: %v", o.ID, err)
+	}
 }
