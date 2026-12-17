@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/money"
@@ -101,6 +102,11 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	case err == nil:
 	case errors.Is(err, ErrRefused):
 		return Result{Kind: KindUnsupported, Message: msgUnsupported}
+	case isSpendLimit(err):
+		// Over the business's AI allowance (#905): say so; retrying now
+		// would not help.
+		le, _ := aispend.IsLimit(err)
+		return Result{Kind: KindError, Message: le.Message}
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
@@ -485,4 +491,11 @@ func cleanText(s string, max int) string {
 func garbled(actor Actor, format string, args ...any) Result {
 	log.Printf("⚠️ assistant: rejected model answer (workspace %d): "+format, append([]any{actor.WorkspaceID}, args...)...)
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+}
+
+// isSpendLimit reports whether a model call was refused by the AI spending
+// guard (#905).
+func isSpendLimit(err error) bool {
+	_, ok := aispend.IsLimit(err)
+	return ok
 }
