@@ -129,7 +129,7 @@ addEventListener("pageshow", function () {
             {{ range .Products }}
             <article class="commerce-product">
                 {{ if .PhotoVersion }}
-                <img class="commerce-photo" src="{{ $.PhotoBase }}{{ .ID }}?v={{ .PhotoVersion }}" alt="" loading="lazy" decoding="async">
+                <img class="commerce-photo" src="{{ $.PhotoBase }}{{ .ID }}?v={{ .PhotoVersion }}" alt="" width="56" height="56" loading="lazy" decoding="async">
                 {{ else }}
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
