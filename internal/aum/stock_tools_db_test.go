@@ -93,9 +93,10 @@ func TestReorderListThroughExecutor(t *testing.T) {
 	if _, err := ex.Status(ctx, f.b.asOwner(), "reorder-a-0001"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("B reading A's request: %v", err)
 	}
-	// Input cannot name another workspace.
-	if bad, _ := list(f.b.asOwner(), "reorder-b-0002", `{"workspace_id":1}`); bad.Status != StatusFailed || bad.Retryable || strings.Contains(string(bad.Output), "product_id") {
-		t.Errorf("workspace in input: %+v", bad)
+	// Input cannot name another workspace: the declared type (#909)
+	// refuses it before anything is stored or run.
+	if bad, err := ex.Execute(ctx, f.b.asOwner(), ToolReorderList, "reorder-b-0002", json.RawMessage(`{"workspace_id":1}`)); !errors.Is(err, ErrBadInput) || bad.ExecutionID != 0 || strings.Contains(string(bad.Output), "product_id") {
+		t.Errorf("workspace in input: %+v, %v", bad, err)
 	}
 
 	// A member gets the list without costs, even with a session that

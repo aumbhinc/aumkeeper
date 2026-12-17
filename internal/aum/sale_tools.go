@@ -33,12 +33,15 @@ const maxSaleToolLines = 50
 
 // RecordSaleInput is record_sale's input: catalog product IDs, not names.
 type RecordSaleInput struct {
-	Lines []struct {
-		ProductID int `json:"product_id"`
-		Quantity  int `json:"quantity"`
-	} `json:"lines"`
-	Payment  string `json:"payment"`
-	Customer string `json:"customer"`
+	Lines    []RecordSaleLine `json:"lines" aum:"required,max=50"`
+	Payment  string           `json:"payment"`
+	Customer string           `json:"customer"`
+}
+
+// RecordSaleLine is one line of record_sale's input.
+type RecordSaleLine struct {
+	ProductID int `json:"product_id" aum:"required"`
+	Quantity  int `json:"quantity" aum:"required"`
 }
 
 // SaleDraftOutput is what both sale tools return: the draft as the review
@@ -51,7 +54,7 @@ type SaleDraftOutput struct {
 
 // SaleDraftStatusInput is sale_draft_status's input.
 type SaleDraftStatusInput struct {
-	DraftID int `json:"draft_id"`
+	DraftID int `json:"draft_id" aum:"required"`
 }
 
 // SaleTools returns record_sale and sale_draft_status over drafts.
@@ -71,6 +74,7 @@ func SaleTools(d SaleDrafter) []Tool {
 	return []Tool{
 		{
 			Name: ToolRecordSale, Tier: TierDraft, Rerunnable: true, Specialists: true, Authorize: sells,
+			Input: RecordSaleInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in RecordSaleInput
 				if err := strict(input, &in); err != nil {
@@ -113,6 +117,7 @@ func SaleTools(d SaleDrafter) []Tool {
 		},
 		{
 			Name: ToolSaleDraftStatus, Tier: TierRead, Rerunnable: true, Specialists: true, Authorize: sells,
+			Input: SaleDraftStatusInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in SaleDraftStatusInput
 				if err := strict(input, &in); err != nil {
