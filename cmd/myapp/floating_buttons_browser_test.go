@@ -179,11 +179,26 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 						acts = append(acts, network.SetCookie("aumkeeper_session", sessions[sc.As]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true))
 					}
 					acts = append(acts, chromedp.Navigate(base+sc.Path), chromedp.WaitReady("body"))
+					// Stage marks for the storefront screens, whose steps have been
+					// slow to diagnose in CI.
+					began := time.Now()
+					mark := func(stage string) chromedp.Action {
+						return chromedp.ActionFunc(func(context.Context) error {
+							if store {
+								t.Logf("%s: %s after %v", sc.Name, stage, time.Since(began).Round(time.Millisecond))
+							}
+							return nil
+						})
+					}
+					acts = append(acts, mark("loaded"))
 					acts = append(acts, sc.Steps...)
 					acts = append(acts,
+						mark("steps done"),
 						chromedp.WaitReady("body"),
+						mark("ready"),
 						chromedp.Poll(`!!document.querySelector("aum-guide")?.shadowRoot?.getElementById("open")`, nil, chromedp.WithPollingTimeout(15*time.Second)),
 					)
+					acts = append(acts, mark("Aum found"))
 					if v.safe != "" {
 						acts = append(acts, chromedp.Evaluate(fmt.Sprintf(`document.body.style.setProperty("--fab-safe", %q); true`, v.safe), nil))
 					}
