@@ -9,7 +9,7 @@ POST /feedback with the page it came from.
 */}}
 {{ define "feedback_widget" }}
 <style>
-/* Slot 2 of the shared floating-button stack (tokens.css, #892), or slot 3
+/* Slot 2 of the shared floating-button stack (tokens.css, issue 892), or slot 3
    when the page has its own floating action; never under Aum. */
 .fb-fab{position:fixed;z-index:31;right:calc(var(--fab-edge,16px) + 6px);bottom:var(--fab-slot-2,calc(156px + env(safe-area-inset-bottom,0px)));width:48px;height:48px;border-radius:24px;border:0;
   background:var(--action);color:var(--on-action);display:grid;place-items:center;box-shadow:0 6px 18px color-mix(in srgb,var(--action) 35%,transparent);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s}
