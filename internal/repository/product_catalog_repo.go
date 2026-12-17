@@ -449,6 +449,11 @@ func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, produc
 		return domain.StockMovement{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Lock the workspace before the product, as a sale does (#544), so a
+	// count or write-off saved beside a sale cannot deadlock with it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return domain.StockMovement{}, fmt.Errorf("lock workspace: %w", err)
+	}
 	var have int
 	err = tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
 		workspaceID, productID).Scan(&have)

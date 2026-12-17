@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -85,6 +86,19 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 			st.WorkspaceID, st.ActorID).Scan(&one)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
+		if st.GrantID > 0 {
+			// Revoked or expired since the executor's check (#914): the
+			// refusal goes on that grant's trail, if it is this person's
+			// grant in this business. The run is refused either way.
+			if _, err := tx.Exec(ctx, `INSERT INTO aum_access_events (grant_id, workspace_id, actor_id, event, tool)
+				SELECT id, workspace_id, specialist_id, 'refused', $4 FROM aum_access_grants
+				WHERE id = $1 AND workspace_id = $2 AND specialist_id = $3`,
+				st.GrantID, st.WorkspaceID, st.ActorID, st.Tool); err != nil {
+				log.Printf("⚠️ aum: recording a refusal under grant %d (workspace %d): %v", st.GrantID, st.WorkspaceID, err)
+			} else if err := tx.Commit(ctx); err != nil {
+				log.Printf("⚠️ aum: recording a refusal under grant %d (workspace %d): %v", st.GrantID, st.WorkspaceID, err)
+			}
+		}
 		return Execution{}, false, ErrDenied
 	}
 	if err != nil {

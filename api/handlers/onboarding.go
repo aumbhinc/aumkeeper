@@ -67,6 +67,10 @@ type OnboardingHandler struct {
 	// TwoFactor checks authenticator codes after the email link (#468).
 	// Nil without a database.
 	TwoFactor *services.TwoFactorService
+	// BusinessSetup sends a new owner on to BusinessSetupPath (address and
+	// hours, #936) after the business is created. Set where that page is
+	// served (it needs the database).
+	BusinessSetup bool
 }
 
 func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, baseURL string, dev bool) *OnboardingHandler {
@@ -345,7 +349,11 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 			http.Redirect(w, r, PlanTasksPath, http.StatusSeeOther)
 			return
 		}
-		http.Redirect(w, r, "/dashboard?welcome=1", http.StatusSeeOther)
+		if h.BusinessSetup {
+			http.Redirect(w, r, BusinessSetupPath, http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, afterBusinessSetup, http.StatusSeeOther)
 	case errors.Is(err, services.ErrAlreadyOnboarded):
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 	case errors.As(err, &verrs):

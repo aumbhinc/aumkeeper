@@ -1,0 +1,67 @@
+{{ define "cash_opening" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.opening-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4)}
+.opening-grid h1,.opening-grid h2{margin-top:0}
+.opening-grid .btn{min-height:44px}
+.opening-amount{padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--bg-2)}
+.opening-amount dt{color:var(--text-muted)}
+.opening-amount dd{margin:var(--space-1) 0 0;font-size:var(--text-h2);font-weight:700;font-variant-numeric:tabular-nums}
+.opening-effect{padding-left:var(--space-4)}
+.opening-actions{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:center}
+.opening-actions form{margin:0}
+.opening-meta{color:var(--text-muted)}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .CashOpening }}
+<main class="page wide opening-grid">
+    <section class="card" aria-labelledby="opening-title">
+        <h1 id="opening-title">Opening cash adjustment</h1>
+        <p class="opening-meta">Cash on hand from before you started using the cash drawer.</p>
+        {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+        {{ if eq $v.State "no-anchor" }}
+        <p>There is no cash drawer day yet. Open the drawer first. Then you can review any cash recorded before it.</p>
+        <div class="opening-actions"><a class="btn btn-primary" href="/cash-drawer">Go to the cash drawer</a></div>
+
+        {{ else if eq $v.State "done" }}
+        <p role="status">The opening adjustment is confirmed. Cash on hand matches the drawer from {{ $v.AnchorDay }}.</p>
+        <div class="opening-actions"><a class="btn" href="/cash-drawer">Back to the cash drawer</a></div>
+
+        {{ else if eq $v.State "none" }}
+        <p>Nothing to adjust. Cash on hand has no history from before {{ $v.AnchorDay }}, the first drawer day.</p>
+        <div class="opening-actions"><a class="btn" href="/cash-drawer">Back to the cash drawer</a></div>
+
+        {{ else }}
+        <p>Your books hold <strong>{{ $v.Amount }}</strong> {{ if $v.More }}more{{ else }}less{{ end }} cash than the drawer count from {{ $v.AnchorDay }}, the first drawer day. This is cash recorded before you used the drawer.</p>
+        <dl class="opening-amount"><dt>Cash history before {{ $v.AnchorDay }}</dt><dd>{{ $v.Amount }}</dd></dl>
+        <h2>What confirming does</h2>
+        <ul class="opening-effect">
+            <li>{{ if $v.More }}Removes{{ else }}Adds{{ end }} {{ $v.Amount }} {{ if $v.More }}from{{ else }}to{{ end }} Cash on hand and moves it {{ if $v.More }}to{{ else }}from{{ end }} Opening balance equity.</li>
+            <li>Dates the entry the day before {{ $v.AnchorDay }}.</li>
+            <li>Happens once. It cannot be repeated.</li>
+        </ul>
+        {{ if $v.CanConfirm }}
+        <div class="opening-actions">
+            <form method="post" action="/cash-opening">
+                <input type="hidden" name="reviewed_cents" value="{{ $v.Cents }}">
+                <button class="btn btn-primary" type="submit">Confirm opening adjustment</button>
+            </form>
+            <a class="btn" href="/cash-drawer">Not now</a>
+        </div>
+        {{ else }}
+        <p class="opening-meta">Only the owner can confirm this adjustment.</p>
+        <div class="opening-actions"><a class="btn" href="/cash-drawer">Back to the cash drawer</a></div>
+        {{ end }}
+        {{ end }}
+    </section>
+</main>
+</body>
+</html>
+{{ end }}

@@ -94,6 +94,7 @@ func TestStoreStudioDraftPreview(t *testing.T) {
 
 	// The owner saves a draft.
 	draft := domain.StoreTheme{Accent: "forest", Type: "large", Hero: domain.StoreHero{Headline: "Tamales & atole", Subline: "Warm every morning"},
+		SEO:      domain.StoreSEO{Title: "Draft search title", Description: "Draft search description"},
 		Sections: domain.SectionOrder("hero", "products")}
 	if _, err := repository.SaveStudioDraft(ctx, pool, ws, owner.User, draft, 0); err != nil {
 		t.Fatal(err)
@@ -109,6 +110,9 @@ func TestStoreStudioDraftPreview(t *testing.T) {
 	if !order(page, "Tamales &amp; atole", "products-heading") || strings.Contains(page, "shop-intro-heading") {
 		t.Error("draft preview should follow the draft's section order and hide left-out sections")
 	}
+	if !strings.Contains(page, "<title>Preview: Draft search title</title>") || !strings.Contains(page, `name="description" content="Draft search description"`) {
+		t.Error("draft preview should show the draft's search title and description")
+	}
 	if strings.Contains(page, `action="/shop/`) || strings.Contains(page, "/cart") || rec.Header().Get("X-Robots-Tag") != "noindex" {
 		t.Error("draft preview must not be orderable or indexable")
 	}
@@ -120,7 +124,7 @@ func TestStoreStudioDraftPreview(t *testing.T) {
 		"live store": shop("studio-shop"),
 		"other shop": shop("other-shop"),
 	} {
-		if strings.Contains(body, "data-accent") || strings.Contains(body, "data-type") || strings.Contains(body, "Tamales") || strings.Contains(body, "Draft preview") {
+		if strings.Contains(body, "data-accent") || strings.Contains(body, "data-type") || strings.Contains(body, "Tamales") || strings.Contains(body, "Draft preview") || strings.Contains(body, "Draft search") {
 			t.Errorf("%s shows the draft", name)
 		}
 	}
