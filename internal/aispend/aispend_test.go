@@ -1,0 +1,333 @@
+package aispend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+)
+
+func TestPrices(t *testing.T) {
+	p, err := ParsePrices("claude-haiku*=100:500, claude-opus-5-5=500:2500,claude-*=300:1500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]Price{
+		"claude-opus-5-5":   {500, 2500},
+		"claude-haiku-5-5":  {100, 500},
+		"claude-sonnet-5-5": {300, 1500},
+		"gpt-x":             FallbackPrice,
+	} {
+		if got := p.For(model); got != want {
+			t.Errorf("%s: %+v, want %+v", model, got, want)
+		}
+	}
+	// 1,000 input tokens at 300c/MTok = 0.3 cents = 300 millicents;
+	// 1 output token at 1500c/MTok = 1.5 millicents, rounded up.
+	if got := (Price{300, 1500}).Millicents(1000, 1); got != 302 {
+		t.Errorf("millicents %d", got)
+	}
+	for _, bad := range []string{"x", "a=1", "a=1:b", "=1:2", "a=-1:2"} {
+		if _, err := ParsePrices(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestConfigFromEnv(t *testing.T) {
+	env := map[string]string{}
+	get := func(k string) string { return env[k] }
+	c, err := ConfigFromEnv(get)
+	if err != nil || c.Disabled || c.PlanMonthlyCents[domain.TierIntelligent] != DefaultIntelligentMonthlyCent ||
+		c.PlatformDailyCents != DefaultPlatformDailyCents || c.PublicDailyCents != DefaultPublicDailyCents {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	env = map[string]string{"AI_SPEND_KILL": "1", "AI_INTELLIGENT_MONTHLY_CAP_CENTS": "2500", "AI_FREE_MONTHLY_CAP_CENTS": "0",
+		"AI_PLATFORM_DAILY_CAP_CENTS": "100000", "AI_PRICES": "m=1:2"}
+	c, err = ConfigFromEnv(get)
+	if err != nil || !c.Disabled || c.PlanMonthlyCents[domain.TierIntelligent] != 2500 || c.PlanMonthlyCents[domain.TierFree] != 0 ||
+		c.PlanMonthlyCents[domain.TierSpecialist] != DefaultSpecialistMonthlyCents || c.PlatformDailyCents != 100000 || c.Prices["m"] != (Price{1, 2}) {
+		t.Errorf("overrides: %+v %v", c, err)
+	}
+	for _, bad := range []map[string]string{{"AI_PUBLIC_DAILY_CAP_CENTS": "lots"}, {"AI_SPECIALIST_MONTHLY_CAP_CENTS": "-5"}, {"AI_PRICES": "m=1"}} {
+		env = bad
+		if _, err := ConfigFromEnv(get); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
+func TestEstimateCountsImagesNotTheirBytes(t *testing.T) {
+	g := &Guard{Config: Config{Prices: Prices{"m": {InCentsPerMTok: 1000, OutCentsPerMTok: 1000}}}}
+	img := strings.Repeat("A", 3_000_000)
+	body := fmt.Sprintf(`{"model":"m","max_tokens":100,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"%s"}},{"type":"text","text":"hi"}]}]}`, img)
+	model, est := g.estimate([]byte(body))
+	// The text is about 200 bytes, so about 67 tokens, plus 1,600 for the
+	// image and 100 out: about 1,767 tokens at 1000c/MTok, about 1,767
+	// millicents. A 3 MB image counted as text would be 1,000,000 tokens.
+	if model != "m" || est < 1700 || est > 1900 {
+		t.Errorf("estimate %q %d", model, est)
+	}
+}
+
+// spendPool gives the test its own schema with every migration and one
+// business.
+func spendPool(t *testing.T, schema string) (*pgxpool.Pool, []domain.Workspace) {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE; CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		if c, err := pgxpool.New(context.Background(), url); err == nil {
+			c.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+			c.Close()
+		}
+	})
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var wss []domain.Workspace
+	for _, name := range []string{"Tea Shop", "Other Shop"} {
+		var id int
+		if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		wss = append(wss, domain.Workspace{ID: id, Name: name})
+	}
+	return pool, wss
+}
+
+// guardFor has an intelligent business capped at 10 cents a month, the
+// website helper at 2 cents a day and the platform at 50 cents a day.
+func guardFor(pool *pgxpool.Pool) *Guard {
+	return &Guard{Pool: pool,
+		Config: Config{PlatformDailyCents: 50, PublicDailyCents: 2,
+			PlanMonthlyCents: map[domain.Tier]int64{domain.TierIntelligent: 10, domain.TierFree: 0}},
+		Tier: func(_ context.Context, ws domain.Workspace) (domain.Tier, error) {
+			if ws.Name == "Other Shop" {
+				return domain.TierFree, nil
+			}
+			return domain.TierIntelligent, nil
+		}}
+}
+
+func TestReserveSettleRelease(t *testing.T) {
+	pool, wss := spendPool(t, "aispend_caps")
+	g := guardFor(pool)
+	ctx := WithFeature(WithWorkspace(context.Background(), wss[0]), "planner")
+
+	// 10 cents = 10,000 millicents. 6,000 fits; another 6,000 does not.
+	a, err := g.Reserve(ctx, "", "m", 6000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Reserve(ctx, "", "m", 6000); !isBusiness(err) {
+		t.Errorf("over the cap: %v", err)
+	}
+	// Settling at the real cost frees the difference.
+	if err := g.Settle(ctx, a, "m", 1000, 1000); err != nil { // fallback price: 1.5c + 7.5c = 9,000 millicents
+		t.Fatal(err)
+	}
+	if _, err := g.Reserve(ctx, "", "m", 1001); !isBusiness(err) {
+		t.Errorf("9,000 + 1,001 passed a 10,000 cap: %v", err)
+	}
+	b, err := g.Reserve(ctx, "", "m", 1000)
+	if err != nil {
+		t.Errorf("exactly at the cap: %v", err)
+	}
+	if err := g.Release(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Reserve(ctx, "", "m", 1000); err != nil {
+		t.Errorf("a released reservation still counts: %v", err)
+	}
+	var feature string
+	var cost int64
+	if err := pool.QueryRow(ctx, `SELECT feature, cost_millicents FROM ai_spend_events WHERE id = $1`, a).Scan(&feature, &cost); err != nil ||
+		feature != "planner" || cost != 9000 {
+		t.Errorf("settled row: %q %d %v", feature, cost, err)
+	}
+
+	// The other business (Free, cap 0) is refused, and A's spending is not
+	// its business.
+	if _, err := g.Reserve(WithWorkspace(context.Background(), wss[1]), "", "m", 1); !isBusiness(err) {
+		t.Errorf("free plan: %v", err)
+	}
+	// The owner can lower the cap, never raise it above the plan's.
+	if _, err := pool.Exec(ctx, `INSERT INTO ai_spend_limits (workspace_id, monthly_cap_cents) VALUES ($1, 1000)`, wss[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Reserve(ctx, "", "m", 1); !isBusiness(err) {
+		t.Errorf("an owner cap of $10 raised a 10-cent plan cap: %v", err)
+	}
+
+	// The website helper has its own daily bucket (2 cents).
+	pub := context.Background()
+	if _, err := g.Reserve(pub, "", "m", 2000); err != nil {
+		t.Errorf("public: %v", err)
+	}
+	if _, err := g.Reserve(pub, "", "m", 1); err == nil || !strings.Contains(err.Error(), "website helper") {
+		t.Errorf("public over its cap: %v", err)
+	}
+
+	// A plan lookup failure refuses rather than spends.
+	g.Tier = func(context.Context, domain.Workspace) (domain.Tier, error) { return "", errors.New("db") }
+	if _, err := g.Reserve(ctx, "", "m", 1); err == nil {
+		t.Error("an unknown plan was allowed to spend")
+	}
+	// The platform stop and the platform daily cap.
+	g = guardFor(pool)
+	g.Config.Disabled = true
+	if le, ok := IsLimit(func() error { _, err := g.Reserve(pub, "", "m", 1); return err }()); !ok || !le.Platform {
+		t.Errorf("kill switch: %v", le)
+	}
+	g = guardFor(pool)
+	g.Config.PlatformDailyCents = 0
+	if le, ok := IsLimit(func() error { _, err := g.Reserve(ctx, "", "m", 1); return err }()); !ok || !le.Platform {
+		t.Errorf("platform cap: %v", le)
+	}
+}
+
+func isBusiness(err error) bool {
+	le, ok := IsLimit(err)
+	return ok && !le.Platform && strings.Contains(le.Message, "this month")
+}
+
+// Concurrent requests queue for the cap check: with room for exactly five,
+// exactly five of forty get through.
+func TestReserveConcurrentCannotOvershoot(t *testing.T) {
+	pool, wss := spendPool(t, "aispend_race")
+	g := guardFor(pool)
+	ctx := WithWorkspace(context.Background(), wss[0])
+	var ok, refused atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := g.Reserve(ctx, "", "m", 2000)
+			switch {
+			case err == nil:
+				ok.Add(1)
+			case isBusiness(err):
+				refused.Add(1)
+			default:
+				t.Errorf("reserve: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 5 || refused.Load() != 35 {
+		t.Errorf("%d reserved, %d refused; want 5 and 35", ok.Load(), refused.Load())
+	}
+	var total int64
+	if err := pool.QueryRow(ctx, `SELECT SUM(reserved_millicents) FROM ai_spend_events WHERE workspace_id = $1`, wss[0].ID).Scan(&total); err != nil || total != 10000 {
+		t.Errorf("reserved %d, want exactly the 10,000 cap (%v)", total, err)
+	}
+}
+
+// Through the real SDK client: a call is reserved, sent, and settled at
+// the tokens the provider reports; a refused call never reaches the
+// provider; a failed call is released.
+func TestMiddlewareMetersRealClientCalls(t *testing.T) {
+	pool, wss := spendPool(t, "aispend_client")
+	g := guardFor(pool)
+	g.Config.Prices = Prices{"claude-test": {InCentsPerMTok: 100, OutCentsPerMTok: 500}}
+	var calls atomic.Int64
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"invalid_request_error","message":"no"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-test",
+			"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,
+			"usage":{"input_tokens":2000,"output_tokens":400,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}`)
+	}))
+	defer srv.Close()
+	client := anthropic.NewClient(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0), g.Option())
+	ask := func(ctx context.Context, maxTokens int64) error {
+		_, err := client.Messages.New(ctx, anthropic.MessageNewParams{
+			Model: "claude-test", MaxTokens: maxTokens,
+			Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hello"))},
+		})
+		return err
+	}
+	ctx := WithFeature(WithWorkspace(context.Background(), wss[0]), "command")
+	if err := ask(ctx, 1000); err != nil {
+		t.Fatal(err)
+	}
+	var st string
+	var in, out, cost int64
+	if err := pool.QueryRow(ctx, `SELECT status, input_tokens, output_tokens, cost_millicents FROM ai_spend_events ORDER BY id DESC LIMIT 1`).
+		Scan(&st, &in, &out, &cost); err != nil {
+		t.Fatal(err)
+	}
+	// 2,000 in at 100c/MTok = 200 millicents; 400 out at 500c/MTok = 200.
+	if st != "settled" || in != 2000 || out != 400 || cost != 400 {
+		t.Errorf("settled: %s in=%d out=%d cost=%d", st, in, out, cost)
+	}
+	// A request whose worst case passes the cap never reaches the provider.
+	before := calls.Load()
+	err := ask(ctx, 10_000_000)
+	if le, ok := IsLimit(err); !ok || le.Platform {
+		t.Errorf("over the cap: %v", err)
+	}
+	if calls.Load() != before {
+		t.Error("a refused call reached the provider")
+	}
+	// A provider error releases the reservation.
+	status = http.StatusBadRequest
+	if err := ask(ctx, 1000); err == nil {
+		t.Error("provider error not returned")
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "released" {
+		t.Errorf("after a provider error: %s %v", st, err)
+	}
+	// With no guard, only the platform stop applies.
+	var nilGuard *Guard
+	t.Setenv("AI_SPEND_KILL", "1")
+	c2 := anthropic.NewClient(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0), nilGuard.Option())
+	if _, err := c2.Messages.New(ctx, anthropic.MessageNewParams{Model: "claude-test", MaxTokens: 10,
+		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hi"))}}); err == nil {
+		t.Error("kill switch ignored without a guard")
+	}
+}

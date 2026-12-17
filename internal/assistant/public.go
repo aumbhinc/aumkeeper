@@ -64,6 +64,10 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 	case err == nil:
 	case errors.Is(err, ErrRefused):
 		return v.fallback()
+	case isSpendLimit(err):
+		// The website helper's daily AI allowance is used (#905): answer
+		// from the store's facts without the model.
+		return v.fallback()
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
