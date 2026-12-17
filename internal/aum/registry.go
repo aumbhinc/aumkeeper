@@ -53,6 +53,11 @@ type Tool struct {
 	// who is not a member of the business (#643). Without it no grant can
 	// name the tool.
 	Specialists bool
+	// Input declares the tool's input as a struct value, for example
+	// RecordSaleInput{} (#909). Every request is checked against it before
+	// the tool runs: see input.go for the rules and tags. nil means the
+	// tool takes no fields, so only {} is accepted.
+	Input any
 	// Authorize decides from the actor alone, before any input is read.
 	Authorize func(ctx context.Context, actor Actor) error
 	// Run validates input strictly and calls the canonical service, scoped
@@ -94,12 +99,13 @@ var toolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // Registry is immutable after NewRegistry and safe for concurrent use.
 type Registry struct {
-	tools map[string]Tool
+	tools  map[string]Tool
+	inputs map[string]*inputType
 }
 
 // NewRegistry checks and registers tools.
 func NewRegistry(tools ...Tool) (*Registry, error) {
-	r := &Registry{tools: make(map[string]Tool, len(tools))}
+	r := &Registry{tools: make(map[string]Tool, len(tools)), inputs: make(map[string]*inputType, len(tools))}
 	for _, t := range tools {
 		switch {
 		case !toolName.MatchString(t.Name):
@@ -114,7 +120,12 @@ func NewRegistry(tools ...Tool) (*Registry, error) {
 		if _, dup := r.tools[t.Name]; dup {
 			return nil, fmt.Errorf("aum: tool %q registered twice", t.Name)
 		}
+		in, err := compileInput(t.Input)
+		if err != nil {
+			return nil, fmt.Errorf("aum: tool %q: %w", t.Name, err)
+		}
 		r.tools[t.Name] = t
+		r.inputs[t.Name] = in
 	}
 	return r, nil
 }

@@ -171,6 +171,11 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 	if err != nil {
 		return Result{}, err
 	}
+	// The declared type (#909): nothing is stored or run for an input of
+	// the wrong shape.
+	if err := e.Tools.Validate(name, canon); err != nil {
+		return Result{}, err
+	}
 
 	lease := e.Lease
 	if lease <= 0 {
