@@ -74,8 +74,7 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
 		// The question itself is never logged.
-		log.Printf("⚠️ public assistant: model call failed: %v", err)
-		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+		return modelFailure("public assistant", "", err)
 	}
 
 	var a struct {
@@ -171,7 +170,7 @@ func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, page
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:
