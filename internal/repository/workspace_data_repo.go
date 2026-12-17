@@ -33,7 +33,7 @@ var exportQueries = []exportQuery{
 		"FROM products WHERE workspace_id = $1", "id"},
 	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "created_at"},
 		"FROM orders WHERE workspace_id = $1", "id"},
-	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.cogs_cents", "i.pack_units", "i.pack_id"},
 		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id"},
 	{"sale_reversals", []string{"r.id", "r.order_id", "r.kind", "r.reversal_date", "r.reason", "r.actor_email", "r.net_cents", "r.tax_cents", "r.created_at"},
 		"FROM sale_reversals r JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "r.id"},
