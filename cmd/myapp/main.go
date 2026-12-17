@@ -23,6 +23,7 @@ import (
 	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/consent"
 	"aumkeeper/internal/digest"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
@@ -526,6 +527,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
 	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)
 	if pool != nil {
+		// One-click withdrawal of promotional consent (#812).
+		mux.Handle("GET /unsubscribe/{token}", handlers.NewUnsubscribeHandler(&consent.Store{DB: pool}))
+		mux.Handle("POST /unsubscribe/{token}", handlers.NewUnsubscribeHandler(&consent.Store{DB: pool}))
 		// The public shop takes anonymous traffic, so each visitor (by IP)
 		// gets a generous browsing allowance and a tighter one for changing
 		// the cart and pricing checkout.
