@@ -72,16 +72,28 @@ body:has([data-fab="page"]) .fb-fab{bottom:var(--fab-slot-3,calc(224px + env(saf
 (function () {
   var fab = document.querySelector(".fb-fab");
   if (!fab) return;
-  var last = window.scrollY, ticking = false;
+  // Away while scrolling down, and while a focused control sits under it
+  // (the same rule Aum follows), so it never covers what is being used.
+  var last = window.scrollY, ticking = false, scrolledAway = false, focusAway = false;
+  function show() { fab.classList.toggle("fb-away", scrolledAway || focusAway); }
   addEventListener("scroll", function () {
     if (ticking) return;
     ticking = true;
     requestAnimationFrame(function () {
       var y = window.scrollY;
-      if (Math.abs(y - last) > 6) { fab.classList.toggle("fb-away", y > last && y > 80); last = y; }
+      if (Math.abs(y - last) > 6) { scrolledAway = y > last && y > 80; last = y; show(); }
       ticking = false;
     });
   }, { passive: true });
+  function covered() {
+    var el = document.activeElement;
+    if (!el || el === fab || el === document.body || !el.matches("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return false;
+    fab.classList.remove("fb-away");
+    var f = el.getBoundingClientRect(), b = fab.getBoundingClientRect();
+    return f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right;
+  }
+  document.addEventListener("focusin", function () { focusAway = covered(); show(); });
+  document.addEventListener("focusout", function () { setTimeout(function () { focusAway = false; show(); }); });
 })();
 
 (() => {

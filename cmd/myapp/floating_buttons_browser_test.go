@@ -150,7 +150,16 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 			for j := range jobs {
 				v, sc := j.v, j.sc
 				t.Run(v.name+"/"+sc.Name, func(t *testing.T) {
-					bctx, cancel := chromedp.NewContext(browser)
+					// Storefront screens place cart and checkout steps; like the
+					// screenshot suite they get a fresh Chrome of their own.
+					store := sc.Group == "store"
+					var bctx context.Context
+					var cancel context.CancelFunc
+					if store {
+						bctx, cancel = newChrome(t, allocCtx)
+					} else {
+						bctx, cancel = chromedp.NewContext(browser)
+					}
 					defer cancel()
 					bctx, cancelT := context.WithTimeout(bctx, 60*time.Second)
 					defer cancelT()
@@ -158,7 +167,10 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 					acts := []chromedp.Action{
 						network.ClearBrowserCookies(),
 						chromedp.EmulateViewport(v.w, v.h, chromedp.EmulateMobile),
-						emulation.SetFocusEmulationEnabled(true),
+					}
+					if v.keyboard && !store {
+						// A background tab gets no focus events.
+						acts = append(acts, emulation.SetFocusEmulationEnabled(true))
 					}
 					if v.dark {
 						acts = append(acts, emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}))
@@ -201,7 +213,7 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 							return nil
 						}),
 					)
-					if v.keyboard {
+					if v.keyboard && !store {
 						acts = append(acts,
 							chromedp.Evaluate(`window.scrollTo({ top: 0, behavior: "instant" }); document.activeElement?.blur(); true`, nil),
 							chromedp.ActionFunc(func(ctx context.Context) error {

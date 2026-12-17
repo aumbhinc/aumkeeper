@@ -117,6 +117,9 @@
   --fab-slot-3: calc(var(--fab-slot-2) + 56px + var(--fab-gap));
   --fab-room: calc(156px + var(--fab-lift) + var(--fab-safe));
 }
+/* More room at the end of pages that also show feedback or a page action. */
+body:has([data-fab]) { --fab-room: calc(var(--fab-slot-2) + 56px + var(--fab-gap)); }
+body:has([data-fab="page"]) { --fab-room: calc(var(--fab-slot-3) + 48px + var(--fab-gap)); }
 
 /* Dark values apply only on pages that opt in with class="dark-ready" on
    <html>, so pages not yet designed for dark mode never half-switch. Only
