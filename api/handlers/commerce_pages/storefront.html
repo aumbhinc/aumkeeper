@@ -2,7 +2,7 @@
 <html lang="en" class="dark-ready">
 <head>
     {{ template "commerce_head" }}
-    <title>{{ if .Preview }}Preview: {{ end }}{{ .Store.DisplayName }} | Online store</title>
+    <title>{{ if .Sample }}Sample: {{ else if .Preview }}Preview: {{ end }}{{ .Store.DisplayName }} | Online store</title>
     {{ if or .Preview .Filtered }}<meta name="robots" content="noindex">{{ end }}
     <style>
     /* Search this store (issue 522). Colours come from the store tokens. */
@@ -17,9 +17,12 @@
 <body{{ with .Accent }} data-accent="{{ . }}"{{ end }}>
 {{ if .Preview }}
 <div class="commerce-notice store-preview-banner" role="status">
+    {{ if .Sample }}<strong>Sample store.</strong> This is an example of an AumKeeper online store with made-up products. It isn't a real business, and nothing can be ordered here. <a class="commerce-link" href="/#start">Start your own store free</a>
+    {{ else }}
     {{ if .Draft }}<strong>Draft preview.</strong> Customers do not see these design changes until you publish them.
     {{ else }}<strong>Preview.</strong> {{ end }}{{ if .Store.Enabled }}This is what customers see now.{{ else }}Only you can see this. Your store is private until you put it live.{{ end }}
     Nothing can be ordered from the preview. <a class="commerce-link" href="/online-store">Back to store settings</a>
+    {{ end }}
 </div>
 {{ end }}
 <main class="commerce-page">

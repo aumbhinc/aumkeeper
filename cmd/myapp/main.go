@@ -470,6 +470,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			Page:        "sale-demo",
 		})
 	})
+	mux.Handle("GET /demo/store", handlers.NewSampleStorefrontHandler())
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
 	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {

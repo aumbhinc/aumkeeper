@@ -26,6 +26,8 @@ type storefrontView struct {
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
+	// Sample is the made-up store at /demo/store: Preview is also set.
+	Sample bool
 	// Theme is the look to render, defaults filled in (#921); Accent is
 	// the chosen accent, "" for the default.
 	Theme  domain.StoreTheme
