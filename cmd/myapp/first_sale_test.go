@@ -299,14 +299,14 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 		t.Fatalf("second workspace invoice PDF: got %d, want 404", rec.Code)
 	}
 	payments := "/invoices/" + invoiceID + "/payments"
-	partial := url.Values{"amount": {"8.00"}, "method": {"cash"}}
+	partial := url.Values{"amount": {"8.00"}, "method": {"cash"}, "requestKey": {"first-sale-partial-01"}}
 	if rec := post(payments, partial, otherOwner); rec.Code != http.StatusNotFound {
 		t.Fatalf("second workspace invoice payment: got %d, want 404", rec.Code)
 	}
 	paidRedirect := "/invoices?id=" + invoiceID + "&done=payment"
 	redirect("record partial payment", post(payments, partial, owner), paidRedirect)
 	page("invoice balance", paidRedirect, owner, "Payment recorded. $13.65 still due")
-	final := url.Values{"amount": {"13.65"}, "method": {"cash"}}
+	final := url.Values{"amount": {"13.65"}, "method": {"cash"}, "requestKey": {"first-sale-final-0001"}}
 	redirect("record final payment", post(payments, final, owner), paidRedirect)
 	page("settled invoice", paidRedirect, owner, "is paid in full.")
 
