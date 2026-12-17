@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -336,7 +337,10 @@ type Engine struct {
 
 	once sync.Once
 	sem  chan struct{}
-	wg   sync.WaitGroup
+	// passAt is when Run last completed a pass (unix nanoseconds), for the
+	// stalled-worker alert (#960). Zero until Run starts.
+	passAt atomic.Int64
+	wg     sync.WaitGroup
 }
 
 func (e *Engine) init() {
@@ -878,14 +882,32 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
+	e.passAt.Store(e.now().UnixNano()) // a first pass that hangs still counts as a stall
 	for {
-		if _, err := e.ResumeOpen(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("⚠️ aum objectives: resume: %v", err)
+		if _, err := e.ResumeOpen(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("⚠️ aum objectives: resume: %v", err)
+			}
+		} else {
+			e.passAt.Store(e.now().UnixNano())
 		}
 		if err := e.sleep(ctx, interval); err != nil {
 			return
 		}
 	}
+}
+
+// LastPass is when Run last completed a pass without error, or when it
+// started if none has completed yet. The zero time means Run has not
+// started. A pass that fails (the database is down) does not count, so the
+// stalled-worker alert (#960) also catches a worker that is running but
+// cannot work.
+func (e *Engine) LastPass() time.Time {
+	n := e.passAt.Load()
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
 }
 
 // Drive carries one objective as far as it can go now: it claims the next
