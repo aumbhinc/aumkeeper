@@ -93,6 +93,21 @@
             {{ end }}
             <span class="commerce-muted">Products always show.</span>
         </fieldset>
+        <fieldset class="commerce-stack">
+            <legend>Store menu</legend>
+            <span class="commerce-muted">Links to your own store's pages, shown at the top of your store. Choose the order and the words. The cart and order status links appear only while online ordering is on.</span>
+            {{ range .NavRows }}
+            <div class="commerce-field">
+                <label for="nav-{{ .Page }}">{{ .Name }}</label>
+                <select id="nav-{{ .Page }}" name="nav-{{ .Page }}">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Not in menu</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+                <label for="nav-label-{{ .Page }}">Link text</label>
+                <input id="nav-label-{{ .Page }}" name="nav-label-{{ .Page }}" maxlength="24" value="{{ .Label }}">
+            </div>
+            {{ end }}
+        </fieldset>
         <div class="commerce-actions"><button class="commerce-button">Save draft</button></div>
     </form>
 

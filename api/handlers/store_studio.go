@@ -35,6 +35,7 @@ type storeStudioView struct {
 	Accents  []studioChoice
 	Types    []studioChoice
 	Sections []studioSection
+	NavRows  []studioNavRow
 	Versions []repository.StoreVersion
 	Notice   string
 	Error    string
@@ -82,7 +83,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
@@ -161,6 +162,7 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 			}
 			view.Sections = append(view.Sections, studioSection{Name: s, Label: studioSectionLabels[s], Position: pos, Hideable: s != "products", Positions: positions})
 		}
+		view.NavRows = studioNavRows(theme.Nav)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := commercePages.ExecuteTemplate(w, "store_studio.html", view); err != nil {
 			log.Printf("store studio render failed workspace=%d error_type=%T", ws, err)
@@ -300,5 +302,10 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	if t.Sections == domain.SectionOrder(domain.DefaultStoreSections...) {
 		t.Sections = "" // the default order stays unset
 	}
+	nav, ok := studioNavFromForm(get)
+	if !ok {
+		return domain.StoreTheme{}, false
+	}
+	t.Nav = nav
 	return t, t.Validate() == nil
 }

@@ -32,6 +32,8 @@ type StoreTheme struct {
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.
 	Sections StoreSectionOrder `json:"sections,omitempty"`
+	// Nav is the store's menu (#926): links to the store's own pages.
+	Nav StoreNav `json:"nav,omitempty"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -158,6 +160,7 @@ func (t StoreTheme) trimmed() StoreTheme {
 		}
 		t.Sections = SectionOrder(l...)
 	}
+	t.Nav = t.Nav.trimmed()
 	return t
 }
 
@@ -199,7 +202,7 @@ func (t StoreTheme) Validate() error {
 			return themeError("the product list cannot be hidden")
 		}
 	}
-	return nil
+	return t.Nav.Validate()
 }
 
 // Resolved returns the theme with defaults filled in, for rendering.
