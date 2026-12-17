@@ -69,6 +69,26 @@
         </label>
         {{ end }}
         <fieldset class="commerce-stack">
+            <legend>Promotion banner <span class="commerce-optional">(optional)</span></legend>
+            <label class="commerce-field">
+                Message
+                <input name="promo_text" maxlength="120" value="{{ .Draft.Theme.Promo.Text }}" placeholder="Tamales 2 for 1 this weekend">
+            </label>
+            <label class="commerce-field">
+                Starts
+                <input type="date" name="promo_starts" value="{{ .Draft.Theme.Promo.Starts }}">
+            </label>
+            <label class="commerce-field">
+                Ends
+                <input type="date" name="promo_ends" value="{{ .Draft.Theme.Promo.Ends }}">
+            </label>
+            <label class="commerce-field">
+                Link <span class="commerce-optional">(optional, https only)</span>
+                <input type="url" name="promo_link" maxlength="300" value="{{ .Draft.Theme.Promo.Link }}" placeholder="https://example.com/menu">
+            </label>
+            <span class="commerce-muted">Shown on your store from the start date to the end date. It is only a message: it never changes a price. Leave the message empty for no banner.</span>
+        </fieldset>
+        <fieldset class="commerce-stack">
             <legend>Page order</legend>
             {{ range .Sections }}
             <label class="commerce-field">

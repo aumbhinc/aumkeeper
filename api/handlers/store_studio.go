@@ -245,6 +245,7 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 			HideBanner: get("hide_banner") == "1",
 		},
 	}
+	t.Promo = promoFromForm(get)
 	if t.Accent == domain.StoreAccents[0] {
 		t.Accent = "" // the default stays unset
 	}

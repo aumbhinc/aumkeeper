@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"aumkeeper/internal/repository"
 
@@ -87,6 +88,7 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 		// ?draft=1 shows the Store Studio draft (#931): the owner's own
 		// workspace only, never orderable, and the live store untouched.
 		view.applyTheme(store.Theme)
+		view.applyPromo(store.Theme, store, time.Now())
 		if r.URL.Query().Get("draft") == "1" {
 			d, err := repository.LoadStudioDraft(r.Context(), db, ws)
 			if err != nil {
@@ -95,6 +97,7 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 			}
 			view.Draft = true
 			view.applyTheme(d.Theme)
+			view.applyPromo(d.Theme, store, time.Now())
 		}
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {
