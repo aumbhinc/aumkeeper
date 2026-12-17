@@ -986,6 +986,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		drawerStore = repository.NewCashDrawerStore(repository.New(pool))
 	}
 	mux.Handle("/cash-drawer", protect(handlers.NewCashDrawerHandler(renderer, drawerStore, config.Location())))
+	var openingStore handlers.CashOpeningStore
+	if pool != nil {
+		openingStore = repository.NewCashDrawerStore(repository.New(pool))
+	}
+	mux.Handle("/cash-opening", protect(handlers.NewCashOpeningHandler(renderer, openingStore)))
 	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
 	mux.Handle("/payroll", payrollHandler)
 	mux.Handle("/payroll/", payrollHandler)

@@ -118,6 +118,8 @@ type RenderData struct {
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// CashOpening is the opening cash adjustment page (#831).
+	CashOpening CashOpeningView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
