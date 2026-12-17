@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"aumkeeper/internal/aispend"
 )
 
 // The public assistant (issue 595) answers website visitors' questions
@@ -63,6 +65,10 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrRefused):
+		return v.fallback()
+	case isSpendLimit(err):
+		// The website helper's daily AI allowance is used (#905): answer
+		// from the store's facts without the model.
 		return v.fallback()
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
@@ -144,6 +150,7 @@ Facts:
 
 // AnswerVisitor implements VisitorModel.
 func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, pages []string) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "website_helper")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 1024,

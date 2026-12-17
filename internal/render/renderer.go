@@ -110,6 +110,8 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// AumSessions is the Aum sessions page (#950).
+	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
@@ -652,6 +654,10 @@ type SetupStep struct {
 type BillingView struct {
 	Notice string
 	Error  string
+
+	// AIUsage is this month's AI spending and cap (#905), for owners and
+	// admins; nil when not shown.
+	AIUsage *AIUsageView
 
 	// Enabled is false until Stripe is configured on the server.
 	Enabled bool
@@ -2152,4 +2158,21 @@ func aumSetup(acct AccountBar) (mode, endpoint string) {
 		return "public", "/assistant/ask"
 	}
 	return "public", ""
+}
+
+// AIUsageView is the AI spending card on the billing page (#905).
+type AIUsageView struct {
+	Spent, Cap, PlanCap string // "$1.23"
+	Percent             int    // of the cap in force, 0..100
+	AtCap               bool
+	Stopped             bool   // the platform stop is on
+	OwnerCap            string // the owner's own cap in dollars, "" when none
+	Features            []AIFeatureUse
+}
+
+// AIFeatureUse is one feature's line on the AI spending card.
+type AIFeatureUse struct {
+	Name  string
+	Calls int64
+	Cost  string
 }
