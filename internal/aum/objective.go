@@ -948,6 +948,9 @@ func (e *Engine) Drive(ctx context.Context, workspaceID int, id int64) error {
 	return err
 }
 
+// msgNotAllowed is stored on a step whose requester may no longer run it.
+const msgNotAllowed = "This business or person is no longer allowed to run that step."
+
 // runTask runs one claimed task through the executor and stores what came
 // of it. When the context ends first it stores nothing: the claim lapses
 // and the task is dispatched again, and the executor's record decides
@@ -977,6 +980,22 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 		} else {
 			fail(msgInternal)
 		}
+		return
+	}
+	// Only members run objectives, so the person who submitted it must
+	// still be one now (#914). Someone who has left the team does not
+	// carry a queued step on under a specialist's grant, live or revoked:
+	// the executor alone would let a grant naming the tool through.
+	if _, err := e.member(ctx, actor); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, ErrDenied) {
+			fail(msgNotAllowed)
+			return
+		}
+		log.Printf("⚠️ aum objective %d task %s: checking membership: %v", t.ObjectiveID, t.Ref, err)
+		retry(msgInternal)
 		return
 	}
 	// The plan is checked when the step runs, not only when the objective

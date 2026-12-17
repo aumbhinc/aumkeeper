@@ -317,10 +317,32 @@ func (e *Executor) member(ctx context.Context, actor Actor, tool string, now tim
 		return Actor{}, 0, err
 	}
 	if grant <= 0 {
+		if tool != "" {
+			e.refused(ctx, actor, tool)
+		}
 		return Actor{}, 0, ErrDenied
 	}
 	actor.Role = RoleSpecialist
 	return actor, grant, nil
+}
+
+// refusalLog is a Store that keeps refusals on a grant's audit trail.
+type refusalLog interface {
+	Refused(ctx context.Context, workspaceID, userID int, tool string) error
+}
+
+// refused records that someone who is not a member was turned away from
+// tool because no live grant names it (#914): a revoked or expired grant
+// shows each request it stopped. Failing to record it leaves the refusal
+// standing.
+func (e *Executor) refused(ctx context.Context, actor Actor, tool string) {
+	r, ok := e.Store.(refusalLog)
+	if !ok {
+		return
+	}
+	if err := r.Refused(context.WithoutCancel(ctx), actor.WorkspaceID, actor.UserID, tool); err != nil {
+		log.Printf("⚠️ aum: recording a refused %s (workspace %d): %v", tool, actor.WorkspaceID, err)
+	}
 }
 
 func (e *Executor) now() time.Time {
