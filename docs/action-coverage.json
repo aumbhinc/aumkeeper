@@ -2599,6 +2599,17 @@
       "tool": "",
       "autonomy": "none",
       "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
+    },
+    {
+      "key": "POST /online-store/design",
+      "surface": "form",
+      "route": "POST /online-store/design",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }

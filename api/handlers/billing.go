@@ -334,20 +334,6 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 			}
 		}
 	}
-	if acct.Workspace != nil && !view.Paid {
-		if offer, err := h.Service.LaunchOffer(r.Context(), acct.Workspace.ID); err != nil {
-			log.Println("❌ launch offer:", err)
-		} else if offer.Eligible {
-			standard, _ := domain.PlanByKey(domain.PlanStandard)
-			view.LaunchOffer = &render.BillingLaunchOffer{
-				Fee: wholeDollars(offer.FeeCents), Regular: wholeDollars(domain.FirstYearFeeCents),
-				Months: domain.LaunchOfferMonths, Monthly: wholeDollars(standard.Rate.UnitCents),
-			}
-			if !offer.SignupPriceEnds.IsZero() {
-				view.LaunchOffer.SignupEnds = offer.SignupPriceEnds.In(config.BusinessLocation(r.Context(), time.UTC)).Format("Jan 2")
-			}
-		}
-	}
 	if acct.Workspace != nil {
 		if o, err := h.Service.PendingOrder(r.Context(), acct.Workspace.ID); err != nil {
 			log.Println("❌ pending plan order:", err)
