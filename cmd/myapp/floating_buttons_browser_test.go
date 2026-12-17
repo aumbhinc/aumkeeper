@@ -286,9 +286,9 @@ func storeFlow(base, name string) []chromedp.Action {
 		}
 	}
 	acts := send(`(() => {
-	  const f = document.querySelector("form.commerce-stack");
-	  f.querySelector("input[data-cents]").value = "1";
-	  f.requestSubmit();
+	  const i = document.querySelector("input[data-cents]");
+	  i.value = "1";
+	  (i.form || i.closest("form")).requestSubmit();
 	  return true;
 	})()`)
 	if name == "store-cart" {
@@ -299,10 +299,10 @@ func storeFlow(base, name string) []chromedp.Action {
 		return acts
 	}
 	return append(acts, send(`(() => {
-	  const f = document.querySelector("form[method=post]");
-	  f.querySelector("input[name=name]").value = "Pat Example";
-	  f.querySelector("input[name=email]").value = "pat@example.test";
-	  f.querySelector("input[name=phone]").value = "555-0100";
+	  const set = (n, v) => { const i = document.querySelector("input[name=" + n + "]"); i.value = v; return i; };
+	  set("name", "Pat Example");
+	  set("email", "pat@example.test");
+	  const f = set("phone", "555-0100").form;
 	  f.requestSubmit();
 	  return true;
 	})()`)...)

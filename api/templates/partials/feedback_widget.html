@@ -88,12 +88,20 @@ body:has([data-fab="page"]) .fb-fab{bottom:var(--fab-slot-3,calc(224px + env(saf
   function covered() {
     var el = document.activeElement;
     if (!el || el === fab || el === document.body || !el.matches("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return false;
+    // Measure where it sits when shown: no animation, class off for a moment.
+    fab.style.transition = "none";
     fab.classList.remove("fb-away");
     var f = el.getBoundingClientRect(), b = fab.getBoundingClientRect();
+    show();
+    fab.offsetWidth;
+    fab.style.transition = "";
     return f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right;
   }
-  document.addEventListener("focusin", function () { focusAway = covered(); show(); });
-  document.addEventListener("focusout", function () { setTimeout(function () { focusAway = false; show(); }); });
+  function check() { focusAway = covered(); show(); }
+  document.addEventListener("focusin", check);
+  // Recheck once focus has settled: Tab fires focusout on the old control
+  // before focusin on the new one.
+  document.addEventListener("focusout", function () { setTimeout(check); });
 })();
 
 (() => {
