@@ -161,6 +161,10 @@ func main() {
 			// every objective waits for a person or a later retry (#641).
 			if e := aumEngine.Load(); e != nil {
 				go e.Run(ctx, time.Minute)
+				// Recurring objectives (#647): each due run is submitted
+				// once through the same engine, in the business's time zone.
+				sched := &aumtools.Scheduler{Engine: e, Store: aumtools.NewPGSchedules(pool, config.Location())}
+				go sched.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
