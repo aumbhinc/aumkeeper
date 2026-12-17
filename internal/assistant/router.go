@@ -104,8 +104,7 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
-		log.Printf("⚠️ assistant: model call failed (workspace %d): %v", actor.WorkspaceID, err)
-		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+		return modelFailure("assistant", fmt.Sprintf(" (workspace %d)", actor.WorkspaceID), err)
 	}
 
 	a, err := decodeAnswer(raw)
