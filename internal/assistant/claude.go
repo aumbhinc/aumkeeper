@@ -61,7 +61,7 @@ func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, erro
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:

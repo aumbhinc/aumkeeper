@@ -20,7 +20,7 @@ func (c *Claude) Guide(ctx context.Context, question string, draft bool) (string
 		Messages: []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(question))},
 	})
 	if err != nil {
-		return "", err
+		return "", noteProviderError(err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonEndTurn {
 		for _, block := range resp.Content {
