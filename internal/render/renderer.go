@@ -110,6 +110,8 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// AumSessions is the Aum sessions page (#950).
+	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
