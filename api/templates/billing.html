@@ -68,6 +68,43 @@
         </div>
     </section>
 
+    {{ with .Billing.AIUsage }}
+    <section class="card" id="ai-usage" aria-labelledby="ai-usage-title">
+        <h2 id="ai-usage-title">Aum's AI use this month</h2>
+        <p class="lead">{{ .Spent }} of {{ .Cap }} used{{ if .AtCap }}. Aum is paused until the 1st; everything you do by hand keeps working{{ end }}.</p>
+        <div class="ai-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ .Percent }}" aria-label="Share of this month's AI allowance used"><span style="width: {{ .Percent }}%"></span></div>
+        {{ if .Stopped }}<p class="alert alert-notice" role="status">Aum's AI is paused for every business for a moment while we check something on our side.</p>{{ end }}
+        {{ if .Features }}
+        <table class="ai-use">
+            <thead><tr><th scope="col">Used for</th><th scope="col">Requests</th><th scope="col">Cost</th></tr></thead>
+            <tbody>
+            {{ range .Features }}<tr><td>{{ .Name }}</td><td>{{ .Calls }}</td><td>{{ .Cost }}</td></tr>{{ end }}
+            </tbody>
+        </table>
+        {{ else }}
+        <p class="empty">Aum hasn't used any AI this month.</p>
+        {{ end }}
+        <p class="ai-note">Costs are estimates from the AI provider's token counts. Your plan includes up to {{ .PlanCap }} a month; set a lower cap below if you want one.</p>
+        <form method="POST" action="/billing/ai-cap" class="ai-cap">
+            <label for="ai-cap">Your monthly cap, in dollars</label>
+            <input id="ai-cap" name="cap_dollars" inputmode="decimal" autocomplete="off" value="{{ .OwnerCap }}" placeholder="Plan allowance">
+            <button class="btn" type="submit">Save cap</button>
+        </form>
+    </section>
+    <style>
+    .ai-meter{height:10px;border-radius:999px;background:var(--fill);overflow:hidden;margin:8px 0 16px}
+    .ai-meter span{display:block;height:100%;background:var(--action)}
+    .ai-use{width:100%;border-collapse:collapse;font-size:var(--text-small)}
+    .ai-use th,.ai-use td{text-align:left;padding:8px 0;border-top:1px solid var(--line)}
+    .ai-use td:not(:first-child),.ai-use th:not(:first-child){text-align:right}
+    .ai-note{color:var(--text-muted);font-size:var(--text-small)}
+    .ai-cap{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .ai-cap label{flex-basis:100%;font-weight:600}
+    .ai-cap input{min-height:44px;font-size:16px;padding:8px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:inherit;max-width:12rem}
+    .ai-cap .btn{min-height:44px}
+    </style>
+    {{ end }}
+
     {{ with .Pending }}
     <section class="card">
         <h2>Your order is waiting for payment</h2>

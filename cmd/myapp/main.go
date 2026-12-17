@@ -996,6 +996,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	billingPage := handlers.NewBillingHandler(renderer, billingService)
 	if pool != nil {
 		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
+		if aiSpend != nil {
+			billingPage.WithAISpend(aiSpend)
+		}
 	}
 	billingHandler := withDeadline(stripeBudget, billingPage)
 	mux.Handle("/billing", pages(billingHandler))

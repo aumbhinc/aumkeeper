@@ -10,6 +10,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
 )
 
@@ -47,6 +48,7 @@ func NewClaude(apiKey, model string, extra ...option.RequestOption) *Claude {
 
 // Interpret implements Interpreter.
 func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "command")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 4096,

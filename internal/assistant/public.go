@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"aumkeeper/internal/aispend"
 )
 
 // The public assistant (issue 595) answers website visitors' questions
@@ -149,6 +151,7 @@ Facts:
 
 // AnswerVisitor implements VisitorModel.
 func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, pages []string) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "website_helper")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 1024,

@@ -331,3 +331,84 @@ func TestMiddlewareMetersRealClientCalls(t *testing.T) {
 		t.Error("kill switch ignored without a guard")
 	}
 }
+
+// The owner's view (#905): spending by feature this month, the cap in
+// force, and a cap only an owner or admin of the business can set.
+func TestUsageAndOwnerCap(t *testing.T) {
+	pool, wss := spendPool(t, "aispend_usage")
+	g := guardFor(pool)
+	ctx := context.Background()
+	var ids []int
+	for i, role := range []string{"owner", "member", ""} {
+		var id int
+		if err := pool.QueryRow(ctx, `INSERT INTO users (email) VALUES ($1) RETURNING id`, fmt.Sprintf("u%d@example.com", i)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if role != "" {
+			if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, wss[0].ID, id, role); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ids = append(ids, id)
+	}
+	owner, member, stranger := ids[0], ids[1], ids[2]
+	a := WithWorkspace(context.Background(), wss[0])
+	for i, f := range []string{"command", "command", "product_photo"} {
+		id, err := g.Reserve(WithFeature(a, f), "", "m", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			if err := g.Settle(ctx, id, "m", 100, 100); err != nil { // fallback: 150 + 750 = 900 millicents
+				t.Fatal(err)
+			}
+		}
+	}
+	released, _ := g.Reserve(WithFeature(a, "guide"), "", "m", 500)
+	_ = g.Release(ctx, released)
+	// Another business's spending never shows.
+	if _, err := g.Reserve(WithFeature(WithWorkspace(ctx, wss[1]), "command"), "", "m", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	u, err := g.Usage(ctx, wss[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 900 + 900 settled + 100 reserved = 1,900 millicents: 2 cents rounded up.
+	if u.SpentCents != 2 || u.PlanCapCents != 10 || u.CapCents != 10 || u.OwnerCapCents != nil || len(u.Features) != 2 ||
+		u.Features[0].Feature != "command" || u.Features[0].Calls != 2 || u.Features[0].Cents != 2 || u.Features[1].Feature != "product_photo" {
+		t.Errorf("usage %+v", u)
+	}
+
+	five := int64(5)
+	if err := g.SetOwnerCap(ctx, wss[0].ID, member, &five); !errors.Is(err, ErrNotManager) {
+		t.Errorf("member: %v", err)
+	}
+	if err := g.SetOwnerCap(ctx, wss[0].ID, stranger, &five); !errors.Is(err, ErrNotManager) {
+		t.Errorf("stranger: %v", err)
+	}
+	if err := g.SetOwnerCap(ctx, wss[1].ID, owner, &five); !errors.Is(err, ErrNotManager) {
+		t.Errorf("owner of another business: %v", err)
+	}
+	if err := g.SetOwnerCap(ctx, wss[0].ID, owner, &five); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := g.Usage(ctx, wss[0]); u.OwnerCapCents == nil || *u.OwnerCapCents != 5 || u.CapCents != 5 {
+		t.Errorf("after setting $0.05: %+v", u)
+	}
+	thousand := int64(100000)
+	_ = g.SetOwnerCap(ctx, wss[0].ID, owner, &thousand)
+	if u, _ := g.Usage(ctx, wss[0]); u.CapCents != 10 {
+		t.Errorf("an owner cap above the plan's raised it: %+v", u)
+	}
+	if err := g.SetOwnerCap(ctx, wss[0].ID, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := g.Usage(ctx, wss[0]); u.OwnerCapCents != nil {
+		t.Errorf("cleared cap still set: %+v", u)
+	}
+	if err := g.SetOwnerCap(ctx, wss[0].ID, member, nil); !errors.Is(err, ErrNotManager) {
+		t.Errorf("member cleared the cap: %v", err)
+	}
+}
