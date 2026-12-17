@@ -252,6 +252,15 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 		}
 		shown = append(shown, placed{s, pos, i})
 	}
+	// The product list can never be hidden; an empty list would otherwise
+	// fall back to the default order and quietly show it again.
+	products := false
+	for _, p := range shown {
+		products = products || p.name == "products"
+	}
+	if !products {
+		return domain.StoreTheme{}, false
+	}
 	sort.SliceStable(shown, func(a, b int) bool {
 		if shown[a].pos != shown[b].pos {
 			return shown[a].pos < shown[b].pos
