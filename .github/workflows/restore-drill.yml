@@ -62,7 +62,9 @@ jobs:
       MODE: ${{ inputs.mode }}
       ORG: ${{ inputs.org }}
     steps:
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # Pinned: this job holds a Fly token that can create and destroy apps in the
+      # organization. bbcd1a5 was master on 17 Dec 2026; update it on purpose.
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
 
       - name: Preflight
         id: preflight
