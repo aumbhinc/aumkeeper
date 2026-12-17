@@ -222,7 +222,11 @@ legend { padding: 0; font-weight: 650; }
     font-size: 1.375rem;
     font-weight: 600;
 }
-.commerce-product-info { display: grid; gap: 3px; }
+.commerce-product-info { display: grid; gap: 3px; min-width: 0; }
+/* Phone cards (issue 895): a long product name wraps between words and is
+   hyphenated where the browser can, instead of breaking mid-word at any
+   letter; only a single word too long for the line is split. */
+.commerce-product h3 { overflow-wrap: break-word; hyphens: auto; }
 .commerce-product h3, .commerce-product strong { font-size: inherit; font-weight: 600; }
 .commerce-product .commerce-quantity { width: 9rem; align-self: center; }
 .commerce-product .commerce-quantity:has(.is-empty) { width: 4.5rem; }
