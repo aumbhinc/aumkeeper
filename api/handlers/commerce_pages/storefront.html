@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark-ready">
+<html lang="en" class="dark-ready"{{ with .TypeScale }} data-type="{{ . }}"{{ end }}>
 <head>
     {{ template "commerce_head" }}
     <title>{{ if .Preview }}Preview: {{ end }}{{ .Store.DisplayName }} | Online store</title>

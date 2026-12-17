@@ -879,11 +879,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return protectAPI(httpsec.RateLimit(commands, time.Minute, h))
 		}
 		mux.Handle("POST /assistant/objectives", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(objectives.ServeSubmit))))
+		mux.Handle("GET /assistant/objectives", objectiveRoute(objectives.ServeList))
 		mux.Handle("GET /assistant/objectives/summary", objectiveRoute(objectives.ServeSummary))
 		mux.Handle("GET /assistant/objectives/{id}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("GET /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
+		// The sessions page (#950) reads through the same engine, so who
+		// sees which session is the engine's rule.
+		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}))
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
