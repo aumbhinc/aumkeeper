@@ -144,3 +144,51 @@ func TestStorePromoActiveOn(t *testing.T) {
 		t.Error("empty promo is active")
 	}
 }
+
+func TestStoreSEOValidation(t *testing.T) {
+	got, err := DecodeStoreTheme([]byte(`{"seo":{"title":"  Fresh tamales in Austin ","description":"Order ahead & pick up."}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SEO.Title != "Fresh tamales in Austin" || got.SEO.Description != "Order ahead & pick up." {
+		t.Fatalf("got %+v", got.SEO)
+	}
+	for _, raw := range []string{
+		`{"seo":{"title":"` + strings.Repeat("a", MaxStoreSEOTitleRunes+1) + `"}}`,
+		`{"seo":{"description":"` + strings.Repeat("a", MaxStoreSEODescriptionRunes+1) + `"}}`,
+		`{"seo":{"title":"<script>x</script>"}}`,
+		`{"seo":{"description":"a\u0000b"}}`,
+		`{"seo":{"keywords":"x"}}`,
+	} {
+		if _, err := DecodeStoreTheme([]byte(raw)); !errors.Is(err, ErrInvalidStoreTheme) {
+			t.Errorf("%.60s: err = %v, want ErrInvalidStoreTheme", raw, err)
+		}
+	}
+	// Exactly at the limits is fine.
+	ok := `{"seo":{"title":"` + strings.Repeat("é", MaxStoreSEOTitleRunes) + `","description":"` + strings.Repeat("é", MaxStoreSEODescriptionRunes) + `"}}`
+	if _, err := DecodeStoreTheme([]byte(ok)); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+}
+
+func TestStoreSEOFallbacks(t *testing.T) {
+	var def StoreTheme
+	if got := def.PageTitle("Mi Tienda"); got != "Mi Tienda | Online store" {
+		t.Errorf("title fallback = %q", got)
+	}
+	if got := def.PageDescription("Mi Tienda", ""); got != "Order from Mi Tienda online and pick it up in person." {
+		t.Errorf("description fallback = %q", got)
+	}
+	if got := def.PageDescription("Mi Tienda", "  Fresh   bread\n daily "); got != "Fresh bread daily" {
+		t.Errorf("store description = %q", got)
+	}
+	long := strings.Repeat("word ", 60)
+	got := def.PageDescription("Mi Tienda", long)
+	if n := len([]rune(got)); n > MaxStoreSEODescriptionRunes || !strings.HasSuffix(got, "…") || strings.Contains(got, "word…") == false {
+		t.Errorf("long description not cut cleanly (%d runes): %q", n, got)
+	}
+	set := StoreTheme{SEO: StoreSEO{Title: "Custom", Description: "Mine"}}
+	if set.PageTitle("X") != "Custom" || set.PageDescription("X", "other") != "Mine" {
+		t.Error("owner text must win over fallbacks")
+	}
+}

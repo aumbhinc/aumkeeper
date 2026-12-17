@@ -78,7 +78,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, the search title up to 60, the search description up to 160, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
@@ -244,6 +244,8 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 			Subline:    get("subline"),
 			HideBanner: get("hide_banner") == "1",
 		},
+		// Search text is one line: a textarea's line breaks become spaces.
+		SEO: domain.StoreSEO{Title: oneLine(get("seo_title")), Description: oneLine(get("seo_description"))},
 	}
 	t.Promo = promoFromForm(get)
 	if t.Accent == domain.StoreAccents[0] {
@@ -293,3 +295,6 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	}
 	return t, t.Validate() == nil
 }
+
+// oneLine collapses every run of whitespace, line breaks included, to one space.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
