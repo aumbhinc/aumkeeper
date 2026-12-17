@@ -6,7 +6,8 @@
 -- posts one journal (clearing -> in transit, fee expense) and never
 -- touches revenue. A match ties a bank deposit to a settlement, whole or
 -- in part, and posts a second journal (in transit -> bank). Both are
--- immutable; a wrong match is reversed by a journal, not edited away.
+-- immutable and deleted only with their business; a wrong match is
+-- reversed by a journal, not edited or deleted away.
 CREATE TABLE processor_settlements (
     id BIGSERIAL PRIMARY KEY,
     workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -61,6 +62,16 @@ CREATE INDEX bank_deposit_matches_settlement ON bank_deposit_matches(workspace_i
 
 CREATE OR REPLACE FUNCTION settlement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- Rows leave only with their business (DeleteWorkspace sets
+    -- aumkeeper.delete_workspace, as for posted journals in 000042). A
+    -- deleted match would free its cents to be matched again while its
+    -- journal stays posted, so the bank would be counted twice.
+    IF TG_OP = 'DELETE' THEN
+        IF current_setting('aumkeeper.delete_workspace', true) = OLD.workspace_id::text THEN
+            RETURN OLD;
+        END IF;
+        RAISE EXCEPTION 'Settlement records are deleted only with their business';
+    END IF;
     IF TG_TABLE_NAME = 'processor_settlements' THEN
         RAISE EXCEPTION 'A settlement is immutable';
     END IF;
@@ -74,9 +85,9 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER processor_settlements_immutable BEFORE UPDATE ON processor_settlements
+CREATE TRIGGER processor_settlements_immutable BEFORE UPDATE OR DELETE ON processor_settlements
     FOR EACH ROW EXECUTE FUNCTION settlement_guard();
-CREATE TRIGGER bank_deposit_matches_reverse_only BEFORE UPDATE ON bank_deposit_matches
+CREATE TRIGGER bank_deposit_matches_reverse_only BEFORE UPDATE OR DELETE ON bank_deposit_matches
     FOR EACH ROW EXECUTE FUNCTION settlement_guard();
 
 -- Defence in depth for the books' lock date (#846, accounting_period_locks).

@@ -425,10 +425,30 @@ func TestSettlementRacesAndWorkspaceDeletion(t *testing.T) {
 	if n := f.count(t, `SELECT COALESCE(SUM(cents), 0)::int FROM bank_deposit_matches WHERE workspace_id = $1`, f.ws.ID); n != 6_000 {
 		t.Fatalf("matched %d cents, want 6000", n)
 	}
+	// Outside the business's deletion, neither record can be deleted: a
+	// deleted match would free its cents to be matched again while its
+	// journal stays posted, counting the deposit twice.
+	for _, q := range []string{
+		`DELETE FROM bank_deposit_matches WHERE workspace_id = $1`,
+		`DELETE FROM processor_settlements WHERE workspace_id = $1`,
+	} {
+		if _, err := f.pool.Exec(ctx, q, f.ws.ID); err == nil || !strings.Contains(err.Error(), "deleted only with their business") {
+			t.Errorf("%s: %v, want the delete refused", q, err)
+		}
+	}
+	if n := f.count(t, `SELECT COALESCE(SUM(cents), 0)::int FROM bank_deposit_matches WHERE workspace_id = $1`, f.ws.ID); n != 6_000 {
+		t.Fatalf("after refused deletes, matched %d cents, want 6000", n)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: settlementID, DepositRef: "after-delete", DepositedOn: day, Cents: 6_000}); !errors.Is(err, ErrMatchOverpay) {
+		t.Fatalf("a second $60 against the $37 left: %v, want ErrMatchOverpay", err)
+	}
 	if err := DeleteWorkspace(ctx, f.repos, f.ws.ID, "settlement-race@example.test"); err != nil {
 		t.Fatalf("deleting a business with settlement records: %v", err)
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM processor_settlements WHERE workspace_id = $1`, f.ws.ID); n != 0 {
 		t.Errorf("%d settlements outlived their business", n)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM bank_deposit_matches WHERE workspace_id = $1`, f.ws.ID); n != 0 {
+		t.Errorf("%d deposit matches outlived their business", n)
 	}
 }
