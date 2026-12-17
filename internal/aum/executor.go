@@ -39,6 +39,8 @@ type Execution struct {
 	Error       string
 	Retryable   bool
 	Verified    bool
+	// Evidence is what the run reported it checked (#918).
+	Evidence []Evidence
 }
 
 // Start is what the executor asks the store to begin.
@@ -64,6 +66,8 @@ type Finish struct {
 	Error     string
 	Retryable bool
 	Verified  bool
+	// Evidence is kept only with a succeeded run.
+	Evidence []Evidence
 }
 
 // Store keeps executions and specialist grants. Every method is scoped to
@@ -132,6 +136,9 @@ type Result struct {
 	// Replayed is true when the result was stored by an earlier request
 	// with the same key and the tool did not run now.
 	Replayed bool `json:"replayed"`
+	// Evidence is what the tool reported it checked (#918); empty when it
+	// reported nothing.
+	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
 // Messages stored for failures that are not the tool's own.
@@ -202,6 +209,9 @@ func (e *Executor) execute(ctx context.Context, actor Actor, name, key string, i
 func (e *Executor) run(ctx context.Context, tool Tool, actor Actor, exec Execution, input json.RawMessage, lease time.Duration) (f Finish) {
 	rctx, cancel := context.WithTimeout(ctx, lease)
 	defer cancel()
+	// What the tool notes it checked, in Run or Verify (#918).
+	noted := &evidenceLog{}
+	rctx = withEvidence(rctx, noted)
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("⚠️ aum: tool %s panicked (workspace %d, execution %d): %v", tool.Name, actor.WorkspaceID, exec.ID, p)
@@ -238,6 +248,7 @@ func (e *Executor) run(ctx context.Context, tool Tool, actor Actor, exec Executi
 		}
 		f.Verified = true
 	}
+	f.Evidence = noted.list()
 	return f
 }
 
@@ -406,7 +417,7 @@ func (e *Executor) now() time.Time {
 func result(x Execution) Result {
 	return Result{
 		ExecutionID: x.ID, Tool: x.Tool, Status: x.Status, Output: x.Output, Error: x.Error,
-		Retryable: x.Retryable, Verified: x.Verified, Attempts: x.Attempts,
+		Retryable: x.Retryable, Verified: x.Verified, Evidence: x.Evidence, Attempts: x.Attempts,
 	}
 }
 
