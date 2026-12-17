@@ -400,7 +400,7 @@ legend { padding: 0; font-weight: 650; }
     .shop-steps { grid-template-columns: repeat(3, 1fr); }
 }
 
-/* Store Studio accents (#923): the shop's chosen action color, from the
+/* Store Studio accents (issue 923): the shop's chosen action color, from the
    approved set in tokens.css. Set on <body> by storefront.html. */
 body[data-accent="pomegranate"] {
     --commerce-accent: var(--store-pomegranate);

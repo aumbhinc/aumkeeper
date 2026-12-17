@@ -30,7 +30,7 @@
         </div>
         {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
-    {{/* Sections in the order the owner chose (Store Studio, #921); the
+    {{/* Sections in the order the owner chose (Store Studio, issue 921); the
          default order is the page as it was before Studio. */}}
     {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}
 
