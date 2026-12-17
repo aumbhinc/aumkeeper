@@ -362,7 +362,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status and the read-only reorder_list (#648). The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), and business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642). The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",
@@ -2441,6 +2441,30 @@
       "note": "Answers questions; changes nothing."
     },
     {
+      "key": "POST /aum/memory",
+      "surface": "route",
+      "route": "POST /aum/memory",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A person saves something for Aum to remember, in their own words. Aum has no tool for this: it can only propose a memory (propose_memory), and a person confirms it. Shared memory needs an owner or admin; private memory is the person's own."
+    },
+    {
+      "key": "POST /aum/memory/{id}/{action}",
+      "surface": "route",
+      "route": "POST /aum/memory/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Confirm, correct or forget one saved memory. A correction keeps the old version as history; forget deletes the memory and its history. Kept off the assistant on purpose: Aum may not confirm its own proposals or delete what a business told it. Stays available after the Aum month ends."
+    },
+    {
       "key": "POST /assistant/guide",
       "surface": "route",
       "route": "POST /assistant/guide",
@@ -2765,6 +2789,18 @@
       "tool": "record_sale",
       "autonomy": "draft-approve",
       "note": "Rejects a session step that waits for a person (#951); steps that need it do not run."
+    },
+    {
+      "key": "POST /aum/sessions",
+      "surface": "form",
+      "route": "POST /aum/sessions",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "reorder_list",
+      "autonomy": "read",
+      "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
     }
   ]
 }
