@@ -148,6 +148,9 @@ func main() {
 			if e := aumEngine.Load(); e != nil {
 				go e.Run(ctx, time.Minute)
 			}
+			// Each finished, failed or waiting-for-approval session is
+			// emailed to the person who started it once (#954).
+			go (&aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
 			// Automatic overdue invoice reminders for businesses that turn
@@ -887,7 +890,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
 		// The sessions page (#950) reads through the same engine, so who
 		// sees which session is the engine's rule.
-		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}))
+		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine, Notices: aumtools.NewPGNotices(pool)}))
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)

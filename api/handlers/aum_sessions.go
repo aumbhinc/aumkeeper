@@ -18,6 +18,13 @@ type AumSessionLister interface {
 	Status(ctx context.Context, actor aum.Actor, id int64) (aum.Objective, []aum.Task, error)
 }
 
+// AumSessionNotices is what the sessions page needs to show and clear the
+// sidebar badge (#954): *aum.PGNotices. Optional.
+type AumSessionNotices interface {
+	Unseen(ctx context.Context, workspaceID, userID int) (map[int64]bool, error)
+	Seen(ctx context.Context, workspaceID, userID int, objectiveID int64) error
+}
+
 // AumSessionsHandler serves GET /aum/sessions (#950): a person's Aum
 // sessions in a sidebar, newest first, with search and a status filter, and
 // the session they opened (?open=<id>). It reads through the engine, so who
@@ -26,6 +33,8 @@ type AumSessionLister interface {
 type AumSessionsHandler struct {
 	Renderer *render.Renderer
 	Sessions AumSessionLister
+	// Notices drives the "new" badge; nil shows none.
+	Notices AumSessionNotices
 }
 
 var sessionFilters = []render.AumSessionFilter{
@@ -111,6 +120,13 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	openID, _ := strconv.ParseInt(q.Get("open"), 10, 64)
 
+	var unseen map[int64]bool
+	if h.Notices != nil {
+		var nerr error
+		if unseen, nerr = h.Notices.Unseen(r.Context(), actor.WorkspaceID, actor.UserID); nerr != nil {
+			log.Printf("⚠️ aum session notices: %v", nerr)
+		}
+	}
 	rows, err := h.Sessions.List(r.Context(), actor, filter)
 	var pe *aum.PlanError
 	switch {
@@ -127,8 +143,9 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		state := sessionState(s.Objective, s.Blocked)
 		v.Sessions = append(v.Sessions, render.AumSessionRow{ID: s.ID, Title: s.Title, State: state,
 			StateLabel: sessionStateLabel(state), StepsDone: s.StepsDone, StepsTotal: s.StepsTotal,
-			Created: s.CreatedAt, Current: s.ID == openID})
+			Created: s.CreatedAt, Current: s.ID == openID, New: unseen[s.ID] && s.ID != openID})
 	}
+	v.Unseen = len(unseen)
 	if len(rows) == aum.DefaultListLimit {
 		v.NextBefore = rows[len(rows)-1].ID
 	}
@@ -160,6 +177,14 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			d.ID, d.Title, d.State, d.StateLabel = obj.ID, obj.Title, state, sessionStateLabel(state)
 			d.StepsTotal, d.Created, d.Current = len(tasks), obj.CreatedAt, true
 			v.Open = d
+			// Opening a session is seeing what it has to say.
+			if unseen[openID] && h.Notices != nil {
+				if nerr := h.Notices.Seen(r.Context(), actor.WorkspaceID, actor.UserID, openID); nerr != nil {
+					log.Printf("⚠️ aum session notices: %v", nerr)
+				} else {
+					v.Unseen--
+				}
+			}
 		}
 	}
 	h.Renderer.RenderStatus(w, status, "aum_sessions", data)

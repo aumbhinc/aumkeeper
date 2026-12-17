@@ -104,6 +104,24 @@ func objEvent(ctx context.Context, tx pgx.Tx, ws int, id int64, actor int, ref, 
 	return err
 }
 
+// notice records one notice for the objective's requester, once: a repeat
+// of the same event is a no-op (#954).
+func notice(ctx context.Context, tx pgx.Tx, o Objective, kind, ref string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO aum_session_notices (workspace_id, objective_id, user_id, kind, ref)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (objective_id, kind, ref) DO NOTHING`,
+		o.WorkspaceID, o.ID, o.RequestedBy, kind, ref)
+	return err
+}
+
+// resolveNotices marks an objective's "needs approval" notices seen: the
+// person decided, or the objective was stopped, so nothing waits for them.
+func resolveNotices(ctx context.Context, tx pgx.Tx, ws int, id int64, ref string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE aum_session_notices SET seen_at = $4
+		WHERE workspace_id = $1 AND objective_id = $2 AND kind = 'needs_approval' AND seen_at IS NULL
+		AND ($3::text = '' OR ref = $3::text)`, ws, id, ref, now)
+	return err
+}
+
 // lockObjective locks the objective's row and returns it.
 func lockObjective(ctx context.Context, tx pgx.Tx, ws int, id int64) (Objective, error) {
 	return scanObjective(tx.QueryRow(ctx, `SELECT `+objColumns+` FROM aum_objectives
@@ -281,6 +299,9 @@ func (s *PGObjectives) Claim(ctx context.Context, ws int, id int64, now, lease t
 		if err := objEvent(ctx, tx, ws, id, 0, ref, "awaiting_approval", ""); err != nil {
 			return Claimed{}, err
 		}
+		if err := notice(ctx, tx, o, "needs_approval", ref); err != nil {
+			return Claimed{}, err
+		}
 	}
 
 	var running int
@@ -444,6 +465,9 @@ func (s *PGObjectives) Approve(ctx context.Context, ws, actorID int, id int64, r
 	if err := objEvent(ctx, tx, ws, id, actorID, ref, event, ""); err != nil {
 		return Task{}, err
 	}
+	if err := resolveNotices(ctx, tx, ws, id, ref, now); err != nil {
+		return Task{}, err
+	}
 	return t, tx.Commit(ctx)
 }
 
@@ -479,6 +503,9 @@ func (s *PGObjectives) Cancel(ctx context.Context, ws, actorID int, id int64, no
 		return Objective{}, nil, err
 	}
 	if err := objEvent(ctx, tx, ws, id, actorID, "", "cancelled", fmt.Sprintf("%d running", len(running))); err != nil {
+		return Objective{}, nil, err
+	}
+	if err := resolveNotices(ctx, tx, ws, id, "", now); err != nil {
 		return Objective{}, nil, err
 	}
 	keys := make([]string, len(running))
@@ -521,6 +548,9 @@ func (s *PGObjectives) Settle(ctx context.Context, ws int, id int64, now time.Ti
 		return Objective{}, err
 	}
 	if err := objEvent(ctx, tx, ws, id, 0, "", event, fmt.Sprintf("%d of the steps did not succeed", notDone)); err != nil {
+		return Objective{}, err
+	}
+	if err := notice(ctx, tx, o, status, ""); err != nil {
 		return Objective{}, err
 	}
 	return o, tx.Commit(ctx)
