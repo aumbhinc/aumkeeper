@@ -58,7 +58,7 @@ func TestStorefrontPublishAndRollback(t *testing.T) {
 	}
 	if _, err := CreateGuestPickup(ctx, pool, GuestPickup{
 		WorkspaceID: a, Slug: slugA, Name: "Ana Lee", Email: "ana-" + suffix + "@example.test", Phone: "555-0100",
-		Token: "publish-token-" + suffix, ExpectedCents: 800, UnitPrices: []int64{400},
+		Token: "publish-and-rollback-order-token-" + suffix, ExpectedCents: 800, UnitPrices: []int64{400},
 		Items: []domain.OrderItem{{ProductID: tea, Quantity: 2}}, Now: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
