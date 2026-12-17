@@ -399,3 +399,36 @@ legend { padding: 0; font-weight: 650; }
 @media (min-width: 720px) {
     .shop-steps { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* Store Studio accents (issue 923): the shop's chosen action color, from the
+   approved set in tokens.css. Set on <body> by storefront.html. */
+body[data-accent="pomegranate"] {
+    --commerce-accent: var(--store-pomegranate);
+    --commerce-accent-hover: var(--store-pomegranate-hover);
+    --commerce-tint: var(--store-pomegranate-soft);
+    --commerce-focus: var(--store-pomegranate);
+}
+body[data-accent="forest"] {
+    --commerce-accent: var(--store-forest);
+    --commerce-accent-hover: var(--store-forest-hover);
+    --commerce-tint: var(--store-forest-soft);
+    --commerce-focus: var(--store-forest);
+}
+body[data-accent="plum"] {
+    --commerce-accent: var(--store-plum);
+    --commerce-accent-hover: var(--store-plum-hover);
+    --commerce-tint: var(--store-plum-soft);
+    --commerce-focus: var(--store-plum);
+}
+body[data-accent="teal"] {
+    --commerce-accent: var(--store-teal);
+    --commerce-accent-hover: var(--store-teal-hover);
+    --commerce-tint: var(--store-teal-soft);
+    --commerce-focus: var(--store-teal);
+}
+body[data-accent="charcoal"] {
+    --commerce-accent: var(--store-charcoal);
+    --commerce-accent-hover: var(--store-charcoal-hover);
+    --commerce-tint: var(--store-charcoal-soft);
+    --commerce-focus: var(--store-charcoal);
+}

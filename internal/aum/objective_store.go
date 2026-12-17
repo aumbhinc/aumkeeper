@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -571,4 +572,49 @@ func (s *PGObjectives) Stats(ctx context.Context, ws int) (Stats, error) {
 		st.InterventionsPerCompleted = float64(doneInterventions) / float64(done)
 	}
 	return st, nil
+}
+
+// likeEscaper escapes LIKE wildcards so a search matches them literally.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// List implements ObjectiveStore (#949). Every row and every count is
+// scoped to the workspace.
+func (s *PGObjectives) List(ctx context.Context, ws int, f ListFilter) ([]Session, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > MaxListLimit {
+		limit = DefaultListLimit
+	}
+	const waiting = `EXISTS (SELECT 1 FROM aum_objective_tasks w
+		WHERE w.workspace_id = o.workspace_id AND w.objective_id = o.id AND w.status = 'awaiting_approval')`
+	rows, err := s.Pool.Query(ctx, `SELECT o.id, o.workspace_id, o.requested_by, o.idempotency_key, o.plan_hash,
+		o.title, o.status, o.max_parallel, o.interventions, o.created_at, o.finished_at,
+		(o.status = 'running' AND `+waiting+`) AS blocked,
+		(SELECT count(*) FROM aum_objective_tasks t
+			WHERE t.workspace_id = o.workspace_id AND t.objective_id = o.id AND t.status = 'succeeded')::int,
+		(SELECT count(*) FROM aum_objective_tasks t
+			WHERE t.workspace_id = o.workspace_id AND t.objective_id = o.id)::int
+		FROM aum_objectives o
+		WHERE o.workspace_id = $1
+		AND ($2::bigint = 0 OR o.requested_by = $2::bigint)
+		AND ($3::bigint = 0 OR o.id < $3::bigint)
+		AND ($4::text = '' OR o.title ILIKE '%' || $4::text || '%')
+		AND CASE $5::text
+			WHEN '' THEN true
+			WHEN 'blocked' THEN o.status = 'running' AND `+waiting+`
+			WHEN 'running' THEN o.status = 'running' AND NOT `+waiting+`
+			ELSE o.status = $5::text
+		END
+		ORDER BY o.id DESC
+		LIMIT $6::int`,
+		ws, int64(f.RequestedBy), f.Before, likeEscaper.Replace(f.Query), f.Status, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Session, error) {
+		var x Session
+		o := &x.Objective
+		err := r.Scan(&o.ID, &o.WorkspaceID, &o.RequestedBy, &o.Key, &o.PlanHash, &o.Title, &o.Status, &o.MaxParallel,
+			&o.Interventions, &o.CreatedAt, &o.FinishedAt, &x.Blocked, &x.StepsDone, &x.StepsTotal)
+		return x, err
+	})
 }
