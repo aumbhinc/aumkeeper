@@ -2622,6 +2622,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
+    },
+    {
+      "key": "POST /unsubscribe/{}",
+      "surface": "route",
+      "route": "POST /unsubscribe/{token}",
+      "job": "customer-follow-up",
+      "service": "handlers.UnsubscribeHandler",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer withdraws promotional consent from an emailed link (#812)."
     }
   ]
 }

@@ -11,8 +11,16 @@ import (
 // NewUnsubscribeHandler serves GET and POST /unsubscribe/{token} (#812).
 // GET only shows a confirmation button, so a mail scanner that opens the
 // link does not unsubscribe anyone; POST records the withdrawal.
-func NewUnsubscribeHandler(store *consent.Store) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func NewUnsubscribeHandler(store *consent.Store) *UnsubscribeHandler {
+	return &UnsubscribeHandler{store: store}
+}
+
+// UnsubscribeHandler withdraws promotional consent from an emailed link.
+type UnsubscribeHandler struct{ store *consent.Store }
+
+func (h *UnsubscribeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	store := h.store
+	{
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -38,5 +46,5 @@ func NewUnsubscribeHandler(store *consent.Store) http.Handler {
 		page("<h1>Stop promotional messages?</h1><form method=\"post\" action=\"" +
 			html.EscapeString(consent.UnsubscribePath(token)) +
 			"\"><button type=\"submit\">Unsubscribe</button></form><p>Order updates and receipts will still arrive.</p>")
-	})
+	}
 }
