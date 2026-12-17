@@ -94,15 +94,26 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		Net       int64 `json:"net"`
 	}
 	type approvalRec struct {
-		ApprovedBy int            `json:"approved_by"`
-		Version    int            `json:"version"`
-		Quote      string         `json:"quote"`
-		Payments   []string       `json:"payments"`
-		Lines      []approvedLine `json:"lines"`
-		Subtotal   int64          `json:"subtotal"`
-		Tax        int64          `json:"tax"`
-		Total      int64          `json:"total"`
-		OrderID    int            `json:"order_id"`
+		ApprovedBy  int            `json:"approved_by"`
+		WorkspaceID int            `json:"workspace_id"`
+		DraftID     int            `json:"draft_id"`
+		DraftHash   string         `json:"draft_hash"`
+		Version     int            `json:"version"`
+		Quote       string         `json:"quote"`
+		Payments    []string       `json:"payments"`
+		Lines       []approvedLine `json:"lines"`
+		Subtotal    int64          `json:"subtotal"`
+		Tax         int64          `json:"tax"`
+		Total       int64          `json:"total"`
+		OrderID     int            `json:"order_id"`
+	}
+	payloadHash := func(id int) string {
+		t.Helper()
+		var raw []byte
+		if err := pool.QueryRow(ctx, `SELECT payload FROM assistant_drafts WHERE id = $1`, id).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return repository.DraftHash(raw)
 	}
 	approvalOf := func(id int) approvalRec {
 		t.Helper()
@@ -284,6 +295,11 @@ func TestAssistantSaleDrafts(t *testing.T) {
 			len(rec.Lines) != 1 || rec.Lines[0].ProductID != tea.ID || rec.Lines[0].Quantity != 1 || rec.Lines[0].Unit != 500 || rec.Lines[0].Net != 500 {
 			t.Fatalf("audit record = %+v", rec)
 		}
+		// The record names the workspace, the draft and the exact content
+		// that was approved (#913).
+		if rec.WorkspaceID != ws || rec.DraftID != pv.ID || rec.DraftHash == "" || rec.DraftHash != payloadHash(pv.ID) {
+			t.Fatalf("audit record binding = %+v, want workspace %d draft %d hash %s", rec, ws, pv.ID, payloadHash(pv.ID))
+		}
 	})
 
 	t.Run("short stock blocks confirmation", func(t *testing.T) {
@@ -361,6 +377,118 @@ func TestAssistantSaleDrafts(t *testing.T) {
 		}
 		if ordersWith(token(orphan.ID)) != 0 {
 			t.Fatal("authorless draft placed an order")
+		}
+	})
+
+	t.Run("approval binds the exact draft, actor, workspace and prices (#913)", func(t *testing.T) {
+		before := stock()
+		refused := func(t *testing.T, what string, pv services.SalePreview, err error) {
+			t.Helper()
+			if err == nil {
+				t.Fatalf("%s: confirmed", what)
+			}
+			if n := ordersWith(token(pv.ID)); n != 0 || stock() != before {
+				t.Fatalf("%s: %d orders, stock %d (was %d)", what, n, stock(), before)
+			}
+			if st := status(pv.ID); st != repository.DraftPending {
+				t.Fatalf("%s: draft left %s", what, st)
+			}
+		}
+
+		// Edited draft: the approval was for the version before the edit.
+		pv := draft(1, "cash")
+		edited, err := svc.Edit(ctx, ws, pv.ID, pv.Version, owner.User, assistant.SaleDraft{Payment: "cash", Lines: []assistant.SaleLine{{ProductID: tea.ID, Quantity: 2}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Confirm(ctx, ws, pv.ID, approve(pv, owner.User))
+		refused(t, "edited draft", pv, err)
+		if !isStale(err) {
+			t.Fatalf("edited draft: %v", err)
+		}
+		// Old version number with the new quote is refused too.
+		_, err = svc.Confirm(ctx, ws, pv.ID, services.Approval{Version: pv.Version, Quote: edited.Quote, By: owner.User})
+		refused(t, "old version, new quote", pv, err)
+
+		// Content changed without a new version (for example a direct
+		// write): the quote no longer matches the stored draft.
+		quiet := draft(1, "cash")
+		if _, err := pool.Exec(ctx, `UPDATE assistant_drafts SET payload = jsonb_set(payload, '{customer}', '"Someone else"') WHERE id = $1`, quiet.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Confirm(ctx, ws, quiet.ID, approve(quiet, owner.User))
+		refused(t, "content changed at the same version", quiet, err)
+		if !isStale(err) {
+			t.Fatalf("content changed at the same version: %v", err)
+		}
+
+		// An approval given for one draft cannot commit another with the
+		// same lines, version and prices.
+		first, second := draft(1, "cash"), draft(1, "cash")
+		if first.Quote == second.Quote {
+			t.Fatal("two drafts share a quote")
+		}
+		_, err = svc.Confirm(ctx, ws, second.ID, services.Approval{Version: first.Version, Quote: first.Quote, By: owner.User})
+		refused(t, "another draft's approval", second, err)
+
+		// Other actor: a member who did not make the draft.
+		member, err := repository.NewAccountRepository(repos).UpsertUser(ctx, "member913@drafts.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, ws, member.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Confirm(ctx, ws, first.ID, approve(first, member))
+		refused(t, "other actor", first, err)
+		if _, err := pool.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, member.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// Other workspace: the draft's own approval, presented in another
+		// business by its owner, finds nothing.
+		_, err = svc.Confirm(ctx, other.Workspace.ID, first.ID, approve(first, other.User))
+		refused(t, "other workspace", first, err)
+		_, err = svc.Confirm(ctx, other.Workspace.ID, first.ID, approve(first, owner.User))
+		refused(t, "other workspace, same person", first, err)
+
+		// Stale price: the approved quote no longer matches the catalog.
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = price + 1 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Confirm(ctx, ws, first.ID, approve(first, owner.User))
+		refused(t, "stale price", first, err)
+		if !isStale(err) {
+			t.Fatalf("stale price: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE products SET price = price - 1 WHERE id = $1`, tea.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// The content is checked again inside the sale's transaction: a
+		// change after the draft was locked for posting stops the sale.
+		late := draft(1, "cash")
+		altering := &services.SaleDrafts{Drafts: alteringDrafts{repository.NewAssistantDrafts(repos), func(id int) {
+			if _, err := pool.Exec(ctx, `UPDATE assistant_drafts SET payload = jsonb_set(payload, '{customer}', '"Late change"') WHERE id = $1`, id); err != nil {
+				t.Error(err)
+			}
+		}}, Orders: orders, Products: products}
+		_, err = altering.Confirm(ctx, ws, late.ID, approve(late, owner.User))
+		refused(t, "content changed after locking", late, err)
+		if !isStale(err) {
+			t.Fatalf("content changed after locking: %v", err)
+		}
+
+		// The right person, workspace, draft and prices still go through,
+		// once.
+		done, err := svc.Confirm(ctx, ws, first.ID, approve(first, owner.User))
+		if err != nil || done.Status != repository.DraftPosted || ordersWith(token(first.ID)) != 1 || stock() != before-1 {
+			t.Fatalf("bound approval: %+v %v", done, err)
+		}
+		rec := approvalOf(first.ID)
+		if rec.ApprovedBy != owner.User.ID || rec.WorkspaceID != ws || rec.DraftID != first.ID || rec.Version != first.Version ||
+			rec.DraftHash != payloadHash(first.ID) || rec.Quote != first.Quote {
+			t.Fatalf("audit record = %+v", rec)
 		}
 	})
 
@@ -791,6 +919,22 @@ func TestAssistantSaleDrafts(t *testing.T) {
 			t.Fatal("cancelling changed records")
 		}
 	})
+}
+
+// alteringDrafts changes the draft's stored content right after it is
+// locked for posting, without a new version, so the test reaches the
+// content check inside the sale's transaction.
+type alteringDrafts struct {
+	*repository.AssistantDrafts
+	after func(id int)
+}
+
+func (d alteringDrafts) Claim(ctx context.Context, ws, id, version int) (repository.AssistantDraft, error) {
+	row, err := d.AssistantDrafts.Claim(ctx, ws, id, version)
+	if err == nil {
+		d.after(id)
+	}
+	return row, err
 }
 
 // staleRoleDrafts answers the early role check from a stale view, so the
