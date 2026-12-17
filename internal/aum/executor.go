@@ -144,8 +144,9 @@ const (
 	msgTimedOut    = "This took too long and was stopped. Check what was done before asking again."
 )
 
-// Execute runs tool name for actor with input, once per key.
-func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, input json.RawMessage) (Result, error) {
+// execute runs tool name for actor with input, once per key. Execute
+// (refusals.go) wraps it to record every refusal.
+func (e *Executor) execute(ctx context.Context, actor Actor, name, key string, input json.RawMessage) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -240,9 +241,9 @@ func (e *Executor) run(ctx context.Context, tool Tool, actor Actor, exec Executi
 	return f
 }
 
-// Cancel stops a running request. The person who asked, or an owner or
+// cancel stops a running request. The person who asked, or an owner or
 // admin, may cancel. A finished request is returned unchanged.
-func (e *Executor) Cancel(ctx context.Context, actor Actor, key string) (Result, error) {
+func (e *Executor) cancel(ctx context.Context, actor Actor, key string) (Result, error) {
 	if !validKey(key) {
 		return Result{}, ErrBadKey
 	}
