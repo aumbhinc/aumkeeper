@@ -105,6 +105,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
+		view.Categories = store.Theme.Categories.Apply(view.Categories)
 		if view.Ordering {
 			view.Pickup = pickupFor(r, db, store)
 		}
