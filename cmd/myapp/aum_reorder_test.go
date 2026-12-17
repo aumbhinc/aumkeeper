@@ -73,7 +73,7 @@ func TestReorderListMatchesProductsPage(t *testing.T) {
 
 	orders := services.NewOrderService(repository.NewOrderRepository(repos), time.UTC)
 	drafts := &services.SaleDrafts{Drafts: repository.NewAssistantDrafts(repos), Orders: orders, Products: svc}
-	registry, err := newAumRegistry(drafts, svc, nil)
+	registry, err := newAumRegistry(drafts, svc, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

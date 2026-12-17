@@ -62,6 +62,12 @@ func DefaultPlannerCatalog() []PlannerTool {
 			"with stock on hand, reorder level, how far below it each is, and unit cost (for owners and admins). " +
 			"Use it to review inventory and prepare a replenishment plan. It orders nothing and changes nothing.",
 		Example: `{"limit":50}`,
+	}, {
+		Name: ToolExpenseReview,
+		Purpose: "Read only; owners and admins. Compares each expense account's spending in a finished month (default: last month) " +
+			"with its average over the months before (default 3), from the posted books, and flags accounts that rose and the largest costs. " +
+			"Use it to analyze expenses and find where to look for savings. It changes nothing.",
+		Example: `{"month":"","compare_months":3}`,
 	}}
 }
 
