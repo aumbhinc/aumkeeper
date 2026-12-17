@@ -14,10 +14,11 @@
     .shop-search-clear{display:inline-flex;align-items:center;min-height:44px}
     </style>
 </head>
-<body>
+<body{{ with .Accent }} data-accent="{{ . }}"{{ end }}>
 {{ if .Preview }}
 <div class="commerce-notice store-preview-banner" role="status">
-    <strong>Preview.</strong> {{ if .Store.Enabled }}This is what customers see now.{{ else }}Only you can see this. Your store is private until you put it live.{{ end }}
+    {{ if .Draft }}<strong>Draft preview.</strong> Customers do not see these design changes until you publish them.
+    {{ else }}<strong>Preview.</strong> {{ end }}{{ if .Store.Enabled }}This is what customers see now.{{ else }}Only you can see this. Your store is private until you put it live.{{ end }}
     Nothing can be ordered from the preview. <a class="commerce-link" href="/online-store">Back to store settings</a>
 </div>
 {{ end }}
@@ -29,7 +30,54 @@
         </div>
         {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
-    {{ if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}
+    {{/* Sections in the order the owner chose (Store Studio, issue 921); the
+         default order is the page as it was before Studio. */}}
+    {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}
+
+    <footer class="commerce-footer">
+        {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+        <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
+    </footer>
+</main>
+{{ template "stepper" }}
+<script>
+// Back to a search brings back the page with the words and category that
+// made it, not what was typed after: browsers restore form fields.
+addEventListener("pageshow", function () {
+    var q = document.getElementById("shop-q"), c = document.getElementById("shop-category");
+    if (q) q.value = q.getAttribute("value") || "";
+    if (c) Array.prototype.forEach.call(c.options, function (o) { o.selected = o.defaultSelected; });
+});
+(function () {
+    var button = document.getElementById("add-to-cart");
+    if (!button) return;
+    var bar = button.parentNode, inputs = document.querySelectorAll("input[data-cents]");
+    function total() {
+        var count = 0, cents = 0;
+        inputs.forEach(function (i) {
+            var n = parseInt(i.value, 10) || 0;
+            count += n;
+            cents += n * Number(i.getAttribute("data-cents"));
+        });
+        bar.hidden = count === 0;
+        button.textContent = "Add " + count + " to cart · $" + (cents / 100).toFixed(2);
+    }
+    inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
+    total();
+})();
+</script>
+<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
+</html>
+{{ define "shop_hero" }}
+    {{ if and .Store.HasBanner (not .Theme.Hero.HideBanner) }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}
+    {{ with .Theme.Hero }}{{ if .Headline }}
+    <section class="commerce-card shop-hero" aria-labelledby="shop-hero-heading">
+        <h2 id="shop-hero-heading">{{ .Headline }}</h2>
+        {{ with .Subline }}<p class="commerce-description">{{ . }}</p>{{ end }}
+    </section>
+    {{ else if .Subline }}<p class="commerce-description shop-hero">{{ .Subline }}</p>{{ end }}{{ end }}
+{{ end }}
+{{ define "shop_pickup" }}
     {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
     {{ if and .Ordering (not .Preview) }}{{ template "pickup_hours" .Pickup }}{{ end }}
 
@@ -51,7 +99,8 @@
         <p class="commerce-muted">You can still browse what this store sells. Check back soon to order for pickup.</p>
         {{ end }}
     </section>
-
+{{ end }}
+{{ define "shop_search" }}
     {{ if not .Preview }}
     <form class="shop-search" method="get" action="/shop/{{ .Store.Slug }}" role="search" aria-label="Search this store">
         <div class="commerce-field shop-search-q">
@@ -71,7 +120,8 @@
         {{ if .Filtered }}<a class="commerce-link shop-search-clear" href="/shop/{{ .Store.Slug }}">Clear search</a>{{ end }}
     </form>
     {{ end }}
-
+{{ end }}
+{{ define "shop_products" }}
     <form class="commerce-stack" {{ if and .Ordering (not .Preview) }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
         <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
         <div class="commerce-grid commerce-catalog">
@@ -108,39 +158,5 @@
         <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>
-    {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
-
-    <footer class="commerce-footer">
-        {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
-        <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
-    </footer>
-</main>
-{{ template "stepper" }}
-<script>
-// Back to a search brings back the page with the words and category that
-// made it, not what was typed after: browsers restore form fields.
-addEventListener("pageshow", function () {
-    var q = document.getElementById("shop-q"), c = document.getElementById("shop-category");
-    if (q) q.value = q.getAttribute("value") || "";
-    if (c) Array.prototype.forEach.call(c.options, function (o) { o.selected = o.defaultSelected; });
-});
-(function () {
-    var button = document.getElementById("add-to-cart");
-    if (!button) return;
-    var bar = button.parentNode, inputs = document.querySelectorAll("input[data-cents]");
-    function total() {
-        var count = 0, cents = 0;
-        inputs.forEach(function (i) {
-            var n = parseInt(i.value, 10) || 0;
-            count += n;
-            cents += n * Number(i.getAttribute("data-cents"));
-        });
-        bar.hidden = count === 0;
-        button.textContent = "Add " + count + " to cart · $" + (cents / 100).toFixed(2);
-    }
-    inputs.forEach(function (i) { i.addEventListener("input", total); i.addEventListener("change", total); });
-    total();
-})();
-</script>
-<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
-</html>
+    {{ if .NextHref }}<a class="commerce-link" href="{{ .NextHref }}">More products</a>{{ else if .Next }}<a class="commerce-link" href="?after={{ .Next }}{{ if .Draft }}&amp;draft=1{{ end }}">More products</a>{{ end }}
+{{ end }}
