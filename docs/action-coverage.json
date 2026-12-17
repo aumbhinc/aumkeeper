@@ -2593,7 +2593,7 @@
       "surface": "form",
       "route": "/billing/",
       "job": "account-and-data",
-      "service": "aispend.Guard",
+      "service": "handlers.BillingHandler",
       "permission": "owner-admin",
       "status": "exception:external-consent",
       "tool": "",

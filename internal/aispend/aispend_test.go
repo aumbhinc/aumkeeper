@@ -306,13 +306,20 @@ func TestMiddlewareMetersRealClientCalls(t *testing.T) {
 		t.Errorf("settled: %s in=%d out=%d cost=%d", st, in, out, cost)
 	}
 	// A request whose worst case passes the cap never reaches the provider.
+	// (An owner cap of $0 leaves no room.)
+	if _, err := pool.Exec(ctx, `INSERT INTO ai_spend_limits (workspace_id, monthly_cap_cents) VALUES ($1, 0)`, wss[0].ID); err != nil {
+		t.Fatal(err)
+	}
 	before := calls.Load()
-	err := ask(ctx, 10_000_000)
+	err := ask(ctx, 1000)
 	if le, ok := IsLimit(err); !ok || le.Platform {
 		t.Errorf("over the cap: %v", err)
 	}
 	if calls.Load() != before {
 		t.Error("a refused call reached the provider")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ai_spend_limits`); err != nil {
+		t.Fatal(err)
 	}
 	// A provider error releases the reservation.
 	status = http.StatusBadRequest

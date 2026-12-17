@@ -87,7 +87,7 @@ func (g *Guard) SetOwnerCap(ctx context.Context, ws, userID int, cents *int64) e
 	if cents != nil && *cents < 0 {
 		return errors.New("aispend: a cap cannot be negative")
 	}
-	const manager = `EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role IN ('owner', 'admin'))`
+	const manager = `EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1::bigint AND user_id = $2::bigint AND role IN ('owner', 'admin'))`
 	if cents == nil {
 		var ok bool
 		if err := g.Pool.QueryRow(ctx, `SELECT `+manager, ws, userID).Scan(&ok); err != nil {
@@ -100,7 +100,7 @@ func (g *Guard) SetOwnerCap(ctx context.Context, ws, userID int, cents *int64) e
 		return err
 	}
 	tag, err := g.Pool.Exec(ctx, `INSERT INTO ai_spend_limits (workspace_id, monthly_cap_cents, updated_by)
-		SELECT $1, $3, $2 WHERE `+manager+`
+		SELECT $1::bigint, $3::bigint, $2::bigint WHERE `+manager+`
 		ON CONFLICT (workspace_id) DO UPDATE SET monthly_cap_cents = EXCLUDED.monthly_cap_cents,
 			updated_by = EXCLUDED.updated_by, updated_at = now()`, ws, userID, *cents)
 	if err != nil {
