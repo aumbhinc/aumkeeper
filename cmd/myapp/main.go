@@ -1071,6 +1071,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
 			return growth.Report(ctx, pool, time.Now())
 		}
+		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
+			return growth.FunnelReport(ctx, pool, time.Now())
+		}
 	}
 	adminOverview := pages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
