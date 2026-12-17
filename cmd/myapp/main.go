@@ -906,7 +906,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// a plan from its catalog only; the engine validates and runs it.
 		// Same plan check and rate limit as POST /assistant/objectives.
 		planner := &aumtools.Planner{
-			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL")),
+			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option()),
 			Tools:   tools,
 			Catalog: aumtools.DefaultPlannerCatalog(),
 		}
