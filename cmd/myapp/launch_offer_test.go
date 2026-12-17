@@ -20,8 +20,7 @@ import (
 
 // Launch without Stripe: a new business sees Intelligent at $69 a month
 // with no first-year offer (retired 16 Dec 2026, #690), orders it to pay in
-// person, and AumKeeper staff activate one month. Specialist is shown as
-// coming soon and can't be ordered.
+// person, and AumKeeper staff activate one month. Specialist is orderable.
 func TestLaunchOfferInPerson(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -68,8 +67,8 @@ func TestLaunchOfferInPerson(t *testing.T) {
 	}
 
 	page := do(shop, http.MethodGet, "/billing", nil).Body.String()
-	if !strings.Contains(page, "Coming soon") {
-		t.Error("billing page should show Specialist as coming soon")
+	if strings.Contains(page, "Coming soon") || !strings.Contains(page, `<option value="specialist"`) {
+		t.Error("Specialist should be orderable at its weekly price")
 	}
 	for _, gone := range []string{"first year", "$169", "start fee", "Order your first year"} {
 		if strings.Contains(page, gone) {
@@ -80,11 +79,8 @@ func TestLaunchOfferInPerson(t *testing.T) {
 		t.Error("card checkout must not show without Stripe")
 	}
 
-	if strings.Contains(page, "100 spots") || strings.Contains(page, `<option value="specialist"`) {
-		t.Error("no spot limit, and Specialist can't be ordered while coming soon")
-	}
-	if rec := do(shop, http.MethodPost, "/billing/order", url.Values{"plan": {"specialist"}, "locations": {"1"}, "contact_name": {"Ann"}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "coming soon") {
-		t.Fatalf("specialist order while coming soon: %d", rec.Code)
+	if strings.Contains(page, "100 spots") {
+		t.Error("no spot limit")
 	}
 
 	if loc := do(shop, http.MethodPost, "/billing/order", url.Values{"plan": {"standard"}, "contact_name": {"Ann"}}).Header().Get("Location"); loc != "/billing?msg=ordered" {
