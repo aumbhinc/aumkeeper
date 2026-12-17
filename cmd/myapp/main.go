@@ -609,6 +609,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		// Store Studio: design draft, publish, history, rollback (#932, #934).
+		studio := protect(handlers.NewStoreStudioHandler(pool))
+		mux.Handle("GET /online-store/design", studio)
+		mux.Handle("POST /online-store/design", studio)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)

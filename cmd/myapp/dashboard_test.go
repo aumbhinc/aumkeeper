@@ -178,7 +178,7 @@ func TestDashboardShowsWorkspaceNumbers(t *testing.T) {
 		t.Fatalf("owner dismiss: %d, want 303", code)
 	}
 	body = view(alice)
-	expect("after dismiss", body, "Getting started", "4 of 5")
+	expect("after dismiss", body, "Getting started", "2 of 4") // product and sale done; time zone and store not yet (#940)
 	refuse("after dismiss", body, "See your first staff scorecard")
 
 	// The pickup destination shows only open pickups in the active workspace.

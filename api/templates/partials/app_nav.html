@@ -79,9 +79,9 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
   body:has(.appnav-tabs)::after{content:"";display:block;height:calc(56px + env(safe-area-inset-bottom,0px))}
   body:has(.appnav-tabs) .toolbar{bottom:calc(55px + env(safe-area-inset-bottom,0px)) !important;padding-bottom:10px !important}
 }
-/* Feedback button: lower without a tab bar, higher over a page toolbar. */
-body:not(:has(.appnav-tabs)) .fb-fab{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
-@media (max-width:767px){ body:has(.appnav-tabs):has(.toolbar) .fb-fab{bottom:calc(138px + env(safe-area-inset-bottom,0px))} }
+/* A page toolbar fixed above the tab bar lifts the whole floating-button
+   stack (Aum, feedback, page action) above it: tokens.css, issue 892. */
+@media (max-width:767px){ body:has(.appnav-tabs):has(.toolbar){--fab-lift:70px} }
 @media print{.appnav-side,.appnav-tabs,.appnav-account{display:none !important}body:has(.appnav-side){margin-left:0 !important}}
 </style>
 

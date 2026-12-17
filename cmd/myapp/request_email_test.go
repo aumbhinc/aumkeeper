@@ -70,8 +70,8 @@ func TestSlowEmailStillAnswers(t *testing.T) {
 	if _, err := feedback.Submit(ctx, owner, "idea", "More reports", "/reports", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if len(notices.allowed) != 2 {
-		t.Fatalf("sent %d notices, want 2", len(notices.allowed))
+	if len(notices.allowed) != 3 { // sales notice, owner invoice, feedback
+		t.Fatalf("sent %d notices, want 3", len(notices.allowed))
 	}
 	for i, d := range notices.allowed {
 		if d <= 0 || d > 5*time.Second {

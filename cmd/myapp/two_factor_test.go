@@ -42,7 +42,10 @@ func TestTwoFactorSignIn(t *testing.T) {
 	if rec := owner.do(http.MethodPost, "/account/two-factor/confirm", url.Values{"code": {wrongCode(secret)}}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "4 tries left") {
 		t.Fatalf("wrong setup code: got %d", rec.Code)
 	}
-	rec := owner.do(http.MethodPost, "/account/two-factor/confirm", url.Values{"code": {totp.Code(secret, totp.Step(time.Now()))}})
+	// Keep the step: replaying it later must fail even if a new 30-second
+	// window has started by then.
+	enableStep := totp.Step(time.Now())
+	rec := owner.do(http.MethodPost, "/account/two-factor/confirm", url.Values{"code": {totp.Code(secret, enableStep)}})
 	codes := regexp.MustCompile(`<span>([a-z2-9]{5}-[a-z2-9]{5})</span>`).FindAllStringSubmatch(rec.Body.String(), -1)
 	if rec.Code != http.StatusOK || len(codes) != 10 {
 		t.Fatalf("turn on: got %d with %d recovery codes, want 200 with 10", rec.Code, len(codes))
@@ -72,7 +75,7 @@ func TestTwoFactorSignIn(t *testing.T) {
 		t.Fatalf("wrong code: got %d", rec.Code)
 	}
 	// The code that turned it on was already used: refused.
-	if rec := laptop.do(http.MethodPost, "/auth/two-factor", url.Values{"code": {totp.Code(secret, totp.Step(time.Now()))}}); rec.Code != http.StatusUnprocessableEntity {
+	if rec := laptop.do(http.MethodPost, "/auth/two-factor", url.Values{"code": {totp.Code(secret, enableStep)}}); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("replayed code: got %d, want 422", rec.Code)
 	}
 	// A recovery code works once.

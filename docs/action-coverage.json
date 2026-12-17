@@ -2647,6 +2647,17 @@
       "tool": "reorder_list",
       "autonomy": "read",
       "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
+    },
+    {
+      "key": "POST /online-store/design",
+      "surface": "form",
+      "route": "POST /online-store/design",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }
