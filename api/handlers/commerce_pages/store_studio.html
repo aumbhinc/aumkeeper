@@ -81,6 +81,20 @@
         </label>
         {{ end }}
         <fieldset class="commerce-stack">
+            <legend>Search results</legend>
+            <label class="commerce-field">
+                <span>Search title <span class="commerce-optional">(optional)</span></span>
+                <input name="seo_title" maxlength="60" value="{{ .Draft.Theme.SEO.Title }}" placeholder="{{ .Store.DisplayName }} | Online store">
+                <span class="commerce-muted">Shown as the page title in Google and in link previews. Up to 60 characters. Leave empty to use your store name.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Search description <span class="commerce-optional">(optional)</span></span>
+                <textarea name="seo_description" maxlength="160" rows="3">{{ .Draft.Theme.SEO.Description }}</textarea>
+                <span class="commerce-muted">One or two sentences under the title. Up to 160 characters. Leave empty to use your store description.</span>
+            </label>
+            <span class="commerce-muted">Stores that are not live yet are never listed in search.</span>
+        </fieldset>
+        <fieldset class="commerce-stack">
             <legend>Page order</legend>
             {{ range .Sections }}
             <label class="commerce-field">
