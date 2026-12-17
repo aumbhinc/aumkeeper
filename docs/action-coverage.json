@@ -2158,6 +2158,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/billing/orders/{}/payments",
+      "surface": "form",
+      "route": "/admin/billing/",
+      "job": "platform-admin",
+      "service": "services.BillingService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /admin/prospects",
       "surface": "route",
       "route": "POST /admin/prospects",
