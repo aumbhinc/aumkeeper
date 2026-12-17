@@ -84,19 +84,16 @@ a.sh:active{transform:scale(.99)}
 .sh svg.go{flex:none;width:18px;height:18px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.6}
 
 /* Floating add button and publish bar sit above the bottom tab bar. */
-.sc-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 20px 0 16px;border:0;border-radius:28px;background:var(--tint);color:var(--on-action);font:inherit;font-size:16px;font-weight:650;text-decoration:none;box-shadow:0 10px 28px color-mix(in srgb,var(--action) 35%,transparent);cursor:pointer}
+/* Slot 2 of the shared floating-button stack (tokens.css, issue 892), above Aum. */
+.sc-fab{position:fixed;right:var(--fab-edge,16px);bottom:var(--fab-slot-2);z-index:40;display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 20px 0 16px;border:0;border-radius:28px;background:var(--tint);color:var(--on-action);font:inherit;font-size:16px;font-weight:650;text-decoration:none;box-shadow:0 10px 28px color-mix(in srgb,var(--action) 35%,transparent);cursor:pointer}
 .sc-fab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
 .sc-pub{position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:39;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:18px;background:var(--text);color:var(--surface);box-shadow:0 12px 32px rgba(15,23,42,.3)}
 .sc-pub span{font-size:15px;font-weight:600;margin-right:auto}
 .sc-pub form{margin:0}
 .sc-pub :is(button,a){display:inline-flex;align-items:center;text-decoration:none;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--surface);color:var(--text);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
-.sc-pub ~ .sc-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
-@media(max-width:1023px){
-  body:has(.sc-fab) .fb-fab{left:16px;right:auto}
-}
-@media(max-width:899px){
-  body:has(.sc-pub) .fb-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
-}
+/* The publish bar runs along the bottom: lift the whole floating stack
+   (Aum, add, feedback) above it rather than moving buttons one by one. */
+body:has(.sc-pub){--fab-lift:76px}
 
 /* Shift form: a bottom sheet on phones, a centred dialog on wide screens. */
 dialog.sc-sheet{border:0;padding:0;margin:0;width:100%;max-width:100%;max-height:92vh;position:fixed;inset:auto 0 0 0;border-radius:22px 22px 0 0;background:var(--card);color:var(--text);box-shadow:0 -10px 40px rgba(15,23,42,.25)}
@@ -126,9 +123,8 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
   .sc-head{position:static;margin:0 0 12px;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;padding:0}
   .sc-strip,.sc-days{display:none}
   .sc-grid-wrap{display:block;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
-  .sc-fab{bottom:24px;right:24px}
   .sc-pub{left:auto;right:24px;bottom:96px;width:360px}
-  .sc-pub ~ .sc-fab{bottom:24px}
+  body:has(.sc-pub){--fab-lift:96px}
   dialog.sc-sheet{inset:0;margin:auto;width:min(480px,92vw);border-radius:22px;max-height:88vh}
   .sc-grab{display:none}
 }
@@ -287,12 +283,12 @@ dialog.sc-sheet[open]{animation:sc-up .22s ease-out}
 
   {{ if .CanEdit }}
   {{ if .Drafts }}
-  <div class="sc-pub" role="region" aria-label="Publish">
+  <div class="sc-pub" data-fab-bar role="region" aria-label="Publish">
     <span>{{ .Drafts }} not published</span>
     {{ if .Warnings }}<a href="#coverage">{{ if .Blocking }}Fix {{ .Blocking }} problem{{ if ne .Blocking 1 }}s{{ end }}{{ else }}Review and publish{{ end }}</a>{{ else }}<form method="POST" action="/schedule/publish"><input type="hidden" name="week" value="{{ .Week }}"><button type="submit">Publish {{ .Drafts }} shift{{ if ne .Drafts 1 }}s{{ end }}</button></form>{{ end }}
   </div>
   {{ end }}
-  <a class="sc-fab" href="/schedule?week={{ .Week }}&date={{ .Form.Date }}" data-add="{{ .Form.Date }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add shift</a>
+  <a class="sc-fab" data-fab="page" href="/schedule?week={{ .Week }}&date={{ .Form.Date }}" data-add="{{ .Form.Date }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add shift</a>
 
   <dialog class="sc-sheet" id="shift-sheet" aria-labelledby="sheet-title"{{ if .OpenSheet }} open data-open{{ end }}>
     <div class="sc-sheet-in">

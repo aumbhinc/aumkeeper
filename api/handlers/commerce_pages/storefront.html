@@ -66,7 +66,7 @@ addEventListener("pageshow", function () {
     total();
 })();
 </script>
-<script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
 </html>
 {{ define "shop_hero" }}
     {{ if and .Store.HasBanner (not .Theme.Hero.HideBanner) }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}
@@ -78,7 +78,7 @@ addEventListener("pageshow", function () {
     {{ else if .Subline }}<p class="commerce-description shop-hero">{{ .Subline }}</p>{{ end }}{{ end }}
 {{ end }}
 {{ define "shop_pickup" }}
-    {{ template "pickup_location" .Store.PickupDetails }}
+    {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
     {{ if and .Ordering (not .Preview) }}{{ template "pickup_hours" .Pickup }}{{ end }}
 
     <section class="commerce-card shop-intro" aria-labelledby="shop-intro-heading">
