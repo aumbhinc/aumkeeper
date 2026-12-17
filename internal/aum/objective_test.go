@@ -274,7 +274,7 @@ func (m *memStore) Cancel(_ context.Context, ws, actor int, id int64, now time.T
 	if err != nil {
 		return Objective{}, nil, err
 	}
-	if o.Status != ObjectiveRunning {
+	if o.Status != ObjectiveRunning && o.Status != ObjectivePaused {
 		return *o, nil, nil
 	}
 	var keys []string
@@ -1159,7 +1159,7 @@ func TestListFilterNormalize(t *testing.T) {
 	if f, _ := (ListFilter{}).normalize(); f.Limit != DefaultListLimit {
 		t.Errorf("default limit %d", f.Limit)
 	}
-	for _, bad := range []string{"paused", "RUNNING", "all"} {
+	for _, bad := range []string{"stopped", "RUNNING", "all"} {
 		if _, err := (ListFilter{Status: bad}).normalize(); err == nil {
 			t.Errorf("status %q accepted", bad)
 		}

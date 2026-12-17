@@ -23,6 +23,16 @@ type AumSessionsView struct {
 	AllOfBusiness bool
 	// Open is the session being shown, if any.
 	Open *AumSessionDetail
+	// New is the new-session form; nil when sessions can't be started.
+	New *AumNewSession
+}
+
+// AumNewSession is the form that starts a session from plain words (#969).
+type AumNewSession struct {
+	Key       string
+	Job       string
+	Error     string
+	MaxLength int
 }
 
 // AumSessionFilter is one status choice in the sidebar.
