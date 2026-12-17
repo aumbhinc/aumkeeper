@@ -409,6 +409,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		onboardingHandler.TaxRates = orderService
 	}
 	if pool != nil {
+		onboardingHandler.BusinessSetup = true
 		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
 			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
 				log.Print("growth sign-up entry unavailable")
@@ -625,6 +626,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
+		businessSetup := protect(handlers.NewBusinessSetupHandler(pool))
+		mux.Handle("GET "+handlers.BusinessSetupPath, businessSetup)
+		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
 		publishing := protect(handlers.NewPublishingHandler(pool))
 		// The owner's own read-only preview, also while the store is hidden (#391).
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))

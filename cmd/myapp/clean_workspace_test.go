@@ -78,7 +78,7 @@ func TestNewWorkspaceHasNoSeededData(t *testing.T) {
 	const email = "clean-owner@example.test"
 	owner := signIn(email)
 	setup := url.Values{"fullName": {"Clean Owner"}, "businessName": {"Clean Shop"}, "state": {"Texas"}}
-	if rec := send(http.MethodPost, "/onboarding", setup, owner); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/dashboard?welcome=1" {
+	if rec := send(http.MethodPost, "/onboarding", setup, owner); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != handlers.BusinessSetupPath {
 		t.Fatalf("create workspace: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	// The same form sent again does not make a second business.

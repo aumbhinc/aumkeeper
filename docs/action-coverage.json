@@ -1718,6 +1718,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /setup/business",
+      "surface": "form",
+      "route": "POST /setup/business",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store",
       "surface": "route",
       "route": "POST /online-store",
