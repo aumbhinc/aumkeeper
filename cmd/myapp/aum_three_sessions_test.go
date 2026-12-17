@@ -89,7 +89,7 @@ func TestThreeAumSessionsRunIndependently(t *testing.T) {
 	orders := services.NewOrderService(repository.NewOrderRepository(repos), time.UTC)
 	drafts := &services.SaleDrafts{Drafts: repository.NewAssistantDrafts(repos), Orders: orders, Products: products}
 	// The same registry main uses, with the books, so expense_review is in.
-	registry, err := newAumRegistry(drafts, products, pool)
+	registry, err := newAumRegistry(drafts, products, pool, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
