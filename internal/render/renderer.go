@@ -520,6 +520,8 @@ type DashboardLifecycle struct {
 }
 
 type DashboardView struct {
+	// BusinessSetUp is set when the workspace has its time zone (#940).
+	BusinessSetUp    bool
 	Lifecycle        *DashboardLifecycle
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
@@ -1545,7 +1547,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}

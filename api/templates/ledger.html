@@ -193,7 +193,7 @@
 </main>
 
 {{ if not $v.Unavailable }}
-<nav class="toolbar" aria-label="Actions">
+<nav class="toolbar" data-fab-bar aria-label="Actions">
   {{ with $v.CSVURL }}<a class="btn" href="{{ . }}">Export CSV</a>{{ end }}
   <button class="btn primary" type="button" data-open-sheet>Add entry</button>
 </nav>

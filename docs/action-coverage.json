@@ -2635,6 +2635,17 @@
       "tool": "record_sale",
       "autonomy": "draft-approve",
       "note": "Rejects a session step that waits for a person (#951); steps that need it do not run."
+    },
+    {
+      "key": "POST /online-store/design",
+      "surface": "form",
+      "route": "POST /online-store/design",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }
