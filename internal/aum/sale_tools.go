@@ -107,6 +107,12 @@ func SaleTools(d SaleDrafter) []Tool {
 				if pv.Status != "pending" || len(pv.Lines) != len(out.Draft.Lines) {
 					return fmt.Errorf("draft %d is %s with %d lines", pv.ID, pv.Status, len(pv.Lines))
 				}
+				// Read back from the drafts service, not taken from Run.
+				NoteEvidence(ctx, Evidence{
+					Check:    "Saved sale draft read back",
+					Observed: draftObserved(pv) + ", as prepared; nothing is recorded until a person confirms it",
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return nil
 			},
 		},
@@ -124,10 +130,20 @@ func SaleTools(d SaleDrafter) []Tool {
 				if err != nil {
 					return nil, draftFailure(err)
 				}
+				NoteEvidence(ctx, Evidence{
+					Check:    "Sale draft status read",
+					Observed: draftObserved(pv),
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return draftOutput(pv)
 			},
 		},
 	}
+}
+
+// draftObserved describes a draft as read: its status, lines and total.
+func draftObserved(pv services.SalePreview) string {
+	return fmt.Sprintf("draft %d is %s with %d line(s), total %d cents", pv.ID, pv.Status, len(pv.Lines), pv.Total)
 }
 
 func draftOutput(pv services.SalePreview) (json.RawMessage, error) {

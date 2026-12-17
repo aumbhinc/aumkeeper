@@ -20,19 +20,20 @@ type PGStore struct {
 func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{Pool: pool} }
 
 const execColumns = `id, workspace_id, COALESCE(requested_by, 0), tool, idempotency_key, input_hash, status,
-	attempts, lease_until, output, error, retryable, verified`
+	attempts, lease_until, output, error, retryable, verified, evidence`
 
 func scanExec(row pgx.Row) (Execution, error) {
 	var x Execution
-	var out []byte
+	var out, ev []byte
 	err := row.Scan(&x.ID, &x.WorkspaceID, &x.RequestedBy, &x.Tool, &x.Key, &x.InputHash, &x.Status,
-		&x.Attempts, &x.LeaseUntil, &out, &x.Error, &x.Retryable, &x.Verified)
+		&x.Attempts, &x.LeaseUntil, &out, &x.Error, &x.Retryable, &x.Verified, &ev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Execution{}, ErrNotFound
 	}
 	if len(out) > 0 {
 		x.Output = json.RawMessage(out)
 	}
+	x.Evidence = parseEvidence(ev)
 	return x, err
 }
 
@@ -153,7 +154,7 @@ func (s *PGStore) Begin(ctx context.Context, st Start) (exec Execution, run bool
 		return x, false, tx.Commit(ctx)
 	}
 	x, err = scanExec(tx.QueryRow(ctx, `UPDATE aum_executions SET status = 'running', attempts = attempts + 1,
-		lease_until = $3, output = NULL, error = '', retryable = false, verified = false, updated_at = $4, finished_at = NULL
+		lease_until = $3, output = NULL, error = '', retryable = false, verified = false, evidence = NULL, updated_at = $4, finished_at = NULL
 		WHERE workspace_id = $1 AND id = $2 RETURNING `+execColumns,
 		st.WorkspaceID, x.ID, st.LeaseUntil, st.Now))
 	if err != nil {
@@ -182,10 +183,16 @@ func (s *PGStore) Finish(ctx context.Context, workspaceID int, id int64, attempt
 	if len(f.Output) > 0 {
 		out = f.Output
 	}
+	// Evidence is kept only for a run that succeeded: a failed run
+	// verified nothing that can be relied on.
+	var ev []byte
+	if f.Status == StatusSucceeded {
+		ev = evidenceJSON(CleanEvidence(f.Evidence))
+	}
 	x, err := scanExec(tx.QueryRow(ctx, `UPDATE aum_executions SET status = $4, output = $5, error = $6, retryable = $7,
-		verified = $8, updated_at = NOW(), finished_at = NOW()
+		verified = $8, evidence = $9::jsonb, updated_at = NOW(), finished_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND attempts = $3 AND status = 'running'
-		RETURNING `+execColumns, workspaceID, id, attempt, f.Status, out, f.Error, f.Retryable, f.Verified))
+		RETURNING `+execColumns, workspaceID, id, attempt, f.Status, out, f.Error, f.Retryable, f.Verified, ev))
 	kind, detail := f.Status, f.Error
 	if errors.Is(err, ErrNotFound) {
 		// Cancelled or taken over meanwhile: keep what is stored, and
