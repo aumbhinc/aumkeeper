@@ -63,6 +63,9 @@ func main() {
 	if !alerter.Enabled() {
 		log.Println("⚠️ Error alerts are log-only: set ALERT_EMAILS (or ADMIN_EMAILS) and SMTP_HOST")
 	}
+	// Ask Aum provider failures reach the same alert mail (#960).
+	assistant.SetProviderHealth(assistant.NewProviderHealth(alerter,
+		assistant.DefaultProviderErrorThreshold, assistant.DefaultProviderErrorWindow, nil))
 
 	// --------------------------------------------------
 	// Root context + graceful shutdown
@@ -162,6 +165,15 @@ func main() {
 			// every objective waits for a person or a later retry (#641).
 			if e := aumEngine.Load(); e != nil {
 				go e.Run(ctx, time.Minute)
+				// The worker passes every minute; five minutes without
+				// one is a stall worth an email (#960).
+				stall := &alerts.Stall{
+					Last: e.LastPass, MaxAge: 5 * time.Minute, Notifier: alerter,
+					Key:     "aum-objective-worker-stalled",
+					Summary: "Aum objective worker has stalled",
+					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
+				}
+				go stall.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
@@ -398,6 +410,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		onboardingHandler.TaxRates = orderService
 	}
 	if pool != nil {
+		onboardingHandler.BusinessSetup = true
 		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
 			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
 				log.Print("growth sign-up entry unavailable")
@@ -585,6 +598,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
+		dashboard.Storefront = pool
 		mux.Handle("GET /dashboard/pickup-alert", protect(handlers.NewPickupAlertHandler(pool)))
 	}
 	dashboardHandler := protect(dashboard)
@@ -614,6 +628,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
+		businessSetup := protect(handlers.NewBusinessSetupHandler(pool))
+		mux.Handle("GET "+handlers.BusinessSetupPath, businessSetup)
+		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
 		publishing := protect(handlers.NewPublishingHandler(pool))
 		// The owner's own read-only preview, also while the store is hidden (#391).
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))
@@ -782,6 +799,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 	}
 	if pool != nil {
+		// Suppliers, purchase orders, deliveries, supplier bills and payments
+		// for owners and admins (#538).
+		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+	}
+	if pool != nil {
 		// Review and confirm the tasks from a saved business plan (#413).
 		planTasks := protect(handlers.NewPlanTasksHandler(renderer, repository.New(pool)))
 		mux.Handle("GET "+handlers.PlanTasksPath, planTasks)
@@ -872,7 +894,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Fatalf("aum tool registry: %v", err)
 		}
 		execStore := aumtools.NewPGStore(pool)
-		executor := &aumtools.Executor{Tools: tools, Store: execStore}
+		// The plan is read from the database at every dispatch (#911), not
+		// only by the route's middleware: objectives and replays go through
+		// the executor too.
+		aumPlans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents}
+		executor := &aumtools.Executor{Tools: tools, Store: execStore, Plans: aumPlans}
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -890,7 +916,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// includes Aum.
 		engine := &aumtools.Engine{
 			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
-			Plans: services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents},
+			Plans: aumPlans,
 		}
 		aumEngine.Store(engine)
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}
@@ -906,7 +932,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
 		// The sessions page (#950) reads through the same engine, so who
 		// sees which session is the engine's rule.
-		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}))
+		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}
+		mux.Handle("GET /aum/sessions", protect(sessions))
+		sessionAction := protect(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(sessions.ServeAction)))
+		mux.Handle("POST /aum/sessions/{id}/cancel", sessionAction)
+		mux.Handle("POST /aum/sessions/{id}/steps/{ref}/{decision}", sessionAction)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		// A person reviews and corrects what Aum remembers. These stay
 		// available after the month ends: a person can always see and
@@ -977,6 +1007,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		drawerStore = repository.NewCashDrawerStore(repository.New(pool))
 	}
 	mux.Handle("/cash-drawer", protect(handlers.NewCashDrawerHandler(renderer, drawerStore, config.Location())))
+	var openingStore handlers.CashOpeningStore
+	if pool != nil {
+		openingStore = repository.NewCashDrawerStore(repository.New(pool))
+	}
+	mux.Handle("/cash-opening", protect(handlers.NewCashOpeningHandler(renderer, openingStore)))
 	payrollHandler := protect(handlers.NewPayrollHandler(renderer, payrollService))
 	mux.Handle("/payroll", payrollHandler)
 	mux.Handle("/payroll/", payrollHandler)
@@ -1067,6 +1102,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
 			return growth.Report(ctx, pool, time.Now())
+		}
+		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
+			return growth.FunnelReport(ctx, pool, time.Now())
 		}
 	}
 	adminOverview := pages(adminHandler)

@@ -20,6 +20,7 @@ import (
 	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 func TestAumMemoryOverHTTP(t *testing.T) {
@@ -45,6 +46,10 @@ func TestAumMemoryOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := domain.Account{User: mu, Workspace: owner.Workspace, Role: domain.RoleMember}
+	// Aum's tools run only on a plan that includes Aum.
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
 
 	store := aummemory.NewStore(pool)
 	h := &handlers.AumMemoryHandler{Store: store}
@@ -120,7 +125,9 @@ func TestAumMemoryOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	execStore := aumtools.NewPGStore(pool)
-	exec := &aumtools.Executor{Tools: registry, Store: execStore}
+	repos := repository.New(pool)
+	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	exec := &aumtools.Executor{Tools: registry, Store: execStore, Plans: plans}
 	asMember := aumtools.Actor{WorkspaceID: ws, UserID: mu.ID}
 	res, err := exec.Execute(ctx, asMember, aumtools.ToolProposeMemory, "memory-http-propose-1",
 		json.RawMessage(`{"kind":"objective","content":"Grow catering orders","source_ref":"chat:1"}`))

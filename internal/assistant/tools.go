@@ -30,7 +30,8 @@ var Tools = []Tool{
 	// Lists what is out of stock or at its reorder level, from the same
 	// rule as the Products page; costs only for owners and admins (#648).
 	{Name: "reorder_list", Autonomy: "read", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
-	{Name: "product_photo", Autonomy: "draft-approve", Permission: "signed-in", Endpoint: "POST /assistant/product-photo"},
+	// Owners, admins and members, who may add products; no store logins (#962).
+	{Name: "product_photo", Autonomy: "draft-approve", Permission: "member", Endpoint: "POST /assistant/product-photo"},
 	// Business memory (#642). Aum reads only memory a person confirmed and
 	// can only propose a memory; a person confirms, corrects or forgets it
 	// on /aum/memory.

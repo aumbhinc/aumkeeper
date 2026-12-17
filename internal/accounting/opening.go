@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +22,72 @@ import (
 type OpeningBalance struct {
 	AccountID int64 `json:"account_id"`
 	Cents     int64 `json:"cents"`
+	// Detail is the line-level support for the balance: one line per
+	// item in stock, customer owing or vendor owed (#586). Inventory,
+	// receivables and payables need it; for any account, detail given
+	// must add up to Cents exactly.
+	Detail []OpeningDetail `json:"detail,omitempty"`
 }
+
+// OpeningDetail is one supporting line of an opening balance, in cents.
+// Ref names what it is: an item, a customer, a vendor, an invoice.
+type OpeningDetail struct {
+	Ref   string `json:"ref"`
+	Cents int64  `json:"cents"`
+}
+
+// OpeningException is one reason the opening balances don't tie out yet.
+// The preview lists them all; approval is refused while any remain.
+type OpeningException struct {
+	AccountID int64
+	Code      string
+	Name      string
+	Kind      string // ExceptionNoDetail, ExceptionDetailDifference or ExceptionPostedBefore
+	// BalanceCents is the opening balance entered and DetailCents what its
+	// detail adds up to. PostedCents is what journals other than the
+	// opening already hold in the account on the opening date, on its
+	// normal side. DifferenceCents is what is unexplained.
+	BalanceCents, DetailCents, PostedCents, DifferenceCents int64
+}
+
+// Opening exception kinds.
+const (
+	// ExceptionNoDetail: an inventory, receivables or payables balance
+	// without line-level detail.
+	ExceptionNoDetail = "no-detail"
+	// ExceptionDetailDifference: the detail doesn't add up to the balance.
+	ExceptionDetailDifference = "detail-difference"
+	// ExceptionPostedBefore: the account already has a balance on or
+	// before the opening date from other journals, which the opening
+	// balances would count a second time.
+	ExceptionPostedBefore = "posted-before-opening"
+)
+
+// detailRequired are the control accounts whose opening balance must be
+// backed by line-level detail: receivables, stock and payables.
+var detailRequired = map[string]bool{
+	"1150": true, CodeInventory: true, "1170": true, "1180": true, "1190": true,
+	CodeAccountsPayable: true,
+}
+
+// Limits on opening detail.
+const (
+	maxOpeningDetail = 10000
+	maxOpeningRef    = 200
+)
+
+// OpeningUnreconciledError refuses an approval and carries the exception
+// report.
+type OpeningUnreconciledError struct {
+	Exceptions []OpeningException
+}
+
+func (e *OpeningUnreconciledError) Error() string {
+	return fmt.Sprintf("accounting: %d opening balance exceptions to resolve before approval", len(e.Exceptions))
+}
+
+// Is makes errors.Is(err, ErrOpeningUnreconciled) true.
+func (e *OpeningUnreconciledError) Is(target error) bool { return target == ErrOpeningUnreconciled }
 
 // Opening is a business's starting position.
 type Opening struct {
@@ -44,6 +110,10 @@ type OpeningDraft struct {
 	// minus liabilities minus contributions, and must be 0 to approve.
 	Lines      []Line
 	Difference int64
+	// Exceptions is the exception report of a draft: what keeps the
+	// balances from tying out to their detail and to the ledger on the
+	// opening date. It must be empty to approve.
+	Exceptions []OpeningException
 }
 
 // Opening errors.
@@ -53,6 +123,9 @@ var (
 	ErrOpeningDifference = errors.New("accounting: assets don't equal loans plus owner contributions")
 	ErrOpeningMapping    = errors.New("accounting: each opening balance needs an active account of the right kind")
 	ErrNotOwner          = errors.New("accounting: only the business owner can approve opening balances")
+	ErrOpeningDetail     = errors.New("accounting: each detail line needs a name of up to 200 characters and an amount above zero")
+	// ErrOpeningUnreconciled: see OpeningUnreconciledError for the report.
+	ErrOpeningUnreconciled = errors.New("accounting: the opening balances don't tie out to their detail and the ledger")
 )
 
 const openingSource = "opening-balances"
@@ -89,6 +162,94 @@ func (o Opening) lines() ([]Line, int64, error) {
 		return nil, 0, fmt.Errorf("%w: amounts too large", ErrInvalidJournal)
 	}
 	return lines, diff.Int64(), nil
+}
+
+// detailTotal checks a balance's detail and returns what it adds up to.
+func detailTotal(b OpeningBalance) (int64, error) {
+	if len(b.Detail) > maxOpeningDetail {
+		return 0, fmt.Errorf("%w: at most %d lines per balance", ErrOpeningDetail, maxOpeningDetail)
+	}
+	var sum big.Int
+	seen := make(map[string]bool, len(b.Detail))
+	for _, d := range b.Detail {
+		ref := strings.TrimSpace(d.Ref)
+		if ref == "" || ref != d.Ref || len(ref) > maxOpeningRef || d.Cents <= 0 {
+			return 0, ErrOpeningDetail
+		}
+		if seen[ref] {
+			return 0, fmt.Errorf("%w: %q is listed twice", ErrOpeningDetail, ref)
+		}
+		seen[ref] = true
+		sum.Add(&sum, big.NewInt(d.Cents))
+	}
+	if !sum.IsInt64() {
+		return 0, fmt.Errorf("%w: detail too large", ErrOpeningDetail)
+	}
+	return sum.Int64(), nil
+}
+
+// openingExceptions is the exception report for o: control accounts
+// without detail, detail that doesn't add up, and balances already in the
+// ledger on or before the opening date from other journals. With none,
+// the trial balance on the opening date, once the opening journal posts,
+// is exactly the balances entered.
+func openingExceptions(ctx context.Context, tx pgx.Tx, workspaceID int64, o Opening) ([]OpeningException, error) {
+	var out []OpeningException
+	for _, list := range [][]OpeningBalance{o.Assets, o.Liabilities, o.Contributions} {
+		for _, b := range list {
+			e := OpeningException{AccountID: b.AccountID, BalanceCents: b.Cents}
+			err := tx.QueryRow(ctx, `SELECT code, name FROM accounting_accounts WHERE workspace_id = $1 AND id = $2`,
+				workspaceID, b.AccountID).Scan(&e.Code, &e.Name)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue // a mapping error, refused on its own
+			}
+			if err != nil {
+				return nil, err
+			}
+			total, err := detailTotal(b)
+			if err != nil {
+				return nil, err
+			}
+			e.DetailCents = total
+			switch {
+			case len(b.Detail) == 0 && detailRequired[e.Code]:
+				e.Kind, e.DifferenceCents = ExceptionNoDetail, b.Cents
+			case len(b.Detail) > 0 && total != b.Cents:
+				e.Kind, e.DifferenceCents = ExceptionDetailDifference, b.Cents-total
+			default:
+				continue
+			}
+			out = append(out, e)
+		}
+	}
+	day := time.Date(o.Date.Year(), o.Date.Month(), o.Date.Day(), 0, 0, 0, 0, time.UTC)
+	rows, err := tx.Query(ctx, `
+		SELECT a.id, a.code, a.name, a.normal_side, SUM(l.debit_cents - l.credit_cents)::bigint
+		FROM accounting_lines l
+		JOIN accounting_journals j ON j.workspace_id = l.workspace_id AND j.id = l.journal_id
+		JOIN accounting_accounts a ON a.workspace_id = l.workspace_id AND a.id = l.account_id
+		WHERE l.workspace_id = $1 AND j.posted AND j.entry_date <= $2 AND j.source_key <> $3
+		GROUP BY a.id, a.code, a.name, a.normal_side
+		HAVING SUM(l.debit_cents - l.credit_cents) <> 0
+		ORDER BY a.code, a.id`, workspaceID, day, openingSource)
+	if err != nil {
+		return nil, err
+	}
+	posted, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (OpeningException, error) {
+		var e OpeningException
+		var side string
+		var net int64
+		err := r.Scan(&e.AccountID, &e.Code, &e.Name, &side, &net)
+		if side == "credit" {
+			net = -net
+		}
+		e.Kind, e.PostedCents, e.DifferenceCents = ExceptionPostedBefore, net, net
+		return e, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(out, posted...), nil
 }
 
 // checkOpeningAccounts makes sure each balance is mapped to an active
@@ -161,6 +322,13 @@ func SaveOpening(ctx context.Context, db DB, workspaceID, userID int64, o Openin
 	if _, _, err := o.lines(); err != nil {
 		return OpeningDraft{}, err
 	}
+	for _, list := range [][]OpeningBalance{o.Assets, o.Liabilities, o.Contributions} {
+		for _, b := range list {
+			if _, err := detailTotal(b); err != nil {
+				return OpeningDraft{}, err
+			}
+		}
+	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return OpeningDraft{}, err
@@ -202,10 +370,14 @@ func SaveOpening(ctx context.Context, db DB, workspaceID, userID int64, o Openin
 	if err != nil {
 		return OpeningDraft{}, err
 	}
+	if d.Exceptions, err = openingExceptions(ctx, tx, workspaceID, d.Opening); err != nil {
+		return OpeningDraft{}, err
+	}
 	return d, tx.Commit(ctx)
 }
 
-// PreviewOpening returns the stored draft with the journal it would post.
+// PreviewOpening returns the stored draft with the journal it would post
+// and, for a draft, its exception report.
 func PreviewOpening(ctx context.Context, db DB, workspaceID, userID int64) (OpeningDraft, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -215,12 +387,22 @@ func PreviewOpening(ctx context.Context, db DB, workspaceID, userID int64) (Open
 	if err := approver(ctx, tx, workspaceID, userID); err != nil {
 		return OpeningDraft{}, err
 	}
-	return loadOpening(ctx, tx, workspaceID, false)
+	d, err := loadOpening(ctx, tx, workspaceID, false)
+	if err != nil {
+		return OpeningDraft{}, err
+	}
+	if d.Status == "draft" {
+		if d.Exceptions, err = openingExceptions(ctx, tx, workspaceID, d.Opening); err != nil {
+			return OpeningDraft{}, err
+		}
+	}
+	return d, tx.Commit(ctx)
 }
 
 // ApproveOpening posts the draft at version as the opening journal. Only
-// the owner approves. The balances must map to the right accounts and
-// balance exactly; approving again returns the posted journal.
+// the owner approves. The balances must map to the right accounts,
+// balance exactly and have no exceptions (an *OpeningUnreconciledError
+// carries the report); approving again returns the posted journal.
 func ApproveOpening(ctx context.Context, db DB, workspaceID, ownerID int64, version int) (OpeningDraft, error) {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -252,6 +434,17 @@ func ApproveOpening(ctx context.Context, db DB, workspaceID, ownerID int64, vers
 	// Accounts may have been archived since the draft was saved.
 	if err := checkOpeningAccounts(ctx, tx, workspaceID, d.Opening); err != nil {
 		return OpeningDraft{}, err
+	}
+	// Hold postings for this business while the ledger is compared with
+	// the balances, so nothing dated earlier slips in between (#586).
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+lockKey+`)`, workspaceID); err != nil {
+		return OpeningDraft{}, fmt.Errorf("period lock: %w", err)
+	}
+	if d.Exceptions, err = openingExceptions(ctx, tx, workspaceID, d.Opening); err != nil {
+		return OpeningDraft{}, err
+	}
+	if len(d.Exceptions) > 0 {
+		return OpeningDraft{}, &OpeningUnreconciledError{Exceptions: d.Exceptions}
 	}
 	p, err := PostEntry(ctx, tx, Journal{WorkspaceID: workspaceID, Date: d.Date, SourceKey: openingSource,
 		Description: "Opening balances", Lines: d.Lines, PostedBy: ownerID})

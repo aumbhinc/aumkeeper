@@ -406,11 +406,11 @@
       "route": "POST /assistant/product-photo",
       "job": "signup-to-first-sale",
       "service": "assistant.Claude",
-      "permission": "signed-in",
+      "permission": "member",
       "status": "supported",
       "tool": "product_photo",
       "autonomy": "draft-approve",
-      "note": "Drafts product fields from a photo; a person saves them on the add product form."
+      "note": "Drafts product fields from a photo for owners, admins and members (#962); a person saves them on the add product form."
     },
     {
       "key": "POST /dashboard/first-run/dismiss",
@@ -644,6 +644,54 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "POST /purchasing/suppliers",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds a supplier (#538)."
+    },
+    {
+      "key": "POST /purchasing/suppliers/{}/archive",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}/archive",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Archives a supplier; open orders and bills stay (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders",
+      "surface": "form",
+      "route": "POST /purchasing/orders",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Drafts a purchase order, from the reorder list or typed lines (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders/{}",
+      "surface": "form",
+      "route": "POST /purchasing/orders/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
+    },
+    {
       "key": "POST /pricing-checks",
       "surface": "form",
       "route": "POST /pricing-checks",
@@ -726,6 +774,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counting cash in the drawer is physical."
+    },
+    {
+      "key": "POST /cash-opening",
+      "surface": "form",
+      "route": "/cash-opening",
+      "job": "daily-reconciliation",
+      "service": "handlers.CashOpeningHandler",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
     },
     {
       "key": "ANY /executive",
@@ -1718,6 +1778,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /setup/business",
+      "surface": "form",
+      "route": "POST /setup/business",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store",
       "surface": "route",
       "route": "POST /online-store",
@@ -2646,6 +2717,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
+    },
+    {
+      "key": "POST /aum/sessions/{}/cancel",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/cancel",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Stops an Aum session from the sessions page (#951) through the objective engine. The requester, an owner or an admin."
+    },
+    {
+      "key": "POST /aum/sessions/{}/steps/{}/approve",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Approves a session step that waits for a person (#951). The requester, an owner or an admin; this is the person's approval, not Aum's."
+    },
+    {
+      "key": "POST /aum/sessions/{}/steps/{}/reject",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Rejects a session step that waits for a person (#951); steps that need it do not run."
     }
   ]
 }

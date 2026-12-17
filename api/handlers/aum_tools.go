@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"aumkeeper/internal/aum"
+	"aumkeeper/internal/domain"
 )
 
 // AumToolsHandler serves Aum's typed tools over HTTP (#641):
@@ -101,6 +102,8 @@ func (h *AumToolsHandler) reply(w http.ResponseWriter, res aum.Result, err error
 		writeJSON(w, status, res)
 	case errors.Is(err, aum.ErrUnknownTool), errors.Is(err, aum.ErrNotFound):
 		writeToolError(w, http.StatusNotFound, "That is not available.", false)
+	case errors.Is(err, aum.ErrNotEntitled):
+		writeToolError(w, http.StatusPaymentRequired, featureNeedsPlan(domain.FeatureAum), false)
 	case errors.Is(err, aum.ErrDenied):
 		writeToolError(w, http.StatusForbidden, "Your account cannot do that here.", false)
 	case errors.Is(err, aum.ErrBadInput), errors.Is(err, aum.ErrBadKey):
