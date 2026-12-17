@@ -268,7 +268,7 @@ func (h *AumSessionsHandler) ServeAction(w http.ResponseWriter, r *http.Request)
 		done = "cancelled"
 	case decision == "approve" || decision == "reject":
 		_, err = h.Sessions.Decide(r.Context(), actor, id, r.PathValue("ref"), decision == "approve")
-		done = decision + "d"
+		done = map[string]string{"approve": "approved", "reject": "rejected"}[decision]
 	default:
 		http.NotFound(w, r)
 		return
