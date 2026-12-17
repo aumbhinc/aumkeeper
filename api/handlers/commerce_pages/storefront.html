@@ -78,7 +78,7 @@ addEventListener("pageshow", function () {
     </section>
     {{ else if .Subline }}<p class="commerce-description shop-hero">{{ .Subline }}</p>{{ template "shop_hero_button" $ }}{{ else }}{{ template "shop_hero_button" $ }}{{ end }}{{ end }}
 {{ end }}
-{{/* The hero button (#925) jumps to a place on this page; the target is one of
+{{/* The hero button (issue 925) jumps to a place on this page; the target is one of
      a fixed set, never a URL. It is left out when the place is hidden. */}}
 {{ define "shop_hero_button" }}{{ with .Theme.Hero }}{{ if .ButtonLabel }}{{ if eq .ButtonTarget "search" }}{{ if $.Theme.Shows "categories" }}<p class="shop-hero-button"><a class="commerce-button" href="#shop-q">{{ .ButtonLabel }}</a></p>{{ end }}{{ else }}<p class="shop-hero-button"><a class="commerce-button" href="#products-heading">{{ .ButtonLabel }}</a></p>{{ end }}{{ end }}{{ end }}{{ end }}
 {{ define "shop_pickup" }}

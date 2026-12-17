@@ -20,7 +20,6 @@ import (
 //
 //	GET  /online-store/design/hero-image   the draft picture (the owner's draft preview uses it)
 //	POST /online-store/design/hero-image   action=upload (multipart "image") | remove
-const studioHeroImagePath = storeStudioPath + "/hero-image"
 
 // studioHeroMessages are shown on the Studio page for ?hero=<key>.
 var studioHeroMessages = map[string]string{
