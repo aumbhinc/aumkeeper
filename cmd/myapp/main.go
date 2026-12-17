@@ -62,6 +62,9 @@ func main() {
 	if !alerter.Enabled() {
 		log.Println("⚠️ Error alerts are log-only: set ALERT_EMAILS (or ADMIN_EMAILS) and SMTP_HOST")
 	}
+	// Ask Aum provider failures reach the same alert mail (#960).
+	assistant.SetProviderHealth(assistant.NewProviderHealth(alerter,
+		assistant.DefaultProviderErrorThreshold, assistant.DefaultProviderErrorWindow, nil))
 
 	// --------------------------------------------------
 	// Root context + graceful shutdown
@@ -161,6 +164,15 @@ func main() {
 			// every objective waits for a person or a later retry (#641).
 			if e := aumEngine.Load(); e != nil {
 				go e.Run(ctx, time.Minute)
+				// The worker passes every minute; five minutes without
+				// one is a stall worth an email (#960).
+				stall := &alerts.Stall{
+					Last: e.LastPass, MaxAge: 5 * time.Minute, Notifier: alerter,
+					Key:     "aum-objective-worker-stalled",
+					Summary: "Aum objective worker has stalled",
+					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
+				}
+				go stall.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
