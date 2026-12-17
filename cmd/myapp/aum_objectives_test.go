@@ -51,13 +51,13 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	execStore := aumtools.NewPGStore(pool)
-	exec := &aumtools.Executor{Tools: registry, Store: execStore}
-	// The business is on Intelligent; the engine reads that from the
-	// database before every step, as main wires it.
+	// The business is on Intelligent; the engine and the executor read
+	// that from the database before every step, as main wires it.
 	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ws); err != nil {
 		t.Fatal(err)
 	}
 	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	exec := &aumtools.Executor{Tools: registry, Store: execStore, Plans: plans}
 	engine := &aumtools.Engine{Runner: exec, Tools: registry, Store: aumtools.NewPGObjectives(pool), Roles: execStore, Plans: plans}
 	h := &handlers.AumObjectivesHandler{Engine: engine}
 

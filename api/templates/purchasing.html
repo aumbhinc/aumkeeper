@@ -1,0 +1,237 @@
+{{ define "purchasing" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8">
+<title>{{ .Title }} · AumKeeper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{ template "app_meta" . }}
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg-2);color:var(--text)}
+a{color:var(--action)}
+.pu-wrap{max-width:860px;margin:0 auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px}
+.pu-wrap h1{font-size:1.5rem;font-weight:600}
+.pu-wrap h2{font-size:1.0625rem;font-weight:600}
+.pu-lead,.pu-sub{color:var(--text-muted);font-size:.9375rem;line-height:1.45}
+.pu-sub{font-size:.8125rem}
+.pu-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.pu-banner{padding:12px 14px;border-radius:10px;font-size:.9375rem;line-height:1.45}
+.pu-banner.ok{background:var(--done-soft);color:var(--done)}
+.pu-banner.problem{background:var(--problem-soft);color:var(--problem)}
+.pu-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;
+  border:1px solid var(--field-border);background:var(--bg);color:var(--text);font:inherit;font-size:.9375rem;font-weight:600;cursor:pointer;text-decoration:none}
+.pu-btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
+.pu-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pu-field{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.9375rem}
+.pu-field input,.pu-field select,.pu-row input,.pu-row select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;
+  border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);width:100%;font-weight:400}
+.pu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pu-row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+.pu-list{list-style:none;display:flex;flex-direction:column}
+.pu-list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.pu-list li:first-child{border-top:0}
+.pu-list a.pu-item{display:flex;flex:1;justify-content:space-between;gap:10px;min-height:44px;align-items:center;color:var(--text);text-decoration:none}
+.pu-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.pu-name small{display:block;color:var(--text-muted);font-size:.8125rem}
+.pu-check{display:flex;gap:12px;align-items:center;min-height:44px;cursor:pointer}
+.pu-check input{width:22px;height:22px;flex:none}
+.pu-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.pu-tag{font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review);white-space:nowrap}
+.pu-tag.received{background:var(--done-soft);color:var(--done)}
+.pu-tag.cancelled{background:var(--bg-2);color:var(--text-muted)}
+.pu-tag.draft{background:var(--soon-soft);color:var(--text)}
+.pu-owed{color:var(--problem);font-weight:600}
+.pu-line{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+.pu-line:first-child{border-top:0}
+.pu-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-variant-numeric:tabular-nums}
+.pu-nums div{display:flex;flex-direction:column;font-size:.9375rem}
+.pu-nums span{color:var(--text-muted);font-size:.8125rem}
+.pu-recv{display:flex;align-items:center;gap:10px}
+.pu-recv input{font:inherit;font-size:16px;width:110px;min-height:44px;padding:8px 10px;border:1px solid var(--field-border);border-radius:10px;background:var(--bg);color:var(--text);text-align:right}
+details.pu-card summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account) }}
+{{ template "products_tabs" "purchasing" }}
+{{ $v := .Purchasing }}
+<main class="pu-wrap">
+{{ with $v.Order }}
+  <div>
+    <h1>{{ .Label }} · {{ .Supplier }}</h1>
+    <p class="pu-lead"><span class="pu-tag {{ .StatusClass }}">{{ .Status }}</span> · created {{ .Created }} · {{ .Total }} at the agreed costs{{ with .Note }} · {{ . }}{{ end }}</p>
+  </div>
+  {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  <form method="post" action="/purchasing/orders/{{ .ID }}" class="pu-card">
+    <h2>Lines</h2>
+    <input type="hidden" name="token" value="{{ $v.Token }}">
+    <div>
+    {{ $canReceive := .CanReceive }}
+    {{ range .Lines }}
+      <div class="pu-line">
+        <div class="pu-name">{{ .Name }}<small>{{ .SKU }} · {{ .UnitCost }} each</small></div>
+        <div class="pu-nums">
+          <div><span>Ordered</span>{{ .Ordered }}</div>
+          <div><span>Received</span>{{ .Received }}</div>
+          <div><span>Cancelled</span>{{ .Cancelled }}</div>
+          <div><span>Still expected</span>{{ .Outstanding }}</div>
+        </div>
+        {{ if and $canReceive (gt .Outstanding 0) }}
+        <label class="pu-recv">Arrived now <input type="number" inputmode="numeric" min="0" max="{{ .Outstanding }}" name="recv-{{ .LineID }}" value="{{ .Entered }}" aria-label="Units of {{ .Name }} that arrived"></label>
+        {{ end }}
+      </div>
+    {{ end }}
+    </div>
+    {{ if .CanReceive }}
+    <label class="pu-field">Supplier's delivery or packing slip reference (optional)<input name="vendorRef" maxlength="80"></label>
+    {{ end }}
+    <div class="pu-actions">
+      {{ if .CanReceive }}<button class="pu-btn primary" type="submit" name="action" value="receive">Receive delivery</button>{{ end }}
+      {{ if .CanApprove }}<button class="pu-btn primary" type="submit" name="action" value="approve" formnovalidate>Approve order</button>{{ end }}
+      {{ if .CanSend }}<button class="pu-btn" type="submit" name="action" value="send" formnovalidate>Mark as sent</button>{{ end }}
+      {{ if .CanCancel }}<button class="pu-btn" type="submit" name="action" value="cancel" formnovalidate>{{ if lt .Outstanding 1 }}Cancel order{{ else if eq .Status "Draft" }}Cancel order{{ else }}Cancel what hasn't arrived{{ end }}</button>{{ end }}
+    </div>
+    <p class="pu-sub">Ordering doesn't change stock. Stock and the product's cost change only when you receive a delivery. Receiving the same form twice counts once.</p>
+  </form>
+
+  <section class="pu-card" aria-labelledby="pu-money">
+    <h2 id="pu-money">Bills and payments</h2>
+    <div class="pu-nums">
+      <div><span>Received</span>{{ .Received }}</div>
+      <div><span>Billed</span>{{ .Billed }}</div>
+      <div><span>{{ if .BilledAhead }}Billed ahead{{ else }}Not billed yet{{ end }}</span>{{ .Unbilled }}</div>
+    </div>
+    {{ if .Bills }}
+    <ul class="pu-list">
+      {{ range .Bills }}
+      <li>
+        <div class="pu-name">{{ if .InvoiceRef }}Invoice {{ .InvoiceRef }}{{ else }}Bill{{ end }}<small>{{ .BilledOn }}{{ with .Ahead }} · {{ . }} billed before it arrived{{ end }}</small></div>
+        <div class="pu-num">{{ .Amount }}<small class="pu-sub"> · paid {{ .Paid }}</small><br>{{ if .Open }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Paid{{ end }}</div>
+      </li>
+      {{ end }}
+    </ul>
+    {{ end }}
+    {{ $accounts := .PayAccounts }}
+    {{ range .Bills }}{{ if .Open }}
+    <form method="post" action="/purchasing/orders/{{ $.Purchasing.Order.ID }}" class="pu-grid">
+      <input type="hidden" name="token" value="{{ $v.Token }}">
+      <input type="hidden" name="bill" value="{{ .ID }}">
+      <input type="hidden" name="action" value="pay">
+      <label class="pu-field">Pay {{ if .InvoiceRef }}invoice {{ .InvoiceRef }}{{ else }}this bill{{ end }}<input name="amount" inputmode="decimal" value="{{ .OwedValue }}" required></label>
+      <label class="pu-field">Paid from<select name="account" required>{{ range $accounts }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+      <div class="pu-actions"><button class="pu-btn primary" type="submit">Record payment</button></div>
+    </form>
+    {{ end }}{{ end }}
+    {{ if .CanBill }}
+    <details class="pu-card"{{ if not .Bills }} open{{ end }}>
+      <summary>Record a supplier bill</summary>
+      <form method="post" action="/purchasing/orders/{{ .ID }}" class="pu-grid">
+        <input type="hidden" name="token" value="{{ $v.Token }}">
+        <input type="hidden" name="action" value="bill">
+        <label class="pu-field">Bill total<input name="amount" inputmode="decimal" value="{{ .SuggestedBill }}" required></label>
+        <label class="pu-field">Supplier invoice number<input name="invoice" maxlength="80"></label>
+        <label class="pu-check"><input type="checkbox" name="ahead" value="yes"> The supplier billed before delivering</label>
+        <label class="pu-field">Why (only if billed ahead)<input name="aheadReason" maxlength="200"></label>
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Record bill</button></div>
+      </form>
+      <p class="pu-sub">A bill goes into your books as owed to the supplier. A bill for more than has arrived is refused unless you say why.</p>
+    </details>
+    {{ end }}
+  </section>
+  <div class="pu-actions"><a class="pu-btn" href="/purchasing">All purchasing</a></div>
+{{ else }}
+  <div>
+    <h1>Purchasing</h1>
+    <p class="pu-lead">Reorder what's running low, track what's on order, receive deliveries and record what you owe suppliers.</p>
+  </div>
+  {{ with $v.Notice }}<div class="pu-banner ok" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="pu-banner problem" role="alert">{{ . }}</div>{{ end }}
+
+  <section class="pu-card" aria-labelledby="pu-reorder">
+    <h2 id="pu-reorder">Reorder list</h2>
+    {{ if $v.Reorder }}
+    <form method="post" action="/purchasing/orders">
+      <input type="hidden" name="token" value="{{ $v.Token }}">
+      <input type="hidden" name="action" value="reorder">
+      <ul class="pu-list">
+        {{ range $v.Reorder }}
+        <li><label class="pu-check pu-name"><input type="checkbox" name="pick" value="{{ .ProductID }}" checked>
+          <span>{{ .Name }}<small>{{ .SKU }} · {{ .Stock }} on hand, reorder at {{ .Level }}{{ if .OnOrder }}, {{ .OnOrder }} on order{{ end }}</small></span></label>
+          <span class="pu-num">Order {{ .Units }} at ${{ .UnitCost }}</span></li>
+        {{ end }}
+      </ul>
+      {{ if $v.Suppliers }}
+      <div class="pu-grid">
+        <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Make a draft order</button></div>
+      </div>
+      {{ else }}<p class="pu-sub">Add a supplier below to order these.</p>{{ end }}
+    </form>
+    {{ else }}
+    <p class="pu-sub">Nothing is at or under its reorder level, counting what's already on order.</p>
+    {{ end }}
+  </section>
+
+  <section class="pu-card" aria-labelledby="pu-orders">
+    <h2 id="pu-orders">Purchase orders</h2>
+    {{ if $v.Orders }}
+    <ul class="pu-list">
+      {{ range $v.Orders }}
+      <li><a class="pu-item" href="/purchasing/orders/{{ .ID }}">
+        <span class="pu-name">{{ .Label }} · {{ .Supplier }}<small>{{ .Created }}{{ if .Outstanding }} · {{ .Outstanding }} still expected{{ end }}</small></span>
+        <span class="pu-num">{{ .Total }} <span class="pu-tag {{ .StatusClass }}">{{ .Status }}</span></span></a></li>
+      {{ end }}
+    </ul>
+    {{ else }}<p class="pu-sub">No purchase orders yet.</p>{{ end }}
+    {{ if and $v.Suppliers $v.Products }}
+    <details class="pu-card">
+      <summary>New order</summary>
+      <form method="post" action="/purchasing/orders" class="pu-grid">
+        <input type="hidden" name="token" value="{{ $v.Token }}">
+        <label class="pu-field">Supplier<select name="supplier" required>{{ range $v.Suppliers }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}</select></label>
+        {{ range $v.LineSlots }}
+        <div class="pu-row">
+          <select name="product" aria-label="Product"><option value="">Product</option>{{ range $v.Products }}<option value="{{ .ID }}">{{ .Label }}</option>{{ end }}</select>
+          <input name="units" inputmode="numeric" placeholder="Units" aria-label="Units">
+          <input name="cost" inputmode="decimal" placeholder="Unit cost" aria-label="Unit cost">
+        </div>
+        {{ end }}
+        <label class="pu-field">Note (optional)<input name="note" maxlength="500"></label>
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Save draft order</button></div>
+      </form>
+    </details>
+    {{ end }}
+  </section>
+
+  <section class="pu-card" aria-labelledby="pu-suppliers">
+    <h2 id="pu-suppliers">Suppliers</h2>
+    {{ if $v.Suppliers }}
+    <ul class="pu-list">
+      {{ range $v.Suppliers }}
+      <li><div class="pu-name">{{ .Name }}<small>{{ with .Terms }}{{ . }} · {{ end }}on order {{ .OnOrder }} · not billed yet {{ .Unbilled }}</small></div>
+        <span class="pu-num">{{ if .OwesSomething }}<span class="pu-owed">{{ .Owed }} owed</span>{{ else }}Nothing owed{{ end }}</span>
+        <form method="post" action="/purchasing/suppliers/{{ .ID }}/archive"><button class="pu-btn" type="submit" aria-label="Archive {{ .Name }}">Archive</button></form></li>
+      {{ end }}
+    </ul>
+    {{ else }}<p class="pu-sub">No suppliers yet.</p>{{ end }}
+    <details class="pu-card"{{ if not $v.Suppliers }} open{{ end }}>
+      <summary>Add a supplier</summary>
+      <form method="post" action="/purchasing/suppliers" class="pu-grid">
+        <label class="pu-field">Name<input name="name" maxlength="120" required></label>
+        <label class="pu-field">Contact<input name="contact" maxlength="120"></label>
+        <label class="pu-field">Email<input name="email" type="email" maxlength="254"></label>
+        <label class="pu-field">Phone<input name="phone" type="tel" maxlength="40"></label>
+        <label class="pu-field">Payment terms<input name="terms" maxlength="120" placeholder="Net 30"></label>
+        <label class="pu-field">Lead time in days<input name="leadDays" inputmode="numeric"></label>
+        <div class="pu-actions"><button class="pu-btn primary" type="submit">Add supplier</button></div>
+      </form>
+    </details>
+  </section>
+{{ end }}
+</main>
+</body>
+</html>
+{{ end }}

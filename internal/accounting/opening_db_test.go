@@ -208,3 +208,194 @@ func TestOpeningBalancesRoles(t *testing.T) {
 		t.Errorf("owner approves: %v", err)
 	}
 }
+
+// Books 16 (#586): opening stock, receivables and payables must be backed
+// by line-level detail that adds up, and nothing already in the ledger on
+// or before the opening date may be counted again. The preview reports
+// every exception, approval is refused while any remain, and once they
+// are resolved the trial balance on the opening date is exactly the
+// balances entered.
+func TestOpeningBalancesTieOut(t *testing.T) {
+	pool := booksPool(t, "books_opening_tieout")
+	ctx := context.Background()
+	a, b := newBook(t, pool, "shop-a"), newBook(t, pool, "shop-b")
+	owner := int64(a.owner.ID)
+	detail := func(pairs ...any) []accounting.OpeningDetail {
+		var out []accounting.OpeningDetail
+		for i := 0; i < len(pairs); i += 2 {
+			out = append(out, accounting.OpeningDetail{Ref: pairs[i].(string), Cents: int64(pairs[i+1].(int))})
+		}
+		return out
+	}
+	// $1,000 checking, $500 stock, $300 owed by customers, $200 owed to
+	// a vendor, $1,600 owner capital. Stock has no detail and the vendor
+	// detail is $50 short.
+	opening := func(stock, payables []accounting.OpeningDetail) accounting.Opening {
+		return accounting.Opening{Date: openingDay,
+			Assets: []accounting.OpeningBalance{
+				{AccountID: a.id("1110"), Cents: 100000},
+				{AccountID: a.id(accounting.CodeInventory), Cents: 50000, Detail: stock},
+				{AccountID: a.id("1150"), Cents: 30000, Detail: detail("Rosa Diaz", 20000, "Lee Catering", 10000)},
+			},
+			Liabilities:   []accounting.OpeningBalance{{AccountID: a.id(accounting.CodeAccountsPayable), Cents: 20000, Detail: payables}},
+			Contributions: []accounting.OpeningBalance{{AccountID: a.id("3100"), Cents: 160000}},
+		}
+	}
+	d, err := accounting.SaveOpening(ctx, pool, a.ws, owner, opening(nil, detail("Valley Wholesale", 15000)), 0)
+	if err != nil || d.Difference != 0 {
+		t.Fatalf("draft: %+v, %v", d, err)
+	}
+	want := []accounting.OpeningException{
+		{AccountID: a.id(accounting.CodeInventory), Code: accounting.CodeInventory, Kind: accounting.ExceptionNoDetail, BalanceCents: 50000, DifferenceCents: 50000},
+		{AccountID: a.id(accounting.CodeAccountsPayable), Code: accounting.CodeAccountsPayable, Kind: accounting.ExceptionDetailDifference, BalanceCents: 20000, DetailCents: 15000, DifferenceCents: 5000},
+	}
+	sameExceptions := func(label string, got, want []accounting.OpeningException) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: exceptions %+v, want %+v", label, got, want)
+		}
+		for i := range want {
+			g := got[i]
+			g.Name = ""
+			if g != want[i] {
+				t.Errorf("%s: exception %d is %+v, want %+v", label, i, got[i], want[i])
+			}
+		}
+	}
+	sameExceptions("save", d.Exceptions, want)
+	p, err := accounting.PreviewOpening(ctx, pool, a.ws, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameExceptions("preview", p.Exceptions, want)
+	_, err = accounting.ApproveOpening(ctx, pool, a.ws, owner, d.Version)
+	var unreconciled *accounting.OpeningUnreconciledError
+	if !errors.Is(err, accounting.ErrOpeningUnreconciled) || !errors.As(err, &unreconciled) {
+		t.Fatalf("approved without detail: %v", err)
+	}
+	sameExceptions("approve", unreconciled.Exceptions, want)
+
+	// Detail lines need a plain name, an amount and no repeats.
+	for name, bad := range map[string][]accounting.OpeningDetail{
+		"no name":      detail("", 50000),
+		"padded name":  detail(" Flour", 50000),
+		"zero amount":  detail("Flour", 50000, "Sugar", 0),
+		"negative":     detail("Flour", 60000, "Sugar", -10000),
+		"listed twice": detail("Flour", 25000, "Flour", 25000),
+	} {
+		if _, err := accounting.SaveOpening(ctx, pool, a.ws, owner, opening(bad, detail("Valley Wholesale", 20000)), d.Version); !errors.Is(err, accounting.ErrOpeningDetail) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// With the detail complete, the draft is clean. Another business's
+	// earlier postings are not this one's concern.
+	if _, err := accounting.PostEntry(ctx, pool, accounting.Journal{WorkspaceID: b.ws, Date: openingDay.AddDate(0, 0, -3),
+		SourceKey: "history:b", Description: "B history", PostedBy: int64(b.owner.ID),
+		Lines: []accounting.Line{{AccountID: b.id("1100"), DebitCents: 999}, {AccountID: b.id("3190"), CreditCents: 999}}}); err != nil {
+		t.Fatal(err)
+	}
+	d, err = accounting.SaveOpening(ctx, pool, a.ws, owner,
+		opening(detail("Flour", 30000, "Sugar", 20000), detail("Valley Wholesale", 15000, "Mill Co", 5000)), d.Version)
+	if err != nil || len(d.Exceptions) != 0 {
+		t.Fatalf("complete draft: %+v, %v", d.Exceptions, err)
+	}
+
+	// Cash history already booked the day before opening (a #831
+	// adjustment, say) would be counted twice; a sale after the opening
+	// date is not history.
+	history, err := accounting.PostEntry(ctx, pool, accounting.Journal{WorkspaceID: a.ws, Date: openingDay.AddDate(0, 0, -1),
+		SourceKey: "history:cash", Description: "Cash before opening", PostedBy: owner,
+		Lines: []accounting.Line{{AccountID: a.id("1100"), DebitCents: 2500}, {AccountID: a.id("3190"), CreditCents: 2500}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounting.PostEntry(ctx, pool, accounting.Journal{WorkspaceID: a.ws, Date: openingDay.AddDate(0, 0, 1),
+		SourceKey: "later:sale", Description: "Sale after opening", PostedBy: owner,
+		Lines: []accounting.Line{{AccountID: a.id("1100"), DebitCents: 700}, {AccountID: a.id("4100"), CreditCents: 700}}}); err != nil {
+		t.Fatal(err)
+	}
+	posted := []accounting.OpeningException{
+		{AccountID: a.id("1100"), Code: "1100", Kind: accounting.ExceptionPostedBefore, PostedCents: 2500, DifferenceCents: 2500},
+		{AccountID: a.id("3190"), Code: "3190", Kind: accounting.ExceptionPostedBefore, PostedCents: 2500, DifferenceCents: 2500},
+	}
+	if p, err = accounting.PreviewOpening(ctx, pool, a.ws, owner); err != nil {
+		t.Fatal(err)
+	}
+	sameExceptions("history preview", p.Exceptions, posted)
+	if _, err = accounting.ApproveOpening(ctx, pool, a.ws, owner, d.Version); !errors.As(err, &unreconciled) {
+		t.Fatalf("approved over earlier postings: %v", err)
+	}
+	sameExceptions("history approve", unreconciled.Exceptions, posted)
+	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1 AND source_key = 'opening-balances'`, a.ws); n != 0 {
+		t.Fatalf("%d opening journals after refusals", n)
+	}
+
+	// Reversing the history on the same day clears it; the opening then
+	// posts once and the trial balance on the opening date is exactly
+	// what the owner entered.
+	if _, err := accounting.PostEntry(ctx, pool, accounting.Journal{WorkspaceID: a.ws, Date: openingDay.AddDate(0, 0, -1),
+		SourceKey: "history:cash-reversal", Description: "Undo cash before opening", PostedBy: owner, Reverses: history.JournalID,
+		Lines: []accounting.Line{{AccountID: a.id("3190"), DebitCents: 2500}, {AccountID: a.id("1100"), CreditCents: 2500}}}); err != nil {
+		t.Fatal(err)
+	}
+	done, err := accounting.ApproveOpening(ctx, pool, a.ws, owner, d.Version)
+	if err != nil || done.Status != "posted" {
+		t.Fatalf("approve after resolving: %+v, %v", done, err)
+	}
+	if again, err := accounting.ApproveOpening(ctx, pool, a.ws, owner, d.Version); err != nil || again.JournalID != done.JournalID {
+		t.Errorf("approving again: %+v, %v", again, err)
+	}
+	tb, err := accounting.TrialBalanceAsOf(ctx, pool, a.ws, owner, openingDay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := map[string][2]int64{"1110": {100000, 0}, accounting.CodeInventory: {50000, 0}, "1150": {30000, 0},
+		accounting.CodeAccountsPayable: {0, 20000}, "3100": {0, 160000}}
+	got := map[string][2]int64{}
+	for _, r := range tb.Rows {
+		if r.Debit != 0 || r.Credit != 0 {
+			got[r.Code] = [2]int64{r.Debit, r.Credit}
+		}
+	}
+	if len(got) != len(entered) {
+		t.Errorf("trial balance on the opening date %v, want %v", got, entered)
+	}
+	for code, w := range entered {
+		if got[code] != w {
+			t.Errorf("trial balance %s: %v, want %v", code, got[code], w)
+		}
+	}
+
+	// Another business's owner sees nothing of this one.
+	if _, err := accounting.PreviewOpening(ctx, pool, a.ws, int64(b.owner.ID)); !errors.Is(err, accounting.ErrNotApprover) {
+		t.Errorf("another shop's owner previewed: %v", err)
+	}
+}
+
+// Opening balances dated inside a closed period are refused (#587) and
+// nothing posts.
+func TestOpeningBalancesClosedPeriod(t *testing.T) {
+	pool := booksPool(t, "books_opening_closed")
+	ctx := context.Background()
+	a := newBook(t, pool, "shop-a")
+	owner := int64(a.owner.ID)
+	d, err := accounting.SaveOpening(ctx, pool, a.ws, owner, accounting.Opening{Date: openingDay,
+		Assets:        []accounting.OpeningBalance{{AccountID: a.id("1110"), Cents: 1000}},
+		Contributions: []accounting.OpeningBalance{{AccountID: a.id("3100"), Cents: 1000}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounting.CloseBooks(ctx, pool, a.ws, owner, openingDay); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounting.ApproveOpening(ctx, pool, a.ws, owner, d.Version); !errors.Is(err, accounting.ErrPeriodClosed) {
+		t.Errorf("approved into a closed period: %v", err)
+	}
+	if n := count(t, pool, `SELECT COUNT(*) FROM accounting_journals WHERE workspace_id = $1`, a.ws); n != 0 {
+		t.Errorf("%d journals after a closed-period refusal", n)
+	}
+	if p, err := accounting.PreviewOpening(ctx, pool, a.ws, owner); err != nil || p.Status != "draft" {
+		t.Errorf("draft after refusal: %+v, %v", p, err)
+	}
+}
