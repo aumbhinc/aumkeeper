@@ -35,14 +35,15 @@ type ProspectRow struct {
 }
 
 type ProspectItem struct {
-	Name, Category, Source string
-	HistoricalPriceCents   *int64
+	Name, Category, Source, Description string
+	HistoricalPriceCents                *int64
 }
 
 type ProspectPreview struct {
-	ID                             int
-	Name, Address, Phone, TimeZone string
-	Items                          []ProspectItem
+	ID                                       int
+	Name, Address, Phone, TimeZone, Category string
+	HoursLines                               []string
+	Items                                    []ProspectItem
 }
 
 func audit(ctx context.Context, tx pgx.Tx, ws int, admin, action string, detail map[string]any) error {
@@ -87,7 +88,7 @@ func CreateProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in Pr
 func ListProspects(ctx context.Context, pool *pgxpool.Pool) ([]ProspectRow, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT w.id, w.name, COALESCE(s.pickup_address,''), w.industry,
-		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id)
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND p.status <> 'archived')
 		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id = w.id
 		WHERE w.unclaimed ORDER BY w.id DESC`)
 	if err != nil {
@@ -108,7 +109,7 @@ func itemKey(category, name string) string {
 
 // ImportProspectDraft loads a validated draft into an unclaimed workspace.
 // It is idempotent: items are matched by a stable key, so a re-import
-// updates names in place and creates nothing twice. Products are never
+// creates only missing items and never overwrites edits. Products are never
 // published and never priced from historical prices.
 func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, ws int, d prospectimport.Draft) (created, existing int, err error) {
 	if err := d.Validate(); err != nil {
@@ -129,10 +130,10 @@ func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, 
 		err := tx.QueryRow(ctx, `SELECT product_id FROM prospect_menu_items WHERE workspace_id=$1 AND item_key=$2`, ws, key).Scan(&pid)
 		switch {
 		case err == nil:
+			// Already there: leave the admin's edits (name, category,
+			// reference price) and any removal untouched.
 			existing++
-			if _, err := tx.Exec(ctx, `UPDATE products SET name=$3, category=$4, updated_at=now() WHERE id=$1 AND workspace_id=$2`, pid, ws, it.Name, it.Category); err != nil {
-				return 0, 0, err
-			}
+			continue
 		case errors.Is(err, pgx.ErrNoRows):
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO products (workspace_id, sku, name, category, price, online_published)
@@ -172,15 +173,15 @@ func PreviewProspect(ctx context.Context, pool *pgxpool.Pool, admin string, ws i
 		return p, err
 	}
 	rows, err := pool.Query(ctx, `
-		SELECT p.name, p.category, m.source, m.historical_price_cents
+		SELECT p.name, p.category, m.source, m.historical_price_cents, p.description
 		FROM prospect_menu_items m JOIN products p ON p.id=m.product_id AND p.workspace_id=m.workspace_id
-		WHERE m.workspace_id=$1 ORDER BY p.category, p.name`, ws)
+		WHERE m.workspace_id=$1 AND p.status<>'archived' ORDER BY p.category, p.name`, ws)
 	if err != nil {
 		return p, err
 	}
 	p.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (ProspectItem, error) {
 		var i ProspectItem
-		err := r.Scan(&i.Name, &i.Category, &i.Source, &i.HistoricalPriceCents)
+		err := r.Scan(&i.Name, &i.Category, &i.Source, &i.HistoricalPriceCents, &i.Description)
 		return i, err
 	})
 	if err != nil {

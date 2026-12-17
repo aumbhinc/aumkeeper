@@ -32,6 +32,8 @@ on:
         required: true
       smoke-session:
         required: false
+      smoke-admin-session:
+        required: false
       alert-emails:
         required: false
       smtp-host:
@@ -140,16 +142,17 @@ jobs:
         if: steps.order.outputs.older != 'true'
         env:
           SMOKE_SESSION: ${{ secrets.smoke-session }}
+          SMOKE_ADMIN_SESSION: ${{ secrets.smoke-admin-session }}
         run: |
           if [ "$HAS_SMOKE_SESSION" != "true" ]; then
-            echo "::warning::SMOKE_SESSION is not set; the signed-in check is skipped (docs/deploy-smoke.md)"
+            echo "::warning::SMOKE_SESSION is not set; the signed-in checks are UNVERIFIED for this deploy, not passed (docs/deploy-smoke.md)"
             echo "use=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" -only signed-in; then
             echo "use=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::The live release did not accept SMOKE_SESSION; renew it (docs/deploy-smoke.md). The signed-in check is skipped."
+            echo "::warning::The signed-in checks failed on the live release (an expired session, or SMOKE_SESSION and SMOKE_ADMIN_SESSION not being separate merchant and staff accounts; see the log above). Fix them (docs/deploy-smoke.md). The signed-in checks are UNVERIFIED for this deploy, not passed."
             echo "use=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -205,12 +208,21 @@ jobs:
         continue-on-error: true
         env:
           SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
+          SMOKE_ADMIN_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-admin-session || '' }}
           DRILL: ${{ inputs.drill }}
         run: |
           set -o pipefail
           drill=""
           [ "$DRILL" = "true" ] && drill="-drill"
-          "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" $drill 2>&1 | tee "$RUNNER_TEMP/smoke.txt"
+          status=0
+          "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" $drill 2>&1 | tee "$RUNNER_TEMP/smoke.txt" || status=$?
+          # A check whose session secret is missing or unusable is listed
+          # UNVERIFIED, so the summary never shows it as a pass.
+          { echo "### Smoke check"; echo; echo '```'; cat "$RUNNER_TEMP/smoke.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^NOT VERIFIED:' "$RUNNER_TEMP/smoke.txt"; then
+            echo "::warning::$(grep '^NOT VERIFIED:' "$RUNNER_TEMP/smoke.txt")"
+          fi
+          exit "$status"
 
       - name: Decide on rollback
         id: plan
@@ -233,6 +245,7 @@ jobs:
         env:
           LIVE_IMAGE: ${{ steps.live.outputs.image }}
           SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
+          SMOKE_ADMIN_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-admin-session || '' }}
         run: |
           set -o pipefail
           flyctl deploy --config "$FLY_CONFIG" --image "$LIVE_IMAGE"

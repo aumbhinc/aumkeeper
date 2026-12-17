@@ -17,6 +17,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
@@ -123,6 +124,19 @@ func main() {
 			log.Fatalf("❌ invalid DATABASE_URL: %v", err)
 		}
 		defer pool.Close()
+
+		// AI spending caps (#905): every model client below is built with
+		// this guard in front of it. A bad cap setting stops startup.
+		spendCfg, err := aispend.ConfigFromEnv(os.Getenv)
+		if err != nil {
+			log.Fatalf("❌ AI spending settings: %v", err)
+		}
+		spendEnts := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
+		aiSpend = &aispend.Guard{Pool: pool, Config: spendCfg,
+			Tier: func(ctx context.Context, ws domain.Workspace) (domain.Tier, error) {
+				ent, err := spendEnts.For(ctx, ws)
+				return ent.Tier, err
+			}}
 
 		go func() {
 			err := retryUntil(ctx, "database", time.Second, 30*time.Second, func(ctx context.Context) error {
@@ -303,7 +317,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	var staffService *services.StaffService
 	var timeClockService *services.TimeClockService
 	var onboardingService *services.OnboardingService
+	var twoFactorService *services.TwoFactorService
 	var teamService *services.TeamService
+	var ownerClaims *services.OwnerClaimService
 	var customerService *services.CustomerService
 	var billingService *services.BillingService
 	var feedbackService *services.FeedbackService
@@ -352,6 +368,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			repository.NewAccountRepository(repos),
 			mailer,
 		)
+		twoFactorService = services.NewTwoFactorService(repository.NewTwoFactorRepository(repos))
 		billingService = newBillingService(repos).WithMailer(mailer)
 		adminService = services.NewAdminService(repository.NewAdminRepository(repos), config.Location())
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
@@ -363,6 +380,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		catalogService = services.NewCatalogService(repository.NewProductRepository(repos), customerService, mailer, config.Location())
 		// Shared by every app machine, like the other limits (#607).
 		catalogService.Limit = handlers.NewRateLimiter(services.CatalogEmailsPerHour, time.Hour).WithStore(rateStore, "catalog-email")
+		ownerClaims = services.NewOwnerClaimService(pool, onboardingService, mailer)
 		teamService = services.NewTeamService(
 			repository.NewTeamRepository(repos),
 			onboardingService,
@@ -375,6 +393,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
+	onboardingHandler.TwoFactor = twoFactorService
 	if orderService != nil {
 		onboardingHandler.TaxRates = orderService
 	}
@@ -605,6 +624,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		// Store Studio: design draft, publish, history, rollback (#932, #934).
+		studio := protect(handlers.NewStoreStudioHandler(pool))
+		mux.Handle("GET /online-store/design", studio)
+		mux.Handle("POST /online-store/design", studio)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)
@@ -813,7 +836,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
-		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 		// Aum is part of Intelligent (#730): Free, or the first month,
 		// or a plan, checked on the server for every request. Saved
 		// drafts stay reviewable after the month ends.
@@ -875,11 +898,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return protectAPI(httpsec.RateLimit(commands, time.Minute, h))
 		}
 		mux.Handle("POST /assistant/objectives", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(objectives.ServeSubmit))))
+		mux.Handle("GET /assistant/objectives", objectiveRoute(objectives.ServeList))
 		mux.Handle("GET /assistant/objectives/summary", objectiveRoute(objectives.ServeSummary))
 		mux.Handle("GET /assistant/objectives/{id}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("GET /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
+		// The sessions page (#950) reads through the same engine, so who
+		// sees which session is the engine's rule.
+		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}))
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		// A person reviews and corrects what Aum remembers. These stay
 		// available after the month ends: a person can always see and
@@ -974,6 +1001,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		auditStore = repository.NewAuditStore(repository.New(pool))
 	}
 	mux.Handle("/data/audit", pages(handlers.NewAuditHandler(renderer, auditStore, config.Location())))
+	// Two-factor sign-in settings (#468). Open when saving is paused, so
+	// nobody is kept from securing their account.
+	twoFactorSettings := pages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
+	mux.Handle(handlers.TwoFactorSettingsPath, twoFactorSettings)
+	mux.Handle(handlers.TwoFactorSettingsPath+"/", twoFactorSettings)
 	mux.Handle("/team", protect(teamHandler))
 	mux.Handle("/team/", protect(teamHandler))
 	mux.Handle("/invite", teamHandler)
@@ -985,6 +1017,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	billingPage := handlers.NewBillingHandler(renderer, billingService)
 	if pool != nil {
 		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
+		if aiSpend != nil {
+			billingPage.WithAISpend(aiSpend)
+		}
 	}
 	billingHandler := withDeadline(stripeBudget, billingPage)
 	mux.Handle("/billing", pages(billingHandler))
@@ -1004,11 +1039,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/admin/billing/", adminBilling)
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
-		prospects := pages(handlers.NewAdminProspectsHandler(pool, billingService.IsAdmin))
+		prospects := pages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
+		claimHandler := handlers.NewOwnerClaimHandler(ownerClaims, baseURL, devMode)
+		mux.Handle("GET /claim/{token}", claimHandler)
+		mux.Handle("POST /claim/{token}", claimHandler)
+		mux.Handle("POST /admin/prospects/{id}/claim", prospects)
+		mux.Handle("POST /admin/prospects/{id}/claim/revoke", prospects)
 		mux.Handle("GET /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
+		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
+		mux.Handle("POST /admin/prospects/{id}/info", prospects)
+		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
+		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
@@ -1096,17 +1140,21 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // newAssistantModel builds the assistant's model; tests swap it for a
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
+
+// aiSpend meters and caps model calls (#905). Set once the database is up;
+// nil (no database) still honours AI_SPEND_KILL.
+var aiSpend *aispend.Guard
 
 // newGuideModel builds the model that drafts field values; tests swap it.
 var newGuideModel = func() handlers.GuideModel {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 // newVisitorModel builds the website helper's model; tests swap it.
 var newVisitorModel = func() assistant.VisitorModel {
-	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

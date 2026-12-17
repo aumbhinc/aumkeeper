@@ -273,7 +273,7 @@
       var text = input.value.trim();
       if (typeof invoiceText !== "string") invoiceText = "";
       lastInvoice = invoiceText;
-      if (busy) return;
+      if (busy || holdTimer) return; // holdTimer: provider asked us to wait (#959)
       if (!text && !invoiceText) {
         show({ kind: "clarify", message: "Type or say what you need first." });
         input.focus();
@@ -303,12 +303,39 @@
         return { kind: "error", retry: true, message: "No connection, or it took too long. Your words are still here; try again." };
       }).then(function (result) {
         show(result);
+        return result;
       }).finally(function () {
         clearTimeout(timer);
         busy = false;
         send.disabled = false;
         send.textContent = "Send";
+      }).then(function (result) {
+        // The provider is busy (#959): keep Send and Try again off until
+        // the wait it asked for has passed.
+        if (result && result.retry_after > 0) hold(result.retry_after);
       });
+    }
+
+    var holdTimer = null;
+    function hold(seconds) {
+      var left = Math.min(Math.ceil(seconds), 60);
+      var again = out.querySelector(".ak-again");
+      clearInterval(holdTimer);
+      function tick() {
+        if (left <= 0) {
+          clearInterval(holdTimer);
+          holdTimer = null;
+          if (!busy) { send.disabled = false; send.textContent = "Send"; }
+          if (again) { again.disabled = false; again.textContent = "Try again"; }
+          return;
+        }
+        send.disabled = true;
+        send.textContent = "Wait " + left + " s";
+        if (again) { again.disabled = true; again.textContent = "Try again in " + left + " s"; }
+        left--;
+      }
+      tick();
+      holdTimer = setInterval(tick, 1000);
     }
 
     function show(r) {
@@ -324,9 +351,9 @@
       if (r.retry) {
         var again = document.createElement("button");
         again.type = "button";
-        again.className = "ak-btn";
+        again.className = "ak-btn ak-again";
         again.textContent = "Try again";
-        again.addEventListener("click", function () { submit(lastInvoice); });
+        again.addEventListener("click", function () { if (!holdTimer) submit(lastInvoice); });
         out.appendChild(again);
       }
     }

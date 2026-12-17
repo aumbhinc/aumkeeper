@@ -1,0 +1,60 @@
+package render
+
+import "time"
+
+// AumSessionsView is the Aum sessions page (#950): the person's recent
+// sessions in a sidebar, and the one they opened.
+type AumSessionsView struct {
+	// Unavailable: the sessions could not be loaded.
+	Unavailable bool
+	// Error is a message about the filter the person chose.
+	Error string
+	// Status and Query are the filter in use.
+	Status, Query string
+	// Filters are the status choices, in order.
+	Filters []AumSessionFilter
+	// Sessions are the rows in the sidebar, newest first.
+	Sessions []AumSessionRow
+	// NextBefore, when set, is the before= value of the next page.
+	NextBefore int64
+	// AllOfBusiness is true for an owner or admin, who see everyone's.
+	AllOfBusiness bool
+	// Open is the session being shown, if any.
+	Open *AumSessionDetail
+}
+
+// AumSessionFilter is one status choice in the sidebar.
+type AumSessionFilter struct {
+	Value, Label string
+	Current      bool
+}
+
+// AumSessionRow is one session in the sidebar.
+type AumSessionRow struct {
+	ID         int64
+	Title      string
+	State      string // running, blocked, succeeded, failed, cancelled
+	StateLabel string
+	StepsDone  int
+	StepsTotal int
+	Created    time.Time
+	Current    bool
+}
+
+// AumSessionDetail is the session that is open.
+type AumSessionDetail struct {
+	AumSessionRow
+	Finished *time.Time
+	Steps    []AumSessionStep
+}
+
+// AumSessionStep is one step of the open session.
+type AumSessionStep struct {
+	Ref        string
+	Tool       string
+	Approval   bool
+	State      string
+	StateLabel string
+	Error      string
+	Attempts   int
+}

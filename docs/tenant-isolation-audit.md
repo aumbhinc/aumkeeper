@@ -13,6 +13,8 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Tenant A vs B | A cannot read, edit, delete or export B records using guessed IDs |
 | Staff roles | Staff cannot manage billing, roles, sensitive costs or payroll without permission |
 | Public commerce | Disabled storefronts and unpublished products cannot be accessed; cart cannot cross tenants |
+| Store Studio drafts | A draft is keyed by the session's workspace only; it is never shown on the live store or to another workspace until published (`TestStudioDraftIsPrivateAndValidated`) |
+| Store Studio publishing | Publish binds to the reviewed draft revision; versions and rollback are scoped to the session's workspace; publish and rollback never change products, stock or orders (`TestStorefrontPublishAndRollback`) |
 | Sessions and invites | Expired/replayed tokens and unauthorized workspace switching fail closed |
 | Platform admin | Ordinary tenant owners cannot access platform administration or CSV exports |
 | Billing webhook | Invalid signatures and replayed events cannot alter entitlements |
@@ -97,6 +99,9 @@ There are no passwords. The one-time email link is how people sign in and how th
 | Signing out | deletes that session on the server; other devices stay signed in | `TestSignInLinksAndSessions` |
 | Removal from a business, or deleting it | ends that person's sessions there (#707) | `session_business_pin_test.go` |
 | An invitation | works once, before it expires; racing devices add the person once; someone who already has a business is refused and the invitation stays open | `TestInviteLinkExpiryAndRace`, `TestTeamInvitations` |
+| A page left open after the session moved to another business | its writes are refused with 409 and nothing is saved: POST forms carry a hidden `_business` field and script writes an `X-AumKeeper-Business` header, both naming the business the page was rendered for (#841) | `TestBusinessBindingStopsBlankFormsCrossingBusinesses`, `TestOtherBusiness`, `TestBindForms` |
 | A store PIN session | ends after 2 idle minutes, on Done, or when the PIN or device is removed; reaches only My day, the person's own tasks and today's checklists | `TestStoreLogin`, `TestRoleMatrix` |
 
-Known limits: there is no "sign out of all devices" yet (#468). Accepting an invitation adds the membership first and creates the session in a second step. If that step fails, the person is a member and signs in by email.
+Known limits: there is no "sign out of all devices" yet (#468).
+
+Business binding, transition (#841): a write that names no business is let through and saves into the session's business, as before. That keeps pages opened before the deploy working, and posts that don't come from a rendered page (for example the store PIN pad before sign-in) are unaffected. Once one login can switch businesses (#468), a write with no binding from a signed-in page should be refused with a "reload the page" message; make that change with the switcher. Accepting an invitation adds the membership first and creates the session in a second step. If that step fails, the person is a member and signs in by email.

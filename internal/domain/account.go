@@ -21,7 +21,10 @@ type Workspace struct {
 	State     string
 	TimeZone  string
 	CreatedBy int
-	CreatedAt time.Time
+	// RequireTwoFactor means the owner and admins must use two-factor
+	// sign-in to open this business (#468).
+	RequireTwoFactor bool
+	CreatedAt        time.Time
 
 	// Subscription is the workspace's plan and billing state.
 	Subscription Subscription
@@ -48,6 +51,18 @@ type Account struct {
 	// by handlers.WithEntitlement for pages that offer paid features. Nil
 	// means it was not read (or could not be), so nothing paid is offered.
 	Entitlement *Entitlement
+	// TwoFactorOn is whether the person has turned on two-factor sign-in.
+	TwoFactorOn bool
+	// SecondFactorPending is set while a session waits for the person's
+	// authenticator code. Such a session opens no business page.
+	SecondFactorPending bool
+}
+
+// NeedsTwoFactorSetup reports whether the business requires two-factor
+// sign-in of this person (its owner and admins) and they haven't set it up.
+func (a Account) NeedsTwoFactorSetup() bool {
+	return a.Workspace != nil && a.Workspace.RequireTwoFactor && !a.TwoFactorOn &&
+		!a.IsStore() && (a.Role == RoleOwner || a.Role == RoleAdmin)
 }
 
 // AllowsAum reports whether pages may offer Aum to this account (#761).
