@@ -29,12 +29,12 @@ func TestFirstYearFee(t *testing.T) {
 func TestSpecialistComingSoon(t *testing.T) {
 	std, _ := PlanByKey(PlanStandard)
 	spec, _ := PlanByKey(PlanSpecialist)
-	if !std.Available() || spec.Available() {
-		t.Fatal("Standard is available; Specialist is coming soon")
+	if !std.Available() || !spec.Available() {
+		t.Fatal("Intelligent and Specialist are both orderable")
 	}
-	SpecialistComingSoon = false
-	defer func() { SpecialistComingSoon = true }()
-	if !spec.Available() {
-		t.Fatal("Specialist should be available once launched")
+	SpecialistComingSoon = true
+	defer func() { SpecialistComingSoon = false }()
+	if spec.Available() {
+		t.Fatal("pausing Specialist must refuse new orders")
 	}
 }
