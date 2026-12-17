@@ -29,6 +29,9 @@ var (
 	ErrMatchReason        = errors.New("a manual match or a reversal needs a reason")
 	ErrMatchDate          = errors.New("a deposit or its reversal cannot be dated before what it settles or reverses")
 	ErrMatchNotFound      = errors.New("deposit match not found")
+	// ErrDepositOvermatched: one bank deposit's matches, across every
+	// settlement, would add up to more than the deposit itself.
+	ErrDepositOvermatched = errors.New("this bank deposit is already matched in full")
 	// ErrPeriodClosed is accounting.ErrPeriodClosed: the books have one lock
 	// date (#846), and one error for it wherever a posting is refused.
 	ErrPeriodClosed = accounting.ErrPeriodClosed
@@ -77,6 +80,11 @@ type DepositMatch struct {
 	DepositRef  string
 	DepositedOn time.Time
 	Cents       int64
+	// DepositTotalCents is the whole deposit as the bank statement shows
+	// it. Zero means this match is the whole deposit. A deposit that pays
+	// out several settlements is matched once per settlement, each time with
+	// the same total, and its matches can never add up to more than it.
+	DepositTotalCents int64
 	// BankCode is the bank account: "1110" (default) or "1120".
 	BankCode string
 	// Manual is set when a person chose this match rather than accepting a
@@ -116,7 +124,9 @@ func requireSettlementManager(ctx context.Context, tx pgx.Tx, ws, actor int) (st
 // checkOpenPeriod refuses a date on or before the books' lock date (#846,
 // accounting.CloseBooks). accounting.PostEntry refuses the same date under
 // the period lock; checking first gives the caller ErrPeriodClosed before
-// any settlement or match row is written.
+// any settlement or match row is written. It reads the lock date without
+// #846's advisory lock on purpose: PostEntry re-checks under that lock in
+// the same transaction, so a close that lands in between is still refused.
 func checkOpenPeriod(ctx context.Context, tx pgx.Tx, ws int, day time.Time) error {
 	through, closed, err := accounting.LockedThrough(ctx, tx, int64(ws))
 	if err != nil {
@@ -224,14 +234,18 @@ func importSettlement(ctx context.Context, tx pgx.Tx, ws, actor int, accts accou
 // MatchDeposit ties a bank deposit to a settlement, whole or in part, and
 // moves the matched cents from in transit to the bank. The same deposit
 // reference on the same settlement is a replay; with different details it
-// is ErrMatchConflict. Matched cents never exceed the settlement's net, a
+// is ErrMatchConflict. Matched cents never exceed the settlement's net or,
+// across all settlements, the bank deposit's total (ErrDepositOvermatched), a
 // deposit is never dated before its settlement, and a manual match records
 // who chose it and why.
 func (s *SettlementStore) MatchDeposit(ctx context.Context, ws, actor int, m DepositMatch) (MatchResult, error) {
 	if m.BankCode == "" {
 		m.BankCode = "1110"
 	}
-	if m.SettlementID <= 0 || !referencePattern.MatchString(m.DepositRef) || m.Cents <= 0 || !validDay(m.DepositedOn) ||
+	if m.DepositTotalCents == 0 {
+		m.DepositTotalCents = m.Cents
+	}
+	if m.SettlementID <= 0 || !referencePattern.MatchString(m.DepositRef) || m.Cents <= 0 || m.Cents > m.DepositTotalCents || !validDay(m.DepositedOn) ||
 		(m.BankCode != "1110" && m.BankCode != "1120") || utf8.RuneCountInString(m.Reason) > 500 {
 		return MatchResult{}, ErrSettlementInput
 	}
@@ -268,6 +282,27 @@ func (s *SettlementStore) MatchDeposit(ctx context.Context, ws, actor int, m Dep
 		return MatchResult{}, err
 	}
 
+	// The bank deposit is recorded once per bank account and reference. A
+	// later match of the same deposit, to this or another settlement, must
+	// state the same date and total.
+	var depositID int64
+	var depositOn time.Time
+	var depositTotal int64
+	err = tx.QueryRow(ctx, `
+		SELECT id, deposited_on, total_cents FROM bank_deposits
+		WHERE workspace_id = $1 AND bank_code = $2 AND deposit_ref = $3 FOR UPDATE`, ws, m.BankCode, m.DepositRef).
+		Scan(&depositID, &depositOn, &depositTotal)
+	switch {
+	case err == nil:
+		if !depositOn.Equal(day) || depositTotal != m.DepositTotalCents {
+			return MatchResult{}, fmt.Errorf("%w: deposit %s was recorded on %s for %d cents", ErrMatchConflict, m.DepositRef, depositOn.Format(time.DateOnly), depositTotal)
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+		depositID = 0
+	default:
+		return MatchResult{}, err
+	}
+
 	var res MatchResult
 	var old struct {
 		on       time.Time
@@ -300,6 +335,23 @@ func (s *SettlementStore) MatchDeposit(ctx context.Context, ws, actor int, m Dep
 	if err := checkOpenPeriod(ctx, tx, ws, day); err != nil {
 		return MatchResult{}, err
 	}
+	if depositID == 0 {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO bank_deposits (workspace_id, bank_code, deposit_ref, deposited_on, total_cents, recorded_by)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+			ws, m.BankCode, m.DepositRef, day.Format(time.DateOnly), m.DepositTotalCents, actor).Scan(&depositID); err != nil {
+			return MatchResult{}, err
+		}
+	}
+	var depositUsed int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(cents), 0)::bigint FROM bank_deposit_matches
+		WHERE workspace_id = $1 AND deposit_id = $2 AND reversed_on IS NULL`, ws, depositID).Scan(&depositUsed); err != nil {
+		return MatchResult{}, err
+	}
+	if m.Cents > m.DepositTotalCents-depositUsed {
+		return MatchResult{}, fmt.Errorf("%w: %d cents offered, %d of deposit %s left", ErrDepositOvermatched, m.Cents, m.DepositTotalCents-depositUsed, m.DepositRef)
+	}
 	accts, err := settlementAccounts(ctx, tx, ws, m.BankCode)
 	if err != nil {
 		return MatchResult{}, err
@@ -317,9 +369,9 @@ func (s *SettlementStore) MatchDeposit(ctx context.Context, ws, actor int, m Dep
 	}
 	res.JournalID = posted.JournalID
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO bank_deposit_matches (workspace_id, settlement_id, deposit_ref, deposited_on, cents, bank_code, manual, reason, journal_id, matched_by, matched_email)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-		ws, m.SettlementID, m.DepositRef, day.Format(time.DateOnly), m.Cents, m.BankCode, m.Manual, m.Reason, res.JournalID, actor, email).Scan(&res.ID); err != nil {
+		INSERT INTO bank_deposit_matches (workspace_id, settlement_id, deposit_id, deposit_ref, deposited_on, cents, bank_code, manual, reason, journal_id, matched_by, matched_email)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+		ws, m.SettlementID, depositID, m.DepositRef, day.Format(time.DateOnly), m.Cents, m.BankCode, m.Manual, m.Reason, res.JournalID, actor, email).Scan(&res.ID); err != nil {
 		return MatchResult{}, err
 	}
 	res.RemainingCents = net - matched - m.Cents

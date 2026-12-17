@@ -5,7 +5,8 @@
 -- settled, refunds it netted, its fee and the net it will pay out. It
 -- posts one journal (clearing -> in transit, fee expense) and never
 -- touches revenue. A match ties a bank deposit to a settlement, whole or
--- in part, and posts a second journal (in transit -> bank). Both are
+-- in part, and posts a second journal (in transit -> bank); a deposit that
+-- covers several settlements is recorded once with its total. All are
 -- immutable; a wrong match is reversed by a journal, not edited away.
 CREATE TABLE processor_settlements (
     id BIGSERIAL PRIMARY KEY,
@@ -28,10 +29,27 @@ CREATE TABLE processor_settlements (
     FOREIGN KEY (workspace_id, journal_id) REFERENCES accounting_journals(workspace_id, id)
 );
 
+-- One bank deposit, as the bank statement shows it, recorded once per bank
+-- account and reference. Its matches across all settlements can never add
+-- up to more than its total, so one deposit cannot be counted twice.
+CREATE TABLE bank_deposits (
+    id BIGSERIAL PRIMARY KEY,
+    workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    bank_code TEXT NOT NULL CHECK (bank_code IN ('1110', '1120')),
+    deposit_ref TEXT NOT NULL CHECK (deposit_ref ~ '^[A-Za-z0-9._-]{1,80}$'),
+    deposited_on DATE NOT NULL,
+    total_cents BIGINT NOT NULL CHECK (total_cents > 0),
+    recorded_by BIGINT NOT NULL CHECK (recorded_by > 0),
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (workspace_id, bank_code, deposit_ref),
+    UNIQUE (workspace_id, id)
+);
+
 CREATE TABLE bank_deposit_matches (
     id BIGSERIAL PRIMARY KEY,
-    workspace_id BIGINT NOT NULL,
+    workspace_id BIGINT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     settlement_id BIGINT NOT NULL,
+    deposit_id BIGINT NOT NULL,
     -- The bank's own reference, kept exactly as given.
     deposit_ref TEXT NOT NULL CHECK (deposit_ref ~ '^[A-Za-z0-9._-]{1,80}$'),
     deposited_on DATE NOT NULL,
@@ -53,20 +71,45 @@ CREATE TABLE bank_deposit_matches (
     UNIQUE (workspace_id, id),
     CHECK (NOT manual OR char_length(btrim(reason)) > 0),
     CHECK ((reversed_on IS NULL) = (reversal_journal_id IS NULL)),
-    FOREIGN KEY (workspace_id, settlement_id) REFERENCES processor_settlements(workspace_id, id),
+    FOREIGN KEY (workspace_id, settlement_id) REFERENCES processor_settlements(workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, deposit_id) REFERENCES bank_deposits(workspace_id, id) ON DELETE CASCADE,
     FOREIGN KEY (workspace_id, journal_id) REFERENCES accounting_journals(workspace_id, id),
     FOREIGN KEY (workspace_id, reversal_journal_id) REFERENCES accounting_journals(workspace_id, id)
 );
 CREATE INDEX bank_deposit_matches_settlement ON bank_deposit_matches(workspace_id, settlement_id);
+CREATE INDEX bank_deposit_matches_deposit ON bank_deposit_matches(workspace_id, deposit_id);
+
+-- Defence in depth for MatchDeposit: a match carries its deposit's bank,
+-- reference and date, and the deposit's live matches never exceed its total.
+CREATE OR REPLACE FUNCTION bank_deposit_match_fits() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE d bank_deposits%ROWTYPE; used BIGINT;
+BEGIN
+    SELECT * INTO d FROM bank_deposits WHERE workspace_id = NEW.workspace_id AND id = NEW.deposit_id FOR UPDATE;
+    IF d.bank_code <> NEW.bank_code OR d.deposit_ref <> NEW.deposit_ref OR d.deposited_on <> NEW.deposited_on THEN
+        RAISE EXCEPTION 'a deposit match must carry its deposit''s bank, reference and date' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT COALESCE(SUM(cents), 0) INTO used FROM bank_deposit_matches
+    WHERE workspace_id = NEW.workspace_id AND deposit_id = NEW.deposit_id AND reversed_on IS NULL;
+    IF used + NEW.cents > d.total_cents THEN
+        RAISE EXCEPTION 'matches total more than the deposit (% + % > %)', used, NEW.cents, d.total_cents USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER bank_deposit_matches_fit BEFORE INSERT ON bank_deposit_matches
+    FOR EACH ROW EXECUTE FUNCTION bank_deposit_match_fits();
 
 CREATE OR REPLACE FUNCTION settlement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_TABLE_NAME = 'processor_settlements' THEN
         RAISE EXCEPTION 'A settlement is immutable';
     END IF;
+    IF TG_TABLE_NAME = 'bank_deposits' THEN
+        RAISE EXCEPTION 'A recorded bank deposit is immutable';
+    END IF;
     -- A match changes once: it is reversed. Nothing else may change.
     IF OLD.reversed_on IS NOT NULL
        OR NEW.id <> OLD.id OR NEW.workspace_id <> OLD.workspace_id OR NEW.settlement_id <> OLD.settlement_id
+       OR NEW.deposit_id <> OLD.deposit_id
        OR NEW.deposit_ref <> OLD.deposit_ref OR NEW.deposited_on <> OLD.deposited_on OR NEW.cents <> OLD.cents
        OR NEW.bank_code <> OLD.bank_code OR NEW.manual <> OLD.manual OR NEW.reason <> OLD.reason
        OR NEW.journal_id <> OLD.journal_id OR NEW.matched_by <> OLD.matched_by THEN
@@ -75,6 +118,8 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER processor_settlements_immutable BEFORE UPDATE ON processor_settlements
+    FOR EACH ROW EXECUTE FUNCTION settlement_guard();
+CREATE TRIGGER bank_deposits_immutable BEFORE UPDATE ON bank_deposits
     FOR EACH ROW EXECUTE FUNCTION settlement_guard();
 CREATE TRIGGER bank_deposit_matches_reverse_only BEFORE UPDATE ON bank_deposit_matches
     FOR EACH ROW EXECUTE FUNCTION settlement_guard();

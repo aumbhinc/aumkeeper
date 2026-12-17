@@ -432,3 +432,118 @@ func TestSettlementRacesAndWorkspaceDeletion(t *testing.T) {
 		t.Errorf("%d settlements outlived their business", n)
 	}
 }
+
+// One bank deposit is recorded once and counted once (#546 review of #851):
+// two settlements cannot both claim the same $97 deposit, a deposit that
+// pays out two settlements is matched with its stated total, and the
+// database refuses a writer that skips MatchDeposit. A member of the
+// business, not only another business's owner, is refused.
+func TestSettlementBankDepositCountedOnce(t *testing.T) {
+	f := newPOSFixture(t, "settlement-deposit")
+	ctx := context.Background()
+	store := NewSettlementStore(f.repos)
+	owner := f.ws.CreatedBy
+	d := func(n int) time.Time { return f.day.AddDate(0, 0, n) }
+	statement := func(ref string) SettlementInput {
+		return SettlementInput{Provider: "stripe", Reference: ref, SettledOn: d(1), GrossCents: 10_000, FeeCents: 300, NetCents: 9_700}
+	}
+	res, err := store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{statement("po_a"), statement("po_b"), statement("po_c")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, c := res[0].ID, res[1].ID, res[2].ID
+	bank := func(when string, want int64) {
+		t.Helper()
+		if got := f.accountTotals(t, f.ws.ID)["1110"]; got != want {
+			t.Errorf("%s: bank 1110 is %d, want %d", when, got, want)
+		}
+	}
+
+	// A $97 deposit matches po_a; the same deposit cannot also pay po_b.
+	m1, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: a, DepositRef: "BANK-DEP-1", DepositedOn: d(2), Cents: 9_700})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: b, DepositRef: "BANK-DEP-1", DepositedOn: d(2), Cents: 9_700}); !errors.Is(err, ErrDepositOvermatched) {
+		t.Errorf("one deposit matched to a second settlement: %v", err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: b, DepositRef: "BANK-DEP-1", DepositedOn: d(2), Cents: 9_700, DepositTotalCents: 19_400}); !errors.Is(err, ErrMatchConflict) {
+		t.Errorf("a recorded deposit was restated with a larger total: %v", err)
+	}
+	bank("one deposit, claimed twice", 9_700)
+
+	// A $194 deposit that pays po_b and po_c, each matched with its total.
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: b, DepositRef: "BANK-DEP-2", DepositedOn: d(2), Cents: 9_700, DepositTotalCents: 19_400}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: c, DepositRef: "BANK-DEP-2", DepositedOn: d(3), Cents: 9_700, DepositTotalCents: 19_400}); !errors.Is(err, ErrMatchConflict) {
+		t.Errorf("same deposit, other date: %v", err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: c, DepositRef: "BANK-DEP-2", DepositedOn: d(2), Cents: 9_700, DepositTotalCents: 19_500}); !errors.Is(err, ErrMatchConflict) {
+		t.Errorf("same deposit, other total: %v", err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: c, DepositRef: "BANK-DEP-2", DepositedOn: d(2), Cents: 9_700, DepositTotalCents: 19_400}); err != nil {
+		t.Fatal(err)
+	}
+	bank("two deposits, three settlements", 29_100)
+	if n := f.count(t, `SELECT COUNT(*) FROM bank_deposits WHERE workspace_id = $1`, f.ws.ID); n != 2 {
+		t.Errorf("%d bank deposits recorded, want 2", n)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: a, DepositRef: "BANK-DEP-3", DepositedOn: d(2), Cents: 9_701, DepositTotalCents: 9_700}); !errors.Is(err, ErrSettlementInput) {
+		t.Errorf("a match larger than its own deposit: %v", err)
+	}
+
+	// A writer that skips MatchDeposit cannot overfill a deposit either.
+	var depositID, journalID int64
+	if err := f.pool.QueryRow(ctx, `SELECT deposit_id, journal_id FROM bank_deposit_matches WHERE workspace_id = $1 AND id = $2`, f.ws.ID, m1.ID).Scan(&depositID, &journalID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.pool.Exec(ctx, `INSERT INTO bank_deposit_matches (workspace_id, settlement_id, deposit_id, deposit_ref, deposited_on, cents, bank_code, journal_id, matched_by)
+		VALUES ($1, $2, $3, 'BANK-DEP-1', $4, 1, '1110', $5, $6)`, f.ws.ID, b, depositID, d(2).Format(time.DateOnly), journalID, owner)
+	if err == nil || !strings.Contains(err.Error(), "matches total more than the deposit") {
+		t.Errorf("a raw match overfilled a deposit: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE bank_deposits SET total_cents = total_cents + 1 WHERE workspace_id = $1`, f.ws.ID); err == nil {
+		t.Errorf("a recorded deposit was edited")
+	}
+
+	// Reversing the po_a match frees the deposit for the right settlement.
+	if err := store.ReverseMatch(ctx, f.ws.ID, owner, m1.ID, d(2), "Deposit belongs to po_b"); err != nil {
+		t.Fatal(err)
+	}
+	bank("after the reversal", 19_400)
+	res, err = store.ImportSettlements(ctx, f.ws.ID, owner, []SettlementInput{statement("po_d")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, owner, DepositMatch{SettlementID: res[0].ID, DepositRef: "BANK-DEP-1", DepositedOn: d(2), Cents: 9_700}); err != nil {
+		t.Errorf("rematching a freed deposit: %v", err)
+	}
+	bank("deposit rematched", 29_100)
+
+	// A member of the business is refused, like another business's owner.
+	member := newWorkspace(t, ctx, f.pool, "settlement-member-"+strconv.FormatInt(time.Now().UnixNano(), 10)+"@example.test").CreatedBy
+	if _, err := f.pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, f.ws.ID, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ImportSettlements(ctx, f.ws.ID, member, []SettlementInput{statement("po_m")}); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("a member imported a settlement: %v", err)
+	}
+	if _, err := store.MatchDeposit(ctx, f.ws.ID, member, DepositMatch{SettlementID: a, DepositRef: "BANK-DEP-1", DepositedOn: d(2), Cents: 9_700}); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("a member matched a deposit: %v", err)
+	}
+	if err := store.ReverseMatch(ctx, f.ws.ID, member, m1.ID, d(2), "x"); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("a member reversed a match: %v", err)
+	}
+	if _, err := store.SettlementPositionAsOf(ctx, f.ws.ID, member, d(2)); !errors.Is(err, ErrSettlementRole) {
+		t.Errorf("a member read the settlement position: %v", err)
+	}
+
+	// The business can still be deleted with its deposits.
+	if err := DeleteWorkspace(ctx, f.repos, f.ws.ID, "settlement-deposit@example.test"); err != nil {
+		t.Fatalf("deleting a business with bank deposits: %v", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM bank_deposits WHERE workspace_id = $1`, f.ws.ID); n != 0 {
+		t.Errorf("%d bank deposits outlived their business", n)
+	}
+}
