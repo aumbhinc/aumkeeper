@@ -105,11 +105,19 @@ func TestUnauthorizedExecutionIsRefusedAndRecorded(t *testing.T) {
 	refused("injected tool name", err, ErrUnknownTool, f.a.ws, f.a.owner.ID, RefusedRun, "record_sale?DROP TABLE orders", ReasonUnknownTool)
 	res, err := ex.Execute(ctx, f.a.asOwner(), ToolRecordSale, "names-other-01",
 		json.RawMessage(fmt.Sprintf(`{"lines":[{"product_id":%d,"quantity":1}],"payment":"cash","customer":"","workspace_id":%d}`, f.b.tea.ID, f.b.ws)))
-	if err != nil || res.Status != StatusFailed {
+	// Refused either way: as bad input before anything is stored, once
+	// tools declare their input (#909), or as a failed run before that.
+	switch {
+	case errors.Is(err, ErrBadInput):
+		if res.ExecutionID != 0 {
+			t.Errorf("input naming B: refused input stored execution %d", res.ExecutionID)
+		}
+	case err == nil && res.Status == StatusFailed:
+		if got := f.events(t, f.a.ws, res.ExecutionID); got != "started,failed" {
+			t.Errorf("input naming B: events = %s", got)
+		}
+	default:
 		t.Fatalf("input naming B: %+v, %v", res, err)
-	}
-	if got := f.events(t, f.a.ws, res.ExecutionID); got != "started,failed" {
-		t.Errorf("input naming B: events = %s", got)
 	}
 	res, err = ex.Execute(ctx, f.a.asOwner(), ToolRecordSale, "other-product01", saleInput(f.b.tea.ID, 1))
 	if err != nil || res.Status != StatusFailed {
