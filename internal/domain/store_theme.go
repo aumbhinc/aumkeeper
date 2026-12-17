@@ -83,6 +83,12 @@ type StoreHero struct {
 	// HideBanner hides the uploaded banner image. The default shows it,
 	// as stores did before Studio.
 	HideBanner bool `json:"hide_banner,omitempty"`
+	// ButtonLabel and ButtonTarget (#925) add one button to the hero. The
+	// target is a place on the store page from StoreHeroTargets, never a
+	// URL, so a button cannot send customers to another site. Both are set
+	// or both are empty.
+	ButtonLabel  string `json:"button_label,omitempty"`
+	ButtonTarget string `json:"button_target,omitempty"`
 }
 
 // Approved choices. Contrast for each accent is checked in #923 before the
@@ -91,6 +97,8 @@ var (
 	StoreAccents    = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
 	StoreTypeScales = []string{"standard", "large", "compact"}
 	StoreSections   = []string{"hero", "pickup", "categories", "products"}
+	// StoreHeroTargets are where the hero button can jump to.
+	StoreHeroTargets = []string{"products", "search"}
 	// DefaultStoreSections is the order stores had before Studio.
 	DefaultStoreSections = []string{"hero", "pickup", "categories", "products"}
 )
@@ -99,6 +107,7 @@ var (
 const (
 	MaxStoreHeadlineRunes = 80
 	MaxStoreSublineRunes  = 200
+	MaxStoreButtonRunes   = 24
 	MaxStoreThemeBytes    = 16384
 )
 
@@ -141,6 +150,8 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Type = strings.TrimSpace(t.Type)
 	t.Hero.Headline = strings.TrimSpace(t.Hero.Headline)
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
+	t.Hero.ButtonLabel = strings.TrimSpace(t.Hero.ButtonLabel)
+	t.Hero.ButtonTarget = strings.TrimSpace(t.Hero.ButtonTarget)
 	if l := t.Sections.List(); l != nil {
 		for i, v := range l {
 			l[i] = strings.TrimSpace(v)
@@ -163,6 +174,15 @@ func (t StoreTheme) Validate() error {
 	}
 	if !plainStoreCopy(t.Hero.Subline, MaxStoreSublineRunes) {
 		return themeError("subline must be plain text of at most %d characters", MaxStoreSublineRunes)
+	}
+	if !plainStoreCopy(t.Hero.ButtonLabel, MaxStoreButtonRunes) {
+		return themeError("button text must be plain text of at most %d characters", MaxStoreButtonRunes)
+	}
+	if t.Hero.ButtonTarget != "" && !oneOf(t.Hero.ButtonTarget, StoreHeroTargets) {
+		return themeError("button target %q is not one of %s", t.Hero.ButtonTarget, strings.Join(StoreHeroTargets, ", "))
+	}
+	if (t.Hero.ButtonLabel == "") != (t.Hero.ButtonTarget == "") {
+		return themeError("a hero button needs both text and a place to go")
 	}
 	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}

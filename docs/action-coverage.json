@@ -2683,6 +2683,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /online-store/design/hero-image",
+      "surface": "form",
+      "route": "POST /online-store/design/hero-image",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Store Studio hero picture (#925): upload or remove, draft only."
+    },
+    {
       "key": "GET /aum/sessions",
       "surface": "form",
       "route": "GET /aum/sessions",
