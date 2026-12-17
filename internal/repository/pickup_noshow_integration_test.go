@@ -55,7 +55,7 @@ func TestPickupNoShowAndPaidCancellation(t *testing.T) {
 		orders++
 		o, err := CreateGuestPickup(ctx, pool, GuestPickup{
 			WorkspaceID: ws.ID, Slug: slug, Name: "Ana Lee", Email: "ana-" + suffix + "@example.test", Phone: "555-0100",
-			Token: fmt.Sprintf("noshow-token-%s-%03d", suffix, orders), ExpectedCents: 1000, UnitPrices: []int64{500},
+			Token: fmt.Sprintf("noshow-guest-pickup-token-%s-%03d", suffix, orders), ExpectedCents: 1000, UnitPrices: []int64{500},
 			Items: []domain.OrderItem{{ProductID: tea, Quantity: 2}},
 		})
 		if err != nil {
