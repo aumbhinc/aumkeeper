@@ -905,7 +905,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// can only propose something new; a person confirms, corrects or
 		// forgets it on /aum/memory.
 		memoryStore := aummemory.NewStore(pool)
-		tools, err := newAumRegistry(saleDrafts, productService, memoryStore)
+		tools, err := newAumRegistry(saleDrafts, productService, pool, memoryStore)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
