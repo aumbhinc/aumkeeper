@@ -39,6 +39,11 @@ type TargetRow struct {
 	// Bar is Percent limited to 0..100 for the progress bar.
 	Bar   int
 	State string
+	// HasPace is true while the target is in progress. Pace is where even
+	// progress would be by today; PaceGap is how far the actual is ahead of
+	// it (AheadOfPace) or behind it (#465).
+	HasPace, AheadOfPace bool
+	Pace, PaceGap        float64
 	// StateLabel is plain words: "No data yet", "In progress", ...
 	StateLabel string
 	// TargetInput and BudgetInput fill the revise form, as plain amounts.
