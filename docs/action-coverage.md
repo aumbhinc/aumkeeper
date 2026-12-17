@@ -33,7 +33,7 @@
 | `autonomy` | `none`, `read` or `draft-approve` (the assistant prepares and a person confirms). It must match the tool's own autonomy. |
 | `status` | `supported`, `blocked:<reason>` or `exception:<auth\|physical\|external-consent\|platform-admin\|read-only>`. |
 
-Blocked reasons in use: `no-typed-tool` (eligible, but no tool yet), `no-receive-adapter`, `money-reversal`, `payroll-approval`, `external-send-approval`, `access-change`, `owner-decision`, `destructive`.
+Blocked reasons in use: `no-typed-tool` (eligible, but no tool yet), `no-receive-adapter`, `money-reversal`, `payroll-approval`, `external-send-approval`, `access-change`, `owner-decision`, `destructive`, `person-only` (a person reviews or deletes what Aum stores; deliberately no tool).
 
 ## Updating it
 

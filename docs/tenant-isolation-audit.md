@@ -78,6 +78,8 @@ Work that runs without a request reads the person's role when it runs, not when 
 | Aum sale drafts waiting for approval | the approver; their role is reread inside the sale's transaction | refused; a draft whose author lost access can still be cancelled | `TestAssistantSaleDrafts` ("approval is bound to the person and their current role") |
 | Aum delegated actions | the stored role decides, not the session; an allowance given earlier is not replayed | denied | `TestDelegationDecideChecksStoredRole`, `TestAuthorizePreflightFailureAfterAllowedKey` |
 | Sale reversals | the role is reread and locked in the reversal's transaction | refused (`ErrReversalRole`) | `TestSaleReversalReconcilesFullRefund` (someone who is not an owner or admin there) |
+| Aum objectives (#641) | the person who submitted it; role reread by the executor at every step, plan checked before every step | the next step is refused; an objective whose plan ended stops | `TestRemovedMemberStopsAtTheNextStep`, `TestPlanCheckedWhenEachStepRuns`, `TestAumObjectivesOverHTTP` |
+| Aum business memory (#642) | shared memory: owners and admins write, every member reads; private memory: only its person, owners included; role reread on every call | access ends at once; a removed person's private memories stay unreadable until they are re-added or erased (`ForgetPerson`) | `TestMemoryCrossTenantIsolation`, `TestMemoryPrivateToPerson`, `TestMemoryRoles`, `TestAumMemoryOverHTTP` |
 | Trial emails, reply-to on invoice reminders | the person who created the business (the owner, who can't be demoted or removed) | not affected by role changes | — |
 | Pickup store alert | the store's contact email, else the owner, fixed when the order is placed | not affected by role changes | `TestPickupMailQueue` |
 

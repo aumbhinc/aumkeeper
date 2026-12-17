@@ -28,6 +28,8 @@ type StoreTheme struct {
 	Type string `json:"type,omitempty"`
 	// Hero is the top of the store page.
 	Hero StoreHero `json:"hero"`
+	// SEO is the search title and description of the store page (#928).
+	SEO StoreSEO `json:"seo,omitzero"`
 	// Sections is the order of the page's sections, from StoreSections.
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.
@@ -38,6 +40,8 @@ type StoreTheme struct {
 	// categories left out of it (#927). Empty means every category, as
 	// products have them.
 	Categories StoreCategories `json:"categories,omitempty"`
+	// Promo is the store's one promotion banner (#929); see store_promo.go.
+	Promo StorePromo `json:"promo,omitzero"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -97,6 +101,13 @@ type StoreHero struct {
 	ButtonTarget string `json:"button_target,omitempty"`
 }
 
+// StoreSEO is how the store appears in search results and link previews.
+// Empty fields fall back to the store's name and description.
+type StoreSEO struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 // Approved choices. Contrast for each accent is checked in #923 before the
 // storefront template uses it.
 var (
@@ -114,7 +125,10 @@ const (
 	MaxStoreHeadlineRunes = 80
 	MaxStoreSublineRunes  = 200
 	MaxStoreButtonRunes   = 24
-	MaxStoreThemeBytes    = 16384
+	// Search engines cut titles near 60 and descriptions near 160 characters.
+	MaxStoreSEOTitleRunes       = 60
+	MaxStoreSEODescriptionRunes = 160
+	MaxStoreThemeBytes          = 16384
 )
 
 // ErrInvalidStoreTheme is returned for any theme that fails validation.
@@ -156,6 +170,9 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Type = strings.TrimSpace(t.Type)
 	t.Hero.Headline = strings.TrimSpace(t.Hero.Headline)
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
+	t.Promo = t.Promo.trimmed()
+	t.SEO.Title = strings.TrimSpace(t.SEO.Title)
+	t.SEO.Description = strings.TrimSpace(t.SEO.Description)
 	t.Hero.ButtonLabel = strings.TrimSpace(t.Hero.ButtonLabel)
 	t.Hero.ButtonTarget = strings.TrimSpace(t.Hero.ButtonTarget)
 	t.Categories = t.Categories.trimmed()
@@ -182,6 +199,15 @@ func (t StoreTheme) Validate() error {
 	}
 	if !plainStoreCopy(t.Hero.Subline, MaxStoreSublineRunes) {
 		return themeError("subline must be plain text of at most %d characters", MaxStoreSublineRunes)
+	}
+	if err := t.Promo.validate(); err != nil {
+		return err
+	}
+	if !plainStoreCopy(t.SEO.Title, MaxStoreSEOTitleRunes) {
+		return themeError("search title must be plain text of at most %d characters", MaxStoreSEOTitleRunes)
+	}
+	if !plainStoreCopy(t.SEO.Description, MaxStoreSEODescriptionRunes) {
+		return themeError("search description must be plain text of at most %d characters", MaxStoreSEODescriptionRunes)
 	}
 	if !plainStoreCopy(t.Hero.ButtonLabel, MaxStoreButtonRunes) {
 		return themeError("button text must be plain text of at most %d characters", MaxStoreButtonRunes)
@@ -258,4 +284,35 @@ func oneOf(s string, set []string) bool {
 		}
 	}
 	return false
+}
+
+// PageTitle is the store page's <title>. An owner-written search title wins;
+// otherwise it is the store's name.
+func (t StoreTheme) PageTitle(storeName string) string {
+	if t.SEO.Title != "" {
+		return t.SEO.Title
+	}
+	return strings.TrimSpace(storeName) + " | Online store"
+}
+
+// PageDescription is the store page's meta description. An owner-written
+// one wins; otherwise the store's own description, cut to the limit at a
+// word boundary; otherwise a plain sentence naming the store.
+func (t StoreTheme) PageDescription(storeName, storeDescription string) string {
+	if t.SEO.Description != "" {
+		return t.SEO.Description
+	}
+	d := strings.Join(strings.Fields(storeDescription), " ")
+	if d == "" {
+		return "Order from " + strings.TrimSpace(storeName) + " online and pick it up in person."
+	}
+	r := []rune(d)
+	if len(r) <= MaxStoreSEODescriptionRunes {
+		return d
+	}
+	cut := string(r[:MaxStoreSEODescriptionRunes-1])
+	if i := strings.LastIndex(cut, " "); i > MaxStoreSEODescriptionRunes/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,.;:-") + "…"
 }
