@@ -87,6 +87,9 @@ func (f *Failure) Error() string { return f.Message }
 var (
 	ErrUnknownTool = errors.New("aum: unknown tool")
 	ErrDenied      = errors.New("aum: not allowed")
+	// ErrNotEntitled: the business's plan does not include Aum. It wraps
+	// ErrDenied, so a caller that only knows ErrDenied still refuses.
+	ErrNotEntitled = fmt.Errorf("%w: the business's plan does not include Aum", ErrDenied)
 	ErrBadInput    = errors.New("aum: invalid input")
 	ErrBadKey      = errors.New("aum: idempotency key must be 8 to 128 printable characters")
 	ErrKeyReused   = errors.New("aum: idempotency key already used for a different request")
