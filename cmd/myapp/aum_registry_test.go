@@ -13,7 +13,7 @@ import (
 // refused before the tool runs. A new tool is covered as soon as it is
 // added to newAumRegistry.
 func TestAppToolsValidateInput(t *testing.T) {
-	r, err := newAumRegistry(nil, nil)
+	r, err := newAumRegistry(nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

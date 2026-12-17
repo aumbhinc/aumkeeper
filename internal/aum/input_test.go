@@ -59,7 +59,7 @@ func wrongType(typ *inputType) any {
 	}
 }
 
-func mustJSON(t *testing.T, v any) json.RawMessage {
+func rawJSON(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestEveryToolValidatesInput(t *testing.T) {
 			t.Fatalf("%s has no declared input", name)
 		}
 		valid := sample(decl).(map[string]any)
-		if err := r.Validate(name, mustJSON(t, valid)); err != nil {
+		if err := r.Validate(name, rawJSON(t, valid)); err != nil {
 			t.Errorf("%s: valid input %v refused: %v", name, valid, err)
 		}
 
@@ -102,7 +102,7 @@ func TestEveryToolValidatesInput(t *testing.T) {
 				in[k] = v
 			}
 			in[extra] = 1
-			refused(name, "unknown field "+extra, mustJSON(t, in))
+			refused(name, "unknown field "+extra, rawJSON(t, in))
 		}
 		for _, f := range decl.fields {
 			in := map[string]any{}
@@ -111,7 +111,7 @@ func TestEveryToolValidatesInput(t *testing.T) {
 			}
 			delete(in, f.name)
 			in[strings.ToUpper(f.name)] = sample(f.typ)
-			refused(name, "field in another case "+f.name, mustJSON(t, in))
+			refused(name, "field in another case "+f.name, rawJSON(t, in))
 		}
 
 		// Every declared field with the wrong type, and null where required.
@@ -121,12 +121,12 @@ func TestEveryToolValidatesInput(t *testing.T) {
 				in[k] = v
 			}
 			in[f.name] = wrongType(f.typ)
-			refused(name, "bad type for "+f.name, mustJSON(t, in))
+			refused(name, "bad type for "+f.name, rawJSON(t, in))
 			if f.required {
 				in[f.name] = nil
-				refused(name, "null "+f.name, mustJSON(t, in))
+				refused(name, "null "+f.name, rawJSON(t, in))
 				delete(in, f.name)
-				refused(name, "missing "+f.name, mustJSON(t, in))
+				refused(name, "missing "+f.name, rawJSON(t, in))
 			}
 		}
 
@@ -149,7 +149,7 @@ func TestEveryToolValidatesInput(t *testing.T) {
 			default:
 				continue
 			}
-			refused(name, "oversize "+f.name, mustJSON(t, in))
+			refused(name, "oversize "+f.name, rawJSON(t, in))
 		}
 
 		// Not one object.
