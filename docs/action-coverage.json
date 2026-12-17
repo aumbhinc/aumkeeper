@@ -362,7 +362,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), and business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642). The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), the read-only expense_review (#973), and business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642). The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",
@@ -2800,7 +2800,7 @@
       "status": "supported",
       "tool": "reorder_list",
       "autonomy": "read",
-      "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
+      "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list and expense_review plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
     }
   ]
 }

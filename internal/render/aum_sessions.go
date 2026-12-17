@@ -23,6 +23,9 @@ type AumSessionsView struct {
 	AllOfBusiness bool
 	// Open is the session being shown, if any.
 	Open *AumSessionDetail
+	// Unseen counts the person's sessions that finished, failed or wait
+	// for them since they last looked (#954): the sidebar badge.
+	Unseen int
 	// New is the new-session form; nil when sessions can't be started.
 	New *AumNewSession
 }
@@ -51,6 +54,9 @@ type AumSessionRow struct {
 	StepsTotal int
 	Created    time.Time
 	Current    bool
+	// New: it finished, failed or needs approval and the person has not
+	// seen it yet (#954).
+	New bool
 }
 
 // AumSessionDetail is the session that is open.

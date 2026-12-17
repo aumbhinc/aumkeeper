@@ -180,6 +180,9 @@ func main() {
 				sched := &aumtools.Scheduler{Engine: e, Store: aumtools.NewPGSchedules(pool, config.Location())}
 				go sched.Run(ctx, time.Minute)
 			}
+			// Each finished, failed or waiting-for-approval session is
+			// emailed to the person who started it once (#954).
+			go (&aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 			// Saved Ask Aum conversations idle past their retention are
 			// purged hourly (#903).
@@ -905,7 +908,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// can only propose something new; a person confirms, corrects or
 		// forgets it on /aum/memory.
 		memoryStore := aummemory.NewStore(pool)
-		tools, err := newAumRegistry(saleDrafts, productService, memoryStore)
+		tools, err := newAumRegistry(saleDrafts, productService, pool, memoryStore)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
@@ -948,7 +951,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
 		// The sessions page (#950) reads through the same engine, so who
 		// sees which session is the engine's rule.
-		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}
+		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine, Notices: aumtools.NewPGNotices(pool)}
 		// Starting a session from plain words (#969): the planner drafts
 		// a plan from its catalog only; the engine validates and runs it.
 		// Same plan check and rate limit as POST /assistant/objectives.
