@@ -63,6 +63,7 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /assistant/objectives", h.ServeSubmit)
+	mux.HandleFunc("GET /assistant/objectives", h.ServeList)
 	mux.HandleFunc("GET /assistant/objectives/summary", h.ServeSummary)
 	mux.HandleFunc("GET /assistant/objectives/{id}", h.ServeObjective)
 	mux.HandleFunc("GET /assistant/objectives/{id}/{action}", h.ServeObjective)
@@ -139,6 +140,23 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 	waitFor(owner, id, "running", "approve", "awaiting_approval")
 	if _, steps := state(owner, id); steps["recheck"] != "pending" || steps["check"] != "succeeded" {
 		t.Errorf("steps = %v", steps)
+	}
+
+	// The session list (#949) shows it as blocked on the approval, and only
+	// to its own business.
+	code, listed := call(owner, "GET", "/assistant/objectives?status=blocked", "", "")
+	if sessions, _ := listed["sessions"].([]any); code != http.StatusOK || len(sessions) != 1 ||
+		sessions[0].(map[string]any)["blocked"] != true || itoa(int(sessions[0].(map[string]any)["id"].(float64))) != id {
+		t.Errorf("owner's blocked sessions: %d %v", code, listed)
+	}
+	code, listed = call(other, "GET", "/assistant/objectives", "", "")
+	if sessions, ok := listed["sessions"].([]any); code != http.StatusOK || !ok || len(sessions) != 0 {
+		t.Errorf("another business's list: %d %v", code, listed)
+	}
+	for _, q := range []string{"?status=paused", "?before=x", "?limit=0"} {
+		if code, res := call(owner, "GET", "/assistant/objectives"+q, "", ""); code != http.StatusBadRequest {
+			t.Errorf("list %s: %d %v", q, code, res)
+		}
 	}
 
 	// The same key replays; it does not make a second objective or draft.

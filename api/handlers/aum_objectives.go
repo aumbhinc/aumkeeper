@@ -15,6 +15,7 @@ import (
 
 // AumObjectivesHandler serves Aum's multi-step objectives (#641):
 //
+//	GET  /assistant/objectives                              list sessions: ?status=&q=&before=&limit= (#949)
 //	POST /assistant/objectives                              submit a plan, once per Idempotency-Key
 //	GET  /assistant/objectives/summary                      completed, interventions and time (owner, admin)
 //	GET  /assistant/objectives/{id}                         the objective and each step's state and result
@@ -133,6 +134,61 @@ func (h *AumObjectivesHandler) ServeDecision(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"task": task})
+}
+
+// sessionList is the reply to GET /assistant/objectives. NextBefore, when
+// set, is the before= value for the next page.
+type sessionList struct {
+	Sessions   []aum.Session `json:"sessions"`
+	NextBefore int64         `json:"next_before,omitempty"`
+}
+
+// ServeList lists the sessions the person may see: all of the business's
+// for an owner or admin, their own for anyone else (#949).
+func (h *AumObjectivesHandler) ServeList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	actor, ok := toolActor(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	f := aum.ListFilter{Status: q.Get("status"), Query: q.Get("q")}
+	if v := q.Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeToolError(w, http.StatusBadRequest, "That page marker is not valid.", false)
+			return
+		}
+		f.Before = n
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeToolError(w, http.StatusBadRequest, "Ask for at least one session.", false)
+			return
+		}
+		f.Limit = n
+	}
+	rows, err := h.Engine.List(r.Context(), actor, f)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	out := sessionList{Sessions: rows}
+	if out.Sessions == nil {
+		out.Sessions = []aum.Session{}
+	}
+	limit := f.Limit
+	if limit == 0 {
+		limit = aum.DefaultListLimit
+	}
+	if limit > aum.MaxListLimit {
+		limit = aum.MaxListLimit
+	}
+	if len(rows) == limit {
+		out.NextBefore = rows[len(rows)-1].ID
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // ServeSummary reports how objectives are doing, for an owner or admin.
