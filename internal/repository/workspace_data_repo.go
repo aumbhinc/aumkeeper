@@ -156,7 +156,10 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 	defer tx.Rollback(ctx)
 
 	var status string
-	err = tx.QueryRow(ctx, `SELECT COALESCE(s.status, 'canceled')
+	// The plan's status as of now: an in-person plan whose paid days and
+	// grace period are over has ended, even if its stored status still
+	// says active (#542).
+	err = tx.QueryRow(ctx, `SELECT COALESCE(`+effectiveStatus("s", "NOW()")+`, 'canceled')
 		FROM workspaces w LEFT JOIN subscriptions s ON s.workspace_id = w.id
 		WHERE w.id = $1 FOR UPDATE OF w`, workspaceID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -179,6 +182,9 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 	for _, q := range []string{
 		`DELETE FROM invoices WHERE workspace_id = $1`,
 		`DELETE FROM orders WHERE workspace_id = $1`,
+		// Settlement records point at journals without a cascade (#546).
+		`DELETE FROM bank_deposit_matches WHERE workspace_id = $1`,
+		`DELETE FROM processor_settlements WHERE workspace_id = $1`,
 		`DELETE FROM accounting_lines WHERE workspace_id = $1`,
 		`DELETE FROM accounting_journals WHERE workspace_id = $1`,
 		// Sessions pinned to this business end with it (sessions.workspace_id

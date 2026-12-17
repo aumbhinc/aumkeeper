@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"aumkeeper/internal/aum"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
 
@@ -42,6 +45,18 @@ type AumSessionsHandler struct {
 	Sessions AumSessionLister
 	// Notices drives the "new" badge; nil shows none.
 	Notices AumSessionNotices
+	// Start plans a job from plain words and starts it as a session under
+	// key (Engine.StartFromWords with the planner, #969). Nil hides the
+	// new-session form.
+	Start func(ctx context.Context, actor aum.Actor, key, job string) (aum.Objective, error)
+}
+
+// newSessionKey is the idempotency key a new-session form carries, so a
+// double submit cannot start two sessions.
+func newSessionKey() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return "session-" + hex.EncodeToString(b)
 }
 
 var sessionFilters = []render.AumSessionFilter{
@@ -93,8 +108,13 @@ func sessionState(o aum.Objective, blocked bool) string {
 }
 
 func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET")
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+	case http.MethodPost:
+		h.ServeStart(w, r)
+		return
+	default:
+		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
@@ -103,6 +123,12 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	h.page(w, r, acct, http.StatusOK, "", "")
+}
+
+// page renders the sessions page. job and jobErr refill the new-session
+// form after a job could not be started.
+func (h *AumSessionsHandler) page(w http.ResponseWriter, r *http.Request, acct domain.Account, status int, job, jobErr string) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
 	data := &render.RenderData{Title: "Aum sessions", Description: "Your Aum sessions and how each is going",
@@ -110,6 +136,9 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v := &data.AumSessions
 	q := r.URL.Query()
 	v.Status, v.Query = q.Get("status"), q.Get("q")
+	if h.Start != nil {
+		v.New = &render.AumNewSession{Key: newSessionKey(), Job: job, Error: jobErr, MaxLength: aum.MaxJob}
+	}
 	v.AllOfBusiness = acct.CanManageTeam()
 	known := false
 	for _, f := range sessionFilters {
@@ -133,6 +162,10 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.Notice = "Approved. The session carries on."
 	case "rejected":
 		v.Notice = "Rejected. Steps that needed this approval won't run."
+	case "started":
+		v.Notice = "Session started. Aum works on it in the background, so you can leave this page and come back."
+	case "again":
+		v.Notice = "That job was already sent, so no second session was started."
 	}
 
 	var unseen map[int64]bool
@@ -165,7 +198,6 @@ func (h *AumSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.NextBefore = rows[len(rows)-1].ID
 	}
 
-	status := http.StatusOK
 	if openID > 0 && !v.Unavailable {
 		obj, tasks, err := h.Sessions.Status(r.Context(), actor, openID)
 		switch {
@@ -313,4 +345,41 @@ func (h *AumSessionsHandler) ServeAction(w http.ResponseWriter, r *http.Request)
 	}
 	back := url.Values{"open": {fmt.Sprint(id)}, "done": {done}}
 	http.Redirect(w, r, "/aum/sessions?"+back.Encode(), http.StatusSeeOther)
+}
+
+// ServeStart handles POST /aum/sessions (#969): the person's words become a
+// plan and a session, through the planner and the objective engine. A job
+// Aum cannot do yet starts nothing and comes back with the words kept.
+func (h *AumSessionsHandler) ServeStart(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok || acct.Workspace == nil || acct.IsStore() {
+		http.Error(w, "Your account cannot do that here.", http.StatusForbidden)
+		return
+	}
+	if h.Start == nil {
+		http.Error(w, "Aum sessions can't be started on this server.", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	job, key := r.PostFormValue("job"), r.PostFormValue("key")
+	actor := aum.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	obj, err := h.Start(r.Context(), actor, key, job)
+	var pe *aum.PlanError
+	switch {
+	case err == nil:
+		http.Redirect(w, r, fmt.Sprintf("/aum/sessions?open=%d&done=started", obj.ID), http.StatusSeeOther)
+	case errors.As(err, &pe):
+		h.page(w, r, acct, http.StatusUnprocessableEntity, job, pe.Message)
+	case errors.Is(err, aum.ErrKeyReused):
+		http.Redirect(w, r, "/aum/sessions?done=again", http.StatusSeeOther)
+	case errors.Is(err, aum.ErrBadKey):
+		h.page(w, r, acct, http.StatusBadRequest, job, "The form expired. Send the job again.")
+	case errors.Is(err, aum.ErrDenied):
+		http.Error(w, "Your account cannot start Aum sessions here.", http.StatusForbidden)
+	case errors.Is(err, aum.ErrNoPlanner):
+		h.page(w, r, acct, http.StatusServiceUnavailable, job, "Aum can't plan new sessions on this server yet.")
+	default:
+		log.Printf("⚠️ aum session start (workspace %d): %v", acct.Workspace.ID, err)
+		h.page(w, r, acct, http.StatusServiceUnavailable, job, "Aum couldn't plan that right now. Nothing was started; try again in a moment.")
+	}
 }

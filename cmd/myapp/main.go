@@ -21,6 +21,8 @@ import (
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
+	"aumkeeper/internal/aum/conversation"
+	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/digest"
@@ -173,11 +175,18 @@ func main() {
 					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
 				}
 				go stall.Run(ctx, time.Minute)
+				// Recurring objectives (#647): each due run is submitted
+				// once through the same engine, in the business's time zone.
+				sched := &aumtools.Scheduler{Engine: e, Store: aumtools.NewPGSchedules(pool, config.Location())}
+				go sched.Run(ctx, time.Minute)
 			}
 			// Each finished, failed or waiting-for-approval session is
 			// emailed to the person who started it once (#954).
 			go (&aumtools.NoticeMailer{Store: aumtools.NewPGNotices(pool), Mail: mail.FromEnv(), BaseURL: os.Getenv("BASE_URL")}).Run(ctx, 30*time.Second)
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
+			// Saved Ask Aum conversations idle past their retention are
+			// purged hourly (#903).
+			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
@@ -627,6 +636,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		supportAccess := protect(handlers.NewSupportAccessHandler(pool))
+		mux.Handle("GET /support-access", supportAccess)
+		mux.Handle("POST /support-access/grant", supportAccess)
+		mux.Handle("POST /support-access/revoke", supportAccess)
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
@@ -647,6 +660,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		studio := protect(handlers.NewStoreStudioHandler(pool))
 		mux.Handle("GET /online-store/design", studio)
 		mux.Handle("POST /online-store/design", studio)
+		// The draft hero picture (#925).
+		heroImage := protect(handlers.NewStoreStudioHeroImageHandler(pool))
+		mux.Handle("GET /online-store/design/hero-image", heroImage)
+		mux.Handle("POST /online-store/design/hero-image", heroImage)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)
@@ -887,7 +904,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Drafts = saleDrafts
 		// Aum's typed tools run through one durable, idempotent executor
 		// (#641); the command bar saves its sale drafts through it too.
-		tools, err := newAumRegistry(saleDrafts, productService)
+		// Business memory (#642): Aum recalls what a business confirmed and
+		// can only propose something new; a person confirms, corrects or
+		// forgets it on /aum/memory.
+		memoryStore := aummemory.NewStore(pool)
+		tools, err := newAumRegistry(saleDrafts, productService, memoryStore)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
@@ -931,11 +952,32 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// The sessions page (#950) reads through the same engine, so who
 		// sees which session is the engine's rule.
 		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine, Notices: aumtools.NewPGNotices(pool)}
+		// Starting a session from plain words (#969): the planner drafts
+		// a plan from its catalog only; the engine validates and runs it.
+		// Same plan check and rate limit as POST /assistant/objectives.
+		planner := &aumtools.Planner{
+			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option()),
+			Tools:   tools,
+			Catalog: aumtools.DefaultPlannerCatalog(),
+		}
+		sessions.Start = func(ctx context.Context, actor aumtools.Actor, key, job string) (aumtools.Objective, error) {
+			obj, _, _, err := engine.StartFromWords(ctx, actor, key, job, planner)
+			return obj, err
+		}
 		mux.Handle("GET /aum/sessions", protect(sessions))
+		mux.Handle("POST /aum/sessions", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(sessions.ServeStart))))
 		sessionAction := protect(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(sessions.ServeAction)))
 		mux.Handle("POST /aum/sessions/{id}/cancel", sessionAction)
 		mux.Handle("POST /aum/sessions/{id}/steps/{ref}/{decision}", sessionAction)
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
+		// A person reviews and corrects what Aum remembers. These stay
+		// available after the month ends: a person can always see and
+		// delete what is stored (no entitlement check, session and CSRF
+		// only); the store checks membership and ownership every call.
+		memoryRoutes := protectAPI(httpsec.RateLimit(commands, time.Minute, &handlers.AumMemoryHandler{Store: memoryStore}))
+		mux.Handle("GET /aum/memory", memoryRoutes)
+		mux.Handle("POST /aum/memory", memoryRoutes)
+		mux.Handle("POST /aum/memory/{id}/{action}", memoryRoutes)
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
 		mux.Handle("POST /assistant/drafts/{id}", drafts)

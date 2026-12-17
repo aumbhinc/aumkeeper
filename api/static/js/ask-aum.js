@@ -382,7 +382,12 @@
     if (!endpoint) return local(text);
     try {
       const res = await post(endpoint, { text });
-      const r = await res.json().catch(() => ({ kind: "error", message: "Something went wrong on our side. Try again." }));
+      // A sign-in that ended is redirected to a page (#906).
+      if (res.redirected) return say("Your sign-in has ended. Reload the page and sign in again.", "bad");
+      const fault = { kind: "error", message: "Something went wrong on our side. Try again." };
+      // Never show a raw error, or nothing at all (#906).
+      let r = await res.json().catch(() => fault);
+      if (!r || !r.kind || (r.kind === "error" && !r.message)) r = fault;
       const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
       if (r.retry_after > 0) hold(r.retry_after); // provider busy (#959)
       if (!r.message) p.remove();

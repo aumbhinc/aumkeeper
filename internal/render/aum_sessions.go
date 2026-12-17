@@ -26,6 +26,16 @@ type AumSessionsView struct {
 	// Unseen counts the person's sessions that finished, failed or wait
 	// for them since they last looked (#954): the sidebar badge.
 	Unseen int
+	// New is the new-session form; nil when sessions can't be started.
+	New *AumNewSession
+}
+
+// AumNewSession is the form that starts a session from plain words (#969).
+type AumNewSession struct {
+	Key       string
+	Job       string
+	Error     string
+	MaxLength int
 }
 
 // AumSessionFilter is one status choice in the sidebar.
