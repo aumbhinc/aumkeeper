@@ -130,13 +130,15 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	screens := screenshotScreens(base, publicPageRoutes(t, base))
 
+	// One Chrome for every case; each case gets its own browser context
+	// (its own cookies) in a new tab, much quicker than a Chrome per case.
+	// Made here, not inside the group: a group's own defers run before its
+	// parallel cases do.
+	browser, cancelBrowser := newChrome(t, allocCtx)
+	defer cancelBrowser()
 	// The group returns only when every parallel case has finished, so the
 	// server and Chrome allocator above stay up for all of them.
 	t.Run("pages", func(t *testing.T) {
-		// One Chrome for every case; each case gets its own browser context
-		// (its own cookies) in a new tab, much quicker than a Chrome per case.
-		browser, cancelBrowser := newChrome(t, allocCtx)
-		defer cancelBrowser()
 		for _, v := range variants {
 			for _, sc := range screens {
 				t.Run(v.name+"/"+sc.Name, func(t *testing.T) {
