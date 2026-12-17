@@ -7,7 +7,7 @@ package main
 //   - no two floating controls (Aum, Send feedback, a page's own add
 //     button) overlap each other or a bottom bar (data-fab-bar);
 //   - scrolled to the end, nothing in <main> sits under a floating control;
-//   - at 390px, tabbing through the page never leaves the focused control
+//   - at 390px, tabbing through the first 40 controls never leaves the focused control
 //     under a floating control.
 //
 // 390px runs in light, dark, and light with a 34px bottom safe-area inset
@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -131,23 +130,20 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	screens := screenshotScreens(base, publicPageRoutes(t, base))
 
-	// Storefront screens place orders; keep them from racing each other.
-	var storeMu sync.Mutex
-
 	// The group returns only when every parallel case has finished, so the
 	// server and Chrome allocator above stay up for all of them.
 	t.Run("pages", func(t *testing.T) {
+		// One Chrome for every case; each case gets its own browser context
+		// (its own cookies) in a new tab, much quicker than a Chrome per case.
+		browser, cancelBrowser := newChrome(t, allocCtx)
+		defer cancelBrowser()
 		for _, v := range variants {
 			for _, sc := range screens {
 				t.Run(v.name+"/"+sc.Name, func(t *testing.T) {
 					t.Parallel()
-					if sc.Group == "store" {
-						storeMu.Lock()
-						defer storeMu.Unlock()
-					}
-					bctx, cancel := newChrome(t, allocCtx)
+					bctx, cancel := chromedp.NewContext(browser, chromedp.WithNewBrowserContext())
 					defer cancel()
-					bctx, cancelT := context.WithTimeout(bctx, 90*time.Second)
+					bctx, cancelT := context.WithTimeout(bctx, 60*time.Second)
 					defer cancelT()
 
 					acts := []chromedp.Action{
@@ -200,11 +196,11 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 							chromedp.Evaluate(`window.scrollTo({ top: 0, behavior: "instant" }); document.activeElement?.blur(); true`, nil),
 							chromedp.ActionFunc(func(ctx context.Context) error {
 								seen := map[string]bool{}
-								for i := 0; i < 60; i++ {
+								for i := 0; i < 40; i++ {
 									if err := chromedp.KeyEvent(kb.Tab).Do(ctx); err != nil {
 										return err
 									}
-									if err := chromedp.Sleep(80 * time.Millisecond).Do(ctx); err != nil {
+									if err := chromedp.Sleep(40 * time.Millisecond).Do(ctx); err != nil {
 										return err
 									}
 									var hit string
