@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,25 +131,32 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	screens := screenshotScreens(base, publicPageRoutes(t, base))
 
-	// One Chrome for every case; each case gets its own browser context
-	// (its own cookies) in a new tab, much quicker than a Chrome per case.
-	// Made here, not inside the group: a group's own defers run before its
-	// parallel cases do.
-	browser, cancelBrowser := newChrome(t, allocCtx)
-	defer cancelBrowser()
-	// The group returns only when every parallel case has finished, so the
-	// server and Chrome allocator above stay up for all of them.
-	t.Run("pages", func(t *testing.T) {
-		for _, v := range variants {
-			for _, sc := range screens {
+	// Four workers, each with its own Chrome, share the cases. Within a
+	// worker cases run one after another in a fresh tab, with the cookies
+	// cleared first, so sign-ins never leak between cases; across workers
+	// they run at the same time. t.Run may be called from several goroutines.
+	type job struct {
+		v  variant
+		sc screen
+	}
+	jobs := make(chan job)
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			browser, cancelBrowser := newChrome(t, allocCtx)
+			defer cancelBrowser()
+			for j := range jobs {
+				v, sc := j.v, j.sc
 				t.Run(v.name+"/"+sc.Name, func(t *testing.T) {
-					t.Parallel()
-					bctx, cancel := chromedp.NewContext(browser, chromedp.WithNewBrowserContext())
+					bctx, cancel := chromedp.NewContext(browser)
 					defer cancel()
 					bctx, cancelT := context.WithTimeout(bctx, 60*time.Second)
 					defer cancelT()
 
 					acts := []chromedp.Action{
+						network.ClearBrowserCookies(),
 						chromedp.EmulateViewport(v.w, v.h, chromedp.EmulateMobile),
 						emulation.SetFocusEmulationEnabled(true),
 					}
@@ -223,6 +231,13 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 					}
 				})
 			}
+		}()
+	}
+	for _, v := range variants {
+		for _, sc := range screens {
+			jobs <- job{v, sc}
 		}
-	})
+	}
+	close(jobs)
+	wg.Wait()
 }
