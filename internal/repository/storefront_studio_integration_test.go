@@ -58,7 +58,7 @@ func TestStudioDraftIsPrivateAndValidated(t *testing.T) {
 
 	// Save a draft.
 	theme := domain.StoreTheme{Accent: "forest", Type: "large",
-		Hero: domain.StoreHero{Headline: "Tamales every morning", Banner: true}, Sections: []string{"hero", "products", "pickup"}}
+		Hero: domain.StoreHero{Headline: "Tamales every morning", HideBanner: true}, Sections: domain.SectionOrder("hero", "products", "pickup")}
 	d, err = SaveStudioDraft(ctx, pool, a, ownerA, theme, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestStudioDraftIsPrivateAndValidated(t *testing.T) {
 	for _, bad := range []domain.StoreTheme{
 		{Accent: "#ff0000"},
 		{Hero: domain.StoreHero{Headline: "<b>hi</b>"}},
-		{Sections: []string{"hero"}},
+		{Sections: domain.SectionOrder("hero")},
 	} {
 		if _, err := SaveStudioDraft(ctx, pool, a, ownerA, bad, 2); !errors.Is(err, domain.ErrInvalidStoreTheme) {
 			t.Fatalf("%+v: %v", bad, err)

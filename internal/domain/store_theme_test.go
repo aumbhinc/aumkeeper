@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,10 +11,10 @@ func TestDecodeStoreThemeAccepts(t *testing.T) {
 	cases := map[string]StoreTheme{
 		``:   {},
 		`{}`: {},
-		`{"accent":" forest ","type":"large","hero":{"headline":"  Fresh tamales daily ","subline":"Pickup in 20 minutes","banner":true},"sections":["hero","products","pickup"]}`: {
+		`{"accent":" forest ","type":"large","hero":{"headline":"  Fresh tamales daily ","subline":"Pickup in 20 minutes","hide_banner":true},"sections":[" hero","products","pickup"]}`: {
 			Accent: "forest", Type: "large",
-			Hero:     StoreHero{Headline: "Fresh tamales daily", Subline: "Pickup in 20 minutes", Banner: true},
-			Sections: []string{"hero", "products", "pickup"},
+			Hero:     StoreHero{Headline: "Fresh tamales daily", Subline: "Pickup in 20 minutes", HideBanner: true},
+			Sections: SectionOrder("hero", "products", "pickup"),
 		},
 		`{"hero":{"headline":"Café & Grocería — 100% local"}}`: {Hero: StoreHero{Headline: "Café & Grocería — 100% local"}},
 	}
@@ -22,7 +23,7 @@ func TestDecodeStoreThemeAccepts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", raw, err)
 		}
-		if !got.Equal(want) || got.Accent != want.Accent || got.Hero != want.Hero {
+		if got != want {
 			t.Fatalf("%s: got %+v, want %+v", raw, got, want)
 		}
 	}
@@ -45,7 +46,9 @@ func TestDecodeStoreThemeRefuses(t *testing.T) {
 		`{"workspace_id":2}`,                         // or another tenant
 		`{} {}`,                                      // trailing data
 		`[]`,                                         // not an object
-		`{"accent":"navy"`,                           // truncated
+		`{"accent":"navy"`,
+		`{"sections":"hero,products"}`,
+		`{"sections":["products","hero,pickup"]}`,                           // truncated
 		"{\"hero\":{\"headline\":\"\xff\"}}",         // not UTF-8
 		`{"hero":{"headline":"` + strings.Repeat("x", MaxStoreThemeBytes) + `"}}`, // too large
 	} {
@@ -55,20 +58,34 @@ func TestDecodeStoreThemeRefuses(t *testing.T) {
 	}
 }
 
+func TestStoreThemeJSONRoundTrip(t *testing.T) {
+	in := StoreTheme{Accent: "teal", Hero: StoreHero{Headline: "Hi"}, Sections: SectionOrder("products", "hero")}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"accent":"teal","hero":{"headline":"Hi"},"sections":["products","hero"]}` {
+		t.Fatalf("json: %s", b)
+	}
+	out, err := DecodeStoreTheme(b)
+	if err != nil || out != in {
+		t.Fatalf("round trip: %+v %v", out, err)
+	}
+	if b, _ := json.Marshal(StoreTheme{}); string(b) != `{"hero":{}}` {
+		t.Fatalf("empty theme json: %s", b)
+	}
+}
+
 func TestStoreThemeResolvedDefaults(t *testing.T) {
 	r := StoreTheme{}.Resolved()
-	if r.Accent != "navy" || r.Type != "standard" || strings.Join(r.Sections, ",") != "hero,categories,products,pickup" {
+	if r.Accent != "navy" || r.Type != "standard" || r.Sections != "hero,pickup,categories,products" {
 		t.Fatalf("defaults: %+v", r)
 	}
-	r.Sections[0] = "changed"
-	if DefaultStoreSections[0] != "hero" {
-		t.Fatal("Resolved must not share the default slice")
-	}
-	custom := StoreTheme{Sections: []string{"products", "hero"}}
+	custom := StoreTheme{Sections: SectionOrder("products", "hero")}
 	if custom.Shows("pickup") || !custom.Shows("hero") {
 		t.Fatal("Shows must follow the chosen sections")
 	}
-	if !(StoreTheme{}).Equal(StoreTheme{Accent: "navy", Type: "standard", Sections: DefaultStoreSections}) {
+	if !(StoreTheme{}).Equal(StoreTheme{Accent: "navy", Type: "standard", Sections: SectionOrder(DefaultStoreSections...)}) {
 		t.Fatal("an empty theme equals the explicit defaults")
 	}
 }

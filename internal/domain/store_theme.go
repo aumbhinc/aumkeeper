@@ -31,15 +31,58 @@ type StoreTheme struct {
 	// Sections is the order of the page's sections, from StoreSections.
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.
-	Sections []string `json:"sections,omitempty"`
+	Sections StoreSectionOrder `json:"sections,omitempty"`
+}
+
+// StoreSectionOrder is a list of StoreSections. It is kept as one string so
+// that StoreTheme, and the Storefront that carries it, stay comparable; in
+// JSON it is an array of names.
+type StoreSectionOrder string
+
+// SectionOrder builds a StoreSectionOrder from section names.
+func SectionOrder(sections ...string) StoreSectionOrder {
+	return StoreSectionOrder(strings.Join(sections, ","))
+}
+
+// List returns the section names in order.
+func (o StoreSectionOrder) List() []string {
+	if o == "" {
+		return nil
+	}
+	return strings.Split(string(o), ",")
+}
+
+// MarshalJSON writes the order as an array of names.
+func (o StoreSectionOrder) MarshalJSON() ([]byte, error) {
+	l := o.List()
+	if l == nil {
+		l = []string{}
+	}
+	return json.Marshal(l)
+}
+
+// UnmarshalJSON reads an array of names. Names are checked by Validate.
+func (o *StoreSectionOrder) UnmarshalJSON(b []byte) error {
+	var l []string
+	if err := json.Unmarshal(b, &l); err != nil {
+		return err
+	}
+	for _, s := range l {
+		if strings.Contains(s, ",") {
+			return themeError("section %q is not one of %s", s, strings.Join(StoreSections, ", "))
+		}
+	}
+	*o = SectionOrder(l...)
+	return nil
 }
 
 // StoreHero is the store's opening section.
 type StoreHero struct {
 	Headline string `json:"headline,omitempty"`
 	Subline  string `json:"subline,omitempty"`
-	// Banner shows the uploaded banner image, if there is one.
-	Banner bool `json:"banner,omitempty"`
+	// HideBanner hides the uploaded banner image. The default shows it,
+	// as stores did before Studio.
+	HideBanner bool `json:"hide_banner,omitempty"`
 }
 
 // Approved choices. Contrast for each accent is checked in #923 before the
@@ -47,8 +90,9 @@ type StoreHero struct {
 var (
 	StoreAccents         = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
 	StoreTypeScales      = []string{"standard", "large", "compact"}
-	StoreSections        = []string{"hero", "categories", "products", "pickup"}
-	DefaultStoreSections = []string{"hero", "categories", "products", "pickup"}
+	StoreSections = []string{"hero", "pickup", "categories", "products"}
+	// DefaultStoreSections is the order stores had before Studio.
+	DefaultStoreSections = []string{"hero", "pickup", "categories", "products"}
 )
 
 // Limits on theme copy and size.
@@ -97,12 +141,11 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Type = strings.TrimSpace(t.Type)
 	t.Hero.Headline = strings.TrimSpace(t.Hero.Headline)
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
-	if len(t.Sections) > 0 {
-		s := make([]string, len(t.Sections))
-		for i, v := range t.Sections {
-			s[i] = strings.TrimSpace(v)
+	if l := t.Sections.List(); l != nil {
+		for i, v := range l {
+			l[i] = strings.TrimSpace(v)
 		}
-		t.Sections = s
+		t.Sections = SectionOrder(l...)
 	}
 	return t
 }
@@ -121,9 +164,9 @@ func (t StoreTheme) Validate() error {
 	if !plainStoreCopy(t.Hero.Subline, MaxStoreSublineRunes) {
 		return themeError("subline must be plain text of at most %d characters", MaxStoreSublineRunes)
 	}
-	if len(t.Sections) > 0 {
+	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}
-		for _, s := range t.Sections {
+		for _, s := range l {
 			if !oneOf(s, StoreSections) {
 				return themeError("section %q is not one of %s", s, strings.Join(StoreSections, ", "))
 			}
@@ -147,31 +190,20 @@ func (t StoreTheme) Resolved() StoreTheme {
 	if t.Type == "" {
 		t.Type = StoreTypeScales[0]
 	}
-	if len(t.Sections) == 0 {
-		t.Sections = append([]string(nil), DefaultStoreSections...)
-	} else {
-		t.Sections = append([]string(nil), t.Sections...)
+	if t.Sections == "" {
+		t.Sections = SectionOrder(DefaultStoreSections...)
 	}
 	return t
 }
 
 // Shows reports whether the resolved theme includes section.
 func (t StoreTheme) Shows(section string) bool {
-	return oneOf(section, t.Resolved().Sections)
+	return oneOf(section, t.Resolved().Sections.List())
 }
 
 // Equal reports whether two themes look the same once defaults are filled.
 func (t StoreTheme) Equal(o StoreTheme) bool {
-	a, b := t.Resolved(), o.Resolved()
-	if a.Accent != b.Accent || a.Type != b.Type || a.Hero != b.Hero || len(a.Sections) != len(b.Sections) {
-		return false
-	}
-	for i := range a.Sections {
-		if a.Sections[i] != b.Sections[i] {
-			return false
-		}
-	}
-	return true
+	return t.Resolved() == o.Resolved()
 }
 
 // plainStoreCopy allows empty text or plain text up to limit runes, with no
