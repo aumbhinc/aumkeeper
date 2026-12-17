@@ -221,11 +221,11 @@ func TestNoInputMeansEmptyObject(t *testing.T) {
 	}
 }
 
-// Declarations the registry refuses: floats (money is integer cents),
-// maps, pointers, untagged fields, bad options, non-structs.
+// Declarations the registry refuses: float32, maps, pointers, untagged
+// fields, bad options, non-structs.
 func TestBadInputDeclarations(t *testing.T) {
 	type floaty struct {
-		Amount float64 `json:"amount"`
+		Amount float32 `json:"amount"`
 	}
 	type mappy struct {
 		M map[string]string `json:"m"`
@@ -254,6 +254,33 @@ func TestBadInputDeclarations(t *testing.T) {
 		tool.Input = decl
 		if _, err := NewRegistry(tool); err == nil {
 			t.Errorf("%s: registered", name)
+		}
+	}
+}
+
+// A float64 field, such as a margin percentage, takes any JSON number and
+// nothing else.
+func TestFloatInput(t *testing.T) {
+	type pct struct {
+		Percent float64 `json:"percent"`
+	}
+	tool := okTool("float_tool", TierRead)
+	tool.Input = pct{}
+	r, err := NewRegistry(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, ok := range map[string]bool{
+		`{"percent":40}`: true, `{"percent":-2.5}`: true, `{}`: true,
+		`{"percent":"40"}`: false, `{"percent":true}`: false, `{"percent":[1]}`: false,
+		`{"percent":1e999}`: false,
+	} {
+		err := r.Validate("float_tool", json.RawMessage(in))
+		if ok && err != nil {
+			t.Errorf("%s refused: %v", in, err)
+		}
+		if !ok && !errors.Is(err, ErrBadInput) {
+			t.Errorf("%s: err = %v, want ErrBadInput", in, err)
 		}
 	}
 }

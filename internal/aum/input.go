@@ -26,10 +26,11 @@ import (
 //	aum:"required"           the field must be present and not null
 //	aum:"max=50"             at most 50 items in a list, or 50 characters in a string
 //
-// Supported field types: string, bool, the integer types, structs of
-// these, and slices of any of them. Floats, maps, pointers and interfaces
-// are refused at registration: money and quantities are integers, and a
-// tool must say exactly what it takes.
+// Supported field types: string, bool, the integer types, float64 (for a
+// ratio such as a percentage), structs of these, and slices of any of
+// them. Maps, pointers and interfaces are refused at registration, and so
+// is float32: a tool must say exactly what it takes. Money and quantities
+// stay integers.
 
 // Default limits for fields without aum:"max=…".
 const (
@@ -62,6 +63,7 @@ const (
 	kindString
 	kindInt
 	kindBool
+	kindFloat
 )
 
 // inputType is a compiled declaration.
@@ -108,6 +110,8 @@ func compileType(t reflect.Type, depth int) (*inputType, error) {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return &inputType{kind: kindInt, goType: t}, nil
+	case reflect.Float64:
+		return &inputType{kind: kindFloat, goType: t}, nil
 	case reflect.Slice:
 		elem, err := compileType(t.Elem(), depth+1)
 		if err != nil {
@@ -250,6 +254,10 @@ func (t *inputType) check(raw json.RawMessage, path string) (field, reason strin
 		if raw[0] != 't' && raw[0] != 'f' {
 			return path, "must be true or false"
 		}
+	case kindFloat:
+		if raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {
+			return path, "must be a number"
+		}
 	}
 	// A scalar: decoding into the declared Go type checks its range (no
 	// fractions or overflow in an integer field).
@@ -259,6 +267,8 @@ func (t *inputType) check(raw json.RawMessage, path string) (field, reason strin
 			return path, "must be a whole number in range"
 		case kindBool:
 			return path, "must be true or false"
+		case kindFloat:
+			return path, "must be a number in range"
 		default:
 			return path, "must be text"
 		}

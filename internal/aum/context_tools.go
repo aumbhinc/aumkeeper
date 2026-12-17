@@ -116,7 +116,7 @@ type ProposeMemoryOutput struct {
 func (c ContextTools) Tools() []Tool {
 	return []Tool{
 		{
-			Name: ToolRecallContext, Tier: TierRead, Rerunnable: true, Authorize: anyMember,
+			Name: ToolRecallContext, Tier: TierRead, Rerunnable: true, Input: RecallInput{}, Authorize: anyMember,
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in RecallInput
 				if err := strict(input, &in); err != nil {
@@ -141,7 +141,7 @@ func (c ContextTools) Tools() []Tool {
 			},
 		},
 		{
-			Name: ToolProposeMemory, Tier: TierDraft, Rerunnable: true, Authorize: anyMember,
+			Name: ToolProposeMemory, Tier: TierDraft, Rerunnable: true, Input: ProposeMemoryInput{}, Authorize: anyMember,
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in ProposeMemoryInput
 				if err := strict(input, &in); err != nil {
