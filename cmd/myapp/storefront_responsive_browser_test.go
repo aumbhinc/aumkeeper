@@ -87,6 +87,12 @@ func TestStorefrontResponsive(t *testing.T) {
 				if dark {
 					mode = "dark"
 				}
+				// Cart and checkout steps count against the shop's write limit
+				// (30 a minute per address), so the screens that need them run
+				// dark at phone width only; light runs at every width.
+				if dark && len(sc.Steps) > 0 && size.name != "phone-360" {
+					continue
+				}
 				t.Run(fmt.Sprintf("%s/%s/%s", sc.Name, size.name, mode), func(t *testing.T) {
 					bctx, cancel := newChrome(t, allocCtx)
 					defer cancel()
