@@ -174,6 +174,10 @@ func main() {
 					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
 				}
 				go stall.Run(ctx, time.Minute)
+				// Recurring objectives (#647): each due run is submitted
+				// once through the same engine, in the business's time zone.
+				sched := &aumtools.Scheduler{Engine: e, Store: aumtools.NewPGSchedules(pool, config.Location())}
+				go sched.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 			// Saved Ask Aum conversations idle past their retention are
