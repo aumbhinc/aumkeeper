@@ -16,6 +16,9 @@
     .shop-search input{background:var(--commerce-card);border:1px solid var(--commerce-control-border)}
     .shop-search select{min-height:44px;padding:9px 10px;border:1px solid var(--commerce-control-border);border-radius:10px;background:var(--commerce-card);color:var(--commerce-text);font:inherit;font-weight:400}
     .shop-search .commerce-button{min-height:44px}
+    .shop-nav ul{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0 0 16px;padding:0}
+    .shop-nav a,.shop-nav span{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
+    .shop-nav span{color:var(--commerce-muted)}
     .shop-search-clear{display:inline-flex;align-items:center;min-height:44px}
     </style>
 </head>
@@ -35,6 +38,7 @@
         </div>
         {{ if and .Ordering (not .Preview) }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h3l3 12h11l3-9H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Cart{{ if .CartCount }}<span class="shop-cart-sum"> · {{ .CartCount }} {{ if eq .CartCount 1 }}item{{ else }}items{{ end }} · {{ money .CartCents }}</span>{{ end }}</a>{{ end }}
     </header>
+    {{ with .NavItems }}<nav class="shop-nav" aria-label="Store menu"><ul>{{ range . }}<li>{{ if .Href }}<a class="commerce-link" href="{{ .Href }}">{{ .Label }}</a>{{ else }}<span>{{ .Label }}</span>{{ end }}</li>{{ end }}</ul></nav>{{ end }}
     {{/* Sections in the order the owner chose (Store Studio, issue 921); the
          default order is the page as it was before Studio. */}}
     {{ range .Theme.Sections.List }}{{ if eq . "hero" }}{{ template "shop_hero" $ }}{{ else if eq . "pickup" }}{{ template "shop_pickup" $ }}{{ else if eq . "categories" }}{{ template "shop_search" $ }}{{ else if eq . "products" }}{{ template "shop_products" $ }}{{ end }}{{ end }}
@@ -74,14 +78,18 @@ addEventListener("pageshow", function () {
 <script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
 </html>
 {{ define "shop_hero" }}
-    {{ if and .Store.HasBanner (not .Theme.Hero.HideBanner) }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}
+    {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}{{ end }}
     {{ with .Theme.Hero }}{{ if .Headline }}
     <section class="commerce-card shop-hero" aria-labelledby="shop-hero-heading">
         <h2 id="shop-hero-heading">{{ .Headline }}</h2>
         {{ with .Subline }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        {{ template "shop_hero_button" $ }}
     </section>
-    {{ else if .Subline }}<p class="commerce-description shop-hero">{{ .Subline }}</p>{{ end }}{{ end }}
+    {{ else if .Subline }}<p class="commerce-description shop-hero">{{ .Subline }}</p>{{ template "shop_hero_button" $ }}{{ else }}{{ template "shop_hero_button" $ }}{{ end }}{{ end }}
 {{ end }}
+{{/* The hero button (issue 925) jumps to a place on this page; the target is one of
+     a fixed set, never a URL. It is left out when the place is hidden. */}}
+{{ define "shop_hero_button" }}{{ with .Theme.Hero }}{{ if .ButtonLabel }}{{ if eq .ButtonTarget "search" }}{{ if $.Theme.Shows "categories" }}<p class="shop-hero-button"><a class="commerce-button" href="#shop-q">{{ .ButtonLabel }}</a></p>{{ end }}{{ else }}<p class="shop-hero-button"><a class="commerce-button" href="#products-heading">{{ .ButtonLabel }}</a></p>{{ end }}{{ end }}{{ end }}{{ end }}
 {{ define "shop_pickup" }}
     {{ if or .Ordering .Store.PickupAddress .Store.PublicPhone .Store.ArrivalInstructions }}{{ template "pickup_location" .Store.PickupDetails }}{{ end }}
     {{ if and .Ordering (not .Preview) }}{{ template "pickup_hours" .Pickup }}{{ end }}
@@ -124,6 +132,11 @@ addEventListener("pageshow", function () {
         <button class="commerce-button commerce-secondary" type="submit">Search</button>
         {{ if .Filtered }}<a class="commerce-link shop-search-clear" href="/shop/{{ .Store.Slug }}">Clear search</a>{{ end }}
     </form>
+    {{ else if gt (len .Categories) 1 }}
+    <nav class="shop-category-preview" aria-label="Categories">
+        <p class="commerce-muted">Categories customers can choose, in order:</p>
+        <ol>{{ range .Categories }}<li>{{ . }}</li>{{ end }}</ol>
+    </nav>
     {{ end }}
 {{ end }}
 {{ define "shop_products" }}

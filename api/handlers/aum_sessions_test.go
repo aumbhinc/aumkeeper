@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +26,26 @@ type fakeSessions struct {
 	gotFilter aum.ListFilter
 	open      map[int64][]aum.Task
 	objs      map[int64]aum.Objective
+	trail     []aum.Event
+	actErr    error
+	acted     string
+}
+
+func (f *fakeSessions) Trail(_ context.Context, a aum.Actor, id int64) ([]aum.Event, error) {
+	if _, ok := f.objs[id]; !ok {
+		return nil, aum.ErrNotFound
+	}
+	return f.trail, nil
+}
+
+func (f *fakeSessions) Cancel(_ context.Context, a aum.Actor, id int64) (aum.Objective, []aum.Task, error) {
+	f.gotActor, f.acted = a, fmt.Sprintf("cancel %d", id)
+	return aum.Objective{}, nil, f.actErr
+}
+
+func (f *fakeSessions) Decide(_ context.Context, a aum.Actor, id int64, ref string, approve bool) (aum.Task, error) {
+	f.gotActor, f.acted = a, fmt.Sprintf("decide %d %s %v", id, ref, approve)
+	return aum.Task{}, f.actErr
 }
 
 func (f *fakeSessions) List(_ context.Context, a aum.Actor, lf aum.ListFilter) ([]aum.Session, error) {
@@ -70,6 +92,10 @@ func TestAumSessionsPageListsAndOpensSessions(t *testing.T) {
 			{Objective: obj(1, "Build a premium website", aum.ObjectiveRunning), Blocked: true, StepsDone: 1, StepsTotal: 3},
 		},
 		objs: map[int64]aum.Objective{1: obj(1, "Build a premium website", aum.ObjectiveRunning)},
+		trail: []aum.Event{
+			{Event: "created", CreatedAt: at},
+			{Event: "awaiting_approval", TaskRef: "ok", CreatedAt: at},
+		},
 		open: map[int64][]aum.Task{1: {
 			{Ref: "draft", Tool: "site_draft", Status: aum.TaskSucceeded, Attempts: 1},
 			{Ref: "ok", Status: aum.TaskAwaitingApproval},
@@ -97,6 +123,12 @@ func TestAumSessionsPageListsAndOpensSessions(t *testing.T) {
 		`<h2>Build a premium website</h2>`,
 		`1 of 3 steps done`,
 		`Your approval`,
+		`data-session-live data-id="1"`,
+		`action="/aum/sessions/1/steps/ok/approve"`,
+		`action="/aum/sessions/1/steps/ok/reject"`,
+		`action="/aum/sessions/1/cancel"`,
+		`Session started`,
+		`Waiting for approval · ok`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
@@ -146,5 +178,70 @@ func TestAumSessionsPageFiltersAndEdges(t *testing.T) {
 	h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), owner)))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST got %d", rec.Code)
+	}
+}
+
+// The buttons on an open session (#951) act through the engine as the
+// signed-in person and come back to the session; a refusal changes nothing.
+func TestAumSessionActions(t *testing.T) {
+	f := &fakeSessions{}
+	h := sessionsPage(t, f)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /aum/sessions/{id}/cancel", h.ServeAction)
+	mux.HandleFunc("POST /aum/sessions/{id}/steps/{ref}/{decision}", h.ServeAction)
+	owner := domain.Account{User: domain.User{ID: 5}, Role: domain.RoleOwner, Workspace: &domain.Workspace{ID: 7}}
+	post := func(acct domain.Account, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), acct)))
+		return rec
+	}
+	for path, want := range map[string]struct{ acted, to string }{
+		"/aum/sessions/4/cancel":               {"cancel 4", "/aum/sessions?done=cancelled&open=4"},
+		"/aum/sessions/4/steps/ok/approve":     {"decide 4 ok true", "/aum/sessions?done=approved&open=4"},
+		"/aum/sessions/4/steps/publish/reject": {"decide 4 publish false", "/aum/sessions?done=rejected&open=4"},
+	} {
+		f.acted = ""
+		rec := post(owner, path)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want.to || f.acted != want.acted {
+			t.Errorf("%s: %d %q, engine did %q", path, rec.Code, rec.Header().Get("Location"), f.acted)
+		}
+		if f.gotActor != (aum.Actor{WorkspaceID: 7, UserID: 5, Role: domain.RoleOwner}) {
+			t.Errorf("%s: actor %+v", path, f.gotActor)
+		}
+	}
+	for path, code := range map[string]int{
+		"/aum/sessions/x/cancel":         http.StatusNotFound,
+		"/aum/sessions/4/steps/ok/maybe": http.StatusNotFound,
+	} {
+		f.acted = ""
+		if rec := post(owner, path); rec.Code != code || f.acted != "" {
+			t.Errorf("%s: %d, engine did %q", path, rec.Code, f.acted)
+		}
+	}
+	for err, code := range map[error]int{
+		aum.ErrNotFound:    http.StatusNotFound,
+		aum.ErrDenied:      http.StatusNotFound,
+		aum.ErrNotAwaiting: http.StatusConflict,
+		errors.New("db"):   http.StatusServiceUnavailable,
+	} {
+		f.actErr = err
+		if rec := post(owner, "/aum/sessions/4/steps/ok/approve"); rec.Code != code {
+			t.Errorf("%v: got %d, want %d", err, rec.Code, code)
+		}
+	}
+	f.actErr = nil
+	store := domain.Account{User: domain.User{ID: 8}, Workspace: &domain.Workspace{ID: 7}, StoreStaffID: 3}
+	f.acted = ""
+	if rec := post(store, "/aum/sessions/4/cancel"); rec.Code != http.StatusForbidden || f.acted != "" {
+		t.Errorf("store login: %d, engine did %q", rec.Code, f.acted)
+	}
+}
+
+func TestSessionSignatureMatchesScript(t *testing.T) {
+	got := SessionSignature("running", []aum.Task{{Ref: "b", Status: "pending"}, {Ref: "a", Status: "succeeded"}})
+	if want := "running;a=succeeded,b=pending"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

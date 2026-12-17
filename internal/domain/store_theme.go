@@ -34,6 +34,12 @@ type StoreTheme struct {
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.
 	Sections StoreSectionOrder `json:"sections,omitempty"`
+	// Nav is the store's menu (#926): links to the store's own pages.
+	Nav StoreNav `json:"nav,omitempty"`
+	// Categories is the order of the store's category list and the
+	// categories left out of it (#927). Empty means every category, as
+	// products have them.
+	Categories StoreCategories `json:"categories,omitempty"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -85,6 +91,12 @@ type StoreHero struct {
 	// HideBanner hides the uploaded banner image. The default shows it,
 	// as stores did before Studio.
 	HideBanner bool `json:"hide_banner,omitempty"`
+	// ButtonLabel and ButtonTarget (#925) add one button to the hero. The
+	// target is a place on the store page from StoreHeroTargets, never a
+	// URL, so a button cannot send customers to another site. Both are set
+	// or both are empty.
+	ButtonLabel  string `json:"button_label,omitempty"`
+	ButtonTarget string `json:"button_target,omitempty"`
 }
 
 // StoreSEO is how the store appears in search results and link previews.
@@ -100,6 +112,8 @@ var (
 	StoreAccents    = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
 	StoreTypeScales = []string{"standard", "large", "compact"}
 	StoreSections   = []string{"hero", "pickup", "categories", "products"}
+	// StoreHeroTargets are where the hero button can jump to.
+	StoreHeroTargets = []string{"products", "search"}
 	// DefaultStoreSections is the order stores had before Studio.
 	DefaultStoreSections = []string{"hero", "pickup", "categories", "products"}
 )
@@ -108,6 +122,7 @@ var (
 const (
 	MaxStoreHeadlineRunes = 80
 	MaxStoreSublineRunes  = 200
+	MaxStoreButtonRunes   = 24
 	// Search engines cut titles near 60 and descriptions near 160 characters.
 	MaxStoreSEOTitleRunes       = 60
 	MaxStoreSEODescriptionRunes = 160
@@ -155,12 +170,16 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
 	t.SEO.Title = strings.TrimSpace(t.SEO.Title)
 	t.SEO.Description = strings.TrimSpace(t.SEO.Description)
+	t.Hero.ButtonLabel = strings.TrimSpace(t.Hero.ButtonLabel)
+	t.Hero.ButtonTarget = strings.TrimSpace(t.Hero.ButtonTarget)
+	t.Categories = t.Categories.trimmed()
 	if l := t.Sections.List(); l != nil {
 		for i, v := range l {
 			l[i] = strings.TrimSpace(v)
 		}
 		t.Sections = SectionOrder(l...)
 	}
+	t.Nav = t.Nav.trimmed()
 	return t
 }
 
@@ -184,6 +203,18 @@ func (t StoreTheme) Validate() error {
 	if !plainStoreCopy(t.SEO.Description, MaxStoreSEODescriptionRunes) {
 		return themeError("search description must be plain text of at most %d characters", MaxStoreSEODescriptionRunes)
 	}
+	if !plainStoreCopy(t.Hero.ButtonLabel, MaxStoreButtonRunes) {
+		return themeError("button text must be plain text of at most %d characters", MaxStoreButtonRunes)
+	}
+	if t.Hero.ButtonTarget != "" && !oneOf(t.Hero.ButtonTarget, StoreHeroTargets) {
+		return themeError("button target %q is not one of %s", t.Hero.ButtonTarget, strings.Join(StoreHeroTargets, ", "))
+	}
+	if (t.Hero.ButtonLabel == "") != (t.Hero.ButtonTarget == "") {
+		return themeError("a hero button needs both text and a place to go")
+	}
+	if err := t.Categories.Validate(); err != nil {
+		return err
+	}
 	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}
 		for _, s := range l {
@@ -199,7 +230,7 @@ func (t StoreTheme) Validate() error {
 			return themeError("the product list cannot be hidden")
 		}
 	}
-	return nil
+	return t.Nav.Validate()
 }
 
 // Resolved returns the theme with defaults filled in, for rendering.
