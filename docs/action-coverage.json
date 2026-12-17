@@ -2587,6 +2587,17 @@
       "tool": "",
       "autonomy": "none",
       "note": "Changes an approved target on purpose, with a reason that is recorded."
+    },
+    {
+      "key": "POST /online-store/design",
+      "surface": "form",
+      "route": "POST /online-store/design",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }
