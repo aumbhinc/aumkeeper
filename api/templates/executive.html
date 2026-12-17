@@ -80,7 +80,7 @@ details.days .num{text-align:right}
         {{ if .Known }}
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Actual }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Percent }}%</td>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Gap }} {{ if .Over }}over{{ else }}to go{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Gap }} {{ if .Over }}over{{ else }}to go{{ end }}{{ if .HasPace }}<div class="sub pace">{{ if .AheadOfPace }}{{ currency .PaceGap }} ahead of pace{{ else }}{{ currency .PaceGap }} behind pace{{ end }}</div>{{ end }}</td>
         {{ else }}
         <td colspan="3" style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .StateLabel }}</td>
         {{ end }}

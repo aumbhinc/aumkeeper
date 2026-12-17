@@ -178,6 +178,23 @@ func MeasureTarget(t domain.Target, r domain.ExecutiveSummary, today time.Time) 
 		p.State = "missed"
 	default:
 		p.State = "inprogress"
+		p.PaceCents = paceCents(t, today)
+		p.AheadOfPace = p.Actual.Cents >= p.PaceCents
 	}
 	return p
+}
+
+// paceCents is the share of the target that even progress would reach by
+// the end of today: target × days elapsed (today included) ÷ days in the
+// period. Dates are whole business days, so the time of day never matters.
+func paceCents(t domain.Target, today time.Time) int64 {
+	day := func(d time.Time) int64 {
+		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
+	}
+	total := day(t.PeriodEnd) - day(t.PeriodStart) + 1
+	if total <= 0 {
+		return t.TargetCents
+	}
+	elapsed := min(max(day(today)-day(t.PeriodStart)+1, 0), total)
+	return int64(math.Round(float64(t.TargetCents) * float64(elapsed) / float64(total)))
 }

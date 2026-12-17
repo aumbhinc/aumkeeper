@@ -98,7 +98,7 @@ func ExpenseTools(pool *pgxpool.Pool, now func() time.Time) []Tool {
 			if err := managers(ctx, a); err != nil {
 				return nil, err
 			}
-			loc := businessLocation(ctx, pool, a.WorkspaceID)
+			loc := expenseLocation(ctx, pool, a.WorkspaceID)
 			out, err := reviewExpenses(ctx, pool, a, in, now().In(loc))
 			if errors.Is(err, accounting.ErrNotApprover) {
 				return nil, ErrDenied
@@ -111,18 +111,14 @@ func ExpenseTools(pool *pgxpool.Pool, now func() time.Time) []Tool {
 	}}
 }
 
-// businessLocation is the business's time zone, or UTC when it has none
-// or it is not a zone Go knows.
-func businessLocation(ctx context.Context, pool *pgxpool.Pool, ws int) *time.Location {
+// expenseLocation is the business's time zone, read with schedule.go's
+// businessLocation, or UTC when it has none or an unusable one.
+func expenseLocation(ctx context.Context, pool *pgxpool.Pool, ws int) *time.Location {
 	var name string
-	if err := pool.QueryRow(ctx, `SELECT time_zone FROM workspaces WHERE id = $1`, ws).Scan(&name); err != nil || name == "" {
+	if err := pool.QueryRow(ctx, `SELECT time_zone FROM workspaces WHERE id = $1`, ws).Scan(&name); err != nil {
 		return time.UTC
 	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
+	return businessLocation(name, time.UTC)
 }
 
 // monthStart parses "YYYY-MM", or gives the last full month before today.

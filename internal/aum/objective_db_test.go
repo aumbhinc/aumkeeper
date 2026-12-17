@@ -718,7 +718,7 @@ func TestObjectiveSessionList(t *testing.T) {
 		t.Errorf("a stranger listed sessions: %v", err)
 	}
 	var pe *PlanError
-	if _, err := eng.List(ctx, owner, ListFilter{Status: "paused"}); !errors.As(err, &pe) {
+	if _, err := eng.List(ctx, owner, ListFilter{Status: "stopped"}); !errors.As(err, &pe) {
 		t.Errorf("unknown status: %v", err)
 	}
 	if _, err := eng.List(ctx, owner, ListFilter{Query: strings.Repeat("a", 121)}); !errors.As(err, &pe) {

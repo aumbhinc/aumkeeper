@@ -218,6 +218,15 @@ func targetRows(in []domain.TargetProgress) []render.TargetRow {
 			}
 			row.Bar = min(max(p.Percent, 0), 100)
 		}
+		if p.State == "inprogress" {
+			row.HasPace, row.AheadOfPace = true, p.AheadOfPace
+			row.Pace = domain.Dollars(p.PaceCents)
+			if p.AheadOfPace {
+				row.PaceGap = domain.Dollars(p.Actual.Cents - p.PaceCents)
+			} else {
+				row.PaceGap = domain.Dollars(p.PaceCents - p.Actual.Cents)
+			}
+		}
 		out = append(out, row)
 	}
 	return out

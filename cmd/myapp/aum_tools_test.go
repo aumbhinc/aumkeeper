@@ -58,7 +58,13 @@ func TestAumToolsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec := &aumtools.Executor{Tools: registry, Store: aumtools.NewPGStore(pool)}
+	// Every business here is on Intelligent; the executor reads the plan
+	// from the database at each run, as main wires it (#911).
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent'`); err != nil {
+		t.Fatal(err)
+	}
+	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	exec := &aumtools.Executor{Tools: registry, Store: aumtools.NewPGStore(pool), Plans: plans}
 	tools := &handlers.AumToolsHandler{Exec: exec}
 
 	call := func(acct domain.Account, method, path, key, body string) (int, map[string]any) {
@@ -251,6 +257,36 @@ func TestAumToolsOverHTTP(t *testing.T) {
 		post("")
 		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ws); n != before+2 {
 			t.Fatalf("records = %d, want %d", n, before+2)
+		}
+	})
+
+	// #911: the plan is checked at dispatch. A business back on Free once
+	// its complimentary month has expired is refused with 402, and nothing
+	// runs or is recorded; paying again lets the next request run.
+	t.Run("a business on Free after its month expired is refused", func(t *testing.T) {
+		ows := other.Workspace.ID
+		if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'trialing', plan = 'trial' WHERE workspace_id = $1`, ows); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE entitlement_grants SET starts_at = NOW() - interval '2 months', ends_at = NOW() - interval '1 month' WHERE workspace_id = $1`, ows); err != nil {
+			t.Fatal(err)
+		}
+		if allowed, err := plans.AllowsAum(ctx, ows); err != nil || allowed {
+			t.Fatalf("expired month: AllowsAum = %v, %v", allowed, err)
+		}
+		before := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ows)
+		code, res := call(other, "POST", "/assistant/tools/record_sale", "free-key-00001", `{"lines":[{"product_id":1,"quantity":1}],"payment":"cash"}`)
+		if code != http.StatusPaymentRequired || res["retry"] != false {
+			t.Fatalf("free = %d %v, want 402", code, res)
+		}
+		if n := count(`SELECT COUNT(*) FROM aum_executions WHERE workspace_id = $1`, ows); n != before {
+			t.Fatalf("records = %d, want %d: a refused request must leave none", n, before)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ows); err != nil {
+			t.Fatal(err)
+		}
+		if code, res := call(other, "POST", "/assistant/tools/record_sale", "free-key-00002", `{"lines":[{"product_id":1,"quantity":1}],"payment":"cash"}`); code == http.StatusPaymentRequired || code == http.StatusForbidden {
+			t.Fatalf("paid again = %d %v", code, res)
 		}
 	})
 }
