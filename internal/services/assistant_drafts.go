@@ -121,6 +121,21 @@ func (s *SaleDrafts) Preview(ctx context.Context, ws, id int) (SalePreview, erro
 	return s.preview(ctx, row)
 }
 
+// PreviewOwn returns the preview of a draft that author made. Anyone
+// else's draft answers as one that does not exist, so a person allowed to
+// see only their own work (a specialist under an owner's grant, #643)
+// cannot read the team's drafts, their customers or their totals.
+func (s *SaleDrafts) PreviewOwn(ctx context.Context, ws, id, author int) (SalePreview, error) {
+	row, err := s.get(ctx, ws, id)
+	if err != nil {
+		return SalePreview{}, err
+	}
+	if author <= 0 || row.CreatedBy != author {
+		return SalePreview{}, errDraftGone
+	}
+	return s.preview(ctx, row)
+}
+
 // Clean checks a sale against workspace ws's catalog: every product must
 // be one of its active products, quantities in range, the payment a known
 // method. Repeated products are merged and zero quantities dropped. Edit
