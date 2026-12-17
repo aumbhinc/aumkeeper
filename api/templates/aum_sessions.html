@@ -15,6 +15,10 @@
   .ses-main{order:0}
   .ses-side{position:sticky;top:16px}
 }
+.ses-new{display:grid;gap:8px;margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.ses-new label{font-weight:600}
+.ses-new textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:inherit;resize:vertical;min-height:88px}
+.ses-new .btn{min-height:44px;justify-self:start}
 .ses-search{display:flex;gap:8px}
 .ses-search input{flex:1;min-width:0;min-height:44px;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:inherit}
 .ses-search .btn{min-height:44px}
@@ -72,6 +76,16 @@
 
   <div class="ses">
     <aside class="card ses-side" aria-labelledby="ses-recent">
+      {{ with $v.New }}
+      <form class="ses-new" method="POST" action="/aum/sessions">
+        <input type="hidden" name="key" value="{{ .Key }}">
+        <label for="ses-job">New session: what should Aum do?</label>
+        <textarea id="ses-job" name="job" rows="3" maxlength="{{ .MaxLength }}" required autocapitalize="sentences" aria-describedby="ses-job-hint{{ if .Error }} ses-job-error{{ end }}">{{ .Job }}</textarea>
+        {{ with .Error }}<p id="ses-job-error" class="ses-step-note problem" role="alert">{{ . }}</p>{{ end }}
+        <p id="ses-job-hint" class="ses-step-note">For example: Review my inventory and prepare a replenishment plan. Aum plans the steps, works in the background, and asks before anything that needs your approval.</p>
+        <button class="btn btn-primary" type="submit">Start session</button>
+      </form>
+      {{ end }}
       <h2 id="ses-recent" class="sr-only">Recent sessions</h2>
       <form class="ses-search" method="GET" action="/aum/sessions" role="search">
         {{ with $v.Status }}<input type="hidden" name="status" value="{{ . }}">{{ end }}
@@ -101,7 +115,7 @@
       {{ else if or $v.Query $v.Status }}
       <p class="empty">No sessions match. <a href="/aum/sessions">Show all sessions</a></p>
       {{ else }}
-      <p class="empty">No sessions yet. Give Aum a job from the <a href="/dashboard">dashboard</a> and it shows up here.</p>
+      <p class="empty">No sessions yet. {{ if $v.New }}Describe a job above to start one, or use Aum on the <a href="/dashboard">dashboard</a>.{{ else }}Give Aum a job from the <a href="/dashboard">dashboard</a> and it shows up here.{{ end }}</p>
       {{ end }}
     </aside>
 
