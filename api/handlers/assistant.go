@@ -78,13 +78,24 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
-	res := h.Router.Route(r.Context(), actor, cmd)
+	route := h.Router.Route
+	if h.Exec != nil {
+		// Invoice and profit answers come back as a tool call, so they run
+		// through the executor like a sale draft does.
+		route = h.Router.RouteProposal
+	}
+	res := route(r.Context(), actor, cmd)
 	status := http.StatusOK
 	if res.Kind == assistant.KindDenied {
 		status = http.StatusForbidden
 	}
 	reply := assistantReply{Result: res}
-	if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Exec != nil {
+	if res.Call != nil && h.Exec != nil {
+		h.runCommandTool(r, actor, res.Call, &reply)
+		if reply.Kind == assistant.KindDenied {
+			status = http.StatusForbidden
+		}
+	} else if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Exec != nil {
 		h.saveThroughExecutor(r, actor, res.Sale, &reply)
 	} else if res.Kind == assistant.KindSaleDraft && res.Sale != nil && h.Drafts != nil {
 		pv, err := h.Drafts.Save(r.Context(), acct.Workspace.ID, acct.User, *res.Sale)
@@ -169,6 +180,46 @@ func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.
 		}
 	}
 	reply.Draft = &pv
+}
+
+// runCommandTool runs the supplier_invoice or gross_profit tool the router
+// proposed, once per Idempotency-Key, and answers with its stored result:
+// the same Result the router would have given, plus the execution record.
+func (h *AssistantHandler) runCommandTool(r *http.Request, actor assistant.Actor, call *assistant.ToolCall, reply *assistantReply) {
+	fail := func(retry bool, msg string) {
+		reply.Result = assistant.Result{Kind: assistant.KindError, Retry: retry, Message: msg}
+	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		fail(true, "That didn't go through. Try again.")
+		return
+	}
+	ex, err := h.Exec.Execute(r.Context(), actor, call.Name, key, call.Input)
+	if err != nil {
+		switch {
+		case errors.Is(err, aum.ErrKeyReused), errors.Is(err, aum.ErrBadKey):
+			fail(false, "That request code can't be used. Send the command again without it.")
+		case errors.Is(err, aum.ErrDenied):
+			reply.Result = assistant.Result{Kind: assistant.KindDenied, Message: "Your account cannot do that here."}
+		case errors.Is(err, aum.ErrBadInput):
+			fail(true, "I could not make sense of that. Try saying it another way.")
+		default:
+			log.Printf("⚠️ assistant: %s (workspace %d): %v", call.Name, actor.WorkspaceID, err)
+			fail(true, "That didn't go through. Try again.")
+		}
+		return
+	}
+	reply.Execution = &ex
+	if ex.Status != aum.StatusSucceeded || !ex.Verified {
+		fail(ex.Retryable, ex.Error)
+		return
+	}
+	var out aum.CommandToolOutput
+	if err := json.Unmarshal(ex.Output, &out); err != nil || out.Result == nil {
+		fail(true, "That didn't go through. Try again.")
+		return
+	}
+	reply.Result = *out.Result
 }
 
 // ServeDraft handles a sale draft's review (#569, #567):

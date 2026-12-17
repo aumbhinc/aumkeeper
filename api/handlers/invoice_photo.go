@@ -79,6 +79,9 @@ func InvoicePhotoHandler(read func(context.Context, domain.ProductImage) (assist
 			writeJSON(w, http.StatusOK, InvoicePhotoReply{Message: msgPhotoRead, Draft: &draft})
 		case errors.Is(err, assistant.ErrUnreadable):
 			writeJSON(w, http.StatusUnprocessableEntity, InvoicePhotoReply{Message: msgPhotoUnreadable, Retake: true})
+		case photoExecStatus(err) != 0:
+			status, msg := photoExecProblem(err)
+			writeJSON(w, status, InvoicePhotoReply{Message: msg})
 		default:
 			log.Printf("⚠️ invoice photo (workspace %d): %v", acct.Workspace.ID, err)
 			writeJSON(w, http.StatusBadGateway, InvoicePhotoReply{Message: msgPhotoFailed, Retry: true, Retake: true})

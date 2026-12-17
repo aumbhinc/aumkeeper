@@ -33,6 +33,10 @@ type Router struct {
 	Location *time.Location
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+
+	// propose makes Route hand back a ToolCall for the invoice and profit
+	// intents instead of running them (see RouteProposal).
+	propose bool
 }
 
 // DefaultTimeout is how long the router waits for the model.
@@ -129,6 +133,9 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		if !actor.seesCost() {
 			return Result{Kind: KindDenied, Message: msgDeniedCost}
 		}
+		if rt.propose {
+			return proposeInvoice(a)
+		}
 		return rt.invoice(ctx, actor, a)
 	case IntentGrossProfit:
 		if !actor.seesCost() {
@@ -136,6 +143,9 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		}
 		res := profitQuery(a.Period, now, loc)
 		if res.Kind == KindProfitQuery && rt.Profits != nil {
+			if rt.propose {
+				return proposeProfit(a.Period)
+			}
 			return rt.answerProfit(ctx, actor, res.Profit)
 		}
 		return res

@@ -96,6 +96,9 @@ type Result struct {
 	Profit  *ProfitQuery  `json:"profit,omitempty"`
 	// Links are pages to read next (public answers).
 	Links []Link `json:"links,omitempty"`
+	// Call, set only by RouteProposal, is a checked request to run a tool
+	// through the executor. It never leaves the server.
+	Call *ToolCall `json:"-"`
 }
 
 // SaleDraft is a proposed counter sale. It carries no prices: the order

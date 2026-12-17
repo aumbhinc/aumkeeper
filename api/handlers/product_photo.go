@@ -35,6 +35,10 @@ func ProductPhotoHandler(draft func(context.Context, domain.ProductImage) (map[s
 		defer cancel()
 		fields, err := draft(ctx, img)
 		if err != nil {
+			if status, msg := photoExecProblem(err); status != 0 {
+				http.Error(w, msg, status)
+				return
+			}
 			http.Error(w, "Could not draft product details", http.StatusBadGateway)
 			return
 		}
