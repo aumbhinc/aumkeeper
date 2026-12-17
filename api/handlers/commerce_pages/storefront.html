@@ -2,7 +2,12 @@
 <html lang="en" class="dark-ready"{{ with .TypeScale }} data-type="{{ . }}"{{ end }}>
 <head>
     {{ template "commerce_head" }}
-    <title>{{ if .Preview }}Preview: {{ end }}{{ .Store.DisplayName }} | Online store</title>
+    <title>{{ if .Preview }}Preview: {{ end }}{{ .SEOTitle }}</title>
+    <meta name="description" content="{{ .SEODescription }}">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ .Store.DisplayName }}">
+    <meta property="og:title" content="{{ .SEOTitle }}">
+    <meta property="og:description" content="{{ .SEODescription }}">
     {{ if or .Preview .Filtered }}<meta name="robots" content="noindex">{{ end }}
     <style>
     /* Search this store (issue 522). Colours come from the store tokens. */

@@ -32,6 +32,9 @@ type storefrontView struct {
 	Accent string
 	// TypeScale is the chosen type scale (#924), "" for the standard one.
 	TypeScale string
+	// SEOTitle and SEODescription are the page's <title> and meta
+	// description (#928): the owner's text, or a fallback from the store.
+	SEOTitle, SEODescription string
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
 	BrandBase string
@@ -161,6 +164,8 @@ func NewPublicPhotoHandler(db repository.CommerceDB) http.Handler {
 func (v *storefrontView) applyTheme(t domain.StoreTheme) {
 	v.Theme = t.Resolved()
 	v.Accent = t.Accent
+	v.SEOTitle = t.PageTitle(v.Store.DisplayName)
+	v.SEODescription = t.PageDescription(v.Store.DisplayName, v.Store.Description)
 	v.TypeScale = t.Type
 	if v.TypeScale == domain.StoreTypeScales[0] {
 		v.TypeScale = ""
