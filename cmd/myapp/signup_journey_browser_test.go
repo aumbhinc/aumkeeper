@@ -179,6 +179,15 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 		chromedp.Click(`label[for="size-0"]`, chromedp.ByQuery),
 		chromedp.SetValue(`#state`, "Texas", chromedp.ByQuery),
 		chromedp.Click(`form[action="/onboarding"] button[type=submit]`, chromedp.ByQuery),
+		waitPath("/setup/business"),
+	)
+	// Address and hours on a phone (#936). The hours are cleared so the
+	// pickup order later in this journey is taken at any time of day.
+	step(phone, "Add the address and hours",
+		chromedp.WaitVisible(`textarea[name=address]`, chromedp.ByQuery),
+		chromedp.SetValue(`textarea[name=address]`, "5 Market St, Austin, TX 78701", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('input[type=time]').forEach(e => e.value = ''); true`, nil),
+		chromedp.Click(`form[action="/setup/business"] button`, chromedp.ByQuery),
 		waitPath("/dashboard"),
 		chromedp.WaitVisible(`#first-sale`, chromedp.ByQuery),
 	)
