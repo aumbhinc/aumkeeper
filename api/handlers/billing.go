@@ -411,6 +411,7 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 //
 //	GET  /admin/billing                        orders, open first
 //	POST /admin/billing/orders/{id}/activate   activate paid billing periods
+//	POST /admin/billing/orders/{id}/payments   record a payment or refund (#938)
 //
 // Mount it behind RequireWorkspace (a signed-in user).
 type AdminBillingHandler struct {
@@ -434,10 +435,17 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		if msg := r.URL.Query().Get("activated"); msg != "" {
 			view.Notice = "Order activated. Paid through " + msg + "."
 		}
-		if r.URL.Query().Get("err") == "periods" {
+		if msg := paymentNotice(r.URL.Query()); msg != "" {
+			view.Notice = msg
+		}
+		switch code := r.URL.Query().Get("err"); code {
+		case "":
+		case "periods":
 			view.Error = "Enter 1 to 24 billing periods."
-		} else if r.URL.Query().Get("err") == "noorder" {
+		case "noorder":
 			view.Error = "That order is no longer open."
+		default:
+			view.Error = services.PaymentErrorMessage(code)
 		}
 		orders, err := h.Service.AdminOrders(r.Context())
 		if err != nil {
@@ -447,9 +455,17 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		for _, o := range orders {
 			view.Orders = append(view.Orders, *planOrderRow(o))
 		}
+		if h.Service.PlanPaymentsEnabled() {
+			view.Payments = true
+			addPayments(r.Context(), h.Service, orders, view.Orders)
+		}
 		data := &render.RenderData{Title: "Plan orders", Page: "billing_admin", Account: accountBar(acct), BillingAdmin: view}
 		data.Auth.UserEmail = acct.User.Email
 		h.Renderer.OK(w, "billing_admin", data)
+
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/admin/billing/orders/") &&
+		strings.HasSuffix(r.URL.Path, "/payments"):
+		h.recordPayment(w, r, acct)
 
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/admin/billing/orders/") &&
 		strings.HasSuffix(r.URL.Path, "/activate"):

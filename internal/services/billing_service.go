@@ -71,11 +71,12 @@ func (e OrderErrors) Error() string { return "the order is not valid" }
 
 // BillingService connects workspaces to Stripe subscriptions.
 type BillingService struct {
-	repo   repository.SubscriptionRepository
-	stripe StripeAPI // nil: billing disabled
-	mail   mailer.Mailer
-	cfg    BillingConfig
-	now    func() time.Time
+	repo     repository.SubscriptionRepository
+	payments repository.PlanPaymentRepository // nil: payments can't be recorded
+	stripe   StripeAPI                        // nil: billing disabled
+	mail     mailer.Mailer
+	cfg      BillingConfig
+	now      func() time.Time
 }
 
 func NewBillingService(repo repository.SubscriptionRepository, stripe StripeAPI, cfg BillingConfig) *BillingService {

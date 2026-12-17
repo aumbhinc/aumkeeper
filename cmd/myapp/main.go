@@ -1111,7 +1111,8 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 	if key != "" {
 		api = billing.NewClient(key)
 	}
-	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
+	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg).
+		WithPlanPayments(repository.NewPlanPaymentRepository(repos))
 	switch {
 	case api == nil:
 		log.Println("⚠️ STRIPE_SECRET_KEY not set: checkout is disabled")

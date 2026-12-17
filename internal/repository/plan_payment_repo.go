@@ -1,0 +1,340 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"aumkeeper/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Errors from PlanPaymentRepository.Record. Nothing is recorded when one
+// is returned.
+var (
+	// ErrPaymentOverBalance: a payment larger than what is still owed.
+	ErrPaymentOverBalance = errors.New("payment is more than the balance due")
+	// ErrRefundOverPaid: a refund larger than what was paid.
+	ErrRefundOverPaid = errors.New("refund is more than was paid")
+	// ErrPaymentPeriods: periods missing, out of range, or different from
+	// the order's first payment.
+	ErrPaymentPeriods = errors.New("billing periods do not match the order")
+	// ErrOrderClosed: the order is cancelled or refunded, or (for a
+	// payment) already activated.
+	ErrOrderClosed = errors.New("the order does not take this entry")
+	// ErrRefundSuperseded: a full refund of an order whose days were since
+	// extended by a later order, or that was paid before refunds were
+	// tracked. Refund the later order first, or record a partial refund.
+	ErrRefundSuperseded = errors.New("a later payment extended this plan")
+	// ErrPaymentKeyReused: the idempotency key belongs to another order.
+	ErrPaymentKeyReused = errors.New("payment key already used for another order")
+)
+
+// PlanPaymentRepository records money received for plan orders, and
+// refunds, for AumKeeper staff (#938).
+type PlanPaymentRepository interface {
+	// Record saves a payment or refund in one audited transaction. A
+	// payment that covers the balance activates the order, as
+	// ActivateOrder does. A refund of everything paid for an activated
+	// order gives back the days it added, or ends the plan when no paid
+	// days remain. A partial refund changes no dates. A key already
+	// recorded for the same order returns that entry with Duplicate set.
+	Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error)
+	// ForOrders lists each order's payments and refunds, oldest first.
+	ForOrders(ctx context.Context, orderIDs []int) (map[int][]domain.PlanPayment, error)
+}
+
+type planPaymentRepository struct{ repos *Repositories }
+
+func NewPlanPaymentRepository(r *Repositories) PlanPaymentRepository {
+	return &planPaymentRepository{repos: r}
+}
+
+const paymentColumns = `id, order_id, workspace_id, kind, amount_cents, method, reference, recorded_by_email, recorded_at`
+
+func scanPayment(row interface{ Scan(...any) error }) (domain.PlanPayment, error) {
+	var p domain.PlanPayment
+	err := row.Scan(&p.ID, &p.OrderID, &p.WorkspaceID, &p.Kind, &p.AmountCents, &p.Method, &p.Reference, &p.RecordedBy, &p.RecordedAt)
+	return p, err
+}
+
+// netPaid is what the order has received minus what was refunded.
+func netPaid(ctx context.Context, tx pgx.Tx, orderID int) (int, error) {
+	var n int
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(CASE kind WHEN 'payment' THEN amount_cents ELSE -amount_cents END), 0)::int
+		FROM plan_payments WHERE order_id = $1`, orderID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("plan order balance: %w", err)
+	}
+	return n, nil
+}
+
+// insertPayment adds one ledger row and its audit event.
+func insertPayment(ctx context.Context, tx pgx.Tx, p domain.PlanPayment, key string) (domain.PlanPayment, error) {
+	out, err := scanPayment(tx.QueryRow(ctx, `
+		INSERT INTO plan_payments (order_id, workspace_id, kind, amount_cents, method, reference, idempotency_key, recorded_by_email)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING `+paymentColumns,
+		p.OrderID, p.WorkspaceID, string(p.Kind), p.AmountCents, p.Method, p.Reference, key, p.RecordedBy))
+	if err != nil {
+		return domain.PlanPayment{}, fmt.Errorf("record plan payment: %w", err)
+	}
+	subject := "billing payment"
+	if p.Kind == domain.PlanPaymentRefund {
+		subject = "billing refund"
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (workspace_id, actor_user_id, actor_label, subject, subject_id, action, fields)
+		VALUES ($1, NULLIF(current_setting('aumkeeper.audit_actor_id', true), '')::bigint, $2, $3, $4, 'insert',
+		        ARRAY['amount', 'method', 'reference'])`,
+		out.WorkspaceID, out.RecordedBy, subject, out.ID); err != nil {
+		return domain.PlanPayment{}, fmt.Errorf("audit plan payment: %w", err)
+	}
+	return out, nil
+}
+
+// recordBalancePaid records whatever is still owed on an order that was
+// just activated in one step (ActivateOrder).
+func recordBalancePaid(ctx context.Context, tx pgx.Tx, o domain.PlanOrder, by string) (int, error) {
+	paid, err := netPaid(ctx, tx, o.ID)
+	if err != nil {
+		return 0, err
+	}
+	rest := domain.PlanOrderDueCents(o) - paid
+	if rest <= 0 {
+		return 0, nil
+	}
+	_, err = insertPayment(ctx, tx, domain.PlanPayment{OrderID: o.ID, WorkspaceID: o.WorkspaceID,
+		Kind: domain.PlanPaymentReceived, AmountCents: rest, Method: "other", RecordedBy: by},
+		fmt.Sprintf("activate:%d", o.ID))
+	return rest, err
+}
+
+type lockedOrder struct {
+	workspaceID int
+	status      string
+	interval    domain.BillingInterval
+	launch      bool
+	periodsDue  *int
+	after       *time.Time
+	before      *time.Time
+}
+
+func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error) {
+	var res domain.PlanPaymentResult
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return res, fmt.Errorf("record plan payment: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Lock the order first: entries for one order are recorded one at a time.
+	var lo lockedOrder
+	err = tx.QueryRow(ctx, `
+		SELECT workspace_id, status, billing_interval, launch_offer, periods_due, paid_through_after, paid_through_before
+		FROM plan_orders WHERE id = $1 FOR UPDATE`, in.OrderID).
+		Scan(&lo.workspaceID, &lo.status, &lo.interval, &lo.launch, &lo.periodsDue, &lo.after, &lo.before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return res, ErrNotFound
+	}
+	if err != nil {
+		return res, fmt.Errorf("record plan payment: %w", err)
+	}
+
+	prior, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM plan_payments WHERE idempotency_key = $1`, in.Key))
+	switch {
+	case err == nil && prior.OrderID != in.OrderID:
+		return res, ErrPaymentKeyReused
+	case err == nil:
+		res, err = loadResult(ctx, tx, in.OrderID)
+		if err != nil {
+			return res, err
+		}
+		res.Payment, res.Duplicate = prior, true
+		return res, tx.Commit(ctx)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return res, fmt.Errorf("record plan payment: %w", err)
+	}
+
+	paid, err := netPaid(ctx, tx, in.OrderID)
+	if err != nil {
+		return res, err
+	}
+	entry := domain.PlanPayment{OrderID: in.OrderID, WorkspaceID: lo.workspaceID, Kind: in.Kind,
+		AmountCents: in.AmountCents, Method: in.Method, Reference: in.Reference, RecordedBy: in.RecordedBy}
+
+	switch in.Kind {
+	case domain.PlanPaymentReceived:
+		if lo.status != "pending" {
+			return res, ErrOrderClosed
+		}
+		periods := 0
+		if lo.periodsDue != nil {
+			periods = *lo.periodsDue
+		}
+		switch {
+		case lo.launch:
+			periods = domain.LaunchOfferMonths
+		case periods == 0:
+			periods = in.Periods
+		case in.Periods != 0 && in.Periods != periods:
+			return res, ErrPaymentPeriods
+		}
+		if periods < 1 || periods > 24 {
+			return res, ErrPaymentPeriods
+		}
+		if _, err := tx.Exec(ctx, `UPDATE plan_orders SET periods_due = $2 WHERE id = $1`, in.OrderID, periods); err != nil {
+			return res, fmt.Errorf("record plan payment: %w", err)
+		}
+		o, err := loadOrder(ctx, tx, in.OrderID)
+		if err != nil {
+			return res, err
+		}
+		due := domain.PlanOrderDueCents(o)
+		if in.AmountCents > due-paid {
+			return res, ErrPaymentOverBalance
+		}
+		if entry, err = insertPayment(ctx, tx, entry, in.Key); err != nil {
+			return res, err
+		}
+		if paid+in.AmountCents == due {
+			if _, _, err := activateOrderTx(ctx, tx, in.OrderID, periods, lo.interval, in.RecordedBy, today); err != nil {
+				return res, err
+			}
+			res.Activated = true
+		}
+
+	case domain.PlanPaymentRefund:
+		if lo.status != "pending" && lo.status != "activated" {
+			return res, ErrOrderClosed
+		}
+		if in.AmountCents > paid {
+			return res, ErrRefundOverPaid
+		}
+		if lo.status == "activated" && in.AmountCents == paid {
+			ended, err := reverseActivation(ctx, tx, in.OrderID, lo, today)
+			if err != nil {
+				return res, err
+			}
+			res.Reversed, res.Ended = true, ended
+		}
+		if entry, err = insertPayment(ctx, tx, entry, in.Key); err != nil {
+			return res, err
+		}
+
+	default:
+		return res, fmt.Errorf("record plan payment: unknown kind %q", in.Kind)
+	}
+
+	out, err := loadResult(ctx, tx, in.OrderID)
+	if err != nil {
+		return res, err
+	}
+	out.Payment, out.Activated, out.Reversed, out.Ended = entry, res.Activated, res.Reversed, res.Ended
+	if err := tx.Commit(ctx); err != nil {
+		return res, fmt.Errorf("record plan payment: %w", err)
+	}
+	return out, nil
+}
+
+// reverseActivation takes back the days a fully refunded order added. It
+// refuses when a later order has extended the plan since (the plan's
+// paid-through day is no longer the one this order set). It reports
+// whether the plan ended because no paid days remain.
+func reverseActivation(ctx context.Context, tx pgx.Tx, orderID int, lo lockedOrder, today time.Time) (bool, error) {
+	if lo.after == nil {
+		return false, ErrRefundSuperseded
+	}
+	var current *time.Time
+	var method string
+	err := tx.QueryRow(ctx, `SELECT paid_through, payment_method FROM subscriptions WHERE workspace_id = $1 FOR UPDATE`,
+		lo.workspaceID).Scan(&current, &method)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrRefundSuperseded
+	}
+	if err != nil {
+		return false, fmt.Errorf("refund plan order: %w", err)
+	}
+	if method != "in_person" || current == nil || !sameDay(*current, *lo.after) {
+		return false, ErrRefundSuperseded
+	}
+	ended := lo.before == nil || lo.before.Before(today)
+	if ended {
+		_, err = tx.Exec(ctx, `
+			UPDATE subscriptions SET status = 'canceled', paid_through = $2::date - 1, updated_at = NOW()
+			WHERE workspace_id = $1`, lo.workspaceID, today.Format("2006-01-02"))
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE subscriptions SET paid_through = $2, updated_at = NOW() WHERE workspace_id = $1`,
+			lo.workspaceID, *lo.before)
+	}
+	if err != nil {
+		return false, fmt.Errorf("refund plan order: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE plan_orders SET status = 'refunded' WHERE id = $1`, orderID); err != nil {
+		return false, fmt.Errorf("refund plan order: %w", err)
+	}
+	return ended, nil
+}
+
+func sameDay(a, b time.Time) bool {
+	return a.Format("2006-01-02") == b.Format("2006-01-02")
+}
+
+func loadOrder(ctx context.Context, tx pgx.Tx, orderID int) (domain.PlanOrder, error) {
+	o, err := scanOrder(tx.QueryRow(ctx, `
+		SELECT `+orderColumns+`
+		FROM plan_orders o LEFT JOIN workspaces w ON w.id = o.workspace_id
+		WHERE o.id = $1`, orderID))
+	if err != nil {
+		return domain.PlanOrder{}, fmt.Errorf("load plan order: %w", err)
+	}
+	return o, nil
+}
+
+// loadResult reads the order, its balance and the plan's paid-through day.
+func loadResult(ctx context.Context, tx pgx.Tx, orderID int) (domain.PlanPaymentResult, error) {
+	var res domain.PlanPaymentResult
+	o, err := loadOrder(ctx, tx, orderID)
+	if err != nil {
+		return res, err
+	}
+	paid, err := netPaid(ctx, tx, orderID)
+	if err != nil {
+		return res, err
+	}
+	var through *time.Time
+	err = tx.QueryRow(ctx, `SELECT paid_through FROM subscriptions WHERE workspace_id = $1 AND payment_method = 'in_person'`,
+		o.WorkspaceID).Scan(&through)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return res, fmt.Errorf("load plan: %w", err)
+	}
+	res.Order, res.DueCents, res.PaidCents, res.PaidThrough = o, domain.PlanOrderDueCents(o), paid, through
+	return res, nil
+}
+
+func (r *planPaymentRepository) ForOrders(ctx context.Context, orderIDs []int) (map[int][]domain.PlanPayment, error) {
+	out := map[int][]domain.PlanPayment{}
+	if len(orderIDs) == 0 {
+		return out, nil
+	}
+	ids := make([]int64, len(orderIDs))
+	for i, id := range orderIDs {
+		ids[i] = int64(id)
+	}
+	rows, err := r.repos.DB.Query(ctx, `SELECT `+paymentColumns+` FROM plan_payments WHERE order_id = ANY($1) ORDER BY id`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list plan payments: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		p, err := scanPayment(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan plan payment: %w", err)
+		}
+		out[p.OrderID] = append(out[p.OrderID], p)
+	}
+	return out, rows.Err()
+}
