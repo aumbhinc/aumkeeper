@@ -34,6 +34,10 @@ If a screen looks colorful, something is competing with the main action.
 Contrast ratios are WCAG 2 and were measured, not estimated. Dark values are
 against `#1c1c1e`.
 
+## Store accents (Store Studio)
+
+A shop owner may pick one accent for their public store pages from an approved set: navy (the default `--action`), pomegranate, forest, plum, teal and charcoal (`--store-<name>`, `-hover`, `-soft` in `tokens.css`). It replaces the action color on that store's pages only, never in the app. There is no free color picker, so no store can be made unreadable: `api/store_accent_test.go` checks each accent at WCAG AA in both modes (words on the fill and hover, the accent on cards, page and its tint).
+
 ## App pages and dark mode
 
 App pages use the surface tokens above (plus `--bar`, `--scrim` and `--shadow`

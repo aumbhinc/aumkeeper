@@ -28,11 +28,22 @@ func site(t *testing.T, ready bool) string {
 	})
 	mux.HandleFunc("GET /features/orders", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("AumKeeper")) })
 	mux.HandleFunc("GET /dashboard", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie("aumkeeper_session"); err != nil || c.Value != "good" {
+		if c, err := r.Cookie("aumkeeper_session"); err != nil || (c.Value != "good" && c.Value != "other" && c.Value != "admin") {
 			http.Redirect(w, r, "/?err=signin", http.StatusSeeOther)
 			return
 		}
 		w.Write([]byte(`<form action="/auth/logout">`))
+	})
+	mux.HandleFunc("GET /admin/prospects", func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("aumkeeper_session")
+		switch {
+		case err != nil || (c.Value != "good" && c.Value != "other" && c.Value != "admin"):
+			http.Redirect(w, r, "/?err=signin", http.StatusSeeOther)
+		case c.Value != "admin":
+			http.NotFound(w, r)
+		default:
+			w.Write([]byte(`<h1>Unclaimed businesses</h1>`))
+		}
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -53,6 +64,13 @@ func TestSmokeExitCodes(t *testing.T) {
 		{"stale session only", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "stale"}, exitSessionRejected},
 		{"preflight ok", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "good"}, exitOK},
 		{"preflight no session", []string{"smoke", "-base", healthy, "-only", "signed-in"}, nil, exitSessionRejected},
+		{"admin passes", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"}, exitOK},
+		{"admin session not staff blocks", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "other"}, exitFailed},
+		{"merchant session that is staff blocks", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "admin"}, exitFailed},
+		{"one session for both refused", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "good"}, exitUsage},
+		{"preflight one session for both refused", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "admin", "SMOKE_ADMIN_SESSION": "admin"}, exitUsage},
+		{"stale admin session only", []string{"smoke", "-base", healthy, "-attempts", "1"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "stale"}, exitSessionRejected},
+		{"preflight with admin", []string{"smoke", "-base", healthy, "-only", "signed-in"}, map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"}, exitOK},
 		{"drill always fails", []string{"smoke", "-base", healthy, "-attempts", "1", "-drill"}, nil, exitFailed},
 		{"plain http elsewhere refused", []string{"smoke", "-base", "http://aumkeeper.com"}, nil, exitUsage},
 		{"path refused", []string{"smoke", "-base", "https://aumkeeper.com/x"}, nil, exitUsage},
@@ -65,6 +83,48 @@ func TestSmokeExitCodes(t *testing.T) {
 		}
 		if strings.Contains(out.String()+errOut.String(), "good") {
 			t.Errorf("%s: printed the session", c.name)
+		}
+	}
+}
+
+// TestMissingSessionsAreUnverified: a check whose session secret is not set
+// is reported UNVERIFIED and named on a NOT VERIFIED line, never as PASS.
+func TestMissingSessionsAreUnverified(t *testing.T) {
+	healthy := site(t, true)
+	cases := []struct {
+		name       string
+		env        map[string]string
+		unverified []string
+		passed     []string
+	}{
+		{"no sessions", nil,
+			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}, nil},
+		{"merchant only", map[string]string{"SMOKE_SESSION": "good"},
+			[]string{"signed-in admin prospects"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
+		{"both", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"},
+			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}},
+	}
+	for _, c := range cases {
+		var out, errOut strings.Builder
+		if got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(c.env)); got != exitOK {
+			t.Fatalf("%s: exit %d\n%s%s", c.name, got, out.String(), errOut.String())
+		}
+		text := out.String()
+		for _, name := range c.unverified {
+			if !strings.Contains(text, "UNVERIFIED "+name+" ") {
+				t.Errorf("%s: %q not reported UNVERIFIED:\n%s", c.name, name, text)
+			}
+			if strings.Contains(text, "PASS "+name+" ") {
+				t.Errorf("%s: %q reported PASS without a session:\n%s", c.name, name, text)
+			}
+		}
+		for _, name := range c.passed {
+			if !strings.Contains(text, "PASS "+name+" ") || strings.Contains(text, "UNVERIFIED "+name+" ") {
+				t.Errorf("%s: %q should have run and passed:\n%s", c.name, name, text)
+			}
+		}
+		if hasNote := strings.Contains(text, "NOT VERIFIED:"); hasNote != (len(c.unverified) > 0) {
+			t.Errorf("%s: NOT VERIFIED line present=%t:\n%s", c.name, hasNote, text)
 		}
 	}
 }

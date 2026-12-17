@@ -110,6 +110,10 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// AumSessions is the Aum sessions page (#950).
+	AumSessions AumSessionsView
+	// TwoFactor is the two-factor sign-in settings and code pages (#468).
+	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
@@ -519,6 +523,8 @@ type DashboardLifecycle struct {
 }
 
 type DashboardView struct {
+	// BusinessSetUp is set when the workspace has its time zone (#940).
+	BusinessSetUp    bool
 	Lifecycle        *DashboardLifecycle
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
@@ -651,6 +657,10 @@ type SetupStep struct {
 type BillingView struct {
 	Notice string
 	Error  string
+
+	// AIUsage is this month's AI spending and cap (#905), for owners and
+	// admins; nil when not shown.
+	AIUsage *AIUsageView
 
 	// Enabled is false until Stripe is configured on the server.
 	Enabled bool
@@ -1195,6 +1205,10 @@ type AccountBar struct {
 	Email         string
 	FirstName     string
 	WorkspaceName string
+	// Business is the workspace's id for the business binding (#841):
+	// every POST form and script write on the page carries it. Empty
+	// outside a business.
+	Business string
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -1214,6 +1228,28 @@ type AccountBar struct {
 }
 
 // AuthView is everything the sign-in and onboarding pages render.
+// TwoFactorView is the two-factor sign-in pages (#468).
+type TwoFactorView struct {
+	Notice, Error string
+	Enabled       bool
+	CodesLeft     int
+	// SetupKey and SetupURI are shown while a new authenticator waits for
+	// its first code. SetupURI is an otpauth:// link the server built, so
+	// it is marked safe for the link's href.
+	SetupKey string
+	SetupURI template.URL
+	// RecoveryCodes are shown once, right after they are made.
+	RecoveryCodes []string
+	// Required is set when the business requires two-factor of this person.
+	Required bool
+	// IsOwner shows the business requirement setting; BusinessRequires is
+	// its current value.
+	IsOwner, BusinessRequires bool
+	BusinessName              string
+	// TriesLeft is shown on the sign-in code page after a wrong code.
+	TriesLeft int
+}
+
 type AuthView struct {
 	// Notice / Error are one-line messages for the page.
 	Notice string
@@ -1510,12 +1546,15 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	// Install once per complete document, including pages without app_nav.
-	body := buf.Bytes()
+	body := BindForms(buf.Bytes(), data.Account.Business)
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		w.Write(body[:i])
+		if b := data.Account.Business; b != "" {
+			fmt.Fprintf(w, `<script src="/static/js/business-binding.js?v=1" data-business="%s"></script>`, template.HTMLEscapeString(b))
+		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}
@@ -2122,4 +2161,21 @@ func aumSetup(acct AccountBar) (mode, endpoint string) {
 		return "public", "/assistant/ask"
 	}
 	return "public", ""
+}
+
+// AIUsageView is the AI spending card on the billing page (#905).
+type AIUsageView struct {
+	Spent, Cap, PlanCap string // "$1.23"
+	Percent             int    // of the cap in force, 0..100
+	AtCap               bool
+	Stopped             bool   // the platform stop is on
+	OwnerCap            string // the owner's own cap in dollars, "" when none
+	Features            []AIFeatureUse
+}
+
+// AIFeatureUse is one feature's line on the AI spending card.
+type AIFeatureUse struct {
+	Name  string
+	Calls int64
+	Cost  string
 }

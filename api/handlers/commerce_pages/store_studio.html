@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Store design · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ template "merchant_nav" .Account }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Store design</h1>
+            <p>Change how {{ .Store.DisplayName }} looks. Changes stay in a draft until you publish them. Prices, stock and orders are never affected.</p>
+        </div>
+    </header>
+
+    {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <section class="commerce-card commerce-stack" aria-labelledby="draft-state">
+        <h2 id="draft-state">{{ if .Draft.Changed }}You have unpublished changes{{ else if .Draft.Revision }}Draft matches your published design{{ else }}No draft yet{{ end }}</h2>
+        <div class="commerce-actions">
+            <a class="commerce-button commerce-secondary" href="/online-store/preview?draft=1">Preview draft</a>
+            {{ if .Draft.Revision }}
+            <form method="post" action="/online-store/design">
+                <input type="hidden" name="action" value="publish">
+                <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
+                <button class="commerce-button" data-confirm="Publish this design? Customers will see it right away. You can restore the earlier design from the history below.">Publish design</button>
+            </form>
+            <form method="post" action="/online-store/design">
+                <input type="hidden" name="action" value="discard">
+                <button class="commerce-button commerce-secondary" data-confirm="Discard the draft? Your published design stays as it is.">Discard draft</button>
+            </form>
+            {{ end }}
+        </div>
+    </section>
+
+    <form class="commerce-card commerce-stack" method="post" action="/online-store/design" aria-labelledby="design-form">
+        <h2 id="design-form">Design</h2>
+        <input type="hidden" name="action" value="save">
+        <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
+        <label class="commerce-field">
+            Accent color
+            <select name="accent">
+                {{ range .Accents }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Used for buttons and links on your store. Every choice is easy to read in light and dark mode.</span>
+        </label>
+        <label class="commerce-field">
+            Text size
+            <select name="type">
+                {{ range .Types }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Your store always uses each customer's own phone or computer font, so pages load fast and look familiar.</span>
+        </label>
+        <label class="commerce-field">
+            <span>Headline <span class="commerce-optional">(optional)</span></span>
+            <input name="headline" maxlength="80" value="{{ .Draft.Theme.Hero.Headline }}" placeholder="Fresh groceries on Main Street">
+        </label>
+        <label class="commerce-field">
+            <span>Subline <span class="commerce-optional">(optional)</span></span>
+            <input name="subline" maxlength="200" value="{{ .Draft.Theme.Hero.Subline }}" placeholder="Order ahead and pick up in minutes.">
+        </label>
+        {{ if .Store.HasBanner }}
+        <label class="commerce-field commerce-check">
+            <input type="checkbox" name="hide_banner" value="1"{{ if .Draft.Theme.Hero.HideBanner }} checked{{ end }}>
+            Hide the banner picture
+        </label>
+        {{ end }}
+        <fieldset class="commerce-stack">
+            <legend>Page order</legend>
+            {{ range .Sections }}
+            <label class="commerce-field">
+                {{ .Label }}
+                <select name="section-{{ .Name }}">
+                    {{ if .Hideable }}<option value="0"{{ if eq .Position 0 }} selected{{ end }}>Hidden</option>{{ end }}
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <span class="commerce-muted">Products always show.</span>
+        </fieldset>
+        <div class="commerce-actions"><button class="commerce-button">Save draft</button></div>
+    </form>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="history">
+        <h2 id="history">Published designs</h2>
+        {{ if .Versions }}
+        <ul class="commerce-stack">
+            {{ range $i, $v := .Versions }}
+            <li>
+                <p><strong>Version {{ $v.Version }}</strong>{{ if eq $i 0 }} · live now{{ end }} · {{ $v.PublishedAt.Format "Jan 2, 2006 3:04 PM" }}{{ if eq $v.Source "rollback" }} · restored version {{ $v.RestoredFrom }}{{ end }}</p>
+                {{ if ne $i 0 }}
+                <form method="post" action="/online-store/design">
+                    <input type="hidden" name="action" value="rollback">
+                    <input type="hidden" name="version" value="{{ $v.Version }}">
+                    <button class="commerce-button commerce-secondary" data-confirm="Restore version {{ $v.Version }}? Customers will see that design right away. Your draft is kept.">Restore version {{ $v.Version }}</button>
+                </form>
+                {{ end }}
+            </li>
+            {{ end }}
+        </ul>
+        {{ else }}
+        <p class="commerce-muted">Nothing published from Studio yet. Your store uses the standard design.</p>
+        {{ end }}
+    </section>
+</main>
+<script>
+document.querySelectorAll("button[data-confirm]").forEach(function (b) {
+    b.addEventListener("click", function (e) {
+        if (!window.confirm(b.getAttribute("data-confirm"))) e.preventDefault();
+    });
+});
+</script>
+</body>
+</html>
