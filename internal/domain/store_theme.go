@@ -34,6 +34,10 @@ type StoreTheme struct {
 	Sections StoreSectionOrder `json:"sections,omitempty"`
 	// Nav is the store's menu (#926): links to the store's own pages.
 	Nav StoreNav `json:"nav,omitempty"`
+	// Categories is the order of the store's category list and the
+	// categories left out of it (#927). Empty means every category, as
+	// products have them.
+	Categories StoreCategories `json:"categories,omitempty"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -154,6 +158,7 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
 	t.Hero.ButtonLabel = strings.TrimSpace(t.Hero.ButtonLabel)
 	t.Hero.ButtonTarget = strings.TrimSpace(t.Hero.ButtonTarget)
+	t.Categories = t.Categories.trimmed()
 	if l := t.Sections.List(); l != nil {
 		for i, v := range l {
 			l[i] = strings.TrimSpace(v)
@@ -186,6 +191,9 @@ func (t StoreTheme) Validate() error {
 	}
 	if (t.Hero.ButtonLabel == "") != (t.Hero.ButtonTarget == "") {
 		return themeError("a hero button needs both text and a place to go")
+	}
+	if err := t.Categories.Validate(); err != nil {
+		return err
 	}
 	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}
