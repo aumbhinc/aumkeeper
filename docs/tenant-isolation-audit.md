@@ -36,6 +36,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/timesheet`, `?format=csv` (hours, no pay) | 200 | 200 | 200 | → My day | — |
 | `/timesheet/review`, `/staff/review` | 200 | 200 | 403 | → My day | — |
 | `/cash-drawer` | 200 | 200 | 403 | → My day | — |
+| `/cash-opening` | 200 | 200 (view only; confirming is 403) | 403 | → My day | — |
 | `/data` | 200 | 200 | 200 | → My day | — |
 | `/data/export.zip` | 200 | 200 | 403 | → My day | own data only (`TestExportAndDeleteBusiness`) |
 | `/data/audit` | 200 | 403 | 403 | → My day | — |

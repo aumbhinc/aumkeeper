@@ -239,3 +239,89 @@ func Rate(n, of int64) int64 {
 	}
 	return n * 100 / of
 }
+
+// Funnel is the whole journey for the last ReportDays days (#939), from an
+// anonymous visit to a paying business. Visits are counts of browser tabs;
+// signups are people who signed up themselves (invited teammates are not
+// counted); businesses, first sales and paying businesses are the cohort of
+// businesses set up in the window, as in Report. No stage carries anything
+// that identifies a person.
+type Funnel struct {
+	Visits, Signups, Businesses, FirstSales, Paying int64
+}
+
+// FunnelStage is one step of a Funnel and how many of the step before it
+// reached it.
+type FunnelStage struct {
+	Name  string
+	Count int64
+	// Rate is Count as a whole percent of the stage before; the first
+	// stage has none.
+	Rate    int64
+	HasRate bool
+}
+
+// Stages lists the funnel in order.
+func (f Funnel) Stages() []FunnelStage {
+	steps := []struct {
+		name string
+		n    int64
+	}{
+		{"Visits", f.Visits},
+		{"Sign-ups", f.Signups},
+		{"Businesses set up", f.Businesses},
+		{"First paid sale", f.FirstSales},
+		{"Paying businesses", f.Paying},
+	}
+	out := make([]FunnelStage, len(steps))
+	for i, s := range steps {
+		out[i] = FunnelStage{Name: s.name, Count: s.n}
+		if i > 0 {
+			out[i].Rate, out[i].HasRate = Rate(s.n, steps[i-1].n), true
+		}
+	}
+	return out
+}
+
+// Summarize adds the entry-path rows of Report into a Funnel. signups is
+// counted separately (SignupCount): entry paths do not record it.
+func Summarize(rows []PathRow, signups int64) Funnel {
+	f := Funnel{Signups: signups}
+	for _, r := range rows {
+		f.Visits += r.Visits
+		f.Businesses += r.Workspaces
+		f.FirstSales += r.FirstSales
+		f.Paying += r.PlansActivated
+	}
+	return f
+}
+
+// SignupCount is how many people signed up in the ReportDays days ending at
+// now. Someone who joined only by invitation (a member or admin of another
+// person's business, and owner of none) is not a sign-up.
+func SignupCount(ctx context.Context, db DB, now time.Time) (int64, error) {
+	since := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -(ReportDays - 1))
+	var n int64
+	err := db.QueryRow(ctx, `
+		SELECT count(*)::bigint FROM users u
+		WHERE u.created_at >= $1 AND u.created_at < $2
+		  AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = u.id AND m.role <> 'owner')`,
+		since, now).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("growth: sign-ups: %w", err)
+	}
+	return n, nil
+}
+
+// FunnelReport is the Funnel for the ReportDays days ending at now.
+func FunnelReport(ctx context.Context, db DB, now time.Time) (Funnel, error) {
+	rows, err := Report(ctx, db, now)
+	if err != nil {
+		return Funnel{}, err
+	}
+	signups, err := SignupCount(ctx, db, now)
+	if err != nil {
+		return Funnel{}, err
+	}
+	return Summarize(rows, signups), nil
+}

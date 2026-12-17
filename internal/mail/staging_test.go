@@ -34,6 +34,8 @@ func TestStagingMailerSendsOnlyToAllowed(t *testing.T) {
 }
 
 func TestFromEnvOnStaging(t *testing.T) {
+	// The allow list on its own; redirect_test.go covers the dev inbox.
+	t.Setenv("MAIL_REDIRECT_TO", "off")
 	t.Setenv("APP_ENV", "staging")
 	t.Setenv("SMTP_HOST", "smtp.example.test")
 	t.Setenv("STAGING_MAIL_ALLOW", "@team.test")

@@ -45,6 +45,16 @@
 .ses-step-note{grid-column:1 / -1;color:var(--text-muted);font-size:var(--text-small)}
 .ses-step-note.problem{color:var(--problem)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.ses-decide{grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ses-decide .btn,.ses-cancel .btn{min-height:44px}
+.ses-cancel{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.ses-stop{color:var(--problem)}
+.ses-live{margin:12px 0 0;color:var(--text-muted);font-size:var(--text-small)}
+.ses-trail{margin-top:16px;border-top:1px solid var(--line);padding-top:8px}
+.ses-trail summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.ses-trail ol{list-style:none;margin:0;padding:0}
+.ses-trail li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--text-small);flex-wrap:wrap}
+.ses-trail time{color:var(--text-muted);white-space:nowrap}
 .ses-back{display:inline-flex;align-items:center;min-height:44px}
 @media(min-width:900px){.ses-back{display:none}}
 </style>
@@ -59,6 +69,7 @@
     <p class="lead">Each job you give Aum runs as its own session. You can leave and come back: sessions keep working, and wait for you when a step needs your approval.{{ if not $v.AllOfBusiness }} You see the sessions you started.{{ end }}</p>
   </section>
 
+  {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
   {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
   <div class="ses">
@@ -99,6 +110,8 @@
 
     <section class="card ses-main" aria-live="polite">
       {{ with $v.Open }}
+      {{ $d := . }}
+      <div{{ if .Live }} data-session-live data-id="{{ .ID }}" data-signature="{{ .Signature }}"{{ end }}>
       <a class="ses-back" href="/aum/sessions{{ with $v.Status }}?status={{ . }}{{ end }}">{{ icon "back" }}All sessions</a>
       <div class="ses-head">
         <h2>{{ .Title }}</h2>
@@ -111,9 +124,34 @@
           <span class="ses-step-name">{{ if .Approval }}Your approval{{ else }}{{ .Tool }}{{ end }}</span>
           <span class="ses-state {{ .State }}">{{ .StateLabel }}</span>
           {{ if .Error }}<span class="ses-step-note problem">{{ .Error }}</span>{{ else if gt .Attempts 1 }}<span class="ses-step-note">Tried {{ .Attempts }} times.</span>{{ end }}
+          {{ if and $d.Live (eq .State "awaiting_approval") }}
+          <div class="ses-decide">
+            <form method="POST" action="/aum/sessions/{{ $d.ID }}/steps/{{ .Ref }}/approve"><button class="btn btn-primary" type="submit">Approve</button></form>
+            <form method="POST" action="/aum/sessions/{{ $d.ID }}/steps/{{ .Ref }}/reject"><button class="btn" type="submit">Reject</button></form>
+          </div>
+          {{ end }}
         </li>
         {{ end }}
       </ol>
+      {{ if .Live }}
+      <form class="ses-cancel" method="POST" action="/aum/sessions/{{ .ID }}/cancel">
+        <button class="btn ses-stop" type="submit">Stop this session</button>
+        <span class="ses-step-note">Steps already running finish their current attempt; nothing new starts.</span>
+      </form>
+      <p class="ses-live" role="status" aria-live="polite">This page updates while the session works.</p>
+      {{ end }}
+      <details class="ses-trail">
+        <summary>Activity</summary>
+        {{ if .TrailUnavailable }}<p class="ses-step-note">The activity can't be loaded right now.</p>
+        {{ else }}
+        <ol>
+          {{ range .Trail }}
+          <li><span>{{ .Label }}{{ with .Step }} · {{ . }}{{ end }}{{ if .ByPerson }} · by a person{{ end }}{{ with .Detail }}: {{ . }}{{ end }}</span><time datetime="{{ .At.Format "2006-01-02T15:04:05Z07:00" }}">{{ .At.Format "Jan 2, 3:04:05 PM" }}</time></li>
+          {{ end }}
+        </ol>
+        {{ end }}
+      </details>
+      </div>
       {{ else }}
       <h2 class="sr-only">Session</h2>
       <p class="lead">Pick a session to see each step and where it stands.</p>
@@ -121,6 +159,7 @@
     </section>
   </div>
 </main>
+<script src="/static/js/aum-sessions.js?v=1" defer></script>
 </body>
 </html>
 {{ end }}

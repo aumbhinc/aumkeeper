@@ -138,3 +138,19 @@ An objective is a plan of steps with dependencies that Aum carries to the end, w
 - Steps run as the person who submitted the objective, rechecked against the database on every dispatch: a removed member's objective stops at its next step. Only the person who submitted an objective, or an owner or admin, can see, approve or cancel it; another business gets a 404.
 - Tools stay read or draft. An approval step is the person's approval; the engine never confirms a sale itself.
 
+
+## AI spending caps (#905)
+
+Every model call (command bar, photos, field guide, website helper, and the session planner once it merges) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
+
+| Cap | Default | Setting |
+|---|---|---|
+| A business, per UTC calendar month, by plan | Free $0.50, Intelligent $15, Specialist $150 | `AI_FREE_MONTHLY_CAP_CENTS`, `AI_INTELLIGENT_MONTHLY_CAP_CENTS`, `AI_SPECIALIST_MONTHLY_CAP_CENTS` |
+| The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
+| The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
+
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; an unsettled reservation stops counting after 15 minutes.
+
+Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
+
+When a business reaches its cap, the command bar says so and does not offer a retry. The website helper falls back to its no-AI answers. Everything done by hand keeps working.
