@@ -93,6 +93,31 @@
   :root { --text-h1: 1.75rem; }
 }
 
+/* Floating buttons (#892): one stack in the bottom-right corner, so Aum,
+   Send feedback and a page's own add button never sit on each other.
+     slot 1  Aum (60px), always the lowest
+     slot 2  a page's own floating action (data-fab="page"), else feedback
+     slot 3  feedback, when the page has its own floating action
+   A page bar fixed along the bottom (data-fab-bar) sets --fab-lift to its
+   height so the whole stack rises above it. --fab-safe is the bottom
+   safe-area inset; tests override it to stand in for a phone's home bar.
+   The slots are declared on body as well as :root so a body-level
+   --fab-lift or --fab-safe is taken into account. --fab-room is the space
+   kept free at the end of every page (the Aum host is that tall). */
+:root {
+  --fab-edge: 16px;
+  --fab-safe: env(safe-area-inset-bottom, 0px);
+  --fab-lift: 0px;
+  --fab-aum: 60px;
+  --fab-gap: 12px;
+}
+:root, body {
+  --fab-slot-1: calc(84px + var(--fab-lift) + var(--fab-safe));
+  --fab-slot-2: calc(var(--fab-slot-1) + var(--fab-aum) + var(--fab-gap));
+  --fab-slot-3: calc(var(--fab-slot-2) + 56px + var(--fab-gap));
+  --fab-room: calc(156px + var(--fab-lift) + var(--fab-safe));
+}
+
 /* Dark values apply only on pages that opt in with class="dark-ready" on
    <html>, so pages not yet designed for dark mode never half-switch. Only
    on screen: printing always uses the light values, ink on white paper
