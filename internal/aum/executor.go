@@ -131,6 +131,8 @@ type Result struct {
 // Messages stored for failures that are not the tool's own.
 const (
 	msgInternal    = "Something went wrong on our side. Nothing was confirmed; try again."
+	msgPlanRemoved = "Your plan no longer includes Aum, so this step was not run. Nothing after it was run."
+	msgPlanUnknown = "We could not check your plan, so this step did not run. Try again shortly."
 	msgUnverified  = "The result could not be checked, so it is not reported as done. Look at it before trying again."
 	msgInterrupted = "This request was interrupted before it finished. Check what was done before asking again."
 	msgTimedOut    = "This took too long and was stopped. Check what was done before asking again."

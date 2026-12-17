@@ -311,6 +311,10 @@ func (s *OnboardingService) Account(ctx context.Context, session string) (domain
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain.Account{}, ErrNotSignedIn
 	}
+	if err == nil && acct.SecondFactorPending {
+		// Two-factor sign-in (#468): nothing opens until the code is in.
+		return domain.Account{}, ErrSecondFactorNeeded
+	}
 	return acct, err
 }
 

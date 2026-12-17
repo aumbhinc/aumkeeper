@@ -88,6 +88,83 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /auth/two-factor",
+      "surface": "form",
+      "route": "/auth/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/setup",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/confirm",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/recovery-codes",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/disable",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /account/two-factor/require",
+      "surface": "form",
+      "route": "/account/two-factor/",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "owner",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "ANY /account/two-factor",
+      "surface": "route",
+      "route": "/account/two-factor",
+      "job": "account-and-data",
+      "service": "services.TwoFactorService",
+      "permission": "signed-in",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /auth/start",
       "surface": "form",
       "route": "/auth/",
@@ -142,6 +219,17 @@
       "route": "/invite",
       "job": "signup-to-first-sale",
       "service": "services.TeamService",
+      "permission": "public",
+      "status": "exception:auth",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /claim/{}",
+      "surface": "route",
+      "route": "POST /claim/{token}",
+      "job": "signup-to-first-sale",
+      "service": "services.OwnerClaimService",
       "permission": "public",
       "status": "exception:auth",
       "tool": "",
@@ -263,6 +351,42 @@
       "tool": "record_sale",
       "autonomy": "draft-approve",
       "note": "Cancels a running Aum request (#641). Changes only the execution record; the requester, an owner or an admin."
+    },
+    {
+      "key": "POST /assistant/objectives",
+      "surface": "route",
+      "route": "POST /assistant/objectives",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Submits a multi-step Aum objective once per Idempotency-Key (#641). Every step runs through the executor as a read or draft tool; nothing is recorded until a person confirms."
+    },
+    {
+      "key": "POST /assistant/objectives/{id}/{action}",
+      "surface": "route",
+      "route": "POST /assistant/objectives/{id}/{action}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Cancels an objective (#641): waiting steps are cancelled and nothing more is dispatched. The requester, an owner or an admin."
+    },
+    {
+      "key": "POST /assistant/objectives/{id}/steps/{ref}/{decision}",
+      "surface": "route",
+      "route": "POST /assistant/objectives/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumObjectivesHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Approves or rejects a step that waits for a person (#641). The requester, an owner or an admin; this is the person's approval, not Aum's."
     },
     {
       "key": "POST /assistant/practice/scan",
@@ -2056,6 +2180,61 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/{}/info",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/info",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/edit",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/edit",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/items/{}/remove",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/items/{item}/remove",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/claim",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/claim",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/claim/revoke",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/claim/revoke",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "ANY /admin/feedback",
       "surface": "route",
       "route": "/admin/feedback",
@@ -2408,6 +2587,41 @@
       "tool": "",
       "autonomy": "none",
       "note": "Changes an approved target on purpose, with a reason that is recorded."
+    },
+    {
+      "key": "POST /billing/ai-cap",
+      "surface": "form",
+      "route": "/billing/",
+      "job": "account-and-data",
+      "service": "handlers.BillingHandler",
+      "permission": "owner-admin",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner's own monthly AI spending cap (#905). Spending limits are the owner's decision, never Aum's."
+    },
+    {
+      "key": "POST /online-store/design",
+      "surface": "form",
+      "route": "POST /online-store/design",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "GET /aum/sessions",
+      "surface": "form",
+      "route": "GET /aum/sessions",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
     }
   ]
 }
