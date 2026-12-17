@@ -2587,6 +2587,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Changes an approved target on purpose, with a reason that is recorded."
+    },
+    {
+      "key": "GET /aum/sessions",
+      "surface": "form",
+      "route": "/aum/sessions",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
     }
   ]
 }

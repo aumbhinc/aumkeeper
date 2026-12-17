@@ -125,12 +125,12 @@ func TestAumSessionsPageFiltersAndEdges(t *testing.T) {
 		t.Errorf("member, blocked filter: %+v", f.gotFilter)
 	}
 	if _, body := getSessions(t, h, owner, "/aum/sessions?status=everything"); f.gotFilter.Status != "" ||
-		!strings.Contains(body, "That filter isn't available") {
+		!strings.Contains(body, "That filter isn&#39;t available") {
 		t.Errorf("unknown filter: %+v", f.gotFilter)
 	}
 	// Another person's or business's session is simply not there.
 	if code, body := getSessions(t, h, owner, "/aum/sessions?open=99"); code != http.StatusNotFound ||
-		!strings.Contains(body, "That session isn't available.") {
+		!strings.Contains(body, "That session isn&#39;t available.") {
 		t.Errorf("hidden session: %d", code)
 	}
 	f.listErr = aum.ErrDenied
