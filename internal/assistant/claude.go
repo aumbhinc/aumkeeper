@@ -10,6 +10,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
 )
 
@@ -27,7 +28,10 @@ type Claude struct {
 // NewClaude builds a Claude interpreter. apiKey empty means the SDK's own
 // credential lookup (ANTHROPIC_API_KEY, then an `ant auth login` profile).
 // model empty means DefaultModel.
-func NewClaude(apiKey, model string) *Claude {
+//
+// extra options go to the SDK client; the app passes the AI spending
+// guard's (aispend.Guard.Option, #905) so every call is metered and capped.
+func NewClaude(apiKey, model string, extra ...option.RequestOption) *Claude {
 	var opts []option.RequestOption
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
@@ -38,11 +42,13 @@ func NewClaude(apiKey, model string) *Claude {
 	if model == "" {
 		model = DefaultModel
 	}
+	opts = append(opts, extra...)
 	return &Claude{client: anthropic.NewClient(opts...), model: model}
 }
 
 // Interpret implements Interpreter.
 func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "command")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 4096,
