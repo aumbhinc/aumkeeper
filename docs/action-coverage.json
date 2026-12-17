@@ -2591,7 +2591,7 @@
     {
       "key": "GET /aum/sessions",
       "surface": "form",
-      "route": "/aum/sessions",
+      "route": "GET /aum/sessions",
       "job": "signup-to-first-sale",
       "service": "handlers.AumSessionsHandler",
       "permission": "member",
