@@ -75,6 +75,11 @@ func (c *StoreCategories) UnmarshalJSON(b []byte) error {
 		if strings.ContainsAny(n, categoryNameSep+categoryListSep) {
 			return themeError("a category name has control characters")
 		}
+		// A lone blank name would encode to an empty list and slip past
+		// Validate, so refuse it here.
+		if strings.TrimSpace(n) == "" {
+			return themeError("a category must be plain text of 1 to %d characters", MaxStoreCategoryRunes)
+		}
 	}
 	*c = CategoryChoice(j.Order, j.Hidden)
 	return nil
