@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -75,8 +76,15 @@ var studioErrors = map[string]string{
 	"version":  "That design version was not found.",
 }
 
+// studioDB is the database the Studio needs: queries plus transactions
+// for publish and restore.
+type studioDB interface {
+	repository.CommerceDB
+	Begin(context.Context) (pgx.Tx, error)
+}
+
 // NewStoreStudioHandler serves the Store Studio page.
-func NewStoreStudioHandler(db repository.CommerceDB) http.Handler {
+func NewStoreStudioHandler(db studioDB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		acct, ok := AccountFrom(r.Context())
@@ -141,7 +149,7 @@ func NewStoreStudioHandler(db repository.CommerceDB) http.Handler {
 	})
 }
 
-func studioPost(w http.ResponseWriter, r *http.Request, db repository.CommerceDB, user domain.User, ws int) {
+func studioPost(w http.ResponseWriter, r *http.Request, db studioDB, user domain.User, ws int) {
 	if !httpsec.IsSameOrigin(r) {
 		http.Error(w, "This request came from another site and was blocked.", http.StatusForbidden)
 		return
