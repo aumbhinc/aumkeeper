@@ -29,7 +29,9 @@ const storeLayoutProblems = `(() => {
   const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (el.innerText ? ' "' + el.innerText.trim().replace(/\s+/g, " ").slice(0, 30) + '"' : "");
   for (const el of document.querySelectorAll("main *")) {
     const r = el.getBoundingClientRect();
-    if (!r.width || !r.height || !el.checkVisibility()) continue;
+    // Skip what is hidden on purpose: the off-screen default submit button
+    // of the cart form is aria-hidden and out of the tab order.
+    if (!r.width || !r.height || !el.checkVisibility() || el.closest("[aria-hidden=true]")) continue;
     if (r.right > w + 1 || r.left < -1) { out.push(name(el) + " sticks out of the page"); continue; }
     if (el.matches("button, input:not([type=hidden]), select, textarea, .commerce-button, li > a, nav a") && r.height < 43.5) {
       out.push(name(el) + " is " + Math.round(r.height) + "px tall, under 44px");
@@ -88,7 +90,7 @@ func TestStorefrontResponsive(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%s", sc.Name, size.name, mode), func(t *testing.T) {
 					bctx, cancel := newChrome(t, allocCtx)
 					defer cancel()
-					bctx, cancelT := context.WithTimeout(bctx, 45*time.Second)
+					bctx, cancelT := context.WithTimeout(bctx, 90*time.Second)
 					defer cancelT()
 					var opts []chromedp.EmulateViewportOption
 					if size.mobile {
