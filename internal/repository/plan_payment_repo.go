@@ -72,8 +72,8 @@ func netPaid(ctx context.Context, tx pgx.Tx, orderID int) (int, error) {
 	return n, nil
 }
 
-// insertPayment adds one ledger row and its audit event.
-func insertPayment(ctx context.Context, tx pgx.Tx, p domain.PlanPayment, key string) (domain.PlanPayment, error) {
+// insertPlanPayment adds one ledger row and its audit event.
+func insertPlanPayment(ctx context.Context, tx pgx.Tx, p domain.PlanPayment, key string) (domain.PlanPayment, error) {
 	out, err := scanPayment(tx.QueryRow(ctx, `
 		INSERT INTO plan_payments (order_id, workspace_id, kind, amount_cents, method, reference, idempotency_key, recorded_by_email)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -107,7 +107,7 @@ func recordBalancePaid(ctx context.Context, tx pgx.Tx, o domain.PlanOrder, by st
 	if rest <= 0 {
 		return 0, nil
 	}
-	_, err = insertPayment(ctx, tx, domain.PlanPayment{OrderID: o.ID, WorkspaceID: o.WorkspaceID,
+	_, err = insertPlanPayment(ctx, tx, domain.PlanPayment{OrderID: o.ID, WorkspaceID: o.WorkspaceID,
 		Kind: domain.PlanPaymentReceived, AmountCents: rest, Method: "other", RecordedBy: by},
 		fmt.Sprintf("activate:%d", o.ID))
 	return rest, err
@@ -197,7 +197,7 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 		if in.AmountCents > due-paid {
 			return res, ErrPaymentOverBalance
 		}
-		if entry, err = insertPayment(ctx, tx, entry, in.Key); err != nil {
+		if entry, err = insertPlanPayment(ctx, tx, entry, in.Key); err != nil {
 			return res, err
 		}
 		if paid+in.AmountCents == due {
@@ -221,7 +221,7 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 			}
 			res.Reversed, res.Ended = true, ended
 		}
-		if entry, err = insertPayment(ctx, tx, entry, in.Key); err != nil {
+		if entry, err = insertPlanPayment(ctx, tx, entry, in.Key); err != nil {
 			return res, err
 		}
 
