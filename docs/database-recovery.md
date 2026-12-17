@@ -83,7 +83,7 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 
 The workflow **Restore drill (manual)** (`.github/workflows/restore-drill.yml`) runs steps 1 to 4 and 7 above without anyone typing commands. It never runs steps 5 or 6. The founder sets it up and starts it:
 
-1. Create a Fly token that can read `aumkeeper-db` and create and destroy apps in its organization. Save it as the secret `FLY_RESTORE_DRILL_TOKEN` in a GitHub environment named `restore-drill`, and add yourself as a required reviewer on that environment.
+1. Create a Fly token that can read `aumkeeper-db` and create and destroy apps in its organization. Save it as the secret `FLY_RESTORE_DRILL_TOKEN` in a GitHub environment named `restore-drill`, and add yourself as a required reviewer on that environment. Create that environment by hand before the first run: if a run creates it, GitHub makes it with no protection rules.
 2. Run the workflow in **check** mode first. It is read-only: it lists the apps, the database volume and its recent snapshots, and runs the totals query on production. It creates nothing, so it proves the token and the ssh connection work at no cost.
 3. Run it in **full** mode with the confirm text `restore aumkeeper-db-drill`. It takes a fresh snapshot, records the production totals, restores the snapshot into `aumkeeper-db-drill`, runs the same totals there, compares them and destroys the copy. The job summary shows the snapshot age, the restore duration and the two columns of totals.
 

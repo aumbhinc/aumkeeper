@@ -190,6 +190,8 @@ jobs:
       - name: "Step 3: restore the snapshot into the drill app"
         id: restore
         if: inputs.mode == 'full'
+        # A hang fails this step early, so step 7 still has time to destroy the copy.
+        timeout-minutes: 20
         env:
           SNAPSHOT: ${{ steps.snapshot.outputs.id }}
         run: |
@@ -212,6 +214,7 @@ jobs:
 
       - name: "Step 4: totals on the drill copy and compare"
         if: inputs.mode == 'full'
+        timeout-minutes: 10
         env:
           SNAP_AT: ${{ steps.snapshot.outputs.at }}
           START: ${{ steps.restore.outputs.start }}

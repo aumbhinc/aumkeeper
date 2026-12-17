@@ -64,6 +64,14 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		t.Error("destroy step must fail loudly when the drill app is still listed")
 	}
 
+	// A hang in the restore or the totals fails that step early, so the
+	// destroy step still has time to run inside the job's own limit.
+	step3 := wf[strings.Index(wf, `name: "Step 3`):strings.Index(wf, `name: "Step 4`)]
+	step4 := wf[strings.Index(wf, `name: "Step 4`):strings.Index(wf, "name: Production totals")]
+	if !strings.Contains(step3, "timeout-minutes: 20") || !strings.Contains(step4, "timeout-minutes: 10") {
+		t.Error("restore and drill totals steps need their own timeouts so cleanup is not starved")
+	}
+
 	// Refuses to start when a drill app already exists.
 	pre := wf[strings.Index(wf, "name: Preflight"):strings.Index(wf, "name: Write the totals helper")]
 	if !strings.Contains(pre, `grep -qx "$DRILL_APP"`) || !strings.Contains(pre, "already exists. Refusing") {
