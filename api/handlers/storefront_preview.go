@@ -94,6 +94,10 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 				return
 			}
 			view.Draft = true
+			if view.DraftHeroImage, err = repository.HasStudioHeroImage(r.Context(), db, ws); err != nil {
+				http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			view.applyTheme(d.Theme)
 		}
 		var buf bytes.Buffer

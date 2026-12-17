@@ -38,6 +38,10 @@ type storeStudioView struct {
 	Versions []repository.StoreVersion
 	Notice   string
 	Error    string
+	// HeroImage is whether the draft has its own hero picture (#925);
+	// HeroTargets are the places the hero button can go.
+	HeroImage   bool
+	HeroTargets []studioChoice
 }
 
 type studioChoice struct {
@@ -78,7 +82,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
@@ -131,6 +135,10 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 		view := storeStudioView{
 			Account: accountBar(acct), Store: store, Draft: draft, Versions: versions,
 			Notice: studioNotices[r.URL.Query().Get("done")], Error: studioErrors[r.URL.Query().Get("error")],
+		}
+		if err := studioHeroView(r, db, ws, &view); err != nil {
+			http.Error(w, "Store Studio is temporarily unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		theme := draft.Theme.Resolved()
 		for _, a := range domain.StoreAccents {
@@ -240,9 +248,11 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 		Accent: get("accent"),
 		Type:   get("type"),
 		Hero: domain.StoreHero{
-			Headline:   get("headline"),
-			Subline:    get("subline"),
-			HideBanner: get("hide_banner") == "1",
+			Headline:     get("headline"),
+			Subline:      get("subline"),
+			HideBanner:   get("hide_banner") == "1",
+			ButtonLabel:  get("button_label"),
+			ButtonTarget: get("button_target"),
 		},
 	}
 	if t.Accent == domain.StoreAccents[0] {
