@@ -16,7 +16,7 @@ func (c *Claude) Guide(ctx context.Context, question string, draft bool) (string
 	}
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model: anthropic.Model(c.model), MaxTokens: 400,
-		System:   []anthropic.BetaTextBlockParam{{Text: instruction}},
+		System:   []anthropic.BetaTextBlockParam{{Text: guideInstruction(ctx, instruction)}},
 		Messages: []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(question))},
 	})
 	if err != nil {
