@@ -71,7 +71,7 @@ func TestAumStepEvidenceOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
-	engine := &aumtools.Engine{Runner: &aumtools.Executor{Tools: registry, Store: execStore}, Tools: registry,
+	engine := &aumtools.Engine{Runner: &aumtools.Executor{Tools: registry, Store: execStore, Plans: plans}, Tools: registry,
 		Store: aumtools.NewPGObjectives(pool), Roles: execStore, Plans: plans}
 	h := &handlers.AumObjectivesHandler{Engine: engine}
 	mux := http.NewServeMux()
