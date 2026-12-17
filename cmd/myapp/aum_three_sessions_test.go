@@ -102,7 +102,7 @@ func TestThreeAumSessionsRunIndependently(t *testing.T) {
 	}
 	newApp := func() app {
 		execStore := aumtools.NewPGStore(pool)
-		exec := &aumtools.Executor{Tools: registry, Store: execStore}
+		exec := &aumtools.Executor{Tools: registry, Store: execStore, Plans: plans}
 		engine := &aumtools.Engine{Runner: exec, Tools: registry, Store: aumtools.NewPGObjectives(pool), Roles: execStore, Plans: plans}
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}
 		sessions := &handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}
