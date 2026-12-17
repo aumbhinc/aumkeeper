@@ -97,6 +97,8 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	base := "http://" + ln.Addr().String()
 	t.Setenv("BASE_URL", base)
+	t.Setenv("STOREFRONT_ORDERS_ENABLED", "true") // the cart and checkout screens (#897)
+	t.Setenv("CHECKOUT_SIGNING_KEY", randomHex(t, 32))
 
 	ctx := context.Background()
 	pool := isolatedPool(t, ctx, dbURL, "e2e_floating_buttons")
@@ -179,32 +181,11 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 						acts = append(acts, network.SetCookie("aumkeeper_session", sessions[sc.As]).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true))
 					}
 					acts = append(acts, chromedp.Navigate(base+sc.Path), chromedp.WaitReady("body"))
-					// Stage marks for the storefront screens, whose steps have been
-					// slow to diagnose in CI.
-					began := time.Now()
-					mark := func(stage string) chromedp.Action {
-						return chromedp.ActionFunc(func(context.Context) error {
-							if store {
-								t.Logf("%s: %s after %v", sc.Name, stage, time.Since(began).Round(time.Millisecond))
-							}
-							return nil
-						})
-					}
-					acts = append(acts, mark("loaded"))
-					if store && len(sc.Steps) > 0 {
-						// The suite's chromedp.Submit steps hang in this test, so
-						// the storefront flow is driven with requestSubmit here.
-						acts = append(acts, storeFlow(base, sc.Name)...)
-					} else {
-						acts = append(acts, sc.Steps...)
-					}
+					acts = append(acts, sc.Steps...)
 					acts = append(acts,
-						mark("steps done"),
 						chromedp.WaitReady("body"),
-						mark("ready"),
 						chromedp.Poll(`!!document.querySelector("aum-guide")?.shadowRoot?.getElementById("open")`, nil, chromedp.WithPollingTimeout(15*time.Second)),
 					)
-					acts = append(acts, mark("Aum found"))
 					if v.safe != "" {
 						acts = append(acts, chromedp.Evaluate(fmt.Sprintf(`document.body.style.setProperty("--fab-safe", %q); true`, v.safe), nil))
 					}
@@ -273,37 +254,4 @@ func TestFloatingButtonsOnPhones(t *testing.T) {
 	}
 	close(jobs)
 	wg.Wait()
-}
-
-// storeFlow puts one item in the cart and, for the later screens, goes on
-// to checkout and places a pickup order, using the page's own forms.
-func storeFlow(base, name string) []chromedp.Action {
-	send := func(js string) []chromedp.Action {
-		return []chromedp.Action{
-			chromedp.Evaluate(js, nil),
-			chromedp.Sleep(1500 * time.Millisecond),
-			chromedp.WaitReady("body"),
-		}
-	}
-	acts := send(`(() => {
-	  const i = document.querySelector("input[data-cents]");
-	  i.value = "1";
-	  (i.form || i.closest("form")).requestSubmit();
-	  return true;
-	})()`)
-	if name == "store-cart" {
-		return acts
-	}
-	acts = append(acts, chromedp.Navigate(base+"/shop/corner-shop/cart/checkout"), chromedp.WaitReady("body"))
-	if name == "store-checkout" {
-		return acts
-	}
-	return append(acts, send(`(() => {
-	  const set = (n, v) => { const i = document.querySelector("input[name=" + n + "]"); i.value = v; return i; };
-	  set("name", "Pat Example");
-	  set("email", "pat@example.test");
-	  const f = set("phone", "555-0100").form;
-	  f.requestSubmit();
-	  return true;
-	})()`)...)
 }
