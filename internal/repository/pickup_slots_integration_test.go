@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,10 +74,9 @@ func TestPickupSlotsIntegration(t *testing.T) {
 	// Monday 21 Dec 2026, 08:00 in New York.
 	now := time.Date(2026, 12, 21, 8, 0, 0, 0, ny)
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 21, h, m, 0, 0, ny) }
-	tokens := 0
+	var tokens atomic.Int64
 	order := func(s shop, slot, clock time.Time) (domain.Order, error) {
-		tokens++
-		n := strconv.Itoa(tokens)
+		n := strconv.FormatInt(tokens.Add(1), 10)
 		return CreateGuestPickup(ctx, pool, GuestPickup{
 			WorkspaceID: s.ws.ID, Slug: s.slug, Name: "Ana Lee", Email: "ana" + n + "-" + suffix + "@example.test", Phone: "555-0100",
 			Token: strings.Repeat("t", 32) + suffix + "-" + n, ExpectedCents: 400, UnitPrices: []int64{400},

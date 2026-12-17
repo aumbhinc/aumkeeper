@@ -160,7 +160,7 @@ func TestPickupSlotsCheckout(t *testing.T) {
 	}
 
 	// Choosing a time places the order, and the time is stored and shown.
-	body, quote, _ = checkout()
+	_, quote, _ = checkout()
 	code, page := place(quote, first)
 	if code != http.StatusCreated || !strings.Contains(page, "Pickup time:") {
 		t.Fatalf("order with a time: %d\n%s", code, page)
@@ -179,7 +179,7 @@ func TestPickupSlotsCheckout(t *testing.T) {
 	// The time is full now: not listed, and a direct post for it is
 	// refused with the cart kept and no second order.
 	addToCart()
-	body, quote, slots = checkout()
+	_, quote, slots = checkout()
 	for _, s := range slots {
 		if s == first {
 			t.Errorf("a full time is still offered")
