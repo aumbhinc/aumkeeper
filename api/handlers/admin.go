@@ -34,6 +34,8 @@ type AdminHandler struct {
 	Growth   func(context.Context) ([3]int64, error)
 	// Journey reports conversion by entry path (#409). Optional.
 	Journey func(context.Context) ([]growth.PathRow, error)
+	// Funnel reports the visit-to-paying funnel (#939). Optional.
+	Funnel func(context.Context) (growth.Funnel, error)
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -364,13 +366,22 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	journey := ""
+	if h.Funnel != nil {
+		f, err := h.Funnel(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth funnel:", err)
+			journey = "<p>The funnel can't be loaded right now.</p>"
+		} else {
+			journey = funnelTable(f)
+		}
+	}
 	if h.Journey != nil {
 		rows, err := h.Journey(r.Context())
 		if err != nil {
 			log.Println("❌ admin growth journey:", err)
-			journey = "<p>Entry-path numbers can't be loaded right now.</p>"
+			journey += "<p>Entry-path numbers can't be loaded right now.</p>"
 		} else {
-			journey = journeyTable(rows)
+			journey += journeyTable(rows)
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -406,6 +417,25 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 </main>
 </body>
 </html>`, counts[0], counts[1], counts[2], journey)
+}
+
+// funnelTable shows the journey from a visit to a paying business (#939),
+// each stage with the share of the stage before that reached it.
+func funnelTable(f growth.Funnel) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<h2>Funnel</h2>
+  <p>Last %d days. Visits are anonymous browser tabs. Sign-ups are people who signed up themselves, not invited teammates. Businesses, first sales and paying businesses are businesses set up in the window; paying means a paid plan was activated.</p>
+  <div class="scroll"><table>
+  <thead><tr><th scope="col">Stage</th><th scope="col">Count</th><th scope="col">Of the stage before</th></tr></thead><tbody>`, growth.ReportDays)
+	for _, s := range f.Stages() {
+		rate := "—"
+		if s.HasRate {
+			rate = fmt.Sprintf("%d%%", s.Rate)
+		}
+		fmt.Fprintf(&b, `<tr><td>%s</td><td>%d</td><td>%s</td></tr>`, html.EscapeString(s.Name), s.Count, rate)
+	}
+	b.WriteString(`</tbody></table></div>`)
+	return b.String()
 }
 
 // journeyTable shows conversion by entry path. The three groups are kept

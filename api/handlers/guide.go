@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aumkeeper/internal/assistant"
 )
 
 type GuideModel interface {
@@ -41,7 +43,8 @@ func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.Handl
 		}
 		// The route sits behind RequireFeature, which guarantees a workspace.
 		// Without one there is only the shared budget.
-		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil && perBusiness != nil {
+		acct, signedIn := AccountFrom(r.Context())
+		if signedIn && acct.Workspace != nil && perBusiness != nil {
 			if !perBusiness.Allow("ws:" + strconv.Itoa(acct.Workspace.ID)) {
 				http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 				return
@@ -53,6 +56,15 @@ func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.Handl
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		// A signed-in question is answered for the session's workspace
+		// (#900). The workspace comes from the session only; the body
+		// cannot name one. Without a workspace the model gets none.
+		if signedIn && acct.Workspace != nil && !acct.IsStore() {
+			ctx = assistant.WithWorkspaceContext(ctx, assistant.WorkspaceContext{
+				WorkspaceID: acct.Workspace.ID, Name: acct.Workspace.Name, Industry: acct.Workspace.Industry,
+				TeamSize: acct.Workspace.TeamSize, State: acct.Workspace.State, TimeZone: acct.Workspace.TimeZone, Role: acct.Role,
+			})
+		}
 		answer, err := model.Guide(ctx, input.Question, input.Draft)
 		if err != nil {
 			http.Error(w, "Guide unavailable", http.StatusServiceUnavailable)

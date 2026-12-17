@@ -162,8 +162,9 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 
 	page("workspace setup", "/onboarding", owner, "Set up your workspace")
 	setup := url.Values{"fullName": {"Jane Owner"}, "businessName": {"First Sale Shop"}, "state": {"Texas"}}
-	welcome := redirect("create workspace", post("/onboarding", setup, owner), "/dashboard?welcome=1")
-	page("owner dashboard", welcome, owner, "First Sale Shop")
+	setupStep := redirect("create workspace", post("/onboarding", setup, owner), handlers.BusinessSetupPath)
+	page("business setup", setupStep, owner, "First Sale Shop", "Where and when are you open?", `href="/dashboard?welcome=1"`)
+	page("owner dashboard", "/dashboard?welcome=1", owner, "First Sale Shop")
 	page("empty sale", "/addorder", owner, `href="/addproduct?next=order"`)
 	page("product form from sale", "/addproduct?next=order", owner, "Product name", `class="record-form product-form"`, `action="/addproduct?next=order"`, "Save and return to sale")
 	invalidProduct := post("/addproduct?next=order", url.Values{"name": {"Breakfast Tea"}}, owner)
@@ -261,7 +262,7 @@ func TestNewOwnerFirstCashSale(t *testing.T) {
 		t.Fatal("replacement link did not restore access")
 	}
 	otherSetup := url.Values{"fullName": {"Other Owner"}, "businessName": {"Second Shop"}}
-	redirect("create second workspace", post("/onboarding", otherSetup, otherOwner), "/dashboard?welcome=1")
+	redirect("create second workspace", post("/onboarding", otherSetup, otherOwner), handlers.BusinessSetupPath)
 	if rec := get(receipt, otherOwner); rec.Code != http.StatusNotFound {
 		t.Fatalf("other workspace receipt: got %d, want 404", rec.Code)
 	}

@@ -19,7 +19,7 @@
     {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
 
     <section class="commerce-card commerce-stack" aria-labelledby="draft-state">
-        <h2 id="draft-state">{{ if .Draft.Changed }}You have unpublished changes{{ else if .Draft.Revision }}Draft matches your published design{{ else }}No draft yet{{ end }}</h2>
+        <h2 id="draft-state">{{ if or .Draft.Changed .HeroImage }}You have unpublished changes{{ else if .Draft.Revision }}Draft matches your published design{{ else }}No draft yet{{ end }}</h2>
         <div class="commerce-actions">
             <a class="commerce-button commerce-secondary" href="/online-store/preview?draft=1">Preview draft</a>
             {{ if .Draft.Revision }}
@@ -62,7 +62,19 @@
             <span>Subline <span class="commerce-optional">(optional)</span></span>
             <input name="subline" maxlength="200" value="{{ .Draft.Theme.Hero.Subline }}" placeholder="Order ahead and pick up in minutes.">
         </label>
-        {{ if .Store.HasBanner }}
+        <label class="commerce-field">
+            <span>Button text <span class="commerce-optional">(optional)</span></span>
+            <input name="button_label" maxlength="24" value="{{ .Draft.Theme.Hero.ButtonLabel }}" placeholder="Shop now">
+        </label>
+        <label class="commerce-field">
+            Button goes to
+            <select name="button_target">
+                <option value=""{{ if not .Draft.Theme.Hero.ButtonTarget }} selected{{ end }}>No button</option>
+                {{ range .HeroTargets }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">A button needs both its text and where it goes. It jumps to a place on your store page.</span>
+        </label>
+        {{ if or .Store.HasBanner .HeroImage }}
         <label class="commerce-field commerce-check">
             <input type="checkbox" name="hide_banner" value="1"{{ if .Draft.Theme.Hero.HideBanner }} checked{{ end }}>
             Hide the banner picture
@@ -115,8 +127,56 @@
             {{ end }}
             <span class="commerce-muted">Products always show.</span>
         </fieldset>
+        <fieldset class="commerce-stack">
+            <legend>Store menu</legend>
+            <span class="commerce-muted">Links to your own store's pages, shown at the top of your store. Choose the order and the words. The cart and order status links appear only while online ordering is on.</span>
+            {{ range .NavRows }}
+            <div class="commerce-field">
+                <label for="nav-{{ .Page }}">{{ .Name }}</label>
+                <select id="nav-{{ .Page }}" name="nav-{{ .Page }}">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Not in menu</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+                <label for="nav-label-{{ .Page }}">Link text</label>
+                <input id="nav-label-{{ .Page }}" name="nav-label-{{ .Page }}" maxlength="24" value="{{ .Label }}">
+            </div>
+            {{ end }}
+        </fieldset>
+        {{ if .Categories }}
+        <fieldset class="commerce-stack">
+            <legend>Categories</legend>
+            {{ range .Categories }}
+            <label class="commerce-field">
+                {{ .Name }}
+                <input type="hidden" name="cat_name" value="{{ .Name }}">
+                <select name="cat_pos">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Hidden</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <span class="commerce-muted">These are your product categories. Hiding one only removes it from the category list; its products still show in the store.</span>
+        </fieldset>
+        {{ end }}
         <div class="commerce-actions"><button class="commerce-button">Save draft</button></div>
     </form>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="hero-picture">
+        <h2 id="hero-picture">Hero picture</h2>
+        {{ if .HeroImage }}
+        <img src="/online-store/design/hero-image" alt="Draft hero picture" style="display:block;width:100%;max-height:180px;object-fit:cover;border-radius:var(--radius-lg)">
+        <p class="commerce-muted">This picture is in your draft. Customers see it after you publish.</p>
+        <form method="post" action="/online-store/design/hero-image?action=remove">
+            <button class="commerce-button commerce-secondary">Remove from draft</button>
+        </form>
+        {{ else }}
+        <p class="commerce-muted">Choose a picture for the top of your store. It stays in your draft until you publish. JPEG, PNG, GIF or WebP, up to 5 MB.</p>
+        {{ end }}
+        <form method="post" enctype="multipart/form-data" action="/online-store/design/hero-image" class="commerce-stack">
+            <label class="commerce-field">{{ if .HeroImage }}Replace picture{{ else }}Picture{{ end }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required></label>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save picture to draft</button></div>
+        </form>
+    </section>
 
     <section class="commerce-card commerce-stack" aria-labelledby="history">
         <h2 id="history">Published designs</h2>

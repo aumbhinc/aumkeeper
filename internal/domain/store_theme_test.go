@@ -192,3 +192,51 @@ func TestStoreSEOFallbacks(t *testing.T) {
 		t.Error("owner text must win over fallbacks")
 	}
 }
+
+func TestStoreNav(t *testing.T) {
+	got, err := DecodeStoreTheme([]byte(`{"nav":[{"page":" cart ","label":" Basket "},{"page":"home","label":"Shop"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := NewStoreNav(StoreNavLink{"cart", "Basket"}, StoreNavLink{"home", "Shop"}); got.Nav != want {
+		t.Fatalf("got %q", got.Nav)
+	}
+	b, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := DecodeStoreTheme(b)
+	if err != nil || again != got || !again.Equal(got) {
+		t.Fatalf("round trip: %s %v", b, err)
+	}
+	if (StoreTheme{Nav: got.Nav}).Equal(StoreTheme{}) {
+		t.Error("a menu changes the look")
+	}
+	if b, _ := json.Marshal(StoreTheme{}); strings.Contains(string(b), "nav") {
+		t.Errorf("default theme stores a menu: %s", b)
+	}
+	// A label cannot smuggle in a second link.
+	if n := NewStoreNav(StoreNavLink{"home", "a\nhome\tb"}); len(n.List()) != 1 {
+		t.Errorf("label split into %d links", len(n.List()))
+	}
+}
+
+func TestStoreNavRefuses(t *testing.T) {
+	for _, raw := range []string{
+		`{"nav":[{"page":"https://evil.example/","label":"Shop"}]}`,                // a URL, not a page
+		`{"nav":[{"page":"/shop/other-shop","label":"Shop"}]}`,                     // another store
+		`{"nav":[{"page":"checkout","label":"Pay"}]}`,                              // not a menu page
+		`{"nav":[{"page":"home","label":"Shop"},{"page":"home","label":"Again"}]}`, // twice
+		`{"nav":[{"page":"home","label":""}]}`,                                     // empty label
+		`{"nav":[{"page":"home","label":"<script>"}]}`,                             // markup
+		`{"nav":[{"page":"home","label":"` + strings.Repeat("a", MaxStoreNavLabelRunes+1) + `"}]}`,
+		`{"nav":[{"page":"home","label":"Shop","href":"https://evil.example"}]}`, // unknown field
+		`{"nav":[{"page":"home","label":"a"},{"page":"cart","label":"b"},{"page":"order","label":"c"},{"page":"home","label":"d"}]}`,
+		`{"nav":"home"}`,
+		`{"nav":[{"page":"home","label":"line\u0000break"}]}`,
+	} {
+		if _, err := DecodeStoreTheme([]byte(raw)); !errors.Is(err, ErrInvalidStoreTheme) {
+			t.Errorf("%.70s: err = %v, want ErrInvalidStoreTheme", raw, err)
+		}
+	}
+}
