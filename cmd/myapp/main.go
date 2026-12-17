@@ -798,6 +798,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 	}
 	if pool != nil {
+		// Suppliers, purchase orders, deliveries, supplier bills and payments
+		// for owners and admins (#538).
+		handlers.NewPurchasingHandler(renderer, pool, config.Location()).Register(mux, protect)
+	}
+	if pool != nil {
 		// Review and confirm the tasks from a saved business plan (#413).
 		planTasks := protect(handlers.NewPlanTasksHandler(renderer, repository.New(pool)))
 		mux.Handle("GET "+handlers.PlanTasksPath, planTasks)

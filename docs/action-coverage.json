@@ -644,6 +644,54 @@
       "note": "A person counts the shelf; recording the count has no tool yet."
     },
     {
+      "key": "POST /purchasing/suppliers",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds a supplier (#538)."
+    },
+    {
+      "key": "POST /purchasing/suppliers/{}/archive",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}/archive",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Archives a supplier; open orders and bills stay (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders",
+      "surface": "form",
+      "route": "POST /purchasing/orders",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Drafts a purchase order, from the reorder list or typed lines (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders/{}",
+      "surface": "form",
+      "route": "POST /purchasing/orders/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
+    },
+    {
       "key": "POST /pricing-checks",
       "surface": "form",
       "route": "POST /pricing-checks",
