@@ -81,6 +81,22 @@
             {{ end }}
             <span class="commerce-muted">Products always show.</span>
         </fieldset>
+        {{ if .Categories }}
+        <fieldset class="commerce-stack">
+            <legend>Categories</legend>
+            {{ range .Categories }}
+            <label class="commerce-field">
+                {{ .Name }}
+                <input type="hidden" name="cat_name" value="{{ .Name }}">
+                <select name="cat_pos">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Hidden</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <span class="commerce-muted">These are your product categories. Hiding one only removes it from the category list; its products still show in the store.</span>
+        </fieldset>
+        {{ end }}
         <div class="commerce-actions"><button class="commerce-button">Save draft</button></div>
     </form>
 

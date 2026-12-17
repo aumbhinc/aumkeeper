@@ -119,6 +119,11 @@ addEventListener("pageshow", function () {
         <button class="commerce-button commerce-secondary" type="submit">Search</button>
         {{ if .Filtered }}<a class="commerce-link shop-search-clear" href="/shop/{{ .Store.Slug }}">Clear search</a>{{ end }}
     </form>
+    {{ else if gt (len .Categories) 1 }}
+    <nav class="shop-category-preview" aria-label="Categories">
+        <p class="commerce-muted">Categories customers can choose, in order:</p>
+        <ol>{{ range .Categories }}<li>{{ . }}</li>{{ end }}</ol>
+    </nav>
     {{ end }}
 {{ end }}
 {{ define "shop_products" }}

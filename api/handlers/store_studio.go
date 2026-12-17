@@ -35,9 +35,11 @@ type storeStudioView struct {
 	Accents  []studioChoice
 	Types    []studioChoice
 	Sections []studioSection
-	Versions []repository.StoreVersion
-	Notice   string
-	Error    string
+	// Categories are the store's product categories, in the draft's order.
+	Categories []studioCategory
+	Versions   []repository.StoreVersion
+	Notice     string
+	Error      string
 }
 
 type studioChoice struct {
@@ -153,6 +155,9 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 			}
 			view.Sections = append(view.Sections, studioSection{Name: s, Label: studioSectionLabels[s], Position: pos, Hideable: s != "products", Positions: positions})
 		}
+		if cats, err := repository.StoreCategories(r.Context(), db, ws); err == nil {
+			view.Categories = studioCategoryRows(cats, theme.Categories)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := commercePages.ExecuteTemplate(w, "store_studio.html", view); err != nil {
 			log.Printf("store studio render failed workspace=%d error_type=%T", ws, err)
@@ -184,6 +189,17 @@ func studioPost(w http.ResponseWriter, r *http.Request, db studioDB, user domain
 	switch r.PostForm.Get("action") {
 	case "save":
 		theme, ok := studioThemeFromForm(r.PostForm)
+		if ok {
+			var cats []string
+			if cats, err = repository.StoreCategories(ctx, db, ws); err == nil {
+				theme.Categories, ok = studioCategoriesFromForm(r.PostForm, cats)
+			}
+		}
+		if err != nil {
+			log.Printf("store studio categories failed workspace=%d error_type=%T", ws, err)
+			http.Error(w, "Store Studio is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+			return
+		}
 		if !ok {
 			back("error=invalid")
 			return

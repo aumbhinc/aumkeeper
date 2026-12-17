@@ -32,6 +32,10 @@ type StoreTheme struct {
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.
 	Sections StoreSectionOrder `json:"sections,omitempty"`
+	// Categories is the order of the store's category list and the
+	// categories left out of it (#927). Empty means every category, as
+	// products have them.
+	Categories StoreCategories `json:"categories,omitempty"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -141,6 +145,7 @@ func (t StoreTheme) trimmed() StoreTheme {
 	t.Type = strings.TrimSpace(t.Type)
 	t.Hero.Headline = strings.TrimSpace(t.Hero.Headline)
 	t.Hero.Subline = strings.TrimSpace(t.Hero.Subline)
+	t.Categories = t.Categories.trimmed()
 	if l := t.Sections.List(); l != nil {
 		for i, v := range l {
 			l[i] = strings.TrimSpace(v)
@@ -163,6 +168,9 @@ func (t StoreTheme) Validate() error {
 	}
 	if !plainStoreCopy(t.Hero.Subline, MaxStoreSublineRunes) {
 		return themeError("subline must be plain text of at most %d characters", MaxStoreSublineRunes)
+	}
+	if err := t.Categories.Validate(); err != nil {
+		return err
 	}
 	if l := t.Sections.List(); l != nil {
 		seen := map[string]bool{}
