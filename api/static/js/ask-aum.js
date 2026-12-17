@@ -304,6 +304,28 @@
     closeAum();
   };
 
+  // hold keeps Send off for the wait the provider asked for (#959).
+  let held = 0;
+  function hold(seconds) {
+    const until = Date.now() + Math.min(Math.ceil(seconds), 60) * 1000;
+    clearInterval(held);
+    const send = $("send");
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0) {
+        clearInterval(held);
+        held = 0;
+        send.disabled = false;
+        send.setAttribute("aria-label", "Send");
+        return;
+      }
+      send.disabled = true;
+      send.setAttribute("aria-label", "Send, available in " + left + " seconds");
+    };
+    tick();
+    held = setInterval(tick, 1000);
+  }
+
   async function post(url, body) {
     busy?.abort();
     const call = (busy = new AbortController());
@@ -323,7 +345,7 @@
     } finally {
       clearTimeout(timer);
       thinking.remove();
-      $("send").disabled = false;
+      $("send").disabled = !!held;
     }
   }
 
@@ -351,6 +373,7 @@
   }
 
   async function ask() {
+    if (held) return; // the provider asked us to wait (#959); Send shows it
     const text = q.value.trim();
     if (!text) return q.focus();
     q.value = "";
@@ -361,6 +384,7 @@
       const res = await post(endpoint, { text });
       const r = await res.json().catch(() => ({ kind: "error", message: "Something went wrong on our side. Try again." }));
       const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
+      if (r.retry_after > 0) hold(r.retry_after); // provider busy (#959)
       if (!r.message) p.remove();
       const extra = [...(r.links || []), ...(r.profit?.sources || [])];
       if (r.draft?.id) extra.unshift({ label: "Review and confirm", href: "/dashboard?draft=" + encodeURIComponent(r.draft.id) + "#aum" });
