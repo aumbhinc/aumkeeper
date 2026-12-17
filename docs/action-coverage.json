@@ -728,6 +728,18 @@
       "note": "Counting cash in the drawer is physical."
     },
     {
+      "key": "POST /cash-opening",
+      "surface": "form",
+      "route": "/cash-opening",
+      "job": "daily-reconciliation",
+      "service": "handlers.CashOpeningHandler",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
+    },
+    {
       "key": "ANY /executive",
       "surface": "route",
       "route": "/executive",
