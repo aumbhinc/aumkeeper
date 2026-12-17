@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -91,4 +92,53 @@ func TestPaidThroughCoversWholeMonths(t *testing.T) {
 	weekly := shop("weekly@example.com")
 	pay(weekly, domain.PlanSpecialist, 2, day(2027, 3, 1), day(2027, 3, 14))
 	pay(weekly, domain.PlanSpecialist, 1, day(2027, 3, 10), day(2027, 3, 21))
+}
+
+// A business on an in-person plan can't be deleted while the plan runs or
+// during its grace period, but once the plan has ended the owner can delete
+// the business, even though nobody changed its stored status (#542).
+func TestLapsedInPersonPlanAllowsDeletion(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE trial_emails, plan_orders, subscriptions, invitations, order_items, orders, products, customers, users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	repos := New(pool)
+	ws := newWorkspace(t, ctx, pool, "lapsing@example.com").ID
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'standard', locations = 1,
+		payment_method = 'in_person', billing_interval = 'month', unit_price_cents = 6900
+		WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		paidThrough string
+		deletes     bool
+	}{
+		{"CURRENT_DATE + 5", false}, // paid up
+		{"CURRENT_DATE - 3", false}, // past due, in the grace period
+		{"CURRENT_DATE - 20", true}, // ended
+	} {
+		if _, err := pool.Exec(ctx, "UPDATE subscriptions SET paid_through = "+c.paidThrough+" WHERE workspace_id = $1", ws); err != nil {
+			t.Fatal(err)
+		}
+		err := DeleteWorkspace(ctx, repos, ws, "lapsing@example.com")
+		if c.deletes && err != nil {
+			t.Fatalf("paid through %s: %v, want the business deleted", c.paidThrough, err)
+		}
+		if !c.deletes && !errors.Is(err, ErrPlanActive) {
+			t.Fatalf("paid through %s: %v, want ErrPlanActive", c.paidThrough, err)
+		}
+	}
+	var left int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM workspaces WHERE id = $1", ws).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("business still there: %d, %v", left, err)
+	}
 }

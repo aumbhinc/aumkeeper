@@ -156,7 +156,10 @@ func DeleteWorkspace(ctx context.Context, r *Repositories, workspaceID int, dele
 	defer tx.Rollback(ctx)
 
 	var status string
-	err = tx.QueryRow(ctx, `SELECT COALESCE(s.status, 'canceled')
+	// The plan's status as of now: an in-person plan whose paid days and
+	// grace period are over has ended, even if its stored status still
+	// says active (#542).
+	err = tx.QueryRow(ctx, `SELECT COALESCE(`+effectiveStatus("s", "NOW()")+`, 'canceled')
 		FROM workspaces w LEFT JOIN subscriptions s ON s.workspace_id = w.id
 		WHERE w.id = $1 FOR UPDATE OF w`, workspaceID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
