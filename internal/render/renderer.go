@@ -517,8 +517,18 @@ type DashboardLifecycle struct {
 	Planning bool
 }
 
+// DashboardStore summarizes the online store launch checklist.
+type DashboardStore struct {
+	Done, Total, Warnings int
+	Live, Ready           bool
+	Next, NextHint        string
+}
+
 type DashboardView struct {
-	Lifecycle        *DashboardLifecycle
+	Lifecycle *DashboardLifecycle
+	// Store is the online store's launch readiness, for owners and admins
+	// whose business has a store.
+	Store            *DashboardStore
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
 	DecisionHistory  []DashboardDecision
