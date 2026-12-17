@@ -129,7 +129,7 @@ func TestAudit547StaleFormAfterSessionMoves(t *testing.T) {
 
 	customerEdit := url.Values{"firstName": {"Edited"}, "lastName": {"ByStaleForm"}, "status": {domain.CustomerActive}}
 	stockCut := url.Values{"reason": {domain.StockCounted}, "quantity": {"3"}}
-	payment := url.Values{"amount": {"1.00"}, "method": {"cash"}}
+	payment := url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {"audit-547-stale-payment"}}
 	order := url.Values{"customer": {itoa(custA.ID)}, "orderDate": {"2026-12-06"}, "product": {itoa(prodA.ID), ""}, "quantity": {"2", ""}}
 	posts := []struct {
 		name, path string
