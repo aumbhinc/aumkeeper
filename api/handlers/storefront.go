@@ -26,6 +26,9 @@ type storefrontView struct {
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
+	// DraftHeroImage is set with Draft when the draft has its own hero
+	// picture (#925); it replaces the live banner in the draft preview.
+	DraftHeroImage bool
 	// Theme is the look to render, defaults filled in (#921); Accent is
 	// the chosen accent, "" for the default.
 	Theme  domain.StoreTheme
@@ -102,6 +105,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
+		view.Categories = store.Theme.Categories.Apply(view.Categories)
 		if view.Ordering {
 			view.Pickup = pickupFor(r, db, store)
 		}

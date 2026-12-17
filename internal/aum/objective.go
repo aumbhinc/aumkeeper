@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -57,6 +58,7 @@ const (
 // Objective statuses.
 const (
 	ObjectiveRunning   = "running"
+	ObjectivePaused    = "paused"
 	ObjectiveSucceeded = "succeeded"
 	ObjectiveFailed    = "failed"
 	ObjectiveCancelled = "cancelled"
@@ -119,6 +121,9 @@ const (
 var (
 	ErrNotAwaiting = errors.New("aum: that step is not waiting for approval")
 	ErrStale       = errors.New("aum: the task was taken over or cancelled")
+	// ErrFinished is returned for a pause or resume of a session that has
+	// already succeeded, failed or been stopped.
+	ErrFinished = errors.New("aum: that session has already finished")
 )
 
 // PlanError is a plan the person can fix; Message is shown as is.
@@ -320,6 +325,12 @@ type ObjectiveStore interface {
 	// Cancel stops the objective and returns the executor keys of the tasks
 	// that were running.
 	Cancel(ctx context.Context, workspaceID, actorID int, id int64, now time.Time) (Objective, []string, error)
+	// Pause stops new steps from starting; running steps finish. Pausing a
+	// paused objective changes nothing; a finished one is ErrFinished.
+	Pause(ctx context.Context, workspaceID, actorID int, id int64, now time.Time) (Objective, error)
+	// Resume lets a paused objective carry on. Resuming a running one
+	// changes nothing; a finished one is ErrFinished.
+	Resume(ctx context.Context, workspaceID, actorID int, id int64, now time.Time) (Objective, error)
 	Settle(ctx context.Context, workspaceID int, id int64, now time.Time) (Objective, error)
 	Open(ctx context.Context, now time.Time, limit int) ([]OpenRef, error)
 	Stats(ctx context.Context, workspaceID int) (Stats, error)
@@ -378,7 +389,10 @@ type Engine struct {
 
 	once sync.Once
 	sem  chan struct{}
-	wg   sync.WaitGroup
+	// passAt is when Run last completed a pass (unix nanoseconds), for the
+	// stalled-worker alert (#960). Zero until Run starts.
+	passAt atomic.Int64
+	wg     sync.WaitGroup
 }
 
 func (e *Engine) init() {
@@ -808,9 +822,9 @@ func (e *Engine) List(ctx context.Context, actor Actor, f ListFilter) ([]Session
 // normalize checks and clamps a filter.
 func (f ListFilter) normalize() (ListFilter, error) {
 	switch f.Status {
-	case "", ObjectiveRunning, ObjectiveSucceeded, ObjectiveFailed, ObjectiveCancelled, SessionBlocked:
+	case "", ObjectiveRunning, ObjectivePaused, ObjectiveSucceeded, ObjectiveFailed, ObjectiveCancelled, SessionBlocked:
 	default:
-		return ListFilter{}, &PlanError{Message: "Filter by running, blocked, succeeded, failed or cancelled."}
+		return ListFilter{}, &PlanError{Message: "Filter by running, paused, blocked, succeeded, failed or cancelled."}
 	}
 	f.Query = strings.TrimSpace(f.Query)
 	if len([]rune(f.Query)) > maxTitle {
@@ -877,6 +891,41 @@ func (e *Engine) Cancel(ctx context.Context, actor Actor, id int64) (Objective, 
 	return obj, tasks, err
 }
 
+// Pause holds an objective: no new step starts and steps already running
+// finish. Nothing is cancelled, so resuming continues from where it
+// stopped. The state is in the database, so a restart leaves it paused: the
+// worker only picks up running objectives. The person who submitted it, or
+// an owner or admin, may pause.
+func (e *Engine) Pause(ctx context.Context, actor Actor, id int64) (Objective, []Task, error) {
+	actor, _, _, err := e.visible(ctx, actor, id)
+	if err != nil {
+		return Objective{}, nil, err
+	}
+	obj, err := e.Store.Pause(ctx, actor.WorkspaceID, actor.UserID, id, e.now())
+	if err != nil {
+		return Objective{}, nil, err
+	}
+	_, tasks, err := e.Store.Get(ctx, actor.WorkspaceID, id)
+	return obj, tasks, err
+}
+
+// Resume carries a paused objective on. A step that was cut off while it
+// was paused is dispatched again under its executor key, so the executor's
+// record, not a second run, answers it.
+func (e *Engine) Resume(ctx context.Context, actor Actor, id int64) (Objective, []Task, error) {
+	actor, _, _, err := e.visible(ctx, actor, id)
+	if err != nil {
+		return Objective{}, nil, err
+	}
+	obj, err := e.Store.Resume(ctx, actor.WorkspaceID, actor.UserID, id, e.now())
+	if err != nil {
+		return Objective{}, nil, err
+	}
+	e.Kick(actor.WorkspaceID, id)
+	_, tasks, err := e.Store.Get(ctx, actor.WorkspaceID, id)
+	return obj, tasks, err
+}
+
 // Kick drives an objective in the background.
 func (e *Engine) Kick(workspaceID int, id int64) {
 	ctx := e.BaseContext
@@ -920,14 +969,32 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
+	e.passAt.Store(e.now().UnixNano()) // a first pass that hangs still counts as a stall
 	for {
-		if _, err := e.ResumeOpen(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("⚠️ aum objectives: resume: %v", err)
+		if _, err := e.ResumeOpen(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("⚠️ aum objectives: resume: %v", err)
+			}
+		} else {
+			e.passAt.Store(e.now().UnixNano())
 		}
 		if err := e.sleep(ctx, interval); err != nil {
 			return
 		}
 	}
+}
+
+// LastPass is when Run last completed a pass without error, or when it
+// started if none has completed yet. The zero time means Run has not
+// started. A pass that fails (the database is down) does not count, so the
+// stalled-worker alert (#960) also catches a worker that is running but
+// cannot work.
+func (e *Engine) LastPass() time.Time {
+	n := e.passAt.Load()
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
 }
 
 // Drive carries one objective as far as it can go now: it claims the next
@@ -990,6 +1057,9 @@ func (e *Engine) Drive(ctx context.Context, workspaceID int, id int64) error {
 	return err
 }
 
+// msgNotAllowed is stored on a step whose requester may no longer run it.
+const msgNotAllowed = "This business or person is no longer allowed to run that step."
+
 // runTask runs one claimed task through the executor and stores what came
 // of it. When the context ends first it stores nothing: the claim lapses
 // and the task is dispatched again, and the executor's record decides
@@ -1021,6 +1091,22 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 		}
 		return
 	}
+	// Only members run objectives, so the person who submitted it must
+	// still be one now (#914). Someone who has left the team does not
+	// carry a queued step on under a specialist's grant, live or revoked:
+	// the executor alone would let a grant naming the tool through.
+	if _, err := e.member(ctx, actor); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, ErrDenied) {
+			fail(msgNotAllowed)
+			return
+		}
+		log.Printf("⚠️ aum objective %d task %s: checking membership: %v", t.ObjectiveID, t.Ref, err)
+		retry(msgInternal)
+		return
+	}
 	// The plan is checked when the step runs, not only when the objective
 	// was submitted (#641).
 	if e.Plans == nil {
@@ -1048,6 +1134,10 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 	switch {
 	case errors.Is(err, ErrInProgress):
 		finish(Outcome{Kind: OutcomeRelease, NotBefore: e.now().Add(e.retryDelay(1))})
+		return
+	case errors.Is(err, ErrNotEntitled):
+		// The plan ended between the check above and the executor's own.
+		fail(msgPlanRemoved)
 		return
 	case errors.Is(err, ErrDenied):
 		fail("This business or person is no longer allowed to run that step.")

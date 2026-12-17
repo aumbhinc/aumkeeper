@@ -100,7 +100,7 @@ func (c *Claude) InvoicePhoto(ctx context.Context, img domain.ProductImage) (Inv
 		)},
 	})
 	if err != nil {
-		return InvoicePhotoDraft{}, err
+		return InvoicePhotoDraft{}, noteProviderError(err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonRefusal {
 		return InvoicePhotoDraft{}, ErrUnreadable

@@ -492,7 +492,7 @@ func (s *PGObjectives) Cancel(ctx context.Context, ws, actorID int, id int64, no
 	if err != nil {
 		return Objective{}, nil, err
 	}
-	if o.Status != ObjectiveRunning {
+	if o.Status != ObjectiveRunning && o.Status != ObjectivePaused {
 		return o, nil, tx.Commit(ctx)
 	}
 	running, err := refsOf(ctx, tx, `SELECT ref FROM aum_objective_tasks
@@ -517,6 +517,54 @@ func (s *PGObjectives) Cancel(ctx context.Context, ws, actorID int, id int64, no
 		keys[i] = ExecKey(id, ref)
 	}
 	return o, keys, tx.Commit(ctx)
+}
+
+// Pause implements ObjectiveStore. Claim and Settle act only on a running
+// objective, so once the row says paused nothing new is dispatched, whatever
+// worker asks; tasks already running keep their leases and store their
+// results through Complete.
+func (s *PGObjectives) Pause(ctx context.Context, ws, actorID int, id int64, now time.Time) (Objective, error) {
+	return s.moveObjective(ctx, ws, actorID, id, now, ObjectiveRunning, ObjectivePaused, "paused")
+}
+
+// Resume implements ObjectiveStore.
+func (s *PGObjectives) Resume(ctx context.Context, ws, actorID int, id int64, now time.Time) (Objective, error) {
+	return s.moveObjective(ctx, ws, actorID, id, now, ObjectivePaused, ObjectiveRunning, "resumed")
+}
+
+// moveObjective changes a running objective to paused or back, under its
+// row lock. An objective already in the target state is returned as it is.
+func (s *PGObjectives) moveObjective(ctx context.Context, ws, actorID int, id int64, now time.Time, from, to, event string) (Objective, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return Objective{}, err
+	}
+	defer tx.Rollback(ctx)
+	o, err := lockObjective(ctx, tx, ws, id)
+	if err != nil {
+		return Objective{}, err
+	}
+	switch o.Status {
+	case to:
+		return o, tx.Commit(ctx)
+	case from:
+	default:
+		return Objective{}, ErrFinished
+	}
+	bump := 0
+	if to == ObjectivePaused {
+		// Stepping in to hold a session counts as an intervention.
+		bump = 1
+	}
+	o, err = scanObjective(tx.QueryRow(ctx, `UPDATE aum_objectives SET status = $3, interventions = interventions + $4,
+		updated_at = $5 WHERE workspace_id = $1 AND id = $2 RETURNING `+objColumns, ws, id, to, bump, now))
+	if err != nil {
+		return Objective{}, err
+	}
+	if err := objEvent(ctx, tx, ws, id, actorID, "", event, ""); err != nil {
+		return Objective{}, err
+	}
+	return o, tx.Commit(ctx)
 }
 
 // Settle implements ObjectiveStore.

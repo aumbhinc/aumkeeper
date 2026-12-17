@@ -15,6 +15,10 @@ func TestPhotoDraftAccessAndUpload(t *testing.T) {
 	owner := assistantAccount(7, domain.RoleOwner)
 	store := owner
 	store.StoreStaffID = 1
+	member := assistantAccount(7, domain.RoleMember)
+	// Signed in with the workspace but no member role, as support access
+	// or a specialist would be (#962).
+	nonMember := assistantAccount(7, "")
 	calls := 0
 	h := ProductPhotoHandler(func(_ context.Context, img domain.ProductImage) (map[string]string, error) {
 		calls++
@@ -28,7 +32,8 @@ func TestPhotoDraftAccessAndUpload(t *testing.T) {
 		valid   bool
 		want    int
 	}{
-		{domain.Account{}, true, 403}, {store, true, 403}, {owner, false, 400}, {owner, true, 200},
+		{domain.Account{}, true, 403}, {store, true, 403}, {nonMember, true, 403},
+		{owner, false, 400}, {owner, true, 200}, {member, true, 200},
 	} {
 		var b bytes.Buffer
 		m := multipart.NewWriter(&b)
@@ -54,7 +59,7 @@ func TestPhotoDraftAccessAndUpload(t *testing.T) {
 			t.Fatalf("got %d, want %d", w.Code, tc.want)
 		}
 	}
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatalf("model calls %d", calls)
 	}
 }

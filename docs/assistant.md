@@ -154,3 +154,13 @@ Every model call (command bar, photos, field guide, website helper, and the sess
 Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
 
 When a business reaches its cap, the command bar says so and does not offer a retry. The website helper falls back to its no-AI answers. Everything done by hand keeps working.
+
+## Saved conversations (#903)
+
+`internal/aum/conversation` stores a person's Ask Aum conversations in `aum_conversations` and `aum_conversation_messages`. It is storage only; the Ask Aum handlers start saving once signed-in routing (#900) lands.
+
+- A conversation belongs to one person in one business, both taken from the session. Every list, read, append and delete is filtered by both, so another person's id, in the same business or another, is not found and nothing changes. The same person's conversations in their other businesses stay separate.
+- Messages carry the business and the person and reference the conversation through both, so the database itself refuses a message filed under someone else's conversation.
+- A conversation's rows reference the person's membership: removing the person from the business, deleting the person, or deleting the business deletes their conversations there.
+- Limits: titles up to 120 characters (cut), messages 1 to 12,000 characters with the role `user` or `assistant`, 200 messages per conversation, 200 conversations per person per business.
+- Retention: `PurgeExpired` removes conversations with no activity for 90 days (`DefaultRetention`), oldest first, in batches of 500. A person can delete one conversation or all of theirs in the business.

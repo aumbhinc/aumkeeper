@@ -9,6 +9,8 @@ type AumSessionsView struct {
 	Unavailable bool
 	// Error is a message about the filter the person chose.
 	Error string
+	// Notice confirms what the person just did.
+	Notice string
 	// Status and Query are the filter in use.
 	Status, Query string
 	// Filters are the status choices, in order.
@@ -21,6 +23,16 @@ type AumSessionsView struct {
 	AllOfBusiness bool
 	// Open is the session being shown, if any.
 	Open *AumSessionDetail
+	// New is the new-session form; nil when sessions can't be started.
+	New *AumNewSession
+}
+
+// AumNewSession is the form that starts a session from plain words (#969).
+type AumNewSession struct {
+	Key       string
+	Job       string
+	Error     string
+	MaxLength int
 }
 
 // AumSessionFilter is one status choice in the sidebar.
@@ -46,6 +58,22 @@ type AumSessionDetail struct {
 	AumSessionRow
 	Finished *time.Time
 	Steps    []AumSessionStep
+	// Live is true while the session runs; the page then checks for
+	// changes. Signature is the state it was rendered with.
+	Live      bool
+	Signature string
+	// Trail is the session's audit trail, oldest first.
+	Trail            []AumSessionEvent
+	TrailUnavailable bool
+}
+
+// AumSessionEvent is one entry of a session's audit trail.
+type AumSessionEvent struct {
+	At       time.Time
+	Step     string
+	Label    string
+	Detail   string
+	ByPerson bool
 }
 
 // AumSessionStep is one step of the open session.
