@@ -33,6 +33,7 @@ type storeStudioView struct {
 	Store    repository.Storefront
 	Draft    repository.StudioDraft
 	Accents  []studioChoice
+	Types    []studioChoice
 	Sections []studioSection
 	Versions []repository.StoreVersion
 	Notice   string
@@ -56,6 +57,13 @@ type studioSection struct {
 var studioAccentLabels = map[string]string{
 	"navy": "Navy (standard)", "pomegranate": "Pomegranate", "forest": "Forest",
 	"plum": "Plum", "teal": "Teal", "charcoal": "Charcoal",
+}
+
+// studioTypeLabels name the approved type scales (#924). Stores always use
+// the device's system font (docs/type-and-layout.md); a scale changes text
+// size and headings only, never the font, and never loads one.
+var studioTypeLabels = map[string]string{
+	"standard": "Standard", "large": "Large (easier to read)", "compact": "Compact (smaller headings, more on screen)",
 }
 
 var studioSectionLabels = map[string]string{
@@ -127,6 +135,9 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 		theme := draft.Theme.Resolved()
 		for _, a := range domain.StoreAccents {
 			view.Accents = append(view.Accents, studioChoice{Value: a, Label: studioAccentLabels[a], Selected: a == theme.Accent})
+		}
+		for _, ty := range domain.StoreTypeScales {
+			view.Types = append(view.Types, studioChoice{Value: ty, Label: studioTypeLabels[ty], Selected: ty == theme.Type})
 		}
 		order := theme.Sections.List()
 		positions := make([]int, len(domain.StoreSections))
@@ -227,6 +238,7 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	}
 	t := domain.StoreTheme{
 		Accent: get("accent"),
+		Type:   get("type"),
 		Hero: domain.StoreHero{
 			Headline:   get("headline"),
 			Subline:    get("subline"),
@@ -235,6 +247,9 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	}
 	if t.Accent == domain.StoreAccents[0] {
 		t.Accent = "" // the default stays unset
+	}
+	if t.Type == domain.StoreTypeScales[0] {
+		t.Type = ""
 	}
 	type placed struct {
 		name     string

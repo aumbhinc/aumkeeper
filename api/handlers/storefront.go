@@ -30,6 +30,8 @@ type storefrontView struct {
 	// the chosen accent, "" for the default.
 	Theme  domain.StoreTheme
 	Accent string
+	// TypeScale is the chosen type scale (#924), "" for the standard one.
+	TypeScale string
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
 	BrandBase string
@@ -159,4 +161,8 @@ func NewPublicPhotoHandler(db repository.CommerceDB) http.Handler {
 func (v *storefrontView) applyTheme(t domain.StoreTheme) {
 	v.Theme = t.Resolved()
 	v.Accent = t.Accent
+	v.TypeScale = t.Type
+	if v.TypeScale == domain.StoreTypeScales[0] {
+		v.TypeScale = ""
+	}
 }
