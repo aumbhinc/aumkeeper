@@ -1006,6 +1006,10 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 	case errors.Is(err, ErrInProgress):
 		finish(Outcome{Kind: OutcomeRelease, NotBefore: e.now().Add(e.retryDelay(1))})
 		return
+	case errors.Is(err, ErrNotEntitled):
+		// The plan ended between the check above and the executor's own.
+		fail(msgPlanRemoved)
+		return
 	case errors.Is(err, ErrDenied):
 		fail("This business or person is no longer allowed to run that step.")
 		return
