@@ -350,6 +350,40 @@ func (m *memStore) Open(_ context.Context, now time.Time, limit int) ([]OpenRef,
 
 func (m *memStore) Stats(context.Context, int) (Stats, error) { return Stats{}, nil }
 
+func (m *memStore) List(_ context.Context, ws int, f ListFilter) ([]Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Session
+	for id := m.next; id > 0; id-- {
+		o := m.objs[id]
+		if o == nil || o.WorkspaceID != ws || (f.RequestedBy != 0 && o.RequestedBy != f.RequestedBy) ||
+			(f.Before != 0 && id >= f.Before) || !strings.Contains(strings.ToLower(o.Title), strings.ToLower(f.Query)) {
+			continue
+		}
+		row := Session{Objective: *o, StepsTotal: len(m.tasks[id])}
+		for _, t := range m.tasks[id] {
+			if t.Status == TaskSucceeded {
+				row.StepsDone++
+			}
+			if t.Status == TaskAwaitingApproval && o.Status == ObjectiveRunning {
+				row.Blocked = true
+			}
+		}
+		switch {
+		case f.Status == "":
+		case f.Status == SessionBlocked && !row.Blocked,
+			f.Status == ObjectiveRunning && (o.Status != ObjectiveRunning || row.Blocked),
+			f.Status != SessionBlocked && f.Status != ObjectiveRunning && o.Status != f.Status:
+			continue
+		}
+		out = append(out, row)
+		if len(out) == f.Limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) status(t *testing.T, id int64, ref string) string {
 	t.Helper()
 	m.mu.Lock()
@@ -1114,4 +1148,20 @@ func TestPlanCheckedWhenEachStepRuns(t *testing.T) {
 			t.Errorf("objective %s, ran %d", obj.Status, r.runner.ran(ExecKey(obj.ID, "one")))
 		}
 	})
+}
+
+// ListFilter.normalize clamps and checks without a database (#949).
+func TestListFilterNormalize(t *testing.T) {
+	f, err := ListFilter{Limit: 500, Before: -3, Query: "  tea  ", Status: SessionBlocked}.normalize()
+	if err != nil || f.Limit != MaxListLimit || f.Before != 0 || f.Query != "tea" {
+		t.Errorf("got %+v, %v", f, err)
+	}
+	if f, _ := (ListFilter{}).normalize(); f.Limit != DefaultListLimit {
+		t.Errorf("default limit %d", f.Limit)
+	}
+	for _, bad := range []string{"paused", "RUNNING", "all"} {
+		if _, err := (ListFilter{Status: bad}).normalize(); err == nil {
+			t.Errorf("status %q accepted", bad)
+		}
+	}
 }

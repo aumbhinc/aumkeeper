@@ -110,6 +110,8 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// AumSessions is the Aum sessions page (#950).
+	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
@@ -525,7 +527,9 @@ type DashboardStore struct {
 }
 
 type DashboardView struct {
-	Lifecycle *DashboardLifecycle
+	// BusinessSetUp is set when the workspace has its time zone (#940).
+	BusinessSetUp bool
+	Lifecycle     *DashboardLifecycle
 	// Store is the online store's launch readiness, for owners and admins
 	// whose business has a store.
 	Store            *DashboardStore

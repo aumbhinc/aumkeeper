@@ -75,6 +75,7 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Joined = r.URL.Query().Get("joined") == "1"
 		data.Account.SaveBlocked = data.Account.PlanEnded && r.URL.Query().Get("plan") == "ended"
 		data.Dashboard.CanManage = acct.CanManageTeam()
+		data.Dashboard.BusinessSetUp = acct.Workspace != nil && acct.Workspace.TimeZone != ""
 		if h.PickupAlerts && data.Dashboard.CanManage {
 			data.Dashboard.PickupAlertWorkspace = workspaceID(r)
 		}
@@ -257,12 +258,14 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	}
 
 	if v.CanManage {
+		// The path to a paying business (#940): each step ticks from the
+		// business's own records, and the card hides once all are done.
 		v.Setup = []render.SetupStep{
-			{Label: "Add a product", Href: "/addproduct", Done: c.Products > 0},
-			{Label: "Add a customer", Href: "/addcustomer", Done: c.Customers > 0},
-			{Label: "Create your first order", Href: "/addorder", Done: c.Orders > 0},
-			{Label: "Add a staff member", Href: "/addstaff", Done: c.Staff > 0},
-			{Label: "Invite a manager or partner", Href: "/team", Done: c.Members > 1 || c.PendingInvites > 0},
+			{Label: "Set your business time zone", Href: "/data", Done: v.BusinessSetUp,
+				Hint: "So sales, reports and pickup times use your local day."},
+			{Label: "Add a product", Href: "/addproduct?next=order", Done: c.Products > 0},
+			{Label: "Make your first sale", Href: "/addorder", Done: c.Orders > 0},
+			{Label: "Publish your online store", Href: "/online-store", Done: c.HasPublishedStore},
 		}
 	} else {
 		v.Setup = []render.SetupStep{
