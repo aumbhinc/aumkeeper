@@ -14,6 +14,7 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Staff roles | Staff cannot manage billing, roles, sensitive costs or payroll without permission |
 | Public commerce | Disabled storefronts and unpublished products cannot be accessed; cart cannot cross tenants |
 | Store Studio drafts | A draft is keyed by the session's workspace only; it is never shown on the live store or to another workspace until published (`TestStudioDraftIsPrivateAndValidated`) |
+| Store Studio publishing | Publish binds to the reviewed draft revision; versions and rollback are scoped to the session's workspace; publish and rollback never change products, stock or orders (`TestStorefrontPublishAndRollback`) |
 | Sessions and invites | Expired/replayed tokens and unauthorized workspace switching fail closed |
 | Platform admin | Ordinary tenant owners cannot access platform administration or CSV exports |
 | Billing webhook | Invalid signatures and replayed events cannot alter entitlements |
