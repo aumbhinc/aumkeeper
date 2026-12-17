@@ -50,15 +50,22 @@
 {{ end }}
 
 {{ define "pickup_location" }}
-{{ if or .Address .Phone .Instructions }}
+{{/* Always shown (issue 896): a customer must know where to collect an order.
+     A store still on pickup without a public address (kept on by issue 520 so
+     existing stores are not taken offline) says so plainly and points to
+     its public contact details; private business records are never used. */}}
 <section class="commerce-card commerce-stack" aria-label="Pickup details">
     <h2>Pickup details</h2>
-    {{ with .Address }}<address style="white-space:pre-line;font-style:normal">{{ . }}</address>{{ end }}
+    {{ if .Address }}
+    <address style="white-space:pre-line;font-style:normal">{{ .Address }}</address>
     {{ with .DirectionsURL }}<a class="commerce-link" href="{{ . }}">Get directions</a>{{ end }}
+    {{ else }}
+    <p class="commerce-description" data-pickup-address-missing>Pick up from {{ with .StoreName }}{{ . }}{{ else }}the store{{ end }}. The store hasn’t posted its pickup address online yet{{ if or .Phone .ContactEmail }}, so check with them where to go before you set off{{ end }}.</p>
+    {{ end }}
     {{ with .Instructions }}<p class="commerce-description">{{ . }}</p>{{ end }}
     {{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">Call {{ . }}</a>{{ end }}
+    {{ if not .Address }}{{ with .ContactEmail }}<a class="commerce-link" href="mailto:{{ . }}">Email {{ . }}</a>{{ end }}{{ end }}
 </section>
-{{ end }}
 {{ end }}
 
 {{ define "pickup_hours" }}
