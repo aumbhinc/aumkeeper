@@ -181,6 +181,43 @@ type Task struct {
 	Output      json.RawMessage `json:"output,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	Verified    bool            `json:"verified"`
+	// Evidence is what the step reported it checked, kept when it
+	// succeeded (#918); for an approval step, the approval itself. Verified
+	// is the engine's record that the executor accepted the result; what a
+	// person is shown is Verification, which needs evidence.
+	Evidence []Evidence `json:"evidence"`
+}
+
+// Verification says how the step's result was checked: VerificationChecked
+// only when it succeeded with evidence; VerificationNone when it succeeded
+// but reported nothing it checked; VerificationNotDone otherwise.
+func (t Task) Verification() string {
+	switch {
+	case t.Status != TaskSucceeded:
+		return VerificationNotDone
+	case t.Verified && len(t.Evidence) > 0:
+		return VerificationChecked
+	default:
+		return VerificationNone
+	}
+}
+
+// MarshalJSON shows a step as verified only when it has evidence (#918): a
+// step that ran and checked nothing reads "verified": false and
+// "verification": "nothing_verified", never as verified.
+func (t Task) MarshalJSON() ([]byte, error) {
+	type plain Task
+	v := t.Verification()
+	ev := t.Evidence
+	if ev == nil {
+		ev = []Evidence{}
+	}
+	return json.Marshal(struct {
+		plain
+		Verified     bool       `json:"verified"`
+		Verification string     `json:"verification"`
+		Evidence     []Evidence `json:"evidence"`
+	}{plain(t), v == VerificationChecked, v, ev})
 }
 
 // ExecKey is the executor's idempotency key for the task.
@@ -199,6 +236,9 @@ type Event struct {
 	Event     string    `json:"event"`
 	Detail    string    `json:"detail,omitempty"`
 	CreatedAt time.Time `json:"at"`
+	// Evidence is what a step reported it checked, on the line that
+	// records it succeeding or being approved (#918).
+	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
 // Stats is how objectives are doing in one business.
@@ -249,6 +289,8 @@ type Outcome struct {
 	Verified  bool
 	Error     string
 	NotBefore time.Time
+	// Evidence is what the step reported it checked; kept only on success.
+	Evidence []Evidence
 }
 
 // OpenRef names an objective that has work to do now.
@@ -1114,7 +1156,7 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 			fail(msgUnverified)
 			return
 		}
-		finish(Outcome{Kind: OutcomeSucceeded, Output: res.Output, Verified: true})
+		finish(Outcome{Kind: OutcomeSucceeded, Output: res.Output, Verified: true, Evidence: res.Evidence})
 	case StatusFailed:
 		if res.Retryable {
 			retry(res.Error)
