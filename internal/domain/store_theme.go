@@ -29,7 +29,7 @@ type StoreTheme struct {
 	// Hero is the top of the store page.
 	Hero StoreHero `json:"hero"`
 	// SEO is the search title and description of the store page (#928).
-	SEO StoreSEO `json:"seo"`
+	SEO StoreSEO `json:"seo,omitzero"`
 	// Sections is the order of the page's sections, from StoreSections.
 	// Empty means DefaultStoreSections. A section left out is hidden, but
 	// the product list can never be hidden.

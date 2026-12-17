@@ -38,13 +38,13 @@ func TestStorefrontSEOFallbacks(t *testing.T) {
 }
 
 func TestStorefrontSEOOwnTextIsEscaped(t *testing.T) {
-	v := storefrontView{Store: repository.Storefront{DisplayName: "Mi Tienda", Description: "Other"}}
+	v := storefrontView{Store: repository.Storefront{DisplayName: "Mi Tienda", Description: "Fallback blurb zq"}}
 	v.applyTheme(domain.StoreTheme{SEO: domain.StoreSEO{
 		Title:       `Tamales & "atole"`,
 		Description: `Order ahead & pick up. It's fresh.`,
 	}})
 	page := renderStorefront(t, v)
-	if strings.Contains(page, "Mi Tienda | Online store") || strings.Contains(page, "Other") {
+	if strings.Contains(page, "Mi Tienda | Online store") || strings.Contains(page, "Fallback blurb zq") {
 		t.Error("the owner's text must replace the fallbacks")
 	}
 	if !strings.Contains(page, "<title>Tamales &amp; &#34;atole&#34;</title>") {
