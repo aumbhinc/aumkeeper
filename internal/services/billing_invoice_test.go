@@ -51,7 +51,8 @@ func TestPlaceOrderSendsInvoice(t *testing.T) {
 		amount, covers string
 	}{
 		{"monthly Intelligent", domain.PlanStandard, 1, false, "$69.00", "1 month"},
-		{"first-year offer", domain.PlanStandard, 1, true, "$69.00", "the first 12 months"},
+		// The first-year offer is retired: even an eligible workspace is billed monthly.
+		{"offer-eligible workspace", domain.PlanStandard, 1, true, "$69.00", "1 month"},
 		{"weekly Specialist, two locations", domain.PlanSpecialist, 2, false, "$1,380.00", "1 week"},
 	}
 	for _, tc := range cases {

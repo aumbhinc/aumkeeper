@@ -469,10 +469,10 @@ func (s *BillingService) PlaceOrder(ctx context.Context, acct domain.Account, in
 		WorkspaceID: acct.Workspace.ID, Plan: plan.Key, Locations: locations, Rate: plan.Rate,
 		ContactName: name, ContactPhone: phone, Notes: notes,
 		CreatedBy: acct.User.ID, CreatedByEmail: acct.User.Email,
-		// A first Standard order buys the first year for a one-time fee;
-		// the repository places a normal monthly order for a business that
-		// already paid.
-		LaunchOffer: plan.Key == domain.PlanStandard,
+		// The first-year launch offer is retired (founder, 16 Dec 2026, #690):
+		// every new order is billed per period from the first one. Orders
+		// already placed or paid on the offer keep their terms.
+		LaunchOffer: false,
 	})
 	if errors.Is(err, repository.ErrOrderPending) {
 		return domain.PlanOrder{}, ErrOrderPending
