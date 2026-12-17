@@ -21,6 +21,7 @@ import (
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
+	"aumkeeper/internal/aum/conversation"
 	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
@@ -176,6 +177,9 @@ func main() {
 				go stall.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
+			// Saved Ask Aum conversations idle past their retention are
+			// purged hourly (#903).
+			go conversation.NewStore(pool).RunRetention(ctx, time.Hour, conversation.DefaultRetention)
 
 			// Automatic overdue invoice reminders for businesses that turn
 			// them on (#64), checked hourly; each goes out once.
@@ -625,6 +629,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("POST "+handlers.DashboardLifecyclePath, dashboardHandler)
 	if pool != nil {
 		mux.Handle("POST /owner-decisions/{id}", protect(handlers.NewOwnerDecisionHandler(repository.NewOwnerDecisionRepository(repository.New(pool)))))
+		supportAccess := protect(handlers.NewSupportAccessHandler(pool))
+		mux.Handle("GET /support-access", supportAccess)
+		mux.Handle("POST /support-access/grant", supportAccess)
+		mux.Handle("POST /support-access/revoke", supportAccess)
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)
@@ -645,6 +653,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		studio := protect(handlers.NewStoreStudioHandler(pool))
 		mux.Handle("GET /online-store/design", studio)
 		mux.Handle("POST /online-store/design", studio)
+		// The draft hero picture (#925).
+		heroImage := protect(handlers.NewStoreStudioHeroImageHandler(pool))
+		mux.Handle("GET /online-store/design/hero-image", heroImage)
+		mux.Handle("POST /online-store/design/hero-image", heroImage)
 	} else {
 		mux.HandleFunc("GET /online-store", dbUnavailable)
 		mux.HandleFunc("POST /online-store", dbUnavailable)

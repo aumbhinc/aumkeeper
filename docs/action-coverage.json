@@ -236,6 +236,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /support-access/grant",
+      "surface": "route",
+      "route": "POST /support-access/grant",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
+      "key": "POST /support-access/revoke",
+      "surface": "route",
+      "route": "POST /support-access/revoke",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
       "key": "POST /onboarding",
       "surface": "form",
       "route": "/onboarding",
@@ -2705,6 +2729,18 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /online-store/design/hero-image",
+      "surface": "form",
+      "route": "POST /online-store/design/hero-image",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Store Studio hero picture (#925): upload or remove, draft only."
     },
     {
       "key": "GET /aum/sessions",

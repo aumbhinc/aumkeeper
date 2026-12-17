@@ -53,7 +53,8 @@ func newClaimEnv(t *testing.T) *claimEnv {
 	claim := NewOwnerClaimHandler(svc, "https://claim.example.test", false)
 	mux := http.NewServeMux()
 	for _, p := range []string{"GET /admin/prospects", "POST /admin/prospects", "POST /admin/prospects/{id}/import-delfina",
-		"GET /admin/prospects/{id}/preview", "GET /admin/prospects/{id}/edit", "POST /admin/prospects/{id}/claim", "POST /admin/prospects/{id}/claim/revoke"} {
+		"GET /admin/prospects/{id}/preview", "GET /admin/prospects/{id}/edit", "POST /admin/prospects/{id}/claim", "POST /admin/prospects/{id}/claim/revoke",
+		"POST /admin/prospects/{id}/info", "POST /admin/prospects/{id}/items/{item}/edit", "POST /admin/prospects/{id}/items/{item}/remove"} {
 		mux.Handle(p, admin)
 	}
 	mux.Handle("GET /claim/{token}", claim)
