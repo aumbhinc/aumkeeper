@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
@@ -265,6 +267,14 @@ func TestProviderFailures(t *testing.T) {
 	t.Run("provider error", func(t *testing.T) {
 		got := router(&fakeModel{err: errors.New("503 overloaded")}, twoShops()).Route(context.Background(), owner, Command{Text: "sell a green tea"})
 		if got.Kind != KindError || !got.Retry {
+			t.Fatalf("got %+v", got)
+		}
+	})
+	t.Run("over the AI allowance", func(t *testing.T) {
+		// The spending guard's refusal (#905) arrives wrapped by the SDK.
+		limit := fmt.Errorf("POST /v1/messages: %w", &aispend.LimitError{Message: "This business has used its AI allowance for this month."})
+		got := router(&fakeModel{err: limit}, twoShops()).Route(context.Background(), owner, Command{Text: "sell a green tea"})
+		if got.Kind != KindError || got.Retry || got.Message != "This business has used its AI allowance for this month." {
 			t.Fatalf("got %+v", got)
 		}
 	})
