@@ -889,7 +889,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			log.Fatalf("aum tool registry: %v", err)
 		}
 		execStore := aumtools.NewPGStore(pool)
-		executor := &aumtools.Executor{Tools: tools, Store: execStore}
+		// The plan is read from the database at every dispatch (#911), not
+		// only by the route's middleware: objectives and replays go through
+		// the executor too.
+		aumPlans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents}
+		executor := &aumtools.Executor{Tools: tools, Store: execStore, Plans: aumPlans}
 		assistantHandler.Exec = executor
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
@@ -907,7 +911,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// includes Aum.
 		engine := &aumtools.Engine{
 			Runner: executor, Tools: tools, Store: aumtools.NewPGObjectives(pool), Roles: execStore,
-			Plans: services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents},
+			Plans: aumPlans,
 		}
 		aumEngine.Store(engine)
 		objectives := &handlers.AumObjectivesHandler{Engine: engine}

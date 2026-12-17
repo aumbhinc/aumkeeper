@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -100,6 +101,11 @@ type Store interface {
 type Executor struct {
 	Tools *Registry
 	Store Store
+	// Plans says whether the business's plan includes Aum. It is asked at
+	// every dispatch, after the person's membership and role (#911), so a
+	// downgrade or the end of the complimentary month stops the next run
+	// whichever route asked for it. Nil refuses every run (fail closed).
+	Plans PlanCheck
 	// Lease bounds one run; a run is cancelled when its lease ends, and
 	// another request may then take over. Zero means DefaultLease.
 	Lease time.Duration
@@ -151,21 +157,9 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 		return Result{}, ErrBadKey
 	}
 	now := e.now()
-	actor, grant, err := e.member(ctx, actor, name, now)
+	actor, grant, err := e.dispatch(ctx, actor, tool, now)
 	if err != nil {
 		return Result{}, err
-	}
-	switch {
-	case grant > 0:
-		// A specialist: the owner's grant named this tool, and the tool
-		// accepts specialists. Role checks meant for members don't apply.
-		if !tool.Specialists {
-			return Result{}, ErrDenied
-		}
-	default:
-		if err := tool.Authorize(ctx, actor); err != nil {
-			return Result{}, ErrDenied
-		}
 	}
 	canon, err := canonical(input)
 	if err != nil {
@@ -293,6 +287,57 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 		return Result{}, ErrNotFound
 	}
 	return result(exec), nil
+}
+
+// dispatch is the policy every run passes, read fresh from the database
+// each time and never from the session or the model:
+//
+//  1. membership (#910): the role comes from workspace_members; someone who
+//     is not a member needs a live, unexpired owner's grant naming tool;
+//  2. role (#911): a member's role must satisfy the tool's Authorize; a
+//     specialist may run only tools that accept specialists;
+//  3. plan (#911): the business's plan must include Aum now.
+//
+// Replays of a stored result pass it too, so a refused person cannot read
+// a result back through Execute. Status and Cancel check membership only,
+// so a business whose plan ended can still see and stop its own work.
+// It returns the actor with the database's role, and the grant's ID for a
+// specialist (0 for a member).
+func (e *Executor) dispatch(ctx context.Context, actor Actor, tool Tool, now time.Time) (Actor, int64, error) {
+	actor, grant, err := e.member(ctx, actor, tool.Name, now)
+	if err != nil {
+		return Actor{}, 0, err
+	}
+	if grant > 0 {
+		// A specialist: the owner's grant named this tool, and the tool
+		// must accept specialists. Role checks meant for members don't apply.
+		if !tool.Specialists {
+			return Actor{}, 0, ErrDenied
+		}
+	} else if err := tool.Authorize(ctx, actor); err != nil {
+		return Actor{}, 0, ErrDenied
+	}
+	if err := e.entitled(ctx, actor.WorkspaceID); err != nil {
+		return Actor{}, 0, err
+	}
+	return actor, grant, nil
+}
+
+// entitled checks the business's plan includes Aum now. It fails closed: no
+// plan check configured refuses, and a failed lookup is an error, never an
+// allowance.
+func (e *Executor) entitled(ctx context.Context, workspaceID int) error {
+	if e.Plans == nil {
+		return ErrNotEntitled
+	}
+	ok, err := e.Plans.AllowsAum(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("aum: checking the plan: %w", err)
+	}
+	if !ok {
+		return ErrNotEntitled
+	}
+	return nil
 }
 
 // member checks the actor against the database and takes the role from
