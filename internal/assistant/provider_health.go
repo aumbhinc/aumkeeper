@@ -9,6 +9,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/alerts"
 )
 
@@ -53,6 +54,9 @@ func NewProviderHealth(r alerts.Notifier, threshold int, window time.Duration, n
 func (h *ProviderHealth) Record(err error) {
 	if h == nil || err == nil || errors.Is(err, context.Canceled) {
 		return // a caller that gave up says nothing about the provider
+	}
+	if _, ok := aispend.IsLimit(err); ok {
+		return // our own spending cap refused the call before it was sent (#905)
 	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {

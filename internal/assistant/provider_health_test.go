@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"aumkeeper/internal/aispend"
 )
 
 type healthReports struct {
@@ -93,6 +95,8 @@ func TestProviderHealthHealthyAndIrrelevantErrorsSendNothing(t *testing.T) {
 		h.Record(context.Canceled)
 		h.Record(statusErr(400))
 		h.Record(statusErr(404))
+		// Our own spending cap (#905) is not a provider failure.
+		h.Record(fmt.Errorf("POST /v1/messages: %w", &aispend.LimitError{Message: "over this month's AI allowance"}))
 	}
 	if len(r.keys) != 0 {
 		t.Fatalf("alerts for a healthy provider: %v", r.keys)
