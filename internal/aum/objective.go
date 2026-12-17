@@ -998,7 +998,8 @@ func (e *Engine) runTask(ctx context.Context, actor Actor, t Task, outs map[stri
 		fail(msgPlanRemoved)
 		return
 	}
-	res, err := e.Runner.Execute(ctx, actor, t.Tool, t.ExecKey(), input)
+	// The tool may save and read this step's checkpoints (#917).
+	res, err := e.Runner.Execute(e.withCheckpoints(ctx, actor.WorkspaceID, t), actor, t.Tool, t.ExecKey(), input)
 	if ctx.Err() != nil {
 		return
 	}
