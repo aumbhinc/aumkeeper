@@ -12,6 +12,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
 )
 
@@ -81,6 +82,7 @@ Rules:
 // InvoicePhoto reads img as a supplier invoice. It returns ErrUnreadable
 // when no line could be trusted.
 func (c *Claude) InvoicePhoto(ctx context.Context, img domain.ProductImage) (InvoicePhotoDraft, error) {
+	ctx = aispend.WithFeature(ctx, "invoice_photo")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 8192,
@@ -98,7 +100,7 @@ func (c *Claude) InvoicePhoto(ctx context.Context, img domain.ProductImage) (Inv
 		)},
 	})
 	if err != nil {
-		return InvoicePhotoDraft{}, err
+		return InvoicePhotoDraft{}, noteProviderError(err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonRefusal {
 		return InvoicePhotoDraft{}, ErrUnreadable

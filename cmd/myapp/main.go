@@ -17,6 +17,7 @@ import (
 	"aumkeeper/api"
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/alerts"
 	"aumkeeper/internal/assistant"
 	aumtools "aumkeeper/internal/aum"
@@ -61,6 +62,9 @@ func main() {
 	if !alerter.Enabled() {
 		log.Println("⚠️ Error alerts are log-only: set ALERT_EMAILS (or ADMIN_EMAILS) and SMTP_HOST")
 	}
+	// Ask Aum provider failures reach the same alert mail (#960).
+	assistant.SetProviderHealth(assistant.NewProviderHealth(alerter,
+		assistant.DefaultProviderErrorThreshold, assistant.DefaultProviderErrorWindow, nil))
 
 	// --------------------------------------------------
 	// Root context + graceful shutdown
@@ -123,6 +127,19 @@ func main() {
 		}
 		defer pool.Close()
 
+		// AI spending caps (#905): every model client below is built with
+		// this guard in front of it. A bad cap setting stops startup.
+		spendCfg, err := aispend.ConfigFromEnv(os.Getenv)
+		if err != nil {
+			log.Fatalf("❌ AI spending settings: %v", err)
+		}
+		spendEnts := services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool)))
+		aiSpend = &aispend.Guard{Pool: pool, Config: spendCfg,
+			Tier: func(ctx context.Context, ws domain.Workspace) (domain.Tier, error) {
+				ent, err := spendEnts.For(ctx, ws)
+				return ent.Tier, err
+			}}
+
 		go func() {
 			err := retryUntil(ctx, "database", time.Second, 30*time.Second, func(ctx context.Context) error {
 				pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -147,6 +164,15 @@ func main() {
 			// every objective waits for a person or a later retry (#641).
 			if e := aumEngine.Load(); e != nil {
 				go e.Run(ctx, time.Minute)
+				// The worker passes every minute; five minutes without
+				// one is a stall worth an email (#960).
+				stall := &alerts.Stall{
+					Last: e.LastPass, MaxAge: 5 * time.Minute, Notifier: alerter,
+					Key:     "aum-objective-worker-stalled",
+					Summary: "Aum objective worker has stalled",
+					Detail:  "The objective worker has not completed a pass for over 5 minutes, so Aum objectives are not being resumed or retried. Check the database connection and the app logs.",
+				}
+				go stall.Run(ctx, time.Minute)
 			}
 			go services.RunOwnerRecommendations(ctx, repository.NewOwnerDecisionRepository(repository.New(pool)))
 
@@ -821,7 +847,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
-		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 		// Aum is part of Intelligent (#730): Free, or the first month,
 		// or a plan, checked on the server for every request. Saved
 		// drafts stay reviewable after the month ends.
@@ -879,11 +905,15 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return protectAPI(httpsec.RateLimit(commands, time.Minute, h))
 		}
 		mux.Handle("POST /assistant/objectives", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(objectives.ServeSubmit))))
+		mux.Handle("GET /assistant/objectives", objectiveRoute(objectives.ServeList))
 		mux.Handle("GET /assistant/objectives/summary", objectiveRoute(objectives.ServeSummary))
 		mux.Handle("GET /assistant/objectives/{id}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("GET /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/{action}", objectiveRoute(objectives.ServeObjective))
 		mux.Handle("POST /assistant/objectives/{id}/steps/{ref}/{decision}", objectiveRoute(objectives.ServeDecision))
+		// The sessions page (#950) reads through the same engine, so who
+		// sees which session is the engine's rule.
+		mux.Handle("GET /aum/sessions", protect(&handlers.AumSessionsHandler{Renderer: renderer, Sessions: engine}))
 		mux.Handle("POST /assistant/command", aum(httpsec.RateLimit(commands, time.Minute, assistantHandler)))
 		drafts := protect(http.HandlerFunc(assistantHandler.ServeDraft))
 		mux.Handle("GET /assistant/drafts/{id}", drafts)
@@ -986,6 +1016,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	billingPage := handlers.NewBillingHandler(renderer, billingService)
 	if pool != nil {
 		billingPage.WithEntitlements(services.NewEntitlementService(repository.NewEntitlementRepository(repository.New(pool))))
+		if aiSpend != nil {
+			billingPage.WithAISpend(aiSpend)
+		}
 	}
 	billingHandler := withDeadline(stripeBudget, billingPage)
 	mux.Handle("/billing", pages(billingHandler))
@@ -1109,17 +1142,21 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // newAssistantModel builds the assistant's model; tests swap it for a
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
+
+// aiSpend meters and caps model calls (#905). Set once the database is up;
+// nil (no database) still honours AI_SPEND_KILL.
+var aiSpend *aispend.Guard
 
 // newGuideModel builds the model that drafts field values; tests swap it.
 var newGuideModel = func() handlers.GuideModel {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 // newVisitorModel builds the website helper's model; tests swap it.
 var newVisitorModel = func() assistant.VisitorModel {
-	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"))
+	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"), aiSpend.Option())
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

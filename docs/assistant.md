@@ -128,6 +128,7 @@ Every run is one row in `aum_executions`: the same key returns the stored result
 An objective is a plan of steps with dependencies that Aum carries to the end, without a second executor or registry. `internal/aum/objective.go` is the engine; `aum_objectives`, `aum_objective_tasks` and `aum_objective_events` hold the plan, its progress and its audit trail.
 
 - `POST /assistant/objectives` with an `Idempotency-Key` header (8 to 100 characters) and `{"title", "max_parallel", "steps": [{"ref", "tool", "input", "after", "approval", "max_attempts"}]}`. A step names a registered tool, or is an `approval` step that waits for a person. `after` lists the steps it waits for. An input value `{"from": "<ref>", "path": "draft.id"}` is replaced by that step's result, and the step must list `<ref>` in `after`.
+- `GET /assistant/objectives` lists sessions newest first (#949): every objective in the business for an owner or admin, only their own for anyone else. `?status=` is `running`, `blocked` (a step waits for approval), `succeeded`, `failed` or `cancelled`; `?q=` matches titles ignoring case; `?limit=` (1 to 100, default 30) and `?before=<id>` page through, and the reply's `next_before` is the next page's marker. Each row carries `blocked`, `steps_done` and `steps_total`.
 - `GET /assistant/objectives/{id}` returns each step's state and stored result; `GET .../trail` the audit trail; `POST .../cancel` stops it; `POST .../steps/{ref}/approve` or `.../reject` decides an approval step; `GET /assistant/objectives/summary` (owner, admin) gives completed objectives, average time to complete and how many times a person stepped in.
 - A step starts only when every step it waits for has succeeded and been verified. A step behind one that failed is skipped, never run. At most `max_parallel` (1 to 8, default 2) steps of one objective run at once, counted in the database, so a second worker cannot exceed it.
 - Each step runs through `Executor.Execute` under the key `aumobj-<objective>-<ref>`. A step dispatched twice, by a retry, a second worker or a restart, gets the executor's stored result and does not run its tool again. A step whose tool is not safe to rerun and was cut off is reported as interrupted; the objective stops there.
@@ -136,3 +137,19 @@ An objective is a plan of steps with dependencies that Aum carries to the end, w
 - Steps run as the person who submitted the objective, rechecked against the database on every dispatch: a removed member's objective stops at its next step. Only the person who submitted an objective, or an owner or admin, can see, approve or cancel it; another business gets a 404.
 - Tools stay read or draft. An approval step is the person's approval; the engine never confirms a sale itself.
 
+
+## AI spending caps (#905)
+
+Every model call (command bar, photos, field guide, website helper, and the session planner once it merges) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
+
+| Cap | Default | Setting |
+|---|---|---|
+| A business, per UTC calendar month, by plan | Free $0.50, Intelligent $15, Specialist $150 | `AI_FREE_MONTHLY_CAP_CENTS`, `AI_INTELLIGENT_MONTHLY_CAP_CENTS`, `AI_SPECIALIST_MONTHLY_CAP_CENTS` |
+| The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
+| The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
+
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; an unsettled reservation stops counting after 15 minutes.
+
+Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
+
+When a business reaches its cap, the command bar says so and does not offer a retry. The website helper falls back to its no-AI answers. Everything done by hand keeps working.

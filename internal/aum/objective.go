@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -61,6 +62,42 @@ const (
 	ObjectiveFailed    = "failed"
 	ObjectiveCancelled = "cancelled"
 )
+
+// SessionBlocked is a list-only status: the objective is running and a
+// step waits for a person's approval (#949).
+const SessionBlocked = "blocked"
+
+// Limits on a session list.
+const (
+	DefaultListLimit = 30
+	MaxListLimit     = 100
+)
+
+// ListFilter narrows a list of objectives (#949). The zero value lists
+// everything, newest first, DefaultListLimit at a time.
+type ListFilter struct {
+	// Status is "", one of the objective statuses, or SessionBlocked.
+	// "running" leaves out blocked objectives.
+	Status string
+	// Query matches titles containing it, ignoring case.
+	Query string
+	// Before lists only objectives with a smaller id (the next page).
+	Before int64
+	// Limit is clamped to 1..MaxListLimit; zero means DefaultListLimit.
+	Limit int
+	// RequestedBy, if non-zero, lists only that person's objectives. The
+	// engine sets it; callers cannot widen it.
+	RequestedBy int
+}
+
+// Session is one row of a session list: an objective with how far it got.
+type Session struct {
+	Objective
+	// Blocked is true while a step waits for approval.
+	Blocked    bool `json:"blocked"`
+	StepsDone  int  `json:"steps_done"`
+	StepsTotal int  `json:"steps_total"`
+}
 
 // Limits on a plan.
 const (
@@ -245,6 +282,8 @@ type ObjectiveStore interface {
 	Settle(ctx context.Context, workspaceID int, id int64, now time.Time) (Objective, error)
 	Open(ctx context.Context, now time.Time, limit int) ([]OpenRef, error)
 	Stats(ctx context.Context, workspaceID int) (Stats, error)
+	// List returns a business's objectives, newest first, narrowed by f.
+	List(ctx context.Context, workspaceID int, f ListFilter) ([]Session, error)
 }
 
 // StepRunner is the executor, as the engine uses it.
@@ -298,7 +337,10 @@ type Engine struct {
 
 	once sync.Once
 	sem  chan struct{}
-	wg   sync.WaitGroup
+	// passAt is when Run last completed a pass (unix nanoseconds), for the
+	// stalled-worker alert (#960). Zero until Run starts.
+	passAt atomic.Int64
+	wg     sync.WaitGroup
 }
 
 func (e *Engine) init() {
@@ -706,6 +748,48 @@ func (e *Engine) Trail(ctx context.Context, actor Actor, id int64) ([]Event, err
 	return e.Store.Events(ctx, actor.WorkspaceID, id)
 }
 
+// List returns the objectives an actor may see, newest first: every
+// objective in the business for an owner or admin, only their own for
+// anyone else, the same rule as Status (#949).
+func (e *Engine) List(ctx context.Context, actor Actor, f ListFilter) ([]Session, error) {
+	actor, err := e.member(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	f, err = f.normalize()
+	if err != nil {
+		return nil, err
+	}
+	f.RequestedBy = 0
+	if !isManager(actor.Role) {
+		f.RequestedBy = actor.UserID
+	}
+	return e.Store.List(ctx, actor.WorkspaceID, f)
+}
+
+// normalize checks and clamps a filter.
+func (f ListFilter) normalize() (ListFilter, error) {
+	switch f.Status {
+	case "", ObjectiveRunning, ObjectiveSucceeded, ObjectiveFailed, ObjectiveCancelled, SessionBlocked:
+	default:
+		return ListFilter{}, &PlanError{Message: "Filter by running, blocked, succeeded, failed or cancelled."}
+	}
+	f.Query = strings.TrimSpace(f.Query)
+	if len([]rune(f.Query)) > maxTitle {
+		return ListFilter{}, &PlanError{Message: "That search is too long."}
+	}
+	if f.Before < 0 {
+		f.Before = 0
+	}
+	switch {
+	case f.Limit <= 0:
+		f.Limit = DefaultListLimit
+	case f.Limit > MaxListLimit:
+		f.Limit = MaxListLimit
+	}
+	return f, nil
+}
+
 // Summary returns how objectives are doing, for an owner or admin.
 func (e *Engine) Summary(ctx context.Context, actor Actor) (Stats, error) {
 	actor, err := e.member(ctx, actor)
@@ -798,14 +882,32 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
+	e.passAt.Store(e.now().UnixNano()) // a first pass that hangs still counts as a stall
 	for {
-		if _, err := e.ResumeOpen(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("⚠️ aum objectives: resume: %v", err)
+		if _, err := e.ResumeOpen(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("⚠️ aum objectives: resume: %v", err)
+			}
+		} else {
+			e.passAt.Store(e.now().UnixNano())
 		}
 		if err := e.sleep(ctx, interval); err != nil {
 			return
 		}
 	}
+}
+
+// LastPass is when Run last completed a pass without error, or when it
+// started if none has completed yet. The zero time means Run has not
+// started. A pass that fails (the database is down) does not count, so the
+// stalled-worker alert (#960) also catches a worker that is running but
+// cannot work.
+func (e *Engine) LastPass() time.Time {
+	n := e.passAt.Load()
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
 }
 
 // Drive carries one objective as far as it can go now: it claims the next

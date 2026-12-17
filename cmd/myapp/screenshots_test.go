@@ -68,10 +68,23 @@ type screen struct {
 
 const wideDesktop = "desktop-1440"
 
+// phoneCheckWidths are the extra phone widths #895 checks the store
+// catalog at (smallest and largest common phones), light and dark. Like
+// wideDesktop, only screens that list them are captured there.
+var phoneCheckWidths = []string{"mobile-360", "mobile-360-dark", "mobile-430", "mobile-430-dark"}
+
 // wants reports whether the screen is captured at the named width.
 func (s screen) wants(width string) bool {
 	if len(s.Widths) == 0 {
-		return width != wideDesktop
+		if width == wideDesktop {
+			return false
+		}
+		for _, w := range phoneCheckWidths {
+			if w == width {
+				return false
+			}
+		}
+		return true
 	}
 	for _, w := range s.Widths {
 		if w == width {
@@ -118,6 +131,11 @@ var screenshotWidths = []struct {
 	{"mobile-dark", 390, 844, true, true},
 	// The width #700 audits desktop pages at.
 	{wideDesktop, 1440, 900, false, false},
+	// Small and large phones for the store catalog's product cards (#895).
+	{"mobile-360", 360, 780, true, false},
+	{"mobile-360-dark", 360, 780, true, true},
+	{"mobile-430", 430, 932, true, false},
+	{"mobile-430-dark", 430, 932, true, true},
 }
 
 func TestScreenshots(t *testing.T) {
@@ -151,6 +169,7 @@ func TestScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := seedScreenshotData(t, ctx, pool)
+	addLongStoreProduct(t, ctx, pool)
 
 	// Templates are found from this package's folder; stylesheets and
 	// pictures are served from the repository root, as in production.
@@ -305,7 +324,9 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "staff-timeclock", Group: "staff", As: "member", Path: "/timeclock", Heading: "Timeclock"},
 
 		// Online store, as a customer, through pickup checkout.
-		{Name: "store-catalog", Group: "store", Path: "/shop/corner-shop", Heading: "corner shop"},
+		{Name: "store-catalog", Group: "store", Path: "/shop/corner-shop", Heading: "corner shop",
+			Note:   "Product cards at every phone width (#895): long name and description, no photos, one sold out.",
+			Widths: append([]string{"desktop", "mobile", "mobile-dark"}, phoneCheckWidths...)},
 		{Name: "store-cart", Group: "store", Path: "/shop/corner-shop", WantURL: "/shop/corner-shop/cart", Heading: "Your cart",
 			Steps: []chromedp.Action{chromedp.SetValue(`input[data-cents]`, "2", chromedp.ByQuery), submit(`form.commerce-stack`)},
 			Note:  "two of the first product added to the cart"},
@@ -511,4 +532,29 @@ func writeScreenshotIndex(t *testing.T, out string, shots []shot) {
 		t.Fatal(err)
 	}
 	t.Logf("%d screenshots in %s (open index.html)", len(shots), out)
+}
+
+// addLongStoreProduct puts a sold-out product with a long name and
+// description, and no photo, in the corner shop's online store, so the
+// catalog pictures show how product cards cope on small phones (#895). Only
+// the screenshots use it; other tests share seedScreenshotData and count
+// its products.
+func addLongStoreProduct(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	var ws, ownerID int
+	if err := pool.QueryRow(ctx, `SELECT s.workspace_id, m.user_id FROM storefronts s
+		JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.role = 'owner' WHERE s.slug = 'corner-shop'`).Scan(&ws, &ownerID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := repository.NewProductRepository(repository.New(pool)).Create(ctx, domain.Product{WorkspaceID: ws, SKU: "CS-LONG",
+		Name:        "Extra-large wildflower honey and Sicilian lemon sparkling water, twelve-pack",
+		Description: "Lightly sweetened with raw wildflower honey from a family apiary two counties over, with real Sicilian lemon juice. Twelve 12 oz cans; keep cold.",
+		Category:    "Drinks", Unit: "each", Price: 18.99, Cost: 9, StockQuantity: 0, Status: domain.ProductStatusActive},
+		domain.User{ID: ownerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SaveOnlinePublishing(ctx, pool, ws, p.ID, repository.OnlinePublishing{Published: true, PriceCents: 1899, Pickup: true}); err != nil {
+		t.Fatal(err)
+	}
 }
