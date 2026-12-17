@@ -26,6 +26,10 @@ func prospectMux(pool *pgxpool.Pool) *http.ServeMux {
 	mux.Handle("POST /admin/prospects", h)
 	mux.Handle("POST /admin/prospects/{id}/import-delfina", h)
 	mux.Handle("GET /admin/prospects/{id}/preview", h)
+	mux.Handle("GET /admin/prospects/{id}/edit", h)
+	mux.Handle("POST /admin/prospects/{id}/info", h)
+	mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", h)
+	mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", h)
 	return mux
 }
 
@@ -185,5 +189,160 @@ func TestAdminProspectsCreateImportPreviewIdempotentAndPrivate(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO orders (workspace_id, number, customer_id, order_date) VALUES ($1,1,1,CURRENT_DATE)`, ws); err == nil {
 		t.Fatal("database allowed an order for an unclaimed workspace")
+	}
+}
+
+func TestAdminProspectsEditInfoHoursItems(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	mux := prospectMux(pool)
+	name := fmt.Sprintf("Edit Test %d", time.Now().UnixNano())
+	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {name}, "address": {"1 Main St"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("create: %d", w.Code)
+	}
+	var ws int
+	if err := pool.QueryRow(ctx, `SELECT id FROM workspaces WHERE name=$1 AND unclaimed`, name).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("/admin/prospects/%d", ws)
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/import-delfina", nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("import: %d", w.Code)
+	}
+	var pid int
+	if err := pool.QueryRow(ctx, `SELECT product_id FROM prospect_menu_items WHERE workspace_id=$1 ORDER BY product_id LIMIT 1`, ws).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	var pid2 int
+	if err := pool.QueryRow(ctx, `SELECT product_id FROM prospect_menu_items WHERE workspace_id=$1 AND product_id<>$2 ORDER BY product_id LIMIT 1`, ws, pid).Scan(&pid2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid time zone is rejected and changes nothing.
+	bad := url.Values{"name": {"Renamed " + name}, "address": {"2 Side St"}, "timezone": {"Mars/Olympus"}}
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/info", bad); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad time zone: %d, want 400", w.Code)
+	}
+	var cur string
+	pool.QueryRow(ctx, `SELECT name FROM workspaces WHERE id=$1`, ws).Scan(&cur)
+	if cur != name {
+		t.Fatalf("rejected edit changed the name to %q", cur)
+	}
+
+	noTZ := url.Values{"name": {"Renamed " + name}, "address": {"2 Side St"}}
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/info", noTZ); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty time zone: %d, want 400", w.Code)
+	}
+
+	good := url.Values{"name": {"Renamed " + name}, "address": {"2 Side St"}, "phone": {"555-0100"}, "timezone": {"America/Denver"},
+		"category": {"Cafe"}, "opens-1": {"09:00"}, "closes-1": {"17:30"}}
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/info", good); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit info: %d %s", w.Code, w.Body.String())
+	}
+	if w := prospectDo(mux, prospectAdmin, "POST", fmt.Sprintf("%s/items/%d/edit", base, pid), url.Values{
+		"name": {"Edited Dish"}, "category": {"Specials"}, "description": {"House made"}, "price": {"12.50"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit item: %d %s", w.Code, w.Body.String())
+	}
+	if w := prospectDo(mux, prospectAdmin, "POST", fmt.Sprintf("%s/items/%d/remove", base, pid2), nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("remove item: %d", w.Code)
+	}
+	if w := prospectDo(mux, prospectAdmin, "POST", fmt.Sprintf("%s/items/%d/edit", base, pid), url.Values{"name": {"x"}, "price": {"abc"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad price: %d, want 400", w.Code)
+	}
+
+	// Re-import creates only missing items: edits and removals survive.
+	if w := prospectDo(mux, prospectAdmin, "POST", base+"/import-delfina", nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("re-import: %d", w.Code)
+	}
+	var reimpCount int
+	pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE id=$1 AND name='Edited Dish' AND category='Specials'`, pid).Scan(&reimpCount)
+	var refPrice int64
+	pool.QueryRow(ctx, `SELECT historical_price_cents FROM prospect_menu_items WHERE product_id=$1`, pid).Scan(&refPrice)
+	var st2 string
+	pool.QueryRow(ctx, `SELECT status FROM products WHERE id=$1`, pid2).Scan(&st2)
+	if reimpCount != 1 || refPrice != 1250 || st2 != "archived" {
+		t.Fatalf("re-import overwrote edits: edited=%d price=%d status=%s", reimpCount, refPrice, st2)
+	}
+
+	prev := prospectDo(mux, prospectAdmin, "GET", base+"/preview", nil).Body.String()
+	for _, want := range []string{"Renamed " + name, "2 Side St", "555-0100", "Monday: 9:00 AM – 5:30 PM", "Edited Dish", "House made", "historical $12.50, unconfirmed"} {
+		if !strings.Contains(prev, want) {
+			t.Errorf("preview missing %q", want)
+		}
+	}
+	var removed string
+	pool.QueryRow(ctx, `SELECT name FROM products WHERE id=$1`, pid2).Scan(&removed)
+	if strings.Contains(prev, ">"+removed+"<") {
+		t.Errorf("removed item %q still in preview", removed)
+	}
+	var tz, status string
+	var price, online *int64
+	pool.QueryRow(ctx, `SELECT time_zone FROM workspaces WHERE id=$1`, ws).Scan(&tz)
+	pool.QueryRow(ctx, `SELECT status FROM products WHERE id=$1`, pid2).Scan(&status)
+	pool.QueryRow(ctx, `SELECT price::bigint, online_price::bigint FROM products WHERE id=$1`, pid).Scan(&price, &online)
+	if tz != "America/Denver" || status != "archived" || *price != 0 || online != nil {
+		t.Fatalf("tz=%q status=%q price=%v online=%v", tz, status, price, online)
+	}
+	if w := prospectDo(mux, prospectAdmin, "GET", base+"/edit", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Edited Dish") {
+		t.Fatalf("edit page: %d", w.Code)
+	}
+
+	// Audit rows carry the admin and a small detail.
+	for _, a := range []string{"edit_info", "edit_item", "remove_item"} {
+		var n int
+		pool.QueryRow(ctx, `SELECT count(*) FROM prospect_audit WHERE workspace_id=$1 AND admin_email=$2 AND action=$3 AND detail<>'{}'`, ws, prospectAdmin, a).Scan(&n)
+		if n != 1 {
+			t.Errorf("audit %s rows = %d, want 1", a, n)
+		}
+	}
+
+	// Publishing is still refused after the edits.
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_published=true, online_price=1 WHERE id=$1`, pid); err == nil {
+		t.Fatal("database allowed publishing an edited unclaimed product")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE storefronts SET enabled=true WHERE workspace_id=$1`, ws); err == nil {
+		t.Fatal("database allowed enabling an edited unclaimed storefront")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO orders (workspace_id, number, customer_id, order_date) VALUES ($1,1,1,CURRENT_DATE)`, ws); err == nil {
+		t.Fatal("database allowed an order after edits")
+	}
+
+	// Non-admins (including another tenant's owner) get 404 on every new route and change nothing.
+	routes := [][2]string{{"GET", base + "/edit"}, {"POST", base + "/info"},
+		{"POST", fmt.Sprintf("%s/items/%d/edit", base, pid)}, {"POST", fmt.Sprintf("%s/items/%d/remove", base, pid)}}
+	for _, c := range routes {
+		if w := prospectDo(mux, "owner-of-another-business@example.test", c[0], c[1], good); w.Code != http.StatusNotFound {
+			t.Errorf("non-admin %s %s: %d, want 404", c[0], c[1], w.Code)
+		}
+	}
+	var after string
+	pool.QueryRow(ctx, `SELECT name FROM workspaces WHERE id=$1`, ws).Scan(&after)
+	if after != "Renamed "+name {
+		t.Fatalf("non-admin changed the workspace: %q", after)
+	}
+
+	// A claimed (non-unclaimed) workspace is 404 for the admin too.
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	u, err := accounts.UpsertUser(ctx, fmt.Sprintf("edit-tenant-%d@example.test", time.Now().UnixNano()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := accounts.CreateWorkspace(ctx, u.ID, "Owner", domain.Workspace{Name: "Claimed tenant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb := fmt.Sprintf("/admin/prospects/%d", other.ID)
+	for _, c := range [][2]string{{"GET", cb + "/edit"}, {"POST", cb + "/info"},
+		{"POST", fmt.Sprintf("%s/items/%d/edit", cb, pid)}, {"POST", fmt.Sprintf("%s/items/%d/remove", cb, pid)}} {
+		if w := prospectDo(mux, prospectAdmin, c[0], c[1], good); w.Code != http.StatusNotFound {
+			t.Errorf("claimed workspace %s %s: %d, want 404", c[0], c[1], w.Code)
+		}
+	}
+	var claimedName string
+	pool.QueryRow(ctx, `SELECT name FROM workspaces WHERE id=$1`, other.ID).Scan(&claimedName)
+	if claimedName != "Claimed tenant" {
+		t.Fatalf("claimed workspace was edited: %q", claimedName)
+	}
+	// An item of this prospect cannot be edited through another prospect's id.
+	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects/1/items/"+fmt.Sprint(pid)+"/remove", nil); w.Code != http.StatusNotFound {
+		t.Errorf("cross-workspace remove: %d, want 404", w.Code)
 	}
 }
