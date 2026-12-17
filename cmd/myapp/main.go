@@ -844,7 +844,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Drafts = saleDrafts
 		// Aum's typed tools run through one durable, idempotent executor
 		// (#641); the command bar saves its sale drafts through it too.
-		tools, err := newAumRegistry(saleDrafts, productService)
+		tools, err := newAumRegistry(saleDrafts, productService, pool)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
