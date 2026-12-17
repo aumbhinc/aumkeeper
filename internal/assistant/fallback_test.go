@@ -30,6 +30,9 @@ type fallbackCase struct {
 	msg     string // message the person sees
 	retry   bool
 	wait    int // RetryAfter seconds the person is asked to wait
+	// after is the stand-in's retry-after header; empty means it sends
+	// retry-after-ms: 1 instead.
+	after string
 }
 
 var fallbackCases = []fallbackCase{
@@ -44,6 +47,11 @@ var fallbackCases = []fallbackCase{
 	{name: "rate limited", status: http.StatusTooManyRequests, errType: "rate_limit_error", calls: 2, msg: busyMessage(busyMinWait), retry: true, wait: 5},
 	{name: "provider error", status: http.StatusInternalServerError, errType: "api_error", calls: 2, msg: msgUnavailable, retry: true},
 	{name: "overloaded", status: 529, errType: "overloaded_error", calls: 2, msg: busyMessage(busyMinWait), retry: true, wait: 5},
+	// A wait that ends after the call's deadline is not slept through by
+	// the SDK (that would end as "took too long"): one request, and the
+	// person is told the provider's own wait (#959).
+	{name: "rate limited, long wait", status: http.StatusTooManyRequests, errType: "rate_limit_error", after: "30", calls: 1, msg: busyMessage(30 * time.Second), retry: true, wait: 30},
+	{name: "overloaded, long wait", status: 529, errType: "overloaded_error", after: "45", calls: 1, msg: busyMessage(45 * time.Second), retry: true, wait: 45},
 	{name: "timeout", hang: true, calls: 1, msg: msgTimeout, retry: true},
 }
 
@@ -60,16 +68,19 @@ func standInAPI(t *testing.T, c fallbackCase) (*Claude, *int64) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("retry-after-ms", "1")
+		if c.after != "" {
+			w.Header().Set("retry-after", c.after)
+		} else {
+			w.Header().Set("retry-after-ms", "1")
+		}
 		w.WriteHeader(c.status)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"` + c.errType + `","message":"provider detail that must not reach the person"}}`))
 	}))
 	t.Cleanup(srv.Close)
-	client := anthropic.NewClient(
+	client := anthropic.NewClient(append([]option.RequestOption{
 		option.WithBaseURL(srv.URL),
 		option.WithAPIKey("test-key"),
-		option.WithMaxRetries(1), // as NewClaude sets it
-	)
+	}, retryOptions()...)...) // as NewClaude sets them
 	return &Claude{client: client, model: DefaultModel}, &calls
 }
 
@@ -161,5 +172,19 @@ func TestRetryAfterBounds(t *testing.T) {
 		if got := retryAfter(h, now); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// TestBusyWithoutDeadlineStillRetries checks noRetryPastDeadline only
+// steps in when there is a deadline to protect: a call without one keeps
+// the SDK's single retry.
+func TestBusyWithoutDeadlineStillRetries(t *testing.T) {
+	model, calls := standInAPI(t, fallbackCase{status: http.StatusTooManyRequests, errType: "rate_limit_error", after: "0"})
+	_, err := model.Interpret(context.Background(), Input{Command: "sold 2 rice", Today: "2026-12-17"})
+	if !providerBusy(err) {
+		t.Fatalf("err = %v, want a busy provider error", err)
+	}
+	if n := atomic.LoadInt64(calls); n != 2 {
+		t.Fatalf("API calls = %d, want 2", n)
 	}
 }

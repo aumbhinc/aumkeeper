@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // msgNotConfigured is shown when the provider rejects AumKeeper's API key
@@ -57,21 +58,9 @@ func busyWait(err error, now time.Time) time.Duration {
 }
 
 func retryAfter(h http.Header, now time.Time) time.Duration {
-	wait := time.Duration(-1)
-	if v := strings.TrimSpace(h.Get("retry-after-ms")); v != "" {
-		if ms, err := strconv.ParseFloat(v, 64); err == nil && ms >= 0 {
-			wait = time.Duration(ms * float64(time.Millisecond))
-		}
-	}
-	if v := strings.TrimSpace(h.Get("retry-after")); wait < 0 && v != "" {
-		if sec, err := strconv.ParseFloat(v, 64); err == nil && sec >= 0 {
-			wait = time.Duration(sec * float64(time.Second))
-		} else if at, err := http.ParseTime(v); err == nil {
-			wait = max(at.Sub(now), 0)
-		}
-	}
+	wait, ok := providerRetryAfter(h, now)
 	switch {
-	case wait < 0:
+	case !ok:
 		return busyDefaultWait
 	case wait < busyMinWait:
 		return busyMinWait
@@ -80,6 +69,50 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	}
 	// Whole seconds, rounded up, so the message and the wait agree.
 	return (wait + time.Second - 1).Truncate(time.Second)
+}
+
+// providerRetryAfter is the wait the provider asked for, unbounded:
+// retry-after-ms first, then retry-after in seconds or as an HTTP date.
+// ok is false when it sent neither, or nothing readable.
+func providerRetryAfter(h http.Header, now time.Time) (wait time.Duration, ok bool) {
+	if v := strings.TrimSpace(h.Get("retry-after-ms")); v != "" {
+		if ms, err := strconv.ParseFloat(v, 64); err == nil && ms >= 0 {
+			return time.Duration(ms * float64(time.Millisecond)), true
+		}
+	}
+	if v := strings.TrimSpace(h.Get("retry-after")); v != "" {
+		if sec, err := strconv.ParseFloat(v, 64); err == nil && sec >= 0 {
+			return time.Duration(sec * float64(time.Second)), true
+		} else if at, err := http.ParseTime(v); err == nil {
+			return max(at.Sub(now), 0), true
+		}
+	}
+	return 0, false
+}
+
+// noRetryPastDeadline is SDK middleware (#959). When the provider is busy
+// and asks for a wait that ends after the call's own deadline (the 20 s
+// Ask Aum limit), the SDK's one retry would only sleep until the deadline
+// cut it off, and the person would be told the call took too long. Marking
+// the response not to be retried returns the busy answer at once, with
+// the provider's wait, and spends no second request.
+func noRetryPastDeadline(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	res, err := next(req)
+	if err != nil || res == nil {
+		return res, err
+	}
+	if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != statusOverloaded {
+		return res, err
+	}
+	deadline, ok := req.Context().Deadline()
+	if !ok {
+		return res, err
+	}
+	now := time.Now()
+	if wait, ok := providerRetryAfter(res.Header, now); ok && now.Add(wait).After(deadline) {
+		res.Header.Set("x-should-retry", "false")
+	}
+	return res, err
 }
 
 // providerStatus returns the HTTP status of a provider API error, or 0
