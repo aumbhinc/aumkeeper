@@ -2319,6 +2319,42 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/pricing-notice/send",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/send",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Emails the pricing notice to chosen businesses; needs SEND typed."
+    },
+    {
+      "key": "POST /admin/pricing-notice/test",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/test",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Test notice to the signed-in admin only; records nothing."
+    },
+    {
+      "key": "POST /admin/pricing-notice/sales-test",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/sales-test",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Test message to the sales address; records nothing."
+    },
+    {
       "key": "POST /admin/prospects",
       "surface": "route",
       "route": "POST /admin/prospects",
