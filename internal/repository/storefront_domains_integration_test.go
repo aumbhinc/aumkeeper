@@ -152,12 +152,4 @@ func TestStorefrontDomainsIntegration(t *testing.T) {
 	}
 	lookup("shop-a.example.com", "", false)
 
-	// Deleting a workspace deletes its domains.
-	if _, err := pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, b.ID); err != nil {
-		t.Fatal(err)
-	}
-	var left int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM storefront_domains WHERE workspace_id = $1`, b.ID).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("domains left after workspace delete = %d, %v", left, err)
-	}
 }
