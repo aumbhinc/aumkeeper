@@ -48,7 +48,7 @@ Follow [deploy-smoke.md](deploy-smoke.md), "Rolling back by hand" (find the last
 
 - If the bad release **added a migration**, the older code must still work with the new schema. It should (rule 2 in [migrations.md](migrations.md)). Undo a schema change only by the steps in [migrations.md](migrations.md), "Rolling back".
 - Do not merge to `main` until the fix is ready: a merge deploys.
-- Then fix forward with a normal PR and CI green; the merge executor merges it (see [AGENTS.md](../AGENTS.md)).
+- Then fix forward with a normal PR and CI green; an authorized agent holding the LOCK merges it after independent review (see [AGENTS.md](../AGENTS.md)).
 
 ## 5. Restore data
 

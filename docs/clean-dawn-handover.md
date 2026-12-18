@@ -1,6 +1,6 @@
 # Clean Dawn handover
 
-Founder Executive Order 016 (issue #1048). One page for whoever commands engineering next: where things are, how work reaches production, what is held and what is still owed. It points to the authoritative record instead of copying it. Written 18 Dec 2026.
+Founder Executive Order 016 (issue #1048). One page for any agent picking up engineering: where things are, how work reaches production, what is held and what is still owed. It points to the authoritative record instead of copying it. Written 18 Dec 2026.
 
 ## Where the truth lives
 
@@ -19,18 +19,21 @@ Founder Executive Order 016 (issue #1048). One page for whoever commands enginee
 ## How work reaches production
 
 1. A session claims an issue, works on `claude/<issue>-<slug>` and opens a pull request. CI is the build and test environment when a session has no toolchain.
-2. The merge executor reads the diff, then puts several green pull requests on a release train: each is merged at its exact head onto a train branch, with nothing edited by hand there. One CI run covers the combination.
+2. An authorized agent other than the author reviews each pull request at its exact head. The agent holding the LOCK may put several qualified pull requests on a release train: each is merged at its exact head onto a train branch, with nothing edited by hand there. One CI run covers the combination.
 3. One merge to `main` deploys to production. The deploy runs the smoke check and rolls back by itself if it fails ([deploy-smoke.md](deploy-smoke.md)).
 4. Only one session integrates and deploys at a time: `LOCK` and `UNLOCK` on #776.
 5. A migration that changes an existing money table waits until a database restore has been rehearsed ([database-recovery.md](database-recovery.md), issue #46).
 
 An issue has four separate states: merged, deployed, verified (by test, or on production) and accepted by a customer. An issue that a merge closed gets a status table saying which of these hold, or is reopened with the exact check still owed (Founder Executive Order 016-B).
 
-## Who commands what
+## Who decides what
 
-- Fable commands engineering: priorities, issues, sessions, merges, deploys and rollback.
-- The Claude Pro session has independent authority for custom domains (D08, epic #1061) until that work is finished, blocked or handed back (Orders 018 and 019).
-- The founder keeps: ownership and banking, new spending, legal and regulatory commitments, prices, turning on automated charges, irreversible removal of customer data, and the delegation itself.
+Founder Executive Order 029 (Operation Aum Autonomy, #1122) replaced the commander model on 18 Dec 2026. The rules are in [AGENTS.md](../AGENTS.md); the record of what was superseded is [governance.md](governance.md).
+
+- The founder is the only executive authority. Fable, Opus, Claude Pro, Duet and any other agent the founder authorizes are independent peers with equal engineering authority, reporting to the founder directly. No agent supervises another.
+- Any authorized agent may merge and deploy a qualified pull request under the one LOCK on #776.
+- The Claude Pro session keeps the custom domain work (D08, epic #1061) until it is finished, blocked or handed back (Orders 018 and 019).
+- The founder keeps: commercial activation and prices, deleting production customer data, outside communication, new spending, business strategy, exceptions to security and financial safeguards, ownership and banking, legal and regulatory commitments, turning on automated charges.
 
 ## What is held, and why
 
@@ -44,7 +47,7 @@ Sessions cannot sign in to production. They see deploy logs, the smoke check and
 
 ## Sessions and intake from here on (Order 016)
 
-- Session 0 is this handover. Session 1 is Product Command. From Session 2 on, each session works one identified issue.
+- Session 0 is this handover. From then on each session works one identified issue. (Order 016 also named Session 1 "Product Command"; Order 029 retired that role: product priorities come from the founder.)
 - New work starts from a real user's problem, a problem observed at a business, or a verified defect, filed through the feedback form in `.github/ISSUE_TEMPLATE/customer-feedback.yml`. Security, reliability and infrastructure work is always in scope.
 - No further speculative feature work (Order 016-B).
 
@@ -58,7 +61,7 @@ Sessions cannot sign in to production. They see deploy logs, the smoke check and
 
 - Other chat sessions and anything they did not push. Their work was recovered from pushed branches and from #776 only. No session posted a handover on #1046 or #1048.
 - The first documentation session (#1046) left no branch and no checkpoint; the audit was restarted on 18 Dec 2026.
-- Planning documents outside the repository: the Google Drive connected to the commander's session held no engineering planning document on 18 Dec 2026. If planning lives in another account, link it from this page.
+- Planning documents outside the repository: the Google Drive connected to the then commander's session held no engineering planning document on 18 Dec 2026. If planning lives in another account, link it from this page.
 - Production data: no session has read it. The inventory in [clean-slate.md](clean-slate.md) has not been run.
 
 ## Executive orders on record
@@ -78,8 +81,12 @@ Added by Operation Aum Memory, which Duet initiated (register number 020). The f
 | 023 | Operation Aum Commerce: commercial readiness and first customer success | Founder, through ChatGPT | 18 Dec 2026, 13:59 | #1099, #776 | Each of the eight acceptance scopes verified on production; a first paying business shown from payment records (#944) |
 | 024 | Operation Aum One: complete business operating-day acceptance | Founder, through ChatGPT | 18 Dec 2026, 14:02 | #1100 | Gaps mapped to existing issues; the authorized Picayune G Mart operating-day rehearsal (#942) |
 | 025 | Operation Aum Economy: AI usage conservation within the three-session limit | Founder, through ChatGPT | 18 Dec 2026, 14:10 | #1111 | Usage reported with evidence on #776; no additional credits bought without founder approval |
+| 026 | Command Consolidation: one Fable command session; other Fable sessions hand over; no usage figures in public records | Founder | 18 Dec 2026, 14:30 | #776 (20:33Z) | Command items superseded by 029. Still in force: no new sessions or duplicate work; no account usage figures in public records; deleting old revisions of #1111 and the 15 Dec #776 entry (founder) |
+| 027 | Merge Authority Amendment: Fable, Claude Pro, Opus and Duet may merge qualified pull requests under one LOCK | Founder | 18 Dec 2026, 14:33 | #776 (20:33Z), #1119 | Extended by 029 to every authorized agent; its gates stand |
+| 028 | Commander Conservation Mode: Fable keeps architecture and blockers, delegates routine work | Founder | 18 Dec 2026, 14:35 | #776 (20:36Z) | Command role superseded by 029. Still in force: no polling, duplicate audits or long reports; maximize verified delivery per unit of usage |
+| 029 | Operation Aum Autonomy: independent engineering units, no commander, founder-reserved decisions | Founder | 18 Dec 2026, 14:38 | #1122, #776 (20:38Z); [governance.md](governance.md) | Governance PR with independent review (this change) |
 
-Numbers 022 to 025 follow the time of issue. The founder issued all four through ChatGPT, which filed them as issues, and confirmed their origin in chat on 18 Dec 2026, 14:26. Since 020, an order is recorded as the founder's only when he gave it to a session directly or confirmed it.
+Numbers 022 to 029 follow the time of issue; 026 to 029 were numbered here, by Order 029's instruction to reconcile its number with this register. The founder issued all four through ChatGPT, which filed them as issues, and confirmed their origin in chat on 18 Dec 2026, 14:26. Since 020, an order is recorded as the founder's only when he gave it to a session directly or confirmed it.
 
 ## Strategic planning in Google Docs (proposal for the founder)
 
