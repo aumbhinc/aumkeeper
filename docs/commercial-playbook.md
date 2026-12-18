@@ -15,8 +15,8 @@ Initial segment: owner-operated independent convenience and specialty retail bus
 1. Identify qualified businesses through local visits, referrals and permission-based outreach.
 2. Ask how owners currently reconcile sales, count inventory and delegate work; quantify the cost of their current workflow.
 3. Demonstrate one relevant workflow in a synthetic demo workspace: product, sale, stock change, invoice and owner dashboard; optionally staff assignment and review. Verify each step before the demo. Never expose another tenant's data.
-4. Invite to the 14-day trial only after production sign-in and billing readiness are verified. Guide the first meaningful workflow within 48 hours.
-5. Check in on days 2, 7 and 12 with consent. Resolve blockers, discuss measured value, offer paid Intelligent. Respect opt-outs.
+4. Invite to the free trial (one month: 30 days, `domain.TrialLength` in `internal/domain/subscription.go`) only after production sign-in and billing readiness are verified. While early access is on (`domain.EarlyAccess`, `internal/domain/early_access.go`), there is no trial clock and nothing can be ordered. Guide the first meaningful workflow within 48 hours.
+5. Check in on days 2 and 7 and in the week before the trial ends, with consent. Resolve blockers, discuss measured value, offer paid Intelligent. Respect opt-outs.
 6. Review retention and verified paid status weekly. Request referrals and separate testimonial consent after demonstrated value.
 
 ## Planning model (assumptions, not observed conversion)

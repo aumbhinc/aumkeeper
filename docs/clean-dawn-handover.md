@@ -11,6 +11,9 @@ Founder Executive Order 016 (issue #1048). One page for whoever commands enginee
 | How sessions work: claims, branches, checks, who merges | [AGENTS.md](../AGENTS.md) |
 | Actions only the founder can take | Issue #1073, the one founder checklist |
 | What the documentation still gets wrong or lacks | [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md) |
+| What each capability has reached: planned, implemented, deployed, verified, customer accepted | [capability-register.md](capability-register.md) |
+| What is verified in production for infrastructure, security and money policy; open founder decisions | [operational-state.md](operational-state.md) |
+| Milestones, open issues and pull requests reconciled: waiting for a production check, likely done, duplicates | [obligations-register.md](obligations-register.md) |
 | Variables, roles, local setup | [environment-variables.md](environment-variables.md), [roles.md](roles.md), [development.md](development.md) |
 
 ## How work reaches production
@@ -58,13 +61,40 @@ Sessions cannot sign in to production. They see deploy logs, the smoke check and
 - Planning documents outside the repository: the Google Drive connected to the commander's session held no engineering planning document on 18 Dec 2026. If planning lives in another account, link it from this page.
 - Production data: no session has read it. The inventory in [clean-slate.md](clean-slate.md) has not been run.
 
+## Founder executive orders on record
+
+Added by Operation Aum Memory (Founder Executive Order 020). Kept as history: a later order supersedes an earlier one only where they conflict. Dates are US Central. The full text of orders given only in chat is not in the repository.
+
+| Order | Name | Date | Where | Still owed |
+|---|---|---|---|---|
+| 015 | Zero Backlog | before 17 Dec 2026, 15:51 | #776 | A disposition for every open issue; no register yet ([obligations-register.md](obligations-register.md)) |
+| 015-A | Operation Institutional Memory | 17 Dec 2026, 15:51 | #1046 | Architecture and dependency maps, an archive of superseded orders, the 7 open audit findings |
+| 016, 016-B | Operation Clean Dawn | 17 Dec 2026, 16:03 | #1048 | See "Transition certification" |
+| 018, 018-A, 018-B | Operation Aum Domain | 17 Dec 2026, 21:10 and 22:55 | #776, epic #1061 | #1058 sign-off, #1059 staging proof, #1060 founder token and test domain |
+| 019 | Authority, company identity, Specialist per location | 17 Dec 2026, 22:48 | #776 | Done in release train 9 (#1070, #1072) |
+| 020 | Operation Aum Memory | 17 Dec 2026, 23:16 | Founder chat; #1076 | Registers above; the items in [operational-state.md](operational-state.md) |
+
+## Strategic planning in Google Docs (proposal for the founder)
+
+#1046 sets the split: the repository is the technical record and Google Drive is the executive headquarters. Proposed:
+
+| Google Docs (private) | Repository (public) |
+|---|---|
+| Strategy, sequencing and budgets toward 100 paying businesses | What the code does; how to build, deploy, operate and recover it |
+| Full text of founder executive orders, including chat-only ones | Order number, date and the rule engineering needs |
+| Pricing reasoning, commercial drafts, prospect lists | Decided prices: one plan table |
+| Legal entity, counsel notes, contracts | Placeholders until a decision is verified and public |
+| Founder decision log | The issue number that records each decision |
+
+Rules: nothing private moves into the repository; repository documents cite decisions by issue number, never by a Drive link; each planning document carries the same header as repository documents (purpose, owner, status, last verified, sources). No such Google Docs exist yet.
+
 ## Transition certification
 
 | Item (Order 016) | Evidence | State |
 |---|---|---|
 | Index of authoritative documents | `docs/README.md` | done |
 | Documentation findings resolved | `docs/audits/1046-documentation-audit.md`: 29 of 36; the other 7 wait on the founder (#1073) | partly |
-| Capability register with seven statuses | none | not started (#1046) |
+| Capability register with seven statuses | [capability-register.md](capability-register.md): 62 capabilities, 0 customer accepted | draft (Order 020) |
 | Read-only production inventory | `db/maintenance/clean_slate_inventory.sql`, checked by `db/clean_slate_inventory_test.go` | written; not run on production |
 | Removal procedure | [clean-slate.md](clean-slate.md) | written; rehearsed only by the existing deletion tests, not on a restored copy |
 | Restore demonstrated in an isolated copy | none yet | not evidenced (#46) |
