@@ -79,6 +79,18 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
    fly apps list
    ```
 
+## Running the drill from GitHub (#46)
+
+The workflow **Restore drill (manual)** (`.github/workflows/restore-drill.yml`) runs steps 1 to 4 and 7 above without anyone typing commands. It never runs steps 5 or 6. The founder sets it up and starts it:
+
+1. Create a Fly token that can read `aumkeeper-db` and create and destroy apps in its organization. Save it as the secret `FLY_RESTORE_DRILL_TOKEN` in a GitHub environment named `restore-drill`, and add yourself as a required reviewer on that environment. Create that environment by hand before the first run: if a run creates it, GitHub makes it with no protection rules.
+2. Run the workflow in **check** mode first. It is read-only: it lists the apps, the database volume and its recent snapshots, and runs the totals query on production. It creates nothing, so it proves the token and the ssh connection work at no cost.
+3. Run it in **full** mode with the confirm text `restore aumkeeper-db-drill`. It takes a fresh snapshot, records the production totals, restores the snapshot into `aumkeeper-db-drill`, runs the same totals there, compares them and destroys the copy. The job summary shows the snapshot age, the restore duration and the two columns of totals.
+
+It refuses to start if `aumkeeper-db-drill` already exists, prints only counts and sums, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
+
+What the workflow assumes and has not yet been proved against production: the JSON field names that `fly apps list`, `fly volumes list` and `fly volumes snapshots list` print, and that a `fly ssh console` session on a `postgres-flex` machine can see `OPERATOR_PASSWORD` and reach Postgres on `localhost:5433`. Check mode tests all of these except the restore itself.
+
 ## Actual incident
 
 Stop affected writes as appropriate, preserve evidence, notify the owner, identify the last trustworthy recovery point, restore separately, validate, and obtain explicit approval before switching production traffic. Assess transactions after the recovery point and reconcile them. Never overwrite the original database or blindly roll back schema migrations.
@@ -93,6 +105,12 @@ Stop affected writes as appropriate, preserve evidence, notify the owner, identi
 - no order or stock change is replayed.
 
 It also proves that an interruption before commit leaves nothing behind, and that a shopper retrying a committed checkout gets the same order.
+
+`TestInterruptedSaleAndMailRetry` (`internal/pickupmail/interrupt_retry_test.go`) covers interruptions without a restore, against a control business that runs the same sales uninterrupted:
+
+- A counter sale or online checkout that fails before commit (at the journal, at the email outbox, at `COMMIT` itself, or because its request was cancelled) keeps no order, stock movement, invoice, payment, journal, customer, pickup task or queued email.
+- A committed sale submitted again with the same form token, including several submits at once, is placed once: one order, one stock movement per product, one journal and one queued email per event.
+- An email the provider accepted but the worker could not record as sent is never sent again automatically. AumKeeper gives the provider no idempotency key, so the email is left `failed` with reason `unconfirmed` for a person. An email never attempted is sent once after the worker restarts. A rejected email is not retried, and a deferred one stops after six attempts.
 
 The drill takes its before-backup snapshot with the email worker stopped. The worker is not limited to one business: each run sends every business's due email. While it runs, the queue changes between the snapshot and the dump, and the exact comparison stops meaning anything. Use the same rule in a real rehearsal: record the step 2 totals while nothing is writing, or compare against the snapshot's own point in time.
 

@@ -274,7 +274,7 @@ func (m *memStore) Cancel(_ context.Context, ws, actor int, id int64, now time.T
 	if err != nil {
 		return Objective{}, nil, err
 	}
-	if o.Status != ObjectiveRunning {
+	if o.Status != ObjectiveRunning && o.Status != ObjectivePaused {
 		return *o, nil, nil
 	}
 	var keys []string
@@ -349,6 +349,40 @@ func (m *memStore) Open(_ context.Context, now time.Time, limit int) ([]OpenRef,
 }
 
 func (m *memStore) Stats(context.Context, int) (Stats, error) { return Stats{}, nil }
+
+func (m *memStore) List(_ context.Context, ws int, f ListFilter) ([]Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Session
+	for id := m.next; id > 0; id-- {
+		o := m.objs[id]
+		if o == nil || o.WorkspaceID != ws || (f.RequestedBy != 0 && o.RequestedBy != f.RequestedBy) ||
+			(f.Before != 0 && id >= f.Before) || !strings.Contains(strings.ToLower(o.Title), strings.ToLower(f.Query)) {
+			continue
+		}
+		row := Session{Objective: *o, StepsTotal: len(m.tasks[id])}
+		for _, t := range m.tasks[id] {
+			if t.Status == TaskSucceeded {
+				row.StepsDone++
+			}
+			if t.Status == TaskAwaitingApproval && o.Status == ObjectiveRunning {
+				row.Blocked = true
+			}
+		}
+		switch {
+		case f.Status == "":
+		case f.Status == SessionBlocked && !row.Blocked,
+			f.Status == ObjectiveRunning && (o.Status != ObjectiveRunning || row.Blocked),
+			f.Status != SessionBlocked && f.Status != ObjectiveRunning && o.Status != f.Status:
+			continue
+		}
+		out = append(out, row)
+		if len(out) == f.Limit {
+			break
+		}
+	}
+	return out, nil
+}
 
 func (m *memStore) status(t *testing.T, id int64, ref string) string {
 	t.Helper()
@@ -1114,4 +1148,43 @@ func TestPlanCheckedWhenEachStepRuns(t *testing.T) {
 			t.Errorf("objective %s, ran %d", obj.Status, r.runner.ran(ExecKey(obj.ID, "one")))
 		}
 	})
+}
+
+// ListFilter.normalize clamps and checks without a database (#949).
+func TestListFilterNormalize(t *testing.T) {
+	f, err := ListFilter{Limit: 500, Before: -3, Query: "  tea  ", Status: SessionBlocked}.normalize()
+	if err != nil || f.Limit != MaxListLimit || f.Before != 0 || f.Query != "tea" {
+		t.Errorf("got %+v, %v", f, err)
+	}
+	if f, _ := (ListFilter{}).normalize(); f.Limit != DefaultListLimit {
+		t.Errorf("default limit %d", f.Limit)
+	}
+	for _, bad := range []string{"stopped", "RUNNING", "all"} {
+		if _, err := (ListFilter{Status: bad}).normalize(); err == nil {
+			t.Errorf("status %q accepted", bad)
+		}
+	}
+}
+
+// The stalled-worker alert (#960) reads the time of the last completed
+// pass. It is unset until Run starts and moves forward with each pass.
+func TestRunRecordsHeartbeatEachPass(t *testing.T) {
+	r := newRig(t, "x")
+	if !r.eng.LastPass().IsZero() {
+		t.Fatal("LastPass is set before Run starts")
+	}
+	start := r.clock.Now()
+	var seen []time.Time
+	r.eng.Sleep = func(ctx context.Context, d time.Duration) error {
+		seen = append(seen, r.eng.LastPass())
+		if len(seen) == 2 {
+			return context.Canceled
+		}
+		r.clock.Advance(time.Minute)
+		return nil
+	}
+	r.eng.Run(context.Background(), time.Minute)
+	if len(seen) != 2 || !seen[0].Equal(start) || !seen[1].Equal(start.Add(time.Minute)) {
+		t.Fatalf("heartbeats %v, want %v then a minute later", seen, start)
+	}
 }

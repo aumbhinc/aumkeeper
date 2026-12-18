@@ -33,10 +33,18 @@ type storeStudioView struct {
 	Store    repository.Storefront
 	Draft    repository.StudioDraft
 	Accents  []studioChoice
+	Types    []studioChoice
 	Sections []studioSection
+	NavRows  []studioNavRow
 	Versions []repository.StoreVersion
 	Notice   string
 	Error    string
+	// HeroImage is whether the draft has its own hero picture (#925);
+	// HeroTargets are the places the hero button can go.
+	HeroImage   bool
+	HeroTargets []studioChoice
+	// Categories are the store's product categories, in the draft's order.
+	Categories []studioCategory
 }
 
 type studioChoice struct {
@@ -58,6 +66,13 @@ var studioAccentLabels = map[string]string{
 	"plum": "Plum", "teal": "Teal", "charcoal": "Charcoal",
 }
 
+// studioTypeLabels name the approved type scales (#924). Stores always use
+// the device's system font (docs/type-and-layout.md); a scale changes text
+// size and headings only, never the font, and never loads one.
+var studioTypeLabels = map[string]string{
+	"standard": "Standard", "large": "Large (easier to read)", "compact": "Compact (smaller headings, more on screen)",
+}
+
 var studioSectionLabels = map[string]string{
 	"hero": "Banner and headline", "pickup": "Pickup details", "categories": "Search and categories", "products": "Products",
 }
@@ -70,7 +85,7 @@ var studioNotices = map[string]string{
 }
 
 var studioErrors = map[string]string{
-	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, and the product list must stay visible.",
+	"invalid":  "Check the design: headlines are plain text up to 80 characters, the subline up to 200, a button needs both its text (up to 24 characters) and where it goes, menu labels up to 24, the search title up to 60, the search description up to 160, and the product list must stay visible.",
 	"conflict": "Someone changed the draft after you opened this page. Here is the latest draft; review it and try again.",
 	"nodraft":  "There is no draft to publish. Make and save a change first.",
 	"version":  "That design version was not found.",
@@ -124,9 +139,16 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 			Account: accountBar(acct), Store: store, Draft: draft, Versions: versions,
 			Notice: studioNotices[r.URL.Query().Get("done")], Error: studioErrors[r.URL.Query().Get("error")],
 		}
+		if err := studioHeroView(r, db, ws, &view); err != nil {
+			http.Error(w, "Store Studio is temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		theme := draft.Theme.Resolved()
 		for _, a := range domain.StoreAccents {
 			view.Accents = append(view.Accents, studioChoice{Value: a, Label: studioAccentLabels[a], Selected: a == theme.Accent})
+		}
+		for _, ty := range domain.StoreTypeScales {
+			view.Types = append(view.Types, studioChoice{Value: ty, Label: studioTypeLabels[ty], Selected: ty == theme.Type})
 		}
 		order := theme.Sections.List()
 		positions := make([]int, len(domain.StoreSections))
@@ -141,6 +163,10 @@ func NewStoreStudioHandler(db studioDB) http.Handler {
 				}
 			}
 			view.Sections = append(view.Sections, studioSection{Name: s, Label: studioSectionLabels[s], Position: pos, Hideable: s != "products", Positions: positions})
+		}
+		view.NavRows = studioNavRows(theme.Nav)
+		if cats, err := repository.StoreCategories(r.Context(), db, ws); err == nil {
+			view.Categories = studioCategoryRows(cats, theme.Categories)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := commercePages.ExecuteTemplate(w, "store_studio.html", view); err != nil {
@@ -173,6 +199,17 @@ func studioPost(w http.ResponseWriter, r *http.Request, db studioDB, user domain
 	switch r.PostForm.Get("action") {
 	case "save":
 		theme, ok := studioThemeFromForm(r.PostForm)
+		if ok {
+			var cats []string
+			if cats, err = repository.StoreCategories(ctx, db, ws); err == nil {
+				theme.Categories, ok = studioCategoriesFromForm(r.PostForm, cats)
+			}
+		}
+		if err != nil {
+			log.Printf("store studio categories failed workspace=%d error_type=%T", ws, err)
+			http.Error(w, "Store Studio is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+			return
+		}
 		if !ok {
 			back("error=invalid")
 			return
@@ -227,14 +264,23 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	}
 	t := domain.StoreTheme{
 		Accent: get("accent"),
+		Type:   get("type"),
 		Hero: domain.StoreHero{
-			Headline:   get("headline"),
-			Subline:    get("subline"),
-			HideBanner: get("hide_banner") == "1",
+			Headline:     get("headline"),
+			Subline:      get("subline"),
+			HideBanner:   get("hide_banner") == "1",
+			ButtonLabel:  get("button_label"),
+			ButtonTarget: get("button_target"),
 		},
+		// Search text is one line: a textarea's line breaks become spaces.
+		SEO: domain.StoreSEO{Title: oneLine(get("seo_title")), Description: oneLine(get("seo_description"))},
 	}
+	t.Promo = promoFromForm(get)
 	if t.Accent == domain.StoreAccents[0] {
 		t.Accent = "" // the default stays unset
+	}
+	if t.Type == domain.StoreTypeScales[0] {
+		t.Type = ""
 	}
 	type placed struct {
 		name     string
@@ -275,5 +321,13 @@ func studioThemeFromForm(form map[string][]string) (domain.StoreTheme, bool) {
 	if t.Sections == domain.SectionOrder(domain.DefaultStoreSections...) {
 		t.Sections = "" // the default order stays unset
 	}
+	nav, ok := studioNavFromForm(get)
+	if !ok {
+		return domain.StoreTheme{}, false
+	}
+	t.Nav = nav
 	return t, t.Validate() == nil
 }
+
+// oneLine collapses every run of whitespace, line breaks included, to one space.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

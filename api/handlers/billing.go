@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
@@ -25,9 +27,11 @@ var (
 		"thanks":    "Thank you! Your subscription is being activated; this page updates within a minute.",
 		"ordered":   "Order placed. We'll contact you to arrange payment, then switch your plan on.",
 		"cancelled": "Order cancelled.",
+		"aicap":     "AI cap saved. Aum stops for the month when this business reaches it.",
 	}
 	billingErrors = map[string]string{
 		"forbidden":        "Only the workspace owner or an admin can manage billing.",
+		"aicap":            "Enter the cap in dollars, like 10 or 12.50, or leave it empty to use your plan's allowance.",
 		"disabled":         "Online payment isn't set up yet. Please contact support to subscribe.",
 		"stripe":           "We couldn't reach our payment provider. Please try again in a minute.",
 		"noaccount":        "There is no billing account yet. Subscribe first.",
@@ -59,6 +63,22 @@ type BillingHandler struct {
 	// complimentary first month of Intelligent with the time left, or Free
 	// (#730, #731). Nil leaves the status to the subscription alone.
 	Entitlements Entitlements
+	// AISpend shows this month's AI spending and lets an owner or admin set
+	// a lower cap (#905). Nil hides the card.
+	AISpend AISpend
+}
+
+// AISpend is the AI spending guard as the billing page uses it
+// (*aispend.Guard).
+type AISpend interface {
+	Usage(ctx context.Context, ws domain.Workspace) (aispend.Usage, error)
+	SetOwnerCap(ctx context.Context, ws, userID int, cents *int64) error
+}
+
+// WithAISpend sets the AI spending guard the page reports on.
+func (h *BillingHandler) WithAISpend(a AISpend) *BillingHandler {
+	h.AISpend = a
+	return h
 }
 
 // WithEntitlements sets where the page reads the workspace's entitlement.
@@ -130,6 +150,9 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/billing?msg=cancelled", http.StatusSeeOther)
 		}
 
+	case r.URL.Path == "/billing/ai-cap" && r.Method == http.MethodPost:
+		h.setAICap(w, r, acct)
+
 	case r.URL.Path == "/billing/portal" && r.Method == http.MethodPost:
 		if !acct.CanManageTeam() {
 			http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
@@ -138,7 +161,7 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		url, err := h.Service.PortalURL(r.Context(), workspaceID(r))
 		h.redirect(w, r, url, err)
 
-	case r.URL.Path == "/billing" || r.URL.Path == "/billing/checkout" || r.URL.Path == "/billing/portal" ||
+	case r.URL.Path == "/billing" || r.URL.Path == "/billing/checkout" || r.URL.Path == "/billing/portal" || r.URL.Path == "/billing/ai-cap" ||
 		r.URL.Path == "/billing/order" || r.URL.Path == "/billing/order/cancel":
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -223,6 +246,13 @@ func (h *BillingHandler) render(w http.ResponseWriter, r *http.Request, acct dom
 		CanManage: acct.CanManageTeam(),
 		Notice:    billingNotices[r.URL.Query().Get("msg")],
 		Error:     billingErrors[r.URL.Query().Get("err")],
+	}
+	if h.AISpend != nil && acct.Workspace != nil && view.CanManage {
+		if u, err := h.AISpend.Usage(r.Context(), *acct.Workspace); err != nil {
+			log.Printf("⚠️ AI usage workspace=%d: %v", acct.Workspace.ID, err)
+		} else {
+			view.AIUsage = aiUsageView(u)
+		}
 	}
 
 	// Read fresh from the database: the plan may have changed (a webhook)
@@ -485,5 +515,93 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		// 500 makes Stripe retry later.
 		log.Println("❌ stripe webhook error:", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
+	}
+}
+
+// aiFeatureNames are what the AI spending card calls each feature.
+var aiFeatureNames = map[string]string{
+	"command":        "Aum command bar",
+	"product_photo":  "Products from photos",
+	"invoice_photo":  "Invoices from photos",
+	"guide":          "Field help",
+	"planner":        "Aum session planning",
+	"website_helper": "Website helper",
+	"aum":            "Aum",
+}
+
+func dollars(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
+
+func aiUsageView(u aispend.Usage) *render.AIUsageView {
+	v := &render.AIUsageView{Spent: dollars(u.SpentCents), Cap: dollars(u.CapCents), PlanCap: dollars(u.PlanCapCents),
+		Stopped: u.PlatformStopped, AtCap: u.SpentCents >= u.CapCents}
+	if u.CapCents > 0 {
+		v.Percent = int(min(100, u.SpentCents*100/u.CapCents))
+	} else if u.SpentCents > 0 {
+		v.Percent = 100
+	}
+	if u.OwnerCapCents != nil {
+		v.OwnerCap = fmt.Sprintf("%d.%02d", *u.OwnerCapCents/100, *u.OwnerCapCents%100)
+	}
+	for _, f := range u.Features {
+		name := aiFeatureNames[f.Feature]
+		if name == "" {
+			name = f.Feature
+		}
+		v.Features = append(v.Features, render.AIFeatureUse{Name: name, Calls: f.Calls, Cost: dollars(f.Cents)})
+	}
+	return v
+}
+
+// parseDollars reads "12", "12.5" or "12.50" as cents.
+func parseDollars(s string) (int64, bool) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "$")
+	whole, frac, _ := strings.Cut(s, ".")
+	if whole == "" || len(whole) > 7 || len(frac) > 2 {
+		return 0, false
+	}
+	w, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || w < 0 {
+		return 0, false
+	}
+	var f int64
+	if frac != "" {
+		if f, err = strconv.ParseInt(frac, 10, 64); err != nil || f < 0 {
+			return 0, false
+		}
+		if len(frac) == 1 {
+			f *= 10
+		}
+	}
+	return w*100 + f, true
+}
+
+// setAICap handles POST /billing/ai-cap (#905): an owner or admin sets the
+// business's own monthly AI cap, or clears it with an empty field.
+func (h *BillingHandler) setAICap(w http.ResponseWriter, r *http.Request, acct domain.Account) {
+	if h.AISpend == nil || acct.Workspace == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !acct.CanManageTeam() {
+		http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
+		return
+	}
+	var cents *int64
+	if v := strings.TrimSpace(r.PostFormValue("cap_dollars")); v != "" {
+		c, ok := parseDollars(v)
+		if !ok {
+			http.Redirect(w, r, "/billing?err=aicap#ai-usage", http.StatusSeeOther)
+			return
+		}
+		cents = &c
+	}
+	switch err := h.AISpend.SetOwnerCap(r.Context(), acct.Workspace.ID, acct.User.ID, cents); {
+	case errors.Is(err, aispend.ErrNotManager):
+		http.Redirect(w, r, "/billing?err=forbidden", http.StatusSeeOther)
+	case err != nil:
+		log.Printf("❌ set AI cap workspace=%d: %v", acct.Workspace.ID, err)
+		http.Redirect(w, r, "/billing?err=aicap#ai-usage", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/billing?msg=aicap#ai-usage", http.StatusSeeOther)
 	}
 }

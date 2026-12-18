@@ -51,18 +51,19 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	execStore := aumtools.NewPGStore(pool)
-	exec := &aumtools.Executor{Tools: registry, Store: execStore}
-	// The business is on Intelligent; the engine reads that from the
-	// database before every step, as main wires it.
+	// The business is on Intelligent; the engine and the executor read
+	// that from the database before every step, as main wires it.
 	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent' WHERE workspace_id = $1`, ws); err != nil {
 		t.Fatal(err)
 	}
 	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	exec := &aumtools.Executor{Tools: registry, Store: execStore, Plans: plans}
 	engine := &aumtools.Engine{Runner: exec, Tools: registry, Store: aumtools.NewPGObjectives(pool), Roles: execStore, Plans: plans}
 	h := &handlers.AumObjectivesHandler{Engine: engine}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /assistant/objectives", h.ServeSubmit)
+	mux.HandleFunc("GET /assistant/objectives", h.ServeList)
 	mux.HandleFunc("GET /assistant/objectives/summary", h.ServeSummary)
 	mux.HandleFunc("GET /assistant/objectives/{id}", h.ServeObjective)
 	mux.HandleFunc("GET /assistant/objectives/{id}/{action}", h.ServeObjective)
@@ -139,6 +140,23 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 	waitFor(owner, id, "running", "approve", "awaiting_approval")
 	if _, steps := state(owner, id); steps["recheck"] != "pending" || steps["check"] != "succeeded" {
 		t.Errorf("steps = %v", steps)
+	}
+
+	// The session list (#949) shows it as blocked on the approval, and only
+	// to its own business.
+	code, listed := call(owner, "GET", "/assistant/objectives?status=blocked", "", "")
+	if sessions, _ := listed["sessions"].([]any); code != http.StatusOK || len(sessions) != 1 ||
+		sessions[0].(map[string]any)["blocked"] != true || itoa(int(sessions[0].(map[string]any)["id"].(float64))) != id {
+		t.Errorf("owner's blocked sessions: %d %v", code, listed)
+	}
+	code, listed = call(other, "GET", "/assistant/objectives", "", "")
+	if sessions, ok := listed["sessions"].([]any); code != http.StatusOK || !ok || len(sessions) != 0 {
+		t.Errorf("another business's list: %d %v", code, listed)
+	}
+	for _, q := range []string{"?status=stopped", "?before=x", "?limit=0"} {
+		if code, res := call(owner, "GET", "/assistant/objectives"+q, "", ""); code != http.StatusBadRequest {
+			t.Errorf("list %s: %d %v", q, code, res)
+		}
 	}
 
 	// The same key replays; it does not make a second objective or draft.
@@ -220,6 +238,38 @@ func TestAumObjectivesOverHTTP(t *testing.T) {
 	}
 	if code, _ := call(owner, "POST", "/assistant/objectives/"+wid+"/steps/ok/approve", "", ""); code != http.StatusConflict {
 		t.Errorf("approving a cancelled objective: %d", code)
+	}
+
+	// Pause and resume (#953): another business cannot, the owner can, a
+	// paused session can be cancelled, and a finished one cannot be paused.
+	code, held := call(owner, "POST", "/assistant/objectives", "objective-http-3b", gated)
+	if code != http.StatusAccepted {
+		t.Fatalf("second gated: %d %v", code, held)
+	}
+	hid := itoa(int(held["objective"].(map[string]any)["id"].(float64)))
+	waitFor(owner, hid, "running", "ok", "awaiting_approval")
+	for _, action := range []string{"pause", "resume"} {
+		if code, _ := call(other, "POST", "/assistant/objectives/"+hid+"/"+action, "", ""); code != http.StatusNotFound {
+			t.Errorf("%s from another business: %d", action, code)
+		}
+	}
+	if code, res := call(owner, "POST", "/assistant/objectives/"+hid+"/pause", "", ""); code != http.StatusOK ||
+		res["objective"].(map[string]any)["status"] != "paused" {
+		t.Errorf("pause: %d %v", code, res)
+	}
+	if code, res := call(owner, "POST", "/assistant/objectives/"+hid+"/resume", "", ""); code != http.StatusOK ||
+		res["objective"].(map[string]any)["status"] != "running" {
+		t.Errorf("resume: %d %v", code, res)
+	}
+	if code, _ := call(owner, "POST", "/assistant/objectives/"+hid+"/pause", "", ""); code != http.StatusOK {
+		t.Errorf("pause again: %d", code)
+	}
+	if code, res := call(owner, "POST", "/assistant/objectives/"+hid+"/cancel", "", ""); code != http.StatusOK ||
+		res["objective"].(map[string]any)["status"] != "cancelled" {
+		t.Errorf("cancel while paused: %d %v", code, res)
+	}
+	if code, _ := call(owner, "POST", "/assistant/objectives/"+hid+"/pause", "", ""); code != http.StatusConflict {
+		t.Errorf("pausing a cancelled session: %d", code)
 	}
 
 	// The plan ends while a step waits for approval. Approving it later
