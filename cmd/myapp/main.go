@@ -230,6 +230,11 @@ func main() {
 			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
 				go expiry.Run(ctx, 2*time.Minute, 15*time.Minute)
 			}
+
+			// Custom domain ownership and certificates (#1055), when on.
+			if checker := newDomainChecker(pool); checker != nil {
+				go checker.Run(ctx, time.Minute)
+			}
 		}()
 
 	} else {
@@ -415,11 +420,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
-	if os.Getenv("CUSTOM_DOMAINS_ENABLED") == "true" {
-		// TODO(#1053): pass the customdomain.Store's ActiveSlug once the
-		// repository lands. A nil lookup leaves custom domains off.
-		shopHosts = shopHosts.withCustomHosts(nil)
-		log.Println("CUSTOM_DOMAINS_ENABLED is set, but no custom domain store is wired yet (#1053)")
+	if customDomainsEnabled() && pool != nil {
+		// Shop owners' own domains (#1056): only active, verified hosts.
+		shopHosts = shopHosts.withCustomHosts(repository.NewStorefrontDomains(pool).ActiveSlug)
 	}
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
