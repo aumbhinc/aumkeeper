@@ -10,9 +10,9 @@ Follow [database-recovery.md](database-recovery.md), "Rehearsal commands", steps
 
 Record in the issue: the snapshot's age, the restore start and end times (the observed recovery time), whether the totals matched, and confirmation that the drill app is gone (`fly apps list`). Also check that daily snapshots are still being taken: `fly volumes snapshots list <vol_...> -a aumkeeper-db` should show one from the last 24 hours.
 
-## 2. Dependency updates *(Claude; the merge executor merges)*
+## 2. Dependency updates *(Claude; an authorized agent holding the LOCK merges after independent review)*
 
-1. Review open Dependabot PRs (Go modules and GitHub Actions, opened weekly on Mondays). Merge-ready means CI is green and the release notes show no breaking change. Comment that on each PR, or explain what blocks it. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
+1. Review open Dependabot PRs (Go modules and GitHub Actions, opened weekly on Mondays). Merge-ready means CI is green and the release notes show no breaking change. Comment that on each PR, or explain what blocks it. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merging and deploying).
 2. Check the **Quality gates** run on `main`. `govulncheck` also runs weekly; any finding is a P0 issue.
 3. Check the Go version in `go.mod` against the latest Go patch release, and open a PR if it is behind.
 4. Check the base images in the `Dockerfile` (`golang:1.26-bookworm`, `debian:bookworm`): the next deploy rebuilds with the latest patches. If no deploy happened this month, say so in the issue, so the owner can decide on a rebuild.

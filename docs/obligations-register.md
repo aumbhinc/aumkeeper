@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | Purpose | Reconcile open milestones, open issues and open pull requests of `aumbhinc/aumkeeper` against merged work, the #776 ledger and the founder executive orders, so that every remaining obligation has one owner and one next step. |
-| Owner | Engineering commander (Fable) for engineering items; the founder for the items in "Founder actions" (single list kept on #1073). |
+| Owner | Whichever authorized agent claims each engineering item (Order 029; written when Fable commanded engineering); the founder for the items in "Founder actions" (single list kept on #1073). |
 | Status | draft |
 | Last verified | 2026-12-18 (GitHub REST API, read-only; `main` at `59b8c84`, the #1071 merge) |
 | Sources | `GET /milestones?state=all` (31), `GET /issues?state=open` (191 issues), `GET /pulls?state=open` (9), `GET /pulls?state=closed` (636 closed, 618 merged), events and comments of all 191 open issues, 339 comments on #776 (last one 05:07Z 18 Dec), #1073, #1046, #1048, #1060, #1061, `docs/` and `AGENTS.md` on `main`. |
 
-Nothing here was changed on GitHub. Every "suggested action" below is for the engineering commander or the founder to take.
+Nothing here was changed on GitHub. Every "suggested action" below is for an authorized agent that claims it, or for the founder, to take.
 
 > **Update, 18 Dec 2026 about 05:40Z:** release train 9 (#1075) merged after this was written. #1072, #1070, #864, #996 and #1074 are now on `main`; their deploy was not checked here. Rows that cite them as open or under implementation are one step behind.
 
