@@ -2007,6 +2007,34 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/domain_settings.html#1",
+      "surface": "form",
+      "paths": [
+        "/online-store/domain"
+      ],
+      "route": "POST /online-store/domain",
+      "job": "storefront",
+      "service": "handlers.DomainSettings",
+      "permission": "owner-admin",
+      "status": "blocked:destructive",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/domain_settings.html#2",
+      "surface": "form",
+      "paths": [
+        "/online-store/domain"
+      ],
+      "route": "POST /online-store/domain",
+      "job": "storefront",
+      "service": "handlers.DomainSettings",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "GET /shop/{}",
       "surface": "form",
       "route": "GET /shop/{slug}",

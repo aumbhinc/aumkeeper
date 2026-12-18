@@ -187,8 +187,8 @@ func TestDomainSettingsAddAndLimit(t *testing.T) {
 	store := &fakeDomains{}
 	h := NewDomainSettingsHandler(domainTestConfig(store, domain.TierIntelligent))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"https://Corner.Example.ORG/"}}, "same-origin"))
-	if rec.Code != http.StatusSeeOther || len(store.all) != 1 || store.all[0].Hostname != "corner.example.org" || store.all[0].WorkspaceID != 7 {
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"https://Corner.ORG/"}}, "same-origin"))
+	if rec.Code != http.StatusSeeOther || len(store.all) != 1 || store.all[0].Hostname != "corner.org" || store.all[0].WorkspaceID != 7 {
 		t.Fatalf("add: status %d, domains %+v", rec.Code, store.all)
 	}
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(store.tokens[0]) {
@@ -198,7 +198,7 @@ func TestDomainSettingsAddAndLimit(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodGet, nil, ""))
 	body := rec.Body.String()
-	for _, want := range []string{"_aumkeeper.corner.example.org", store.tokens[0], "203.0.113.7", "2001:db8::7", "Pending", "GoDaddy", "Namecheap", `value="remove"`} {
+	for _, want := range []string{"_aumkeeper.corner.org", store.tokens[0], "203.0.113.7", "2001:db8::7", "Pending", "GoDaddy", "Namecheap", `value="remove"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -208,7 +208,7 @@ func TestDomainSettingsAddAndLimit(t *testing.T) {
 	}
 	// A second domain is refused on the server.
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"www.corner.example.org"}}, "same-origin"))
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"www.corner.org"}}, "same-origin"))
 	if rec.Code != http.StatusConflict || len(store.all) != 1 || !strings.Contains(rec.Body.String(), "one domain per shop") {
 		t.Errorf("second domain: status %d, %d domains", rec.Code, len(store.all))
 	}
@@ -219,7 +219,7 @@ func TestDomainSettingsAddAndLimit(t *testing.T) {
 		t.Fatalf("remove: status %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"shop.corner.example.org"}}, "same-origin"))
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"shop.corner.org"}}, "same-origin"))
 	if rec.Code != http.StatusSeeOther || len(store.all) != 2 {
 		t.Fatalf("add after remove: status %d", rec.Code)
 	}
