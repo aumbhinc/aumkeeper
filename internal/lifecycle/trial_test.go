@@ -187,3 +187,23 @@ func TestRunStopsWithContext(t *testing.T) {
 		t.Fatal("Run did not stop when its context ended")
 	}
 }
+
+// With card checkout off (Stripe is off by founder order), the trial
+// emails offer paying in person only and never mention a card (#1086).
+func TestComposeOffersCardOnlyWhenSetUp(t *testing.T) {
+	for _, kind := range []string{KindTrialEnding, KindTrialEnded} {
+		c := TrialCandidate{OwnerEmail: "a@b.test", Kind: kind, TrialEndsAt: time.Date(2026, 12, 9, 9, 0, 0, 0, la)}
+		now := time.Date(2026, 12, 8, 9, 0, 0, 0, la)
+		if kind == KindTrialEnded {
+			now = time.Date(2026, 12, 10, 9, 0, 0, 0, la)
+		}
+		off := (&TrialMailer{BaseURL: "https://aumkeeper.test", Loc: la}).Compose(c, now)
+		if strings.Contains(strings.ToLower(off.Body), "card") || !strings.Contains(off.Body, "pay in person") {
+			t.Errorf("%s without card checkout:\n%s", kind, off.Body)
+		}
+		on := (&TrialMailer{BaseURL: "https://aumkeeper.test", Loc: la, CardPayments: true}).Compose(c, now)
+		if !strings.Contains(on.Body, "by card") {
+			t.Errorf("%s with card checkout:\n%s", kind, on.Body)
+		}
+	}
+}

@@ -30,7 +30,7 @@ func TestActivationPreviewChangesNothing(t *testing.T) {
 	}
 }
 
-// Each of its three queries runs on the migrated schema, in a transaction
+// Each of its four queries runs on the migrated schema, in a transaction
 // that can only read, and returns its one row of counts.
 func TestActivationPreviewRunsOnMigratedSchema(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -76,7 +76,7 @@ func TestActivationPreviewRunsOnMigratedSchema(t *testing.T) {
 		}
 		ran++
 	}
-	if ran != 3 {
-		t.Fatalf("ran %d SELECT statements, want 3", ran)
+	if ran != 4 {
+		t.Fatalf("ran %d SELECT statements, want 4", ran)
 	}
 }

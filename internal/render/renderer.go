@@ -792,6 +792,28 @@ type BillingAdminView struct {
 	Notice string
 	Error  string
 	Orders []BillingOrder
+	// PricingNotice is the notice before pricing starts (#1086); nil
+	// when the page has no notifier.
+	PricingNotice *PricingNoticeView
+}
+
+// PricingNoticeView is the admin's view of the pricing notice: where it
+// stands and exactly what it says. Counts only; no addresses.
+type PricingNoticeView struct {
+	Ready        bool // email is set up
+	Businesses   int
+	Notified     int
+	Owed         int
+	FailedOnly   int
+	NoRecipient  int
+	InProgress   int
+	LastSent     string
+	Announced    string // dates already announced
+	Today        string // YYYY-MM-DD, the earliest date allowed
+	Confirm      string // the phrase to type
+	PreviewTo    string
+	PreviewTitle string
+	PreviewBody  string
 }
 
 // OrdersView is everything the orders list and add order pages render.

@@ -60,6 +60,38 @@
         </table>
         </div>
     </section>
+    {{ with .PricingNotice }}
+    <section class="card" id="pricing-notice">
+        <h2>Notice before pricing starts</h2>
+        <p class="lead">The site promises every business an email before any pricing starts. This sends it once to the person who created each business. Nothing goes out until you press send.</p>
+        <table class="orders">
+            <tbody>
+            <tr><th scope="row">Businesses</th><td>{{ .Businesses }}</td></tr>
+            <tr><th scope="row">Notified</th><td>{{ .Notified }}{{ with .LastSent }} <span class="muted">· last {{ . }}</span>{{ end }}{{ with .Announced }} <span class="muted">· announced {{ . }}</span>{{ end }}</td></tr>
+            <tr><th scope="row">Still to notify</th><td>{{ .Owed }}{{ if .FailedOnly }} <span class="muted">· {{ .FailedOnly }} failed before and will be retried</span>{{ end }}</td></tr>
+            <tr><th scope="row">No email address</th><td>{{ .NoRecipient }}</td></tr>
+            {{ if .InProgress }}<tr><th scope="row">Interrupted</th><td>{{ .InProgress }} <span class="muted">· a send stopped part way; check these by hand</span></td></tr>{{ end }}
+            </tbody>
+        </table>
+        <p class="muted">A notice counts as notified when the mail server accepted it. That is not proof it reached the inbox.</p>
+        <details>
+            <summary>Preview the email</summary>
+            <p class="muted">To: {{ .PreviewTo }}<br>Subject: {{ .PreviewTitle }}</p>
+            <pre style="white-space:pre-wrap">{{ .PreviewBody }}</pre>
+        </details>
+        {{ if .Ready }}
+        <form method="POST" action="/admin/billing/pricing-notice" class="stack">
+            <label for="effective-on">Day pricing starts</label>
+            <input id="effective-on" name="effective_on" type="date" min="{{ .Today }}" required>
+            <label for="confirm-notice">Type <strong>{{ .Confirm }}</strong> to send to the {{ .Owed }} businesses still to notify</label>
+            <input id="confirm-notice" name="confirm" type="text" autocomplete="off" required style="width:auto">
+            <button class="btn btn-primary" type="submit">Send pricing notice</button>
+        </form>
+        {{ else }}
+        <p class="alert alert-error">Email is not set up here (SMTP_HOST and BASE_URL), so the notice can't be sent.</p>
+        {{ end }}
+    </section>
+    {{ end }}
     {{ end }}
 </main>
 </body>
