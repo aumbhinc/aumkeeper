@@ -35,6 +35,8 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - Use the cheapest model that can do the job. Let CI verify instead of polling. Post one comment per finished or released slice.
 - ChatGPT handles oversight, audits and strategic planning.
 - Before usage runs out, push the WIP branch and post a `Released by` checkpoint.
+- **From the handover on** (Founder Executive Order 016, #1048): Session 0 is the handover, Session 1 is Product Command, and from Session 2 on each session works one identified issue. New work starts from a real user's problem, a problem observed at a business or a verified defect, filed with the feedback form; security, reliability and infrastructure work is always in scope. See `docs/clean-dawn-handover.md`.
+- **Environments** (Order 016): development, staging and production stay apart. Do not create demonstration or test stores in production. The stores now in production are development stores, not customers, and none is removed except by `docs/clean-slate.md`.
 
 ## Pricing and billing
 
