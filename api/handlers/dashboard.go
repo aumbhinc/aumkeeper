@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -25,6 +26,9 @@ type DashboardHandler struct {
 	PickupAlerts bool
 	// Assistant shows the command bar; set when the assistant route is on.
 	Assistant bool
+	// ReviewNeeded reports whether the owner should review a claimed
+	// business before its store is on (#870). Nil: never.
+	ReviewNeeded func(ctx context.Context, workspaceID int) bool
 	// Storefront loads the online store launch checklist; nil without a
 	// database.
 	Storefront repository.CommerceDB
@@ -73,6 +77,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Account = accountBar(acct)
 		data.Welcome = r.URL.Query().Get("welcome") == "1"
 		data.Joined = r.URL.Query().Get("joined") == "1"
+		if h.ReviewNeeded != nil && acct.Role == domain.RoleOwner && acct.Workspace != nil {
+			data.ReviewBusiness = h.ReviewNeeded(r.Context(), acct.Workspace.ID)
+		}
 		data.Account.SaveBlocked = data.Account.PlanEnded && r.URL.Query().Get("plan") == "ended"
 		data.Dashboard.CanManage = acct.CanManageTeam()
 		data.Dashboard.BusinessSetUp = acct.Workspace != nil && acct.Workspace.TimeZone != ""
