@@ -1147,6 +1147,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
+	// The pricing notice to existing businesses, platform admins only (#145).
+	// It sends nothing until an admin picks businesses and types SEND.
+	if pool != nil {
+		notices := handlers.NewPricingNoticeHandler(renderer, repository.NewPricingNoticeStore(repository.New(pool)), billingService, mailer)
+		notices.Support = api.SupportEmail()
+		notices.Loc = config.Location()
+		noticePage := pages(notices)
+		mux.Handle("GET /admin/pricing-notice", noticePage)
+		mux.Handle("POST /admin/pricing-notice/send", noticePage)
+		mux.Handle("POST /admin/pricing-notice/test", noticePage)
+		mux.Handle("POST /admin/pricing-notice/sales-test", noticePage)
+	}
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
 		prospects := pages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))

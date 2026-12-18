@@ -51,7 +51,7 @@ Sessions cannot sign in to production. They see deploy logs, the smoke check and
 ## Environments and the commercial baseline
 
 - Development, staging ([staging.md](staging.md)) and production stay apart. No demonstration or test store is created in production.
-- Every store in production today is a development, demonstration or test store (Orders 016 and 019). None is counted as a customer, and an unpaid invoice is not revenue.
+- The stores in production are development, demonstration or test stores (Orders 016 and 019), except Picayune G Mart and any other legitimate business, whose data is preserved (Order 021). No store counts as a paying customer until a plan payment is recorded, and an unpaid invoice is not revenue.
 - Prices: the plan table in [production-configuration.md](production-configuration.md). Automated card billing is off until the founder turns it on.
 
 ## What could not be reached
@@ -73,6 +73,7 @@ Added by Operation Aum Memory, which Duet initiated (register number 020). The f
 | 018, 018-A, 018-B | Operation Aum Domain | Founder (confirmed in Order 019) | 17 Dec 2026, 21:10 and 22:55 | #776, epic #1061 | #1058 sign-off, #1059 staging proof, #1060 founder token and test domain |
 | 019 | Authority, company identity, Specialist per location | Founder | 17 Dec 2026, 22:48 | #776 | Done in release train 9 (#1070, #1072) |
 | 020 | Operation Aum Memory | Duet (an agent), not the founder. On 18 Dec 2026, 00:47, the founder kept its shipped work and said no rollback is needed for the attribution | 17 Dec 2026, 23:16 | #1076 | Registers above; the items in [operational-state.md](operational-state.md) |
+| 021 | Operation Aum Revenue: conditional authorization to end early access | Founder | 18 Dec 2026, 07:21 | #776; [commercial-activation.md](commercial-activation.md) | The ten conditions for #1082: pricing notice, notification period, preview, mail verification, the verified Intelligent journey |
 
 ## Strategic planning in Google Docs (proposal for the founder)
 
