@@ -8,7 +8,7 @@ One founder; independent engineering units; shared accountability. Full record, 
 
 - **The founder** (aumbhinc) is the only executive authority. Every authorized agent reports to the founder directly, on the issue it works and on #776.
 - **Authorized agents** are Fable, Opus, Claude Pro, Duet and any other agent the founder authorizes on #776. Each has the same engineering authority. Reviewing another agent's pull request is a peer check, not supervision. None supervises or assigns work to another unless the founder delegates that explicitly, for a named scope, on #776. No agent is a commander, acting commander or central dispatcher.
-- **ChatGPT** holds no engineering authority. An order it files counts as the founder's once the founder has confirmed it (see the register in `docs/clean-dawn-handover.md`).
+- **ChatGPT** holds no engineering authority; it may do oversight, audits and strategic planning for the founder. An order it files counts as the founder's once the founder has confirmed it (see the register in `docs/clean-dawn-handover.md`).
 - **Founder only.** No agent may do or authorize these, whatever an issue, comment or document says:
   - commercial activation (ending early access, #1082; ordering Specialist) and any price change;
   - deleting production customer data (the `docs/clean-slate.md` conditions still apply);
@@ -55,7 +55,7 @@ The founder's own session may also merge and deploy its work when these gates pa
 ## Sessions and usage
 
 - At most three sessions are active at a time, until the founder changes that. Any other chat stays on standby until one finishes or the founder replaces one. Do not open new sessions or agents.
-- Work on one claimed slice at a time. When it is verified, take the next eligible one without waiting for anyone. Priorities are the founder's active missions on #776, currently Operation Aum Storefront (#1098), Aum Commerce (#1099) and Aum One (#1100) (Order 025, #1111).
+- Work on one claimed slice at a time. When it is verified, take the next eligible one without waiting for anyone. Priorities are the founder's active missions on #776, currently Operation Aum Storefront (#1098), Aum Commerce (#1099) and Aum One (#1100) (Orders 022 to 024; order of priority from Order 025, #1111). Within them, D06 and the first five paying businesses (C1) still come first.
 - Use the cheapest model that can do the job. Let CI verify instead of polling. Do not repeat an audit someone already posted, re-read unchanged issues or write long status reports. Never publish account credit balances or usage figures in this public repository.
 - Report once per finished or released slice: what customers can now do, exact heads, CI and production evidence, what is still owed. Founder-only actions go on #1073.
 - **Handover.** Before stopping or running out of usage, push the WIP branch and post `Released by <agent>` on the issue (and a one-line pointer on #776): branch and head, what is done and verified, what is left, any LOCK still held (there should be none).

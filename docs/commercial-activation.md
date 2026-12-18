@@ -29,7 +29,7 @@ Founder Executive Order 021 ("Operation Aum Revenue", 18 Dec 2026) authorizes th
 | 7 | Free is $0 and Intelligent is $69 a month. Specialist is $690 a week per location and cannot be ordered until separately authorized | The plan definitions and `SpecialistComingSoon` (`internal/domain/subscription.go:153,163,237`); #979 stays unmerged | Holds |
 | 8 | Stripe stays disabled. No automatic charges | The Stripe secrets are unset in production; the admin page shows card checkout off | Holds in the code when the secrets are unset. The production setting has not been seen |
 | 9 | General commercial readiness is declared only after the readiness items on #1073 | #1073 | Open: restore drill, `SMOKE_SESSION`, branch protection |
-| 10 | The switch is merged by an authorized agent holding the LOCK, after independent review, under the governance in force (Order 029; the switch itself stays founder-authorized) | [AGENTS.md](../AGENTS.md), "Merge authority" | Holds |
+| 10 | The switch is merged by an authorized agent holding the LOCK, after independent review, under the governance in force (Order 029; the switch itself stays founder-authorized) | [AGENTS.md](../AGENTS.md), "Merging and deploying" | Holds |
 
 ## Notification period
 

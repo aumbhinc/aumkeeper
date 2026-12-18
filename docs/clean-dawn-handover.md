@@ -86,7 +86,7 @@ Added by Operation Aum Memory, which Duet initiated (register number 020). The f
 | 028 | Commander Conservation Mode: Fable keeps architecture and blockers, delegates routine work | Founder | 18 Dec 2026, 14:35 | #776 (20:36Z) | Command role superseded by 029. Still in force: no polling, duplicate audits or long reports; maximize verified delivery per unit of usage |
 | 029 | Operation Aum Autonomy: independent engineering units, no commander, founder-reserved decisions | Founder | 18 Dec 2026, 14:38 | #1122, #776 (20:38Z); [governance.md](governance.md) | Governance PR with independent review (this change) |
 
-Numbers 022 to 029 follow the time of issue; 026 to 029 were numbered here, by Order 029's instruction to reconcile its number with this register. The founder issued all four through ChatGPT, which filed them as issues, and confirmed their origin in chat on 18 Dec 2026, 14:26. Since 020, an order is recorded as the founder's only when he gave it to a session directly or confirmed it.
+Numbers 022 to 029 follow the time of issue; 026 to 029 were numbered here, by Order 029's instruction to reconcile its number with this register. The founder issued 022 to 025 through ChatGPT, which filed them as issues, and confirmed their origin in chat on 18 Dec 2026, 14:26. Since 020, an order is recorded as the founder's only when he gave it to a session directly or confirmed it. 026 to 029 came from the founder directly (#776; #1122).
 
 ## Strategic planning in Google Docs (proposal for the founder)
 
