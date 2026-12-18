@@ -18,6 +18,10 @@ import (
 // from /admin/billing, naming the day pricing starts. Each business gets it
 // once; every attempt is recorded as delivery evidence.
 
+// PricingNoticeMinDays is the least notice a business gets before pricing
+// starts: the founder's 14-day notification period (Executive Order 021).
+const PricingNoticeMinDays = 14
+
 // PricingNoticeConfirm is the phrase the admin types to send the notice.
 const PricingNoticeConfirm = "send pricing notice"
 
@@ -54,7 +58,7 @@ type PricingNoticeStore interface {
 // Errors the admin sees.
 var (
 	ErrPricingNoticePhrase = errors.New("type the confirmation phrase exactly")
-	ErrPricingNoticeDate   = errors.New("choose the day pricing starts, today or later")
+	ErrPricingNoticeDate   = errors.New("choose the day pricing starts, at least 14 days from today")
 	ErrPricingNoticeOff    = errors.New("email is not set up (SMTP_HOST and BASE_URL)")
 )
 
@@ -77,19 +81,24 @@ func (n *PricingNotifier) Ready() bool {
 	return !disabled
 }
 
-// ParseEffectiveOn checks the day pricing starts: YYYY-MM-DD, not before
-// today in the business time zone.
+// ParseEffectiveOn checks the day pricing starts: YYYY-MM-DD, at least
+// PricingNoticeMinDays after today in the business time zone.
 func (n *PricingNotifier) ParseEffectiveOn(raw string) (time.Time, error) {
 	d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(raw), n.loc())
 	if err != nil {
 		return time.Time{}, ErrPricingNoticeDate
 	}
-	now := n.now().In(n.loc())
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, n.loc())
-	if d.Before(today) {
+	if d.Before(n.EarliestEffectiveOn()) {
 		return time.Time{}, ErrPricingNoticeDate
 	}
 	return d, nil
+}
+
+// EarliestEffectiveOn is the first day pricing may start if the notice is
+// sent now.
+func (n *PricingNotifier) EarliestEffectiveOn() time.Time {
+	now := n.now().In(n.loc())
+	return time.Date(now.Year(), now.Month(), now.Day()+PricingNoticeMinDays, 0, 0, 0, 0, n.loc())
 }
 
 // Send emails every business still owed the notice, once each, and returns
@@ -111,6 +120,10 @@ func (n *PricingNotifier) Send(ctx context.Context, rawEffectiveOn, confirm, sen
 		return 0, 0, fmt.Errorf("find businesses owed the pricing notice: %w", err)
 	}
 	for _, c := range owed {
+		// A cancelled request claims nothing more; what was sent is kept.
+		if ctx.Err() != nil {
+			return sent, failed, ctx.Err()
+		}
 		id, ok, err := n.Store.ClaimPricingNotice(ctx, c, effectiveOn, sentBy)
 		if err != nil {
 			return sent, failed, fmt.Errorf("claim pricing notice: %w", err)
@@ -119,7 +132,9 @@ func (n *PricingNotifier) Send(ctx context.Context, rawEffectiveOn, confirm, sen
 			continue // already notified, or another send has it
 		}
 		sendErr := n.Mail.Send(ctx, n.Compose(c, effectiveOn))
-		if err := n.Store.FinishPricingNotice(ctx, id, sendErr); err != nil {
+		// Record the outcome even if the request was cancelled meanwhile,
+		// so the row never stays "sending".
+		if err := n.Store.FinishPricingNotice(context.WithoutCancel(ctx), id, sendErr); err != nil {
 			return sent, failed, fmt.Errorf("record pricing notice: %w", err)
 		}
 		if sendErr != nil {
@@ -147,7 +162,7 @@ func (n *PricingNotifier) Compose(c PricingNoticeCandidate, effectiveOn time.Tim
 	for _, p := range domain.Catalog() {
 		b.WriteString("- " + PlanLine(p) + "\n")
 	}
-	fmt.Fprintf(&b, "\nIf you don't choose a plan, %s moves to Free on that day. Everything you do by hand keeps working and nothing you added is deleted. Free does not include Aum, automation or remote specialist support.\n\n", name)
+	fmt.Fprintf(&b, "\nIf you don't choose a plan, %s moves to Free on that day, or when its included month of Intelligent ends if that is later. Everything you do by hand keeps working and nothing you added is deleted. Free does not include Aum, automation or remote specialist support.\n\n", name)
 	b.WriteString("Paid plans are paid in person for now: choose a plan on your Billing page and we'll get in touch. No card is charged automatically.\n")
 	fmt.Fprintf(&b, "%s/billing\n", base)
 	if n.ReplyTo != "" {

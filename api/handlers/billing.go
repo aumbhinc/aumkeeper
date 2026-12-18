@@ -649,7 +649,7 @@ func (h *AdminBillingHandler) pricingNotice(r *http.Request, view *render.Billin
 	case "phrase":
 		view.Error = "Nothing was sent. Type the confirmation phrase exactly."
 	case "date":
-		view.Error = "Nothing was sent. Choose the day pricing starts, today or later."
+		view.Error = "Nothing was sent. Choose the day pricing starts, at least 14 days from today."
 	case "off":
 		view.Error = "Nothing was sent. Email is not set up here."
 	case "stopped":
@@ -666,7 +666,7 @@ func (h *AdminBillingHandler) pricingNotice(r *http.Request, view *render.Billin
 	preview := n.Compose(lifecycle.PricingNoticeCandidate{BusinessName: "Example Market", Recipient: "the person who created each business"},
 		now.In(loc).AddDate(0, 0, 30))
 	pv := &render.PricingNoticeView{
-		Ready: n.Ready(), Today: now.In(loc).Format("2006-01-02"), Confirm: lifecycle.PricingNoticeConfirm,
+		Ready: n.Ready(), Earliest: n.EarliestEffectiveOn().Format("2006-01-02"), Confirm: lifecycle.PricingNoticeConfirm,
 		PreviewTo: preview.To, PreviewTitle: preview.Subject + " (the date is the one you choose)", PreviewBody: preview.Body,
 	}
 	sum, err := n.Store.PricingNoticeSummary(r.Context())

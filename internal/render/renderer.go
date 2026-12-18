@@ -809,7 +809,7 @@ type PricingNoticeView struct {
 	InProgress   int
 	LastSent     string
 	Announced    string // dates already announced
-	Today        string // YYYY-MM-DD, the earliest date allowed
+	Earliest     string // YYYY-MM-DD, the earliest day pricing may start
 	Confirm      string // the phrase to type
 	PreviewTo    string
 	PreviewTitle string

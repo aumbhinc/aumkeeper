@@ -70,6 +70,8 @@ func TestPricingNoticeRefusesWithoutPhraseOrDate(t *testing.T) {
 		{"2027-01-18", "", ErrPricingNoticePhrase},
 		{"2027-01-18", "send it", ErrPricingNoticePhrase},
 		{"2026-12-17", PricingNoticeConfirm, ErrPricingNoticeDate},
+		{"2026-12-18", PricingNoticeConfirm, ErrPricingNoticeDate}, // today: no notice at all
+		{"2026-12-31", PricingNoticeConfirm, ErrPricingNoticeDate}, // 13 days
 		{"18/01/2027", PricingNoticeConfirm, ErrPricingNoticeDate},
 		{"", PricingNoticeConfirm, ErrPricingNoticeDate},
 	} {
@@ -84,9 +86,9 @@ func TestPricingNoticeRefusesWithoutPhraseOrDate(t *testing.T) {
 	if len(m.sent) != 0 || len(store.attempts) != 0 {
 		t.Fatalf("refused sends still mailed or recorded: %v %v", m.sent, store.attempts)
 	}
-	// Today is allowed.
-	if _, _, err := n.Send(context.Background(), "2026-12-18", " Send Pricing Notice ", "s"); err != nil {
-		t.Fatalf("today: %v", err)
+	// Fourteen days from today is the first day allowed.
+	if _, _, err := n.Send(context.Background(), "2027-01-01", " Send Pricing Notice ", "s"); err != nil {
+		t.Fatalf("14 days: %v", err)
 	}
 }
 
@@ -136,7 +138,7 @@ func TestPricingNoticeComposeUsesCatalog(t *testing.T) {
 		"Nothing is charged unless you choose a paid plan",
 		"Free: $0",
 		"Intelligent: $69/month",
-		"Corner Deli moves to Free",
+		"Corner Deli moves to Free on that day, or when its included month of Intelligent ends if that is later",
 		"nothing you added is deleted",
 		"No card is charged automatically",
 		"https://app.test/billing",
@@ -156,4 +158,49 @@ func TestPricingNoticeComposeUsesCatalog(t *testing.T) {
 	if !strings.Contains(msg.Body, "Specialist: $690/week per location") || !strings.Contains(msg.Body, "your business moves to Free") {
 		t.Errorf("Specialist on sale:\n%s", msg.Body)
 	}
+}
+
+// A request cancelled part way records the attempt in flight and claims no
+// more, so no row is left "sending" and nobody is emailed after the cancel.
+func TestPricingNoticeCancelledRequestLeavesNothingSending(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, la)
+	store := &ctxCheckingStore{fakeNoticeStore: fakeNoticeStore{owed: []PricingNoticeCandidate{
+		{WorkspaceID: 1, Recipient: "a@x.test"},
+		{WorkspaceID: 2, Recipient: "b@x.test"},
+	}, sent: map[int]bool{}, byID: map[int64]int{}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &cancellingMail{cancel: cancel}
+	n := newNotifier(store, m, now)
+
+	sent, failed, err := n.Send(ctx, "2027-01-18", PricingNoticeConfirm, "s")
+	if !errors.Is(err, context.Canceled) || sent != 0 || failed != 1 {
+		t.Fatalf("cancelled send: %d sent, %d failed, %v", sent, failed, err)
+	}
+	if len(m.to) != 1 || len(store.attempts) != 1 || store.attempts[0] != "1:failed" {
+		t.Fatalf("after cancel: mailed %v, recorded %v", m.to, store.attempts)
+	}
+}
+
+// ctxCheckingStore refuses to record with a cancelled context, as a real
+// database call would.
+type ctxCheckingStore struct{ fakeNoticeStore }
+
+func (s *ctxCheckingStore) FinishPricingNotice(ctx context.Context, id int64, sendErr error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeNoticeStore.FinishPricingNotice(ctx, id, sendErr)
+}
+
+// cancellingMail cancels the request during the first send, the way a
+// request deadline can.
+type cancellingMail struct {
+	cancel context.CancelFunc
+	to     []string
+}
+
+func (m *cancellingMail) Send(ctx context.Context, msg mail.Message) error {
+	m.to = append(m.to, msg.To)
+	m.cancel()
+	return ctx.Err()
 }

@@ -124,7 +124,7 @@ func TestPricingNoticeAdminSendAndEvidence(t *testing.T) {
 
 	// The admin page shows counts and the email, and sends nothing.
 	page := do(staff, http.MethodGet, "/admin/billing", nil).Body.String()
-	for _, want := range []string{"Notice before pricing starts", "Intelligent: $69/month", "Send pricing notice", `min="2026-12-18"`, "<td>3</td>"} {
+	for _, want := range []string{"Notice before pricing starts", "Intelligent: $69/month", "Send pricing notice", `min="2027-01-01"`, "<td>3</td>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("admin page missing %q", want)
 		}
@@ -139,6 +139,9 @@ func TestPricingNoticeAdminSendAndEvidence(t *testing.T) {
 	}
 	if loc := send(staff, "2026-12-01", lifecycle.PricingNoticeConfirm); loc != "/admin/billing?notice_err=date#pricing-notice" {
 		t.Errorf("past date: %q", loc)
+	}
+	if loc := send(staff, "2026-12-31", lifecycle.PricingNoticeConfirm); loc != "/admin/billing?notice_err=date#pricing-notice" {
+		t.Errorf("13 days of notice: %q", loc)
 	}
 	if len(mailer.sent) != 0 || len(attempts()) != 0 {
 		t.Fatalf("refused sends mailed or recorded")
