@@ -274,7 +274,8 @@ var prospectListTmpl = template.Must(template.New("l").Parse(`<!doctype html><ht
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
 <ul>{{range .Rows}}<li><strong>{{.Name}}</strong> · {{.Address}} · {{.Products}} items
 <a href="/admin/prospects/{{.ID}}/preview">Open private preview</a> ·
-<a href="/admin/prospects/{{.ID}}/edit">Edit</a>
+<a href="/admin/prospects/{{.ID}}/edit">Edit</a> ·
+<a href="/admin/prospects/{{.ID}}/package">Onboarding package</a>
 <form method="post" action="/admin/prospects/{{.ID}}/import-delfina"><button>Import Delfina's Kitchen draft</button></form></li>{{else}}<li>None yet.</li>{{end}}</ul>
 {{if .Delegations}}<h2>Owner-granted support access</h2><ul>{{range .Delegations}}<li>{{.Name}} · {{range .Scopes}}{{.}} {{end}}· until {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC
 <a href="/admin/prospects/{{.WorkspaceID}}/edit">Open</a></li>{{end}}</ul>{{end}}
