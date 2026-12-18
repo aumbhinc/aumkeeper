@@ -92,6 +92,7 @@ type prospectPackage struct {
 	Estimate                *packageEstimate
 	EmailSubject, EmailBody string
 	ClaimDays               int
+	Restricted              bool // sells age-restricted products
 }
 
 // packageEstimate is the only figure the package derives. It uses the
@@ -116,6 +117,14 @@ func buildProspectPackage(p repository.ProspectPreview, hasHours bool, items []r
 		{Label: "Items loaded", Done: len(items) > 0, Fix: "Add or import items"},
 		// Selling prices are only ever set by the owner after claiming.
 		{Label: "Selling prices confirmed by the owner", Done: false, Fix: "The owner sets them after claiming, on Review your business"},
+	}
+	if restrictedCategory(p.Category) {
+		pkg.Restricted = true
+		pkg.Ready = append(pkg.Ready, packageCheck{
+			Label: "Compliance check for age-restricted products (tobacco, vape or alcohol)",
+			Done:  false,
+			Fix:   "Founder decision: online checkout for these stays off until it is verified",
+		})
 	}
 	for _, plan := range domain.Catalog() {
 		pp := packagePlan{Name: plan.Name, Summary: plan.Summary, Includes: plan.Includes}
@@ -146,6 +155,19 @@ func buildProspectPackage(p repository.ProspectPreview, hasHours bool, items []r
 	}
 	pkg.EmailSubject, pkg.EmailBody = services.OwnerClaimEmail("[one-time link, created only when the claim email is sent]")
 	return pkg
+}
+
+// restrictedCategory reports whether a business category names
+// age-restricted products, whose online checkout stays off until
+// compliance is verified.
+func restrictedCategory(category string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(category), func(r rune) bool { return r < 'a' || r > 'z' }) {
+		switch w {
+		case "smoke", "vape", "vapor", "tobacco", "cigar", "cigars", "hookah", "kratom", "cbd", "wine", "wines", "beer", "beers", "liquor", "alcohol", "bar", "pub", "brewery", "spirits":
+			return true
+		}
+	}
+	return false
 }
 
 // parseHourlyCents reads a dollar amount such as "25" or "22.50" into
@@ -206,6 +228,7 @@ var prospectPackageTmpl = template.Must(template.New("pkg").Parse(`<!doctype htm
 <li><strong>Phone:</strong> {{if .P.Phone}}{{.P.Phone}}{{else}}not set{{end}}</li>
 <li><strong>Category:</strong> {{if .P.Category}}{{.P.Category}}{{else}}not set{{end}}</li>
 <li><strong>Time zone:</strong> {{if .P.TimeZone}}{{.P.TimeZone}}{{else}}not set{{end}}</li>
+{{if .Restricted}}<li><strong>Age-restricted products:</strong> this business sells them. They are not loaded here, and their online checkout stays off until compliance is verified.</li>{{end}}
 <li><strong>Items:</strong> {{.ItemCount}}, of which {{.WithRefPrice}} have an unconfirmed historical price and none has a selling price yet</li></ul>
 {{if .HoursLines}}<p><strong>Hours</strong></p><ul>{{range .HoursLines}}<li>{{.}}</li>{{end}}</ul>{{end}}
 

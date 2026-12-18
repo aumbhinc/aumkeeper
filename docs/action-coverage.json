@@ -2377,6 +2377,28 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/prospects/from-draft",
+      "surface": "route",
+      "route": "POST /admin/prospects/from-draft",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /admin/prospects/{}/import/{}",
+      "surface": "route",
+      "route": "POST /admin/prospects/{id}/import/{draft}",
+      "job": "platform-admin",
+      "service": "services.AdminService",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /admin/prospects/{}/info",
       "surface": "route",
       "route": "POST /admin/prospects/{id}/info",

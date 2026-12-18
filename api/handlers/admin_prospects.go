@@ -27,6 +27,8 @@ import (
 //	GET  /admin/prospects                     list and create form
 //	POST /admin/prospects                     create an unclaimed business
 //	POST /admin/prospects/{id}/import-delfina load the Delfina's Kitchen draft
+//	POST /admin/prospects/from-draft          create a prospect from a reviewed draft and load it
+//	POST /admin/prospects/{id}/import/{draft} load a reviewed draft into a prospect
 //	GET  /admin/prospects/{id}/preview        private, read-only storefront preview
 //	GET  /admin/prospects/{id}/edit           edit business info, hours and menu items
 //	POST /admin/prospects/{id}/info           save business info and hours
@@ -66,7 +68,11 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				return
 			}
 			deleg, _ := repository.AdminDelegations(r.Context(), pool)
-			prospectPage(w, prospectListTmpl, map[string]any{"Delegations": deleg, "Rows": rows, "Msg": r.URL.Query().Get("msg")})
+			drafts, err := prospectimport.Drafts()
+			if err != nil {
+				log.Println("❌ prospect drafts:", err)
+			}
+			prospectPage(w, prospectListTmpl, map[string]any{"Delegations": deleg, "Rows": rows, "Drafts": drafts, "Msg": r.URL.Query().Get("msg")})
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/prospects":
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 			if err := r.ParseForm(); err != nil {
@@ -82,6 +88,67 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				return
 			}
 			http.Redirect(w, r, "/admin/prospects?msg=created-"+strconv.Itoa(nid), http.StatusSeeOther)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/prospects/from-draft":
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form", http.StatusBadRequest)
+				return
+			}
+			d, found, err := prospectimport.DraftBySlug(r.PostForm.Get("draft"))
+			if err != nil {
+				http.Error(w, "Draft invalid", http.StatusInternalServerError)
+				return
+			}
+			if !found {
+				http.NotFound(w, r)
+				return
+			}
+			// One private workspace per business: preparing it twice opens
+			// the one already there instead of making a second.
+			have, err := repository.UnclaimedProspectByName(r.Context(), pool, d.Name)
+			if err != nil {
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if have > 0 {
+				http.Redirect(w, r, "/admin/prospects?msg=already-prepared-"+strconv.Itoa(have), http.StatusSeeOther)
+				return
+			}
+			nid, err := repository.CreateProspect(r.Context(), pool, admin, repository.ProspectInput{
+				Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category})
+			if err != nil {
+				log.Println("❌ prospect from draft:", err)
+				http.Error(w, "Could not create", http.StatusBadRequest)
+				return
+			}
+			c, _, err := repository.ImportProspectDraft(r.Context(), pool, admin, nid, d)
+			if err != nil {
+				log.Println("❌ prospect import:", err)
+				http.Error(w, "Import failed", http.StatusServiceUnavailable)
+				return
+			}
+			http.Redirect(w, r, "/admin/prospects?msg=prepared-"+strconv.Itoa(nid)+"-with-"+strconv.Itoa(c)+"-items", http.StatusSeeOther)
+		case r.Method == http.MethodPost && id > 0 && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/import/"+r.PathValue("draft"):
+			d, found, err := prospectimport.DraftBySlug(r.PathValue("draft"))
+			if err != nil {
+				http.Error(w, "Draft invalid", http.StatusInternalServerError)
+				return
+			}
+			if !found {
+				http.NotFound(w, r)
+				return
+			}
+			c, e, err := repository.ImportProspectDraft(r.Context(), pool, admin, id, d)
+			if errors.Is(err, repository.ErrNotProspect) {
+				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
+				log.Println("❌ prospect import:", err)
+				http.Error(w, "Import failed", http.StatusServiceUnavailable)
+				return
+			}
+			http.Redirect(w, r, "/admin/prospects?msg=imported-"+strconv.Itoa(c)+"-new-"+strconv.Itoa(e)+"-existing", http.StatusSeeOther)
 		case r.Method == http.MethodPost && r.PathValue("id") != "" && r.URL.Path == "/admin/prospects/"+r.PathValue("id")+"/import-delfina":
 			d, err := prospectimport.DelfinaDraft()
 			if err != nil {
@@ -277,6 +344,10 @@ var prospectListTmpl = template.Must(template.New("l").Parse(`<!doctype html><ht
 <a href="/admin/prospects/{{.ID}}/edit">Edit</a> ·
 <a href="/admin/prospects/{{.ID}}/package">Onboarding package</a>
 <form method="post" action="/admin/prospects/{{.ID}}/import-delfina"><button>Import Delfina's Kitchen draft</button></form></li>{{else}}<li>None yet.</li>{{end}}</ul>
+{{if .Drafts}}<h2>Prepare a reviewed business</h2>
+<p class="note">Creates one private, unclaimed workspace from public sources. Items keep their sourced price as an unconfirmed reference only; nothing is priced, published or sent. Age-restricted products are never included.</p>
+<ul>{{range .Drafts}}<li><strong>{{.Draft.Name}}</strong> · {{.Draft.Address}} · {{len .Draft.Menu}} items{{if .Draft.Restricted}} · <span class="note">sells age-restricted products: online checkout stays off pending compliance</span>{{end}}
+<form method="post" action="/admin/prospects/from-draft"><input type="hidden" name="draft" value="{{.Slug}}"><button>Prepare privately</button></form></li>{{end}}</ul>{{end}}
 {{if .Delegations}}<h2>Owner-granted support access</h2><ul>{{range .Delegations}}<li>{{.Name}} · {{range .Scopes}}{{.}} {{end}}· until {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC
 <a href="/admin/prospects/{{.WorkspaceID}}/edit">Open</a></li>{{end}}</ul>{{end}}
 <h2>Create</h2><form method="post" action="/admin/prospects">
