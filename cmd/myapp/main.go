@@ -602,8 +602,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	pages := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
 	}
-	// The command assistant (#565, #570) is on when a Claude API key is set.
-	assistantOn := pool != nil && os.Getenv("ANTHROPIC_API_KEY") != ""
+	// The command assistant (#565, #570) is on when a Claude API key is set
+	// (#901: a key of only spaces counts as unset).
+	aumCfg, aumWarnings := config.AssistantFromEnv(os.Getenv)
+	for _, w := range aumWarnings {
+		log.Println("⚠️", w)
+	}
+	assistantOn := pool != nil && aumCfg.Enabled()
 	dashboard := handlers.NewDashboardHandler(renderer).WithService(dashboardService)
 	dashboard.Assistant = assistantOn
 	if pool != nil {
@@ -877,7 +882,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// is set; it only proposes drafts and queries, it never saves.
 	if assistantOn {
 		commands := handlers.NewRateLimiter(20, time.Minute).WithStore(rateStore, "assistant")
-		model := assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
+		model := assistant.NewClaude(aumCfg.APIKey, aumCfg.Model, aiSpend.Option())
 		// Aum is part of Intelligent (#730): Free, or the first month,
 		// or a plan, checked on the server for every request. Saved
 		// drafts stay reviewable after the month ends.
@@ -892,6 +897,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			Model:    newAssistantModel(),
 			Catalog:  productService,
 			Location: config.Location(),
+			Timeout:  aumCfg.Timeout,
 		}
 		// Profit answers use the dashboard's own calculation (#568).
 		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
@@ -956,7 +962,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// a plan from its catalog only; the engine validates and runs it.
 		// Same plan check and rate limit as POST /assistant/objectives.
 		planner := &aumtools.Planner{
-			Model:   aumtools.NewClaudePlanner("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option()),
+			Model:   aumtools.NewClaudePlanner(aumCfg.APIKey, aumCfg.Model, aiSpend.Option()),
 			Tools:   tools,
 			Catalog: aumtools.DefaultPlannerCatalog(),
 		}
@@ -988,9 +994,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if api.PublicAssistantEnabled() {
 		mux.Handle("POST /assistant/ask", &handlers.PublicAssistantHandler{
 			Visitor: &assistant.Visitor{
-				Model: newVisitorModel(),
-				Facts: handlers.PublicFacts(api.SupportEmail()),
-				Pages: handlers.PublicPages(),
+				Model:   newVisitorModel(),
+				Facts:   handlers.PublicFacts(api.SupportEmail()),
+				Pages:   handlers.PublicPages(),
+				Timeout: aumCfg.Timeout,
 			},
 			PerMinute: handlers.NewRateLimiter(6, time.Minute).WithStore(rateStore, "ask-minute"),
 			PerDay:    handlers.NewRateLimiter(40, 24*time.Hour).WithStore(rateStore, "ask-day"),
@@ -1210,7 +1217,14 @@ func newBillingService(repos *repository.Repositories) *services.BillingService 
 // newAssistantModel builds the assistant's model; tests swap it for a
 // scripted one.
 var newAssistantModel = func() assistant.Interpreter {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
+	c := aumConfig()
+	return assistant.NewClaude(c.APIKey, c.Model, aiSpend.Option())
+}
+
+// aumConfig is Aum's provider configuration from the environment (#901).
+func aumConfig() config.Assistant {
+	c, _ := config.AssistantFromEnv(os.Getenv)
+	return c
 }
 
 // aiSpend meters and caps model calls (#905). Set once the database is up;
@@ -1219,12 +1233,14 @@ var aiSpend *aispend.Guard
 
 // newGuideModel builds the model that drafts field values; tests swap it.
 var newGuideModel = func() handlers.GuideModel {
-	return assistant.NewClaude("", os.Getenv("ASSISTANT_MODEL"), aiSpend.Option())
+	c := aumConfig()
+	return assistant.NewClaude(c.APIKey, c.Model, aiSpend.Option())
 }
 
 // newVisitorModel builds the website helper's model; tests swap it.
 var newVisitorModel = func() assistant.VisitorModel {
-	return assistant.NewClaude("", os.Getenv("PUBLIC_ASSISTANT_MODEL"), aiSpend.Option())
+	c := aumConfig()
+	return assistant.NewClaude(c.APIKey, c.PublicModel, aiSpend.Option())
 }
 
 func dbUnavailable(w http.ResponseWriter, r *http.Request) {

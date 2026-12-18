@@ -11,11 +11,13 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"aumkeeper/internal/aispend"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
-// DefaultModel is the Claude model the assistant uses unless configured.
-const DefaultModel = "claude-opus-5-5"
+// DefaultModel is the Claude model the assistant uses unless configured
+// (config.AssistantFromEnv, #901).
+const DefaultModel = config.DefaultAssistantModel
 
 // Claude is the Interpreter backed by the Claude API. It asks for JSON that
 // matches Schema (structured outputs) and returns it unparsed; the Router
