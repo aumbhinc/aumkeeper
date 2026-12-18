@@ -1,0 +1,312 @@
+name: Restore drill (manual)
+
+# Rehearses a database restore from a real production snapshot (#46), following
+# docs/database-recovery.md "Rehearsal commands" steps 1 to 4 and 7. Steps 5
+# (schema rollback) and 6 (code rollback, which changes production) are not run.
+#
+# Safety rules, checked by TestRestoreDrillWorkflowStaysSafe (db/):
+# - Manual only (workflow_dispatch). The founder chooses the token and starts it.
+# - Refuses to start if an app named aumkeeper-db-drill already exists, so the
+#   destroy step can only ever remove the copy this run created.
+# - Never links anything to the web app and never changes its database setting.
+# - Prints only the counts and sums from the totals query, never rows.
+# - Destroys the drill app in an always() step and fails loudly if it is still
+#   listed afterwards.
+#
+# Modes:
+# - check: read-only. Lists apps, the database volume and its snapshots, and
+#   runs the totals query on production. Creates nothing. Use it first to prove
+#   the token and the connection work.
+# - full: takes a fresh snapshot, records production totals, restores the
+#   snapshot into aumkeeper-db-drill (a billed app holding real customer data
+#   for a few minutes), runs the same totals there, compares, destroys the copy.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check (read-only) or full (snapshot, restore, compare, destroy)"
+        type: choice
+        options: [check, full]
+        default: check
+      confirm:
+        description: "For full mode, type: restore aumkeeper-db-drill"
+        type: string
+        default: ""
+      org:
+        description: Fly organization that owns aumkeeper-db
+        type: string
+        default: personal
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    name: Restore drill (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A separate environment, so the founder can add required reviewers and
+    # keep this token apart from the deployment token.
+    environment: restore-drill
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_RESTORE_DRILL_TOKEN }}
+      SOURCE_APP: aumkeeper-db
+      DRILL_APP: aumkeeper-db-drill
+      REGION: dfw
+      IMAGE_REF: flyio/postgres-flex:18.1
+      MODE: ${{ inputs.mode }}
+      ORG: ${{ inputs.org }}
+    steps:
+      # Pinned: this job holds a Fly token that can create and destroy apps in the
+      # organization. bbcd1a5 was master on 17 Dec 2026; update it on purpose.
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
+
+      - name: Preflight
+        id: preflight
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FLY_API_TOKEN:-}" ]; then
+            echo "::error::FLY_RESTORE_DRILL_TOKEN is not set in the restore-drill environment."
+            exit 1
+          fi
+          if [ "$MODE" = full ] && [ "$CONFIRM" != "restore $DRILL_APP" ]; then
+            echo "::error::Full mode needs the confirm input to read exactly: restore $DRILL_APP"
+            exit 1
+          fi
+          case "$ORG" in (*[!a-z0-9-]*|'') echo "::error::Bad org name."; exit 1;; esac
+          apps=$(flyctl apps list --json | jq -r '.[] | (.Name // .name)')
+          if grep -qx "$DRILL_APP" <<< "$apps"; then
+            echo "::error::$DRILL_APP already exists. Refusing to start: remove it by hand after checking what it is."
+            exit 1
+          fi
+          if ! grep -qx "$SOURCE_APP" <<< "$apps"; then
+            echo "::error::$SOURCE_APP is not visible to this token."
+            exit 1
+          fi
+          vols=$(flyctl volumes list -a "$SOURCE_APP" --json | jq -r '.[] | (.id // .ID)')
+          count=$(grep -c . <<< "$vols" || true)
+          if [ "$count" != 1 ] || ! [[ "$vols" =~ ^vol_[A-Za-z0-9]+$ ]]; then
+            echo "::error::Expected exactly one volume on $SOURCE_APP, found $count."
+            exit 1
+          fi
+          echo "volume=$vols" >> "$GITHUB_OUTPUT"
+          # Only from here on may the destroy step run: the drill app did not
+          # exist before this run.
+          echo "clear=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Restore drill ($MODE)"
+            echo
+            echo "- Source app: \`$SOURCE_APP\`, volume \`$vols\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write the totals helper
+        run: |
+          set -euo pipefail
+          # Counts and sums only (docs/database-recovery.md step 2). Runs on the
+          # database machine over ssh, in a read-only transaction.
+          cat > "$RUNNER_TEMP/totals.sql" <<'SQL'
+          SELECT (SELECT max(version) FROM schema_migrations) AS migration,
+                 (SELECT count(*) FROM workspaces) AS workspaces,
+                 (SELECT count(*) FROM users) AS users,
+                 (SELECT count(*) FROM products) AS products,
+                 (SELECT sum(stock_quantity) FROM products) AS stock,
+                 (SELECT count(*) FROM customers) AS customers,
+                 (SELECT count(*) FROM orders) AS orders,
+                 (SELECT sum(amount) FROM invoices) AS invoiced,
+                 (SELECT sum(amount) FROM invoice_payments) AS collected,
+                 (SELECT count(*) FROM staff) AS staff,
+                 (SELECT sum(debit_cents) - sum(credit_cents) FROM accounting_lines) AS unbalanced_cents;
+          SQL
+          sql_b64=$(base64 -w0 "$RUNNER_TEMP/totals.sql")
+          cat > "$RUNNER_TEMP/remote.sh" <<REMOTE
+          set -eu
+          if [ -z "\${OPERATOR_PASSWORD:-}" ]; then
+            echo "OPERATOR_PASSWORD is not visible over ssh on this machine" >&2
+            exit 3
+          fi
+          base="postgres://postgres:\${OPERATOR_PASSWORD}@localhost:5433"
+          db=\$(psql "\$base/postgres" -XAtq -v ON_ERROR_STOP=1 -c "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres','repmgr')")
+          n=\$(printf '%s\n' "\$db" | grep -c . || true)
+          if [ "\$n" != 1 ]; then echo "expected one app database, found \$n" >&2; exit 3; fi
+          echo $sql_b64 | base64 -d | PGOPTIONS='-c default_transaction_read_only=on' psql "\$base/\$db" -XAtq -F'|' -v ON_ERROR_STOP=1 -f -
+          REMOTE
+          cat > "$RUNNER_TEMP/totals.sh" <<'LOCAL'
+          #!/usr/bin/env bash
+          # Usage: totals.sh APP OUTFILE. Writes one line of counts and sums.
+          set -euo pipefail
+          app=$1 out=$2
+          b64=$(base64 -w0 "$RUNNER_TEMP/remote.sh")
+          raw=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>"$RUNNER_TEMP/ssh.err" | tr -d '\r' | grep -E '^[0-9]{6,}[^|]*\|' | tail -1 || true)
+          # Accept only a migration version followed by ten numbers or blanks,
+          # so nothing but counts and sums can reach the log or the summary.
+          if ! printf '%s' "$raw" | grep -Eq '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){10}$'; then
+            echo "::error::Could not read totals from $app. ssh stderr (first lines, passwords removed):"
+            grep -viE 'password|postgres://' "$RUNNER_TEMP/ssh.err" | head -5 || true
+            exit 1
+          fi
+          printf '%s\n' "$raw" > "$out"
+          LOCAL
+          chmod +x "$RUNNER_TEMP/totals.sh"
+
+      - name: "Step 1: fresh snapshot of the database volume"
+        id: snapshot
+        if: inputs.mode == 'full'
+        env:
+          VOLUME: ${{ steps.preflight.outputs.volume }}
+        run: |
+          set -euo pipefail
+          asked=$(date -u +%s)
+          flyctl volumes snapshots create "$VOLUME" -a "$SOURCE_APP" > /dev/null
+          for i in $(seq 1 60); do
+            snap=$(flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json | jq -r --argjson asked "$asked" '
+              [ .[]
+                | {id: (.id // .ID), status: (.status // .Status), at: ((.created_at // .CreatedAt) | sub("\\.[0-9]+"; "") | sub("Z$"; "") | strptime("%Y-%m-%dT%H:%M:%S") | mktime)}
+                | select(.at >= ($asked - 120) and .status == "created") ]
+              | sort_by(.at) | last | if . == null then "" else "\(.id) \(.at)" end')
+            if [ -n "$snap" ]; then break; fi
+            sleep 10
+          done
+          if [ -z "$snap" ]; then
+            echo "::error::The new snapshot did not reach status created within 10 minutes."
+            exit 1
+          fi
+          read -r id at <<< "$snap"
+          case "$id" in (vs_*) ;; (*) echo "::error::Unexpected snapshot id."; exit 1;; esac
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "at=$at" >> "$GITHUB_OUTPUT"
+          echo "- Snapshot \`$id\` created $(date -u -d "@$at" +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Step 2: totals on production (read-only)"
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod.txt"
+          echo "prod_at=$(date -u +%s)" >> "$GITHUB_ENV"
+
+      - name: "Step 3: restore the snapshot into the drill app"
+        id: restore
+        if: inputs.mode == 'full'
+        # A hang fails this step early, so step 7 still has time to destroy the copy.
+        timeout-minutes: 20
+        env:
+          SNAPSHOT: ${{ steps.snapshot.outputs.id }}
+        run: |
+          set -euo pipefail
+          start=$(date -u +%s)
+          echo "start=$start" >> "$GITHUB_OUTPUT"
+          # The create command prints the new cluster's password. Keep it out
+          # of the log entirely.
+          if ! flyctl postgres create --name "$DRILL_APP" --org "$ORG" --region "$REGION" \
+                --image-ref "$IMAGE_REF" --snapshot-id "$SNAPSHOT" \
+                --volume-size 1 --initial-cluster-size 1 \
+                --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024 \
+                > "$RUNNER_TEMP/create.log" 2>&1; then
+            echo "::error::Restore into $DRILL_APP failed. Output without secrets:"
+            grep -viE 'password|postgres://|connection string' "$RUNNER_TEMP/create.log" | tail -15 || true
+            rm -f "$RUNNER_TEMP/create.log"
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/create.log"
+
+      - name: "Step 4: totals on the drill copy and compare"
+        if: inputs.mode == 'full'
+        timeout-minutes: 10
+        env:
+          SNAP_AT: ${{ steps.snapshot.outputs.at }}
+          START: ${{ steps.restore.outputs.start }}
+        run: |
+          set -euo pipefail
+          ok=""
+          for i in 1 2 3 4 5 6; do
+            if "$RUNNER_TEMP/totals.sh" "$DRILL_APP" "$RUNNER_TEMP/drill.txt"; then ok=1; break; fi
+            sleep 20
+          done
+          end=$(date -u +%s)
+          {
+            echo "- Snapshot age when the restore started: $(( (START - SNAP_AT) / 60 )) min"
+            echo "- Restore duration (create to readable totals): $(( (end - START) / 60 )) min $(( (end - START) % 60 )) s"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$ok" ]; then
+            echo "- **Could not read totals from the drill copy.** Record this on #46: it matters in a real recovery." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Could not read totals from $DRILL_APP."
+            exit 1
+          fi
+          names="migration workspaces users products stock customers orders invoiced collected staff unbalanced_cents"
+          IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
+          IFS='|' read -r -a d < "$RUNNER_TEMP/drill.txt"
+          {
+            echo
+            echo "| Total | Production | Drill copy | |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          i=0; differ=0
+          for n in $names; do
+            mark="same"
+            if [ "${p[$i]:-}" != "${d[$i]:-}" ]; then mark="differs"; differ=$((differ+1)); fi
+            echo "| $n | ${p[$i]:-} | ${d[$i]:-} | $mark |" >> "$GITHUB_STEP_SUMMARY"
+            i=$((i+1))
+          done
+          fail=0
+          if [ "${p[0]}" != "${d[0]}" ]; then
+            echo "::error::Migration version differs between production and the copy."; fail=1
+          fi
+          case "${d[10]:-}" in ("" | 0) ;; (*) echo "::error::The copy's ledger is unbalanced by ${d[10]} cents."; fail=1;; esac
+          if [ "$differ" -gt 0 ]; then
+            echo "::warning::$differ totals differ. Some difference is expected from activity between the snapshot and the production query; check each on #46."
+          fi
+          exit $fail
+
+      - name: Production totals (check mode)
+        if: inputs.mode == 'check'
+        env:
+          VOLUME: ${{ steps.preflight.outputs.volume }}
+        run: |
+          set -euo pipefail
+          names=(migration workspaces users products stock customers orders invoiced collected staff unbalanced_cents)
+          IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
+          {
+            echo
+            echo "| Total | Production |"
+            echo "|---|---|"
+            for i in "${!names[@]}"; do echo "| ${names[$i]} | ${p[$i]:-} |"; done
+            echo
+            echo "Check mode created nothing. Latest daily snapshots:"
+          } >> "$GITHUB_STEP_SUMMARY"
+          flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json \
+            | jq -r '.[] | "- `\(.id // .ID)` \(.created_at // .CreatedAt) \(.status // .Status)"' \
+            | tail -5 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Step 7: destroy the drill app"
+        if: always() && inputs.mode == 'full' && steps.preflight.outputs.clear == 'true'
+        run: |
+          set -uo pipefail
+          # listed: 0 = the drill app is listed, 1 = not listed, 2 = the list
+          # itself failed (never read that as destroyed).
+          listed() {
+            local out
+            out=$(flyctl apps list --json) || return 2
+            out=$(jq -r '.[] | (.Name // .name)' <<< "$out") || return 2
+            grep -qx "$DRILL_APP" <<< "$out"
+          }
+          listed; state=$?
+          if [ "$state" != 1 ]; then
+            flyctl apps destroy aumkeeper-db-drill --yes || true
+          fi
+          for i in $(seq 1 12); do
+            listed; state=$?
+            if [ "$state" = 1 ]; then
+              echo "- Drill app \`$DRILL_APP\` destroyed and no longer listed." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$state" = 0 ]; then flyctl apps destroy aumkeeper-db-drill --yes || true; fi
+            sleep 10
+          done
+          echo "- **DRILL APP STILL EXISTS. It holds real customer data. Destroy it by hand now: \`fly apps destroy aumkeeper-db-drill\`.**" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::$DRILL_APP is still listed after destroy. It holds real customer data: destroy it by hand now."
+          exit 1

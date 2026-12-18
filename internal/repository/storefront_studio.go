@@ -123,6 +123,9 @@ func DiscardStudioDraft(ctx context.Context, db CommerceDB, workspaceID int) err
 	if workspaceID <= 0 {
 		return errors.New("invalid store draft request")
 	}
+	if _, err := db.Exec(ctx, `DELETE FROM storefront_studio_hero_images WHERE workspace_id = $1`, workspaceID); err != nil {
+		return err
+	}
 	_, err := db.Exec(ctx, `DELETE FROM storefront_studio_drafts WHERE workspace_id = $1`, workspaceID)
 	return err
 }

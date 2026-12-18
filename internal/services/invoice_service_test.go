@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -124,6 +125,25 @@ func TestInvoiceOverdue(t *testing.T) {
 	}
 }
 
+// A payment form without its one-time key would skip the repository's
+// repeat check, so a double tap or a retried request on flaky Wi-Fi could
+// record the payment and its journal twice. It is refused before anything
+// is written (#567).
+func TestRecordPaymentRequiresOneTimeKey(t *testing.T) {
+	repo := &fakeInvoiceRepo{}
+	svc := fixedInvoiceService(repo)
+	by := domain.User{ID: 3, Email: "ann@shop.test"}
+	for _, key := range []string{"", "   "} {
+		var pe PaymentErrors
+		if _, err := svc.RecordPayment(context.Background(), 1, 7, by, PaymentInput{Amount: 5, Method: domain.PayCash, RequestKey: key}); !errors.As(err, &pe) || pe["request_key"] == "" {
+			t.Errorf("key %q: %v, want a request_key error", key, err)
+		}
+	}
+	if repo.payment != (domain.InvoicePayment{}) {
+		t.Errorf("a payment without its key reached the repository: %+v", repo.payment)
+	}
+}
+
 func TestRecordPaymentValidation(t *testing.T) {
 	repo := &fakeInvoiceRepo{}
 	svc := fixedInvoiceService(repo)
@@ -131,7 +151,7 @@ func TestRecordPaymentValidation(t *testing.T) {
 	by := domain.User{ID: 3, Email: "ann@shop.test"}
 	today := svc.Today(context.Background())
 
-	_, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 25.555, Method: domain.PayCheck, Reference: "  #1042  "})
+	_, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 25.555, Method: domain.PayCheck, Reference: "  #1042  ", RequestKey: "form-key-00000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +165,7 @@ func TestRecordPaymentValidation(t *testing.T) {
 		"method":      {Amount: 5, Method: "barter"},
 		"request_key": {Amount: 5, Method: domain.PayCash, RequestKey: "short"},
 	} {
+		in.RequestKey = cmp.Or(in.RequestKey, "form-key-00000002")
 		var pe PaymentErrors
 		if _, err := svc.RecordPayment(ctx, 1, 7, by, in); !errors.As(err, &pe) || pe[name] == "" {
 			t.Errorf("%s: %v", name, err)
@@ -157,11 +178,11 @@ func TestRecordPaymentValidation(t *testing.T) {
 
 	repo.err = repository.ErrOverpayment
 	var pe PaymentErrors
-	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 999, Method: domain.PayCash}); !errors.As(err, &pe) || pe["amount"] == "" {
+	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 999, Method: domain.PayCash, RequestKey: "form-key-00000003"}); !errors.As(err, &pe) || pe["amount"] == "" {
 		t.Errorf("overpayment: %v", err)
 	}
 	repo.err = repository.ErrStatusChange
-	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 5, Method: domain.PayCash}); !errors.Is(err, ErrInvoiceClosed) {
+	if _, err := svc.RecordPayment(ctx, 1, 7, by, PaymentInput{Amount: 5, Method: domain.PayCash, RequestKey: "form-key-00000004"}); !errors.Is(err, ErrInvoiceClosed) {
 		t.Errorf("closed invoice: %v", err)
 	}
 	if err := svc.RemovePayment(ctx, 1, 7, 9); !errors.Is(err, ErrInvoiceClosed) {
