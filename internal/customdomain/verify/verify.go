@@ -5,8 +5,12 @@
 //	pending  -> verified  TXT proof and routing seen; certificate requested
 //	pending  -> failed    no proof within PendingTimeout of CreatedAt
 //	verified -> active    the certificate is issued
+//	pending  -> failed    another workspace proved the hostname first
+//	verified -> failed    no certificate within PendingTimeout of CreatedAt
 //	active   -> removed   proof or routing is gone; the certificate is
 //	                      deleted so nobody else can take the hostname over
+//	any live -> removed   the workspace's plan no longer includes a custom
+//	                      domain; the certificate is deleted (#1069)
 //
 // Every run is capped, and LastError always holds a reason an owner can
 // read. Tokens and DNS answers are never logged.
@@ -47,6 +51,9 @@ const (
 	MsgCertPending    = "waiting for the certificate to be issued"
 	MsgTimedOut       = "DNS records were not found within the time allowed; remove the domain and add it again to retry"
 	MsgProofLost      = "the domain's TXT record or routing no longer points to AumKeeper, so the domain was disconnected"
+	MsgTakenByOther   = "this domain is already connected to another shop"
+	MsgCertTimedOut   = "the certificate was not issued within the time allowed; remove the domain and add it again to retry"
+	MsgPlanEnded      = "your plan no longer includes a custom domain, so the domain was disconnected; add it again after upgrading"
 )
 
 // NewToken returns a fresh verification token: 16 random bytes as 32
@@ -72,6 +79,10 @@ type Checker struct {
 	// AllowedIPs are the app's own A/AAAA addresses, for apex domains that
 	// cannot use a CNAME.
 	AllowedIPs []string
+
+	// Entitled reports whether the workspace's plan includes a custom
+	// domain now. Nil skips the check. An error leaves the domain as it is.
+	Entitled func(ctx context.Context, workspaceID int) (bool, error)
 
 	PendingTimeout time.Duration // default DefaultPendingTimeout
 	MaxPerRun      int           // default DefaultMaxPerRun
@@ -211,6 +222,18 @@ func (c *Checker) CheckOne(ctx context.Context, d customdomain.Domain) (customdo
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	switch d.Status {
+	case customdomain.StatusPending, customdomain.StatusVerified, customdomain.StatusActive:
+		if c.Entitled != nil {
+			ok, err := c.Entitled(ctx, d.WorkspaceID)
+			if err != nil {
+				return d.Status, fmt.Errorf("custom domain %d: plan check: %w", d.ID, err)
+			}
+			if !ok {
+				return c.release(ctx, d, MsgPlanEnded)
+			}
+		}
+	}
+	switch d.Status {
 	case customdomain.StatusPending:
 		return c.checkPending(ctx, d)
 	case customdomain.StatusVerified:
@@ -236,6 +259,14 @@ func (c *Checker) checkPending(ctx context.Context, d customdomain.Domain) (cust
 		}
 		return c.set(ctx, d, customdomain.StatusPending, d.FlyCertID, p.message())
 	}
+	// Claim the hostname before asking for a certificate: the database
+	// lets only one workspace hold a proven hostname.
+	if _, err := c.set(ctx, d, customdomain.StatusVerified, "", MsgCertPending); err != nil {
+		if errors.Is(err, customdomain.ErrTaken) {
+			return c.set(ctx, d, customdomain.StatusFailed, "", MsgTakenByOther)
+		}
+		return d.Status, err
+	}
 	certID, err := c.Certs.Add(ctx, d.Hostname)
 	if err != nil {
 		if _, serr := c.set(ctx, d, customdomain.StatusPending, d.FlyCertID, MsgCertRequest); serr != nil {
@@ -256,6 +287,14 @@ func (c *Checker) checkVerified(ctx context.Context, d customdomain.Domain) (cus
 	}
 	if st.Issued {
 		return c.set(ctx, d, customdomain.StatusActive, d.FlyCertID, "")
+	}
+	if !d.CreatedAt.IsZero() && c.now().Sub(d.CreatedAt) >= c.pendingTimeout() {
+		delErr := c.Certs.Delete(ctx, d.Hostname)
+		s, err := c.set(ctx, d, customdomain.StatusFailed, d.FlyCertID, MsgCertTimedOut)
+		if err == nil && delErr != nil {
+			err = fmt.Errorf("custom domain %d: delete certificate: %w", d.ID, delErr)
+		}
+		return s, err
 	}
 	msg := MsgCertPending
 	if detail := strings.TrimSpace(st.Detail); detail != "" {
@@ -360,4 +399,21 @@ func (c *Checker) Run(ctx context.Context, interval time.Duration) {
 		cancel()
 		timer.Reset(interval)
 	}
+}
+
+// release disconnects a live domain: it is marked removed first, so it stops
+// serving even if Fly cannot delete the certificate right now, and the
+// certificate is deleted when one may exist.
+func (c *Checker) release(ctx context.Context, d customdomain.Domain, reason string) (customdomain.Status, error) {
+	s, err := c.set(ctx, d, customdomain.StatusRemoved, d.FlyCertID, reason)
+	if err != nil {
+		return s, err
+	}
+	if d.Status == customdomain.StatusPending && d.FlyCertID == "" {
+		return s, nil
+	}
+	if delErr := c.Certs.Delete(ctx, d.Hostname); delErr != nil {
+		return s, fmt.Errorf("custom domain %d: delete certificate: %w", d.ID, delErr)
+	}
+	return s, nil
 }

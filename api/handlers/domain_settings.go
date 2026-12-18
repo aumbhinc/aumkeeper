@@ -86,16 +86,8 @@ var domainNotices = map[string]string{
 }
 
 // customDomainAllowed reports whether the tier includes a custom domain,
-// and whether setup is managed for the owner.
-func customDomainAllowed(t domain.Tier) (allowed, managed bool) {
-	switch t {
-	case domain.TierIntelligent:
-		return true, false
-	case domain.TierSpecialist:
-		return true, true
-	}
-	return false, false
-}
+// and whether setup is managed for the owner (domain.CustomDomainAllowed).
+func customDomainAllowed(t domain.Tier) (allowed, managed bool) { return domain.CustomDomainAllowed(t) }
 
 // newVerifyToken is 16 random bytes as 32 hex characters.
 func newVerifyToken() (string, error) {
@@ -206,14 +198,6 @@ func NewDomainSettingsHandler(cfg DomainSettings) http.Handler {
 		}
 		status := http.StatusOK
 		if r.Method == http.MethodPost {
-			if view.PlanUnknown {
-				http.Error(w, "We could not check your plan just now. Please try again.", http.StatusServiceUnavailable)
-				return
-			}
-			if !view.Allowed {
-				http.Error(w, "Your own domain is part of Intelligent. See Plans to upgrade.", http.StatusPaymentRequired)
-				return
-			}
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			if err := r.ParseForm(); err != nil {
 				http.Error(w, "Invalid form", http.StatusBadRequest)
@@ -238,6 +222,16 @@ func NewDomainSettingsHandler(cfg DomainSettings) http.Handler {
 				http.Redirect(w, r, DomainSettingsPath+"?done=removed", http.StatusSeeOther)
 				return
 			case "add":
+				// Only adding needs the plan; removing is always allowed,
+				// so an owner whose plan lapsed can still disconnect (#1069).
+				if view.PlanUnknown {
+					http.Error(w, "We could not check your plan just now. Please try again.", http.StatusServiceUnavailable)
+					return
+				}
+				if !view.Allowed {
+					http.Error(w, "Your own domain is part of Intelligent. See Plans to upgrade.", http.StatusPaymentRequired)
+					return
+				}
 				raw := r.PostForm.Get("hostname")
 				view.Value = raw
 				msg, code := cfg.add(r.Context(), ws, raw)
@@ -253,7 +247,9 @@ func NewDomainSettingsHandler(cfg DomainSettings) http.Handler {
 		} else {
 			view.Notice = domainNotices[r.URL.Query().Get("done")]
 		}
-		if view.Allowed {
+		// Listed on every plan, so an owner whose plan lapsed can still see
+		// and remove a domain; only adding needs the plan.
+		{
 			list, err := cfg.Store.ListForWorkspace(r.Context(), ws)
 			if err != nil {
 				log.Printf("❌ list custom domains workspace=%d: %v", ws, err)
@@ -265,12 +261,12 @@ func NewDomainSettingsHandler(cfg DomainSettings) http.Handler {
 				if d.WorkspaceID != ws { // defence in depth; the store scopes too
 					continue
 				}
-				if d.Status != customdomain.StatusRemoved {
+				if domainHoldsSlot(d.Status) {
 					live++
 				}
 				view.Domains = append(view.Domains, cfg.row(d))
 			}
-			view.CanAdd = live < maxCustomDomains
+			view.CanAdd = view.Allowed && live < maxCustomDomains
 		}
 		renderDomainSettings(w, status, view)
 	})
@@ -293,7 +289,7 @@ func (cfg DomainSettings) add(ctx context.Context, ws int, raw string) (string, 
 		return "Domain settings are unavailable. Please try again.", http.StatusServiceUnavailable
 	}
 	for _, d := range list {
-		if d.WorkspaceID == ws && d.Status != customdomain.StatusRemoved {
+		if d.WorkspaceID == ws && domainHoldsSlot(d.Status) {
 			return "Your plan includes one domain per shop. Remove " + d.Hostname + " first to connect a different one.", http.StatusConflict
 		}
 	}
@@ -304,6 +300,10 @@ func (cfg DomainSettings) add(ctx context.Context, ws int, raw string) (string, 
 	}
 	if _, err := cfg.Store.Add(ctx, ws, host, token); err != nil {
 		switch {
+		case errors.Is(err, customdomain.ErrLimit):
+			// A concurrent add won the one-domain slot (the database
+			// enforces it).
+			return "Your plan includes one domain per shop. Remove your current domain first to connect a different one.", http.StatusConflict
 		case errors.Is(err, customdomain.ErrTaken):
 			return "That domain is already connected to another shop. If it's yours, contact support.", http.StatusConflict
 		case errors.Is(err, customdomain.ErrInvalid):
@@ -346,4 +346,15 @@ func shopAddress(slug, shopDomain, baseURL string) string {
 		return "https://" + slug + "." + shopDomain + "/shop/" + slug
 	}
 	return strings.TrimSuffix(baseURL, "/") + "/shop/" + slug
+}
+
+// domainHoldsSlot reports whether a domain in status st counts toward the
+// one-domain limit. Failed and removed domains don't (#1069), matching the
+// database's storefront_domains_one_per_workspace index.
+func domainHoldsSlot(st customdomain.Status) bool {
+	switch st {
+	case customdomain.StatusPending, customdomain.StatusVerified, customdomain.StatusActive:
+		return true
+	}
+	return false
 }

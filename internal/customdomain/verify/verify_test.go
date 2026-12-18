@@ -86,8 +86,11 @@ type fakeStore struct {
 	due    []customdomain.Domain
 	dueErr error
 	setErr error
-	sets   []setCall
-	limit  int
+	// takenOn makes SetStatus to this status fail with ErrTaken, as the
+	// database does when another workspace proved the hostname first.
+	takenOn customdomain.Status
+	sets    []setCall
+	limit   int
 }
 
 func (s *fakeStore) Add(context.Context, int, string, string) (customdomain.Domain, error) {
@@ -113,6 +116,9 @@ func (s *fakeStore) SetStatus(_ context.Context, id int64, st customdomain.Statu
 	defer s.mu.Unlock()
 	if s.setErr != nil {
 		return s.setErr
+	}
+	if s.takenOn != "" && st == s.takenOn {
+		return customdomain.ErrTaken
 	}
 	s.sets = append(s.sets, setCall{id, st, certID, msg})
 	return nil
@@ -224,10 +230,12 @@ func TestCheckOne(t *testing.T) {
 			if got != tt.want {
 				t.Fatalf("status = %s, want %s", got, tt.want)
 			}
-			if len(s.sets) != 1 {
-				t.Fatalf("SetStatus calls = %d, want 1", len(s.sets))
+			if len(s.sets) == 0 {
+				t.Fatal("no SetStatus call")
 			}
-			call := s.sets[0]
+			// The last call is the recorded outcome; a pending domain is
+			// first claimed (verified) before its certificate is requested.
+			call := s.sets[len(s.sets)-1]
 			if call.id != tt.d.ID || call.status != tt.want {
 				t.Errorf("SetStatus(%d, %s), want (%d, %s)", call.id, call.status, tt.d.ID, tt.want)
 			}
@@ -327,7 +335,9 @@ func TestRunOnceKeepsGoingAndReturnsFirstError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fly 500") {
 		t.Fatalf("err = %v, want the first (add) error", err)
 	}
-	if res.Checked != 2 || res.Errors != 2 || len(s.sets) != 2 {
+	// The pending domain is claimed, then returned to pending (2 calls);
+	// the verified one records its status error (1 call).
+	if res.Checked != 2 || res.Errors != 2 || len(s.sets) != 3 {
 		t.Errorf("result = %+v sets=%d", res, len(s.sets))
 	}
 	if s.limit != DefaultMaxPerRun {
@@ -390,5 +400,92 @@ func TestNewToken(t *testing.T) {
 	}
 	if a == b {
 		t.Error("tokens repeat")
+	}
+}
+
+// #1069: the first workspace to prove a hostname holds it; a later prover
+// fails without a certificate being requested.
+func TestCheckOneHostnameProvenByAnotherShop(t *testing.T) {
+	s := &fakeStore{takenOn: customdomain.StatusVerified}
+	c := &fakeCerts{}
+	r := &fakeResolver{txt: []string{token}, cname: target}
+	got, err := newChecker(r, c, s).CheckOne(context.Background(), domain(customdomain.StatusPending, time.Hour))
+	if err != nil || got != customdomain.StatusFailed {
+		t.Fatalf("got %s, %v; want failed", got, err)
+	}
+	if len(c.added) != 0 {
+		t.Errorf("certificate requested for a hostname another shop holds")
+	}
+	if last := s.sets[len(s.sets)-1]; last.status != customdomain.StatusFailed || last.msg != MsgTakenByOther {
+		t.Errorf("last SetStatus = %+v", last)
+	}
+}
+
+// #1069: a lapsed plan disconnects the domain and deletes any certificate.
+func TestCheckOnePlanEnded(t *testing.T) {
+	for _, tc := range []struct {
+		status  customdomain.Status
+		certID  string
+		deleted int
+	}{
+		{customdomain.StatusPending, "", 0},
+		{customdomain.StatusPending, "cert-old", 1},
+		{customdomain.StatusVerified, "cert-1", 1},
+		{customdomain.StatusActive, "cert-1", 1},
+	} {
+		s, c := &fakeStore{}, &fakeCerts{}
+		ch := newChecker(&fakeResolver{txt: []string{token}, cname: target}, c, s)
+		var asked int
+		ch.Entitled = func(_ context.Context, ws int) (bool, error) { asked = ws; return false, nil }
+		d := domain(tc.status, time.Hour)
+		d.FlyCertID = tc.certID
+		got, err := ch.CheckOne(context.Background(), d)
+		if err != nil || got != customdomain.StatusRemoved {
+			t.Fatalf("%s: got %s, %v; want removed", tc.status, got, err)
+		}
+		if asked != d.WorkspaceID {
+			t.Errorf("%s: plan checked for workspace %d, want %d", tc.status, asked, d.WorkspaceID)
+		}
+		if len(s.sets) != 1 || s.sets[0].msg != MsgPlanEnded {
+			t.Errorf("%s: sets = %+v", tc.status, s.sets)
+		}
+		if len(c.deleted) != tc.deleted || len(c.added) != 0 {
+			t.Errorf("%s: deleted %d added %d, want %d/0", tc.status, len(c.deleted), len(c.added), tc.deleted)
+		}
+	}
+}
+
+// A plan that can't be read changes nothing (fail safe, retried later).
+func TestCheckOnePlanUnknown(t *testing.T) {
+	s, c := &fakeStore{}, &fakeCerts{}
+	ch := newChecker(&fakeResolver{txt: []string{token}, cname: target}, c, s)
+	ch.Entitled = func(context.Context, int) (bool, error) { return false, errors.New("db down") }
+	got, err := ch.CheckOne(context.Background(), domain(customdomain.StatusActive, time.Hour))
+	if err == nil || got != customdomain.StatusActive || len(s.sets) != 0 || len(c.deleted) != 0 {
+		t.Fatalf("got %s, %v, sets=%d deleted=%d", got, err, len(s.sets), len(c.deleted))
+	}
+}
+
+// An entitled workspace is checked as usual.
+func TestCheckOnePlanIncluded(t *testing.T) {
+	s, c := &fakeStore{}, &fakeCerts{status: customdomain.CertStatus{Issued: true}}
+	ch := newChecker(&fakeResolver{txt: []string{token}, cname: target}, c, s)
+	ch.Entitled = func(context.Context, int) (bool, error) { return true, nil }
+	got, err := ch.CheckOne(context.Background(), domain(customdomain.StatusVerified, time.Hour))
+	if err != nil || got != customdomain.StatusActive {
+		t.Fatalf("got %s, %v; want active", got, err)
+	}
+}
+
+// #1058 should-fix: a certificate that never issues times out and is deleted.
+func TestCheckOneVerifiedTimesOut(t *testing.T) {
+	s, c := &fakeStore{}, &fakeCerts{status: customdomain.CertStatus{Detail: "stuck"}}
+	d := domain(customdomain.StatusVerified, 73*time.Hour)
+	got, err := newChecker(&fakeResolver{}, c, s).CheckOne(context.Background(), d)
+	if err != nil || got != customdomain.StatusFailed {
+		t.Fatalf("got %s, %v; want failed", got, err)
+	}
+	if len(c.deleted) != 1 || s.sets[len(s.sets)-1].msg != MsgCertTimedOut {
+		t.Errorf("deleted=%d sets=%+v", len(c.deleted), s.sets)
 	}
 }

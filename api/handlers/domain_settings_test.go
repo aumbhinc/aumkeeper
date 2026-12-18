@@ -289,3 +289,66 @@ func TestIsApex(t *testing.T) {
 		}
 	}
 }
+
+// #1069: an owner whose plan lapsed still sees the domain and can remove it.
+func TestDomainSettingsLapsedOwnerCanRemove(t *testing.T) {
+	store := &fakeDomains{all: []customdomain.Domain{{ID: 1, WorkspaceID: 7, Hostname: "corner.org", Status: customdomain.StatusActive}}}
+	for _, cfg := range []DomainSettings{
+		domainTestConfig(store, domain.TierFree),
+		func() DomainSettings { c := domainTestConfig(store, domain.TierFree); c.Ents = nil; return c }(), // plan unknown
+	} {
+		h := NewDomainSettingsHandler(cfg)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, domainReq(domainOwner, http.MethodGet, nil, ""))
+		if body := rec.Body.String(); !strings.Contains(body, "corner.org") || !strings.Contains(body, `value="remove"`) || strings.Contains(body, `name="hostname"`) {
+			t.Fatalf("lapsed GET should list the domain with Remove and no add form:\n%s", body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	NewDomainSettingsHandler(domainTestConfig(store, domain.TierFree)).ServeHTTP(rec,
+		domainReq(domainOwner, http.MethodPost, url.Values{"action": {"remove"}, "id": {"1"}}, "same-origin"))
+	if rec.Code != http.StatusSeeOther || store.all[0].Status != customdomain.StatusRemoved {
+		t.Fatalf("lapsed remove: status %d, domain %s; want 303 and removed", rec.Code, store.all[0].Status)
+	}
+	// Adding still needs the plan.
+	rec = httptest.NewRecorder()
+	NewDomainSettingsHandler(domainTestConfig(store, domain.TierFree)).ServeHTTP(rec,
+		domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"corner.org"}}, "same-origin"))
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("lapsed add: status %d, want 402", rec.Code)
+	}
+}
+
+// #1069: a failed claim doesn't use up the one-domain limit.
+func TestDomainSettingsFailedDomainFreesSlot(t *testing.T) {
+	store := &fakeDomains{next: 1, all: []customdomain.Domain{{ID: 1, WorkspaceID: 7, Hostname: "typo.org", Status: customdomain.StatusFailed}}}
+	h := NewDomainSettingsHandler(domainTestConfig(store, domain.TierIntelligent))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodGet, nil, ""))
+	if !strings.Contains(rec.Body.String(), `name="hostname"`) {
+		t.Fatalf("add form missing beside a failed domain")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"corner.org"}}, "same-origin"))
+	if rec.Code != http.StatusSeeOther || len(store.all) != 2 {
+		t.Fatalf("add beside failed: status %d, %d domains", rec.Code, len(store.all))
+	}
+}
+
+// limitDomains answers like the database when a concurrent add already
+// took the workspace's one slot.
+type limitDomains struct{ fakeDomains }
+
+func (l *limitDomains) Add(context.Context, int, string, string) (customdomain.Domain, error) {
+	return customdomain.Domain{}, customdomain.ErrLimit
+}
+
+// #1069: the database's limit (concurrent adds) shows the plan message.
+func TestDomainSettingsDatabaseLimit(t *testing.T) {
+	h := NewDomainSettingsHandler(domainTestConfig(&limitDomains{}, domain.TierIntelligent))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, domainReq(domainOwner, http.MethodPost, url.Values{"action": {"add"}, "hostname": {"corner.org"}}, "same-origin"))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "one domain per shop") {
+		t.Fatalf("status %d body %s; want 409 with the plan limit", rec.Code, rec.Body.String())
+	}
+}

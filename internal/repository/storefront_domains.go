@@ -69,46 +69,58 @@ func isUniqueViolation(err error) bool {
 }
 
 // Add saves hostname as pending for workspaceID. hostname must already be
-// normalized with customdomain.Normalize. If another workspace holds it in
-// any status but removed the result is customdomain.ErrTaken. If
-// workspaceID already holds it, its existing row is returned unchanged
-// (with its original verify token), so adding twice is harmless.
+// normalized with customdomain.Normalize.
+//
+// Several workspaces may be pending on one hostname: only proving ownership
+// (verified or active) holds it, so a claim by someone who does not control
+// the DNS never blocks the real owner (#1069). If another workspace has
+// already proven it, the result is customdomain.ErrTaken. A workspace has at
+// most one live domain, enforced by a unique index so concurrent adds cannot
+// exceed it: adding a different hostname then returns customdomain.ErrLimit,
+// and adding the same hostname again returns the existing row unchanged.
 func (s *StorefrontDomains) Add(ctx context.Context, workspaceID int, hostname, verifyToken string) (customdomain.Domain, error) {
 	if workspaceID <= 0 || hostname == "" || verifyToken == "" {
 		return customdomain.Domain{}, customdomain.ErrInvalid
 	}
-	// Two tries: a concurrent Remove can free the name between the
-	// conflicting insert and the lookup of its holder.
+	var holder int
+	err := s.db.QueryRow(ctx, `
+		SELECT workspace_id FROM storefront_domains
+		WHERE hostname = $1 AND status IN ('verified', 'active')`, hostname).Scan(&holder)
+	if err == nil && holder != workspaceID {
+		return customdomain.Domain{}, customdomain.ErrTaken
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return customdomain.Domain{}, err
+	}
+	// Two tries: a concurrent Remove can free the workspace's slot between
+	// the conflicting insert and the lookup of its live domain.
 	for attempt := 0; attempt < 2; attempt++ {
 		d, err := scanStorefrontDomain(s.db.QueryRow(ctx, `
 			INSERT INTO storefront_domains (workspace_id, hostname, verify_token)
 			VALUES ($1, $2, $3)
-			ON CONFLICT (hostname) WHERE status <> 'removed' DO NOTHING
+			ON CONFLICT (workspace_id) WHERE status IN ('pending', 'verified', 'active') DO NOTHING
 			RETURNING `+storefrontDomainColumns, workspaceID, hostname, verifyToken))
 		if err == nil {
 			return d, nil
 		}
-		if isUniqueViolation(err) {
-			return customdomain.Domain{}, customdomain.ErrTaken
-		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return customdomain.Domain{}, err
 		}
-		existing, err := scanStorefrontDomain(s.db.QueryRow(ctx, `
+		live, err := scanStorefrontDomain(s.db.QueryRow(ctx, `
 			SELECT `+storefrontDomainColumns+` FROM storefront_domains
-			WHERE hostname = $1 AND status <> 'removed'`, hostname))
+			WHERE workspace_id = $1 AND status IN ('pending', 'verified', 'active')`, workspaceID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return customdomain.Domain{}, err
 		}
-		if existing.WorkspaceID != workspaceID {
-			return customdomain.Domain{}, customdomain.ErrTaken
+		if live.Hostname == hostname {
+			return live, nil
 		}
-		return existing, nil
+		return customdomain.Domain{}, customdomain.ErrLimit
 	}
-	return customdomain.Domain{}, customdomain.ErrTaken
+	return customdomain.Domain{}, customdomain.ErrLimit
 }
 
 // ListForWorkspace returns workspaceID's domains that are not removed,
@@ -139,7 +151,7 @@ func (s *StorefrontDomains) Remove(ctx context.Context, workspaceID int, id int6
 }
 
 // DueForCheck returns pending and verified domains not checked in the last
-// minute, and active domains not checked in the last day, never-checked and
+// minute, and active domains not checked in the last hour, never-checked and
 // longest-waiting first. limit is clamped to 1..500.
 func (s *StorefrontDomains) DueForCheck(ctx context.Context, limit int) ([]customdomain.Domain, error) {
 	if limit <= 0 {
@@ -153,7 +165,7 @@ func (s *StorefrontDomains) DueForCheck(ctx context.Context, limit int) ([]custo
 		WHERE (status IN ('pending', 'verified')
 		       AND (last_checked_at IS NULL OR last_checked_at < now() - interval '1 minute'))
 		   OR (status = 'active'
-		       AND (last_checked_at IS NULL OR last_checked_at < now() - interval '1 day'))
+		       AND (last_checked_at IS NULL OR last_checked_at < now() - interval '1 hour'))
 		ORDER BY last_checked_at NULLS FIRST, id
 		LIMIT $1`, limit))
 }
@@ -198,24 +210,31 @@ func (s *StorefrontDomains) SetStatus(ctx context.Context, id int64, st customdo
 
 // ActiveSlug returns the slug of the enabled storefront served at hostname.
 // ok is false for unknown hosts, domains that are not active, and disabled
-// or missing storefronts.
+// or missing storefronts. It does not check the plan; serving goes through
+// ActiveHost and a plan check (#1069).
 func (s *StorefrontDomains) ActiveSlug(ctx context.Context, hostname string) (string, bool, error) {
+	slug, _, ok, err := s.ActiveHost(ctx, hostname)
+	return slug, ok, err
+}
+
+// ActiveHost is ActiveSlug plus the workspace that owns the domain, so the
+// caller can check that its plan still includes a custom domain.
+func (s *StorefrontDomains) ActiveHost(ctx context.Context, hostname string) (slug string, workspaceID int, ok bool, err error) {
 	hostname = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(hostname)), ".")
 	if hostname == "" {
-		return "", false, nil
+		return "", 0, false, nil
 	}
-	var slug string
-	err := s.db.QueryRow(ctx, `
-		SELECT s.slug FROM storefront_domains d
+	err = s.db.QueryRow(ctx, `
+		SELECT s.slug, d.workspace_id FROM storefront_domains d
 		JOIN storefronts s ON s.workspace_id = d.workspace_id
-		WHERE d.hostname = $1 AND d.status = 'active' AND s.enabled`, hostname).Scan(&slug)
+		WHERE d.hostname = $1 AND d.status = 'active' AND s.enabled`, hostname).Scan(&slug, &workspaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
-	return slug, true, nil
+	return slug, workspaceID, true, nil
 }
 
 // CountActiveOrPending counts workspaceID's domains that hold their
