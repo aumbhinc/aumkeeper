@@ -101,7 +101,7 @@ These are business policy or need access engineering does not have:
 1. **Platform administrator address.** Changing `ADMIN_EMAILS` on production needs Fly access. The steps are written on #889: add the new address, sign in with it and open `/admin/prospects`, and only then remove the old one.
 2. **A test recipient** for the claim invitation in #871: an address the founder controls that owns no AumKeeper business.
 3. **Signed-in production verification** for #870 and #871: a person signed in on production, or a `SMOKE_SESSION` for the deploy check.
-4. **Demonstration at a distance.** Today a demonstration happens on the admin's device. A view-only link that expires would let an owner look on their own phone before any invitation. Not built, no issue filed: say if it is wanted.
+4. **Demonstration at a distance.** Today a demonstration happens on the admin's device. A view-only link that expires would let an owner look on their own phone before any invitation. Not built. #1107 (an onboarding package page per prospect, claimed by Duet at 20:08Z on 18 Dec 2026) describes a "private demo link": whether that link can be opened by someone who is not a platform admin is the decision here.
 5. **Who is a developer.** Today only platform admins can prepare a store for someone else. Letting outside developers do it is a new kind of account and a policy decision. Not built, no issue filed.
 6. **A second business for one owner.** See "An owner can hold one business" above.
 
