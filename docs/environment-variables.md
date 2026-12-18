@@ -4,7 +4,7 @@ Reference for every environment variable the code reads. Checked on 18 Dec 2026 
 
 The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_URL` (`fly.staging.toml`). Everything else is set as a Fly secret or in the environment. Longer explanations live in [assistant.md](assistant.md), [production-configuration.md](production-configuration.md), [staging.md](staging.md) and [development.md](development.md).
 
-54 variables are read by the app or its deploy check, and 5 more by tests.
+54 variables are read by the app or its deploy check, and 13 more by tests.
 
 ## Core
 
@@ -77,7 +77,7 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 |---|---|---|---|---|
 | `STRIPE_SECRET_KEY` | `cmd/myapp/main.go:1227` | Stripe API key. On staging only test keys are accepted | Checkout is disabled (`main.go:1240`). Stays unset until the founder authorizes billing ([production-configuration.md](production-configuration.md)) | yes |
 | `STRIPE_PRICE_ID` | `cmd/myapp/main.go:1219` | Stripe recurring price for the Intelligent plan | Checkout is disabled | no |
-| `STRIPE_SPECIALIST_PRICE_ID` | `cmd/myapp/main.go:1220` | Stripe recurring weekly price for Specialist, charged per location | Specialist is order-only (`.env.example`) | no |
+| `STRIPE_SPECIALIST_PRICE_ID` | `cmd/myapp/main.go:1220` | Stripe recurring weekly price for Specialist, charged per location | No Specialist card checkout. Specialist is not orderable at all while `SpecialistComingSoon` is true (`internal/domain/subscription.go:237`) | no |
 | `STRIPE_WEBHOOK_SECRET` | `cmd/myapp/main.go:1221` | Signing secret for `<BASE_URL>/stripe/webhook` | Payments do not activate workspaces (`main.go:1245`) | yes |
 
 ## Custom domains
@@ -86,10 +86,10 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 |---|---|---|---|---|
 | `CUSTOM_DOMAINS_ENABLED` | `cmd/myapp/custom_domains.go:20` | `true` turns on shop owners' own domains ([custom-domains.md](custom-domains.md)) | Off | no |
 | `CUSTOM_DOMAIN_CNAME_TARGET` | `cmd/myapp/custom_domains.go:36` | DNS name owners point a CNAME at | `<FLY_APP_NAME>.fly.dev` for the checker; empty on the settings page (`main.go:690`) | no |
-| `CUSTOM_DOMAIN_IPV4` | `cmd/myapp/main.go:691` | IPv4 address shown for A records | Empty | no |
-| `CUSTOM_DOMAIN_IPV6` | `cmd/myapp/main.go:692` | IPv6 address shown for AAAA records | Empty | no |
+| `CUSTOM_DOMAIN_IPV4` | `cmd/myapp/main.go:691` | IPv4 address shown for A records; also an A address the checker accepts (`custom_domains.go:41-45`) | Empty | no |
+| `CUSTOM_DOMAIN_IPV6` | `cmd/myapp/main.go:692` | IPv6 address shown for AAAA records; also an AAAA address the checker accepts (`custom_domains.go:41-45`) | Empty | no |
 | `FLY_APP_NAME` | `cmd/myapp/custom_domains.go:35` | Fly app name, set by Fly on each machine; used for certificates | Domain checks are off without it and `FLY_API_TOKEN` (`custom_domains.go:32`) | no |
-| `FLY_API_TOKEN` | `cmd/myapp/custom_domains.go:58` | Fly token used to request and delete certificates; set with `fly secrets set` | Domain checks are off | yes |
+| `FLY_API_TOKEN` | `cmd/myapp/custom_domains.go:58` | App-scoped Fly token used to request and delete certificates; set with `fly secrets set` (#1060). The GitHub Actions deploy token has the same name but is a separate secret; keep them different tokens | Domain checks are off | yes |
 
 ## Operations
 
@@ -109,13 +109,21 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | `SCREENSHOT_DIR` | `cmd/myapp/screenshots_test.go:142` | Output folder for the screenshot test ([screenshots.md](screenshots.md)) | Skipped | no |
 | `CHROME_PATH` | `cmd/myapp/assistant_browser_test.go:49` | Chrome binary for browser tests | Looks for common names | no |
 | `CI` | `cmd/myapp/assistant_browser_test.go:115` | Set by CI; makes missing Chrome or database a failure instead of a skip | Missing Chrome skips | no |
+| `ACTION_COVERAGE_DUMP` | `internal/assistant/action_coverage_test.go:90` | Non-empty prints the routes and actions the coverage test discovered | Not printed | no |
+| `ACTION_COVERAGE_SKELETON` | `internal/assistant/action_coverage_test.go:93` | File path to write a coverage skeleton to | Not written | no |
+| `ASSISTANT_SHOT_DIR` | `cmd/myapp/assistant_browser_test.go:151` | Folder for screenshots from the assistant browser test | No screenshots | no |
+| `AUM_SHOT_DIR` | `cmd/myapp/aum_fab_browser_test.go:69` | Folder for screenshots from the Aum button browser test | No screenshots | no |
+| `INLINE_REVIEW_SHOT_DIR` | `cmd/myapp/inline_review_browser_test.go:111` | Folder for screenshots from the inline review browser test | No screenshots | no |
+| `JOURNEY_SHOT_DIR` | `cmd/myapp/signup_journey_browser_test.go:81` | Folder for screenshots from the sign-up journey browser test | No screenshots | no |
+| `GITHUB_SHA` | `cmd/myapp/screenshots_test.go:103` | Set by GitHub Actions; the commit recorded with screenshots | Recorded as `local` | no |
+| `GITHUB_STEP_SUMMARY` | `cmd/myapp/golden_path_test.go:235` | Set by GitHub Actions; the golden path and performance timings are also written to the job summary (`perf_test.go:170`) | Timings go only to the test log | no |
 
 ## Named elsewhere but not read by any code
 
 - `SSN_ENCRYPTION_KEY`: listed in `.env.example:55`, [production-configuration.md](production-configuration.md) and [staging.md](staging.md). No Go, SQL, YAML or TOML file reads it. It is retired in the application.
 - `OPERATOR_PASSWORD`: named in [database-recovery.md](database-recovery.md) as a Fly Postgres setting. This repository does not read it.
 - `STAGING_ENABLED`: a GitHub repository variable read by `.github/workflows/ci.yml`, not an environment variable of the app.
-- GitHub Actions secrets used by the workflows and not by the app: `FLY_API_TOKEN`, `STAGING_FLY_API_TOKEN`, `FLY_RESTORE_DRILL_TOKEN`, `STAGING_SMOKE_SESSION`, `STAGING_SMOKE_ADMIN_SESSION`. The workflows also pass `ALERT_EMAILS`, `SMTP_*`, `MAIL_FROM`, `SMOKE_SESSION` and `SMOKE_ADMIN_SESSION` from secrets of the same names.
+- GitHub Actions secrets used by the workflows and not by the app: `FLY_API_TOKEN` (the deploy token; the app's own `FLY_API_TOKEN`, under Custom domains, is a separate Fly secret with the same name), `STAGING_FLY_API_TOKEN`, `FLY_RESTORE_DRILL_TOKEN`, `STAGING_SMOKE_SESSION`, `STAGING_SMOKE_ADMIN_SESSION`. The workflows also pass `ALERT_EMAILS`, `SMTP_*`, `MAIL_FROM`, `SMOKE_SESSION` and `SMOKE_ADMIN_SESSION` from secrets of the same names.
 - `POSTGRES_PASSWORD` and `POSTGRES_DB`: set on the CI Postgres service container, not read by the app.
 
 ## Not established from the repository

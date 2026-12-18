@@ -12,7 +12,7 @@ Record in the issue: the snapshot's age, the restore start and end times (the ob
 
 ## 2. Dependency updates *(Claude; the merge executor merges)*
 
-1. Review open Dependabot PRs (Go modules and GitHub Actions, opened weekly on Mondays). Merge-ready means CI is green and the release notes show no breaking change. Comment that on each PR, or explain what blocks it. Merging follows [AGENTS.md](../AGENTS.md) (Merge authority): the merge executor merges an eligible PR without asking the founder.
+1. Review open Dependabot PRs (Go modules and GitHub Actions, opened weekly on Mondays). Merge-ready means CI is green and the release notes show no breaking change. Comment that on each PR, or explain what blocks it. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
 2. Check the **Quality gates** run on `main`. `govulncheck` also runs weekly; any finding is a P0 issue.
 3. Check the Go version in `go.mod` against the latest Go patch release, and open a PR if it is behind.
 4. Check the base images in the `Dockerfile` (`golang:1.26-bookworm`, `debian:bookworm`): the next deploy rebuilds with the latest patches. If no deploy happened this month, say so in the issue, so the owner can decide on a rebuild.
@@ -21,7 +21,7 @@ Record in the issue: the snapshot's age, the restore start and end times (the ob
 
 1. `fly ssh console -a aumkeeper-icy-smoke-5765 -C "/app/run-app alert-test"` should print `✅ Test alert sent`, and the email should reach every `ALERT_EMAILS` inbox (check spam).
 2. Confirm the outside uptime monitor on `/readyz` (#45) still runs, and that its last notification test reached you by email and SMS.
-3. Open **Actions → Production uptime** and confirm runs in the last day are green.
+3. Open **Actions → Production uptime** and confirm runs in the last day are green. The workflow is scheduled every 10 minutes, but GitHub runs scheduled workflows best effort and ran it only 19 times from 9 to 18 Dec 2026 (about twice a day), so expect only a few runs a day.
 4. Confirm `SMOKE_SESSION` still works: the last **CI / Deploy** run shows no "did not accept SMOKE_SESSION" warning ([deploy-smoke.md](deploy-smoke.md)).
 
 ## 4. Review of error emails *(owner and Claude, 20 minutes)*

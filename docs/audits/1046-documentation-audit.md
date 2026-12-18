@@ -42,7 +42,7 @@ The findings were worked on 18 Dec 2026: 29 resolved, 7 open (one line each, at 
 
 ## Incomplete
 
-- `docs/production-configuration.md:38-47`: the evidence table is empty. The doc says no production state is verified. **Open**: the evidence table needs a reviewer, UTC date, evidence reference and result for eight production gates (app and readiness, Stripe mode and prices, webhook, SMTP and DNS, admin and alert delivery, key backup, restore, rollback rehearsal). None can be read from the repository.
+- `docs/production-configuration.md` (section "Evidence record"): the evidence table is empty. The doc says no production state is verified. **Open**: the evidence table needs a reviewer, UTC date, evidence reference and result for eight production gates (app and readiness, Stripe mode and prices, webhook, SMTP and DNS, admin and alert delivery, key backup, restore, rollback rehearsal). None can be read from the repository.
 - `docs/database-recovery.md:25`: says the restore rehearsal has not been run against production snapshots. `docs/database-recovery.md:18` records production facts "checked 2026-12-10", which this audit cannot confirm. **Open**: needs someone with Fly access to run the restore rehearsal on a production snapshot and to re-check the production facts at line 18 with `fly status -a aumkeeper-db`. Neither can be read from the repository.
 - `docs/email-deliverability.md`: a procedure only. It records no SPF, DKIM or DMARC result and gives no status for #40. **Open**: needs the actual SPF, DKIM and DMARC results and the two inbox-placement tests for the `MAIL_FROM` domain, and the status of #40. These are DNS and mailbox facts outside the repository.
 - `docs/tenant-isolation-audit.md:3`: says it is an initial route inventory and not a security sign-off. **Open**: a security sign-off is a founder or reviewer decision, and the regression matrix still lacks recorded test names and CI evidence for each row (the custom-domains row is marked pending).
@@ -64,6 +64,21 @@ The findings were worked on 18 Dec 2026: 29 resolved, 7 open (one line each, at 
 - `docs/design-directive.md`, `docs/color.md`, `docs/type-and-layout.md` against templates and CSS.
 - `docs/legal-review-draft.md`, `docs/commercial-policy-signoff.md` and `docs/rewards/*`: legal, tax and policy content, including `docs/rewards/jurisdictions.csv`. The entity name and address used in them were not confirmed.
 - `docs/business-os.md` requirements beyond the four route lines, and the `09bc9c5` pin.
-- Whether the launch-offer code (`subscription.go:207-223`) is reachable for new orders.
+- ~~Whether the launch-offer code (`subscription.go:207-223`) is reachable for new orders.~~ Checked 18 Dec 2026: not reachable (see Contradictory, Launch offer).
 - Links to external web pages and GitHub issues. Relative links between documents and file paths in backticks were checked and the only misses were `docs/project-workspaces-audit.md:18` (see Outdated) and artefact names such as `manifest.json`.
 - Anything that needs running code: tests were not run, no workflow was run.
+
+## Follow-up review, 18 Dec 2026 (Founder Executive Order 020, Operation Aum Memory)
+
+An independent review re-checked each of the 36 resolutions above against the cited code: 28 hold as written, 2 are partial (plan names and prices: `.env.example` is corrected by #1070; missing documents: support procedure still absent) and 6 are open, as stated. No resolution was wrong. The follow-up pull request then corrected what the review and the evidence sweep found:
+
+- Early access: [production-configuration.md](../production-configuration.md) and `AGENTS.md` now say nothing can be ordered while `EarlyAccess` is true, and that Specialist is Coming soon and refused while `SpecialistComingSoon` is true.
+- Price history under the plan table records the superseded $500 Specialist price; the decision date is #690, 16 Dec 2026.
+- The commercial playbook's 14-day trial now matches the code (one month, `domain.TrialLength`).
+- Email results recorded on #40 are now in [email-deliverability.md](../email-deliverability.md). Finding "email-deliverability.md: a procedure only" is **partly resolved**: DNS results recorded; inbox-placement tests and a working support mailbox still open.
+- Custom-domain tests and the #1058 review state are in [tenant-isolation-audit.md](../tenant-isolation-audit.md); still not a security sign-off.
+- Uptime probe cadence, the `FLY_API_TOKEN` double meaning, eight test-only variables, the cancellation behaviour (#730), the SSN columns and the public job summary of the restore drill are corrected in their documents.
+- New: [capability-register.md](../capability-register.md), [operational-state.md](../operational-state.md), [obligations-register.md](../obligations-register.md); [clean-dawn-handover.md](../clean-dawn-handover.md) (from #1074) gained the founder orders on record and the Google Docs planning proposal.
+
+Still open after this follow-up: the production evidence table, the restore drill (#46), inbox placement (#40), a tenant-isolation sign-off, counsel and the legal entity, the Aum Intelligence design approval, and a customer support procedure. Outside the documents: `.env.example` and the public footer (#1070), the dead launch-offer card in `api/templates/billing.html`, and the #979 description, which says merging opens Specialist orders although early access still blocks them.
+
