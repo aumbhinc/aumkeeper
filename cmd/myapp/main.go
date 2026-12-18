@@ -540,6 +540,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
   <url><loc>https://aumkeeper.com/tools/business-plan-generator</loc></url>
+  <url><loc>https://aumkeeper.com/tools/plan-profit-calculator</loc></url>
 ` + industrySitemap() + `</urlset>
 `))
 	})
@@ -558,6 +559,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	profitMargin := handlers.NewProfitMarginHandler(renderer)
 	mux.Handle("GET /tools/profit-margin-calculator", profitMargin)
 	mux.Handle("POST /tools/profit-margin-calculator", profitMargin)
+	// Plan profitability calculator (#625).
+	planProfit := handlers.NewPlanProfitHandler(renderer)
+	mux.Handle("GET /tools/plan-profit-calculator", planProfit)
+	mux.Handle("POST /tools/plan-profit-calculator", planProfit)
 	// Add to home screen (#65): the app manifest and service worker.
 	mux.HandleFunc("GET /manifest.webmanifest", handlers.Manifest)
 	mux.HandleFunc("GET /sw.js", handlers.ServiceWorker)
