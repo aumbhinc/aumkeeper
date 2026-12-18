@@ -2,12 +2,12 @@
 
 Refs #146, #41, #55, #62, #42. Internal review checklist, not published terms or legal advice.
 
-The [privacy and terms draft](legal-review-draft.md) uses the owner-provided entity and jurisdiction, Aumkeeper Inc. of Louisiana. The Help page lists `support@aumkeeper.com`. Confirm the mailing address and verify receipt at the support mailbox during signoff.
+The [privacy and terms draft](legal-review-draft.md) uses the placeholders `[legal entity name]` and `[governing state]`. The legal entity name, its state of registration and the governing law are a founder decision and are not yet verified; nothing may be published until they are. The Help page lists `support@aumkeeper.com`. Confirm the mailing address and verify receipt at the support mailbox during signoff.
 
 ## Owner and counsel approval required
 
 - Confirm legal entity, jurisdiction, mailing address and monitored support mailbox.
-- Confirm $69 monthly Standard subscription, trial conversion, renewal disclosure, cancellation timing and refund rules. Do not promise refunds or response times until approved.
+- Confirm the Intelligent subscription ($69 monthly; see the [plan table](production-configuration.md#approved-saas-catalog)), trial conversion, renewal disclosure, cancellation timing and refund rules. Do not promise refunds or response times until approved.
 - Inventory staff contact, compensation and time records. Document their purpose, retention, deletion, subprocessors, and security controls. The owner approved removal of staff SSN collection in #42. The privacy notice should describe both the updated onboarding form and the handling of any previously collected identifiers.
 - Verify workspace export and owner-authorized deletion, including backup retention and legal holds.
 - Review terms and privacy notices with counsel before publishing; link approved versions from signup, footer and account menu.

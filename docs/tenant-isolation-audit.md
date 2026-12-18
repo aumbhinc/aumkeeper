@@ -5,7 +5,7 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 ## Verified route wiring in main
 - Dashboard, products, customers, orders, invoices, staff, timeclock, tasks, task media, payroll, ledger, executive, team and merchant storefront settings use RequireWorkspace and RequireWritable via protect (staff edit wiring requires separate review).
 - Billing, admin overview/export, admin billing and feedback use RequireWorkspace; verify handler-level role and platform-admin checks separately.
-- Auth, onboarding, invite, public shop/cart/checkout and Stripe webhook have distinct trust boundaries. Verify each independently; public checkout is GET-only at this baseline.
+- Auth, onboarding, invite, public shop/cart/checkout and Stripe webhook have distinct trust boundaries. Verify each independently; the public checkout preview is `GET /shop/{slug}/cart/checkout`, and `POST /shop/{slug}/cart/checkout` is registered only when `STOREFRONT_ORDERS_ENABLED=true` and `CHECKOUT_SIGNING_KEY` is at least 32 bytes (`cmd/myapp/main.go:454-455,587`).
 
 ## Required regression matrix
 | Boundary | Required negative test |
@@ -13,6 +13,7 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Tenant A vs B | A cannot read, edit, delete or export B records using guessed IDs |
 | Staff roles | Staff cannot manage billing, roles, sensitive costs or payroll without permission |
 | Public commerce | Disabled storefronts and unpublished products cannot be accessed; cart cannot cross tenants |
+| Public checkout submit (POST) | Cross-site submits are refused; a quote works only at the store that signed it and fails if tampered with (`TestGuestCheckoutReleaseGates`, `cmd/myapp/checkout_gates_test.go`) |
 | Store Studio drafts | A draft is keyed by the session's workspace only; it is never shown on the live store or to another workspace until published (`TestStudioDraftIsPrivateAndValidated`) |
 | Store Studio publishing | Publish binds to the reviewed draft revision; versions and rollback are scoped to the session's workspace; publish and rollback never change products, stock or orders (`TestStorefrontPublishAndRollback`) |
 | Sessions and invites | Expired/replayed tokens and unauthorized workspace switching fail closed |

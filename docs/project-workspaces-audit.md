@@ -1,6 +1,6 @@
 # Project workspaces: audit against business memory and Aum Create artifacts (AG3-01, #955)
 
-Parent: #651 (Aum Agent), #642 (memory). Read-only audit: no product code changes. Base: main bec8906.
+Parent: #651 (Aum Agent), #642 (memory). Read-only audit: no product code changes. Base: main bec8906. Historical: written before the memory slice merged. The memory section below was updated on 18 Dec 2026; the rest still describes main at `bec8906`.
 
 ## Terms
 
@@ -14,11 +14,11 @@ In the code, `workspace_id` means the **business** (tenant). A "project" in this
 - Session UI: `GET /aum/sessions` (`api/handlers/aum_sessions.go`); detail, approve and reject are open in PR #968; the planner is in PR #971.
 - There is no grouping column: a session cannot belong to a project today.
 
-### Business memory (#642, unmerged: PR #879 slice, PR #757 draft)
-- #879 table `aum_memories` (`db/migrations/202612160500_aum_memory.up.sql` on that branch): `workspace_id`, nullable `user_id` (NULL = shared, set = private), `kind` including `project`, `source` (person or aum), `source_ref`, `status` (proposed/active/superseded), `supersedes` chain, `expires_at`, `basis` (stated/assumption). Shared writes are owner/admin only; Aum can only propose; a person confirms; forget deletes the whole chain.
-- Code on that branch: `internal/aum/memory/{memory,store}.go`, tools `recall_business_context` and `propose_memory` in `internal/aum/context_tools.go`, routes `/aum/memory*` in `api/handlers/aum_memory.go`.
-- #757 and #879 both add `internal/aum/memory`, `context_tools.go` and an `aum_memory` migration (different numbers: 202612152300 vs 202612160500). They conflict. Per the #879 description, #879 supersedes the memory part of #757; #757 keeps advice and outcomes (`internal/aum/advice`).
-- Gaps left on #642 by #879: no review screen, recalled memory is not fed into the chat answer path, no scheduled `PurgeExpired`, no cross-session handoff.
+### Business memory (#642, merged on main)
+- Table `aum_memories` (`db/migrations/202612172200_aum_memory.up.sql`): `workspace_id`, nullable `user_id` (NULL = shared, set = private), `kind` including `project`, `source` (person or aum), `source_ref`, `status` (proposed/active/superseded), `supersedes` chain, `expires_at`, `basis` (stated/assumption). Shared writes are owner/admin only; Aum can only propose; a person confirms; forget deletes the whole chain.
+- Code on main: `internal/aum/memory/{memory,store}.go`, tools `recall_business_context` and `propose_memory` in `internal/aum/context_tools.go`, routes `/aum/memory*` in `api/handlers/aum_memory.go`.
+- Historical, at the time of the audit and not re-checked since the merge: #757 and #879 both add `internal/aum/memory`, `context_tools.go` and an `aum_memory` migration (different numbers: 202612152300 vs 202612160500). They conflict. Per the #879 description, #879 supersedes the memory part of #757; #757 keeps advice and outcomes (`internal/aum/advice`).
+- Historical, not re-checked: gaps left on #642 by #879: no review screen, recalled memory is not fed into the chat answer path, no scheduled `PurgeExpired`, no cross-session handoff.
 
 ### Aum Create artifacts (Store Studio, main)
 - `storefront_studio_drafts` (one row per workspace, `revision` guard, 16 KB JSON limit) and `storefront_versions` (immutable, `UNIQUE (workspace_id, version)`, `source` draft or rollback, `restored_from`) in `db/migrations/202612170010_storefront_studio.up.sql` and `202612170020_storefront_versions.up.sql`.

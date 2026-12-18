@@ -1,14 +1,16 @@
 # AumKeeper privacy policy and terms draft
 
-For Aumkeeper Inc. and counsel review under #41 and #146. The policy and terms below need approval, an effective date, and the publication checks in the last section.
+For [legal entity name] and counsel review under #41 and #146. The policy and terms below need approval, an effective date, and the publication checks in the last section.
 
-**Sample wording, not approved and not for publication.** Text in [square brackets] needs a decision or a fact from Aumkeeper Inc. or counsel. Everything else also needs counsel review.
+**Sample wording, not approved and not for publication.** Text in [square brackets] needs a decision or a fact from [legal entity name] or counsel. Everything else also needs counsel review.
+
+The legal entity name, its state of registration and the governing law are a founder decision and are not yet verified. Nothing in this draft may be published until they are decided and checked.
 
 ## Privacy policy
 
-Aumkeeper Inc. of Louisiana operates AumKeeper. This policy describes how we handle information when you visit AumKeeper, sign in, manage a business workspace, or contact us.
+[legal entity name] operates AumKeeper. This policy describes how we handle information when you visit AumKeeper, sign in, manage a business workspace, or contact us.
 
-Effective date: [date]. Mailing address: [street, city, Louisiana ZIP].
+Effective date: [date]. Mailing address: [street, city, state ZIP].
 
 ### Information we handle
 
@@ -64,7 +66,7 @@ AumKeeper is for businesses and is not directed to children. Users must be at le
 
 ## Terms of service
 
-These terms govern use of AumKeeper, a business operations service provided by Aumkeeper Inc. If you accept these terms for a business, you confirm that you can act on its behalf.
+These terms govern use of AumKeeper, a business operations service provided by [legal entity name]. If you accept these terms for a business, you confirm that you can act on its behalf.
 
 ### Accounts and workspace access
 
@@ -106,7 +108,7 @@ TO THE EXTENT THE LAW ALLOWS, AUMKEEPER IS PROVIDED "AS IS" AND "AS AVAILABLE", 
 
 ### Limit of liability
 
-TO THE EXTENT THE LAW ALLOWS, AUMKEEPER INC. IS NOT LIABLE FOR LOST PROFITS, LOST DATA OR INDIRECT OR CONSEQUENTIAL DAMAGES. OUR TOTAL LIABILITY FOR ALL CLAIMS IS LIMITED TO THE GREATER OF THE AMOUNT YOU PAID US IN THE 12 MONTHS BEFORE THE CLAIM OR USD [100].
+TO THE EXTENT THE LAW ALLOWS, [LEGAL ENTITY NAME] IS NOT LIABLE FOR LOST PROFITS, LOST DATA OR INDIRECT OR CONSEQUENTIAL DAMAGES. OUR TOTAL LIABILITY FOR ALL CLAIMS IS LIMITED TO THE GREATER OF THE AMOUNT YOU PAID US IN THE 12 MONTHS BEFORE THE CLAIM OR USD [100].
 
 ### Your responsibility for claims
 
@@ -114,11 +116,11 @@ Your business will cover reasonable costs and damages from third-party claims ar
 
 ### Governing law and disputes
 
-Louisiana law governs these terms, without regard to conflict-of-law rules. Disputes will be heard in the state or federal courts located in [parish], Louisiana. Before filing, each side will try for [30] days to resolve the dispute by writing to the other.
+The law of [governing state] governs these terms, without regard to conflict-of-law rules. Disputes will be heard in the state or federal courts located in [county or parish, state]. Before filing, each side will try for [30] days to resolve the dispute by writing to the other.
 
 ## Checks before publication
 
-- Confirm the registered spelling and mailing address of Aumkeeper Inc., the monitored support address shown on [Help](https://aumkeeper.com/help), and the support and privacy request process.
+- Confirm the registered spelling and mailing address of [legal entity name], the monitored support address shown on [Help](https://aumkeeper.com/help), and the support and privacy request process.
 - Approve cancellation timing, renewal notices, refunds and exceptions. Specialist is not offered during early access. Add paid plan terms before selling any plan.
 - Verify the production service-provider inventory, cookies and any analytics, and retention periods for live data, logs, backups, billing, and support records. Confirm how legacy staff identifiers are handled under #42 and #156 and how applicable privacy requests are verified and fulfilled. Replace the retention draft language with the approved periods and procedures.
 - Have counsel confirm the governing law and venue, service commitments, legal remedies, privacy notices and rights, and any supplementary business data-processing terms. Record the approved versions and effective date in the [commercial policy signoff](commercial-policy-signoff.md).

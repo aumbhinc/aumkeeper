@@ -69,7 +69,7 @@ These steps need the owner's accounts. Until they are done, the workflow still r
 2. **Alert email.** Add these repository secrets with the same values as the Fly secrets the app already uses (`fly secrets list` shows the names):
    `ALERT_EMAILS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`.
    Without them, the job still fails and GitHub emails you, but `ALERT_EMAILS` gets nothing.
-3. **Rehearse a rollback on staging.** This needs the staging app from #612. Run the staging deploy workflow by hand with `drill` set to true. The smoke check then fails on purpose and the staging app rolls back. Run one ordinary staging deploy first, so the live image has a label. The workflow refuses `drill` for production. #47 covers the production rehearsal.
+3. **Rehearse a rollback on staging.** Follow [staging.md](staging.md), Owner setup step 9. The workflow refuses `drill` for production. #47 covers the production rehearsal.
 
 ## Rolling back by hand
 

@@ -144,7 +144,7 @@ An objective is a plan of steps with dependencies that Aum carries to the end, w
 
 ## AI spending caps (#905)
 
-Every model call (command bar, photos, field guide, website helper, and the session planner once it merges) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
+Every model call (command bar, photos, field guide, website helper, and the session planner) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
 
 | Cap | Default | Setting |
 |---|---|---|
@@ -160,7 +160,7 @@ When a business reaches its cap, the command bar says so and does not offer a re
 
 ## Saved conversations (#903)
 
-`internal/aum/conversation` stores a person's Ask Aum conversations in `aum_conversations` and `aum_conversation_messages`. It is storage only; the Ask Aum handlers start saving once signed-in routing (#900) lands.
+`internal/aum/conversation` stores a person's Ask Aum conversations in `aum_conversations` and `aum_conversation_messages`. It is storage only: the Ask Aum handlers do not call it yet. `cmd/myapp/main.go:190` starts only the retention worker, and no handler imports the package.
 
 - A conversation belongs to one person in one business, both taken from the session. Every list, read, append and delete is filtered by both, so another person's id, in the same business or another, is not found and nothing changes. The same person's conversations in their other businesses stay separate.
 - Messages carry the business and the person and reference the conversation through both, so the database itself refuses a message filed under someone else's conversation.
