@@ -2,6 +2,8 @@
 
 One inventory. One business. Every sales channel.
 
+**Shopify:** AumKeeper does not integrate with Shopify. It has its own online ordering: a store's catalog sells from its AumKeeper storefront, and orders go to the owner to process (founder decision, December 2026). No code in this repository talks to Shopify.
+
 ## Current main inspection
 
 - GET/POST /online-store: merchant settings, manager access required.
