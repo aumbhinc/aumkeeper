@@ -24,6 +24,7 @@ import (
 //	GET /admin                  sign-ups, trials, paying, follow-ups
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
+//	GET /admin/ai-economics     AI spending against plan revenue (#1093)
 //
 // Mount it behind RequireWorkspace (a signed-in user).
 type AdminHandler struct {
@@ -36,6 +37,9 @@ type AdminHandler struct {
 	Journey func(context.Context) ([]growth.PathRow, error)
 	// Funnel reports the visit-to-paying funnel (#939). Optional.
 	Funnel func(context.Context) (growth.Funnel, error)
+	// PricedModel reports whether a model has its own price in AI_PRICES
+	// rather than the fallback (#1093). Optional.
+	PricedModel func(model string) bool
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -60,6 +64,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.growth(w, r)
 	case "/admin/users":
 		h.users(w, r, acct)
+	case "/admin/ai-economics":
+		h.aiEconomics(w, r)
 	default:
 		http.NotFound(w, r)
 	}

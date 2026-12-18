@@ -1194,8 +1194,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return growth.FunnelReport(ctx, pool, time.Now())
 		}
 	}
+	if aiSpend != nil {
+		adminHandler.PricedModel = aiSpend.Config.Prices.Has
+	}
 	adminOverview := pages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
+	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)

@@ -419,3 +419,18 @@ func TestUsageAndOwnerCap(t *testing.T) {
 		t.Errorf("member cleared the cap: %v", err)
 	}
 }
+
+func TestPricesHas(t *testing.T) {
+	p, err := ParsePrices("claude-haiku*=100:500,exact-model=1:2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]bool{"exact-model": true, "claude-haiku-5-5": true, "exact-model-2": false, "claude-opus-5-5": false, "": false} {
+		if got := p.Has(model); got != want {
+			t.Errorf("Has(%q) = %v, want %v", model, got, want)
+		}
+	}
+	if (Prices{}).Has("anything") {
+		t.Error("an empty table prices nothing")
+	}
+}
