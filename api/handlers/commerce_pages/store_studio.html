@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Store design · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ template "merchant_nav" .Account }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Store design</h1>
+            <p>Change how {{ .Store.DisplayName }} looks. Changes stay in a draft until you publish them. Prices, stock and orders are never affected.</p>
+        </div>
+    </header>
+
+    {{ with .Notice }}<p class="commerce-notice commerce-saved" role="status">{{ . }}</p>{{ end }}
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <section class="commerce-card commerce-stack" aria-labelledby="draft-state">
+        <h2 id="draft-state">{{ if or .Draft.Changed .HeroImage }}You have unpublished changes{{ else if .Draft.Revision }}Draft matches your published design{{ else }}No draft yet{{ end }}</h2>
+        <div class="commerce-actions">
+            <a class="commerce-button commerce-secondary" href="/online-store/preview?draft=1">Preview draft</a>
+            {{ if .Draft.Revision }}
+            <form method="post" action="/online-store/design">
+                <input type="hidden" name="action" value="publish">
+                <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
+                <button class="commerce-button" data-confirm="Publish this design? Customers will see it right away. You can restore the earlier design from the history below.">Publish design</button>
+            </form>
+            <form method="post" action="/online-store/design">
+                <input type="hidden" name="action" value="discard">
+                <button class="commerce-button commerce-secondary" data-confirm="Discard the draft? Your published design stays as it is.">Discard draft</button>
+            </form>
+            {{ end }}
+        </div>
+    </section>
+
+    <form class="commerce-card commerce-stack" method="post" action="/online-store/design" aria-labelledby="design-form">
+        <h2 id="design-form">Design</h2>
+        <input type="hidden" name="action" value="save">
+        <input type="hidden" name="revision" value="{{ .Draft.Revision }}">
+        <label class="commerce-field">
+            Accent color
+            <select name="accent">
+                {{ range .Accents }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Used for buttons and links on your store. Every choice is easy to read in light and dark mode.</span>
+        </label>
+        <label class="commerce-field">
+            Text size
+            <select name="type">
+                {{ range .Types }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">Your store always uses each customer's own phone or computer font, so pages load fast and look familiar.</span>
+        </label>
+        <label class="commerce-field">
+            <span>Headline <span class="commerce-optional">(optional)</span></span>
+            <input name="headline" maxlength="80" value="{{ .Draft.Theme.Hero.Headline }}" placeholder="Fresh groceries on Main Street">
+        </label>
+        <label class="commerce-field">
+            <span>Subline <span class="commerce-optional">(optional)</span></span>
+            <input name="subline" maxlength="200" value="{{ .Draft.Theme.Hero.Subline }}" placeholder="Order ahead and pick up in minutes.">
+        </label>
+        <label class="commerce-field">
+            <span>Button text <span class="commerce-optional">(optional)</span></span>
+            <input name="button_label" maxlength="24" value="{{ .Draft.Theme.Hero.ButtonLabel }}" placeholder="Shop now">
+        </label>
+        <label class="commerce-field">
+            Button goes to
+            <select name="button_target">
+                <option value=""{{ if not .Draft.Theme.Hero.ButtonTarget }} selected{{ end }}>No button</option>
+                {{ range .HeroTargets }}<option value="{{ .Value }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+            <span class="commerce-muted">A button needs both its text and where it goes. It jumps to a place on your store page.</span>
+        </label>
+        {{ if or .Store.HasBanner .HeroImage }}
+        <label class="commerce-field commerce-check">
+            <input type="checkbox" name="hide_banner" value="1"{{ if .Draft.Theme.Hero.HideBanner }} checked{{ end }}>
+            Hide the banner picture
+        </label>
+        {{ end }}
+        <fieldset class="commerce-stack">
+            <legend>Promotion banner <span class="commerce-optional">(optional)</span></legend>
+            <label class="commerce-field">
+                Message
+                <input name="promo_text" maxlength="120" value="{{ .Draft.Theme.Promo.Text }}" placeholder="Tamales 2 for 1 this weekend">
+            </label>
+            <label class="commerce-field">
+                Starts
+                <input type="date" name="promo_starts" value="{{ .Draft.Theme.Promo.Starts }}">
+            </label>
+            <label class="commerce-field">
+                Ends
+                <input type="date" name="promo_ends" value="{{ .Draft.Theme.Promo.Ends }}">
+            </label>
+            <label class="commerce-field">
+                Link <span class="commerce-optional">(optional, https only)</span>
+                <input type="url" name="promo_link" maxlength="300" value="{{ .Draft.Theme.Promo.Link }}" placeholder="https://example.com/menu">
+            </label>
+            <span class="commerce-muted">Shown on your store from the start date to the end date. It is only a message: it never changes a price. Leave the message empty for no banner.</span>
+        </fieldset>
+        <fieldset class="commerce-stack">
+            <legend>Search results</legend>
+            <label class="commerce-field">
+                <span>Search title <span class="commerce-optional">(optional)</span></span>
+                <input name="seo_title" maxlength="60" value="{{ .Draft.Theme.SEO.Title }}" placeholder="{{ .Store.DisplayName }} | Online store">
+                <span class="commerce-muted">Shown as the page title in Google and in link previews. Up to 60 characters. Leave empty to use your store name.</span>
+            </label>
+            <label class="commerce-field">
+                <span>Search description <span class="commerce-optional">(optional)</span></span>
+                <textarea name="seo_description" maxlength="160" rows="3">{{ .Draft.Theme.SEO.Description }}</textarea>
+                <span class="commerce-muted">One or two sentences under the title. Up to 160 characters. Leave empty to use your store description.</span>
+            </label>
+            <span class="commerce-muted">Stores that are not live yet are never listed in search.</span>
+        </fieldset>
+        <fieldset class="commerce-stack">
+            <legend>Page order</legend>
+            {{ range .Sections }}
+            <label class="commerce-field">
+                {{ .Label }}
+                <select name="section-{{ .Name }}">
+                    {{ if .Hideable }}<option value="0"{{ if eq .Position 0 }} selected{{ end }}>Hidden</option>{{ end }}
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <span class="commerce-muted">Products always show.</span>
+        </fieldset>
+        <fieldset class="commerce-stack">
+            <legend>Store menu</legend>
+            <span class="commerce-muted">Links to your own store's pages, shown at the top of your store. Choose the order and the words. The cart and order status links appear only while online ordering is on.</span>
+            {{ range .NavRows }}
+            <div class="commerce-field">
+                <label for="nav-{{ .Page }}">{{ .Name }}</label>
+                <select id="nav-{{ .Page }}" name="nav-{{ .Page }}">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Not in menu</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+                <label for="nav-label-{{ .Page }}">Link text</label>
+                <input id="nav-label-{{ .Page }}" name="nav-label-{{ .Page }}" maxlength="24" value="{{ .Label }}">
+            </div>
+            {{ end }}
+        </fieldset>
+        {{ if .Categories }}
+        <fieldset class="commerce-stack">
+            <legend>Categories</legend>
+            {{ range .Categories }}
+            <label class="commerce-field">
+                {{ .Name }}
+                <input type="hidden" name="cat_name" value="{{ .Name }}">
+                <select name="cat_pos">
+                    <option value="0"{{ if eq .Position 0 }} selected{{ end }}>Hidden</option>
+                    {{ $pos := .Position }}{{ range .Positions }}<option value="{{ . }}"{{ if eq . $pos }} selected{{ end }}>Position {{ . }}</option>{{ end }}
+                </select>
+            </label>
+            {{ end }}
+            <span class="commerce-muted">These are your product categories. Hiding one only removes it from the category list; its products still show in the store.</span>
+        </fieldset>
+        {{ end }}
+        <div class="commerce-actions"><button class="commerce-button">Save draft</button></div>
+    </form>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="hero-picture">
+        <h2 id="hero-picture">Hero picture</h2>
+        {{ if .HeroImage }}
+        <img src="/online-store/design/hero-image" alt="Draft hero picture" style="display:block;width:100%;max-height:180px;object-fit:cover;border-radius:var(--radius-lg)">
+        <p class="commerce-muted">This picture is in your draft. Customers see it after you publish.</p>
+        <form method="post" action="/online-store/design/hero-image?action=remove">
+            <button class="commerce-button commerce-secondary">Remove from draft</button>
+        </form>
+        {{ else }}
+        <p class="commerce-muted">Choose a picture for the top of your store. It stays in your draft until you publish. JPEG, PNG, GIF or WebP, up to 5 MB.</p>
+        {{ end }}
+        <form method="post" enctype="multipart/form-data" action="/online-store/design/hero-image" class="commerce-stack">
+            <label class="commerce-field">{{ if .HeroImage }}Replace picture{{ else }}Picture{{ end }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required></label>
+            <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save picture to draft</button></div>
+        </form>
+    </section>
+
+    <section class="commerce-card commerce-stack" aria-labelledby="history">
+        <h2 id="history">Published designs</h2>
+        {{ if .Versions }}
+        <ul class="commerce-stack">
+            {{ range $i, $v := .Versions }}
+            <li>
+                <p><strong>Version {{ $v.Version }}</strong>{{ if eq $i 0 }} · live now{{ end }} · {{ $v.PublishedAt.Format "Jan 2, 2006 3:04 PM" }}{{ if eq $v.Source "rollback" }} · restored version {{ $v.RestoredFrom }}{{ end }}</p>
+                {{ if ne $i 0 }}
+                <form method="post" action="/online-store/design">
+                    <input type="hidden" name="action" value="rollback">
+                    <input type="hidden" name="version" value="{{ $v.Version }}">
+                    <button class="commerce-button commerce-secondary" data-confirm="Restore version {{ $v.Version }}? Customers will see that design right away. Your draft is kept.">Restore version {{ $v.Version }}</button>
+                </form>
+                {{ end }}
+            </li>
+            {{ end }}
+        </ul>
+        {{ else }}
+        <p class="commerce-muted">Nothing published from Studio yet. Your store uses the standard design.</p>
+        {{ end }}
+    </section>
+</main>
+<script>
+document.querySelectorAll("button[data-confirm]").forEach(function (b) {
+    b.addEventListener("click", function (e) {
+        if (!window.confirm(b.getAttribute("data-confirm"))) e.preventDefault();
+    });
+});
+</script>
+</body>
+</html>

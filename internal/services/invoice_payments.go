@@ -22,7 +22,9 @@ type PaymentInput struct {
 	Reference string
 	Note      string
 	// RequestKey is the form's one-time key: the same key twice records one
-	// payment. Empty skips the repeat check.
+	// payment. It is required: the repository skips the repeat check for an
+	// empty key, so a payment without one is refused before anything is
+	// written (#567), as a counter sale without its key is.
 	RequestKey string
 }
 
@@ -77,7 +79,7 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, workspaceID, invoice
 	if utf8.RuneCountInString(note) > 500 {
 		errs["note"] = "Keep the note under 500 characters."
 	}
-	if key := in.RequestKey; key != "" && !validInvoicePaymentKey(key) {
+	if !validInvoicePaymentKey(in.RequestKey) {
 		errs["request_key"] = "This form expired. Reload the page and try again."
 	}
 	if len(errs) > 0 {

@@ -623,3 +623,105 @@ func TestObjectiveRefusesBadPlans(t *testing.T) {
 		t.Errorf("%d objectives, want 1", n)
 	}
 }
+
+// The session list (#949): three independent sessions in one business, a
+// fourth in another. An owner sees the business's sessions, a member only
+// their own, nobody sees another business's, and blocked, search and paging
+// come from the database.
+func TestObjectiveSessionList(t *testing.T) {
+	f := newFixture(t, "aum_objective_list")
+	ctx := context.Background()
+	look := &sideEffect{}
+	eng := f.engine(t, nil, look.tool("look", TierRead, true))
+	owner, member := f.a.asOwner(), f.a.asMember()
+	submit := func(a Actor, key, title string, approval bool) Objective {
+		t.Helper()
+		steps := []Step{{Ref: "look", Tool: "look"}}
+		if approval {
+			steps = []Step{{Ref: "ok", Approval: true}, {Ref: "look", Tool: "look", After: []string{"ok"}}}
+		}
+		o, _, _, err := eng.Submit(ctx, a, key, Plan{Title: title, Steps: steps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	web := submit(owner, "session-list-web", "Build a premium website", true)
+	stock := submit(member, "session-list-stock", "Review inventory replenishment", false)
+	spend := submit(owner, "session-list-spend", "Find 100% of expense savings", true)
+	other := submit(f.b.asOwner(), "session-list-other", "Build a premium website", true)
+	eng.Wait()
+	if _, _, err := eng.Cancel(ctx, owner, spend.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(a Actor, lf ListFilter) []int64 {
+		t.Helper()
+		rows, err := eng.List(ctx, a, lf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []int64{}
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	expect := func(name string, got []int64, want ...int64) {
+		t.Helper()
+		if want == nil {
+			want = []int64{}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+
+	rows, err := eng.List(ctx, owner, ListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect("owner", list(owner, ListFilter{}), spend.ID, stock.ID, web.ID)
+	for _, r := range rows {
+		switch r.ID {
+		case web.ID:
+			if r.Status != ObjectiveRunning || !r.Blocked || r.StepsDone != 0 || r.StepsTotal != 2 {
+				t.Errorf("website session: %+v", r)
+			}
+		case stock.ID:
+			if r.Status != ObjectiveSucceeded || r.Blocked || r.StepsDone != 1 || r.StepsTotal != 1 {
+				t.Errorf("inventory session: %+v", r)
+			}
+		case spend.ID:
+			if r.Status != ObjectiveCancelled || r.Blocked {
+				t.Errorf("expense session: %+v", r)
+			}
+		}
+	}
+	expect("member sees only their own", list(member, ListFilter{}), stock.ID)
+	expect("other business", list(f.b.asOwner(), ListFilter{}), other.ID)
+	expect("member of other business", list(f.b.asMember(), ListFilter{}))
+
+	expect("blocked", list(owner, ListFilter{Status: SessionBlocked}), web.ID)
+	expect("running leaves out blocked", list(owner, ListFilter{Status: ObjectiveRunning}))
+	expect("succeeded", list(owner, ListFilter{Status: ObjectiveSucceeded}), stock.ID)
+	expect("cancelled", list(owner, ListFilter{Status: ObjectiveCancelled}), spend.ID)
+	expect("search ignores case", list(owner, ListFilter{Query: "  WEBSITE "}), web.ID)
+	expect("search treats % literally", list(owner, ListFilter{Query: "%"}), spend.ID)
+	expect("search treats _ literally", list(owner, ListFilter{Query: "_"}))
+	expect("first page", list(owner, ListFilter{Limit: 1}), spend.ID)
+	expect("next page", list(owner, ListFilter{Limit: 1, Before: spend.ID}), stock.ID)
+	expect("a member cannot widen to everyone", list(member, ListFilter{RequestedBy: f.a.owner.ID}), stock.ID)
+
+	stranger := Actor{WorkspaceID: f.a.ws, UserID: f.b.owner.ID, Role: domain.RoleOwner}
+	if _, err := eng.List(ctx, stranger, ListFilter{}); !errors.Is(err, ErrDenied) {
+		t.Errorf("a stranger listed sessions: %v", err)
+	}
+	var pe *PlanError
+	if _, err := eng.List(ctx, owner, ListFilter{Status: "stopped"}); !errors.As(err, &pe) {
+		t.Errorf("unknown status: %v", err)
+	}
+	if _, err := eng.List(ctx, owner, ListFilter{Query: strings.Repeat("a", 121)}); !errors.As(err, &pe) {
+		t.Errorf("long search: %v", err)
+	}
+}

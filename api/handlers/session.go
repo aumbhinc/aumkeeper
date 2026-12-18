@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
@@ -21,6 +22,11 @@ func WithAccount(ctx context.Context, acct domain.Account) context.Context {
 		zone = acct.Workspace.TimeZone
 	}
 	ctx = domain.WithAuditActor(ctx, domain.AuditActor{UserID: acct.User.ID})
+	if acct.Workspace != nil {
+		// Model calls made for this request count against this business's
+		// AI allowance (#905).
+		ctx = aispend.WithWorkspace(ctx, *acct.Workspace)
+	}
 	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }
 

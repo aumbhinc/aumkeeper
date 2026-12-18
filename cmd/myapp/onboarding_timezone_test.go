@@ -130,7 +130,7 @@ func TestOnboardingSavesTheBusinessTimeZone(t *testing.T) {
 		t.Fatal("a zone was selected although the person chose Not sure yet")
 	}
 
-	if rec := send(http.MethodPost, "/onboarding", setup("America/Phoenix"), owner); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/dashboard?welcome=1" {
+	if rec := send(http.MethodPost, "/onboarding", setup("America/Phoenix"), owner); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != handlers.BusinessSetupPath {
 		t.Fatalf("create: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if got := savedZone("phoenix-owner@example.test"); got != "America/Phoenix" {

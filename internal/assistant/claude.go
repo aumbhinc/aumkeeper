@@ -10,6 +10,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
 )
 
@@ -27,22 +28,32 @@ type Claude struct {
 // NewClaude builds a Claude interpreter. apiKey empty means the SDK's own
 // credential lookup (ANTHROPIC_API_KEY, then an `ant auth login` profile).
 // model empty means DefaultModel.
-func NewClaude(apiKey, model string) *Claude {
+//
+// extra options go to the SDK client; the app passes the AI spending
+// guard's (aispend.Guard.Option, #905) so every call is metered and capped.
+func NewClaude(apiKey, model string, extra ...option.RequestOption) *Claude {
 	var opts []option.RequestOption
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
 	}
-	// The router's deadline bounds the call; one SDK retry is enough
-	// inside it.
-	opts = append(opts, option.WithMaxRetries(1))
+	opts = append(opts, retryOptions()...)
 	if model == "" {
 		model = DefaultModel
 	}
+	opts = append(opts, extra...)
 	return &Claude{client: anthropic.NewClient(opts...), model: model}
+}
+
+// retryOptions is how every Claude call retries. The router's deadline
+// bounds the call, so one SDK retry is enough inside it, and none when the
+// provider's own retry-after already runs past that deadline (#959).
+func retryOptions() []option.RequestOption {
+	return []option.RequestOption{option.WithMaxRetries(1), option.WithMiddleware(noRetryPastDeadline)}
 }
 
 // Interpret implements Interpreter.
 func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "command")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 4096,
@@ -61,7 +72,7 @@ func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, erro
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:

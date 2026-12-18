@@ -113,12 +113,16 @@ type RenderData struct {
 	Team TeamView
 	// Notifications is the daily digest settings page.
 	Notifications NotificationsView
+	// AumSessions is the Aum sessions page (#950).
+	AumSessions AumSessionsView
 	// TwoFactor is the two-factor sign-in settings and code pages (#468).
 	TwoFactor TwoFactorView
 	// YourData is the export and delete page.
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// CashOpening is the opening cash adjustment page (#831).
+	CashOpening CashOpeningView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
@@ -126,6 +130,9 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// Purchasing is suppliers, purchase orders, receiving, bills and
+	// supplier payments (#538).
+	Purchasing PurchasingView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
 	// PlanTasks is the confirmation page for a saved business plan (#413).
@@ -520,8 +527,20 @@ type DashboardLifecycle struct {
 	Planning bool
 }
 
+// DashboardStore summarizes the online store launch checklist.
+type DashboardStore struct {
+	Done, Total, Warnings int
+	Live, Ready           bool
+	Next, NextHint        string
+}
+
 type DashboardView struct {
-	Lifecycle        *DashboardLifecycle
+	// BusinessSetUp is set when the workspace has its time zone (#940).
+	BusinessSetUp bool
+	Lifecycle     *DashboardLifecycle
+	// Store is the online store's launch readiness, for owners and admins
+	// whose business has a store.
+	Store            *DashboardStore
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
 	DecisionHistory  []DashboardDecision
@@ -653,6 +672,10 @@ type SetupStep struct {
 type BillingView struct {
 	Notice string
 	Error  string
+
+	// AIUsage is this month's AI spending and cap (#905), for owners and
+	// admins; nil when not shown.
+	AIUsage *AIUsageView
 
 	// Enabled is false until Stripe is configured on the server.
 	Enabled bool
@@ -1546,7 +1569,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=4" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}
@@ -2153,4 +2176,21 @@ func aumSetup(acct AccountBar) (mode, endpoint string) {
 		return "public", "/assistant/ask"
 	}
 	return "public", ""
+}
+
+// AIUsageView is the AI spending card on the billing page (#905).
+type AIUsageView struct {
+	Spent, Cap, PlanCap string // "$1.23"
+	Percent             int    // of the cap in force, 0..100
+	AtCap               bool
+	Stopped             bool   // the platform stop is on
+	OwnerCap            string // the owner's own cap in dollars, "" when none
+	Features            []AIFeatureUse
+}
+
+// AIFeatureUse is one feature's line on the AI spending card.
+type AIFeatureUse struct {
+	Name  string
+	Calls int64
+	Cost  string
 }

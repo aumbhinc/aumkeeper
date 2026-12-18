@@ -73,14 +73,20 @@ func TestReorderListMatchesProductsPage(t *testing.T) {
 
 	orders := services.NewOrderService(repository.NewOrderRepository(repos), time.UTC)
 	drafts := &services.SaleDrafts{Drafts: repository.NewAssistantDrafts(repos), Orders: orders, Products: svc}
-	registry, err := newAumRegistry(drafts, svc)
+	registry, err := newAumRegistry(drafts, svc, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(registry.Names(), ","); !strings.Contains(got, aumtools.ToolReorderList) {
 		t.Fatalf("registered tools = %s, want reorder_list among them", got)
 	}
-	tools := &handlers.AumToolsHandler{Exec: &aumtools.Executor{Tools: registry, Store: aumtools.NewPGStore(pool)}}
+	// Both businesses are on Intelligent; the executor reads the plan from
+	// the database at each run, as main wires it (#911).
+	if _, err := pool.Exec(ctx, `UPDATE subscriptions SET status = 'active', plan = 'intelligent'`); err != nil {
+		t.Fatal(err)
+	}
+	plans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repos), Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos))}
+	tools := &handlers.AumToolsHandler{Exec: &aumtools.Executor{Tools: registry, Store: aumtools.NewPGStore(pool), Plans: plans}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /assistant/tools/{tool}", tools.ServeRun)
 	mux.HandleFunc("GET /assistant/executions/{key}", tools.ServeExecution)

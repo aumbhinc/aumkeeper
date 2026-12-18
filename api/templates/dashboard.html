@@ -429,6 +429,19 @@ a.row:active{background:var(--fill)}
   </section>
   {{ end }}
 
+  {{ with $d.Store }}
+  <section class="card" id="online-store-ready" aria-labelledby="store-ready">
+    <div class="card-head"><h2 id="store-ready">Online store</h2></div>
+    {{ if .Ready }}
+    <p class="note">{{ if .Live }}Live and ready: customers can find you, order and see where to pick up.{{ else }}Ready to go live.{{ end }}</p>
+    {{ else }}
+    <p class="note">{{ .Done }} of {{ .Total }} launch steps done.{{ with .Next }} Next: {{ . }}.{{ end }} {{ .NextHint }}</p>
+    {{ end }}
+    {{ if .Warnings }}<p class="note" role="status">{{ .Warnings }} product price{{ if ne .Warnings 1 }}s look{{ else }} looks{{ end }} wrong. Check before customers order.</p>{{ end }}
+    <p><a class="btn{{ if or (not .Ready) .Warnings }} primary{{ end }}" href="/online-store#launch-checklist">{{ if .Ready }}Open store settings{{ else }}Finish setting up{{ end }}</a></p>
+  </section>
+  {{ end }}
+
   {{ if and $manage (not .Account.Store) (not $d.Assistant) }}
   {{/* Quick answers without AI. With AI on, the Aum bar above replaces this (issue 604). */}}
   <section class="card" id="aum" aria-labelledby="ask-title">

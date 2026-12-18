@@ -128,7 +128,10 @@ Every run is one row in `aum_executions`: the same key returns the stored result
 An objective is a plan of steps with dependencies that Aum carries to the end, without a second executor or registry. `internal/aum/objective.go` is the engine; `aum_objectives`, `aum_objective_tasks` and `aum_objective_events` hold the plan, its progress and its audit trail.
 
 - `POST /assistant/objectives` with an `Idempotency-Key` header (8 to 100 characters) and `{"title", "max_parallel", "steps": [{"ref", "tool", "input", "after", "approval", "max_attempts"}]}`. A step names a registered tool, or is an `approval` step that waits for a person. `after` lists the steps it waits for. An input value `{"from": "<ref>", "path": "draft.id"}` is replaced by that step's result, and the step must list `<ref>` in `after`.
+- `GET /assistant/objectives` lists sessions newest first (#949): every objective in the business for an owner or admin, only their own for anyone else. `?status=` is `running`, `blocked` (a step waits for approval), `succeeded`, `failed` or `cancelled`; `?q=` matches titles ignoring case; `?limit=` (1 to 100, default 30) and `?before=<id>` page through, and the reply's `next_before` is the next page's marker. Each row carries `blocked`, `steps_done` and `steps_total`.
+- Notices (#954): when a session finishes, fails or first waits for approval, the engine writes one `aum_session_notices` row for the person who requested it, in the same transaction (unique per objective, kind and step, so a repeat is a no-op). The sessions sidebar shows a "New" mark and a count until they open the session; a mailer (`NoticeMailer`, every 30 seconds, safe on every machine) emails each notice once, claiming it before sending. No email goes for an approval already decided, a stopped session, a person who left the business, or a notice older than 24 hours. A stopped session creates none.
 - `GET /assistant/objectives/{id}` returns each step's state and stored result; `GET .../trail` the audit trail; `POST .../cancel` stops it; `POST .../steps/{ref}/approve` or `.../reject` decides an approval step; `GET /assistant/objectives/summary` (owner, admin) gives completed objectives, average time to complete and how many times a person stepped in.
+- Each step records the evidence it checked (#918): a tool calls `aum.NoteEvidence` with what it checked, what it found and the records it read (`product:12`, `sale_draft:7`). The executor keeps it with the run in `aum_executions.evidence`, so a replay answers with the same facts, and the objective keeps it on the step (`evidence`) and on the step's `succeeded` or `approved` line of the trail. A step reads `"verified": true` and `"verification": "verified"` only when it succeeded with evidence; one whose tool reported nothing reads `"verified": false` and `"verification": "nothing_verified"` (it ran, nothing was checked), and the trail says so. A failed run keeps no evidence. An approval step's evidence is the person who approved it.
 - A step starts only when every step it waits for has succeeded and been verified. A step behind one that failed is skipped, never run. At most `max_parallel` (1 to 8, default 2) steps of one objective run at once, counted in the database, so a second worker cannot exceed it.
 - Each step runs through `Executor.Execute` under the key `aumobj-<objective>-<ref>`. A step dispatched twice, by a retry, a second worker or a restart, gets the executor's stored result and does not run its tool again. A step whose tool is not safe to rerun and was cut off is reported as interrupted; the objective stops there.
 - A retryable failure waits (2 s, 4 s, up to 5 min) and tries again, up to the step's `max_attempts` (default 3).
@@ -136,3 +139,29 @@ An objective is a plan of steps with dependencies that Aum carries to the end, w
 - Steps run as the person who submitted the objective, rechecked against the database on every dispatch: a removed member's objective stops at its next step. Only the person who submitted an objective, or an owner or admin, can see, approve or cancel it; another business gets a 404.
 - Tools stay read or draft. An approval step is the person's approval; the engine never confirms a sale itself.
 
+
+## AI spending caps (#905)
+
+Every model call (command bar, photos, field guide, website helper, and the session planner once it merges) passes through `internal/aispend` as SDK middleware. Before a call, its worst-case cost (input size, images at about 1,600 tokens each, `max_tokens` of output, at the model's price) is reserved under one database lock against three caps. The call is refused, and never sent, if any cap would be passed:
+
+| Cap | Default | Setting |
+|---|---|---|
+| A business, per UTC calendar month, by plan | Free $0.50, Intelligent $15, Specialist $150 | `AI_FREE_MONTHLY_CAP_CENTS`, `AI_INTELLIGENT_MONTHLY_CAP_CENTS`, `AI_SPECIALIST_MONTHLY_CAP_CENTS` |
+| The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
+| The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
+
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; an unsettled reservation stops counting after 15 minutes.
+
+Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
+
+When a business reaches its cap, the command bar says so and does not offer a retry. The website helper falls back to its no-AI answers. Everything done by hand keeps working.
+
+## Saved conversations (#903)
+
+`internal/aum/conversation` stores a person's Ask Aum conversations in `aum_conversations` and `aum_conversation_messages`. It is storage only; the Ask Aum handlers start saving once signed-in routing (#900) lands.
+
+- A conversation belongs to one person in one business, both taken from the session. Every list, read, append and delete is filtered by both, so another person's id, in the same business or another, is not found and nothing changes. The same person's conversations in their other businesses stay separate.
+- Messages carry the business and the person and reference the conversation through both, so the database itself refuses a message filed under someone else's conversation.
+- A conversation's rows reference the person's membership: removing the person from the business, deleting the person, or deleting the business deletes their conversations there.
+- Limits: titles up to 120 characters (cut), messages 1 to 12,000 characters with the role `user` or `assistant`, 200 messages per conversation, 200 conversations per person per business.
+- Retention: `PurgeExpired` removes conversations with no activity for 90 days (`DefaultRetention`), oldest first, in batches of 500. A person can delete one conversation or all of theirs in the business.
