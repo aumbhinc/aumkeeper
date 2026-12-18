@@ -725,6 +725,14 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 // pickup task, and tell an online pickup customer. The caller holds the
 // order row lock and sets the status.
 func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
+	return cancelOrderWith(ctx, tx, workspaceID, orderID, nil)
+}
+
+// cancelOrderWith is cancelOrderTx with an option: when reverse is set, an
+// invoiced order is cancelled too, after its payments are reversed and its
+// invoice voided in the same transaction (#530). The caller must already
+// hold the workspace lock (lockDrawerWorkspace) before the order lock.
+func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, reverse *invoiceReversal) error {
 	var invoiced bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
@@ -732,7 +740,12 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) err
 		return fmt.Errorf("check invoice: %w", err)
 	}
 	if invoiced {
-		return ErrOrderInvoiced
+		if reverse == nil {
+			return ErrOrderInvoiced
+		}
+		if err := reverseOrderInvoices(ctx, tx, workspaceID, orderID, *reverse); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items

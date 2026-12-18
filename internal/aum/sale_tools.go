@@ -19,6 +19,7 @@ type SaleDrafter interface {
 	Clean(ctx context.Context, ws int, d assistant.SaleDraft) (assistant.SaleDraft, error)
 	Save(ctx context.Context, ws int, by domain.User, d assistant.SaleDraft) (services.SalePreview, error)
 	Preview(ctx context.Context, ws, id int) (services.SalePreview, error)
+	PreviewOwn(ctx context.Context, ws, id, author int) (services.SalePreview, error)
 }
 
 // Tool names, as in the action coverage manifest (#694).
@@ -107,6 +108,12 @@ func SaleTools(d SaleDrafter) []Tool {
 				if pv.Status != "pending" || len(pv.Lines) != len(out.Draft.Lines) {
 					return fmt.Errorf("draft %d is %s with %d lines", pv.ID, pv.Status, len(pv.Lines))
 				}
+				// Read back from the drafts service, not taken from Run.
+				NoteEvidence(ctx, Evidence{
+					Check:    "Saved sale draft read back",
+					Observed: draftObserved(pv) + ", as prepared; nothing is recorded until a person confirms it",
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return nil
 			},
 		},
@@ -120,14 +127,33 @@ func SaleTools(d SaleDrafter) []Tool {
 				if in.DraftID <= 0 {
 					return nil, &Failure{Message: "Which draft? Give its number."}
 				}
-				pv, err := d.Preview(ctx, a.WorkspaceID, in.DraftID)
+				// A specialist reads only the drafts they made: the
+				// team's drafts, their customers and totals stay inside
+				// the business.
+				read := d.Preview
+				if a.Role == RoleSpecialist {
+					read = func(ctx context.Context, ws, id int) (services.SalePreview, error) {
+						return d.PreviewOwn(ctx, ws, id, a.UserID)
+					}
+				}
+				pv, err := read(ctx, a.WorkspaceID, in.DraftID)
 				if err != nil {
 					return nil, draftFailure(err)
 				}
+				NoteEvidence(ctx, Evidence{
+					Check:    "Sale draft status read",
+					Observed: draftObserved(pv),
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return draftOutput(pv)
 			},
 		},
 	}
+}
+
+// draftObserved describes a draft as read: its status, lines and total.
+func draftObserved(pv services.SalePreview) string {
+	return fmt.Sprintf("draft %d is %s with %d line(s), total %d cents", pv.ID, pv.Status, len(pv.Lines), pv.Total)
 }
 
 func draftOutput(pv services.SalePreview) (json.RawMessage, error) {

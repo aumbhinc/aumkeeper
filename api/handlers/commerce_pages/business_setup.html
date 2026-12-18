@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Where and when you're open · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ template "merchant_nav" .Account }}
+    <header class="commerce-heading">
+        <div>
+            <p class="commerce-muted">Step 2 of 2 · {{ .BusinessName }}</p>
+            <h1>Where and when are you open?</h1>
+            <p>Customers see this on your receipts and your online store. Your time zone and sales tax are already saved, and prices are in US dollars.</p>
+        </div>
+    </header>
+
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <form method="post" action="/setup/business" class="commerce-card commerce-stack">
+        <label class="commerce-field">
+            <span>Business address</span>
+            <textarea name="address" maxlength="320" rows="2" autocomplete="street-address" required>{{ .Address }}</textarea>
+        </label>
+        <label class="commerce-field">
+            <span>Phone for customers <span class="commerce-optional">(optional)</span></span>
+            <input type="tel" name="phone" maxlength="40" autocomplete="tel" value="{{ .Phone }}">
+        </label>
+        <h2>Opening hours</h2>
+        <p class="commerce-muted">We filled in Monday to Saturday, 9 to 5. Change any day, or clear both times on days you're closed.</p>
+        {{ range .Days }}
+        <fieldset class="commerce-field">
+            <legend>{{ .Name }}</legend>
+            <label>Opens <input type="time" name="opens-{{ .Weekday }}" value="{{ .Opens }}"></label>
+            <label>Closes <input type="time" name="closes-{{ .Weekday }}" value="{{ .Closes }}"></label>
+        </fieldset>
+        {{ end }}
+        <p class="commerce-muted">Your online store stays private. You choose when to put it live.</p>
+        <div class="commerce-actions">
+            <button class="commerce-button">Save and continue</button>
+            <a class="commerce-button commerce-secondary" href="/dashboard?welcome=1">Skip for now</a>
+        </div>
+    </form>
+</main>
+</body>
+</html>

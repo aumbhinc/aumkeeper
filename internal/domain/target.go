@@ -70,4 +70,10 @@ type TargetProgress struct {
 	GapCents int64
 	// State is "nodata", "upcoming", "inprogress", "reached" or "missed".
 	State string
+	// PaceCents is where the actual would be by today if progress were
+	// even across the period, counting today as a full day. It is set only
+	// while the target is in progress; AheadOfPace says whether the actual
+	// has reached it (#465).
+	PaceCents   int64
+	AheadOfPace bool
 }

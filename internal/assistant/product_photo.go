@@ -63,7 +63,7 @@ func (c *Claude) ProductPhoto(ctx context.Context, img domain.ProductImage) (map
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{MediaType: anthropic.BetaBase64ImageSourceMediaType(img.ContentType), Data: base64.StdEncoding.EncodeToString(img.Data)}), anthropic.NewBetaTextBlock("Draft product details from this photo."))},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonEndTurn {
 		for _, block := range resp.Content {
