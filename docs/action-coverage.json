@@ -2308,6 +2308,17 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/billing/pricing-notice",
+      "surface": "form",
+      "route": "/admin/billing/",
+      "job": "platform-admin",
+      "service": "handlers.AdminBillingHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /admin/billing/orders/{}/activate",
       "surface": "form",
       "route": "/admin/billing/",

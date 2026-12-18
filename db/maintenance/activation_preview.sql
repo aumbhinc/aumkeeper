@@ -9,11 +9,12 @@
 -- up on any statement after 15 seconds. The test db/activation_preview_test.go
 -- checks this on every CI run.
 --
--- Counts only: three rows of numbers. No business is named and no email
+-- Counts only: four rows of numbers. No business is named and no email
 -- address is shown.
 --
 -- The application decides entitlements in internal/domain/entitlement.go
--- (Entitle) and trial emails in internal/repository/trial_email_repo.go.
+-- (Entitle), trial emails in internal/repository/trial_email_repo.go and
+-- the pricing notice in internal/repository/pricing_notice_repo.go.
 -- These queries follow the same rules; where they differ, the code wins.
 -- One known difference: an in-person plan past its paid days and grace is
 -- counted here as paid, so it is also counted on its own in query 1.
@@ -61,5 +62,19 @@ WHERE sub.status = 'trialing'
 SELECT count(*) FILTER (WHERE o.status = 'pending') AS orders_waiting_for_payment,
        count(*) FILTER (WHERE o.status = 'activated') AS orders_activated
 FROM plan_orders o;
+
+-- The notice before pricing starts (#1086), sent from /admin/billing.
+-- Needs migration 202612181326_pricing_notices.
+SELECT count(*) FILTER (WHERE b.sent) AS pricing_notice_sent,
+       count(*) FILTER (WHERE NOT b.sent AND b.has_email) AS pricing_notice_still_owed,
+       count(*) FILTER (WHERE NOT b.sent AND b.has_email AND b.failed) AS of_those_failed_before,
+       count(*) FILTER (WHERE NOT b.sent AND NOT b.has_email) AS pricing_notice_no_address
+FROM (
+    SELECT EXISTS (SELECT 1 FROM pricing_notices n WHERE n.workspace_id = w.id AND n.status IN ('sending', 'sent')) AS sent,
+           EXISTS (SELECT 1 FROM pricing_notices n WHERE n.workspace_id = w.id AND n.status = 'failed') AS failed,
+           COALESCE(u.email <> '', false) AS has_email
+    FROM workspaces w
+    LEFT JOIN users u ON u.id = w.created_by
+) b;
 
 ROLLBACK;

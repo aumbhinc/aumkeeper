@@ -61,6 +61,10 @@ type TrialMailer struct {
 	ReplyTo string // support inbox; "" for none
 	Loc     *time.Location
 	Now     func() time.Time
+	// CardPayments is true when online card checkout is set up
+	// (api.CardPaymentsEnabled). Otherwise the emails offer only paying
+	// in person, so they never promise a card payment that doesn't exist.
+	CardPayments bool
 }
 
 // Ready reports whether emails can go out: a real mailer and a base URL
@@ -169,7 +173,11 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 		subject = "Your AumKeeper trial ends " + whenLeft(c.TrialEndsAt, now, m.loc())
 		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ends on %s. After that your business stays on Free: everything you do by hand keeps working, and Aum pauses until you choose a plan.\n\n", name, end)
 		fmt.Fprintf(&b, "Keep Aum working on your products, orders, customers, and staff: Intelligent is %s a month.\n%s/billing\n\n", price, base)
-		b.WriteString("You can pay by card, or choose \"pay in person\" on the same page and we'll get in touch.\n")
+		if m.CardPayments {
+			b.WriteString("You can pay by card, or choose \"pay in person\" on the same page and we'll get in touch.\n")
+		} else {
+			b.WriteString("Choose a plan on the same page to pay in person, and we'll get in touch.\n")
+		}
 		if i, ok := c.Activation.Next(); ok && i != domain.StepPaid {
 			fmt.Fprintf(&b, "\nBefore then, one thing worth trying: %s.\n%s%s\n", strings.ToLower(domain.ActivationNext[i][:1])+domain.ActivationNext[i][1:], base, nextStepPaths[i])
 		}
@@ -177,7 +185,11 @@ func (m *TrialMailer) Compose(c TrialCandidate, now time.Time) mail.Message {
 		subject = "Your AumKeeper trial has ended. Nothing was deleted"
 		fmt.Fprintf(&b, "Hi,\n\nThe free AumKeeper trial for %s ended on %s. Everything you added is still there, and your business is now on Free: everything you do by hand keeps working. Aum is paused until you choose a plan.\n\n", name, end)
 		fmt.Fprintf(&b, "Pick up where you left off: Intelligent is %s a month.\n%s/billing\n\n", price, base)
-		b.WriteString("Pay by card, or choose \"pay in person\" and we'll get in touch.\n")
+		if m.CardPayments {
+			b.WriteString("Pay by card, or choose \"pay in person\" and we'll get in touch.\n")
+		} else {
+			b.WriteString("Choose a plan there to pay in person, and we'll get in touch.\n")
+		}
 	}
 	if m.ReplyTo != "" {
 		b.WriteString("\nQuestions or need more time? Just reply to this email.\n")

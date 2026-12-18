@@ -213,6 +213,8 @@ func main() {
 				BaseURL: os.Getenv("BASE_URL"),
 				ReplyTo: api.SupportEmail(),
 				Loc:     config.Location(),
+				// Card payment is offered only when it is set up.
+				CardPayments: api.CardPaymentsEnabled(),
 			}
 			if !domain.EarlyAccess { // no trial ends during early access
 				go trials.Run(ctx, time.Minute, time.Hour)
@@ -1144,7 +1146,19 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/billing/", pages(billingHandler))
 	mux.Handle("/stripe/webhook", withDeadline(stripeBudget, handlers.NewStripeWebhookHandler(billingService)))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
-	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
+	adminBillingHandler := handlers.NewAdminBillingHandler(renderer, billingService)
+	if pool != nil {
+		// The notice before pricing starts (#1086): sent only from this
+		// page, by a platform admin, never on a schedule.
+		adminBillingHandler.WithPricingNotice(&lifecycle.PricingNotifier{
+			Store:   repository.NewPricingNoticeStore(repository.New(pool)),
+			Mail:    mail.FromEnv(),
+			BaseURL: os.Getenv("BASE_URL"),
+			ReplyTo: api.SupportEmail(),
+			Loc:     config.Location(),
+		})
+	}
+	adminBilling := pages(adminBillingHandler)
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
 	// Private unclaimed business workspaces, staff only (#868).

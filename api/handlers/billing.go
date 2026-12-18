@@ -16,6 +16,7 @@ import (
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/lifecycle"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
 )
@@ -416,10 +417,20 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 type AdminBillingHandler struct {
 	Renderer *render.Renderer
 	Service  *services.BillingService
+	// Notices sends the notice before pricing starts (#1086). nil hides it.
+	Notices *lifecycle.PricingNotifier
 }
 
 func NewAdminBillingHandler(r *render.Renderer, svc *services.BillingService) *AdminBillingHandler {
 	return &AdminBillingHandler{Renderer: r, Service: svc}
+}
+
+// WithPricingNotice adds the pricing notice to the page:
+//
+//	POST /admin/billing/pricing-notice   send it (date and typed phrase)
+func (h *AdminBillingHandler) WithPricingNotice(n *lifecycle.PricingNotifier) *AdminBillingHandler {
+	h.Notices = n
+	return h
 }
 
 func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -447,9 +458,26 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		for _, o := range orders {
 			view.Orders = append(view.Orders, *planOrderRow(o))
 		}
+		h.pricingNotice(r, &view)
 		data := &render.RenderData{Title: "Plan orders", Page: "billing_admin", Account: accountBar(acct), BillingAdmin: view}
 		data.Auth.UserEmail = acct.User.Email
 		h.Renderer.OK(w, "billing_admin", data)
+
+	case r.Method == http.MethodPost && r.URL.Path == "/admin/billing/pricing-notice" && h.Notices != nil:
+		sent, failed, err := h.Notices.Send(r.Context(), r.PostFormValue("effective_on"), r.PostFormValue("confirm"), acct.User.Email)
+		switch {
+		case errors.Is(err, lifecycle.ErrPricingNoticePhrase):
+			http.Redirect(w, r, "/admin/billing?notice_err=phrase#pricing-notice", http.StatusSeeOther)
+		case errors.Is(err, lifecycle.ErrPricingNoticeDate):
+			http.Redirect(w, r, "/admin/billing?notice_err=date#pricing-notice", http.StatusSeeOther)
+		case errors.Is(err, lifecycle.ErrPricingNoticeOff):
+			http.Redirect(w, r, "/admin/billing?notice_err=off#pricing-notice", http.StatusSeeOther)
+		case err != nil:
+			log.Println("❌ pricing notice:", err)
+			http.Redirect(w, r, fmt.Sprintf("/admin/billing?notice_sent=%d&notice_failed=%d&notice_err=stopped#pricing-notice", sent, failed), http.StatusSeeOther)
+		default:
+			http.Redirect(w, r, fmt.Sprintf("/admin/billing?notice_sent=%d&notice_failed=%d#pricing-notice", sent, failed), http.StatusSeeOther)
+		}
 
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/admin/billing/orders/") &&
 		strings.HasSuffix(r.URL.Path, "/activate"):
@@ -604,4 +632,54 @@ func (h *BillingHandler) setAICap(w http.ResponseWriter, r *http.Request, acct d
 	default:
 		http.Redirect(w, r, "/billing?msg=aicap#ai-usage", http.StatusSeeOther)
 	}
+}
+
+// pricingNotice fills the pricing notice section: counts, the outcome of
+// the last send and a preview of the email. It never sends.
+func (h *AdminBillingHandler) pricingNotice(r *http.Request, view *render.BillingAdminView) {
+	n := h.Notices
+	if n == nil {
+		return
+	}
+	q := r.URL.Query()
+	if s := q.Get("notice_sent"); s != "" {
+		view.Notice = fmt.Sprintf("Pricing notice: %s accepted by the mail server, %s failed.", s, q.Get("notice_failed"))
+	}
+	switch q.Get("notice_err") {
+	case "phrase":
+		view.Error = "Nothing was sent. Type the confirmation phrase exactly."
+	case "date":
+		view.Error = "Nothing was sent. Choose the day pricing starts, at least 14 days from today."
+	case "off":
+		view.Error = "Nothing was sent. Email is not set up here."
+	case "stopped":
+		view.Error = "The send stopped part way. The counts below show where it stands; sending again continues with the rest."
+	}
+	now := time.Now()
+	if n.Now != nil {
+		now = n.Now()
+	}
+	loc := n.Loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	preview := n.Compose(lifecycle.PricingNoticeCandidate{BusinessName: "Example Market", Recipient: "the person who created each business"},
+		now.In(loc).AddDate(0, 0, 30))
+	pv := &render.PricingNoticeView{
+		Ready: n.Ready(), Earliest: n.EarliestEffectiveOn().Format("2006-01-02"), Confirm: lifecycle.PricingNoticeConfirm,
+		PreviewTo: preview.To, PreviewTitle: preview.Subject + " (the date is the one you choose)", PreviewBody: preview.Body,
+	}
+	sum, err := n.Store.PricingNoticeSummary(r.Context())
+	if err != nil {
+		log.Println("❌ pricing notice summary:", err)
+		view.Error = "The pricing notice counts can't be loaded right now."
+	} else {
+		pv.Businesses, pv.Notified, pv.Owed, pv.FailedOnly, pv.NoRecipient, pv.InProgress =
+			sum.Businesses, sum.Notified, sum.Owed, sum.FailedOnly, sum.NoRecipient, sum.InProgress
+		if sum.LastSentAt != nil {
+			pv.LastSent = sum.LastSentAt.In(loc).Format("Jan 2, 2006 3:04 PM")
+		}
+		pv.Announced = strings.Join(sum.EffectiveOns, ", ")
+	}
+	view.PricingNotice = pv
 }
