@@ -1312,6 +1312,9 @@ type TwoFactorView struct {
 	// its current value.
 	IsOwner, BusinessRequires bool
 	BusinessName              string
+	// NoBusiness is a platform admin with no business of their own (#1118):
+	// the page links back to the staff pages, not a dashboard.
+	NoBusiness bool
 	// TriesLeft is shown on the sign-in code page after a wrong code.
 	TriesLeft int
 }
