@@ -260,6 +260,30 @@
       "note": "Owner grants or revokes scoped AumKeeper support access."
     },
     {
+      "key": "POST /review-business/prices",
+      "surface": "route",
+      "route": "POST /review-business/prices",
+      "job": "storefront",
+      "service": "services.OwnerClaimService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner sets selling prices and turns on online ordering after a claim."
+    },
+    {
+      "key": "POST /review-business/activate",
+      "surface": "route",
+      "route": "POST /review-business/activate",
+      "job": "storefront",
+      "service": "services.OwnerClaimService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner sets selling prices and turns on online ordering after a claim."
+    },
+    {
       "key": "POST /onboarding",
       "surface": "form",
       "route": "/onboarding",
@@ -1908,6 +1932,20 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#7",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store/branding/banner",
       "surface": "form",
       "route": "POST /online-store/branding/{kind}",
@@ -2801,6 +2839,18 @@
       "tool": "reorder_list",
       "autonomy": "read",
       "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list and expense_review plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
+    },
+    {
+      "key": "POST /unsubscribe/{}",
+      "surface": "route",
+      "route": "POST /unsubscribe/{token}",
+      "job": "customer-follow-up",
+      "service": "handlers.UnsubscribeHandler",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer withdraws promotional consent from an emailed link (#812)."
     }
   ]
 }

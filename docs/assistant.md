@@ -81,10 +81,12 @@ An `invoice_draft` matches every line to this workspace's catalog and shows what
 
 | Variable | Default | |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | unset | Claude API key from the Anthropic Console (pay-per-use). The route is not registered without it. Set with `fly secrets set`. |
-| `ASSISTANT_MODEL` | `claude-opus-5-5` | Claude model ID. |
+| `ANTHROPIC_API_KEY` | unset | Claude API key from the Anthropic Console (pay-per-use). Without it (or with only spaces) AI is off: the routes are not registered and pages show local help. Set with `fly secrets set`; never put it in a file, a log or these docs. |
+| `ASSISTANT_MODEL` | `claude-opus-5-5` | Claude model ID for signed-in Aum and field drafts. |
+| `PUBLIC_ASSISTANT_MODEL` | `claude-opus-5-5` | Claude model ID for the website helper on public pages. |
+| `ASSISTANT_TIMEOUT` | `20s` | How long one model call may take, as a Go duration from `2s` to `60s`. Anything else is logged at startup and the default is used. |
 
-Requests use low effort, a 20-second limit, and Anthropic's server-side refusal fallback.
+`config.AssistantFromEnv` reads these once at startup (#901). Requests use low effort, the timeout above, and Anthropic's server-side refusal fallback.
 
 ## Not yet
 

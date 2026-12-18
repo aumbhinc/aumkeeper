@@ -27,6 +27,8 @@ type storefrontView struct {
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
+	// Sample is the made-up store at /demo/store: Preview is also set.
+	Sample bool
 	// DraftHeroImage is set with Draft when the draft has its own hero
 	// picture (#925); it replaces the live banner in the draft preview.
 	DraftHeroImage bool
