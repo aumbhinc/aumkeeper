@@ -1,7 +1,14 @@
 name: Customer feedback
-description: Something a customer or beta user told us
+description: A real problem: a user told us, we saw it at a business, or a defect we verified
 labels: ["feedback"]
 body:
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      options: ["A user told us", "Observed at a business", "Verified defect"]
+    validations:
+      required: true
   - type: input
     id: who
     attributes:
@@ -14,13 +21,34 @@ body:
     id: said
     attributes:
       label: What they said
-      description: Their words, as close as possible.
-    validations:
-      required: true
+      description: Their words, as close as possible. Leave blank for a defect we verified ourselves.
   - type: textarea
     id: job
     attributes:
       label: What they were trying to do
+      description: What the person was trying to get done.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: A URL, a screenshot, or the steps to see it. No customer or staff personal data.
+    validations:
+      required: true
+  - type: input
+    id: cost
+    attributes:
+      label: How often, and what it costs the business
+      placeholder: "Twice a week, about 20 minutes each time"
+    validations:
+      required: true
   - type: dropdown
     id: pain
     attributes:
