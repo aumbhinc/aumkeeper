@@ -8,6 +8,8 @@ $6,900 in **verified normalized monthly recurring revenue (MRR)** is the commerc
 
 Intelligent: self-service operating software with Aum; demonstrate only verified available workflows. Specialist: separately scoped implementation and operational assistance; agree deliverables, capacity, exclusions and service terms before selling. One Specialist location contributes about $2,990.00 normalized monthly recurring revenue ($690 × 52 weeks / 12 months). Pricing displayed to customers must say **per week per location**, never per month. Production purchase is gated on #234, #141 and #38. Do not promise unlimited consulting or unverified integrations. Validate both offers through interviews and actual paid commitments.
 
+Milestones on the way (Founder Executive Order 021, 18 Dec 2026): the first paying customer ($69 MRR), the first five ($345), the first 25 ($1,725) and the first 100 ($6,900). The first purchases are in-person orders with no card: see [commercial-activation.md](commercial-activation.md).
+
 Initial segment: owner-operated independent convenience and specialty retail businesses with recurring inventory, sales and staff workflows. Expand after pilot evidence. Picayune G Mart is a potential pilot, not a platform dependency.
 
 ## Repeatable acquisition

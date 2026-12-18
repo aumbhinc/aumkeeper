@@ -1,0 +1,107 @@
+{{ define "pricing_notice" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.orders{width:100%;border-collapse:collapse;font-size:14px}
+.orders th{text-align:left;font-size:13px;color:var(--text-muted);padding:8px;border-bottom:1px solid var(--line)}
+.orders td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.orders .muted,.pn-note{color:var(--text-muted);font-size:13px}
+.pn-list{margin:0;padding-left:20px}
+.pn-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.page.wide.admin{max-width:1100px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+<main class="page wide admin">
+    <a class="back-link" href="/admin">{{ icon "back" }}Admin</a>
+    {{ with .PricingNotice }}
+    {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+    {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+    <section class="card">
+        <h1>Pricing notice</h1>
+        <p class="lead">The email we promised existing businesses before any pricing starts. It does not end early access and does not change any price.</p>
+        <ul class="pn-list">
+            <li>Early access is {{ if .EarlyAccess }}on{{ else }}off{{ end }}.</li>
+            <li>Notification period: {{ .NoticeDays }} days after a notice is sent.</li>
+            <li>{{ if .MayEndOn }}Early access may end on or after {{ .MayEndOn }}.{{ else }}No notice has been sent yet.{{ end }}</li>
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>Readiness</h2>
+        <p class="pn-note">Yes or no only. No address is shown.</p>
+        <ul class="pn-list">
+            <li>Sales address configured: {{ if .SalesAddressSet }}yes{{ else }}no{{ end }}</li>
+            <li>Platform admin addresses configured: {{ .AdminAddresses }}</li>
+            <li>Outgoing mail configured: {{ if .MailConfigured }}yes{{ else }}no{{ end }}</li>
+            <li>Card checkout off: {{ if .CardCheckoutOff }}yes{{ else }}no{{ end }}</li>
+            <li>Specialist still Coming soon: {{ if .SpecialistComingSoon }}yes{{ else }}no{{ end }}</li>
+        </ul>
+        <form class="pn-form" method="POST" action="/admin/pricing-notice/sales-test">
+            <button class="btn" type="submit">Send a test to the sales address</button>
+            <span class="pn-note">Checks that plan order emails are delivered. Nothing is recorded.</span>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>If early access ended now</h2>
+        <p class="pn-note">Read-only counts. No business is named.</p>
+        {{ if .PreviewLoaded }}
+        <ul class="pn-list">
+            <li>Businesses: {{ .TotalBusinesses }}. On a paid plan: {{ .OnPaidPlan }} (in person and past the grace period: {{ .InPersonPastGrace }}). In a complimentary month: {{ .InComplimentary }}. On Free: {{ .OnFree }}.</li>
+            <li>Trial emails that would start: {{ .TrialEndingEmails }} ending, {{ .TrialEndedEmails }} ended.</li>
+            <li>Plan orders: {{ .OrdersWaiting }} waiting for payment, {{ .OrdersActivated }} activated.</li>
+        </ul>
+        {{ else }}
+        <p>The counts can't be loaded right now.</p>
+        {{ end }}
+    </section>
+
+    <section class="card">
+        <h2>Businesses</h2>
+        <p class="lead">Choose the businesses to email. The notice goes to the person who created each business. Businesses not yet claimed by an owner, or with no email on file, can't be chosen.</p>
+        <form method="POST" action="/admin/pricing-notice/test" class="pn-form">
+            <label for="pn-test-ws">Send a test of the notice to your own address, for</label>
+            <select id="pn-test-ws" name="ws" required>
+                {{ range .Businesses }}<option value="{{ .ID }}">{{ .Name }}</option>{{ end }}
+            </select>
+            <button class="btn" type="submit">Send test to me</button>
+            <span class="pn-note">Subject starts with [Test]. Nothing is recorded.</span>
+        </form>
+        <form method="POST" action="/admin/pricing-notice/send">
+        <div class="table-scroll" role="region" aria-label="Businesses" tabindex="0">
+        <table class="orders">
+            <thead><tr><th>Send</th><th>Business</th><th>Created</th><th>Created by</th><th>Notice</th></tr></thead>
+            <tbody>
+            {{ range .Businesses }}
+            <tr>
+                <td>{{ if .CanSelect }}<input id="pn-ws-{{ .ID }}" type="checkbox" name="ws" value="{{ .ID }}"><label class="sr-only" for="pn-ws-{{ .ID }}">Send the notice to {{ .Name }}</label>{{ end }}</td>
+                <td><strong>{{ .Name }}</strong>{{ if .Unclaimed }}<div class="muted">unclaimed</div>{{ end }}</td>
+                <td>{{ .Created }}</td>
+                <td>{{ if .Creator }}{{ .Creator }}{{ else }}<span class="muted">no email</span>{{ end }}</td>
+                <td>{{ if .Sent }}{{ .Sent }}{{ else }}<span class="muted">Not sent</span>{{ end }}</td>
+            </tr>
+            {{ else }}
+            <tr><td colspan="5" class="empty">No businesses yet.</td></tr>
+            {{ end }}
+            </tbody>
+        </table>
+        </div>
+        <div class="pn-form">
+            <label for="pn-confirm">Type SEND to confirm</label>
+            <input id="pn-confirm" name="confirm" type="text" autocomplete="off" required>
+            <button class="btn btn-primary" type="submit">Send the notice</button>
+        </div>
+        <p class="pn-note">Each business is emailed at most once. Pricing starts {{ .NoticeDays }} days after the day you send.</p>
+        </form>
+    </section>
+    {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
