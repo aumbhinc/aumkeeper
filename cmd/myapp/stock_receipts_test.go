@@ -101,9 +101,10 @@ func TestStockReceipts(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "msg=received&") {
 		t.Fatalf("receive: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	// 12 on hand at $1.00 plus 48 at $1.12: (12 + 53.76) / 60 = $1.096.
-	if stock, cost, n, m := state(); stock != 60 || cost != 1.10 || n != 1 || m != 1 {
-		t.Fatalf("after first receipt: stock %d cost %.2f receipts %d movements %d", stock, cost, n, m)
+	// 12 on hand at $1.00 plus 48 at $1.12: (12 + 53.76) / 60 = $1.096, kept
+	// to 4 decimals (#578); the page shows it to the cent.
+	if stock, cost, n, m := state(); stock != 60 || cost != 1.096 || n != 1 || m != 1 {
+		t.Fatalf("after first receipt: stock %d cost %.4f receipts %d movements %d", stock, cost, n, m)
 	}
 	shown := get(owner, rec.Header().Get("Location"))
 	for _, want := range []string{"Received <b class=\"num\">48</b> can (2 × Case of 24)", "ref INV-77", "$1.00 → <b>$1.10</b>",
@@ -118,8 +119,8 @@ func TestStockReceipts(t *testing.T) {
 	if again.Code != http.StatusSeeOther || !strings.Contains(again.Header().Get("Location"), "msg=received-again") {
 		t.Fatalf("retry: %d %s", again.Code, again.Header().Get("Location"))
 	}
-	if stock, cost, n, m := state(); stock != 60 || cost != 1.10 || n != 1 || m != 1 {
-		t.Fatalf("retry changed stock: %d %.2f %d %d", stock, cost, n, m)
+	if stock, cost, n, m := state(); stock != 60 || cost != 1.096 || n != 1 || m != 1 {
+		t.Fatalf("retry changed stock: %d %.4f %d %d", stock, cost, n, m)
 	}
 	if !strings.Contains(get(owner, again.Header().Get("Location")), "already recorded") {
 		t.Fatal("retry should say the delivery was already recorded")
@@ -139,8 +140,8 @@ func TestStockReceipts(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("member receive: %d %s", rec.Code, rec.Body.String())
 	}
-	if stock, cost, n, m := state(); stock != 65 || cost != 1.10 || n != 2 || m != 2 {
-		t.Fatalf("after second receipt: %d %.2f %d %d", stock, cost, n, m)
+	if stock, cost, n, m := state(); stock != 65 || cost != 1.096 || n != 2 || m != 2 {
+		t.Fatalf("after second receipt: %d %.4f %d %d", stock, cost, n, m)
 	}
 	// 65 is above the reorder level, so it leaves the reorder list; staff
 	// see the receipt without the cost.
@@ -217,8 +218,8 @@ func TestStockReceipts(t *testing.T) {
 	if stock, cost, n := teaState(); stock != 5 || cost != 2 || n != 0 {
 		t.Fatalf("reused key changed Tea: stock %d cost %.2f receipts %d", stock, cost, n)
 	}
-	if stock, cost, n, m := state(); stock != 65 || cost != 1.10 || n != 2 || m != 2 {
-		t.Fatalf("reused key changed Cola: %d %.2f %d %d", stock, cost, n, m)
+	if stock, cost, n, m := state(); stock != 65 || cost != 1.096 || n != 2 || m != 2 {
+		t.Fatalf("reused key changed Cola: %d %.4f %d %d", stock, cost, n, m)
 	}
 	// "Delivery received" shows only when the receipt is this product's.
 	for _, target := range []string{
@@ -270,23 +271,24 @@ func TestStockReceipts(t *testing.T) {
 		t.Fatalf("race received more than once: %d %d %d", stock, n, m)
 	}
 
-	// The average is exact before its one rounding to cents. 68 on hand at
-	// $1.10 plus a case of 24 at $9.38: (74.80 + 9.38) / 92 = $0.915 exactly,
-	// which rounds to $0.92. Rebuilding the delivery from a per-unit cost
-	// ($9.38 / 24 = $0.39083…) loses a sliver and would round to $0.91.
-	cents := int64(938)
+	// The average is exact before its one rounding to 4 decimals (#578). 68
+	// on hand at $1.096 plus a case of 24 at $9.62: (74.528 + 9.62) / 92 =
+	// $0.914652…, which rounds to $0.9147. Rebuilding the delivery from the
+	// rounded per-unit cost ($9.62 / 24 = $0.4008) loses a sliver and would
+	// round to $0.9146.
+	cents := int64(962)
 	half, err := repository.ReceiveStock(ctx, pool, ws, p.ID, repository.ReceiptInput{PackID: cs.ID, Packs: 1, PackCostCents: &cents, Key: "receipt-key-halfcent"}, owner.User)
-	if err != nil || half.Duplicate || half.CostBefore != 1.10 || half.CostAfter != 0.92 || half.UnitCost == nil || *half.UnitCost != 0.3908 {
+	if err != nil || half.Duplicate || half.CostBefore != 1.096 || half.CostAfter != 0.9147 || half.UnitCost == nil || *half.UnitCost != 0.4008 {
 		t.Fatalf("half-cent average: %+v %v", half, err)
 	}
-	if stock, cost, n, m := state(); stock != 92 || cost != 0.92 || n != 4 || m != 4 {
+	if stock, cost, n, m := state(); stock != 92 || cost != 0.9147 || n != 4 || m != 4 {
 		t.Fatalf("after half-cent receipt: stock %d cost %.4f receipts %d movements %d", stock, cost, n, m)
 	}
 	// Retrying it neither adds stock nor averages the cost a second time.
 	if rc, err := repository.ReceiveStock(ctx, pool, ws, p.ID, repository.ReceiptInput{PackID: cs.ID, Packs: 1, PackCostCents: &cents, Key: "receipt-key-halfcent"}, owner.User); err != nil || !rc.Duplicate || rc.ID != half.ID {
 		t.Fatalf("half-cent retry: %+v %v", rc, err)
 	}
-	if stock, cost, n, m := state(); stock != 92 || cost != 0.92 || n != 4 || m != 4 {
+	if stock, cost, n, m := state(); stock != 92 || cost != 0.9147 || n != 4 || m != 4 {
 		t.Fatalf("half-cent retry changed state: stock %d cost %.4f receipts %d movements %d", stock, cost, n, m)
 	}
 

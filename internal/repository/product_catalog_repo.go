@@ -542,8 +542,8 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 }
 
 // salesProfit fills the profit figures of s in integer cents. Sold lines
-// come from fulfilled orders dated since, costed at the unit cost recorded on
-// the line when it sold (never today's catalog cost). Revenue is the line's
+// come from fulfilled orders dated since, costed at the cost of goods posted
+// for the line when it sold (lineCOGS; never today's catalog cost). Revenue is the line's
 // share of the order's net sales (total less tax), allocated across the lines
 // exactly as the executive report's top products do, so an order-level
 // discount reaches the product and the two reports agree. Returned lines are
@@ -559,13 +559,13 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// The window runs over every line of the order, so the product's share
 	// of the order-level discount is the same whichever product is asked for.
 	lineRows, err := r.repos.DB.Query(ctx, `
-		SELECT id, quantity, pack_units, cum, line, net, subtotal, unit_cost, sold
+		SELECT id, quantity, pack_units, cum, line, net, subtotal, line_cost, sold
 		FROM (
 			SELECT i.id, i.product_id, i.quantity, i.pack_units,
 			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
 			       (i.line_total*100)::bigint AS line,
 			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
-			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
+			       `+lineCOGS("i")+` AS line_cost, o.order_date >= $3 AS sold
 			FROM orders o JOIN order_items i ON i.order_id = o.id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND (o.order_date >= $3 OR EXISTS (
@@ -580,9 +580,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	for lineRows.Next() {
 		var id, qty, pack int
 		var cum, line, net, subtotal int64
-		var unitCost *int64
+		var lineCost *int64
 		var sold bool
-		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &unitCost, &sold); err != nil {
+		if err := lineRows.Scan(&id, &qty, &pack, &cum, &line, &net, &subtotal, &lineCost, &sold); err != nil {
 			return fmt.Errorf("scan product line: %w", err)
 		}
 		share := allocatedCents(net, cum, subtotal) - allocatedCents(net, cum-line, subtotal)
@@ -591,10 +591,10 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			continue
 		}
 		revenue += share
-		if unitCost == nil {
+		if lineCost == nil {
 			missing++
 		} else {
-			cost += *unitCost * int64(qty) * int64(pack)
+			cost += *lineCost
 		}
 	}
 	if err := lineRows.Err(); err != nil {

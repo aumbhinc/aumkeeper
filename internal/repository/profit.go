@@ -34,10 +34,12 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 	if ws <= 0 || from.After(to) {
 		return p, fmt.Errorf("invalid profit scope or date range")
 	}
+	// A line's cost is the cost of goods its journal posted (lineCOGS), so
+	// gross profit here agrees with the books to the cent (#578).
 	err := conn.QueryRow(ctx, `
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
-			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) AS known_cost,
+			       COALESCE(SUM(`+lineCOGS("i")+`), 0) AS known_cost,
 			       COUNT(i.order_id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
@@ -53,7 +55,7 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 			GROUP BY r.id
 		)
 		SELECT (COALESCE(SUM(revenue), 0) * 100 - (SELECT COALESCE(SUM(net_cents), 0) FROM per_reversal))::bigint,
-		       (COALESCE(SUM(known_cost), 0) * 100 - (SELECT COALESCE(SUM(cost_cents), 0) FROM per_reversal))::bigint,
+		       (COALESCE(SUM(known_cost), 0) - (SELECT COALESCE(SUM(cost_cents), 0) FROM per_reversal))::bigint,
 		       COUNT(*) FILTER (WHERE incomplete), COUNT(*),
 		       (SELECT COUNT(*) FROM per_reversal WHERE incomplete)
 		FROM per_order`, ws, from.Format("2006-01-02"), to.Format("2006-01-02")).Scan(

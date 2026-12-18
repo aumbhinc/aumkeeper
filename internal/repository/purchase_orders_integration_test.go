@@ -218,7 +218,8 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	}
 	f.agree(t, p, po, "after six")
 
-	// Receive the last four: 8 at $2.75 and 4 at $3.00 average to $2.83.
+	// Receive the last four: 8 at $2.75 and 4 at $3.00 average to $2.8333
+	// (kept to 4 decimals, #578).
 	r2, err := f.receive(po, 4, poKey("ak05-recv-four"), f.actor)
 	if err != nil {
 		t.Fatal(err)
@@ -226,8 +227,8 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	if r2.Order.Status != POStatusReceived || r2.Order.OutstandingUnits() != 0 {
 		t.Fatalf("after ten: %+v", r2.Order)
 	}
-	if stock() != 12 || cost() != 2.83 || r2.Receipts[0].CostBefore != 2.75 || r2.Receipts[0].CostAfter != 2.83 {
-		t.Fatalf("after ten: stock %d cost %.2f receipt %+v", stock(), cost(), r2.Receipts[0])
+	if stock() != 12 || cost() != 2.8333 || r2.Receipts[0].CostBefore != 2.75 || r2.Receipts[0].CostAfter != 2.8333 {
+		t.Fatalf("after ten: stock %d cost %.4f receipt %+v", stock(), cost(), r2.Receipts[0])
 	}
 	f.agree(t, p, po, "after ten")
 	if list := f.lowStock(t, ws.ID); len(list) != 0 {
@@ -246,12 +247,16 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	if s := suggestions(); len(s) != 1 || s[0].Stock != 3 || s[0].OnOrder != 0 || s[0].Units != 5 || s[0].UnitCostCents != 283 {
 		t.Fatalf("reorder suggestions after the sale = %+v, want WIDGET at 3 with 5 suggested at $2.83", s)
 	}
-	// The sale recorded the averaged cost, and cost of goods sold says so.
-	if n := f.count(t, `SELECT count(*) FROM order_items WHERE product_id = $1 AND unit_cost_snapshot = 2.83`, p.ID); n != 1 {
-		t.Fatalf("%d order lines recorded $2.83, want 1", n)
+	// The sale recorded the averaged cost, and cost of goods sold says so:
+	// the twelve on hand were worth round(12 × $2.8333) = $34.00 and the
+	// three left round(3 × $2.8333) = $8.50, so the nine cost $25.50 (not
+	// 9 × $2.83 = $25.47).
+	if n := f.count(t, `SELECT count(*) FROM order_items WHERE product_id = $1 AND unit_cost_snapshot = 2.8333 AND cogs_cents = 2550`, p.ID); n != 1 {
+		t.Fatalf("%d order lines recorded $2.8333 and 2550 cents, want 1", n)
 	}
-	if cogs := f.ledgerNet(t, ws.ID, "5100") - cogs0; cogs != 9*283 {
-		t.Fatalf("cost of goods sold %d, want %d", cogs, 9*283)
+	const soldCents = 2550
+	if cogs := f.ledgerNet(t, ws.ID, "5100") - cogs0; cogs != soldCents {
+		t.Fatalf("cost of goods sold %d, want %d", cogs, soldCents)
 	}
 
 	// The order reconciles: ten ordered and received at $3.00 each.
@@ -295,8 +300,8 @@ func TestPurchaseOrderAcceptanceScenario(t *testing.T) {
 	if pay := f.ledgerNet(t, ws.ID, "2100") - pay0; pay != -3000 {
 		t.Fatalf("accounts payable %d, want -3000", pay)
 	}
-	if inv := f.ledgerNet(t, ws.ID, "1160") - inv0; inv != 3000-9*283 {
-		t.Fatalf("inventory %d, want %d (bill less cost of the nine sold)", inv, 3000-9*283)
+	if inv := f.ledgerNet(t, ws.ID, "1160") - inv0; inv != 3000-soldCents {
+		t.Fatalf("inventory %d, want %d (bill less cost of the nine sold)", inv, 3000-soldCents)
 	}
 	f.checkBooksBalance(t, ws, "after the bill")
 	bal, err = SupplierBalanceFor(ctx, f.pool, ws.ID, f.supplier.ID)

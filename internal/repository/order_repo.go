@@ -418,18 +418,34 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		return domain.Order{}, fmt.Errorf("insert order: %w", err)
 	}
 
+	// Stock on hand of each product before each of its lines, in single
+	// units: a line's cost of goods is the value of the stock before it less
+	// the value after it (#578).
+	onHand := make(map[int]int, len(need))
 	for i, it := range o.Items {
+		if _, ok := onHand[it.ProductID]; !ok {
+			onHand[it.ProductID] = products[it.ProductID].StockQuantity
+		}
+		before, units := onHand[it.ProductID], o.Items[i].StockUnits()
+		onHand[it.ProductID] = before - units
 		// The unit price was worked out above from the locked catalog rows;
-		// the line total must match what was priced.
+		// the line total must match what was priced. The cost snapshot is the
+		// locked product's averaged cost, to 4 decimals. The line's cost of
+		// goods values the stock on hand before and after the line at that
+		// cost, each rounded to cents once, so a product's lines add up to
+		// the value of its stock and the line that sells the last unit takes
+		// what value is left: inventory clears to $0.00 with the stock.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
-			                         pack_id, pack_units, price_note, unit_cost_snapshot)
-			VALUES ($1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
-			        NULLIF($8, 0), $9, $10, (SELECT NULLIF(cost, 0) FROM products WHERE id = $2 AND workspace_id = $11))
+			                         pack_id, pack_units, price_note, unit_cost_snapshot, cogs_cents)
+			SELECT $1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
+			       NULLIF($8, 0), $9, $10, NULLIF(p.cost, 0),
+			       CASE WHEN p.cost > 0 THEN (round(p.cost * $12::bigint * 100) - round(p.cost * ($12::bigint - $13::bigint) * 100))::bigint END
+			FROM products p WHERE p.id = $2 AND p.workspace_id = $11
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
-			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID,
+			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID, before, units,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -169,19 +170,21 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 		// A product with no cost yet, or nothing on hand, takes the new cost.
 		// The delivery's value is packs × pack cost, exact in numeric: it
 		// is never rebuilt from a rounded per-unit cost, so the only
-		// rounding is the final one to cents (half away from zero).
+		// rounding is the final one to 4 decimals (half away from zero).
+		// The average is kept to 4 decimals, not cents (#578): a sale's cost
+		// of goods is rounded to cents only when it is posted.
 		var after float64
 		err := tx.QueryRow(ctx, `
 			UPDATE products SET cost = CASE
-			    WHEN cost = 0 OR stock_quantity <= 0 THEN round($3::numeric / 100 / $4::int, 2)
-			    ELSE round((stock_quantity * cost + $6::int * ($3::numeric / 100)) / (stock_quantity + $5::int), 2) END
+			    WHEN cost = 0 OR stock_quantity <= 0 THEN round($3::numeric / 100 / $4::int, 4)
+			    ELSE round((stock_quantity * cost + $6::int * ($3::numeric / 100)) / (stock_quantity + $5::int), 4) END
 			WHERE workspace_id = $1 AND id = $2 RETURNING cost::float8`,
 			ws, productID, *in.PackCostCents, packUnits, units, in.Packs).Scan(&after)
 		if err != nil {
 			return Receipt{}, fmt.Errorf("update cost: %w", err)
 		}
-		if domain.Cents(after) != domain.Cents(cost) {
-			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", money2(cost), money2(after), units, have)
+		if costTenK(after) != costTenK(cost) {
+			summary := fmt.Sprintf("Cost %s → %s from a delivery of %d (average with %d on hand)", costText(cost), costText(after), units, have)
 			if err := logEvents(ctx, tx, ws, productID, by, summary); err != nil {
 				return Receipt{}, err
 			}
@@ -221,6 +224,22 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 var errReceiptRace = errors.New("receipt key used concurrently")
 
 func money2(v float64) string { return fmt.Sprintf("$%.2f", v) }
+
+// costTenK is a unit cost in ten-thousandths of a dollar, the precision
+// product cost is kept to (#578).
+func costTenK(v float64) int64 { return int64(math.Round(v * 1e4)) }
+
+// costText shows a unit cost as money: to the cent when it is a whole
+// number of cents, otherwise with the 4 decimals it is kept to, without
+// trailing zeros ("$3.00", "$1.096", "$3.3333").
+func costText(v float64) string {
+	t := costTenK(v)
+	if t%100 == 0 {
+		return money2(float64(t) / 1e4)
+	}
+	s := strings.TrimRight(fmt.Sprintf("%.4f", float64(t)/1e4), "0")
+	return "$" + s
+}
 
 // receiptMovementNote is the stock history line: what arrived, the
 // reference and cost, then the person's note.

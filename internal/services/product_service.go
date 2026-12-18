@@ -346,6 +346,12 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 	p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit = e.SKU, e.Name, e.Brand, e.Description, e.Category, e.Unit
 	p.Status, p.Barcodes, p.Price, p.Cost, p.WholesalePrice, p.ReorderLevel = e.Status, e.Barcodes, e.Price, e.Cost, e.WholesalePrice, e.ReorderLevel
 	normalizeProduct(&p)
+	// The page shows cost to the cent, but an averaged cost is kept to 4
+	// decimals (#578). A cost entered as the same cents keeps the precise
+	// average, so saving other details never rounds it away.
+	if domain.Cents(p.Cost) == domain.Cents(old.Cost) {
+		p.Cost = old.Cost
+	}
 	if p.SKU == "" {
 		p.SKU = old.SKU
 	}

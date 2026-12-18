@@ -281,10 +281,11 @@ func TestBusinessTimeZoneSettingsPersistForTheOwnerWorkspace(t *testing.T) {
 	checkSessionZone(neighbor, "")
 }
 
-// The order_items export carries the cost recorded on each sale line and the
-// pack size, so quantity can be turned into stock units and cost of goods
-// sold can be worked out. A line sold with no recorded cost exports an empty
-// cost cell.
+// The order_items export carries the cost recorded on each sale line (to 4
+// decimals, #578), the cost of goods posted for it in cents, and the pack
+// size, so quantity can be turned into stock units and cost of goods sold
+// can be worked out. A line sold with no recorded cost exports empty cost
+// cells.
 func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -357,7 +358,7 @@ func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
 	for i, name := range records[0] {
 		col[name] = i
 	}
-	for _, name := range []string{"unit_cost_snapshot", "pack_units", "pack_id"} {
+	for _, name := range []string{"unit_cost_snapshot", "cogs_cents", "pack_units", "pack_id"} {
 		if _, ok := col[name]; !ok {
 			t.Fatalf("order_items.csv header lacks %s: %v", name, records[0])
 		}
@@ -366,10 +367,11 @@ func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
 	for _, row := range records[1:] {
 		bySKU[row[col["sku"]]] = row
 	}
-	if row := bySKU["WITHCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "4.00" || row[col["pack_units"]] != "1" || row[col["pack_id"]] != "" {
-		t.Errorf("line with a cost should carry cost 4.00, pack_units 1 and an empty pack_id: %v", row)
+	if row := bySKU["WITHCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "4.0000" || row[col["cogs_cents"]] != "800" ||
+		row[col["pack_units"]] != "1" || row[col["pack_id"]] != "" {
+		t.Errorf("line with a cost should carry cost 4.0000, cost of goods 800 cents, pack_units 1 and an empty pack_id: %v", row)
 	}
-	if row := bySKU["NOCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "" || row[col["pack_units"]] != "1" {
+	if row := bySKU["NOCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "" || row[col["cogs_cents"]] != "" || row[col["pack_units"]] != "1" {
 		t.Errorf("line with no recorded cost should export an empty cost cell: %v", row)
 	}
 }
