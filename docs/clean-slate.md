@@ -2,7 +2,11 @@
 
 Tracking: #1048. Script: `db/maintenance/clean_slate_inventory.sql`. Test of the script: `db/clean_slate_inventory_test.go`.
 
-The founder's target is zero existing stores with the platform untouched. This document is the procedure. Following it removes nothing until the safety line below is met, and it does not decide what is removed.
+The founder's target is to remove every development, demonstration and test store with the platform untouched.
+
+**Founder Executive Order 021 (18 Dec 2026):** Picayune G Mart and every legitimate customer's data are preserved. No business is removed to avoid sending it the pricing notice ([commercial-activation.md](commercial-activation.md)). The removal list names each business, and a business in doubt stays.
+
+This document is the procedure. Following it removes nothing until the safety line below is met, and it does not decide what is removed.
 
 ## Safety line
 
