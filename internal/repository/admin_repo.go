@@ -21,6 +21,9 @@ type AdminRepository interface {
 	// Users lists people, newest first, whose email, name or business
 	// contains search (any case; "" lists everyone).
 	Users(ctx context.Context, now time.Time, search string, limit, offset int) ([]domain.AdminUser, error)
+	// AIEconomics reports AI spending in the UTC month containing now per
+	// business, workflow and model, against plan revenue (#1093).
+	AIEconomics(ctx context.Context, now time.Time) (domain.AIEconomics, error)
 }
 
 type adminRepository struct{ repos *Repositories }

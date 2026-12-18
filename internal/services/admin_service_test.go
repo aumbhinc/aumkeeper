@@ -133,3 +133,7 @@ func TestActivationNext(t *testing.T) {
 func (f *fakeAdminRepo) Users(context.Context, time.Time, string, int, int) ([]domain.AdminUser, error) {
 	return nil, nil
 }
+
+func (f *fakeAdminRepo) AIEconomics(context.Context, time.Time) (domain.AIEconomics, error) {
+	return domain.AIEconomics{}, nil
+}
