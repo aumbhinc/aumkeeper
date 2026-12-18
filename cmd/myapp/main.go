@@ -1101,7 +1101,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// stay reachable after a trial ends, so nobody is locked in.
 	var workspaceData handlers.WorkspaceData
 	if pool != nil {
-		workspaceData = repository.NewWorkspaceDataStore(repository.New(pool))
+		workspaceData = withCertCleanup(repository.NewWorkspaceDataStore(repository.New(pool)), pool)
 	}
 	dataHandler := pages(handlers.NewDataHandler(renderer, workspaceData, config.Location()))
 	mux.Handle("/data", dataHandler)
