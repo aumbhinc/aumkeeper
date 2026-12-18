@@ -125,3 +125,42 @@ func TestPickupWhen(t *testing.T) {
 		}
 	}
 }
+
+// An all-day store, or hours that meet at midnight, is one opening: the
+// last minutes of a day are not a cutoff when the next day is open too.
+func TestPickupAvailabilityAcrossMidnight(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("time zone data unavailable:", err)
+	}
+	at := func(s string) time.Time {
+		t.Helper()
+		v, err := time.ParseInLocation("2006-01-02 15:04", s, ny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var allDay []PickupInterval
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		allDay = append(allDay, PickupInterval{d, 0, 1440})
+	}
+	open := PickupSchedule{Location: ny, PrepMinutes: 20, Hours: allDay}
+	// 17 Dec 2026 is a Thursday; 23:50 is inside the last 20 minutes of it.
+	if a := open.At(at("2026-12-17 23:50")); !a.Open || !a.ReadyAbout.Equal(at("2026-12-18 00:10")) {
+		t.Errorf("all day, ten minutes before midnight: %+v", a)
+	}
+	// Closed tomorrow: the cutoff before midnight applies.
+	open.Closures = []PickupClosure{{Day: "2026-12-18"}}
+	if a := open.At(at("2026-12-17 23:50")); a.Open || a.Reason != PickupReasonCutoff {
+		t.Errorf("all day, closed tomorrow: %+v", a)
+	}
+	// No hours tomorrow: the same.
+	thursdayOnly := PickupSchedule{Location: ny, PrepMinutes: 20, Hours: []PickupInterval{{time.Thursday, 0, 1440}}}
+	if a := thursdayOnly.At(at("2026-12-17 23:50")); a.Open || a.Reason != PickupReasonCutoff {
+		t.Errorf("Thursday only, past the cutoff: %+v", a)
+	}
+	if a := thursdayOnly.At(at("2026-12-17 23:30")); !a.Open || !a.ClosesAt.Equal(at("2026-12-18 00:00")) {
+		t.Errorf("Thursday only, before the cutoff: %+v", a)
+	}
+}

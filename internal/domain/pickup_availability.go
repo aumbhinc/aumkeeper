@@ -147,9 +147,19 @@ func (s PickupSchedule) At(now time.Time) PickupAvailability {
 		return a
 	}
 	inHours := false
-	for _, w := range s.windows(t) {
-		if !t.Before(w.start) && t.Before(w.lastOrder) {
-			a.Open, a.ClosesAt = true, w.end
+	ws := s.windows(t)
+	for i, w := range ws {
+		// An opening that runs straight into the next one (open all day,
+		// or hours entered as two rows that meet at midnight) is one
+		// opening: its last order time is that of the last in the run.
+		// Otherwise an all-day store would refuse orders in the last
+		// minutes of every day.
+		end, last := w.end, w.lastOrder
+		for j := i + 1; j < len(ws) && ws[j].start.Equal(end); j++ {
+			end, last = ws[j].end, ws[j].lastOrder
+		}
+		if !t.Before(w.start) && t.Before(last) {
+			a.Open, a.ClosesAt = true, end
 			ready()
 			return a
 		}
