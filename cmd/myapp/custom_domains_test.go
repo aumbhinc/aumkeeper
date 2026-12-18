@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/internal/customdomain"
+	"aumkeeper/internal/repository"
 )
 
 type fakeActiveHosts map[string]int // host -> workspace ID
@@ -111,5 +114,50 @@ func TestCertCleaningStoreDeletesOnlyOwnedCertificates(t *testing.T) {
 	certs := &certLog{}
 	if err := (certCleaningStore{Store: rows, certs: certs}).Remove(context.Background(), 2, 5); err == nil || len(certs.deleted) != 0 {
 		t.Errorf("cross-workspace remove: err %v, deleted %v", err, certs.deleted)
+	}
+}
+
+// deleteLog is a handlers.WorkspaceData whose Delete records the workspace,
+// or fails with err.
+type deleteLog struct {
+	handlers.WorkspaceData
+	err     error
+	deleted []int
+}
+
+func (d *deleteLog) Delete(_ context.Context, ws int, _ string) error {
+	if d.err != nil {
+		return d.err
+	}
+	d.deleted = append(d.deleted, ws)
+	return nil
+}
+
+// #1077: deleting a business deletes the certificate of the hostname it
+// held, never a pending claim's or another business's, and keeps it when
+// the delete is refused.
+func TestWorkspaceDeleteRemovesOwnedCertificate(t *testing.T) {
+	ctx := context.Background()
+	rows := func() *domainRows {
+		return &domainRows{rows: []customdomain.Domain{
+			{ID: 1, WorkspaceID: 2, Hostname: "mine.example.com", Status: customdomain.StatusActive},
+			{ID: 2, WorkspaceID: 2, Hostname: "claim.example.com", Status: customdomain.StatusPending},
+			{ID: 3, WorkspaceID: 2, Hostname: "old.example.com", Status: customdomain.StatusFailed},
+			{ID: 4, WorkspaceID: 3, Hostname: "other.example.com", Status: customdomain.StatusActive},
+		}}
+	}
+
+	certs, data := &certLog{}, &deleteLog{}
+	if err := (certCleaningWorkspaceData{WorkspaceData: data, domains: rows(), certs: certs}).Delete(ctx, 2, "owner@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(data.deleted, []int{2}) || !reflect.DeepEqual(certs.deleted, []string{"mine.example.com"}) {
+		t.Errorf("deleted workspaces %v, certificates %v; want [2] and [mine.example.com]", data.deleted, certs.deleted)
+	}
+
+	certs, data = &certLog{}, &deleteLog{err: repository.ErrPlanActive}
+	err := (certCleaningWorkspaceData{WorkspaceData: data, domains: rows(), certs: certs}).Delete(ctx, 2, "owner@example.com")
+	if !errors.Is(err, repository.ErrPlanActive) || len(certs.deleted) != 0 {
+		t.Errorf("refused delete: err %v, certificates %v; want ErrPlanActive and none", err, certs.deleted)
 	}
 }

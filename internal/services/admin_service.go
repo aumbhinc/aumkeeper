@@ -84,3 +84,9 @@ func fillDays(got []domain.DayCount, first time.Time, n int, loc *time.Location)
 	}
 	return out
 }
+
+// AIEconomics reports this UTC month's AI spending per business, workflow
+// and model against plan revenue (#1093).
+func (s *AdminService) AIEconomics(ctx context.Context) (domain.AIEconomics, error) {
+	return s.repo.AIEconomics(ctx, s.now())
+}

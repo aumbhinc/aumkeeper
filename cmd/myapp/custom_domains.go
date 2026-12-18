@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"aumkeeper/api/handlers"
 	"aumkeeper/internal/customdomain"
 	"aumkeeper/internal/customdomain/verify"
 	"aumkeeper/internal/flycerts"
@@ -149,4 +150,51 @@ func entitledHostLookup(hosts activeHoster, allowed func(ctx context.Context, wo
 // verified or active on a hostname (storefront_domains_hostname_proven).
 func ownsCertificate(st customdomain.Status) bool {
 	return st == customdomain.StatusVerified || st == customdomain.StatusActive
+}
+
+// withCertCleanup also deletes a business's custom domain certificate when
+// the business itself is deleted (#1077). Its domain rows go with it in the
+// same transaction, so nothing else would ever remove the certificate from
+// Fly, and it would keep costing money.
+func withCertCleanup(data handlers.WorkspaceData, pool *pgxpool.Pool) handlers.WorkspaceData {
+	if data == nil || !customDomainsEnabled() || pool == nil {
+		return data
+	}
+	certs := flyCertsFromEnv()
+	if certs == nil {
+		return data
+	}
+	return certCleaningWorkspaceData{WorkspaceData: data, domains: repository.NewStorefrontDomains(pool), certs: certs}
+}
+
+type certCleaningWorkspaceData struct {
+	handlers.WorkspaceData
+	domains customdomain.Store
+	certs   customdomain.CertIssuer
+}
+
+// Delete reads which hostnames the business holds before deleting it, then
+// deletes only those certificates, and only after the business is gone: a
+// refused delete (for example a running paid plan) keeps serving. Pending
+// and failed claims never own a certificate (#1058 re-review, B1).
+func (d certCleaningWorkspaceData) Delete(ctx context.Context, workspaceID int, deletedBy string) error {
+	var hosts []string
+	domains, err := d.domains.ListForWorkspace(ctx, workspaceID)
+	if err != nil {
+		log.Printf("delete workspace %d: custom domains not read, so any certificate stays; check fly certs list: %v", workspaceID, err)
+	}
+	for _, dm := range domains {
+		if ownsCertificate(dm.Status) {
+			hosts = append(hosts, dm.Hostname)
+		}
+	}
+	if err := d.WorkspaceData.Delete(ctx, workspaceID, deletedBy); err != nil {
+		return err
+	}
+	for _, h := range hosts {
+		if err := d.certs.Delete(ctx, h); err != nil {
+			log.Printf("delete workspace %d: certificate for %s not removed; remove it with fly certs remove: %v", workspaceID, h, err)
+		}
+	}
+	return nil
 }
