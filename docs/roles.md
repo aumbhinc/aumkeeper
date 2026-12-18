@@ -15,7 +15,7 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 
 `Specialist` is also the name of a paid plan tier (`domain.TierSpecialist`). The plan tier decides which features a business has (`internal/domain/entitlement.go:37-39`); it grants no role.
 
-The account type has four methods: `CanManageTeam` (`account.go:82`), `CanManagePay` (`:88`) and `CanGiveDiscounts` (`:79`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:62`) applies to owners and admins. Most "manager" checks in handlers are `CanManageTeam`.
+The account type has six permission methods: `CanManageTeam` (`account.go:82`), `CanManagePay` (`:88`) and `CanGiveDiscounts` (`:79`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:63`) applies to owners and admins; `AllowsAum` (`:70`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:75`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
 
 ## Role by capability
 
@@ -39,7 +39,7 @@ The account type has four methods: `CanManageTeam` (`account.go:82`), `CanManage
 | Grant or revoke a specialist's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
 | Set Aum's standing delegation policy | yes | no | no | no | `internal/services/delegation_service.go:41-42` |
 | Online store settings, publishing and Store Studio | yes | yes | no | no | `api/handlers/merchant_publishing.go:22`, `store_studio.go:107`, `store_studio_hero.go:40` |
-| Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174` |
+| Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174`. Adding a domain also needs the Intelligent or Specialist tier; Free gets none (`customDomainAllowed`, `domain_settings.go:90`; on `main` since #1071, `domain.CustomDomainAllowed` in `internal/domain/entitlement.go`) |
 | Purchasing, stock counts, pricing check, invoice management | yes | yes | no | no | `purchasing.go:85`, `stock_count.go:42`, `pricing_check.go:53`, `invoices.go:540`; purchase orders also check the role in `internal/repository/purchase_orders.go:177` |
 | Work on any task | yes | yes | only tasks assigned to their own staff record | only their own tasks | `TaskService.MayWork`, `internal/services/task_edit.go:36-47` |
 | Park and record sales, confirm an Aum sale draft | yes | yes | yes | no | `api/handlers/parked_sales.go:41`, `assistant.go:184`; `internal/services/assistant_drafts.go:289` |

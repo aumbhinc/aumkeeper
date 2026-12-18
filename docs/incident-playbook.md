@@ -9,7 +9,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 | Signal | Means | Set up in |
 |---|---|---|
 | Email `[aumkeeper.com alert] …` | A panic or 5xx in the app. Includes the request ID. At most 1 per problem per 10 min and 10 per hour per machine. | [monitoring.md](monitoring.md), `ALERT_EMAILS` |
-| Failed **Production uptime** workflow email from GitHub | `/`, `/healthz` or `/readyz` failed from outside (every 10 min, best effort) | `.github/workflows/uptime.yml` |
+| Failed **Production uptime** workflow email from GitHub | `/`, `/healthz` or `/readyz` failed from outside. Scheduled every 10 minutes, but GitHub runs scheduled workflows best effort: it ran this one 19 times from 9 to 18 Dec 2026 (about twice a day), so it is not an outage alarm | `.github/workflows/uptime.yml` |
 | Outside uptime monitor on `/readyz` (email/SMS) | App or database unreachable | Owner step in #45 |
 | Failed **CI / Deploy** run, or the deploy alert email | A deploy failed its checks. The email says whether it rolled back. | [deploy-smoke.md](deploy-smoke.md) (#613) |
 | A shop writes to support | Anything | `SUPPORT_EMAIL` |
@@ -17,7 +17,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 ## 2. Who is told
 
 - **The owner** decides. Every SEV1 or SEV2 goes to the owner at once, by phone or text if email may be missed.
-- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow the merge authority in [AGENTS.md](../AGENTS.md) (Merge authority): the merge executor merges an eligible PR without asking the founder, and every other session opens PRs.
+- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
 - **Shops** are told by the owner using the templates below: SEV1 within 1 hour, SEV2 the same day if they noticed.
 
 | Severity | Examples | First response |

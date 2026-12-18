@@ -25,7 +25,7 @@ Record approved policy versions, reviewer and date; successful support delivery 
 
 ## Staff identifier removal (#156)
 
-Before execution, verify that every running application instance uses a release that omits staff SSNs. Review retention and legal holds for backups, snapshots, replicas, and archived WAL. Obtain explicit owner approval for the target instance, database, and maintenance window. Test staff add, edit, and export using the compatible release.
+Before execution, verify that every running application instance uses a release that omits staff SSNs. Review retention and legal holds for backups, snapshots, replicas, and archived WAL. Do not run the purge until legal, payroll and retention requirements are verified (founder decision recorded on #156, 16 Dec 2026 05:03Z, the evening of 15 Dec in US time); until then only stop collection and exposure. Obtain explicit owner approval for the target instance, database, and maintenance window. Test staff add, edit, and export using the compatible release.
 
 The [manual PostgreSQL script](../db/maintenance/purge_staff_ssns.sql) is outside the application migrations. The operator supplies the approved database name as the `expected_database` psql variable. Verify the connected instance independently before running it. The script checks the database name and migration history and removes both legacy columns in one transaction. It then rewrites the live staff table with `VACUUM FULL`, which holds an exclusive lock and requires space for another copy of the table and its indexes.
 

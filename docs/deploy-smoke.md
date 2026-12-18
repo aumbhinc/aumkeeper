@@ -73,6 +73,8 @@ These steps need the owner's accounts. Until they are done, the workflow still r
 
 ## Rolling back by hand
 
+Run these from the repository root, so `flyctl` uses the app in `fly.toml`.
+
 ```sh
 flyctl releases --image          # find the last good release's image
 flyctl deploy --image registry.fly.io/aumkeeper-icy-smoke-5765:git-<commit>
