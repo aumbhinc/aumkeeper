@@ -70,6 +70,7 @@ First audit: `audits/1046-documentation-audit.md`. "Last changed" is the date of
 | [audits/547-session-tenant-trace.md](audits/547-session-tenant-trace.md) | tenant-isolation-audit.md | historical | 2026-12-16 | Session and tenant boundary trace, pinned to `5c80c43` |
 | [audits/567-duplicate-posting-audit.md](audits/567-duplicate-posting-audit.md) | transaction-contracts.md | historical | 2026-12-17 | Duplicate ledger posting audit, pinned to `ae47c4a` |
 | [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md) | This index | current | see git | Findings of the first documentation audit |
+| [audits/1098-storefront-creation-audit.md](audits/1098-storefront-creation-audit.md) | commerce-release-scope.md | current | 2026-12-18 | The five store creation paths (Order 022, #1098): what is on main, the gaps and the slices, pinned to `bb928b6`. Production not read |
 | [rewards/affiliates.md](rewards/affiliates.md) | rewards/README.md | incomplete | 2026-12-14 | Draft v0.1, unapproved |
 | [rewards/loyalty.md](rewards/loyalty.md) | rewards/README.md | incomplete | 2026-12-14 | Draft v0.1, unapproved |
 | [rewards/policies.md](rewards/policies.md) | rewards/README.md | incomplete | 2026-12-14 | Shared policies, draft v0.1, unapproved |

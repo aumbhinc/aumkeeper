@@ -74,6 +74,9 @@ Added by Operation Aum Memory, which Duet initiated (register number 020). The f
 | 019 | Authority, company identity, Specialist per location | Founder | 17 Dec 2026, 22:48 | #776 | Done in release train 9 (#1070, #1072) |
 | 020 | Operation Aum Memory | Duet (an agent), not the founder. On 18 Dec 2026, 00:47, the founder kept its shipped work and said no rollback is needed for the attribution | 17 Dec 2026, 23:16 | #1076 | Registers above; the items in [operational-state.md](operational-state.md) |
 | 021 | Operation Aum Revenue: conditional authorization to end early access | Founder | 18 Dec 2026, 07:21 | #776; [commercial-activation.md](commercial-activation.md) | The ten conditions for #1082: pricing notice, notification period, preview, mail verification, the verified Intelligent journey |
+| 022 | Operation Aum Storefront: five ways to create a store, one entry point, and delivery of a prepared store from a platform admin to its owner | Founder (given to the commander session in chat and filed as #1098) | 18 Dec 2026, 13:57 | #1098, #776; [audits/1098-storefront-creation-audit.md](audits/1098-storefront-creation-audit.md) | Phase 1: #889, then production verification of #870 and #871. Phase 2: milestone D09 (#1101 to #1106) and #930. The platform administrator address changes by the founder-only steps on #889 |
+
+Two more issues were filed as founder orders on 18 Dec 2026 after 022: #1099 (Operation Aum Commerce) and #1100 (Operation Aum One). They have no number here yet. Each is entered once the founder confirms he issued it, the check this register has made since 020.
 
 ## Strategic planning in Google Docs (proposal for the founder)
 
