@@ -17,7 +17,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 ## 2. Who is told
 
 - **The owner** decides. Every SEV1 or SEV2 goes to the owner at once, by phone or text if email may be missed.
-- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
+- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merging and deploying).
 - **Shops** are told by the owner using the templates below: SEV1 within 1 hour, SEV2 the same day if they noticed.
 
 | Severity | Examples | First response |
