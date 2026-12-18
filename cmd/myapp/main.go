@@ -1122,8 +1122,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	mux.Handle("/data/audit", pages(handlers.NewAuditHandler(renderer, auditStore, config.Location())))
 	// Two-factor sign-in settings (#468). Open when saving is paused, so
-	// nobody is kept from securing their account.
-	twoFactorSettings := pages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
+	// nobody is kept from securing their account. Mounted with staffPages
+	// so a platform admin with no business can protect that account too
+	// (#1118); anyone else with no business is still sent to setup.
+	twoFactorSettings := staffPages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
 	mux.Handle(handlers.TwoFactorSettingsPath, twoFactorSettings)
 	mux.Handle(handlers.TwoFactorSettingsPath+"/", twoFactorSettings)
 	mux.Handle("/team", protect(teamHandler))
