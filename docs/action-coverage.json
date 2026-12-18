@@ -2815,6 +2815,18 @@
       "tool": "reorder_list",
       "autonomy": "read",
       "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list and expense_review plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
+    },
+    {
+      "key": "POST /unsubscribe/{}",
+      "surface": "route",
+      "route": "POST /unsubscribe/{token}",
+      "job": "customer-follow-up",
+      "service": "handlers.UnsubscribeHandler",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer withdraws promotional consent from an emailed link (#812)."
     }
   ]
 }
