@@ -162,7 +162,7 @@ Ordering risk: #870, #894 and #928 were checked against existing production stor
 
 | Issue | Conflict | Suggested action |
 |---|---|---|
-| #38, #139, #141, #150, #232, #312 | Bodies state Specialist $500/location/week and call the $69 plan "Standard". Authoritative: Free $0, Intelligent $69/month, Specialist $690/week per location (Order 020; #639, #1072) | Edit the price lines; keep history in a note |
+| #38, #139, #141, #150, #232, #312 | Bodies state Specialist $500/location/week and call the $69 plan "Standard". Authoritative: Free $0, Intelligent $69/month, Specialist $690/week per location (#690; Founder Executive Order 019; #639, #1072) | Edit the price lines; keep history in a note |
 | #322 Shopify read-only sync pilot | #1072 records a founder decision: no Shopify integration | Close as not planned |
 | #156 SSN key rotation | #42 closed; new collection off; no code reads `SSN_ENCRYPTION_KEY` (#1073) | Replace with the retention decision (founder item 10) |
 | #141 (P0 launch-blocker) | Automated Stripe billing is off by founder order | Drop launch-blocker or re-scope (4.2) |
@@ -179,4 +179,4 @@ Ordering risk: #870, #894 and #928 were checked against existing production stor
 | 016-B | #1073, the 4.1 issues | 18 train-closed issues re-checked; 14 reopened with exact remaining checks; one founder list (#1073) | Production checks (4.1); session handover comments on #1046 |
 | 018 / 018-A / 018-B (D08) | #1061, milestone 34 | #1053–#1057, #1062, #1066, #1068 merged and in production with `CUSTOM_DOMAINS_ENABLED` off; #1071 merged 05:16Z closed #1069; #1058 re-review of B1 passed | #1058 final sign-off; #1059 staging proof and first real domain; #1060 token and test domain; UNLOCK on #776 |
 | 019 | #776 (05:07Z), #1070, #1072 | Authority settled: Claude Pro session holds D08 until done, Fable the rest; one lock on #776 | Merge #1070 (footer) and #1072 (legal placeholders, $690); `main` still says "AumKeeper, Inc." in the footer and "Aumkeeper Inc. of Louisiana" in `docs/legal-review-draft.md` and `docs/commercial-policy-signoff.md` |
-| 020 "Aum Memory" | This reconciliation | $690/week per location in #1070, #1072, #979 and #639 | Fix the 6 issue bodies in 6.2; the milestone and duplicate fixes above |
+| 020 "Aum Memory" (initiated by Duet, an agent; shipped work kept by the founder, 18 Dec 2026) | This reconciliation | $690/week per location in #1070, #1072, #979 and #639 | Fix the 6 issue bodies in 6.2; the milestone and duplicate fixes above |

@@ -15,7 +15,14 @@ const cleanSlateScript = "maintenance/clean_slate_inventory.sql"
 // Without comments and psql meta-commands, the script's statements.
 func cleanSlateStatements(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(cleanSlateScript)
+	return scriptStatements(t, cleanSlateScript)
+}
+
+// scriptStatements is a maintenance script's statements, without comments
+// and psql meta-commands.
+func scriptStatements(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,7 +40,7 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 
 ## Pricing and billing
 
-Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision on #690, 16 Dec 2026; "per location" confirmed by Founder Executive Orders 019 and 020, 17 Dec 2026 CT; see the plan table in `docs/production-configuration.md`). No plan can be ordered while early access is on (`EarlyAccess`, a code constant in `internal/domain/early_access.go`): new orders and checkouts are refused (`api/handlers/billing.go:103`), and Specialist also stays Coming soon (`SpecialistComingSoon`). The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
+Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision on #690, 16 Dec 2026; "per location" confirmed by Founder Executive Order 019, 17 Dec 2026 CT; see the plan table in `docs/production-configuration.md`). No plan can be ordered while early access is on (`EarlyAccess`, a code constant in `internal/domain/early_access.go`): new orders and checkouts are refused (`api/handlers/billing.go:103`), and Specialist also stays Coming soon (`SpecialistComingSoon`). The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
 
 ## Branches and PRs
 
