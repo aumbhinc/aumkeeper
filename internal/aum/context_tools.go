@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"aumkeeper/internal/aum/memory"
@@ -101,8 +100,10 @@ type ProposeMemoryInput struct {
 	Basis     string `json:"basis"`
 	SourceRef string `json:"source_ref"`
 	// TargetMarginPercent turns an objective into a gross-margin goal Aum
-	// can compare records with, such as 40 for 40%.
-	TargetMarginPercent float64 `json:"target_margin_percent"`
+	// can compare records with, such as 40 for 40%. It is a whole percent
+	// from 1 to 99: tool inputs carry no floats (#909). POST /aum/memory
+	// still takes a finer goal from a person.
+	TargetMarginPercent int `json:"target_margin_percent"`
 }
 
 // ProposeMemoryOutput is what propose_memory returns.
@@ -150,11 +151,10 @@ func (c ContextTools) Tools() []Tool {
 				n := memory.New{Kind: memory.Kind(in.Kind), Content: in.Content, Private: in.Private, Source: memory.SourceAum,
 					SourceRef: in.SourceRef, Basis: memory.Basis(in.Basis)}
 				if in.TargetMarginPercent != 0 {
-					bps := int64(math.Round(in.TargetMarginPercent * 100))
-					if in.TargetMarginPercent < 0 || in.TargetMarginPercent >= 100 || bps < 1 {
-						return nil, &Failure{Message: "A margin goal must be between 0 and 100 percent."}
+					if in.TargetMarginPercent < 1 || in.TargetMarginPercent > 99 {
+						return nil, &Failure{Message: "A margin goal must be a whole percent from 1 to 99."}
 					}
-					n.Metric, n.MetricValue = memory.MetricTargetMarginBps, bps
+					n.Metric, n.MetricValue = memory.MetricTargetMarginBps, int64(in.TargetMarginPercent)*100
 				}
 				m, err := c.Memory.Remember(ctx, memActor(a), n, c.now())
 				if err != nil {

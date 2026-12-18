@@ -90,6 +90,7 @@ func ExpenseTools(pool *pgxpool.Pool, now func() time.Time) []Tool {
 	}
 	return []Tool{{
 		Name: ToolExpenseReview, Tier: TierRead, Rerunnable: true, Authorize: managers,
+		Input: ExpenseReviewInput{},
 		Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 			var in ExpenseReviewInput
 			if err := strict(input, &in); err != nil {
