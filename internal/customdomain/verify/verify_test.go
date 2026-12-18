@@ -429,7 +429,7 @@ func TestCheckOnePlanEnded(t *testing.T) {
 		deleted int
 	}{
 		{customdomain.StatusPending, "", 0},
-		{customdomain.StatusPending, "cert-old", 1},
+		{customdomain.StatusPending, "cert-old", 0}, // never holds the hostname
 		{customdomain.StatusVerified, "cert-1", 1},
 		{customdomain.StatusActive, "cert-1", 1},
 	} {

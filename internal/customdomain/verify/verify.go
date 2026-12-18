@@ -403,13 +403,16 @@ func (c *Checker) Run(ctx context.Context, interval time.Duration) {
 
 // release disconnects a live domain: it is marked removed first, so it stops
 // serving even if Fly cannot delete the certificate right now, and the
-// certificate is deleted when one may exist.
+// certificate is deleted only when this domain held the hostname.
 func (c *Checker) release(ctx context.Context, d customdomain.Domain, reason string) (customdomain.Status, error) {
 	s, err := c.set(ctx, d, customdomain.StatusRemoved, d.FlyCertID, reason)
 	if err != nil {
 		return s, err
 	}
-	if d.Status == customdomain.StatusPending && d.FlyCertID == "" {
+	// Only a verified or active domain holds its hostname, so only it can
+	// own the certificate; a pending claim must never delete another
+	// shop's certificate for the same hostname.
+	if d.Status != customdomain.StatusVerified && d.Status != customdomain.StatusActive {
 		return s, nil
 	}
 	if delErr := c.Certs.Delete(ctx, d.Hostname); delErr != nil {

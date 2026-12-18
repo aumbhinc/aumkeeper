@@ -85,10 +85,14 @@ type certCleaningStore struct {
 }
 
 func (s certCleaningStore) Remove(ctx context.Context, workspaceID int, id int64) error {
+	// Only a domain that held its hostname (verified or active) can own
+	// the certificate. Several shops may be pending on one hostname, so
+	// removing a pending or failed claim must never delete the real
+	// owner's certificate (#1058 re-review, B1).
 	var host string
 	if domains, err := s.Store.ListForWorkspace(ctx, workspaceID); err == nil {
 		for _, d := range domains {
-			if d.ID == id {
+			if d.ID == id && ownsCertificate(d.Status) {
 				host = d.Hostname
 			}
 		}
@@ -138,4 +142,11 @@ func entitledHostLookup(hosts activeHoster, allowed func(ctx context.Context, wo
 		}
 		return slug, true, nil
 	}
+}
+
+// ownsCertificate reports whether a domain in status st holds its hostname
+// and so may own its Fly certificate: only one shop at a time can be
+// verified or active on a hostname (storefront_domains_hostname_proven).
+func ownsCertificate(st customdomain.Status) bool {
+	return st == customdomain.StatusVerified || st == customdomain.StatusActive
 }
