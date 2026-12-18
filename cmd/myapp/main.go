@@ -415,6 +415,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	baseURL := os.Getenv("BASE_URL")
 	devMode := os.Getenv("APP_ENV") == "development"
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
+	if os.Getenv("CUSTOM_DOMAINS_ENABLED") == "true" {
+		// TODO(#1053): pass the customdomain.Store's ActiveSlug once the
+		// repository lands. A nil lookup leaves custom domains off.
+		shopHosts = shopHosts.withCustomHosts(nil)
+		log.Println("CUSTOM_DOMAINS_ENABLED is set, but no custom domain store is wired yet (#1053)")
+	}
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")
 	onboardingHandler.TwoFactor = twoFactorService
