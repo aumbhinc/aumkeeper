@@ -25,6 +25,7 @@ import (
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
+//	GET /admin/hq               the portfolio register, read-only (#1144)
 //
 // Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminHandler struct {
@@ -66,6 +67,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.users(w, r, acct)
 	case "/admin/ai-economics":
 		h.aiEconomics(w, r)
+	case "/admin/hq":
+		h.headquarters(w, r, acct)
 	default:
 		http.NotFound(w, r)
 	}

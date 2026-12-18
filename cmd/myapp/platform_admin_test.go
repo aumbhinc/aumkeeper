@@ -150,7 +150,7 @@ func TestPlatformAdminWithoutBusiness(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	staffPages := []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/businesses.csv", "/admin/billing",
+	staffPages := []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/hq", "/admin/businesses.csv", "/admin/billing",
 		"/admin/pricing-notice", "/admin/feedback", "/admin/prospects"}
 
 	// Staff with no business: every staff page opens.
@@ -169,6 +169,30 @@ func TestPlatformAdminWithoutBusiness(t *testing.T) {
 	if !strings.Contains(overview, "(ADMIN_EMAILS): 2.") || !strings.Contains(overview, `href="/admin/prospects"`) {
 		t.Error("the overview should count the administrator addresses and link to the customer stores")
 	}
+	// Headquarters (#1144) is the platform plane. To staff who belong to no
+	// business it names no business and offers none to open. To staff who
+	// own one it names that business only, as the one thing this account
+	// can open. (newAccount names a business after its owner's email.)
+	hqPage := get("staff without a business", staffB, "/admin/hq", "200")
+	if !strings.Contains(hqPage, "<h1>Headquarters</h1>") || !strings.Contains(hqPage, "belongs to no business") || strings.Contains(hqPage, `href="/dashboard"`) {
+		t.Error("Headquarters should tell staff with no business that the account opens no business")
+	}
+	for _, business := range []string{ownerStaffEmail, "merchant@elsewhere.test"} {
+		if strings.Contains(hqPage, business) {
+			t.Errorf("Headquarters shows staff with no business the business %q", business)
+		}
+	}
+	if !strings.Contains(overview, `href="/admin/hq"`) {
+		t.Error("the overview should link to Headquarters")
+	}
+	ownHQ := get("staff who own a business", ownerStaffB, "/admin/hq", "200")
+	if !strings.Contains(ownHQ, `<a href="/dashboard">Open `+ownerStaffEmail+`</a>`) {
+		t.Error("Headquarters should offer staff who own a business that business, and say so")
+	}
+	if strings.Contains(ownHQ, "merchant@elsewhere.test") || strings.Contains(hqPage, "<form") || strings.Contains(ownHQ, "<form") {
+		t.Error("Headquarters shows another business, or has something to submit")
+	}
+	get("signed out", &browser{t: t, app: app, cookies: map[string]string{}}, "/admin/hq", "->/?err=signin")
 	// Workspace setup still opens if they ask for it, and says what it is.
 	if page := get("staff without a business", staffB, "/onboarding", "200"); !strings.Contains(page, "Open platform administration") {
 		t.Error("workspace setup should point staff to the staff pages")
