@@ -24,7 +24,7 @@ func TestComposePricingNotice(t *testing.T) {
 		"Intelligent is $69 a month",
 		"Nobody is charged unless they choose a plan",
 		"nothing is billed automatically",
-		"Rivera Coffee is on Free from Friday, January 1, 2027",
+		"Rivera Coffee moves to Free on Friday, January 1, 2027",
 		"opens Billing in AumKeeper",
 		"Payment is taken in person",
 		"Reply to this email or write to help@example.com",

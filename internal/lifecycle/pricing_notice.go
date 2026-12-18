@@ -52,7 +52,7 @@ func ComposePricingNotice(n PricingNotice, support string) mail.Message {
 	fmt.Fprintf(&b, "- Free stays $%d, with no time limit. Nothing locks, and your business keeps its records.\n", free.UnitCents/100)
 	fmt.Fprintf(&b, "- %s is %s. It adds Aum, the assistant, plus automation and remote specialist help on request, with your consent.\n\n", intelligent.Name, price(intelligent.Rate))
 	b.WriteString("Nobody is charged unless they choose a plan. AumKeeper holds no card for your business, and nothing is billed automatically.\n\n")
-	fmt.Fprintf(&b, "If you do nothing, %s is on Free from %s.\n\n", name, date)
+	fmt.Fprintf(&b, "If you do nothing, %s moves to Free on %s. A business still in its included first month of %s moves when that month ends.\n\n", name, date, intelligent.Name)
 	fmt.Fprintf(&b, "To keep %s, an owner or admin opens Billing in AumKeeper from %s and places an order. Payment is taken in person, and the plan is turned on after that.\n\n", intelligent.Name, date)
 	if replyTo != "" {
 		fmt.Fprintf(&b, "Questions? Reply to this email or write to %s.\n", support)
