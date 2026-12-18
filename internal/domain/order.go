@@ -31,6 +31,7 @@ type Order struct {
 	Notes         string
 	Channel       string         // OrderChannelCounter or OrderChannelOnlinePickup
 	PickupDetails *PickupDetails // public details agreed at checkout
+	PickupSlot    *PickupSlot    // the pickup time the customer chose, if the store schedules pickup (#531)
 
 	// Money. Total = Subtotal − Discount + Tax; Subtotal is the sum of the
 	// items' line totals (after their own discounts). See PriceSale.
