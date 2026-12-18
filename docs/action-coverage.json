@@ -2319,6 +2319,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/clean-slate/remove",
+      "surface": "form",
+      "route": "POST /admin/clean-slate/remove",
+      "job": "platform-admin",
+      "service": "handlers.CleanSlateHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Removes one founder-approved business with no money records; needs its name and REMOVE typed (#1116)."
+    },
+    {
       "key": "POST /admin/pricing-notice/send",
       "surface": "form",
       "route": "POST /admin/pricing-notice/send",
