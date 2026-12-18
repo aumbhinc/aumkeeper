@@ -23,6 +23,8 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - After each merge, the merge executor checks that the production deploy succeeded (smoke check, #613) and rolls back if it failed.
 - **Acting commander** (founder amendment, 16 Dec 2026, #776): while Fable is unavailable, one qualified engineering session may claim acting command by posting on #776. It then holds the same merge, integration and deployment authority under the same gates. Only one acting commander at a time; the authority ends when the founder revokes it or it is handed off explicitly on #776.
 - The founder's own session may also merge and deploy its work when all required gates pass (16 Dec 2026).
+- **Custom domains (D08, Operation Aum Domain)** (Founder Executive Orders 018 and 019, 17 Dec 2026): the Claude Pro session holds independent engineering, integration and deployment authority for the custom domain work only (epic #1061), under the same gates, until that work is finished, blocked or handed back on #776. Fable commands everything else. Neither changes the other's work or starts a conflicting deploy.
+- **One lock.** Only one session integrates and deploys at a time. Post `LOCK` on #776 before a merge to `main` and `UNLOCK` when the production check is logged.
 - Every other session opens PRs and leaves the merge to the merge executor.
 - Log each merge, CI result and production check on #776.
 
@@ -36,7 +38,7 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 
 ## Pricing and billing
 
-Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week. The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
+Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision, 17 Dec 2026; see the plan table in `docs/production-configuration.md`). The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
 
 ## Branches and PRs
 
