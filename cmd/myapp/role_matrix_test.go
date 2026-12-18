@@ -229,7 +229,7 @@ func TestRoleMatrix(t *testing.T) {
 	// ...and nothing to change.
 	payments := `SELECT count(*) FROM invoice_payments WHERE invoice_id = $1`
 	paid := count(payments, inv.ID)
-	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments", url.Values{"amount": {"1.00"}, "method": {"cash"}})
+	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments", url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {"matrix-other-business"}})
 	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments/"+paymentID+"/delete", nil)
 	unchanged("A's invoice payments, from business B", paid, payments, inv.ID)
 	invoiceOpen := `SELECT count(*) FROM invoices WHERE id = $1 AND status = 'unpaid'`
@@ -318,10 +318,12 @@ func TestRoleMatrix(t *testing.T) {
 
 	// Invoice payments: each records one; the owner removes the original,
 	// the admin removes the owner's new one.
-	cash := url.Values{"amount": {"1.00"}, "method": {"cash"}}
-	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	cash := func(key string) url.Values {
+		return url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {key}}
+	}
+	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments", cash("matrix-owner-payment"), "->/invoices?id="+invoiceID+"&done=payment")
 	ownerPayment := lastID(`invoice_payments WHERE invoice_id = $1`, inv.ID)
-	saved("admin", adminB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	saved("admin", adminB, "/invoices/"+invoiceID+"/payments", cash("matrix-admin-payment"), "->/invoices?id="+invoiceID+"&done=payment")
 	unchanged("invoice payments after ended-trial payments", paid+2, payments, inv.ID)
 	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments/"+paymentID+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")
 	saved("admin", adminB, "/invoices/"+invoiceID+"/payments/"+ownerPayment+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")

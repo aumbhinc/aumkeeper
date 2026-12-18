@@ -47,6 +47,9 @@ type merchantStoreView struct {
 	// Scheduled pickup times (#531).
 	SlotMinutes, SlotCapacity int
 	SlotSummary               string
+	// Readiness is the launch checklist and price warnings; nil if it
+	// could not be loaded.
+	Readiness *repository.StorefrontReadiness
 	repository.Storefront
 }
 
@@ -330,6 +333,11 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				log.Printf("pickup settings unavailable workspace=%d: %v", ws, err)
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return
+			}
+			if ready, err := repository.LoadStorefrontReadiness(r.Context(), db, ws); err != nil {
+				log.Printf("store readiness unavailable workspace=%d: %v", ws, err)
+			} else {
+				view.Readiness = &ready
 			}
 		}
 		renderPage(http.StatusOK, view)

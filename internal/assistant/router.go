@@ -104,14 +104,13 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		return Result{Kind: KindUnsupported, Message: msgUnsupported}
 	case isSpendLimit(err):
 		// Over the business's AI allowance (#905): say so; retrying now
-		// would not help.
+		// would not help, unless the allowance could not be checked (#906).
 		le, _ := aispend.IsLimit(err)
-		return Result{Kind: KindError, Message: le.Message}
+		return Result{Kind: KindError, Message: le.Message, Retry: le.Retry}
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
-		log.Printf("⚠️ assistant: model call failed (workspace %d): %v", actor.WorkspaceID, err)
-		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+		return modelFailure("assistant", fmt.Sprintf(" (workspace %d)", actor.WorkspaceID), err)
 	}
 
 	a, err := decodeAnswer(raw)
