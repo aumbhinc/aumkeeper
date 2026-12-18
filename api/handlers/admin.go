@@ -25,7 +25,7 @@ import (
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminHandler struct {
 	Renderer *render.Renderer
 	Admin    *services.AdminService
@@ -75,6 +75,7 @@ func (h *AdminHandler) page(w http.ResponseWriter, r *http.Request, acct domain.
 	} else {
 		data.AdminOverview = adminView(o, time.Now().In(h.Loc), h.Loc)
 	}
+	data.AdminOverview.Admins = h.Billing.AdminCount()
 	h.Renderer.OK(w, "admin", data)
 }
 
