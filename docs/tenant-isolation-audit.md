@@ -20,6 +20,7 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Billing webhook | Invalid signatures and replayed events cannot alter entitlements |
 | PDFs and media | Direct IDs cannot bypass workspace and role checks |
 | Mutations | Cross-origin requests and read-only accounts cannot mutate protected data |
+| Custom domains (pending, #1061) | PENDING: a second workspace cannot add or take over a hostname held by another (`ErrTaken`); removing frees it; `X-Forwarded-Host` never selects a shop; unknown, pending and removed hosts return 404; domain list, remove and status are scoped to the session's workspace. Test names to be recorded when #1053/#1056/#1057 land |
 
 Use two independent synthetic tenants, never production customer records. Assert both response denial and unchanged database state. Record test names and CI evidence for each row before closing #140. Route middleware alone does not prove repository isolation.
 
