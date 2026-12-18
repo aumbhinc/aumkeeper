@@ -34,6 +34,10 @@ type Router struct {
 	Location *time.Location
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+
+	// propose makes Route hand back a ToolCall for the invoice and profit
+	// intents instead of running them (see RouteProposal).
+	propose bool
 }
 
 // DefaultTimeout is how long the router waits for the model.
@@ -134,6 +138,9 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		if !actor.seesCost() {
 			return Result{Kind: KindDenied, Message: msgDeniedCost}
 		}
+		if rt.propose {
+			return proposeInvoice(a)
+		}
 		return rt.invoice(ctx, actor, a)
 	case IntentGrossProfit:
 		if !actor.seesCost() {
@@ -141,6 +148,9 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 		}
 		res := profitQuery(a.Period, now, loc)
 		if res.Kind == KindProfitQuery && rt.Profits != nil {
+			if rt.propose {
+				return proposeProfit(a.Period)
+			}
 			return rt.answerProfit(ctx, actor, res.Profit)
 		}
 		return res
@@ -171,15 +181,18 @@ type answer struct {
 		Payment  string `json:"payment"`
 	} `json:"sale"`
 	Invoice struct {
-		Supplier string `json:"supplier"`
-		Lines    []struct {
-			Description  string  `json:"description"`
-			Quantity     int     `json:"quantity"`
-			UnitCost     float64 `json:"unit_cost"`
-			UnitsPerCase int     `json:"units_per_case"`
-		} `json:"lines"`
+		Supplier string              `json:"supplier"`
+		Lines    []answerInvoiceLine `json:"lines"`
 	} `json:"invoice"`
 	Period string `json:"period"`
+}
+
+// answerInvoiceLine is one invoice line as the model reads it.
+type answerInvoiceLine struct {
+	Description  string  `json:"description"`
+	Quantity     int     `json:"quantity"`
+	UnitCost     float64 `json:"unit_cost"`
+	UnitsPerCase int     `json:"units_per_case"`
 }
 
 // Periods a profit question may cover.

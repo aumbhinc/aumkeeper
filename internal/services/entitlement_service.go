@@ -72,3 +72,29 @@ func (p AumPlans) AllowsAum(ctx context.Context, workspaceID int) (bool, error) 
 	}
 	return ent.Allows(domain.FeatureAum), nil
 }
+
+// CustomDomainPlans answers whether a workspace's plan includes its own
+// domain when there is no signed-in request: serving a custom domain and the
+// background domain checker ask it (#1069). Like AumPlans it reads the plan
+// fresh, treats a missing subscription row as the sign-up trial, and returns
+// other errors so callers fail closed.
+type CustomDomainPlans struct {
+	Subs SubscriptionReader
+	Ents *EntitlementService
+}
+
+// AllowsCustomDomain reports whether the workspace may use a custom domain now.
+func (p CustomDomainPlans) AllowsCustomDomain(ctx context.Context, workspaceID int) (bool, error) {
+	sub, err := p.Subs.Get(ctx, workspaceID)
+	if errors.Is(err, repository.ErrNotFound) {
+		sub = domain.Subscription{Status: domain.SubTrialing, Plan: "trial"}
+	} else if err != nil {
+		return false, err
+	}
+	ent, err := p.Ents.For(ctx, domain.Workspace{ID: workspaceID, Subscription: sub})
+	if err != nil {
+		return false, err
+	}
+	allowed, _ := domain.CustomDomainAllowed(ent.Tier)
+	return allowed, nil
+}

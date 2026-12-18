@@ -78,7 +78,7 @@ An independent review re-checked each of the 36 resolutions above against the ci
 - Email results recorded on #40 are now in [email-deliverability.md](../email-deliverability.md). Finding "email-deliverability.md: a procedure only" is **partly resolved**: DNS results recorded; inbox-placement tests and a working support mailbox still open.
 - Custom-domain tests and the #1058 review state are in [tenant-isolation-audit.md](../tenant-isolation-audit.md); still not a security sign-off.
 - Uptime probe cadence, the `FLY_API_TOKEN` double meaning, eight test-only variables, the cancellation behaviour (#730), the SSN columns and the public job summary of the restore drill are corrected in their documents.
-- New: [capability-register.md](../capability-register.md), [operational-state.md](../operational-state.md), [obligations-register.md](../obligations-register.md) and [clean-dawn-handover.md](../clean-dawn-handover.md).
+- New: [capability-register.md](../capability-register.md), [operational-state.md](../operational-state.md), [obligations-register.md](../obligations-register.md); [clean-dawn-handover.md](../clean-dawn-handover.md) (from #1074) gained the founder orders on record and the Google Docs planning proposal.
 
 Still open after this follow-up: the production evidence table, the restore drill (#46), inbox placement (#40), a tenant-isolation sign-off, counsel and the legal entity, the Aum Intelligence design approval, and a customer support procedure. Outside the documents: `.env.example` and the public footer (#1070), the dead launch-offer card in `api/templates/billing.html`, and the #979 description, which says merging opens Specialist orders although early access still blocks them.
 

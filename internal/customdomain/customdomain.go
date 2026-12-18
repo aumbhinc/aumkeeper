@@ -46,21 +46,26 @@ var (
 	ErrReserved = errors.New("customdomain: hostname belongs to AumKeeper")
 	ErrTaken    = errors.New("customdomain: hostname is connected to another shop")
 	ErrNotFound = errors.New("customdomain: not found")
+	// ErrLimit: the workspace already has a live domain (one per storefront).
+	ErrLimit = errors.New("customdomain: the plan's domain limit is reached")
 )
 
 // Store persists domains. Every method except ActiveSlug and DueForCheck is
 // scoped to a workspace. Implemented in internal/repository (#1053).
 type Store interface {
 	// Add saves hostname as pending for workspaceID. ErrTaken if another
-	// workspace holds it in any status other than removed.
+	// workspace has proven it (verified or active); ErrLimit if workspaceID
+	// already has a different live domain. Pending claims never block.
 	Add(ctx context.Context, workspaceID int, hostname, verifyToken string) (Domain, error)
 	ListForWorkspace(ctx context.Context, workspaceID int) ([]Domain, error)
 	// Remove marks the domain removed. ErrNotFound if it is not workspaceID's.
 	Remove(ctx context.Context, workspaceID int, id int64) error
 	// DueForCheck returns pending and verified domains not checked in the
-	// last minute, and active domains not checked in the last day.
+	// last minute, and active domains not checked in the last hour.
 	DueForCheck(ctx context.Context, limit int) ([]Domain, error)
 	// SetStatus records a check result and sets LastCheckedAt to now.
+	// ErrTaken if moving to verified or active would hold a hostname another
+	// workspace has already proven.
 	SetStatus(ctx context.Context, id int64, s Status, flyCertID, lastError string) error
 	// ActiveSlug returns the enabled storefront slug served at hostname.
 	ActiveSlug(ctx context.Context, hostname string) (slug string, ok bool, err error)

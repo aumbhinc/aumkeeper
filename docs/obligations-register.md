@@ -10,6 +10,8 @@
 
 Nothing here was changed on GitHub. Every "suggested action" below is for the engineering commander or the founder to take.
 
+> **Update, 18 Dec 2026 about 05:40Z:** release train 9 (#1075) merged after this was written. #1072, #1070, #864, #996 and #1074 are now on `main`; their deploy was not checked here. Rows that cite them as open or under implementation are one step behind.
+
 ## 1. Summary counts
 
 | Item | Count |

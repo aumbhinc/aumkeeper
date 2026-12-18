@@ -8,6 +8,8 @@
 | **Last verified** | 2026-12-18 |
 | **Sources** | `cmd/myapp/main.go` route registrations at `59b8c84` (cited below as `main.go:N`); the `internal/`, `api/handlers/` and `db/migrations/` trees; `.github/workflows/`; open milestones and open issues and pull requests read through the GitHub API on 18 Dec; all 339 comments on #776 (the dispatch ledger) read on 18 Dec; GitHub Actions run history for `main`; `AGENTS.md`; `docs/rewards/README.md`. |
 
+> **Update, 18 Dec 2026 about 05:40Z:** release train 9 (#1075) merged after this was written. #1072, #1070, #864, #996 and #1074 are now on `main`; their deploy was not checked here. Rows that cite them as open or under implementation are one step behind.
+
 ## How to read this
 
 Each capability has exactly one of seven statuses, taken from evidence only. When the evidence is incomplete the lower status is used and the gap is named.

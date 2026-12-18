@@ -1,127 +1,105 @@
 # Clean Dawn handover
 
-| | |
+Founder Executive Order 016 (issue #1048). One page for whoever commands engineering next: where things are, how work reaches production, what is held and what is still owed. It points to the authoritative record instead of copying it. Written 18 Dec 2026.
+
+## Where the truth lives
+
+| What | Where |
 |---|---|
-| **Purpose** | One place a new engineer or session starts: where AumKeeper stands, who decides what, which document is authoritative for each subject, what is owed, and how work moves to user-driven engineering and Google Docs-based strategic planning. It points at the authoritative documents instead of copying them. |
-| **Asked for by** | Founder Executive Order 016, Operation Clean Dawn (#1048, deliverable `docs/clean-dawn-handover.md`), and Founder Executive Order 020, Operation Aum Memory (17 Dec 2026, 23:16 CT), priorities 8 and 9. |
-| **Owner** | Founder. Maintained by documentation sessions under #1046; the EO 016 Session 0 (#1048) may extend it. |
-| **Status** | Draft. Evidence as of 18 Dec 2026, about 05:30Z. |
-| **Last verified** | 2026-12-18 |
-| **Sources** | `main` at `59b8c84` (#1071), PR #1072 at `6d7e759`, issues #776, #1046, #1048, #1073, GitHub milestones, issues, pull requests and Actions history (REST API, read-only), and the documents linked below. No production host, Fly, Stripe or DNS account was reached. |
+| The code and the technical record | This repository. [README.md](README.md) is the index of documents and says which one is authoritative for each subject |
+| What is in production now, who holds the release lock, every merge and deploy | Issue #776, the ledger. It changes with every release, so nothing here repeats it |
+| How sessions work: claims, branches, checks, who merges | [AGENTS.md](../AGENTS.md) |
+| Actions only the founder can take | Issue #1073, the one founder checklist |
+| What the documentation still gets wrong or lacks | [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md) |
+| What each capability has reached: planned, implemented, deployed, verified, customer accepted | [capability-register.md](capability-register.md) |
+| What is verified in production for infrastructure, security and money policy; open founder decisions | [operational-state.md](operational-state.md) |
+| Milestones, open issues and pull requests reconciled: waiting for a production check, likely done, duplicates | [obligations-register.md](obligations-register.md) |
+| Variables, roles, local setup | [environment-variables.md](environment-variables.md), [roles.md](roles.md), [development.md](development.md) |
 
-## 1. Where AumKeeper stands (18 Dec 2026)
+## How work reaches production
 
-- **Code and deploys.** Every commit on `main` up to `db0de92` is in production (deploy run 50221440385, smoke check passed). `59b8c84` (#1071, custom domain hardening, switch off) was deploying at about 05:17Z. Release Train 9 (#1072, #1070, #864, #996) waits for the custom-domain session's unlock on #776.
-- **Selling.** Nothing can be ordered. Early access is a code constant (`internal/domain/early_access.go:6`): every business gets the Intelligent tier free and every new order and checkout is refused (`api/handlers/billing.go:103`). Specialist is also "Coming soon" (`internal/domain/subscription.go:237`). Ending early access needs a code change and a deploy.
-- **Prices.** Free $0, Intelligent $69 a month, Specialist $690 a week per location. One plan table: [production-configuration.md](production-configuration.md#approved-saas-catalog). Earlier $500 records are kept there as price history.
-- **Customers.** No capability is customer accepted. Every store in production is a development, demonstration or test store (EO 016). No payment is verified. See [capability-register.md](capability-register.md).
-- **Company identity.** No document or page may name an incorporated company or a governing state until a registration is verified (Order 019). The legal drafts carry placeholders; the public footer is corrected by #1070.
-- **Production evidence.** The deploy smoke check verifies readiness, the home page, the sign-in form and one features page. Signed-in checks are unverified on every deploy (no `SMOKE_SESSION`, #613). The restore drill (#46) has never run. Staging has never run. See [operational-state.md](operational-state.md).
+1. A session claims an issue, works on `claude/<issue>-<slug>` and opens a pull request. CI is the build and test environment when a session has no toolchain.
+2. The merge executor reads the diff, then puts several green pull requests on a release train: each is merged at its exact head onto a train branch, with nothing edited by hand there. One CI run covers the combination.
+3. One merge to `main` deploys to production. The deploy runs the smoke check and rolls back by itself if it fails ([deploy-smoke.md](deploy-smoke.md)).
+4. Only one session integrates and deploys at a time: `LOCK` and `UNLOCK` on #776.
+5. A migration that changes an existing money table waits until a database restore has been rehearsed ([database-recovery.md](database-recovery.md), issue #46).
 
-## 2. Who decides what
+An issue has four separate states: merged, deployed, verified (by test, or on production) and accepted by a customer. An issue that a merge closed gets a status table saying which of these hold, or is reopened with the exact check still owed (Founder Executive Order 016-B).
 
-| Area | Who | Source |
-|---|---|---|
-| Strategy, prices, legal entity, customers, money, production data removal | Founder | Founder executive orders; [AGENTS.md](../AGENTS.md) |
-| Core engineering, merge queue, release trains, production deploys | Fable (engineering commander) | Orders 018 and 019, recorded on #776 |
-| Custom domains (D08, epic #1061), until finished, blocked or handed back | Claude Pro session, with its own merge and deploy lock | Orders 018, 018-A, 018-B, confirmed by 019 |
-| Institutional research, documentation, reconciliation, handover preparation | Claude Duet documentation workstream | Order 020 |
-| Integration and deployment | One lock at a time, taken and released on #776 | Order 019 |
+## Who commands what
 
-### Founder executive orders on record
+- Fable commands engineering: priorities, issues, sessions, merges, deploys and rollback.
+- The Claude Pro session has independent authority for custom domains (D08, epic #1061) until that work is finished, blocked or handed back (Orders 018 and 019).
+- The founder keeps: ownership and banking, new spending, legal and regulatory commitments, prices, turning on automated charges, irreversible removal of customer data, and the delegation itself.
 
-Kept as history; a later order supersedes an earlier one only where they conflict. Dates are US Central.
+## What is held, and why
+
+- Pull requests that change existing money tables: held for the restore rehearsal (#46). The workflow for it is on `main`; running it is a founder step.
+- Anything that needs a price, legal, DNS or account decision: listed on #1073.
+- Removal of the existing stores: [clean-slate.md](clean-slate.md). Nothing is removed until its six conditions are recorded on #1048. The code has no operator removal path: a business can be deleted only by its own owner, signed in. How the existing stores are removed is therefore a founder decision that is still open.
+
+## What production still owes
+
+Sessions cannot sign in to production. They see deploy logs, the smoke check and public pages. Every issue that is deployed but not checked signed in says so in its last status comment and names the check. Search the open issues for "not verified on production". A `SMOKE_SESSION` secret or a person closes them (#1073).
+
+## Sessions and intake from here on (Order 016)
+
+- Session 0 is this handover. Session 1 is Product Command. From Session 2 on, each session works one identified issue.
+- New work starts from a real user's problem, a problem observed at a business, or a verified defect, filed through the feedback form in `.github/ISSUE_TEMPLATE/customer-feedback.yml`. Security, reliability and infrastructure work is always in scope.
+- No further speculative feature work (Order 016-B).
+
+## Environments and the commercial baseline
+
+- Development, staging ([staging.md](staging.md)) and production stay apart. No demonstration or test store is created in production.
+- Every store in production today is a development, demonstration or test store (Orders 016 and 019). None is counted as a customer, and an unpaid invoice is not revenue.
+- Prices: the plan table in [production-configuration.md](production-configuration.md). Automated card billing is off until the founder turns it on.
+
+## What could not be reached
+
+- Other chat sessions and anything they did not push. Their work was recovered from pushed branches and from #776 only. No session posted a handover on #1046 or #1048.
+- The first documentation session (#1046) left no branch and no checkpoint; the audit was restarted on 18 Dec 2026.
+- Planning documents outside the repository: the Google Drive connected to the commander's session held no engineering planning document on 18 Dec 2026. If planning lives in another account, link it from this page.
+- Production data: no session has read it. The inventory in [clean-slate.md](clean-slate.md) has not been run.
+
+## Founder executive orders on record
+
+Added by Operation Aum Memory (Founder Executive Order 020). Kept as history: a later order supersedes an earlier one only where they conflict. Dates are US Central. The full text of orders given only in chat is not in the repository.
 
 | Order | Name | Date | Where | Still owed |
 |---|---|---|---|---|
-| 015 | Zero Backlog | before 17 Dec 2026, 15:51 | #776 | A disposition for every open issue; no register exists yet ([obligations-register.md](obligations-register.md)) |
+| 015 | Zero Backlog | before 17 Dec 2026, 15:51 | #776 | A disposition for every open issue; no register yet ([obligations-register.md](obligations-register.md)) |
 | 015-A | Operation Institutional Memory | 17 Dec 2026, 15:51 | #1046 | Architecture and dependency maps, an archive of superseded orders, the 7 open audit findings |
-| 016 | Operation Clean Dawn | 17 Dec 2026, 16:03 | #1048 | See section 4 |
+| 016, 016-B | Operation Clean Dawn | 17 Dec 2026, 16:03 | #1048 | See "Transition certification" |
 | 018, 018-A, 018-B | Operation Aum Domain | 17 Dec 2026, 21:10 and 22:55 | #776, epic #1061 | #1058 sign-off, #1059 staging proof, #1060 founder token and test domain |
-| 019 | Authority, company identity, Specialist per location | 17 Dec 2026, 22:48 | #776 (Fable, 05:07Z 18 Dec) | #1070 and #1072 merged in Train 9 |
-| 020 | Operation Aum Memory | 17 Dec 2026, 23:16 | Founder chat; this document | This pull request and its remaining items |
+| 019 | Authority, company identity, Specialist per location | 17 Dec 2026, 22:48 | #776 | Done in release train 9 (#1070, #1072) |
+| 020 | Operation Aum Memory | 17 Dec 2026, 23:16 | Founder chat; #1076 | Registers above; the items in [operational-state.md](operational-state.md) |
 
-The text of orders given only in chat is not in the repository. Section 6 proposes where they are archived.
+## Strategic planning in Google Docs (proposal for the founder)
 
-## 3. Authoritative documents
+#1046 sets the split: the repository is the technical record and Google Drive is the executive headquarters. Proposed:
 
-[docs/README.md](README.md) is the index: one row per subject and the document that decides it. Start with:
-
-- [AGENTS.md](../AGENTS.md): working rules, merge authority, pre-push checks, prices as decided.
-- [capability-register.md](capability-register.md): what AumKeeper does, with one of seven statuses per capability, from evidence only.
-- [operational-state.md](operational-state.md): infrastructure, security and money policy as evidenced, open discrepancies and founder decisions.
-- [obligations-register.md](obligations-register.md): milestones, open issues and pull requests reconciled; founder actions; likely-done issues; duplicates.
-- [development.md](development.md), [environment-variables.md](environment-variables.md), [roles.md](roles.md): build, configure and authorize.
-- [deploy-smoke.md](deploy-smoke.md), [incident-playbook.md](incident-playbook.md), [database-recovery.md](database-recovery.md), [migrations.md](migrations.md), [staging.md](staging.md): operate and recover.
-- [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md): the 36 findings and how each was resolved.
-
-## 4. Operation Clean Dawn status (#1048)
-
-**Clean slate safety line (Article IV).** No production store may be removed until every item holds. As of 18 Dec 2026 none is evidenced:
-
-| Condition | Status |
+| Google Docs (private) | Repository (public) |
 |---|---|
-| Production inventory per business, counts only | Not done: `db/maintenance/clean_slate_inventory.sql` does not exist |
-| Current backup verified | Daily snapshots last confirmed 10 Dec 2026 (#46) |
-| Pre-cleanup backup taken, identifier and time recorded | Not done |
-| Restore demonstrated in an isolated copy (#46, #1041) | Not done: the restore drill workflow has 0 runs |
-| Records that must be kept identified and retained | Not done; SSN values must not be deleted until legal, payroll and retention requirements are verified (#156) |
-| Final removal list confirmed in the founder's own words | Not done |
-
-**Session 0 deliverables (#1048).**
-
-| Deliverable | Status |
-|---|---|
-| `docs/clean-dawn-handover.md` | This document (draft) |
-| `db/maintenance/clean_slate_inventory.sql` | Not started |
-| Clean-slate removal procedure rehearsed on a local copy | Not started |
-| Issue form for user-driven work (Article IX) | Not started; proposed in section 5 |
-| `AGENTS.md`: session model and environment rules | Not started |
-| Transition certification table | Section 8 |
-
-## 5. Transition to user-driven engineering
-
-Proposed for founder approval; nothing here changes merge authority.
-
-1. **One intake.** Work starts only from a real user problem, a verified defect or an authorized obligation (EO 016 Article IX), filed through one issue form. The form asks: who hit it (role, never a name), what they tried, what happened, evidence, and whether money or data is at risk.
-2. **Session model (EO 016).** Session 0 handover; Session 1 Product Command (triage and priorities); Session 2 onward, one identified issue each.
-3. **Triage.** Each new issue gets one disposition within a day: do now, schedule (milestone), needs founder, duplicate of #N, or won't do. The same dispositions apply to the existing backlog ([obligations-register.md](obligations-register.md) lists 15 issues waiting only for a production check, 9 likely done and 14 duplicate groups).
-4. **Documentation with each change.** A pull request that changes behaviour updates the authoritative document in the same pull request (#1046 rule) and moves the capability's row in [capability-register.md](capability-register.md).
-5. **Truthful baseline.** Development stores are not customers; unpaid invoices are not revenue; "deployed" is not "verified".
-
-## 6. Transition to Google Docs-based strategic planning
-
-#1046 sets the split: the repository is the technical record; Google Drive is the executive and institutional knowledge headquarters. Proposed for founder approval:
-
-| Kept in Google Docs (private) | Kept in the repository (public) |
-|---|---|
-| Strategy and plans: the 100-paying-businesses goal, sequencing, budgets | What the code does, how to build, deploy, operate and recover it |
-| Founder executive orders, full text, including chat-only orders | The order number and date, and the rule it set, where engineering needs it |
-| Commercial policy drafts, pricing reasoning, prospect lists | The decided prices and plan rules (one plan table) |
+| Strategy, sequencing and budgets toward 100 paying businesses | What the code does; how to build, deploy, operate and recover it |
+| Full text of founder executive orders, including chat-only ones | Order number, date and the rule engineering needs |
+| Pricing reasoning, commercial drafts, prospect lists | Decided prices: one plan table |
 | Legal entity, counsel notes, contracts | Placeholders until a decision is verified and public |
-| Founder decision log | Issue numbers that record each decision |
+| Founder decision log | The issue number that records each decision |
 
-Rules: nothing private moves into the repository (it is public); repository documents cite decisions by issue number, never by Drive link; each strategic Google Doc carries the same header as repository documents (purpose, owner, status, last verified, sources). On 18 Dec 2026 the connected Drive held no AumKeeper headquarters folder, so the documents above are not yet created.
+Rules: nothing private moves into the repository; repository documents cite decisions by issue number, never by a Drive link; each planning document carries the same header as repository documents (purpose, owner, status, last verified, sources). No such Google Docs exist yet.
 
-## 7. Duplicated, obsolete and contradictory documentation
+## Transition certification
 
-- **Resolved by #1072**: the plan table, merge-authority statements, rollback commands, staging drill, email setup and the repository docs list now have one home each, linked from the others.
-- **Historical, keep as is**: [project-workspaces-audit.md](project-workspaces-audit.md), [register-audit.md](register-audit.md), [us-regional-retail-verification.md](us-regional-retail-verification.md) and `audits/537` to `audits/567` are pinned to old commits. They are evidence, not current state.
-- **Still contradictory, outside documents**: `.env.example` (Standard, $500) until #1070 merges; the unused launch-offer card in `api/templates/billing.html` (dead code); six open issue bodies with the $500 price; open issues contradicted by founder decisions (#322 Shopify pilot, #156 SSN key rotation, #615 freeze). Details in [obligations-register.md](obligations-register.md) and [operational-state.md](operational-state.md).
-- **Overlapping, should be merged**: the release gates in [commercial-release-gate.md](commercial-release-gate.md) and five release-gate issues (#47, #117, #145, #151, #871).
-
-## 8. Transition certification
-
-| Item | Evidence | Status |
+| Item (Order 016) | Evidence | State |
 |---|---|---|
-| Documentation audit findings resolved | [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md) | 29 of 36 resolved by #1072; follow-up in this pull request; 7 wait on founder actions |
-| One authoritative document per subject | [README.md](README.md) | Done for every subject listed; support procedure missing |
-| Capability register with seven statuses | [capability-register.md](capability-register.md) | Draft, 62 rows, 0 customer accepted |
-| Obligations reconciled | [obligations-register.md](obligations-register.md) | Draft; no issue was closed or changed |
-| Prices consistent at $690 Specialist | Plan table; `subscription.go` | Docs and code consistent; `.env.example` after #1070 |
-| No unsupported incorporation statement | Legal drafts; footer | Docs done in #1072; footer after #1070 |
-| Restore demonstrated | #46 | Not evidenced |
-| Signed-in production checks | #613 | Not evidenced |
-| Clean slate | #1048 Article IV | Not started; safety line not met |
-| Architecture and dependency maps | none | Not done |
-| Archive of superseded orders | Section 2 (index only) | Partial; full texts belong in Google Docs |
+| Index of authoritative documents | `docs/README.md` | done |
+| Documentation findings resolved | `docs/audits/1046-documentation-audit.md`: 29 of 36; the other 7 wait on the founder (#1073) | partly |
+| Capability register with seven statuses | [capability-register.md](capability-register.md): 62 capabilities, 0 customer accepted | draft (Order 020) |
+| Read-only production inventory | `db/maintenance/clean_slate_inventory.sql`, checked by `db/clean_slate_inventory_test.go` | written; not run on production |
+| Removal procedure | [clean-slate.md](clean-slate.md) | written; rehearsed only by the existing deletion tests, not on a restored copy |
+| Restore demonstrated in an isolated copy | none yet | not evidenced (#46) |
+| Founder-only actions in one list | Issue #1073 | done |
+| Intake form for user-driven work | `.github/ISSUE_TEMPLATE/customer-feedback.yml` | done |
+| Session model and environment rules in `AGENTS.md` | `AGENTS.md`, "Sessions and usage" | done |
+| Handover from every engineering session | none received | not evidenced |
+| Final removal list confirmed by the founder | none | not evidenced (#1048) |
