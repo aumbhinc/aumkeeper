@@ -1,0 +1,52 @@
+{{ define "pickup_review" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.review-list{list-style:none;padding:0;margin:0}
+.review-list li{padding:16px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.review-list p{margin:6px 0}
+.review-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.review-head h3{margin:0;font-size:17px}
+.review-head a,.review-links a{color:var(--action)}
+.review-when{font-size:14px;color:var(--text-muted)}
+.review-links{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px}
+.review-links a{min-height:44px;display:inline-flex;align-items:center}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "orders" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+<main class="page wide">
+  <a class="back-link" href="/orders/pickups">Pickup queue</a>
+  <section class="card" aria-labelledby="review-heading">
+    <h1 id="review-heading">Pickup order check</h1>
+    <p>Online pickup orders from the last {{ .PickupReview.Days }} days where the stock, the payment or the order status don't match. This page only shows them. It never marks anything paid or changes stock.</p>
+    {{ with .PickupReview.Error }}<p role="alert">{{ . }}</p>{{ end }}
+    {{ if .PickupReview.Rows }}
+    <ul class="review-list" aria-label="Orders to check">
+      {{ range .PickupReview.Rows }}
+      <li id="check-{{ .OrderID }}">
+        <div class="review-head">
+          <h3><a href="/orders?id={{ .OrderID }}">{{ .Code }}</a></h3>
+          <span class="review-when">Placed {{ .Placed }}</span>
+        </div>
+        <p><strong>{{ .Problem }}</strong></p>
+        <p>{{ .Next }}</p>
+        <div class="review-links">
+          <a href="/orders/{{ .OrderID }}/timeline">Order history</a>
+          {{ if .InvoiceID }}<a href="/invoices?id={{ .InvoiceID }}">Invoice</a>{{ end }}
+        </div>
+      </li>
+      {{ end }}
+    </ul>
+    {{ if .PickupReview.Truncated }}<p>Only the newest orders are shown. Fix these and check again to see the rest.</p>{{ end }}
+    {{ else if not .PickupReview.Error }}
+    <p role="status"><strong>Nothing to check.</strong> Stock, payments and order status agree for every online pickup order from the last {{ .PickupReview.Days }} days.</p>
+    {{ end }}
+  </section>
+</main>
+</body>
+</html>
+{{ end }}

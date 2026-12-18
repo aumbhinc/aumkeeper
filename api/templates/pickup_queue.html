@@ -32,6 +32,7 @@
   <div class="pickup-sections">
     <section class="card" aria-labelledby="pickup-heading">
       <h1 id="pickup-heading">Pickup queue</h1>
+      <p><a href="/orders/pickups/review">Check stock and payment records</a></p>
       {{ with .PickupQueue.Error }}<p role="alert">{{ . }}</p>{{ end }}
       {{ with .PickupQueue.Notice }}<p role="status">{{ . }}</p>{{ end }}
       {{ with .PickupQueue.Active }}
