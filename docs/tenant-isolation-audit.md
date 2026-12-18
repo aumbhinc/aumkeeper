@@ -13,11 +13,14 @@ Tracking: #140. Status: initial route inventory only; not a security signoff.
 | Tenant A vs B | A cannot read, edit, delete or export B records using guessed IDs |
 | Staff roles | Staff cannot manage billing, roles, sensitive costs or payroll without permission |
 | Public commerce | Disabled storefronts and unpublished products cannot be accessed; cart cannot cross tenants |
+| Store Studio drafts | A draft is keyed by the session's workspace only; it is never shown on the live store or to another workspace until published (`TestStudioDraftIsPrivateAndValidated`) |
+| Store Studio publishing | Publish binds to the reviewed draft revision; versions and rollback are scoped to the session's workspace; publish and rollback never change products, stock or orders (`TestStorefrontPublishAndRollback`) |
 | Sessions and invites | Expired/replayed tokens and unauthorized workspace switching fail closed |
 | Platform admin | Ordinary tenant owners cannot access platform administration or CSV exports |
 | Billing webhook | Invalid signatures and replayed events cannot alter entitlements |
 | PDFs and media | Direct IDs cannot bypass workspace and role checks |
 | Mutations | Cross-origin requests and read-only accounts cannot mutate protected data |
+| Custom domains (pending, #1061) | PENDING: a second workspace cannot add or take over a hostname held by another (`ErrTaken`); removing frees it; `X-Forwarded-Host` never selects a shop; unknown, pending and removed hosts return 404; domain list, remove and status are scoped to the session's workspace. Test names to be recorded when #1053/#1056/#1057 land |
 
 Use two independent synthetic tenants, never production customer records. Assert both response denial and unchanged database state. Record test names and CI evidence for each row before closing #140. Route middleware alone does not prove repository isolation.
 
@@ -34,6 +37,7 @@ Roles: **Owner**, **Admin** and **Member** of business A; **PIN**, a staff membe
 | `/timesheet`, `?format=csv` (hours, no pay) | 200 | 200 | 200 | → My day | — |
 | `/timesheet/review`, `/staff/review` | 200 | 200 | 403 | → My day | — |
 | `/cash-drawer` | 200 | 200 | 403 | → My day | — |
+| `/cash-opening` | 200 | 200 (view only; confirming is 403) | 403 | → My day | — |
 | `/data` | 200 | 200 | 200 | → My day | — |
 | `/data/export.zip` | 200 | 200 | 403 | → My day | own data only (`TestExportAndDeleteBusiness`) |
 | `/data/audit` | 200 | 403 | 403 | → My day | — |
@@ -75,6 +79,8 @@ Work that runs without a request reads the person's role when it runs, not when 
 | Aum sale drafts waiting for approval | the approver; their role is reread inside the sale's transaction | refused; a draft whose author lost access can still be cancelled | `TestAssistantSaleDrafts` ("approval is bound to the person and their current role") |
 | Aum delegated actions | the stored role decides, not the session; an allowance given earlier is not replayed | denied | `TestDelegationDecideChecksStoredRole`, `TestAuthorizePreflightFailureAfterAllowedKey` |
 | Sale reversals | the role is reread and locked in the reversal's transaction | refused (`ErrReversalRole`) | `TestSaleReversalReconcilesFullRefund` (someone who is not an owner or admin there) |
+| Aum objectives (#641) | the person who submitted it; role reread by the executor at every step, plan checked before every step | the next step is refused; an objective whose plan ended stops | `TestRemovedMemberStopsAtTheNextStep`, `TestPlanCheckedWhenEachStepRuns`, `TestAumObjectivesOverHTTP` |
+| Aum business memory (#642) | shared memory: owners and admins write, every member reads; private memory: only its person, owners included; role reread on every call | access ends at once; a removed person's private memories stay unreadable until they are re-added or erased (`ForgetPerson`) | `TestMemoryCrossTenantIsolation`, `TestMemoryPrivateToPerson`, `TestMemoryRoles`, `TestAumMemoryOverHTTP` |
 | Trial emails, reply-to on invoice reminders | the person who created the business (the owner, who can't be demoted or removed) | not affected by role changes | — |
 | Pickup store alert | the store's contact email, else the owner, fixed when the order is placed | not affected by role changes | `TestPickupMailQueue` |
 
@@ -95,6 +101,9 @@ There are no passwords. The one-time email link is how people sign in and how th
 | Signing out | deletes that session on the server; other devices stay signed in | `TestSignInLinksAndSessions` |
 | Removal from a business, or deleting it | ends that person's sessions there (#707) | `session_business_pin_test.go` |
 | An invitation | works once, before it expires; racing devices add the person once; someone who already has a business is refused and the invitation stays open | `TestInviteLinkExpiryAndRace`, `TestTeamInvitations` |
+| A page left open after the session moved to another business | its writes are refused with 409 and nothing is saved: POST forms carry a hidden `_business` field and script writes an `X-AumKeeper-Business` header, both naming the business the page was rendered for (#841) | `TestBusinessBindingStopsBlankFormsCrossingBusinesses`, `TestOtherBusiness`, `TestBindForms` |
 | A store PIN session | ends after 2 idle minutes, on Done, or when the PIN or device is removed; reaches only My day, the person's own tasks and today's checklists | `TestStoreLogin`, `TestRoleMatrix` |
 
-Known limits: there is no "sign out of all devices" yet (#468). Accepting an invitation adds the membership first and creates the session in a second step. If that step fails, the person is a member and signs in by email.
+Known limits: there is no "sign out of all devices" yet (#468).
+
+Business binding, transition (#841): a write that names no business is let through and saves into the session's business, as before. That keeps pages opened before the deploy working, and posts that don't come from a rendered page (for example the store PIN pad before sign-in) are unaffected. Once one login can switch businesses (#468), a write with no binding from a signed-in page should be refused with a "reload the page" message; make that change with the switcher. Accepting an invitation adds the membership first and creates the session in a second step. If that step fails, the person is a member and signs in by email.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
@@ -48,6 +49,7 @@ func photoFields(raw string) (map[string]string, error) {
 }
 
 func (c *Claude) ProductPhoto(ctx context.Context, img domain.ProductImage) (map[string]string, error) {
+	ctx = aispend.WithFeature(ctx, "product_photo")
 	props := map[string]any{}
 	required := []string{}
 	for k := range photoLimits {
@@ -61,7 +63,7 @@ func (c *Claude) ProductPhoto(ctx context.Context, img domain.ProductImage) (map
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{MediaType: anthropic.BetaBase64ImageSourceMediaType(img.ContentType), Data: base64.StdEncoding.EncodeToString(img.Data)}), anthropic.NewBetaTextBlock("Draft product details from this photo."))},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonEndTurn {
 		for _, block := range resp.Content {

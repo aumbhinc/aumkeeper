@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
@@ -21,6 +22,11 @@ func WithAccount(ctx context.Context, acct domain.Account) context.Context {
 		zone = acct.Workspace.TimeZone
 	}
 	ctx = domain.WithAuditActor(ctx, domain.AuditActor{UserID: acct.User.ID})
+	if acct.Workspace != nil {
+		// Model calls made for this request count against this business's
+		// AI allowance (#905).
+		ctx = aispend.WithWorkspace(ctx, *acct.Workspace)
+	}
 	return config.WithBusinessLocation(context.WithValue(ctx, accountKey{}, acct), zone)
 }
 
@@ -49,9 +55,13 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A PIN sign-in on a store device, already checked and limited to
 		// store routes by StoreSessions.
-		if _, ok := storeAccountFrom(r); ok {
+		if store, ok := storeAccountFrom(r); ok {
 			w.Header().Set("Cache-Control", "private, no-store")
-			next.ServeHTTP(w, r)
+			if store.Workspace == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			boundToSession(w, r, store.Workspace.ID, func() { next.ServeHTTP(w, r) })
 			return
 		}
 		c, err := r.Cookie(SessionCookie)
@@ -60,6 +70,11 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			return
 		}
 		acct, err := svc.Account(r.Context(), c.Value)
+		if errors.Is(err, services.ErrSecondFactorNeeded) {
+			// The email link was used; the authenticator code is next.
+			http.Redirect(w, r, TwoFactorCodePath, http.StatusSeeOther)
+			return
+		}
 		if errors.Is(err, services.ErrNotSignedIn) {
 			homeWith(w, r, "signin")
 			return
@@ -76,6 +91,17 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			http.Redirect(w, r, "/onboarding", http.StatusSeeOther)
 			return
 		}
+		// The business requires two-factor of its owner and admins (#468):
+		// until this person sets it up, only the setup pages open.
+		if acct.NeedsTwoFactorSetup() && !twoFactorSetupExempt(r.URL.Path) {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				http.Redirect(w, r, TwoFactorSettingsPath, http.StatusSeeOther)
+				return
+			}
+			http.Error(w, "Your business requires two-factor sign-in. Set it up at "+TwoFactorSettingsPath+" first. Nothing was saved.", http.StatusForbidden)
+			return
+		}
 		// Keep regularly used sessions alive (writes about once a month).
 		if err := svc.RenewSession(r.Context(), c.Value); err != nil {
 			log.Println("⚠️ session renew error:", err)
@@ -83,7 +109,10 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		// Pages with staff data must not be cached by shared caches or
 		// kept after sign-out.
 		w.Header().Set("Cache-Control", "private, no-store")
-		next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+		// A page rendered for another business saves nothing here (#841).
+		boundToSession(w, r, acct.Workspace.ID, func() {
+			next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
+		})
 	})
 }
 

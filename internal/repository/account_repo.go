@@ -275,6 +275,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		subStatus, subPlan                  *string
 		subTrialEnds                        *time.Time
 		pinned                              *int
+		wsRequire2FA                        *bool
 	)
 	// A session stays with the business it first opened (#547): once
 	// pinned, only that membership counts, and the session ends if the
@@ -287,7 +288,9 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		       -- A workspace with no subscription row (should not happen)
 		       -- is treated as on a trial from when it was created.
 		       COALESCE(sub.trial_ends_at, w.created_at + $3::interval),
-		       s.workspace_id
+		       s.workspace_id, w.require_two_factor,
+		       s.second_factor_pending,
+		       EXISTS (SELECT 1 FROM user_two_factor tf WHERE tf.user_id = u.id AND tf.enabled_at IS NOT NULL)
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN LATERAL (
@@ -304,7 +307,8 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsBy, &wsAt,
 		&a.Role,
 		&subStatus, &subPlan, &subTrialEnds,
-		&pinned,
+		&pinned, &wsRequire2FA,
+		&a.SecondFactorPending, &a.TwoFactorOn,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, ErrNotFound
@@ -317,6 +321,9 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 			ID: *wsID, Name: *wsName, Industry: *wsInd, TeamSize: *wsSize,
 			State: *wsSt, TimeZone: *wsZone, CreatedAt: *wsAt,
 		}
+		if wsRequire2FA != nil {
+			ws.RequireTwoFactor = *wsRequire2FA
+		}
 		if wsBy != nil {
 			ws.CreatedBy = *wsBy
 		}
@@ -328,7 +335,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 			ws.Subscription.TrialEndsAt = *subTrialEnds
 		}
 		a.Workspace = &ws
-		if pinned == nil {
+		if pinned == nil && !a.SecondFactorPending {
 			// First use with a business: pin it. A failed write only means
 			// it is pinned on the next request instead, so it doesn't fail
 			// this one.

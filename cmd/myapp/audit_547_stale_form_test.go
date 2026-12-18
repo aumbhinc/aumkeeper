@@ -91,11 +91,17 @@ func TestAudit547StaleFormAfterSessionMoves(t *testing.T) {
 	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
 	jar := &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: tokenA}}
 
+	now := time.Now().UTC()
+	ledgerPath := "/ledger?from=" + now.AddDate(0, 0, -2).Format(time.DateOnly) + "&to=" + now.AddDate(0, 0, 2).Format(time.DateOnly)
+
 	// Business A's forms, rendered while the browser is signed in as A.
 	for path, want := range map[string]string{
 		"/customers/" + itoa(custA.ID) + "/edit": "Alpha",
 		"/products/" + itoa(prodA.ID):            `action="/products/` + itoa(prodA.ID) + `/stock"`,
-		"/ledger":                                `action="/ledger/` + itoa(ledgerA) + `/delete"`,
+		// Explicit range around today: the entry is dated with the
+		// database's UTC CURRENT_DATE, while /ledger defaults to month to
+		// date in store time, which hides it each evening and on the 1st.
+		ledgerPath: `action="/ledger/` + itoa(ledgerA) + `/delete"`,
 	} {
 		if body := jar.page(path); !strings.Contains(body, want) {
 			t.Fatalf("A's form %s does not carry %q", path, want)
@@ -123,7 +129,7 @@ func TestAudit547StaleFormAfterSessionMoves(t *testing.T) {
 
 	customerEdit := url.Values{"firstName": {"Edited"}, "lastName": {"ByStaleForm"}, "status": {domain.CustomerActive}}
 	stockCut := url.Values{"reason": {domain.StockCounted}, "quantity": {"3"}}
-	payment := url.Values{"amount": {"1.00"}, "method": {"cash"}}
+	payment := url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {"audit-547-stale-payment"}}
 	order := url.Values{"customer": {itoa(custA.ID)}, "orderDate": {"2026-12-06"}, "product": {itoa(prodA.ID), ""}, "quantity": {"2", ""}}
 	posts := []struct {
 		name, path string

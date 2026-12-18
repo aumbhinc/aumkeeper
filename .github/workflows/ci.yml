@@ -45,6 +45,9 @@ jobs:
       - name: Test (includes automatic-migration test)
         run: go test -p 1 -race -count=1 ./...
 
+      - name: Golden path timing (sign-up to first sale)
+        run: go test -count=1 -run '^TestGoldenPathSignupToFirstSale$' -v ./cmd/myapp
+
       - name: Build
         run: go build -o /dev/null ./cmd/myapp
 
@@ -64,6 +67,7 @@ jobs:
     secrets:
       fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
       smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}
+      smoke-admin-session: ${{ secrets.STAGING_SMOKE_ADMIN_SESSION }}
       alert-emails: ${{ secrets.ALERT_EMAILS }}
       smtp-host: ${{ secrets.SMTP_HOST }}
       smtp-port: ${{ secrets.SMTP_PORT }}
@@ -91,6 +95,7 @@ jobs:
     secrets:
       fly-api-token: ${{ secrets.FLY_API_TOKEN }}
       smoke-session: ${{ secrets.SMOKE_SESSION }}
+      smoke-admin-session: ${{ secrets.SMOKE_ADMIN_SESSION }}
       alert-emails: ${{ secrets.ALERT_EMAILS }}
       smtp-host: ${{ secrets.SMTP_HOST }}
       smtp-port: ${{ secrets.SMTP_PORT }}

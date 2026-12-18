@@ -3,7 +3,8 @@ package aum
 // Specialist access (#643) against a real database: only the owner grants,
 // only named tools that accept specialists, for at most 30 days, with the
 // owner's words on record; revocation and expiry stop the next request;
-// nothing crosses businesses; every grant, revocation and use is audited.
+// nothing crosses businesses; every grant, revocation, use and refusal is
+// audited.
 
 import (
 	"context"
@@ -176,7 +177,10 @@ func TestSpecialistGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(ev, ","); got != "granted:record_sale,used:record_sale,used:record_sale,revoked" {
+	// Each request the expired, then the revoked, grant turned away is on
+	// the trail too (#914).
+	if got := strings.Join(ev, ","); got != "granted:record_sale,used:record_sale,refused:record_sale,used:record_sale,revoked,"+
+		"refused:record_sale,refused:record_sale" {
 		t.Errorf("access events = %s", got)
 	}
 	if ev, _ := f.store.AccessEvents(ctx, f.b.ws, g.ID); len(ev) != 0 {

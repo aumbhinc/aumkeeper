@@ -17,6 +17,25 @@
   --win-soft: #fff6d6;
   --on-win-soft: #5c4300;
 
+  /* Store Studio accents (#923): a shop's own action color on its public
+     store pages only. Words on them use --on-action; api/tokens_test.go
+     checks every pairing at WCAG AA in both modes. */
+  --store-pomegranate: #b0262f;
+  --store-pomegranate-hover: #8f1f27;
+  --store-pomegranate-soft: #fdecee;
+  --store-forest: #166534;
+  --store-forest-hover: #124f29;
+  --store-forest-soft: #e3f6ee;
+  --store-plum: #5b21b6;
+  --store-plum-hover: #4c1d95;
+  --store-plum-soft: #f5f3ff;
+  --store-teal: #0f766e;
+  --store-teal-hover: #0b5d56;
+  --store-teal-soft: #e6f6f4;
+  --store-charcoal: #374151;
+  --store-charcoal-hover: #1f2937;
+  --store-charcoal-soft: #f1f2f4;
+
   /* Neutrals. Money and numbers use --text. */
   --text: #0b0c0e;
   --text-muted: #5f6672;
@@ -93,6 +112,34 @@
   :root { --text-h1: 1.75rem; }
 }
 
+/* Floating buttons (#892): one stack in the bottom-right corner, so Aum,
+   Send feedback and a page's own add button never sit on each other.
+     slot 1  Aum (60px), always the lowest
+     slot 2  a page's own floating action (data-fab="page"), else feedback
+     slot 3  feedback, when the page has its own floating action
+   A page bar fixed along the bottom (data-fab-bar) sets --fab-lift to its
+   height so the whole stack rises above it. --fab-safe is the bottom
+   safe-area inset; tests override it to stand in for a phone's home bar.
+   The slots are declared on body as well as :root so a body-level
+   --fab-lift or --fab-safe is taken into account. --fab-room is the space
+   kept free at the end of every page (the Aum host is that tall). */
+:root {
+  --fab-edge: 16px;
+  --fab-safe: env(safe-area-inset-bottom, 0px);
+  --fab-lift: 0px;
+  --fab-aum: 60px;
+  --fab-gap: 12px;
+}
+:root, body {
+  --fab-slot-1: calc(84px + var(--fab-lift) + var(--fab-safe));
+  --fab-slot-2: calc(var(--fab-slot-1) + var(--fab-aum) + var(--fab-gap));
+  --fab-slot-3: calc(var(--fab-slot-2) + 56px + var(--fab-gap));
+  --fab-room: calc(156px + var(--fab-lift) + var(--fab-safe));
+}
+/* More room at the end of pages that also show feedback or a page action. */
+body:has([data-fab]) { --fab-room: calc(var(--fab-slot-2) + 56px + var(--fab-gap)); }
+body:has([data-fab="page"]) { --fab-room: calc(var(--fab-slot-3) + 48px + var(--fab-gap)); }
+
 /* Dark values apply only on pages that opt in with class="dark-ready" on
    <html>, so pages not yet designed for dark mode never half-switch. Only
    on screen: printing always uses the light values, ink on white paper
@@ -108,6 +155,21 @@
     --on-win: #0b0c0e;
     --win-soft: #3a2e00;
     --on-win-soft: #ffd34d;
+    --store-pomegranate: #ff8a96;
+    --store-pomegranate-hover: #ffb0b8;
+    --store-pomegranate-soft: #3a1418;
+    --store-forest: #86efac;
+    --store-forest-hover: #bbf7d0;
+    --store-forest-soft: #12301f;
+    --store-plum: #c4b5fd;
+    --store-plum-hover: #ddd6fe;
+    --store-plum-soft: #2a1f45;
+    --store-teal: #5eead4;
+    --store-teal-hover: #99f6e4;
+    --store-teal-soft: #0f2f2c;
+    --store-charcoal: #d1d5db;
+    --store-charcoal-hover: #e5e7eb;
+    --store-charcoal-soft: #2c2c2e;
     --text: #f5f5f7;
     --text-muted: #a1a1a6;
     --bg: #1c1c1e;

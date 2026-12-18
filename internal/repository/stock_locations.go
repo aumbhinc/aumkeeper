@@ -67,6 +67,13 @@ func TransferStock(ctx context.Context, pool *pgxpool.Pool, ws, id int, t Transf
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// Lock the workspace before the product, as a sale does (#544). The
+	// event and new-location rows below reference the workspace, so their
+	// key-share lock would otherwise wait on a sale that holds the workspace
+	// and waits on this product: a deadlock that fails one of the two.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id=$1 FOR KEY SHARE`, ws); err != nil {
+		return err
+	}
 	var total int
 	var version time.Time
 	err = tx.QueryRow(ctx, `SELECT stock_quantity,updated_at FROM products WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, ws, id).Scan(&total, &version)

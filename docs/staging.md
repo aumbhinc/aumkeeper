@@ -19,7 +19,7 @@ The app turns these guards on when `APP_ENV=staging` (set in `fly.staging.toml`)
 | Guard | Behaviour | Test |
 |---|---|---|
 | Database | The app refuses to start if `DATABASE_URL` names the production database app (`aumkeeper-db`, in any form such as `.flycast` or `.internal`), or if neither its host nor its database name contains `staging`. | `internal/config/staging_test.go` |
-| Email | Only recipients in `STAGING_MAIL_ALLOW` (comma-separated addresses, or `@domain` for a whole domain) get real email. Every other message, sign-in links included, is written to the staging log and not sent. Without `SMTP_HOST` nothing is sent at all. | `internal/mail/staging_test.go` |
+| Email | Every message is redirected to `aumkeeper@gmail.com` (or `MAIL_REDIRECT_TO`), with the original recipient in the subject and body, so no customer is emailed. Only that inbox and recipients in `STAGING_MAIL_ALLOW` (comma-separated addresses, or `@domain` for a whole domain) get real email. Every other message, sign-in links included, is written to the staging log and not sent. Without `SMTP_HOST` nothing is sent at all. | `internal/mail/staging_test.go`, `internal/mail/redirect_test.go` |
 | Payments | Only Stripe test-mode keys (`sk_test_…`) are accepted. With a live key, checkout stays off. | `cmd/myapp/staging_test.go` |
 
 Staging has no SMS or other outbound channels. The assistant (`ANTHROPIC_API_KEY`) is off unless you set a key on staging.

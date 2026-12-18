@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -38,6 +39,8 @@ type Execution struct {
 	Error       string
 	Retryable   bool
 	Verified    bool
+	// Evidence is what the run reported it checked (#918).
+	Evidence []Evidence
 }
 
 // Start is what the executor asks the store to begin.
@@ -63,6 +66,8 @@ type Finish struct {
 	Error     string
 	Retryable bool
 	Verified  bool
+	// Evidence is kept only with a succeeded run.
+	Evidence []Evidence
 }
 
 // Store keeps executions and specialist grants. Every method is scoped to
@@ -100,6 +105,11 @@ type Store interface {
 type Executor struct {
 	Tools *Registry
 	Store Store
+	// Plans says whether the business's plan includes Aum. It is asked at
+	// every dispatch, after the person's membership and role (#911), so a
+	// downgrade or the end of the complimentary month stops the next run
+	// whichever route asked for it. Nil refuses every run (fail closed).
+	Plans PlanCheck
 	// Lease bounds one run; a run is cancelled when its lease ends, and
 	// another request may then take over. Zero means DefaultLease.
 	Lease time.Duration
@@ -126,18 +136,24 @@ type Result struct {
 	// Replayed is true when the result was stored by an earlier request
 	// with the same key and the tool did not run now.
 	Replayed bool `json:"replayed"`
+	// Evidence is what the tool reported it checked (#918); empty when it
+	// reported nothing.
+	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
 // Messages stored for failures that are not the tool's own.
 const (
 	msgInternal    = "Something went wrong on our side. Nothing was confirmed; try again."
+	msgPlanRemoved = "Your plan no longer includes Aum, so this step was not run. Nothing after it was run."
+	msgPlanUnknown = "We could not check your plan, so this step did not run. Try again shortly."
 	msgUnverified  = "The result could not be checked, so it is not reported as done. Look at it before trying again."
 	msgInterrupted = "This request was interrupted before it finished. Check what was done before asking again."
 	msgTimedOut    = "This took too long and was stopped. Check what was done before asking again."
 )
 
-// Execute runs tool name for actor with input, once per key.
-func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, input json.RawMessage) (Result, error) {
+// execute runs tool name for actor with input, once per key. Execute
+// (refusals.go) wraps it to record every refusal.
+func (e *Executor) execute(ctx context.Context, actor Actor, name, key string, input json.RawMessage) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -149,24 +165,17 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 		return Result{}, ErrBadKey
 	}
 	now := e.now()
-	actor, grant, err := e.member(ctx, actor, name, now)
+	actor, grant, err := e.dispatch(ctx, actor, tool, now)
 	if err != nil {
 		return Result{}, err
 	}
-	switch {
-	case grant > 0:
-		// A specialist: the owner's grant named this tool, and the tool
-		// accepts specialists. Role checks meant for members don't apply.
-		if !tool.Specialists {
-			return Result{}, ErrDenied
-		}
-	default:
-		if err := tool.Authorize(ctx, actor); err != nil {
-			return Result{}, ErrDenied
-		}
-	}
 	canon, err := canonical(input)
 	if err != nil {
+		return Result{}, err
+	}
+	// The declared type (#909): nothing is stored or run for an input of
+	// the wrong shape.
+	if err := e.Tools.Validate(name, canon); err != nil {
 		return Result{}, err
 	}
 
@@ -200,6 +209,9 @@ func (e *Executor) Execute(ctx context.Context, actor Actor, name, key string, i
 func (e *Executor) run(ctx context.Context, tool Tool, actor Actor, exec Execution, input json.RawMessage, lease time.Duration) (f Finish) {
 	rctx, cancel := context.WithTimeout(ctx, lease)
 	defer cancel()
+	// What the tool notes it checked, in Run or Verify (#918).
+	noted := &evidenceLog{}
+	rctx = withEvidence(rctx, noted)
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("⚠️ aum: tool %s panicked (workspace %d, execution %d): %v", tool.Name, actor.WorkspaceID, exec.ID, p)
@@ -236,12 +248,13 @@ func (e *Executor) run(ctx context.Context, tool Tool, actor Actor, exec Executi
 		}
 		f.Verified = true
 	}
+	f.Evidence = noted.list()
 	return f
 }
 
-// Cancel stops a running request. The person who asked, or an owner or
+// cancel stops a running request. The person who asked, or an owner or
 // admin, may cancel. A finished request is returned unchanged.
-func (e *Executor) Cancel(ctx context.Context, actor Actor, key string) (Result, error) {
+func (e *Executor) cancel(ctx context.Context, actor Actor, key string) (Result, error) {
 	if !validKey(key) {
 		return Result{}, ErrBadKey
 	}
@@ -293,6 +306,57 @@ func (e *Executor) Status(ctx context.Context, actor Actor, key string) (Result,
 	return result(exec), nil
 }
 
+// dispatch is the policy every run passes, read fresh from the database
+// each time and never from the session or the model:
+//
+//  1. membership (#910): the role comes from workspace_members; someone who
+//     is not a member needs a live, unexpired owner's grant naming tool;
+//  2. role (#911): a member's role must satisfy the tool's Authorize; a
+//     specialist may run only tools that accept specialists;
+//  3. plan (#911): the business's plan must include Aum now.
+//
+// Replays of a stored result pass it too, so a refused person cannot read
+// a result back through Execute. Status and Cancel check membership only,
+// so a business whose plan ended can still see and stop its own work.
+// It returns the actor with the database's role, and the grant's ID for a
+// specialist (0 for a member).
+func (e *Executor) dispatch(ctx context.Context, actor Actor, tool Tool, now time.Time) (Actor, int64, error) {
+	actor, grant, err := e.member(ctx, actor, tool.Name, now)
+	if err != nil {
+		return Actor{}, 0, err
+	}
+	if grant > 0 {
+		// A specialist: the owner's grant named this tool, and the tool
+		// must accept specialists. Role checks meant for members don't apply.
+		if !tool.Specialists {
+			return Actor{}, 0, ErrDenied
+		}
+	} else if err := tool.Authorize(ctx, actor); err != nil {
+		return Actor{}, 0, ErrDenied
+	}
+	if err := e.entitled(ctx, actor.WorkspaceID); err != nil {
+		return Actor{}, 0, err
+	}
+	return actor, grant, nil
+}
+
+// entitled checks the business's plan includes Aum now. It fails closed: no
+// plan check configured refuses, and a failed lookup is an error, never an
+// allowance.
+func (e *Executor) entitled(ctx context.Context, workspaceID int) error {
+	if e.Plans == nil {
+		return ErrNotEntitled
+	}
+	ok, err := e.Plans.AllowsAum(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("aum: checking the plan: %w", err)
+	}
+	if !ok {
+		return ErrNotEntitled
+	}
+	return nil
+}
+
 // member checks the actor against the database and takes the role from
 // there, so a removed member or a demoted admin is refused even with an
 // older session. Someone who is not a member may act only under a live
@@ -315,10 +379,32 @@ func (e *Executor) member(ctx context.Context, actor Actor, tool string, now tim
 		return Actor{}, 0, err
 	}
 	if grant <= 0 {
+		if tool != "" {
+			e.refused(ctx, actor, tool)
+		}
 		return Actor{}, 0, ErrDenied
 	}
 	actor.Role = RoleSpecialist
 	return actor, grant, nil
+}
+
+// refusalLog is a Store that keeps refusals on a grant's audit trail.
+type refusalLog interface {
+	Refused(ctx context.Context, workspaceID, userID int, tool string) error
+}
+
+// refused records that someone who is not a member was turned away from
+// tool because no live grant names it (#914): a revoked or expired grant
+// shows each request it stopped. Failing to record it leaves the refusal
+// standing.
+func (e *Executor) refused(ctx context.Context, actor Actor, tool string) {
+	r, ok := e.Store.(refusalLog)
+	if !ok {
+		return
+	}
+	if err := r.Refused(context.WithoutCancel(ctx), actor.WorkspaceID, actor.UserID, tool); err != nil {
+		log.Printf("⚠️ aum: recording a refused %s (workspace %d): %v", tool, actor.WorkspaceID, err)
+	}
 }
 
 func (e *Executor) now() time.Time {
@@ -331,7 +417,7 @@ func (e *Executor) now() time.Time {
 func result(x Execution) Result {
 	return Result{
 		ExecutionID: x.ID, Tool: x.Tool, Status: x.Status, Output: x.Output, Error: x.Error,
-		Retryable: x.Retryable, Verified: x.Verified, Attempts: x.Attempts,
+		Retryable: x.Retryable, Verified: x.Verified, Evidence: x.Evidence, Attempts: x.Attempts,
 	}
 }
 

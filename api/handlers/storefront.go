@@ -7,7 +7,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +24,25 @@ type storefrontView struct {
 	// Preview is the owner's read-only preview: no cart, and a banner
 	// saying whether customers can see the store.
 	Preview bool
+	// Draft is the owner's Store Studio draft preview (#931): Preview is
+	// also set, and Theme is the draft's.
+	Draft bool
+	// Sample is the made-up store at /demo/store: Preview is also set.
+	Sample bool
+	// DraftHeroImage is set with Draft when the draft has its own hero
+	// picture (#925); it replaces the live banner in the draft preview.
+	DraftHeroImage bool
+	// Theme is the look to render, defaults filled in (#921); Accent is
+	// the chosen accent, "" for the default.
+	Theme  domain.StoreTheme
+	Accent string
+	// Promo is the promotion banner to show, if any (#929).
+	Promo *storePromoView
+	// TypeScale is the chosen type scale (#924), "" for the standard one.
+	TypeScale string
+	// SEOTitle and SEODescription are the page's <title> and meta
+	// description (#928): the owner's text, or a fallback from the store.
+	SEOTitle, SEODescription string
 	// PhotoBase is the path product pictures are served under.
 	PhotoBase string
 	BrandBase string
@@ -92,6 +113,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
+		view.Categories = store.Theme.Categories.Apply(view.Categories)
 		if view.Ordering {
 			view.Pickup = pickupFor(r, db, store)
 		}
@@ -109,6 +131,9 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		if view.Ordering {
 			view.CartCount, view.CartCents, _ = cartSummary(r.Context(), db, store, readCartCookie(r, store.WorkspaceID))
 		}
+		// Customers only ever see the published theme.
+		view.applyTheme(store.Theme)
+		view.applyPromo(store.Theme, store, time.Now())
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
@@ -143,4 +168,16 @@ func NewPublicPhotoHandler(db repository.CommerceDB) http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		_, _ = w.Write(data)
 	})
+}
+
+// applyTheme sets the look the page renders with.
+func (v *storefrontView) applyTheme(t domain.StoreTheme) {
+	v.Theme = t.Resolved()
+	v.Accent = t.Accent
+	v.SEOTitle = t.PageTitle(v.Store.DisplayName)
+	v.SEODescription = t.PageDescription(v.Store.DisplayName, v.Store.Description)
+	v.TypeScale = t.Type
+	if v.TypeScale == domain.StoreTypeScales[0] {
+		v.TypeScale = ""
+	}
 }

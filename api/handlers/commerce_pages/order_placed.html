@@ -21,6 +21,7 @@
     <p class="commerce-muted commerce-small">This page shows when the store accepts your order and when it’s ready. Bookmark it and keep the link private.</p>{{ end }}
 
     {{ if not .Repeat }}
+    {{ with .SlotLabel }}<p class="commerce-notice" id="pickup-time"><strong>Pickup time:</strong> {{ . }} (store time)</p>{{ end }}
     {{ with .Pickup }}{{ template "pickup_location" . }}{{ end }}
     <section class="commerce-card commerce-stack" aria-labelledby="order-summary">
         <h2 id="order-summary">Order summary</h2>
@@ -48,5 +49,5 @@
     </section>
     <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
 </main>
-<script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
 </html>

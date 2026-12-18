@@ -222,7 +222,11 @@ legend { padding: 0; font-weight: 650; }
     font-size: 1.375rem;
     font-weight: 600;
 }
-.commerce-product-info { display: grid; gap: 3px; }
+.commerce-product-info { display: grid; gap: 3px; min-width: 0; }
+/* Phone cards (issue 895): a long product name wraps between words and is
+   hyphenated where the browser can, instead of breaking mid-word at any
+   letter; only a single word too long for the line is split. */
+.commerce-product h3 { overflow-wrap: break-word; hyphens: auto; }
 .commerce-product h3, .commerce-product strong { font-size: inherit; font-weight: 600; }
 .commerce-product .commerce-quantity { width: 9rem; align-self: center; }
 .commerce-product .commerce-quantity:has(.is-empty) { width: 4.5rem; }
@@ -399,3 +403,59 @@ legend { padding: 0; font-weight: 650; }
 @media (min-width: 720px) {
     .shop-steps { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* Store Studio accents (issue 923): the shop's chosen action color, from the
+   approved set in tokens.css. Set on <body> by storefront.html. */
+body[data-accent="pomegranate"] {
+    --commerce-accent: var(--store-pomegranate);
+    --commerce-accent-hover: var(--store-pomegranate-hover);
+    --commerce-tint: var(--store-pomegranate-soft);
+    --commerce-focus: var(--store-pomegranate);
+}
+body[data-accent="forest"] {
+    --commerce-accent: var(--store-forest);
+    --commerce-accent-hover: var(--store-forest-hover);
+    --commerce-tint: var(--store-forest-soft);
+    --commerce-focus: var(--store-forest);
+}
+body[data-accent="plum"] {
+    --commerce-accent: var(--store-plum);
+    --commerce-accent-hover: var(--store-plum-hover);
+    --commerce-tint: var(--store-plum-soft);
+    --commerce-focus: var(--store-plum);
+}
+body[data-accent="teal"] {
+    --commerce-accent: var(--store-teal);
+    --commerce-accent-hover: var(--store-teal-hover);
+    --commerce-tint: var(--store-teal-soft);
+    --commerce-focus: var(--store-teal);
+}
+body[data-accent="charcoal"] {
+    --commerce-accent: var(--store-charcoal);
+    --commerce-accent-hover: var(--store-charcoal-hover);
+    --commerce-tint: var(--store-charcoal-soft);
+    --commerce-focus: var(--store-charcoal);
+}
+
+/* Store Studio type scales (issue 924). Always the system font
+   (docs/type-and-layout.md); set on <html> by storefront.html. Large scales
+   every rem size, so the customer's own text-size setting still applies.
+   Compact tightens headings only: body text and inputs keep their size, so
+   nothing drops under 16px and phones don't zoom into fields. */
+html[data-type="large"] { font-size: 112.5%; }
+html[data-type="compact"] h1,
+html[data-type="compact"] .commerce-shop-head h1 { font-size: clamp(1.375rem, 5vw, 1.875rem); }
+html[data-type="compact"] h2,
+html[data-type="compact"] .shop-intro h2 { font-size: 1.125rem; }
+html[data-type="compact"] h3 { font-size: 1rem; }
+html[data-type="compact"] .commerce-page { gap: 12px; }
+
+/* Your domain (#1057) */
+.domain-chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: .875rem; font-weight: 700; border: 1px solid currentColor; }
+.domain-chip.connected { color: var(--commerce-live); }
+.domain-chip.pending { color: var(--commerce-hidden); }
+.domain-chip.attention { color: var(--commerce-error); background: var(--commerce-error-bg); }
+.domain-chip.removed { color: var(--commerce-muted); }
+.domain-records { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+.domain-records th, .domain-records td { text-align: left; padding: 8px; border-bottom: 1px solid var(--commerce-border); vertical-align: top; }
+.domain-records code { overflow-wrap: anywhere; user-select: all; }

@@ -31,8 +31,8 @@
  /* The host is an empty block at the end of the page, as tall as the strip
     the round button floats over, so the last field, total or Save button can
     always be scrolled clear of it. */
- :host{display:block;height:calc(156px + env(safe-area-inset-bottom,0px))}
- :host(.above-tabs){height:100px}
+ :host{display:block;height:var(--fab-room,calc(156px + env(safe-area-inset-bottom,0px)))}
+ :host(.above-tabs){height:calc(var(--fab-room,156px) - 56px)}
  *{box-sizing:border-box}
  button,textarea{font:inherit;color:inherit}
  button{min-height:44px;border-radius:999px;border:1px solid var(--line,#e6e8ec);background:var(--bg,#fff);padding:0 18px;cursor:pointer;font-weight:600;font-size:15px}
@@ -40,7 +40,8 @@
  button:focus-visible,textarea:focus-visible{outline:3px solid var(--focus,#1e3a8a);outline-offset:2px}
  .primary{background:var(--action,#1e3a8a);color:var(--on-action,#fff);border-color:transparent}
  .primary:hover{background:var(--action-hover,#172e6e)}
- #open{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483000;width:60px;height:60px;padding:0;border-radius:50%;
+ /* Slot 1 of the shared floating-button stack (tokens.css, #892). */
+ #open{position:fixed;right:var(--fab-edge,16px);bottom:var(--fab-slot-1,calc(84px + env(safe-area-inset-bottom,0px)));z-index:2147483000;width:60px;height:60px;padding:0;border-radius:50%;
    background:var(--action,#1e3a8a);color:var(--on-action,#fff);border:3px solid var(--win,#ffc512);box-shadow:0 6px 20px rgba(15,23,42,.22);
    font-size:17px;letter-spacing:.02em;transition:transform var(--dur,200ms) var(--ease,ease)}
  #open:hover{transform:scale(1.05)}
@@ -303,6 +304,28 @@
     closeAum();
   };
 
+  // hold keeps Send off for the wait the provider asked for (#959).
+  let held = 0;
+  function hold(seconds) {
+    const until = Date.now() + Math.min(Math.ceil(seconds), 60) * 1000;
+    clearInterval(held);
+    const send = $("send");
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0) {
+        clearInterval(held);
+        held = 0;
+        send.disabled = false;
+        send.setAttribute("aria-label", "Send");
+        return;
+      }
+      send.disabled = true;
+      send.setAttribute("aria-label", "Send, available in " + left + " seconds");
+    };
+    tick();
+    held = setInterval(tick, 1000);
+  }
+
   async function post(url, body) {
     busy?.abort();
     const call = (busy = new AbortController());
@@ -322,7 +345,7 @@
     } finally {
       clearTimeout(timer);
       thinking.remove();
-      $("send").disabled = false;
+      $("send").disabled = !!held;
     }
   }
 
@@ -350,6 +373,7 @@
   }
 
   async function ask() {
+    if (held) return; // the provider asked us to wait (#959); Send shows it
     const text = q.value.trim();
     if (!text) return q.focus();
     q.value = "";
@@ -358,8 +382,14 @@
     if (!endpoint) return local(text);
     try {
       const res = await post(endpoint, { text });
-      const r = await res.json().catch(() => ({ kind: "error", message: "Something went wrong on our side. Try again." }));
+      // A sign-in that ended is redirected to a page (#906).
+      if (res.redirected) return say("Your sign-in has ended. Reload the page and sign in again.", "bad");
+      const fault = { kind: "error", message: "Something went wrong on our side. Try again." };
+      // Never show a raw error, or nothing at all (#906).
+      let r = await res.json().catch(() => fault);
+      if (!r || !r.kind || (r.kind === "error" && !r.message)) r = fault;
       const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
+      if (r.retry_after > 0) hold(r.retry_after); // provider busy (#959)
       if (!r.message) p.remove();
       const extra = [...(r.links || []), ...(r.profit?.sources || [])];
       if (r.draft?.id) extra.unshift({ label: "Review and confirm", href: "/dashboard?draft=" + encodeURIComponent(r.draft.id) + "#aum" });

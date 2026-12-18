@@ -22,6 +22,9 @@ type Storefront struct {
 	PickupPaused               bool
 	PrepMinutes, CutoffMinutes int
 	TimeZone                   string
+	// Theme is the published look (#921). Drafts live in
+	// storefront_studio_drafts and are never read here (#922).
+	Theme domain.StoreTheme
 }
 
 func (s Storefront) PickupLocationReady() bool {
@@ -45,16 +48,27 @@ const storefrontProjection = `
 		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'logo'),
 		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'banner'),
 		s.pickup_paused, s.pickup_prep_minutes, s.pickup_cutoff_minutes,
-		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), '')
+		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), ''),
+		s.theme
 	FROM storefronts s
 `
 
 func scanStorefront(row pgx.Row) (Storefront, error) {
 	var s Storefront
+	var theme []byte
 	err := row.Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled,
 		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner,
-		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone)
-	return s, err
+		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &theme)
+	if err != nil {
+		return s, err
+	}
+	// Every theme is validated before it is stored. One that no longer
+	// validates (an approved choice was retired) falls back to the default
+	// look rather than taking the store down.
+	if t, terr := domain.DecodeStoreTheme(theme); terr == nil {
+		s.Theme = t
+	}
+	return s, nil
 }
 
 // PublicStorefront resolves an explicitly enabled storefront. Unknown and

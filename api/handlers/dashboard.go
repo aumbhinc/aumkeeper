@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -25,6 +26,12 @@ type DashboardHandler struct {
 	PickupAlerts bool
 	// Assistant shows the command bar; set when the assistant route is on.
 	Assistant bool
+	// ReviewNeeded reports whether the owner should review a claimed
+	// business before its store is on (#870). Nil: never.
+	ReviewNeeded func(ctx context.Context, workspaceID int) bool
+	// Storefront loads the online store launch checklist; nil without a
+	// database.
+	Storefront repository.CommerceDB
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -70,8 +77,12 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Account = accountBar(acct)
 		data.Welcome = r.URL.Query().Get("welcome") == "1"
 		data.Joined = r.URL.Query().Get("joined") == "1"
+		if h.ReviewNeeded != nil && acct.Role == domain.RoleOwner && acct.Workspace != nil {
+			data.ReviewBusiness = h.ReviewNeeded(r.Context(), acct.Workspace.ID)
+		}
 		data.Account.SaveBlocked = data.Account.PlanEnded && r.URL.Query().Get("plan") == "ended"
 		data.Dashboard.CanManage = acct.CanManageTeam()
+		data.Dashboard.BusinessSetUp = acct.Workspace != nil && acct.Workspace.TimeZone != ""
 		if h.PickupAlerts && data.Dashboard.CanManage {
 			data.Dashboard.PickupAlertWorkspace = workspaceID(r)
 		}
@@ -84,6 +95,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data.Dashboard.Unavailable = true
 	} else {
 		fillDashboard(&data.Dashboard, o)
+		if data.Dashboard.CanManage && h.Storefront != nil {
+			data.Dashboard.Store = dashboardStore(r, h.Storefront)
+		}
 		if acct.Role == domain.RoleOwner && acct.Workspace != nil {
 			lifecycle := dashboardLifecycle(o.Counts)
 			data.Dashboard.Lifecycle = &lifecycle
@@ -251,12 +265,14 @@ func fillDashboard(v *render.DashboardView, o services.Overview) {
 	}
 
 	if v.CanManage {
+		// The path to a paying business (#940): each step ticks from the
+		// business's own records, and the card hides once all are done.
 		v.Setup = []render.SetupStep{
-			{Label: "Add a product", Href: "/addproduct", Done: c.Products > 0},
-			{Label: "Add a customer", Href: "/addcustomer", Done: c.Customers > 0},
-			{Label: "Create your first order", Href: "/addorder", Done: c.Orders > 0},
-			{Label: "Add a staff member", Href: "/addstaff", Done: c.Staff > 0},
-			{Label: "Invite a manager or partner", Href: "/team", Done: c.Members > 1 || c.PendingInvites > 0},
+			{Label: "Set your business time zone", Href: "/data", Done: v.BusinessSetUp,
+				Hint: "So sales, reports and pickup times use your local day."},
+			{Label: "Add a product", Href: "/addproduct?next=order", Done: c.Products > 0},
+			{Label: "Make your first sale", Href: "/addorder", Done: c.Orders > 0},
+			{Label: "Publish your online store", Href: "/online-store", Done: c.HasPublishedStore},
 		}
 	} else {
 		v.Setup = []render.SetupStep{
@@ -461,7 +477,8 @@ func accountBar(acct domain.Account) render.AccountBar {
 	}
 	if acct.Workspace != nil {
 		bar.WorkspaceName = acct.Workspace.Name
-		bar.Scope = "w" + strconv.Itoa(acct.Workspace.ID) + "u" + strconv.Itoa(acct.User.ID)
+		bar.Business = strconv.Itoa(acct.Workspace.ID)
+		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
 		bar.NoAum = !acct.AllowsAum()
 		sub := acct.Workspace.Subscription
 		switch sub.Access(now()) {
@@ -474,4 +491,23 @@ func accountBar(acct domain.Account) render.AccountBar {
 		}
 	}
 	return bar
+}
+
+// dashboardStore summarizes the launch checklist for a business that has
+// started an online store; nil when it has none or the checklist failed.
+func dashboardStore(r *http.Request, db repository.CommerceDB) *render.DashboardStore {
+	ready, err := repository.LoadStorefrontReadiness(r.Context(), db, workspaceID(r))
+	if err != nil {
+		log.Printf("dashboard store readiness unavailable workspace=%d: %v", workspaceID(r), err)
+		return nil
+	}
+	if len(ready.Checks) == 0 || !ready.Checks[0].Done {
+		return nil
+	}
+	v := &render.DashboardStore{Live: ready.Live, Ready: ready.Ready(), Warnings: len(ready.Warnings)}
+	v.Done, v.Total = ready.Required()
+	if next := ready.Next(); next != nil && next.Required {
+		v.Next, v.NextHint = next.Label, next.Hint
+	}
+	return v
 }

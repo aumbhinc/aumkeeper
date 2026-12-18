@@ -167,6 +167,7 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 func Deliver(ctx context.Context, db repository.CommerceDB, mailer mail.Mailer, baseURL string, m repository.PickupMail, statusURL string, now func() time.Time) repository.PickupMailOutcome {
 	ctx = context.WithoutCancel(ctx)
 	msg, ok := Compose(m, baseURL, statusURL)
+	msg.Category = mail.Transactional // order status is never promotional
 	out := repository.PickupMailOutcome{Status: repository.PickupMailSuppressed, Reason: "no longer applies"}
 	if ok {
 		if mailer == nil {

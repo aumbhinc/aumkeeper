@@ -50,6 +50,14 @@
         <h2 id="contact-heading">Contact information</h2>
         <p class="commerce-muted commerce-small" id="contact-use">All fields are required. The store uses them only to contact you about this order.</p>
         <input type="hidden" name="quote" value="{{ .Quote }}">
+        {{ if .Slots }}
+        <label class="commerce-field">Pickup time (store time)
+            <select name="slot" required id="checkout-slot"{{ if .HasError "slot" }} aria-invalid="true"{{ end }}>
+                <option value="">Choose a time</option>
+                {{ range .Slots }}<option value="{{ .Value }}"{{ if eq .Value $.Form.Slot }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+            </select>
+        </label>
+        {{ end }}
         <label class="commerce-field">Full name <input name="name" required maxlength="100" autocomplete="name" id="checkout-name" value="{{ .Form.Name }}" aria-describedby="contact-use"{{ if .HasError "name" }} aria-invalid="true"{{ end }}></label>
         <label class="commerce-field">Email <input name="email" type="email" required maxlength="254" autocomplete="email" id="checkout-email" value="{{ .Form.Email }}" aria-describedby="contact-use"{{ if .HasError "email" }} aria-invalid="true"{{ end }}></label>
         <label class="commerce-field">Phone <input name="phone" type="tel" required maxlength="40" autocomplete="tel" id="checkout-phone" value="{{ .Form.Phone }}" aria-describedby="contact-use"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
@@ -58,5 +66,5 @@
     </form>
     {{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=3" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
 </html>

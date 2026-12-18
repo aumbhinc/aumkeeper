@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net"
+	"os"
+	"strings"
+
+	"aumkeeper/internal/customdomain"
+	"aumkeeper/internal/customdomain/verify"
+	"aumkeeper/internal/flycerts"
+	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// customDomainsEnabled reports whether shop owners' own domains are on
+// (epic #1061). Off by default; see docs/custom-domains.md.
+func customDomainsEnabled() bool { return os.Getenv("CUSTOM_DOMAINS_ENABLED") == "true" }
+
+// newDomainChecker returns the background checker that verifies ownership
+// and manages certificates (#1055), or nil when custom domains are off or
+// the Fly credentials are missing. Every step is idempotent, so running it
+// on more than one machine only repeats checks.
+func newDomainChecker(pool *pgxpool.Pool) *verify.Checker {
+	if !customDomainsEnabled() || pool == nil {
+		return nil
+	}
+	certs := flyCertsFromEnv()
+	if certs == nil {
+		log.Println("custom domains: FLY_APP_NAME or FLY_API_TOKEN missing; domain checks are off")
+		return nil
+	}
+	app := os.Getenv("FLY_APP_NAME")
+	target := strings.TrimSpace(os.Getenv("CUSTOM_DOMAIN_CNAME_TARGET"))
+	if target == "" {
+		target = app + ".fly.dev"
+	}
+	var ips []string
+	for _, k := range []string{"CUSTOM_DOMAIN_IPV4", "CUSTOM_DOMAIN_IPV6"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			ips = append(ips, v)
+		}
+	}
+	return &verify.Checker{
+		Store:       repository.NewStorefrontDomains(pool),
+		Certs:       certs,
+		Resolver:    net.DefaultResolver,
+		CNAMETarget: target,
+		AllowedIPs:  ips,
+	}
+}
+
+// flyCertsFromEnv returns the Fly certificate client, or nil without
+// FLY_APP_NAME (set by Fly on every machine) and the FLY_API_TOKEN secret.
+func flyCertsFromEnv() *flycerts.Client {
+	app, token := os.Getenv("FLY_APP_NAME"), os.Getenv("FLY_API_TOKEN")
+	if app == "" || token == "" {
+		return nil
+	}
+	return flycerts.New(app, token, nil)
+}
+
+// newDomainStore returns the store behind the "Your domain" page, or nil
+// (the page then shows the coming-soon notice) when custom domains are off.
+func newDomainStore(pool *pgxpool.Pool) customdomain.Store {
+	if !customDomainsEnabled() || pool == nil {
+		return nil
+	}
+	store := repository.NewStorefrontDomains(pool)
+	if certs := flyCertsFromEnv(); certs != nil {
+		return certCleaningStore{Store: store, certs: certs}
+	}
+	return store
+}
+
+// certCleaningStore also deletes a domain's certificate when its owner
+// removes it, so removed domains stop costing money and can't be served.
+type certCleaningStore struct {
+	customdomain.Store
+	certs customdomain.CertIssuer
+}
+
+func (s certCleaningStore) Remove(ctx context.Context, workspaceID int, id int64) error {
+	var host string
+	if domains, err := s.Store.ListForWorkspace(ctx, workspaceID); err == nil {
+		for _, d := range domains {
+			if d.ID == id {
+				host = d.Hostname
+			}
+		}
+	}
+	if err := s.Store.Remove(ctx, workspaceID, id); err != nil {
+		return err
+	}
+	if host != "" {
+		if err := s.certs.Delete(ctx, host); err != nil {
+			log.Printf("custom domain %d: certificate not removed; remove it with fly certs remove: %v", id, err)
+		}
+	}
+	return nil
+}
