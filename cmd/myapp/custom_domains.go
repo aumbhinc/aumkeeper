@@ -11,6 +11,7 @@ import (
 	"aumkeeper/internal/customdomain/verify"
 	"aumkeeper/internal/flycerts"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -45,6 +46,7 @@ func newDomainChecker(pool *pgxpool.Pool) *verify.Checker {
 	}
 	return &verify.Checker{
 		Store:       repository.NewStorefrontDomains(pool),
+		Entitled:    customDomainPlans(pool).AllowsCustomDomain,
 		Certs:       certs,
 		Resolver:    net.DefaultResolver,
 		CNAMETarget: target,
@@ -83,10 +85,14 @@ type certCleaningStore struct {
 }
 
 func (s certCleaningStore) Remove(ctx context.Context, workspaceID int, id int64) error {
+	// Only a domain that held its hostname (verified or active) can own
+	// the certificate. Several shops may be pending on one hostname, so
+	// removing a pending or failed claim must never delete the real
+	// owner's certificate (#1058 re-review, B1).
 	var host string
 	if domains, err := s.Store.ListForWorkspace(ctx, workspaceID); err == nil {
 		for _, d := range domains {
-			if d.ID == id {
+			if d.ID == id && ownsCertificate(d.Status) {
 				host = d.Hostname
 			}
 		}
@@ -100,4 +106,47 @@ func (s certCleaningStore) Remove(ctx context.Context, workspaceID int, id int64
 		}
 	}
 	return nil
+}
+
+// customDomainPlans reads whether a workspace's plan includes its own domain.
+func customDomainPlans(pool *pgxpool.Pool) services.CustomDomainPlans {
+	repos := repository.New(pool)
+	return services.CustomDomainPlans{
+		Subs: repository.NewSubscriptionRepository(repos),
+		Ents: services.NewEntitlementService(repository.NewEntitlementRepository(repos)),
+	}
+}
+
+// activeHoster finds the shop and workspace served at a custom hostname
+// (repository.StorefrontDomains.ActiveHost).
+type activeHoster interface {
+	ActiveHost(ctx context.Context, hostname string) (slug string, workspaceID int, ok bool, err error)
+}
+
+// entitledHostLookup serves a custom domain only while its workspace's plan
+// includes one (#1069): a lapsed plan stops serving within the lookup cache
+// time, before the background checker disconnects the domain. A plan that
+// can't be read is an error, so the host answers 503 rather than serving.
+func entitledHostLookup(hosts activeHoster, allowed func(ctx context.Context, workspaceID int) (bool, error)) customHostLookup {
+	return func(ctx context.Context, host string) (string, bool, error) {
+		slug, ws, ok, err := hosts.ActiveHost(ctx, host)
+		if err != nil || !ok {
+			return "", false, err
+		}
+		allow, err := allowed(ctx, ws)
+		if err != nil {
+			return "", false, err
+		}
+		if !allow {
+			return "", false, nil
+		}
+		return slug, true, nil
+	}
+}
+
+// ownsCertificate reports whether a domain in status st holds its hostname
+// and so may own its Fly certificate: only one shop at a time can be
+// verified or active on a hostname (storefront_domains_hostname_proven).
+func ownsCertificate(st customdomain.Status) bool {
+	return st == customdomain.StatusVerified || st == customdomain.StatusActive
 }

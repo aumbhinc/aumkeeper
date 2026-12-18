@@ -35,7 +35,8 @@
         <p>For now, use URL forwarding at your domain provider (GoDaddy, Namecheap and others) to send visitors to {{ if .ShopLink }}<strong>{{ .ShopLink }}</strong>{{ else }}your shop link{{ end }}.</p>
         <p class="commerce-muted">At GoDaddy: My Products, then DNS next to your domain, then Forwarding. At Namecheap: Domain List, Manage, then Redirect Domain. Choose a permanent (301) forward.</p>
     </section>
-    {{ else if .PlanUnknown }}
+    {{ else }}
+    {{ if .PlanUnknown }}
     <p class="commerce-notice commerce-error" role="alert">We could not check your plan just now. Please reload the page.</p>
     {{ else if not .Allowed }}
     <section class="commerce-card commerce-stack" aria-labelledby="upgrade-h">
@@ -44,8 +45,7 @@
         <p class="commerce-muted">You buy and renew the domain at your domain provider; the connection and secure certificate are included in the plan.</p>
         <div class="commerce-actions"><a class="commerce-button" href="/billing">See plans</a></div>
     </section>
-    {{ else }}
-    {{ if .Managed }}
+    {{ else if .Managed }}
     <section class="commerce-card commerce-stack" aria-labelledby="managed-h">
         <h2 id="managed-h">We'll set it up with you</h2>
         <p>Specialist includes help connecting your domain. {{ if .SupportEmail }}Email <a class="commerce-link" href="mailto:{{ .SupportEmail }}">{{ .SupportEmail }}</a> and we'll{{ else }}Ask your specialist and they'll{{ end }} walk through it with you, or follow the steps below yourself.</p>

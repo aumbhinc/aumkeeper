@@ -422,7 +422,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	shopHosts := newStorefrontHosts(baseURL, os.Getenv("STOREFRONT_BASE_DOMAIN"), devMode)
 	if customDomainsEnabled() && pool != nil {
 		// Shop owners' own domains (#1056): only active, verified hosts.
-		shopHosts = shopHosts.withCustomHosts(repository.NewStorefrontDomains(pool).ActiveSlug)
+		shopHosts = shopHosts.withCustomHosts(entitledHostLookup(repository.NewStorefrontDomains(pool), customDomainPlans(pool).AllowsCustomDomain))
 	}
 	onboardingHandler := handlers.NewOnboardingHandler(renderer, onboardingService, baseURL, devMode)
 	onboardingHandler.SignInLimit.WithStore(rateStore, "signin")

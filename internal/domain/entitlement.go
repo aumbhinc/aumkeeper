@@ -157,3 +157,16 @@ func Entitle(sub Subscription, intro IntroGrant, now time.Time) Entitlement {
 	}
 	return Entitlement{Tier: TierFree, Source: SourceFree}
 }
+
+// CustomDomainAllowed reports whether a tier includes connecting the shop
+// owner's own domain (epic #1061), and whether setup is managed for them:
+// Intelligent includes one domain, Specialist one with setup help, Free none.
+func CustomDomainAllowed(t Tier) (allowed, managed bool) {
+	switch t {
+	case TierIntelligent:
+		return true, false
+	case TierSpecialist:
+		return true, true
+	}
+	return false, false
+}
