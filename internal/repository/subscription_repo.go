@@ -178,14 +178,14 @@ func (t stripeEventTx) SaveSubscription(ctx context.Context, workspaceID int, su
 const orderColumns = `o.id, o.workspace_id, COALESCE(w.name, ''), o.plan, o.locations,
 	o.contact_name, o.contact_phone, o.notes, o.status, COALESCE(o.created_by, 0),
 	o.created_by_email, o.created_at, COALESCE(o.weeks_paid, o.months_paid, 0), o.activated_at, o.activated_by_email,
-	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents`
+	o.billing_interval, o.unit_price_cents, o.launch_offer, o.start_fee_cents, COALESCE(o.periods_due, 0)`
 
 func scanOrder(row interface{ Scan(...any) error }) (domain.PlanOrder, error) {
 	var o domain.PlanOrder
 	err := row.Scan(&o.ID, &o.WorkspaceID, &o.WorkspaceName, &o.Plan, &o.Locations,
 		&o.ContactName, &o.ContactPhone, &o.Notes, &o.Status, &o.CreatedBy,
 		&o.CreatedByEmail, &o.CreatedAt, &o.PeriodsPaid, &o.ActivatedAt, &o.ActivatedBy,
-		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents)
+		&o.Rate.Interval, &o.Rate.UnitCents, &o.LaunchOffer, &o.StartFeeCents, &o.PeriodsDue)
 	return o, err
 }
 
@@ -301,12 +301,22 @@ func paidThroughFrom(start string) string {
 	                      ((` + start + `)::date + make_interval(months => $2::int, weeks => $3::int))::date AS finish) d)`
 }
 
-func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
-	tx, err := r.repos.beginAudited(ctx)
+// activateOrderTx marks an open order paid for the given periods inside tx
+// and puts its workspace on that plan (see ActivateOrder). It also keeps
+// the paid-through days before and after, so a full refund can restore them.
+func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	var before *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT s.paid_through
+		FROM plan_orders o
+		LEFT JOIN subscriptions s ON s.workspace_id = o.workspace_id AND s.payment_method = 'in_person'
+		WHERE o.id = $1`, orderID).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlanOrder{}, time.Time{}, ErrNotFound
+	}
 	if err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
-	defer tx.Rollback(ctx)
 
 	var months, weeks int
 	err = tx.QueryRow(ctx, `
@@ -357,6 +367,32 @@ func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, per
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("record plan activation: %w", err)
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE plan_orders
+		SET periods_due = COALESCE(weeks_paid, months_paid), paid_through_before = $2, paid_through_after = $3
+		WHERE id = $1`, orderID, before, paidThrough); err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	o.PeriodsDue = o.PeriodsPaid
+	return o, paidThrough, nil
+}
+
+func (r *subscriptionRepository) ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	o, paidThrough, err := activateOrderTx(ctx, tx, orderID, periods, interval, by, today)
+	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, err
+	}
+	// Record what was collected in the payment ledger (#938), so the order
+	// can be refunded later. Earlier partial payments count toward it.
+	if _, err := recordBalancePaid(ctx, tx, o, by); err != nil {
+		return domain.PlanOrder{}, time.Time{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}

@@ -179,7 +179,9 @@ func TestEntitlementMigrationsKeepExistingBusinesses(t *testing.T) {
 	}
 	const (
 		subscriptions = `SELECT COALESCE(jsonb_agg(to_jsonb(s) - 'updated_at' ORDER BY s.workspace_id), '[]'::jsonb)::text FROM subscriptions s`
-		orders        = `SELECT COALESCE(jsonb_agg(to_jsonb(o) ORDER BY o.id), '[]'::jsonb)::text FROM plan_orders o`
+		// Columns added later for the payment ledger (#938) are left out:
+		// the check is that existing order fields are unchanged.
+		orders = `SELECT COALESCE(jsonb_agg(to_jsonb(o) - 'periods_due' - 'paid_through_before' - 'paid_through_after' ORDER BY o.id), '[]'::jsonb)::text FROM plan_orders o`
 		// Everything about a grant except the hash that is recomputed.
 		grants = `SELECT COALESCE(jsonb_agg(to_jsonb(g) - 'owner_email_hash' ORDER BY g.id), '[]'::jsonb)::text FROM entitlement_grants g`
 	)
