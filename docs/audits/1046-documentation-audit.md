@@ -68,7 +68,7 @@ The findings were worked on 18 Dec 2026: 29 resolved, 7 open (one line each, at 
 - Links to external web pages and GitHub issues. Relative links between documents and file paths in backticks were checked and the only misses were `docs/project-workspaces-audit.md:18` (see Outdated) and artefact names such as `manifest.json`.
 - Anything that needs running code: tests were not run, no workflow was run.
 
-## Follow-up review, 18 Dec 2026 (Founder Executive Order 020, Operation Aum Memory)
+## Follow-up review, 18 Dec 2026 (Operation Aum Memory, initiated by Duet)
 
 An independent review re-checked each of the 36 resolutions above against the cited code: 28 hold as written, 2 are partial (plan names and prices: `.env.example` is corrected by #1070; missing documents: support procedure still absent) and 6 are open, as stated. No resolution was wrong. The follow-up pull request then corrected what the review and the evidence sweep found:
 
