@@ -30,6 +30,7 @@
         {{ end }}
         <p class="commerce-muted">{{ if .Enabled }}Address:{{ else }}When it's live, it will be at:{{ end }}
             {{ if .Enabled }}<a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ else }}<span class="store-address">{{ .StoreAddress }}</span>{{ end }}</p>
+        <p class="commerce-muted"><a class="commerce-link" href="/online-store/domain">Use your own domain</a></p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
         {{ if and .Ordering (not .PickupAddress) }}
         <p class="commerce-notice">{{ if and .Enabled .LegacyPickup }}Existing pickup stays on while you add a public address.{{ else }}Add a public pickup address before accepting pickup orders.{{ end }}</p>

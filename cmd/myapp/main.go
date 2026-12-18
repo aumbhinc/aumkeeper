@@ -671,6 +671,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		// Your domain (#1057). Store stays nil (the "coming soon" notice)
+		// until the custom-domain store from #1053 is wired here.
+		domainSettings := protect(handlers.NewDomainSettingsHandler(handlers.DomainSettings{
+			Enabled:      os.Getenv("CUSTOM_DOMAINS_ENABLED") == "true",
+			Ents:         pageEnts,
+			ShopLink:     handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL),
+			Reserved:     []string{shopHosts.app, shopHosts.shopDomain},
+			CNAMETarget:  os.Getenv("CUSTOM_DOMAIN_CNAME_TARGET"),
+			IPv4:         os.Getenv("CUSTOM_DOMAIN_IPV4"),
+			IPv6:         os.Getenv("CUSTOM_DOMAIN_IPV6"),
+			SupportEmail: api.SupportEmail(),
+		}))
+		mux.Handle("GET "+handlers.DomainSettingsPath, domainSettings)
+		mux.Handle("POST "+handlers.DomainSettingsPath, domainSettings)
 		// Store Studio: design draft, publish, history, rollback (#932, #934).
 		studio := protect(handlers.NewStoreStudioHandler(pool))
 		mux.Handle("GET /online-store/design", studio)
