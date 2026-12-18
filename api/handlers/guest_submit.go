@@ -73,7 +73,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone"))}
+		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Slot: strings.TrimSpace(r.PostForm.Get("slot"))}
 		// again shows checkout once more with what the shopper typed, the
 		// current totals and what to fix. No order was placed (#528).
 		again := func(status int, problems []checkoutFieldError, changed string) {
@@ -106,6 +106,11 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
+		if form.Slot != "" {
+			if t, err := time.Parse(time.RFC3339, form.Slot); err == nil {
+				g.SlotStart = t
+			}
+		}
 		o, err := repository.CreateGuestPickup(r.Context(), db, g)
 		var duplicate *repository.ErrAlreadyPlaced
 		var soldOut *repository.ErrInsufficientStock
@@ -116,6 +121,9 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			if o.PickupDetails != nil {
 				view.Store.DisplayName = o.PickupDetails.StoreName
 				view.Store.ContactEmail = o.PickupDetails.ContactEmail
+			}
+			if o.PickupSlot != nil {
+				view.SlotLabel = repository.PickupSlotLabel(*o.PickupSlot)
 			}
 			for _, it := range o.Items {
 				view.Lines = append(view.Lines, cartLine{Name: it.Name, Quantity: it.Quantity, Total: domain.Cents(it.LineTotal)})
@@ -149,6 +157,13 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			// Paused, closed or past the last order time since checkout
 			// opened. The cart cookie is kept.
 			renderShopMessage(w, http.StatusConflict, "Pickup orders aren't being taken right now", unavailable.Availability.Message(time.Now())+" No order was placed, and your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
+		case errors.Is(err, repository.ErrPickupSlotRequired):
+			again(http.StatusBadRequest, []checkoutFieldError{{Field: "slot", Message: "Choose a pickup time."}}, "Choose a pickup time. No order was placed.")
+		case errors.Is(err, repository.ErrPickupSlotTaken):
+			// Filled or passed since checkout opened. The cart is kept and
+			// the page lists the times still open.
+			form.Slot = ""
+			again(http.StatusConflict, nil, "That pickup time is no longer available. Your cart is saved. Choose another time below. No order was placed.")
 		case errors.Is(err, repository.ErrPickupAddressRequired):
 			renderShopMessage(w, http.StatusConflict, "Pickup unavailable", "The store is not taking pickup orders right now. Your cart is saved.", "/shop/"+store.Slug+"/cart", "Back to your cart")
 		case errors.Is(err, repository.ErrQuoteChanged):
@@ -176,6 +191,7 @@ type orderPlacedView struct {
 	Emailed    bool   // the mail server accepted the confirmation
 	Email      string // where the confirmation went
 	StatusLink string // relative link to the private status page
+	SlotLabel  string // the chosen pickup time, when the store schedules pickup
 	// Repeat is a submit of an order that was already placed.
 	Repeat bool
 }

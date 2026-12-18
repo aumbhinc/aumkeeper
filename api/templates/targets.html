@@ -58,6 +58,7 @@ details.tg-revise summary{min-height:44px;display:flex;align-items:center;color:
         <span>{{ if .Over }}<strong>{{ currency .Gap }}</strong> over{{ else }}<strong>{{ currency .Gap }}</strong> to go{{ end }}</span>
         <span class="tg-tag {{ .State }}">{{ .StateLabel }}</span>
       </div>
+      {{ if .HasPace }}<p class="tg-meta pace">{{ if .AheadOfPace }}<strong>{{ currency .PaceGap }}</strong> ahead of pace{{ else }}<strong>{{ currency .PaceGap }}</strong> behind pace{{ end }}: by today, even progress would be {{ currency .Pace }}.</p>{{ end }}
       {{ else }}
       <p><span class="tg-tag">{{ .StateLabel }}</span>{{ if eq .State "nodata" }}: nothing is recorded in this period yet, which is different from $0.{{ end }}</p>
       {{ end }}

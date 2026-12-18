@@ -24,6 +24,19 @@ import (
 // ErrNotConfigured is returned by a mailer that has nowhere to send mail.
 var ErrNotConfigured = errors.New("email delivery is not configured")
 
+// Category says why a customer is being contacted. An empty Category counts
+// as Transactional, so existing senders are unchanged. Promotional messages
+// to customers must go through consent.Gate (#812), which refuses them
+// without recorded consent.
+type Category string
+
+const (
+	// Transactional: order status, receipts, invoices, case replies.
+	Transactional Category = "transactional"
+	// Promotional: anything that offers, advertises or reminds to buy.
+	Promotional Category = "promotional"
+)
+
 // Message is a plain-text email, optionally with attachments.
 type Message struct {
 	To      string
@@ -35,6 +48,9 @@ type Message struct {
 	FromName string
 	// ReplyTo, if set, is where replies go (e.g. the business's own email).
 	ReplyTo string
+
+	// Category is Transactional when empty.
+	Category Category
 
 	Attachments []Attachment
 }
@@ -59,11 +75,19 @@ type Mailer interface {
 //     production logs.
 //   - on staging (APP_ENV=staging): only STAGING_MAIL_ALLOW recipients get
 //     real email; the rest is logged and not sent (StagingMailer, #612).
+//   - in development and staging, every message goes to DefaultDevInbox
+//     (aumkeeper@gmail.com) instead of its real recipient (RedirectMailer).
+//     MAIL_REDIRECT_TO picks another inbox, or "off" to turn it off.
 func FromEnv() Mailer {
+	target := redirectTarget()
 	if os.Getenv("APP_ENV") == "staging" {
-		return NewStagingMailer(fromEnv(), os.Getenv("STAGING_MAIL_ALLOW"))
+		allow := os.Getenv("STAGING_MAIL_ALLOW")
+		if target != "" {
+			allow += "," + target
+		}
+		return withRedirect(NewStagingMailer(fromEnv(), allow), target)
 	}
-	return fromEnv()
+	return withRedirect(fromEnv(), target)
 }
 
 func fromEnv() Mailer {

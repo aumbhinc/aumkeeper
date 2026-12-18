@@ -52,6 +52,52 @@ func TestMeasureTargetStates(t *testing.T) {
 	}
 }
 
+// Pace is where even progress would be by the end of today (#465): on
+// December 10 of a 31-day December, 10/31 of a $1,000 target is $322.58.
+func TestMeasureTargetPace(t *testing.T) {
+	d := func(m time.Month, day int) time.Time { return time.Date(2026, m, day, 0, 0, 0, 0, time.UTC) }
+	target := domain.Target{Measure: domain.TargetSales, TargetCents: 100000, PeriodStart: d(12, 1), PeriodEnd: d(12, 31)}
+	sold := func(dollars float64) domain.ExecutiveSummary {
+		return domain.ExecutiveSummary{Sales: dollars, Orders: 1}
+	}
+	for _, c := range []struct {
+		name  string
+		sales float64
+		today time.Time
+		pace  int64
+		ahead bool
+	}{
+		{"behind on day 10", 200, d(12, 10), 32258, false},
+		{"ahead on day 10", 400, d(12, 10), 32258, true},
+		{"exactly on pace counts as ahead", 322.58, d(12, 10), 32258, true},
+		{"first day", 40, d(12, 1), 3226, true},
+		{"last day, short", 900, d(12, 31), 100000, false},
+		// The time of day never moves the pace: dates are business days.
+		{"late in the day", 200, d(12, 10).Add(23 * time.Hour), 32258, false},
+	} {
+		p := MeasureTarget(target, sold(c.sales), c.today)
+		if p.State != "inprogress" || p.PaceCents != c.pace || p.AheadOfPace != c.ahead {
+			t.Errorf("%s: state %s pace %d ahead %v; want pace %d ahead %v", c.name, p.State, p.PaceCents, p.AheadOfPace, c.pace, c.ahead)
+		}
+	}
+	// No pace outside the period, without data, or once settled.
+	for name, p := range map[string]domain.TargetProgress{
+		"upcoming": MeasureTarget(target, sold(0), d(11, 30)),
+		"no data":  MeasureTarget(target, domain.ExecutiveSummary{}, d(12, 10)),
+		"reached":  MeasureTarget(target, sold(1000), d(12, 10)),
+		"missed":   MeasureTarget(target, sold(500), d(1, 2).AddDate(1, 0, 0)),
+	} {
+		if p.PaceCents != 0 || p.AheadOfPace {
+			t.Errorf("%s has a pace: %+v", name, p)
+		}
+	}
+	// A one-day target's pace is the whole target.
+	one := domain.Target{Measure: domain.TargetSales, TargetCents: 5000, PeriodStart: d(12, 10), PeriodEnd: d(12, 10)}
+	if p := MeasureTarget(one, sold(20), d(12, 10)); p.PaceCents != 5000 || p.AheadOfPace {
+		t.Errorf("one-day target: %+v", p)
+	}
+}
+
 func TestTargetFormValidation(t *testing.T) {
 	s := NewTargetService(nil, nil, nil) // validation happens before the repository is used
 	ok := TargetForm{Measure: "sales", Target: "1000", From: "2026-12-01", To: "2026-12-31"}

@@ -105,6 +105,9 @@ type RenderData struct {
 	Welcome bool
 	// Joined is set on the first dashboard visit after accepting an invite.
 	Joined bool
+	// ReviewBusiness shows the owner of a claimed business a link to review
+	// prices and turn on online ordering (#870).
+	ReviewBusiness bool
 
 	// Team is the view model for the team page and invitation page.
 	Team TeamView
@@ -118,6 +121,8 @@ type RenderData struct {
 	YourData   DataView
 	Audit      AuditView
 	CashDrawer CashDrawerView
+	// CashOpening is the opening cash adjustment page (#831).
+	CashOpening CashOpeningView
 	// OrderFind is the order lookup (/orders/find); OrderTimeline is one
 	// order's history (/orders/{id}/timeline).
 	OrderFind     OrderFindView
@@ -125,6 +130,9 @@ type RenderData struct {
 	PickupQueue   PickupQueueView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
+	// Purchasing is suppliers, purchase orders, receiving, bills and
+	// supplier payments (#538).
+	Purchasing PurchasingView
 	// PricingCheck is the three pricing checks (#386).
 	PricingCheck PricingCheckView
 	// PlanTasks is the confirmation page for a saved business plan (#413).
@@ -519,10 +527,20 @@ type DashboardLifecycle struct {
 	Planning bool
 }
 
+// DashboardStore summarizes the online store launch checklist.
+type DashboardStore struct {
+	Done, Total, Warnings int
+	Live, Ready           bool
+	Next, NextHint        string
+}
+
 type DashboardView struct {
 	// BusinessSetUp is set when the workspace has its time zone (#940).
-	BusinessSetUp    bool
-	Lifecycle        *DashboardLifecycle
+	BusinessSetUp bool
+	Lifecycle     *DashboardLifecycle
+	// Store is the online store's launch readiness, for owners and admins
+	// whose business has a store.
+	Store            *DashboardStore
 	DecisionFailed   bool
 	PendingDecisions []DashboardDecision
 	DecisionHistory  []DashboardDecision

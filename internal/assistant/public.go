@@ -58,7 +58,7 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	mctx, cancel := context.WithTimeout(ctx, timeout)
+	mctx, cancel := context.WithTimeout(withoutWorkspaceContext(ctx), timeout)
 	raw, err := v.Model.AnswerVisitor(mctx, v.Facts, q, v.pagePaths())
 	timedOut := mctx.Err() != nil
 	cancel()

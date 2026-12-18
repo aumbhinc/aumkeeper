@@ -132,7 +132,9 @@ func (f *fixture) executor(t *testing.T, extra ...Tool) *Executor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Executor{Tools: r, Store: f.store}
+	// Every business here has Aum; plan checks are tested with their own
+	// PlanCheck (dispatch_policy_db_test.go).
+	return &Executor{Tools: r, Store: f.store, Plans: allPlans{}}
 }
 
 func (f *fixture) count(t *testing.T, query string, args ...any) int {
@@ -204,11 +206,27 @@ func TestRecordSaleDraftsOnly(t *testing.T) {
 		t.Fatalf("status = %+v, %v", st, err)
 	}
 
-	// Strict input: unknown fields, names instead of IDs, empty sales.
+	// Input of the wrong shape (unknown fields, names instead of IDs, a
+	// workspace named by the caller) is refused before anything is stored
+	// or run (#909).
 	for i, in := range []string{
 		`{"lines":[{"product":"Green tea","quantity":1}]}`,
-		`{"lines":[],"payment":"cash"}`,
 		`{"lines":[{"product_id":1,"quantity":1}],"workspace_id":2}`,
+		`{"lines":[{"product_id":"1","quantity":1}]}`,
+		`{"payment":"cash"}`,
+	} {
+		key := fmt.Sprintf("bad-shape-%03d", i)
+		if r, err := ex.Execute(ctx, f.a.asOwner(), ToolRecordSale, key, json.RawMessage(in)); !errors.Is(err, ErrBadInput) {
+			t.Errorf("input %s: %+v, %v", in, r, err)
+		}
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM aum_executions WHERE idempotency_key LIKE 'bad-shape-%'`); n != 0 {
+		t.Errorf("refused inputs left %d records", n)
+	}
+	// Well-formed input the tool refuses (an empty sale, a zero quantity,
+	// an unknown payment) is a stored, non-retryable failure.
+	for i, in := range []string{
+		`{"lines":[],"payment":"cash"}`,
 		fmt.Sprintf(`{"lines":[{"product_id":%d,"quantity":0}]}`, f.a.tea.ID),
 		fmt.Sprintf(`{"lines":[{"product_id":%d,"quantity":1}],"payment":"bitcoin"}`, f.a.tea.ID),
 	} {

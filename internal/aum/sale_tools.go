@@ -19,6 +19,7 @@ type SaleDrafter interface {
 	Clean(ctx context.Context, ws int, d assistant.SaleDraft) (assistant.SaleDraft, error)
 	Save(ctx context.Context, ws int, by domain.User, d assistant.SaleDraft) (services.SalePreview, error)
 	Preview(ctx context.Context, ws, id int) (services.SalePreview, error)
+	PreviewOwn(ctx context.Context, ws, id, author int) (services.SalePreview, error)
 }
 
 // Tool names, as in the action coverage manifest (#694).
@@ -32,12 +33,15 @@ const maxSaleToolLines = 50
 
 // RecordSaleInput is record_sale's input: catalog product IDs, not names.
 type RecordSaleInput struct {
-	Lines []struct {
-		ProductID int `json:"product_id"`
-		Quantity  int `json:"quantity"`
-	} `json:"lines"`
-	Payment  string `json:"payment"`
-	Customer string `json:"customer"`
+	Lines    []RecordSaleLine `json:"lines" aum:"required,max=50"`
+	Payment  string           `json:"payment"`
+	Customer string           `json:"customer"`
+}
+
+// RecordSaleLine is one line of record_sale's input.
+type RecordSaleLine struct {
+	ProductID int `json:"product_id" aum:"required"`
+	Quantity  int `json:"quantity" aum:"required"`
 }
 
 // SaleDraftOutput is what both sale tools return: the draft as the review
@@ -50,7 +54,7 @@ type SaleDraftOutput struct {
 
 // SaleDraftStatusInput is sale_draft_status's input.
 type SaleDraftStatusInput struct {
-	DraftID int `json:"draft_id"`
+	DraftID int `json:"draft_id" aum:"required"`
 }
 
 // SaleTools returns record_sale and sale_draft_status over drafts.
@@ -70,6 +74,7 @@ func SaleTools(d SaleDrafter) []Tool {
 	return []Tool{
 		{
 			Name: ToolRecordSale, Tier: TierDraft, Rerunnable: true, Specialists: true, Authorize: sells,
+			Input: RecordSaleInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in RecordSaleInput
 				if err := strict(input, &in); err != nil {
@@ -107,11 +112,18 @@ func SaleTools(d SaleDrafter) []Tool {
 				if pv.Status != "pending" || len(pv.Lines) != len(out.Draft.Lines) {
 					return fmt.Errorf("draft %d is %s with %d lines", pv.ID, pv.Status, len(pv.Lines))
 				}
+				// Read back from the drafts service, not taken from Run.
+				NoteEvidence(ctx, Evidence{
+					Check:    "Saved sale draft read back",
+					Observed: draftObserved(pv) + ", as prepared; nothing is recorded until a person confirms it",
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return nil
 			},
 		},
 		{
 			Name: ToolSaleDraftStatus, Tier: TierRead, Rerunnable: true, Specialists: true, Authorize: sells,
+			Input: SaleDraftStatusInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				var in SaleDraftStatusInput
 				if err := strict(input, &in); err != nil {
@@ -120,14 +132,33 @@ func SaleTools(d SaleDrafter) []Tool {
 				if in.DraftID <= 0 {
 					return nil, &Failure{Message: "Which draft? Give its number."}
 				}
-				pv, err := d.Preview(ctx, a.WorkspaceID, in.DraftID)
+				// A specialist reads only the drafts they made: the
+				// team's drafts, their customers and totals stay inside
+				// the business.
+				read := d.Preview
+				if a.Role == RoleSpecialist {
+					read = func(ctx context.Context, ws, id int) (services.SalePreview, error) {
+						return d.PreviewOwn(ctx, ws, id, a.UserID)
+					}
+				}
+				pv, err := read(ctx, a.WorkspaceID, in.DraftID)
 				if err != nil {
 					return nil, draftFailure(err)
 				}
+				NoteEvidence(ctx, Evidence{
+					Check:    "Sale draft status read",
+					Observed: draftObserved(pv),
+					Sources:  []string{Source("sale_draft", int64(pv.ID))},
+				})
 				return draftOutput(pv)
 			},
 		},
 	}
+}
+
+// draftObserved describes a draft as read: its status, lines and total.
+func draftObserved(pv services.SalePreview) string {
+	return fmt.Sprintf("draft %d is %s with %d line(s), total %d cents", pv.ID, pv.Status, len(pv.Lines), pv.Total)
 }
 
 func draftOutput(pv services.SalePreview) (json.RawMessage, error) {

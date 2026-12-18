@@ -34,6 +34,9 @@ type GuestPickup struct {
 	// Now is the submission time for the pickup hours check; zero means
 	// time.Now(). Tests freeze it.
 	Now time.Time
+	// SlotStart is the pickup time the customer chose. Required when the
+	// store schedules pickup (#531), ignored otherwise.
+	SlotStart time.Time
 }
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
@@ -136,8 +139,19 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if err != nil {
 		return domain.Order{}, err
 	}
-	if a := sched.At(at); !a.Open {
+	// A store that schedules pickup (slot settings and hours) takes orders
+	// for any open slot, now or later, unless paused; the slot is checked
+	// and reserved below. Other stores must be open now.
+	slots, err := PickupSlotConfigFor(ctx, tx, g.WorkspaceID)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	scheduled := slots.Enabled() && len(sched.Hours) > 0
+	if a := sched.At(at); !a.Open && (!scheduled || sched.Paused) {
 		return domain.Order{}, &ErrPickupUnavailable{Availability: a}
+	}
+	if scheduled && g.SlotStart.IsZero() {
+		return domain.Order{}, ErrPickupSlotRequired
 	}
 	if err := checkGuestOrderCaps(ctx, tx, g); err != nil {
 		return domain.Order{}, err
@@ -193,6 +207,20 @@ func CreateGuestPickup(ctx context.Context, db interface {
 			return domain.Order{}, ErrQuoteChanged
 		}
 	}
+	var slot *domain.PickupSlot
+	if scheduled {
+		sl, err := reservePickupSlot(ctx, tx, store, slots, o.ID, g.SlotStart, at)
+		if err != nil {
+			return domain.Order{}, err
+		}
+		slot = &sl
+		o.PickupSlot = slot
+		line := "Pickup time: " + PickupSlotLabel(sl) + " (store time)"
+		o.Notes += "\n" + line
+		if _, err := tx.Exec(ctx, `UPDATE orders SET notes = notes || $3 WHERE id = $1 AND workspace_id = $2`, o.ID, g.WorkspaceID, "\n"+line); err != nil {
+			return domain.Order{}, fmt.Errorf("note pickup time: %w", err)
+		}
+	}
 	details := store.PickupDetails()
 	o.PickupDetails = &details
 	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email, pickup_details) VALUES ($1, $2, $3)`, o.ID, g.Email, details); err != nil {
@@ -205,6 +233,12 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	}
 	if err := createPickupOrderTask(ctx, tx, o); err != nil {
 		return domain.Order{}, err
+	}
+	if slot != nil {
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
+			o.ID, g.WorkspaceID, "Pickup time "+PickupSlotLabel(*slot)); err != nil {
+			return domain.Order{}, fmt.Errorf("note pickup time on task: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, err

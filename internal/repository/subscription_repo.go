@@ -288,6 +288,19 @@ func (r *subscriptionRepository) Orders(ctx context.Context, pendingOnly bool, l
 	return out, rows.Err()
 }
 
+// paidThroughFrom is the SQL for the last day covered by $2 months and $3 weeks
+// of service that starts on the day start gives. A month runs to the day before
+// the same day next month (1 March through 31 March). When that day does not
+// exist, as for 31 January, the period runs to the end of the shorter month
+// (28 February), so a renewal starts on the 1st and keeps whole months from then.
+// Weeks run seven days each (start Monday, end the Sunday after).
+func paidThroughFrom(start string) string {
+	return `(SELECT CASE WHEN $2::int > 0 AND EXTRACT(DAY FROM d.finish) < EXTRACT(DAY FROM d.start)
+	                    THEN d.finish ELSE d.finish - 1 END
+	         FROM (SELECT (` + start + `)::date AS start,
+	                      ((` + start + `)::date + make_interval(months => $2::int, weeks => $3::int))::date AS finish) d)`
+}
+
 // activateOrderTx marks an open order paid for the given periods inside tx
 // and puts its workspace on that plan (see ActivateOrder). It also keeps
 // the paid-through days before and after, so a full refund can restore them.
@@ -326,7 +339,7 @@ func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, inter
 	err = tx.QueryRow(ctx, `
 		INSERT INTO subscriptions (workspace_id, status, plan, locations, payment_method, paid_through, billing_interval, unit_price_cents)
 		SELECT o.workspace_id, 'active', o.plan, o.locations, 'in_person',
-		       ($4::date - 1 + make_interval(months => $2, weeks => $3))::date,
+		       `+paidThroughFrom("$4::date")+`,
 		       o.billing_interval, o.unit_price_cents
 		FROM plan_orders o WHERE o.id = $1
 		ON CONFLICT (workspace_id) DO UPDATE
@@ -334,9 +347,9 @@ func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, inter
 		    payment_method = 'in_person', billing_interval = EXCLUDED.billing_interval,
 		    unit_price_cents = EXCLUDED.unit_price_cents,
 		    -- Renewals add on to the days already paid for.
-		    paid_through = (GREATEST(
-		        CASE WHEN subscriptions.payment_method = 'in_person' THEN subscriptions.paid_through END,
-		        $4::date - 1) + make_interval(months => $2, weeks => $3))::date,
+		    paid_through = `+paidThroughFrom(`GREATEST(
+		        CASE WHEN subscriptions.payment_method = 'in_person' THEN subscriptions.paid_through + 1 END,
+		        $4::date)`)+`,
 		    updated_at = NOW()
 		RETURNING paid_through`, orderID, months, weeks, today.Format("2006-01-02")).Scan(&paidThrough)
 	if err != nil {
