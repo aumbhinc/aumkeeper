@@ -1,0 +1,113 @@
+{{ define "daily_report" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "report_page_styles" }}
+<style>
+.sev{width:10px;height:10px;border-radius:5px;flex:none;background:var(--text-muted)}
+.sev.high{background:var(--problem)}
+.sev.medium{background:var(--soon)}
+.row-i .act{color:var(--action);font-size:15px;font-weight:600;white-space:nowrap}
+.facts .row-i{min-height:52px}
+.facts strong{font-size:17px}
+.up{color:var(--done)}
+.down{color:var(--problem)}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "reports" "Account" $.Account) }}
+{{ $v := .DailyReport }}
+
+<header class="nav" id="nav">
+  <a class="nav-back" href="/executive">{{ icon "back" }}Reports</a>
+  <div class="nav-title" aria-hidden="true">Today</div>
+  <span></span>
+</header>
+
+<main class="page">
+  <div class="head">
+    <div>
+      <h1 id="title">Today</h1>
+      <div class="subtitle">{{ with $v.Label }}{{ . }}{{ else }}Daily business report{{ end }}</div>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/executive">Business summary</a>
+      <a class="btn" href="/dashboard">Dashboard</a>
+    </div>
+  </div>
+
+{{ if $v.Unavailable }}
+  <div class="card"><div class="empty">Today's report is unavailable right now.</div></div>
+{{ else }}
+
+  <section id="exceptions">
+    <div class="sec"><div><h2>Needs attention</h2><p>{{ if $v.Exceptions }}{{ len $v.Exceptions }} item{{ if ne (len $v.Exceptions) 1 }}s{{ end }}{{ if $v.HighCount }}, {{ $v.HighCount }} for today{{ end }}. Nothing changes until someone acts on its page.{{ else }}Checked stock, prices, pickups, open orders and expenses.{{ end }}</p></div></div>
+    <div class="card">
+      {{ if $v.Exceptions }}
+      <ul class="list plain">
+        {{ range $v.Exceptions }}
+        <li class="row-i" data-kind="{{ .Kind }}">
+          <span class="sev {{ .Severity }}" aria-label="{{ if eq .Severity "high" }}Act today{{ else if eq .Severity "medium" }}Act this week{{ else }}Worth a look{{ end }}"></span>
+          <span class="body"><span class="name">{{ .Title }}</span><span class="sub">{{ .Detail }}</span></span>
+          <a class="act" href="{{ .Link }}">{{ .Action }}</a>
+        </li>
+        {{ end }}
+      </ul>
+      {{ else }}<div class="empty">Nothing needs you today.</div>{{ end }}
+    </div>
+    {{ if $v.PendingDecisions }}<div class="banner warn">{{ $v.PendingDecisions }} recommendation{{ if ne $v.PendingDecisions 1 }}s wait{{ else }} waits{{ end }} for your decision on the <a href="/dashboard">dashboard</a>.</div>{{ end }}
+  </section>
+
+  <div class="kpis">
+    <div class="kpi wide" id="sales-today"><div class="label">Net sales today</div><div class="value">{{ currency $v.SalesToday }}</div><div class="sub">{{ $v.OrdersToday }} sale{{ if ne $v.OrdersToday 1 }}s{{ end }} · {{ if $v.HasChange }}<span class="{{ if ge $v.Change 0 }}up{{ else }}down{{ end }}">{{ if ge $v.Change 0 }}+{{ end }}{{ $v.Change }}%</span> against yesterday's {{ currency $v.SalesYesterday }}{{ else }}no sales yesterday{{ end }}</div></div>
+    <div class="kpi" id="gross-profit"><div class="label">Gross profit</div><div class="value">{{ if $v.GrossProfitKnown }}{{ currency $v.GrossProfit }}{{ else }}Unavailable{{ end }}</div><div class="sub">{{ if $v.GrossProfitKnown }}Estimated from product costs{{ else }}{{ $v.MissingSalesCosts }} sale{{ if ne $v.MissingSalesCosts 1 }}s{{ end }} without a cost{{ end }}</div></div>
+    <div class="kpi" id="expenses"><div class="label">Expenses recorded</div><div class="value">{{ currency $v.Expenses }}</div><div class="sub"><a href="/ledger">Ledger</a> and posted bills</div></div>
+    <div class="kpi" id="net"><div class="label">Estimated net</div><div class="value{{ if and $v.NetKnown (lt $v.EstimatedNet 0.0) }} red{{ end }}">{{ if $v.NetKnown }}{{ currency $v.EstimatedNet }}{{ else }}Unavailable{{ end }}</div><div class="sub">Gross profit less expenses</div></div>
+    <div class="kpi"><div class="label">Collected</div><div class="value">{{ currency $v.Collected }}</div><div class="sub">Payments less refunds</div></div>
+  </div>
+
+  <div class="cards">
+    <section>
+      <div class="sec"><h2>Sales by channel</h2><a href="/orders">Orders</a></div>
+      <div class="card"><ul class="list plain facts">
+        <li class="row-i"><span class="body">Counter</span><strong class="num">{{ currency $v.CounterSales }}</strong></li>
+        <li class="row-i"><span class="body">Online pickup</span><strong class="num">{{ currency $v.OnlineSales }}</strong></li>
+      </ul></div>
+    </section>
+    <section>
+      <div class="sec"><h2>Open orders</h2><a href="/orders/pickups">Pickup queue</a></div>
+      <div class="card"><ul class="list plain facts">
+        <li class="row-i"><span class="body">Pickups to prepare</span><strong class="num">{{ $v.PickupsWaiting }}</strong></li>
+        <li class="row-i"><span class="body">Pickups ready, not collected</span><strong class="num">{{ $v.PickupsReady }}</strong></li>
+        <li class="row-i"><span class="body">Counter orders still open</span><strong class="num">{{ $v.OpenCounterOrders }}</strong></li>
+      </ul></div>
+    </section>
+    <section>
+      <div class="sec"><h2>Inventory</h2><a href="/products">Products</a></div>
+      <div class="card"><ul class="list plain facts">
+        <li class="row-i"><span class="body">Stock at cost<span class="sub">{{ $v.StockedProducts }} product{{ if ne $v.StockedProducts 1 }}s{{ end }} in stock{{ if $v.ProductsCostUnset }}, {{ $v.ProductsCostUnset }} without a cost{{ end }}</span></span><strong class="num">{{ currency $v.InventoryCost }}</strong></li>
+        <li class="row-i"><span class="body">Out of stock</span><strong class="num">{{ $v.OutOfStock }}</strong></li>
+        <li class="row-i"><span class="body">At or under reorder level</span><strong class="num">{{ $v.AtReorder }}</strong></li>
+      </ul></div>
+    </section>
+    <section>
+      <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
+      <div class="card"><ul class="list plain facts">
+        <li class="row-i"><span class="body">Hours worked today</span><strong class="num">{{ $v.StaffHours }}</strong></li>
+        <li class="row-i"><span class="body">Clocked in now</span><strong class="num">{{ $v.ClockedIn }}</strong></li>
+        <li class="row-i"><span class="body">Tasks due and unfinished</span><strong class="num">{{ $v.TasksDue }}</strong></li>
+      </ul></div>
+    </section>
+  </div>
+
+{{ end }}
+</main>
+
+{{ template "report_page_script" }}
+</body>
+</html>
+{{ end }}

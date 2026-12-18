@@ -216,6 +216,8 @@ type RenderData struct {
 	Invoices InvoicesView
 	// Executive is the view model for the executive report.
 	Executive ExecutiveView
+	// DailyReport is the owner's report for today, by exception (#1100).
+	DailyReport DailyReportView
 	// Ledger is the view model for the ledger page.
 	Ledger LedgerView
 	// Payroll is the view model for the payroll page.

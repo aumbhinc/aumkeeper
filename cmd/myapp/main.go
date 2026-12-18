@@ -1067,6 +1067,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /targets/{id}/revise", targetsHandler)
 	}
 	mux.Handle("/executive", protect(execHandler))
+	// The owner's day on one page, by exception (#1100). It only reads.
+	var dailyReports handlers.DailyReportReader
+	if pool != nil {
+		dailyReports = services.NewDailyReportService(repository.NewDailyReportRepository(repository.New(pool)), config.Location())
+	}
+	mux.Handle("GET "+handlers.DailyReportPath, protect(handlers.NewDailyReportHandler(renderer, dailyReports)))
 	if accountantExport {
 		mux.Handle("GET /executive/export.csv", protect(handlers.NewAccountantExportHandler(pool)))
 	}
