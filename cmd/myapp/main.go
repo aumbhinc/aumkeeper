@@ -900,6 +900,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
+	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
 	mux.Handle("/addorder", ordersHandler)
 	mux.Handle("/addorder/", ordersHandler) // /addorder/tax
 	// Park and resume a counter sale (#443). More specific than /addorder/.
@@ -924,8 +925,6 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return protectAPI(handlers.RequireFeature(ents, domain.FeatureAum, h))
 		}
 		addProduct.PhotoAI = true
-		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.ProductPhotoHandler(model.ProductPhoto))))
-		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.InvoicePhotoHandler(model.InvoicePhoto))))
 		router := &assistant.Router{
 			Model:    newAssistantModel(),
 			Catalog:  productService,
@@ -947,7 +946,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// can only propose something new; a person confirms, corrects or
 		// forgets it on /aum/memory.
 		memoryStore := aummemory.NewStore(pool)
-		tools, err := newAumRegistry(saleDrafts, productService, pool, memoryStore)
+		tools, err := newAumRegistry(saleDrafts, productService, pool, memoryStore, aumtools.AssistantTools(router, model)...)
 		if err != nil {
 			log.Fatalf("aum tool registry: %v", err)
 		}
@@ -958,6 +957,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		aumPlans := services.AumPlans{Subs: repository.NewSubscriptionRepository(repository.New(pool)), Ents: ents}
 		executor := &aumtools.Executor{Tools: tools, Store: execStore, Plans: aumPlans}
 		assistantHandler.Exec = executor
+		// The photo routes run supplier_invoice and product_photo through
+		// the executor too (#961).
+		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
+		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))
 		// Status and cancel stay available after the month ends so a

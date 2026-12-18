@@ -1,0 +1,75 @@
+# Clean Dawn handover
+
+Founder Executive Order 016 (issue #1048). One page for whoever commands engineering next: where things are, how work reaches production, what is held and what is still owed. It points to the authoritative record instead of copying it. Written 18 Dec 2026.
+
+## Where the truth lives
+
+| What | Where |
+|---|---|
+| The code and the technical record | This repository. [README.md](README.md) is the index of documents and says which one is authoritative for each subject |
+| What is in production now, who holds the release lock, every merge and deploy | Issue #776, the ledger. It changes with every release, so nothing here repeats it |
+| How sessions work: claims, branches, checks, who merges | [AGENTS.md](../AGENTS.md) |
+| Actions only the founder can take | Issue #1073, the one founder checklist |
+| What the documentation still gets wrong or lacks | [audits/1046-documentation-audit.md](audits/1046-documentation-audit.md) |
+| Variables, roles, local setup | [environment-variables.md](environment-variables.md), [roles.md](roles.md), [development.md](development.md) |
+
+## How work reaches production
+
+1. A session claims an issue, works on `claude/<issue>-<slug>` and opens a pull request. CI is the build and test environment when a session has no toolchain.
+2. The merge executor reads the diff, then puts several green pull requests on a release train: each is merged at its exact head onto a train branch, with nothing edited by hand there. One CI run covers the combination.
+3. One merge to `main` deploys to production. The deploy runs the smoke check and rolls back by itself if it fails ([deploy-smoke.md](deploy-smoke.md)).
+4. Only one session integrates and deploys at a time: `LOCK` and `UNLOCK` on #776.
+5. A migration that changes an existing money table waits until a database restore has been rehearsed ([database-recovery.md](database-recovery.md), issue #46).
+
+An issue has four separate states: merged, deployed, verified (by test, or on production) and accepted by a customer. An issue that a merge closed gets a status table saying which of these hold, or is reopened with the exact check still owed (Founder Executive Order 016-B).
+
+## Who commands what
+
+- Fable commands engineering: priorities, issues, sessions, merges, deploys and rollback.
+- The Claude Pro session has independent authority for custom domains (D08, epic #1061) until that work is finished, blocked or handed back (Orders 018 and 019).
+- The founder keeps: ownership and banking, new spending, legal and regulatory commitments, prices, turning on automated charges, irreversible removal of customer data, and the delegation itself.
+
+## What is held, and why
+
+- Pull requests that change existing money tables: held for the restore rehearsal (#46). The workflow for it is on `main`; running it is a founder step.
+- Anything that needs a price, legal, DNS or account decision: listed on #1073.
+- Removal of the existing stores: [clean-slate.md](clean-slate.md). Nothing is removed until its six conditions are recorded on #1048. The code has no operator removal path: a business can be deleted only by its own owner, signed in. How the existing stores are removed is therefore a founder decision that is still open.
+
+## What production still owes
+
+Sessions cannot sign in to production. They see deploy logs, the smoke check and public pages. Every issue that is deployed but not checked signed in says so in its last status comment and names the check. Search the open issues for "not verified on production". A `SMOKE_SESSION` secret or a person closes them (#1073).
+
+## Sessions and intake from here on (Order 016)
+
+- Session 0 is this handover. Session 1 is Product Command. From Session 2 on, each session works one identified issue.
+- New work starts from a real user's problem, a problem observed at a business, or a verified defect, filed through the feedback form in `.github/ISSUE_TEMPLATE/customer-feedback.yml`. Security, reliability and infrastructure work is always in scope.
+- No further speculative feature work (Order 016-B).
+
+## Environments and the commercial baseline
+
+- Development, staging ([staging.md](staging.md)) and production stay apart. No demonstration or test store is created in production.
+- Every store in production today is a development, demonstration or test store (Orders 016 and 019). None is counted as a customer, and an unpaid invoice is not revenue.
+- Prices: the plan table in [production-configuration.md](production-configuration.md). Automated card billing is off until the founder turns it on.
+
+## What could not be reached
+
+- Other chat sessions and anything they did not push. Their work was recovered from pushed branches and from #776 only. No session posted a handover on #1046 or #1048.
+- The first documentation session (#1046) left no branch and no checkpoint; the audit was restarted on 18 Dec 2026.
+- Planning documents outside the repository: the Google Drive connected to the commander's session held no engineering planning document on 18 Dec 2026. If planning lives in another account, link it from this page.
+- Production data: no session has read it. The inventory in [clean-slate.md](clean-slate.md) has not been run.
+
+## Transition certification
+
+| Item (Order 016) | Evidence | State |
+|---|---|---|
+| Index of authoritative documents | `docs/README.md` | done |
+| Documentation findings resolved | `docs/audits/1046-documentation-audit.md`: 29 of 36; the other 7 wait on the founder (#1073) | partly |
+| Capability register with seven statuses | none | not started (#1046) |
+| Read-only production inventory | `db/maintenance/clean_slate_inventory.sql`, checked by `db/clean_slate_inventory_test.go` | written; not run on production |
+| Removal procedure | [clean-slate.md](clean-slate.md) | written; rehearsed only by the existing deletion tests, not on a restored copy |
+| Restore demonstrated in an isolated copy | none yet | not evidenced (#46) |
+| Founder-only actions in one list | Issue #1073 | done |
+| Intake form for user-driven work | `.github/ISSUE_TEMPLATE/customer-feedback.yml` | done |
+| Session model and environment rules in `AGENTS.md` | `AGENTS.md`, "Sessions and usage" | done |
+| Handover from every engineering session | none received | not evidenced |
+| Final removal list confirmed by the founder | none | not evidenced (#1048) |

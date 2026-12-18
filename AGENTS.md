@@ -23,6 +23,8 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - After each merge, the merge executor checks that the production deploy succeeded (smoke check, #613) and rolls back if it failed.
 - **Acting commander** (founder amendment, 16 Dec 2026, #776): while Fable is unavailable, one qualified engineering session may claim acting command by posting on #776. It then holds the same merge, integration and deployment authority under the same gates. Only one acting commander at a time; the authority ends when the founder revokes it or it is handed off explicitly on #776.
 - The founder's own session may also merge and deploy its work when all required gates pass (16 Dec 2026).
+- **Custom domains (D08, Operation Aum Domain)** (Founder Executive Orders 018 and 019, 17 Dec 2026): the Claude Pro session holds independent engineering, integration and deployment authority for the custom domain work only (epic #1061), under the same gates, until that work is finished, blocked or handed back on #776. Fable commands everything else. Neither changes the other's work or starts a conflicting deploy.
+- **One lock.** Only one session integrates and deploys at a time. Post `LOCK` on #776 before a merge to `main` and `UNLOCK` when the production check is logged.
 - Every other session opens PRs and leaves the merge to the merge executor.
 - Log each merge, CI result and production check on #776.
 
@@ -33,10 +35,12 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - Use the cheapest model that can do the job. Let CI verify instead of polling. Post one comment per finished or released slice.
 - ChatGPT handles oversight, audits and strategic planning.
 - Before usage runs out, push the WIP branch and post a `Released by` checkpoint.
+- **From the handover on** (Founder Executive Order 016, #1048): Session 0 is the handover, Session 1 is Product Command, and from Session 2 on each session works one identified issue. New work starts from a real user's problem, a problem observed at a business or a verified defect, filed with the feedback form; security, reliability and infrastructure work is always in scope. See `docs/clean-dawn-handover.md`.
+- **Environments** (Order 016): development, staging and production stay apart. Do not create demonstration or test stores in production. The stores now in production are development stores, not customers, and none is removed except by `docs/clean-slate.md`.
 
 ## Pricing and billing
 
-Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week. The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
+Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision, 17 Dec 2026; see the plan table in `docs/production-configuration.md`). The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
 
 ## Branches and PRs
 
@@ -51,21 +55,16 @@ Official plans (#690): Free $0, Intelligent $69/month from the first paid period
 ```sh
 gofmt -l .          # must print nothing
 go vet ./...
-go test -race -count=1 ./...   # set TEST_DATABASE_URL to a disposable Postgres
+go test -p 1 -race -count=1 ./...   # set TEST_DATABASE_URL to a disposable Postgres
 ```
 
 CI runs the same checks plus all migrations. A red `main` blocks everyone: whoever broke it fixes it first.
 
 ## Migrations
 
-- Take the next free number. If two open PRs pick the same number, the one merged second renumbers before merging.
+- Name the files `YYYYMMDDHHMM_name` with the current 12-digit UTC timestamp (see `docs/migrations.md`). If two open PRs pick the same timestamp, the one merged second renames before merging.
 - Always add the matching `.down.sql`. See `docs/migrations.md`.
 
 ## Repo docs
 
-- `docs/design-directive.md`: UI rules
-- `docs/color.md`: color tokens and rules
-- `docs/type-and-layout.md`: fonts, type scale, spacing, touch targets, icons, motion
-- `docs/tenant-isolation-audit.md`: authorization release matrix
-- `docs/feedback-loop.md`: weekly feedback routine
-- `docs/migrations.md`: deploys and rollback
+See [docs/README.md](docs/README.md) for the index of every document and which one is authoritative.

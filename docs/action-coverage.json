@@ -335,7 +335,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "The command bar; also runs supplier_invoice and gross_profit (read only)."
+      "note": "The command bar; also runs supplier_invoice and gross_profit (read only), through the executor (#961)."
     },
     {
       "key": "POST <dynamic> api/static/js/assistant.js#fetch(endpoint)",
@@ -350,7 +350,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "The command bar; also runs supplier_invoice and gross_profit (read only)."
+      "note": "The command bar; also runs supplier_invoice and gross_profit (read only), through the executor (#961)."
     },
     {
       "key": "POST /assistant/drafts/{}",
@@ -386,7 +386,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), the read-only expense_review (#973), and business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642). The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), the read-only expense_review (#973), business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642), and, for owners and admins, supplier_invoice and gross_profit (#961). Photos go only through their own routes. The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",
@@ -458,7 +458,7 @@
       "status": "supported",
       "tool": "product_photo",
       "autonomy": "draft-approve",
-      "note": "Drafts product fields from a photo for owners, admins and members (#962); a person saves them on the add product form."
+      "note": "Drafts product fields from a photo through the executor (#961) for owners, admins and members (#962); a person saves them on the add product form."
     },
     {
       "key": "POST /dashboard/first-run/dismiss",
@@ -650,7 +650,7 @@
       "permission": "owner-admin",
       "autonomy": "read",
       "status": "supported",
-      "note": "The invoice photo endpoint behind the command bar's Invoice photo button."
+      "note": "The invoice photo endpoint behind the command bar's Invoice photo button; runs supplier_invoice through the executor (#961)."
     },
     {
       "key": "POST <dynamic> api/static/js/assistant.js#fetch(btn.getAttribute)",
