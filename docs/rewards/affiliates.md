@@ -1,10 +1,10 @@
 # Professional affiliate agreement
 
-**Internal draft v0.1 · Unapproved · No effective date.** Proposed wording with the [shared policies](policies.md). Requires separate acceptance by the partner and Aumkeeper Inc.
+**Internal draft v0.1 · Unapproved · No effective date.** Proposed wording with the [shared policies](policies.md). Requires separate acceptance by the partner and [legal entity name].
 
 ## Enrollment and promotion
 
-Apply without a fee or subscription. Before promotion, complete eligibility review, sign the approved rate schedule and complete disclosure training. Use approved materials and revocable links only. You cannot bind Aumkeeper Inc., recruit a paid network, claim commissions on your own purchases or delegate promotion to unapproved subpartners.
+Apply without a fee or subscription. Before promotion, complete eligibility review, sign the approved rate schedule and complete disclosure training. Use approved materials and revocable links only. You cannot bind [legal entity name], recruit a paid network, claim commissions on your own purchases or delegate promotion to unapproved subpartners.
 
 ## Proposed settlement schedule
 

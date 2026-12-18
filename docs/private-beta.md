@@ -7,7 +7,7 @@ Recruit 3–5 independent businesses with owner consent. Picayune G Mart may be 
 - Before day 1: confirm owner consent, workspace isolation, backup/recovery readiness and supported workflows. Agree on one primary job and collect seven days of comparable baseline records where available. Do not expose production credentials or customer personal data in GitHub.
 - Days 1–7: onboard, record first product, order, staff assignment and review where applicable; log time spent, errors, and blockers. Use test payments only unless live billing has been verified and owner approves.
 - Days 8–14: repeat comparable workflows, measure outcomes, interview owners, reconcile financial figures against source records.
-- End: review evidence with owner, fix launch blockers, record willingness to pay $69/month separately from actual verified paid subscription. Obtain separate explicit consent before publishing any testimonial.
+- End: review evidence with owner, fix launch blockers, record willingness to pay for Intelligent (price in the [plan table](production-configuration.md#approved-saas-catalog)) separately from actual verified paid subscription. Obtain separate explicit consent before publishing any testimonial.
 
 ## Scorecard (proposed targets, not results)
 
@@ -19,7 +19,7 @@ Recruit 3–5 independent businesses with owner consent. Picayune G Mart may be 
 | Transaction errors | Corrections / completed transactions | Reduction |
 | Gross profit | Net sales minus known historical COGS, matched periods | Measure change; no guaranteed lift |
 | Activation | First meaningful workflow completed | Within 48 hours |
-| Paid conversion | Verified active paid Standard subscription | Track actual count |
+| Paid conversion | Verified active paid Intelligent subscription | Track actual count |
 
 Report denominators, missing data, comparable transaction volumes and changes in pricing or staffing. Gross profit is not net profit; do not infer causation from a two-week uncontrolled pilot. Do not treat trial or willingness to pay as revenue.
 

@@ -42,7 +42,7 @@ These steps need your Fly and GitHub accounts. Nothing here touches production.
    - `STAGING_MAIL_ALLOW=you@yourdomain.com` (plus any tester addresses, or `@yourdomain.com`)
    - Optional, for real email to those addresses and for the staging alert test in #45: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `ALERT_EMAILS`. A sandbox SMTP service such as Mailtrap is fine.
    - Optional: Stripe **test-mode** keys only (`STRIPE_SECRET_KEY=sk_test_…`, a test `STRIPE_PRICE_ID` and a test webhook secret).
-   - Do not set production's `CHECKOUT_SIGNING_KEY`, `SSN_ENCRYPTION_KEY` or Stripe live keys.
+   - Do not set production's `CHECKOUT_SIGNING_KEY` or Stripe live keys. `SSN_ENCRYPTION_KEY` is retired and no code reads it (see [production-configuration.md](production-configuration.md)); do not copy it either.
 4. **Deploy token for GitHub.** `fly tokens create deploy -a aumkeeper-staging`, then save it as the repository secret `STAGING_FLY_API_TOKEN`. A deploy token for one app cannot touch production.
 5. **First deploy by hand**, from Actions, then `Staging deploy (manual)`, then Run workflow with drill off. Then open https://aumkeeper-staging.fly.dev/readyz, which should show `ok`.
 6. **Test shops.** Sign up on staging with an allowed address, or read the sign-in link with `fly logs -a aumkeeper-staging`. Create one or two shops with made-up products and customers.

@@ -51,21 +51,16 @@ Official plans (#690): Free $0, Intelligent $69/month from the first paid period
 ```sh
 gofmt -l .          # must print nothing
 go vet ./...
-go test -race -count=1 ./...   # set TEST_DATABASE_URL to a disposable Postgres
+go test -p 1 -race -count=1 ./...   # set TEST_DATABASE_URL to a disposable Postgres
 ```
 
 CI runs the same checks plus all migrations. A red `main` blocks everyone: whoever broke it fixes it first.
 
 ## Migrations
 
-- Take the next free number. If two open PRs pick the same number, the one merged second renumbers before merging.
+- Name the files `YYYYMMDDHHMM_name` with the current 12-digit UTC timestamp (see `docs/migrations.md`). If two open PRs pick the same timestamp, the one merged second renames before merging.
 - Always add the matching `.down.sql`. See `docs/migrations.md`.
 
 ## Repo docs
 
-- `docs/design-directive.md`: UI rules
-- `docs/color.md`: color tokens and rules
-- `docs/type-and-layout.md`: fonts, type scale, spacing, touch targets, icons, motion
-- `docs/tenant-isolation-audit.md`: authorization release matrix
-- `docs/feedback-loop.md`: weekly feedback routine
-- `docs/migrations.md`: deploys and rollback
+See [docs/README.md](docs/README.md) for the index of every document and which one is authoritative.

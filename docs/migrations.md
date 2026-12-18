@@ -4,18 +4,18 @@ Tracking: #155.
 
 ## Deploy flow
 
-Every merge to `main` deploys to **staging** first: its own app and database, with migrations applied at startup and the smoke check run. **Production** deploys only after staging passes. Until staging is set up (`STAGING_ENABLED`), production deploys directly. See [docs/staging.md](staging.md) and [docs/deploy-smoke.md](deploy-smoke.md).
+The deploy order (staging first, then production, and when staging is skipped) is described in [docs/staging.md](staging.md); the smoke check is in [docs/deploy-smoke.md](deploy-smoke.md). Migrations run at startup on whichever app is deploying.
 
 ## How migrations run
 
 - Every app machine calls `db.Migrate` after it first reaches Postgres (`cmd/myapp/main.go`).
 - `db.Migrate` holds a Postgres advisory lock (`pg_advisory_lock(727001)`) for the whole run, so when several machines start together only one applies migrations; the others wait, then find nothing left to do.
-- Each `NNNNNN_name.up.sql` file runs in its own transaction together with its row in `schema_migrations`. A failing file is rolled back completely and the machine retries with backoff while it keeps serving the "unavailable" routes, so a bad migration never leaves a half-applied schema.
+- Each `YYYYMMDDHHMM_name.up.sql` file runs in its own transaction together with its row in `schema_migrations`. A failing file is rolled back completely and the machine retries with backoff while it keeps serving the "unavailable" routes, so a bad migration never leaves a half-applied schema.
 - `*.down.sql` files are not embedded in the binary. They are applied by hand only.
 
 ## Writing a migration
 
-1. Add the next number as both `NNNNNN_name.up.sql` and `NNNNNN_name.down.sql`.
+1. Name the files with the 12-digit UTC timestamp of when you create them, `YYYYMMDDHHMM_name.up.sql` and `YYYYMMDDHHMM_name.down.sql` (for example `202612180200_storefront_domains`). Files `000001` to `000058` use an older 6-digit sequence and are never renamed; they sort before every timestamped file, and `db.Migrate` applies files in name order (`db/migrate.go`). Do not add new 6-digit files.
 2. Make the change backward compatible with the release before it, because old and new machines overlap during a deploy: add columns as nullable or with defaults, and remove a column only in a release after the code stops reading it.
 3. Avoid long locks on big tables (for example rewriting a column type). Split those into add column, backfill, then switch.
 4. Do not use `CREATE INDEX CONCURRENTLY`; it cannot run inside the migration transaction.
@@ -50,7 +50,7 @@ After every production deploy a smoke check runs, and a failed deploy is rolled 
 4. Undo newest first, one version at a time.
 5. If a down file would drop data that customers entered after the deploy, restore from the backup instead and tell affected businesses.
 
-Rehearse one rollback on staging (`Staging deploy (manual)` with drill on, docs/staging.md) or a restored copy during the launch rehearsal (#47).
+Rehearse a rollback as described in [docs/staging.md](staging.md) (Owner setup step 9), or on a restored copy during the launch rehearsal (#47).
 
 ## Rollout for public pickup details
 

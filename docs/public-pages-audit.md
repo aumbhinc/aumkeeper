@@ -73,6 +73,6 @@ In `api/templates/partials/site.html` only styles were added (three-plan pricing
 ## Defects found, not fixed
 
 - The share picture is a 512px square icon with the `summary` card. A 1200 by 630 picture and the `summary_large_image` card would need a designed image; that is a design decision.
-- Pricing consistency is tested for the pages in `planCopySurfaces` with early access off, and for what the homepage shows with it on. The Billing page and the trial emails still carry the old offer (#731 remainder), and `docs/commercial-playbook.md` states Specialist at $500 per location per week where the plan catalog says $690: a business-policy question for the owner, not changed here.
+- Pricing consistency is tested for the pages in `planCopySurfaces` with early access off, and for what the homepage shows with it on. The Billing page and the trial emails still carry the old offer (#731 remainder), and the Specialist price conflict between `docs/commercial-playbook.md` and the plan catalog is resolved: $690 per location per week (founder decision, 18 Dec 2026; the playbook now links to the plan table).
 - The public assistant on public pages was not audited.
 - Several pages link `tokens.css` twice (`site_css` and `app_meta`, both in `site.html` and `app_meta.html`). The address is identical, so the browser fetches it once and the budget counts it once; it is untidy, not slow.
