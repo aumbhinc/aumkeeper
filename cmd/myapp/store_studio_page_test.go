@@ -69,7 +69,7 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	design := url.Values{"action": {"save"}, "revision": {"0"}, "accent": {"forest"}, "headline": {"Fresh produce daily"},
+	design := url.Values{"action": {"save"}, "revision": {"0"}, "accent": {"forest"}, "type": {"large"}, "headline": {"Fresh produce daily"},
 		"subline": {"Order ahead"}, "section-hero": {"1"}, "section-products": {"2"}, "section-pickup": {"3"}, "section-categories": {"0"}}
 
 	// Staff cannot open or change the Studio; cross-site posts are blocked.
@@ -90,12 +90,13 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 	if code, loc := post(owner, design, "same-origin"); code != http.StatusSeeOther || loc != "/online-store/design?done=saved" {
 		t.Fatalf("save: %d %s", code, loc)
 	}
-	if strings.Contains(shop(), "Fresh produce daily") {
+	if s := shop(); strings.Contains(s, "Fresh produce daily") || strings.Contains(s, "data-type") {
 		t.Fatal("saving a draft changed the live store")
 	}
 	_, body := page(owner)
 	if !strings.Contains(body, "You have unpublished changes") || !strings.Contains(body, `value="Fresh produce daily"`) ||
-		!strings.Contains(body, `<option value="forest" selected>`) || !strings.Contains(body, `name="revision" value="1"`) {
+		!strings.Contains(body, `<option value="forest" selected>`) || !strings.Contains(body, `<option value="large" selected>`) ||
+		!strings.Contains(body, `name="revision" value="1"`) {
 		t.Fatal("the page does not show the saved draft")
 	}
 
@@ -103,6 +104,13 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 	bad := url.Values{"action": {"save"}, "revision": {"1"}, "accent": {"#ff0000"}, "section-products": {"1"}}
 	if code, loc := post(owner, bad, "same-origin"); code != http.StatusSeeOther || loc != "/online-store/design?error=invalid" {
 		t.Fatalf("invalid save: %d %s", code, loc)
+	}
+	// Only the approved type scales: no font names, CSS or markup (#924).
+	for _, ty := range []string{"comic-sans", `large" onload="x`, "font-family:serif"} {
+		v := url.Values{"action": {"save"}, "revision": {"1"}, "type": {ty}, "section-products": {"1"}}
+		if _, loc := post(owner, v, "same-origin"); loc != "/online-store/design?error=invalid" {
+			t.Fatalf("type %q: %s", ty, loc)
+		}
 	}
 	hidden := url.Values{"action": {"save"}, "revision": {"1"}, "section-products": {"0"}}
 	if _, loc := post(owner, hidden, "same-origin"); loc != "/online-store/design?error=invalid" {
@@ -122,7 +130,7 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 		t.Fatalf("publish: %s", loc)
 	}
 	live := shop()
-	if !strings.Contains(live, "Fresh produce daily") || !strings.Contains(live, `data-accent="forest"`) || strings.Contains(live, `class="shop-search"`) {
+	if !strings.Contains(live, "Fresh produce daily") || !strings.Contains(live, `data-accent="forest"`) || !strings.Contains(live, `data-type="large"`) || strings.Contains(live, `class="shop-search"`) {
 		t.Fatal("the live store does not show the published design")
 	}
 
@@ -135,8 +143,8 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 	if _, loc := post(owner, url.Values{"action": {"publish"}, "revision": {"1"}}, "same-origin"); loc != "/online-store/design?done=published" {
 		t.Fatalf("second publish: %s", loc)
 	}
-	if !strings.Contains(shop(), "Holiday hours") {
-		t.Fatal("second design not live")
+	if s := shop(); !strings.Contains(s, "Holiday hours") || strings.Contains(s, "data-type") {
+		t.Fatal("second design (standard text size) not live")
 	}
 	_, body = page(owner)
 	if !strings.Contains(body, "Version 2</strong> · live now") || !strings.Contains(body, "Restore version 1") {
@@ -149,7 +157,7 @@ func TestStoreStudioOwnerWorkflow(t *testing.T) {
 		t.Fatalf("restore: %s", loc)
 	}
 	live = shop()
-	if !strings.Contains(live, "Fresh produce daily") || strings.Contains(live, "Holiday hours") {
+	if !strings.Contains(live, "Fresh produce daily") || !strings.Contains(live, `data-type="large"`) || strings.Contains(live, "Holiday hours") {
 		t.Fatal("restore did not bring back version 1")
 	}
 	if _, loc := post(owner, url.Values{"action": {"rollback"}, "version": {"99"}}, "same-origin"); loc != "/online-store/design?error=version" {

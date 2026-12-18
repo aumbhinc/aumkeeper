@@ -47,6 +47,22 @@ type PhotoInput struct {
 	ImageType   string `json:"image_type"`
 }
 
+// SupplierInvoiceInput is supplier_invoice's input: an invoice's typed
+// lines (assistant.InvoiceCall, costs in whole cents), or the hash and type
+// of a photo of one (PhotoInput).
+type SupplierInvoiceInput struct {
+	Supplier    string                      `json:"supplier"`
+	Lines       []assistant.InvoiceCallLine `json:"lines" aum:"max=200"`
+	ImageSHA256 string                      `json:"image_sha256"`
+	ImageType   string                      `json:"image_type"`
+}
+
+// GrossProfitInput is gross_profit's input: a period the assistant knows,
+// such as "today" or "this_month".
+type GrossProfitInput struct {
+	Period string `json:"period"`
+}
+
 // ImageInput is the executor input for img.
 func ImageInput(img domain.ProductImage) json.RawMessage {
 	sum := sha256.Sum256(img.Data)
@@ -100,13 +116,18 @@ func AssistantTools(cmds CommandRunner, photos PhotoReader) []Tool {
 	return []Tool{
 		{
 			Name: ToolSupplierInvoice, Tier: TierRead, Rerunnable: true, Authorize: costs,
+			Input: SupplierInvoiceInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
-				var peek struct {
-					ImageSHA256 string `json:"image_sha256"`
+				var in SupplierInvoiceInput
+				if err := json.Unmarshal(input, &in); err != nil {
+					return nil, commandFailure(assistant.ErrToolInput)
 				}
-				_ = json.Unmarshal(input, &peek)
-				if peek.ImageSHA256 == "" {
-					return command(ToolSupplierInvoice)(ctx, a, input)
+				if in.ImageSHA256 == "" {
+					typed, err := json.Marshal(assistant.InvoiceCall{Supplier: in.Supplier, Lines: in.Lines})
+					if err != nil {
+						return nil, err
+					}
+					return command(ToolSupplierInvoice)(ctx, a, typed)
 				}
 				img, err := photoFrom(ctx, a, input)
 				if err != nil {
@@ -124,10 +145,12 @@ func AssistantTools(cmds CommandRunner, photos PhotoReader) []Tool {
 		},
 		{
 			Name: ToolGrossProfit, Tier: TierRead, Rerunnable: true, Authorize: costs,
-			Run: command(ToolGrossProfit),
+			Input: GrossProfitInput{},
+			Run:   command(ToolGrossProfit),
 		},
 		{
 			Name: ToolProductPhoto, Tier: TierDraft, Rerunnable: true, Authorize: members,
+			Input: PhotoInput{},
 			Run: func(ctx context.Context, a Actor, input json.RawMessage) (json.RawMessage, error) {
 				img, err := photoFrom(ctx, a, input)
 				if err != nil {

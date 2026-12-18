@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/money"
@@ -105,11 +106,15 @@ func (rt *Router) Route(ctx context.Context, actor Actor, cmd Command) Result {
 	case err == nil:
 	case errors.Is(err, ErrRefused):
 		return Result{Kind: KindUnsupported, Message: msgUnsupported}
+	case isSpendLimit(err):
+		// Over the business's AI allowance (#905): say so; retrying now
+		// would not help, unless the allowance could not be checked (#906).
+		le, _ := aispend.IsLimit(err)
+		return Result{Kind: KindError, Message: le.Message, Retry: le.Retry}
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
-		log.Printf("⚠️ assistant: model call failed (workspace %d): %v", actor.WorkspaceID, err)
-		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+		return modelFailure("assistant", fmt.Sprintf(" (workspace %d)", actor.WorkspaceID), err)
 	}
 
 	a, err := decodeAnswer(raw)
@@ -176,15 +181,18 @@ type answer struct {
 		Payment  string `json:"payment"`
 	} `json:"sale"`
 	Invoice struct {
-		Supplier string `json:"supplier"`
-		Lines    []struct {
-			Description  string  `json:"description"`
-			Quantity     int     `json:"quantity"`
-			UnitCost     float64 `json:"unit_cost"`
-			UnitsPerCase int     `json:"units_per_case"`
-		} `json:"lines"`
+		Supplier string              `json:"supplier"`
+		Lines    []answerInvoiceLine `json:"lines"`
 	} `json:"invoice"`
 	Period string `json:"period"`
+}
+
+// answerInvoiceLine is one invoice line as the model reads it.
+type answerInvoiceLine struct {
+	Description  string  `json:"description"`
+	Quantity     int     `json:"quantity"`
+	UnitCost     float64 `json:"unit_cost"`
+	UnitsPerCase int     `json:"units_per_case"`
 }
 
 // Periods a profit question may cover.
@@ -496,4 +504,11 @@ func cleanText(s string, max int) string {
 func garbled(actor Actor, format string, args ...any) Result {
 	log.Printf("⚠️ assistant: rejected model answer (workspace %d): "+format, append([]any{actor.WorkspaceID}, args...)...)
 	return Result{Kind: KindError, Message: msgGarbled, Retry: true}
+}
+
+// isSpendLimit reports whether a model call was refused by the AI spending
+// guard (#905).
+func isSpendLimit(err error) bool {
+	_, ok := aispend.IsLimit(err)
+	return ok
 }

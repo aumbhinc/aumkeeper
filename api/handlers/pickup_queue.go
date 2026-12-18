@@ -86,7 +86,11 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	case "nolink":
 		view.Notice = "That order has no working link to revoke."
 	case "invoiced":
-		view.Error = "This order has an invoice, so it can't be declined. Void the invoice first."
+		view.Error = "This order has an invoice, so it can't be declined. Void the invoice first, or decline it with \"Reverse payments\"."
+	case "graceopen":
+		view.Error = "This order is not a no-show yet: it must be ready, and the grace period after ready must have ended."
+	case "noreverse":
+		view.Error = "The payments on this order can't be reversed today (the cash drawer is closed or the sale is already posted). Nothing changed."
 	}
 	rows, err := h.repo.Queue(r.Context(), workspaceID)
 	if err != nil {
@@ -139,6 +143,9 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		item.Status, item.NextAction, item.NextLabel = "Preparing", "ready", "Mark ready"
 	case "ready":
 		item.Status, item.NextAction, item.NextLabel = "Ready", "collect", "Mark collected"
+		if row.ReadyAt != nil {
+			item.CanNoShow = domain.ReviewNoShow(*row.ReadyAt, time.Now(), 0, false).Due
+		}
 	case "collected":
 		item.Status = "Collected"
 	case "cancelled":
@@ -180,7 +187,7 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, accou
 	}
 	action := r.PostForm.Get("action")
 	switch action {
-	case "accept", "decline", "prepare", "ready", "collect":
+	case "accept", "decline", "noshow", "prepare", "ready", "collect":
 		h.transition(w, r, account, id, action)
 		return
 	case "revoke_link":
@@ -227,11 +234,20 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		version = -1
 	}
 	estimate, _ := strconv.Atoi(r.PostForm.Get("estimate"))
-	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, repository.PickupAction{
+	pa := repository.PickupAction{
 		Action: action, Version: version, EventKey: r.PostForm.Get("event"),
 		Reason: r.PostForm.Get("reason"), EstimateMinutes: estimate,
 		AllowUnpaid: r.PostForm.Get("unpaid") == "1", Actor: account.User,
-	})
+	}
+	if action == "noshow" {
+		// A missed pickup is a decline that waits for the grace period.
+		pa.Action, pa.NoShow = "decline", true
+	}
+	if pa.Action == "decline" && r.PostForm.Get("reverse_payments") == "1" {
+		pa.ReversePayments = true
+		pa.BusinessDay = time.Now().In(config.BusinessLocation(r.Context(), h.loc))
+	}
+	res, err := h.repo.Transition(r.Context(), account.Workspace.ID, id, pa)
 	switch {
 	case err == nil && res.Replayed:
 		h.redirect(w, r, id, "done")
@@ -247,6 +263,10 @@ func (h *PickupQueueHandler) transition(w http.ResponseWriter, r *http.Request, 
 		h.redirect(w, r, id, "unpaid")
 	case errors.Is(err, repository.ErrPickupReason):
 		h.redirect(w, r, id, "reason")
+	case errors.Is(err, repository.ErrPickupNoShowEarly):
+		h.redirect(w, r, id, "graceopen")
+	case errors.Is(err, repository.ErrDrawerClosed), errors.Is(err, repository.ErrPaymentPosted):
+		h.redirect(w, r, id, "noreverse")
 	case errors.Is(err, repository.ErrOrderInvoiced):
 		h.redirect(w, r, id, "invoiced")
 	default:

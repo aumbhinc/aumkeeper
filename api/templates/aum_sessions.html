@@ -1,0 +1,179 @@
+{{ define "aum_sessions" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+/* Aum sessions (issue 950): a sidebar of recent sessions and the one that is
+   open. One column on a phone, with the open session first; two columns
+   from 900px. Colours come from tokens.css only. */
+.ses{display:grid;gap:16px;margin-top:16px}
+.ses-side,.ses-main{min-width:0}
+.ses-main{order:-1}
+@media(min-width:900px){
+  .ses{grid-template-columns:minmax(260px,340px) minmax(0,1fr);align-items:start}
+  .ses-main{order:0}
+  .ses-side{position:sticky;top:16px}
+}
+.ses-new{display:grid;gap:8px;margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.ses-new label{font-weight:600}
+.ses-new textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:inherit;resize:vertical;min-height:88px}
+.ses-new .btn{min-height:44px;justify-self:start}
+.ses-search{display:flex;gap:8px}
+.ses-search input{flex:1;min-width:0;min-height:44px;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:inherit}
+.ses-search .btn{min-height:44px}
+.ses-filters{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px;padding:0;list-style:none}
+.ses-filters a{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:999px;color:var(--text);text-decoration:none;font-size:var(--text-small)}
+.ses-filters a[aria-current="page"]{background:var(--action-soft);border-color:var(--action);font-weight:600}
+.ses-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px}
+.ses-list a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:12px;border-radius:var(--radius-sm);color:var(--text);text-decoration:none;min-height:44px}
+.ses-list a:hover{background:var(--fill)}
+.ses-list a[aria-current="true"]{background:var(--action-soft)}
+.ses-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ses-meta{grid-column:1 / -1;color:var(--text-muted);font-size:var(--text-small)}
+.ses-state{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-small);font-weight:600;white-space:nowrap}
+.ses-state::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--text-muted)}
+.ses-state.running::before{background:var(--action)}
+.ses-state.blocked::before,.ses-state.awaiting_approval::before{background:var(--review)}
+.ses-state.succeeded::before{background:var(--done)}
+.ses-state.failed::before{background:var(--problem)}
+.ses-new{display:inline-flex;align-items:center;margin-left:8px;padding:0 8px;min-height:22px;border:1px solid var(--review);border-radius:999px;color:var(--review);font-size:var(--text-small);font-weight:600}
+.ses-badge{margin:12px 0 0;font-weight:600}
+.ses-more{display:inline-flex;align-items:center;min-height:44px;margin-top:8px}
+.ses-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.ses-head h2{margin:0;font-size:20px;overflow-wrap:anywhere}
+.ses-steps{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:0}
+.ses-steps li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:12px 0;border-top:1px solid var(--line)}
+.ses-steps li:first-child{border-top:0}
+.ses-step-name{font-weight:600;overflow-wrap:anywhere}
+.ses-step-note{grid-column:1 / -1;color:var(--text-muted);font-size:var(--text-small)}
+.ses-step-note.problem{color:var(--problem)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.ses-decide{grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ses-decide .btn,.ses-cancel .btn{min-height:44px}
+.ses-cancel{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.ses-stop{color:var(--problem)}
+.ses-live{margin:12px 0 0;color:var(--text-muted);font-size:var(--text-small)}
+.ses-trail{margin-top:16px;border-top:1px solid var(--line);padding-top:8px}
+.ses-trail summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.ses-trail ol{list-style:none;margin:0;padding:0}
+.ses-trail li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--text-small);flex-wrap:wrap}
+.ses-trail time{color:var(--text-muted);white-space:nowrap}
+.ses-back{display:inline-flex;align-items:center;min-height:44px}
+@media(min-width:900px){.ses-back{display:none}}
+</style>
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "dashboard" "Account" $.Account) }}
+{{ template "auth_nav" . }}
+{{ $v := .AumSessions }}
+<main class="page wide">
+  <section class="card">
+    <h1>Aum sessions</h1>
+    <p class="lead">Each job you give Aum runs as its own session. You can leave and come back: sessions keep working, and wait for you when a step needs your approval.{{ if not $v.AllOfBusiness }} You see the sessions you started.{{ end }}</p>
+  </section>
+
+  {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+  {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+  <div class="ses">
+    <aside class="card ses-side" aria-labelledby="ses-recent">
+      {{ with $v.New }}
+      <form class="ses-new" method="POST" action="/aum/sessions">
+        <input type="hidden" name="key" value="{{ .Key }}">
+        <label for="ses-job">New session: what should Aum do?</label>
+        <textarea id="ses-job" name="job" rows="3" maxlength="{{ .MaxLength }}" required autocapitalize="sentences" aria-describedby="ses-job-hint{{ if .Error }} ses-job-error{{ end }}">{{ .Job }}</textarea>
+        {{ with .Error }}<p id="ses-job-error" class="ses-step-note problem" role="alert">{{ . }}</p>{{ end }}
+        <p id="ses-job-hint" class="ses-step-note">For example: Review my inventory and prepare a replenishment plan. Aum plans the steps, works in the background, and asks before anything that needs your approval.</p>
+        <button class="btn btn-primary" type="submit">Start session</button>
+      </form>
+      {{ end }}
+      <h2 id="ses-recent" class="sr-only">Recent sessions</h2>
+      {{ if gt $v.Unseen 0 }}<p class="ses-badge" role="status"><span class="ses-new">{{ $v.Unseen }} new</span> {{ if eq $v.Unseen 1 }}session has news for you.{{ else }}sessions have news for you.{{ end }}</p>{{ end }}
+      <form class="ses-search" method="GET" action="/aum/sessions" role="search">
+        {{ with $v.Status }}<input type="hidden" name="status" value="{{ . }}">{{ end }}
+        <label class="sr-only" for="ses-q">Search sessions</label>
+        <input id="ses-q" type="search" name="q" value="{{ $v.Query }}" placeholder="Search sessions" maxlength="120" autocomplete="off">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <ul class="ses-filters" aria-label="Show">
+        {{ range $v.Filters }}
+        <li><a href="/aum/sessions?status={{ .Value }}{{ with $v.Query }}&amp;q={{ . }}{{ end }}"{{ if .Current }} aria-current="page"{{ end }}>{{ .Label }}</a></li>
+        {{ end }}
+      </ul>
+
+      {{ if $v.Unavailable }}
+      <p class="empty">Sessions can't be loaded right now. <a href="/aum/sessions">Try again</a> in a few seconds.</p>
+      {{ else if $v.Sessions }}
+      <ul class="ses-list">
+        {{ range $v.Sessions }}
+        <li><a href="/aum/sessions?open={{ .ID }}{{ with $v.Status }}&amp;status={{ . }}{{ end }}{{ with $v.Query }}&amp;q={{ . }}{{ end }}"{{ if .Current }} aria-current="true"{{ end }}>
+          <span class="ses-title">{{ .Title }}{{ if .New }}<span class="ses-new">New</span>{{ end }}</span>
+          <span class="ses-state {{ .State }}">{{ .StateLabel }}</span>
+          <span class="ses-meta">{{ .StepsDone }} of {{ .StepsTotal }} steps done · started {{ .Created.Format "Jan 2, 3:04 PM" }}</span>
+        </a></li>
+        {{ end }}
+      </ul>
+      {{ with $v.NextBefore }}<a class="ses-more" href="/aum/sessions?before={{ . }}{{ with $v.Status }}&amp;status={{ . }}{{ end }}{{ with $v.Query }}&amp;q={{ . }}{{ end }}">Older sessions</a>{{ end }}
+      {{ else if or $v.Query $v.Status }}
+      <p class="empty">No sessions match. <a href="/aum/sessions">Show all sessions</a></p>
+      {{ else }}
+      <p class="empty">No sessions yet. {{ if $v.New }}Describe a job above to start one, or use Aum on the <a href="/dashboard">dashboard</a>.{{ else }}Give Aum a job from the <a href="/dashboard">dashboard</a> and it shows up here.{{ end }}</p>
+      {{ end }}
+    </aside>
+
+    <section class="card ses-main" aria-live="polite">
+      {{ with $v.Open }}
+      {{ $d := . }}
+      <div{{ if .Live }} data-session-live data-id="{{ .ID }}" data-signature="{{ .Signature }}"{{ end }}>
+      <a class="ses-back" href="/aum/sessions{{ with $v.Status }}?status={{ . }}{{ end }}">{{ icon "back" }}All sessions</a>
+      <div class="ses-head">
+        <h2>{{ .Title }}</h2>
+        <span class="ses-state {{ .State }}">{{ .StateLabel }}</span>
+      </div>
+      <p class="lead">{{ .StepsDone }} of {{ .StepsTotal }} steps done. Started {{ .Created.Format "Jan 2, 3:04 PM" }}{{ with .Finished }}, finished {{ .Format "Jan 2, 3:04 PM" }}{{ end }}.</p>
+      <ol class="ses-steps">
+        {{ range .Steps }}
+        <li>
+          <span class="ses-step-name">{{ if .Approval }}Your approval{{ else }}{{ .Tool }}{{ end }}</span>
+          <span class="ses-state {{ .State }}">{{ .StateLabel }}</span>
+          {{ if .Error }}<span class="ses-step-note problem">{{ .Error }}</span>{{ else if gt .Attempts 1 }}<span class="ses-step-note">Tried {{ .Attempts }} times.</span>{{ end }}
+          {{ if and $d.Live (eq .State "awaiting_approval") }}
+          <div class="ses-decide">
+            <form method="POST" action="/aum/sessions/{{ $d.ID }}/steps/{{ .Ref }}/approve"><button class="btn btn-primary" type="submit">Approve</button></form>
+            <form method="POST" action="/aum/sessions/{{ $d.ID }}/steps/{{ .Ref }}/reject"><button class="btn" type="submit">Reject</button></form>
+          </div>
+          {{ end }}
+        </li>
+        {{ end }}
+      </ol>
+      {{ if .Live }}
+      <form class="ses-cancel" method="POST" action="/aum/sessions/{{ .ID }}/cancel">
+        <button class="btn ses-stop" type="submit">Stop this session</button>
+        <span class="ses-step-note">Steps already running finish their current attempt; nothing new starts.</span>
+      </form>
+      <p class="ses-live" role="status" aria-live="polite">This page updates while the session works.</p>
+      {{ end }}
+      <details class="ses-trail">
+        <summary>Activity</summary>
+        {{ if .TrailUnavailable }}<p class="ses-step-note">The activity can't be loaded right now.</p>
+        {{ else }}
+        <ol>
+          {{ range .Trail }}
+          <li><span>{{ .Label }}{{ with .Step }} · {{ . }}{{ end }}{{ if .ByPerson }} · by a person{{ end }}{{ with .Detail }}: {{ . }}{{ end }}</span><time datetime="{{ .At.Format "2006-01-02T15:04:05Z07:00" }}">{{ .At.Format "Jan 2, 3:04:05 PM" }}</time></li>
+          {{ end }}
+        </ol>
+        {{ end }}
+      </details>
+      </div>
+      {{ else }}
+      <h2 class="sr-only">Session</h2>
+      <p class="lead">Pick a session to see each step and where it stands.</p>
+      {{ end }}
+    </section>
+  </div>
+</main>
+<script src="/static/js/aum-sessions.js?v=1" defer></script>
+</body>
+</html>
+{{ end }}

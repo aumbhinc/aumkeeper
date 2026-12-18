@@ -129,10 +129,7 @@ func (h *AssistantHandler) saveThroughExecutor(r *http.Request, actor assistant.
 	}
 	in := aum.RecordSaleInput{Payment: sale.Payment, Customer: sale.Customer}
 	for _, l := range sale.Lines {
-		in.Lines = append(in.Lines, struct {
-			ProductID int `json:"product_id"`
-			Quantity  int `json:"quantity"`
-		}{l.ProductID, l.Quantity})
+		in.Lines = append(in.Lines, aum.RecordSaleLine{ProductID: l.ProductID, Quantity: l.Quantity})
 	}
 	raw, _ := json.Marshal(in)
 	ex, err := h.Exec.Execute(r.Context(), actor, aum.ToolRecordSale, key, raw)

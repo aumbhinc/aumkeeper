@@ -77,7 +77,7 @@ func TestAssistantToolsThroughExecutor(t *testing.T) {
 	imgA := domain.ProductImage{ContentType: "image/png", Data: []byte("photo-a")}
 	imgB := domain.ProductImage{ContentType: "image/png", Data: []byte("photo-b")}
 	invoice := func(desc string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"supplier":"Acme","lines":[{"description":%q,"quantity":2,"unit_cost":1.5,"units_per_case":0}]}`, desc))
+		return json.RawMessage(fmt.Sprintf(`{"supplier":"Acme","lines":[{"description":%q,"quantity":2,"unit_cost_cents":150,"units_per_case":0}]}`, desc))
 	}
 
 	cases := []struct {
@@ -169,13 +169,11 @@ func TestAssistantToolsThroughExecutor(t *testing.T) {
 	}
 
 	t.Run("the actor's workspace is used, never the input's", func(t *testing.T) {
+		// A workspace in the input is not a declared field: it is refused
+		// before anything is stored or run (#909).
 		in := json.RawMessage(fmt.Sprintf(`{"period":"today","workspace_id":%d}`, f.b.ws))
-		res, err := ex.Execute(ctx, f.a.asOwner(), ToolGrossProfit, "profit-ws-0001", in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.Status != StatusFailed || res.Retryable {
-			t.Errorf("workspace in input: %+v", res)
+		if res, err := ex.Execute(ctx, f.a.asOwner(), ToolGrossProfit, "profit-ws-0001", in); !errors.Is(err, ErrBadInput) {
+			t.Errorf("workspace in input: %+v, %v", res, err)
 		}
 		ok, err := ex.Execute(ctx, f.a.asOwner(), ToolGrossProfit, "profit-ws-0002", json.RawMessage(`{"period":"today"}`))
 		if err != nil {

@@ -51,7 +51,9 @@ func TestStorePagesUseTokenDarkMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := string(b); strings.Contains(s, "<html") && !strings.Contains(s, `<html lang="en" class="dark-ready">`) {
+		// The tag may carry more attributes after the class, such as the
+		// store's text size (data-type, #924).
+		if s := string(b); strings.Contains(s, "<html") && !strings.Contains(s, `<html lang="en" class="dark-ready"`) {
 			t.Errorf("%s should opt into the token dark mode with class=\"dark-ready\"", page)
 		}
 	}

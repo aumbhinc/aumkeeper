@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"aumkeeper/internal/aispend"
 )
 
 // The public assistant (issue 595) answers website visitors' questions
@@ -56,7 +58,7 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	mctx, cancel := context.WithTimeout(ctx, timeout)
+	mctx, cancel := context.WithTimeout(withoutWorkspaceContext(ctx), timeout)
 	raw, err := v.Model.AnswerVisitor(mctx, v.Facts, q, v.pagePaths())
 	timedOut := mctx.Err() != nil
 	cancel()
@@ -64,12 +66,15 @@ func (v *Visitor) Ask(ctx context.Context, question string) Result {
 	case err == nil:
 	case errors.Is(err, ErrRefused):
 		return v.fallback()
+	case isSpendLimit(err):
+		// The website helper's daily AI allowance is used (#905): answer
+		// from the store's facts without the model.
+		return v.fallback()
 	case timedOut || errors.Is(err, context.DeadlineExceeded):
 		return Result{Kind: KindError, Message: msgTimeout, Retry: true}
 	default:
 		// The question itself is never logged.
-		log.Printf("⚠️ public assistant: model call failed: %v", err)
-		return Result{Kind: KindError, Message: msgUnavailable, Retry: true}
+		return modelFailure("public assistant", "", err)
 	}
 
 	var a struct {
@@ -145,6 +150,7 @@ Facts:
 
 // AnswerVisitor implements VisitorModel.
 func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, pages []string) (json.RawMessage, error) {
+	ctx = aispend.WithFeature(ctx, "website_helper")
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 1024,
@@ -164,7 +170,7 @@ func (c *Claude) AnswerVisitor(ctx context.Context, facts, question string, page
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:

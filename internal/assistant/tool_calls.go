@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"unicode/utf8"
 
 	"aumkeeper/internal/config"
@@ -32,8 +34,50 @@ func (rt *Router) RouteProposal(ctx context.Context, actor Actor, cmd Command) R
 	return c.Route(ctx, actor, cmd)
 }
 
+// InvoiceCall is supplier_invoice's typed input as the executor stores it:
+// the lines of an invoice. A cost is whole cents, because a tool input
+// carries no floats (#909); Route rounds a cost to cents in any case.
+type InvoiceCall struct {
+	Supplier string            `json:"supplier"`
+	Lines    []InvoiceCallLine `json:"lines" aum:"max=200"`
+}
+
+// InvoiceCallLine is one line of an InvoiceCall: Quantity of the counted
+// item at UnitCostCents each; UnitsPerCase is 0 for single units.
+type InvoiceCallLine struct {
+	Description   string `json:"description"`
+	Quantity      int    `json:"quantity"`
+	UnitCostCents int64  `json:"unit_cost_cents"`
+	UnitsPerCase  int    `json:"units_per_case"`
+}
+
+// invoiceCostCents is a unit cost the model read, in whole cents. A cost
+// Route would question (negative, not a number, over the limit) stays out
+// of range, so RunTool asks the same question.
+func invoiceCostCents(cost float64) int64 {
+	switch {
+	case math.IsNaN(cost) || cost < 0:
+		return -1
+	case cost > maxUnitCost:
+		return int64(maxUnitCost)*100 + 1
+	}
+	return int64(math.Round(cost * 100))
+}
+
 func proposeInvoice(a answer) Result {
-	raw, err := json.Marshal(a.Invoice)
+	if len(a.Invoice.Lines) > maxInvoiceLines {
+		return Result{Kind: KindError, Message: fmt.Sprintf("An invoice can have at most %d lines here.", maxInvoiceLines)}
+	}
+	// Text is trimmed to the lengths Route keeps, so a long description is
+	// shortened as before and not refused by the input check.
+	call := InvoiceCall{Supplier: cleanText(a.Invoice.Supplier, 100), Lines: make([]InvoiceCallLine, 0, len(a.Invoice.Lines))}
+	for _, l := range a.Invoice.Lines {
+		call.Lines = append(call.Lines, InvoiceCallLine{
+			Description: cleanText(l.Description, maxTextRunes), Quantity: l.Quantity,
+			UnitCostCents: invoiceCostCents(l.UnitCost), UnitsPerCase: l.UnitsPerCase,
+		})
+	}
+	raw, err := json.Marshal(call)
 	if err != nil {
 		return Result{Kind: KindError, Message: msgGarbled, Retry: true}
 	}
@@ -57,9 +101,17 @@ func proposeProfit(period string) Result {
 func (rt *Router) RunTool(ctx context.Context, actor Actor, name string, input json.RawMessage) (Result, error) {
 	switch name {
 	case string(IntentSupplierInvoice):
-		var a answer
-		if err := strictJSON(input, &a.Invoice); err != nil {
+		var call InvoiceCall
+		if err := strictJSON(input, &call); err != nil {
 			return Result{}, err
+		}
+		var a answer
+		a.Invoice.Supplier = call.Supplier
+		for _, l := range call.Lines {
+			a.Invoice.Lines = append(a.Invoice.Lines, answerInvoiceLine{
+				Description: l.Description, Quantity: l.Quantity,
+				UnitCost: float64(l.UnitCostCents) / 100, UnitsPerCase: l.UnitsPerCase,
+			})
 		}
 		return rt.invoice(ctx, actor, a), nil
 	case string(IntentGrossProfit):
