@@ -45,7 +45,7 @@ func TestPublicAboutPage(t *testing.T) {
 	// sign-up form carries the canonical offer (#731), so its note is left
 	// out of this check.
 	about = regexp.MustCompile(`(?s)<p class="fine">.*?</p>`).ReplaceAllString(about, "")
-	for _, re := range []string{`\$\d`, `(?i)/\s*(month|week)\b`, `(?i)\bspecialist\b`, `(?i)intelligent (plan|month)`, `(?i)complimentary`, `(?i)guarantee`} {
+	for _, re := range []string{`\$\d`, `(?i)/\s*(month|week)\b`, `(?i)\bspecialists?\b`, `(?i)intelligent (plan|month)`, `(?i)complimentary`, `(?i)guarantee`} {
 		if m := regexp.MustCompile(re).FindString(about); m != "" {
 			t.Errorf("/about makes a plan or price claim: %q", m)
 		}
