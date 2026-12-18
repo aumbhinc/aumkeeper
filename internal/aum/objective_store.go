@@ -38,7 +38,7 @@ const objColumns = `id, workspace_id, requested_by, idempotency_key, plan_hash, 
 	interventions, created_at, finished_at`
 
 const taskColumns = `id, objective_id, seq, ref, tool, input, deps, status, attempts, max_attempts, not_before,
-	lease_until, output, error, verified`
+	lease_until, output, error, verified, evidence`
 
 // depsDone is true for a task (alias t) whose dependencies all succeeded.
 const depsDone = `NOT EXISTS (SELECT 1 FROM unnest(t.deps) AS d(ref)
@@ -63,9 +63,9 @@ func scanObjective(row pgx.Row) (Objective, error) {
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
-	var input, output []byte
+	var input, output, ev []byte
 	err := row.Scan(&t.ID, &t.ObjectiveID, &t.Seq, &t.Ref, &t.Tool, &input, &t.Deps, &t.Status, &t.Attempts,
-		&t.MaxAttempts, &t.NotBefore, &t.LeaseUntil, &output, &t.Error, &t.Verified)
+		&t.MaxAttempts, &t.NotBefore, &t.LeaseUntil, &output, &t.Error, &t.Verified, &ev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -75,6 +75,7 @@ func scanTask(row pgx.Row) (Task, error) {
 	if len(output) > 0 {
 		t.Output = output
 	}
+	t.Evidence = parseEvidence(ev)
 	return t, err
 }
 
@@ -101,6 +102,36 @@ func collectTasks(rows pgx.Rows, err error) ([]Task, error) {
 func objEvent(ctx context.Context, tx pgx.Tx, ws int, id int64, actor int, ref, kind, detail string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO aum_objective_events (objective_id, workspace_id, actor_id, task_ref, event, detail)
 		VALUES ($1, $2, NULLIF($3, 0), $4, $5, $6)`, id, ws, actor, ref, kind, detail)
+	return err
+}
+
+// objEvidenceEvent adds a line to the trail carrying a step's evidence
+// (#918).
+func objEvidenceEvent(ctx context.Context, tx pgx.Tx, ws int, id int64, actor int, ref, kind, detail string, ev []Evidence) error {
+	_, err := tx.Exec(ctx, `INSERT INTO aum_objective_events (objective_id, workspace_id, actor_id, task_ref, event, detail, evidence)
+		VALUES ($1, $2, NULLIF($3, 0), $4, $5, $6, $7::jsonb)`, id, ws, actor, ref, kind, detail, evidenceJSON(ev))
+	return err
+}
+
+// msgNothingVerified is the trail's note on a step that succeeded without
+// evidence: it ran, and nothing about its result was checked.
+const msgNothingVerified = "ran; its tool reported nothing it checked, so nothing was verified"
+
+// notice records one notice for the objective's requester, once: a repeat
+// of the same event is a no-op (#954).
+func notice(ctx context.Context, tx pgx.Tx, o Objective, kind, ref string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO aum_session_notices (workspace_id, objective_id, user_id, kind, ref)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (objective_id, kind, ref) DO NOTHING`,
+		o.WorkspaceID, o.ID, o.RequestedBy, kind, ref)
+	return err
+}
+
+// resolveNotices marks an objective's "needs approval" notices seen: the
+// person decided, or the objective was stopped, so nothing waits for them.
+func resolveNotices(ctx context.Context, tx pgx.Tx, ws int, id int64, ref string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE aum_session_notices SET seen_at = $4
+		WHERE workspace_id = $1 AND objective_id = $2 AND kind = 'needs_approval' AND seen_at IS NULL
+		AND ($3::text = '' OR ref = $3::text)`, ws, id, ref, now)
 	return err
 }
 
@@ -200,14 +231,16 @@ func (s *PGObjectives) Get(ctx context.Context, ws int, id int64) (Objective, []
 
 // Events implements ObjectiveStore.
 func (s *PGObjectives) Events(ctx context.Context, ws int, id int64) ([]Event, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, COALESCE(actor_id, 0), task_ref, event, detail, created_at
+	rows, err := s.Pool.Query(ctx, `SELECT id, COALESCE(actor_id, 0), task_ref, event, detail, created_at, evidence
 		FROM aum_objective_events WHERE workspace_id = $1 AND objective_id = $2 ORDER BY id`, ws, id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Event, error) {
 		var e Event
-		err := r.Scan(&e.ID, &e.ActorID, &e.TaskRef, &e.Event, &e.Detail, &e.CreatedAt)
+		var ev []byte
+		err := r.Scan(&e.ID, &e.ActorID, &e.TaskRef, &e.Event, &e.Detail, &e.CreatedAt, &ev)
+		e.Evidence = parseEvidence(ev)
 		return e, err
 	})
 }
@@ -281,6 +314,9 @@ func (s *PGObjectives) Claim(ctx context.Context, ws int, id int64, now, lease t
 		if err := objEvent(ctx, tx, ws, id, 0, ref, "awaiting_approval", ""); err != nil {
 			return Claimed{}, err
 		}
+		if err := notice(ctx, tx, o, "needs_approval", ref); err != nil {
+			return Claimed{}, err
+		}
 	}
 
 	var running int
@@ -346,11 +382,20 @@ func (s *PGObjectives) Complete(ctx context.Context, ws int, taskID int64, attem
 		notBefore     *time.Time
 		output        []byte
 		finished      *time.Time
+		evidence      []Evidence
+		detail        = o.Error
 	)
 	switch o.Kind {
 	case OutcomeSucceeded:
 		status, event, finished = TaskSucceeded, "succeeded", &now
 		output = o.Output
+		// Evidence is kept only with a success, and only a verified one.
+		if o.Verified {
+			evidence = CleanEvidence(o.Evidence)
+		}
+		if len(evidence) == 0 {
+			detail = msgNothingVerified
+		}
 	case OutcomeRetry:
 		status, event, notBefore = TaskPending, "retry_scheduled", &o.NotBefore
 	case OutcomeFailed:
@@ -373,10 +418,11 @@ func (s *PGObjectives) Complete(ctx context.Context, ws int, taskID int64, attem
 	)
 	err = tx.QueryRow(ctx, `UPDATE aum_objective_tasks SET status = $4, attempts = attempts + $5,
 		not_before = COALESCE($6::timestamptz, not_before), output = COALESCE($7::jsonb, output), verified = $8, error = $9,
-		lease_until = NULL, finished_at = $10::timestamptz, updated_at = $11
+		lease_until = NULL, finished_at = $10::timestamptz, updated_at = $11, evidence = $12::jsonb
 		WHERE workspace_id = $1 AND id = $2 AND attempts = $3 AND status = 'running'
 		RETURNING ref, objective_id`,
-		ws, taskID, attempt, status, attemptsDelta, notBefore, output, o.Verified, o.Error, finished, now).Scan(&ref, &objID)
+		ws, taskID, attempt, status, attemptsDelta, notBefore, output, o.Verified, o.Error, finished, now,
+		evidenceJSON(evidence)).Scan(&ref, &objID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Cancelled or taken over meanwhile: keep what is stored and note
 		// that this dispatch finished late.
@@ -399,7 +445,7 @@ func (s *PGObjectives) Complete(ctx context.Context, ws int, taskID int64, attem
 	if err != nil {
 		return err
 	}
-	if err := objEvent(ctx, tx, ws, objID, 0, ref, event, o.Error); err != nil {
+	if err := objEvidenceEvent(ctx, tx, ws, objID, 0, ref, event, detail, evidence); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -429,11 +475,17 @@ func (s *PGObjectives) Approve(ctx context.Context, ws, actorID int, id int64, r
 		return Task{}, ErrNotAwaiting
 	}
 	status, event, msg := TaskSucceeded, "approved", ""
-	if !approve {
+	var evidence []Evidence
+	if approve {
+		// The approval is the step's evidence: who approved it (#918).
+		evidence = []Evidence{{Check: "A person approved this step", Observed: "approved",
+			Sources: []string{Source("user", int64(actorID))}}}
+	} else {
 		status, event, msg = TaskFailed, "rejected", msgNotApproved
 	}
 	t, err = scanTask(tx.QueryRow(ctx, `UPDATE aum_objective_tasks SET status = $3, error = $4, verified = $5, finished_at = $6,
-		updated_at = $6 WHERE id = $1 AND workspace_id = $2 RETURNING `+taskColumns, t.ID, ws, status, msg, approve, now))
+		updated_at = $6, evidence = $7::jsonb WHERE id = $1 AND workspace_id = $2 RETURNING `+taskColumns,
+		t.ID, ws, status, msg, approve, now, evidenceJSON(evidence)))
 	if err != nil {
 		return Task{}, err
 	}
@@ -441,7 +493,10 @@ func (s *PGObjectives) Approve(ctx context.Context, ws, actorID int, id int64, r
 		WHERE workspace_id = $1 AND id = $2`, ws, id, now); err != nil {
 		return Task{}, err
 	}
-	if err := objEvent(ctx, tx, ws, id, actorID, ref, event, ""); err != nil {
+	if err := objEvidenceEvent(ctx, tx, ws, id, actorID, ref, event, "", evidence); err != nil {
+		return Task{}, err
+	}
+	if err := resolveNotices(ctx, tx, ws, id, ref, now); err != nil {
 		return Task{}, err
 	}
 	return t, tx.Commit(ctx)
@@ -479,6 +534,9 @@ func (s *PGObjectives) Cancel(ctx context.Context, ws, actorID int, id int64, no
 		return Objective{}, nil, err
 	}
 	if err := objEvent(ctx, tx, ws, id, actorID, "", "cancelled", fmt.Sprintf("%d running", len(running))); err != nil {
+		return Objective{}, nil, err
+	}
+	if err := resolveNotices(ctx, tx, ws, id, "", now); err != nil {
 		return Objective{}, nil, err
 	}
 	keys := make([]string, len(running))
@@ -569,6 +627,9 @@ func (s *PGObjectives) Settle(ctx context.Context, ws int, id int64, now time.Ti
 		return Objective{}, err
 	}
 	if err := objEvent(ctx, tx, ws, id, 0, "", event, fmt.Sprintf("%d of the steps did not succeed", notDone)); err != nil {
+		return Objective{}, err
+	}
+	if err := notice(ctx, tx, o, status, ""); err != nil {
 		return Objective{}, err
 	}
 	return o, tx.Commit(ctx)

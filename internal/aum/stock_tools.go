@@ -104,10 +104,12 @@ func StockTools(products ProductLister) []Tool {
 				return nil, err
 			}
 			out := ReorderListOutput{Products: []ReorderLine{}}
+			active := 0
 			for _, p := range all {
 				if p.WorkspaceID != a.WorkspaceID || p.Status != domain.ProductStatusActive {
 					continue
 				}
+				active++
 				if p.ReorderLevel <= 0 {
 					out.NoReorderLevel++
 				}
@@ -140,6 +142,7 @@ func StockTools(products ProductLister) []Tool {
 			if out.Total > in.Limit {
 				out.Products, out.Truncated = out.Products[:in.Limit], true
 			}
+			NoteEvidence(ctx, reorderEvidence(out, active)...)
 			switch {
 			case out.Total == 0 && out.NoReorderLevel > 0:
 				out.Message = "Nothing is out of stock or at its reorder level, but some active products have no reorder level set. Nothing was ordered or changed."
@@ -151,6 +154,31 @@ func StockTools(products ProductLister) []Tool {
 			return json.Marshal(out)
 		},
 	}}
+}
+
+// reorderEvidence is what reorder_list checked (#918): how many active
+// products it read against their reorder level, what it found, and the
+// products on the list.
+func reorderEvidence(out ReorderListOutput, active int) []Evidence {
+	found := Evidence{
+		Check:    fmt.Sprintf("Stock of %d active products compared with their reorder levels", active),
+		Observed: fmt.Sprintf("%d out of stock or at or below their reorder level", out.Total),
+	}
+	for _, l := range out.Products {
+		found.Sources = append(found.Sources, Source("product", int64(l.ProductID)))
+	}
+	if len(found.Sources) > maxEvidenceSource {
+		found.Sources = found.Sources[:maxEvidenceSource]
+		found.Observed += fmt.Sprintf("; the first %d are listed as sources", maxEvidenceSource)
+	}
+	ev := []Evidence{found}
+	if out.NoReorderLevel > 0 {
+		ev = append(ev, Evidence{
+			Check:    "Active products with no reorder level set",
+			Observed: fmt.Sprintf("%d, which this check cannot judge", out.NoReorderLevel),
+		})
+	}
+	return ev
 }
 
 // costCents is a recorded unit cost in cents, or nil when there is none.
