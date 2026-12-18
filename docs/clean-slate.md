@@ -56,7 +56,26 @@ What it deliberately keeps or does not cover, from the migrations:
 - `workspace_deletions`: by design (see above).
 - Outside the database: the code makes no call to Stripe, so nothing at Stripe changes. A business with a trial and a Stripe customer is deleted here and remains at Stripe.
 
-Who may call it. The only route is `POST /data/delete` (`api/handlers/data.go:32,59`; registered at `cmd/myapp/main.go:1104-1105`). The handler (`api/handlers/data.go:126-156`) requires the signed-in account to have the owner role of that business (line 128), requires the owner to type the business name (lines 134-139), and acts only on the business of the signed-in session. There is no platform-admin or command-line removal path in the repository. Removing a given business therefore needs an owner session for that business, or a new, reviewed path; neither is decided here.
+Who may call it. The only route is `POST /data/delete` (`api/handlers/data.go:32,59`; registered at `cmd/myapp/main.go:1104-1105`). The handler (`api/handlers/data.go:126-156`) requires the signed-in account to have the owner role of that business (line 128), requires the owner to type the business name (lines 134-139), and acts only on the business of the signed-in session. A second route, for platform admins, is the Clean Slate page (#1116), described below. There is no command-line removal path.
+
+### Platform-admin route: `/admin/clean-slate` (#1116)
+
+Only `ADMIN_EMAILS` reach it; everyone else gets 404.
+
+- `GET /admin/clean-slate`: the Step 1 inventory as a page, counts only. Totals of users, businesses, extra locations and storefronts, then one row per business with a *suggested* class: Protected, Legitimate (money records or notified), Demonstration (unclaimed prospect), Development (suggested by name) or Unverified. Only the founder classifies. It changes nothing.
+- `GET /admin/clean-slate/preview?ws=<id>`: dry run for one business. It shows what would go, what stays and every blocker. Each look is recorded.
+- `POST /admin/clean-slate/remove`: removes one business with the same steps as `DeleteWorkspace` (`deleteWorkspaceTx`), only when all of these hold:
+  1. The business id is in `CLEAN_SLATE_APPROVED_IDS`, the founder's confirmed list (comma-separated). **Unset by default: deploying this removes nothing.** If the value can't be read in full, removal stays off.
+  2. The business is not protected: any name containing "Picayune" (Founder Executive Order 021), or ids in `CLEAN_SLATE_PROTECTED_IDS`.
+  3. No money records: no invoice payments, no plan orders, no card subscription, no active or past-due plan, no posted journals and no paid payroll.
+  4. It has not been sent the pricing notice. A notified business counts as legitimate, and no business is removed to avoid notifying it.
+  5. The admin types the exact business name and `REMOVE`.
+
+  The business row is locked and conditions 1 to 5 are checked again inside the removing transaction. `workspace_deletions.deleted_by` reads `platform-admin:<admin email>`.
+- Audit: `admin_removal_audit` (migration `202612182040`) records every preview, refusal (with every reason) and removal. Each row holds the business id and name, the admin and the counts at that moment. It has no foreign key, so it outlives the business, and it is append-only (a trigger refuses UPDATE and DELETE).
+- Tested by `cmd/myapp/clean_slate_admin_test.go`.
+
+Setting `CLEAN_SLATE_APPROVED_IDS` in production is the founder's authorization step. It is set only after the six safety-line conditions are recorded on #1048, and is unset again when the removals are done.
 
 Remove one business at a time, in the order the founder confirms, and run Step 3 after each.
 
@@ -101,7 +120,7 @@ Not rehearsed:
 - A run of the inventory script against production or a copy of it. CI runs it only on an empty migrated schema with one test business.
 - Deleting many businesses one after another, or a business with real-world volumes of data (timing, locks).
 - Removal of businesses that have a Stripe subscription (Stripe is not contacted).
-- Any removal path other than the owner's own `/data/delete`.
+- The platform-admin route against production data (it is tested in CI only).
 
 ## What this procedure does not decide
 
