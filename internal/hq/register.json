@@ -1,0 +1,637 @@
+{
+  "asOf": "2026-12-18T22:30:00Z",
+  "source": "GitHub issues 776 and 1144, the issues and pull requests linked from each row, and the code at release train 14 (0c1a409)",
+  "root": {
+    "level": "portfolio",
+    "title": "AumKeeper programs",
+    "status": "in_progress",
+    "owner": "Founder",
+    "note": "Statuses are what was evidenced when the register was written. Unknown means nobody has recorded evidence. It never means done.",
+    "children": [
+      {
+        "level": "program",
+        "key": "HQ",
+        "title": "Operation Aum Headquarters",
+        "status": "in_progress",
+        "owner": "Founder (order). Each milestone names who holds it.",
+        "issue": 1144,
+        "budget": "Not recorded",
+        "note": "Final founder order of 18 Dec 2026. AumKeeper uses the same owner experience as every business; platform administration stays a separate plane with no automatic access to any business.",
+        "evidence": [
+          {
+            "label": "The order (issue 1144, 18 Dec 22:24 UTC)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/1144#issuecomment-7855038120"
+          },
+          {
+            "label": "Acknowledgment, milestone map and assignments (ledger)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7855195150"
+          }
+        ],
+        "children": [
+          {
+            "level": "milestone",
+            "key": "HQ-01",
+            "title": "Identity segregation",
+            "status": "in_progress",
+            "owner": "Opus and Claude Pro",
+            "note": "Platform administration and business ownership are separate identities. None of the three pieces below is on main yet.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Platform admin pages open for an administrator account with no business",
+                "status": "in_progress",
+                "owner": "Opus (release train 14)",
+                "issue": 889,
+                "pull": 1114,
+                "note": "Approved at b91acf9. Carried by release train 14 (pull request 1121), which is not merged.",
+                "evidence": [
+                  {
+                    "label": "Independent review (ledger, 18 Dec 21:26 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7853805753"
+                  }
+                ]
+              },
+              {
+                "level": "issue",
+                "title": "Two-factor sign-in for an administrator with no business",
+                "status": "in_progress",
+                "owner": "Claude Pro",
+                "issue": 1118,
+                "pull": 1142,
+                "note": "Approved at 885c45b. Must be retargeted to main and checked again after train 14 lands.",
+                "evidence": [
+                  {
+                    "label": "Independent review (ledger, 18 Dec 21:47 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7854262667"
+                  }
+                ]
+              },
+              {
+                "level": "issue",
+                "title": "Platform roles: supreme administrator, staff developer, public developer",
+                "status": "blocked",
+                "owner": "Opus",
+                "issue": 1126,
+                "pull": 1143,
+                "blocker": "Founder decision: accept, change or reject the proposed permission matrix (pull request 1143). The role table, step-up and grant pages wait on it.",
+                "note": "The same identity track as DEV-01 in issue 1144. Build it once."
+              },
+              {
+                "level": "issue",
+                "title": "More than one business per sign-in, so a business is always chosen explicitly",
+                "status": "not_started",
+                "issue": 468,
+                "note": "An account holds exactly one business today. The two-factor part of this issue is already on main."
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-02",
+            "title": "Supreme HQ (platform control plane)",
+            "status": "in_progress",
+            "owner": "Fable (chat of 18 Dec, 22:26 UTC)",
+            "dependsOn": [
+              "HQ-01"
+            ],
+            "children": [
+              {
+                "level": "issue",
+                "title": "Read-only portfolio register with drill-down (this page)",
+                "status": "in_progress",
+                "owner": "Fable (chat of 18 Dec, 22:26 UTC)",
+                "issue": 1144,
+                "note": "First slice of the order. Staff only. It reads no business data and changes nothing."
+              },
+              {
+                "level": "task",
+                "title": "Existing staff pages: overview, users, growth, AI spending, plan orders, pricing notice, feedback, customer stores",
+                "status": "deployed",
+                "note": "Signed-in checks on production are still unverified: no smoke session is configured.",
+                "evidence": [
+                  {
+                    "label": "Release train 13 in production (ledger, 18 Dec 22:04 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7854606016"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-03",
+            "title": "Universal Owner HQ (tenant data plane)",
+            "status": "unknown",
+            "dependsOn": [
+              "HQ-01"
+            ],
+            "note": "The executive page exists on main. What issue 464 still lacks has not been audited; that audit is the next slice.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "One command view: actuals, targets, exceptions and pending decisions",
+                "status": "unknown",
+                "issue": 464
+              },
+              {
+                "level": "issue",
+                "title": "Targets, KPIs and optional OKRs on the executive view",
+                "status": "unknown",
+                "issue": 465
+              },
+              {
+                "level": "issue",
+                "title": "Exception-only owner dashboard and operating-day acceptance gate",
+                "status": "unknown",
+                "issue": 696
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-04",
+            "title": "Portfolio: one tenant-scoped engine from portfolio down to task",
+            "status": "not_started",
+            "dependsOn": [
+              "HQ-01"
+            ],
+            "note": "No table models a project yet. A design for a project inside one business is in docs/project-workspaces-audit.md. No issue covers the levels above a project.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Group tasks into projects with milestones and a budget",
+                "status": "not_started",
+                "issue": 461
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-05",
+            "title": "Execution, dependencies and evidence",
+            "status": "in_progress",
+            "dependsOn": [
+              "HQ-04"
+            ],
+            "note": "The objective engine and step evidence are on main. Dependencies between items are not modelled.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Universal tool registry and durable execution engine",
+                "status": "unknown",
+                "issue": 641
+              },
+              {
+                "level": "issue",
+                "title": "Audit the objective engine as deployed",
+                "status": "unknown",
+                "issue": 916
+              },
+              {
+                "level": "issue",
+                "title": "Objectives activity view for owners",
+                "status": "unknown",
+                "issue": 919
+              },
+              {
+                "level": "issue",
+                "title": "Session detail: steps, progress, approve, cancel, audit trail",
+                "status": "unknown",
+                "issue": 951
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-06",
+            "title": "Human, AI, capital and time resources",
+            "status": "unknown",
+            "dependsOn": [
+              "HQ-04"
+            ],
+            "note": "Staff, schedule and time clock exist on main. Capital and time budgets have no issue.",
+            "children": [
+              {
+                "level": "task",
+                "title": "AI spending by business, workflow and model (staff page)",
+                "status": "deployed",
+                "evidence": [
+                  {
+                    "label": "Release train 13 in production (ledger, 18 Dec 22:04 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7854606016"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-07",
+            "title": "Finance and assets",
+            "status": "unknown",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Profit and loss, balance sheet and cash flow statements from the ledger",
+                "status": "unknown",
+                "issue": 455
+              },
+              {
+                "level": "issue",
+                "title": "Bank reconciliation with receivables and payables aging",
+                "status": "unknown",
+                "issue": 456
+              },
+              {
+                "level": "issue",
+                "title": "Close accounting periods and audit adjustments",
+                "status": "unknown",
+                "issue": 587
+              },
+              {
+                "level": "issue",
+                "title": "Track fixed assets, depreciation and disposals",
+                "status": "unknown",
+                "issue": 588
+              },
+              {
+                "level": "issue",
+                "title": "Value perpetual inventory and post cost of goods sold",
+                "status": "blocked",
+                "issue": 578,
+                "pull": 1019,
+                "blocker": "A migration that changes money tables waits for a successful database restore rehearsal (issue 46)."
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-08",
+            "title": "Authorized GitHub and Workspace integrations",
+            "status": "not_started",
+            "dependsOn": [
+              "HQ-02"
+            ],
+            "note": "This register is a file and does not update itself. Read-only GitHub sync has no issue, and any credential for it needs the founder's authorization.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Business software integration marketplace",
+                "status": "unknown",
+                "issue": 633
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-09",
+            "title": "Aum recommendations and approved execution",
+            "status": "in_progress",
+            "dependsOn": [
+              "HQ-05"
+            ],
+            "note": "Owner decisions and standing delegation are on main. AI recommends; the owner approves.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Autonomy policies, approvals and secure specialist access",
+                "status": "unknown",
+                "issue": 643
+              },
+              {
+                "level": "issue",
+                "title": "Enforce approval and prevent duplicate posting",
+                "status": "unknown",
+                "issue": 567
+              },
+              {
+                "level": "issue",
+                "title": "Delegated authority tiers and routine autonomous execution",
+                "status": "in_progress",
+                "issue": 695,
+                "pull": 844,
+                "note": "Draft pull request."
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-10",
+            "title": "AumKeeper runs on its own Owner HQ",
+            "status": "blocked",
+            "dependsOn": [
+              "HQ-03",
+              "HQ-04"
+            ],
+            "blocker": "Founder decision: whether AumKeeper's own business is created in production. Demonstration stores are not allowed there; this would be a real business.",
+            "note": "No issue exists for this milestone."
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-11",
+            "title": "Real owner acceptance",
+            "status": "blocked",
+            "dependsOn": [
+              "HQ-03"
+            ],
+            "blocker": "Needs a person signed in on production and a real owner. No owner is contacted without the founder's authorization.",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Operation Aum One: complete business operating-day acceptance",
+                "status": "unknown",
+                "issue": 1100
+              },
+              {
+                "level": "issue",
+                "title": "End-to-end release gate for managed onboarding",
+                "status": "blocked",
+                "issue": 871,
+                "blocker": "The signed-in walkthrough on production is owed."
+              },
+              {
+                "level": "issue",
+                "title": "Pilot: an owner claims and activates a prepared store on production",
+                "status": "blocked",
+                "issue": 943,
+                "blocker": "Needs the owner's verified address and the founder's authorization."
+              }
+            ]
+          },
+          {
+            "level": "milestone",
+            "key": "HQ-12",
+            "title": "Authenticated production, security and accessibility acceptance",
+            "status": "blocked",
+            "dependsOn": [
+              "HQ-02",
+              "HQ-03"
+            ],
+            "blocker": "No smoke session is configured, so no signed-in page is checked on production (founder checklist, issue 1073).",
+            "children": [
+              {
+                "level": "issue",
+                "title": "Smoke check after every production deploy, with automatic rollback",
+                "status": "unknown",
+                "issue": 613
+              },
+              {
+                "level": "issue",
+                "title": "Verify sign-up and first sale with assistive technology",
+                "status": "unknown",
+                "issue": 412
+              },
+              {
+                "level": "issue",
+                "title": "Database backups and one practice restore",
+                "status": "blocked",
+                "issue": 46,
+                "blocker": "A restore from a real snapshot is owed by the founder."
+              },
+              {
+                "level": "issue",
+                "title": "Founder checklist: every action only the founder can take",
+                "status": "unknown",
+                "issue": 1073
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "STOREFRONT",
+        "title": "Operation Aum Storefront",
+        "status": "in_progress",
+        "issue": 1098,
+        "budget": "Not recorded",
+        "note": "First the chain 889, 870, 871; then the five ways to create a store (audit in pull request 1112, carried by train 14)."
+      },
+      {
+        "level": "program",
+        "key": "COMMERCE",
+        "title": "Operation Aum Commerce",
+        "status": "in_progress",
+        "issue": 1099,
+        "budget": "Not recorded",
+        "evidence": [
+          {
+            "label": "Acceptance baseline for the eight scopes (ledger)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7852046306"
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "ONE",
+        "title": "Operation Aum One",
+        "status": "in_progress",
+        "issue": 1100,
+        "budget": "Not recorded",
+        "note": "Independent audit verdict of 18 Dec: not ready for a commercial operating day.",
+        "evidence": [
+          {
+            "label": "Readiness matrix and operating-day script",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/1100#issuecomment-7852068338"
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "REVENUE",
+        "title": "Operation Aum Revenue: ending early access",
+        "status": "blocked",
+        "pull": 1082,
+        "blocker": "Founder only: the pricing notice has not been sent, and commercial activation is the founder's decision. The conditions are in docs/commercial-activation.md.",
+        "budget": "Not recorded",
+        "evidence": [
+          {
+            "label": "Where each condition stands (ledger)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7843693170"
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "DEVELOPER",
+        "title": "Operation Aum Developer",
+        "status": "in_progress",
+        "issue": 1126,
+        "dependsOn": [
+          "HQ-01"
+        ],
+        "budget": "Not recorded",
+        "note": "Issue 1144 carries the same operation name with milestones DEV-01 to DEV-08. DEV-01 is HQ-01."
+      },
+      {
+        "level": "program",
+        "key": "TEMPLATES",
+        "title": "Operation Aum Templates",
+        "status": "unknown",
+        "issue": 1127,
+        "budget": "Not recorded"
+      },
+      {
+        "level": "program",
+        "key": "SPECIALIST",
+        "title": "AumKeeper Specialist",
+        "status": "unknown",
+        "issue": 1128,
+        "budget": "Not recorded",
+        "note": "No pull request references the twelve deliveries yet.",
+        "children": [
+          {
+            "level": "milestone",
+            "key": "S01",
+            "title": "Foundation and architecture",
+            "status": "unknown",
+            "issue": 1129
+          },
+          {
+            "level": "milestone",
+            "key": "S02",
+            "title": "Identity and professional access",
+            "status": "unknown",
+            "issue": 1130
+          },
+          {
+            "level": "milestone",
+            "key": "S03",
+            "title": "Accounts and prospects",
+            "status": "unknown",
+            "issue": 1131
+          },
+          {
+            "level": "milestone",
+            "key": "S04",
+            "title": "Projects and delivery",
+            "status": "unknown",
+            "issue": 1132
+          },
+          {
+            "level": "milestone",
+            "key": "S05",
+            "title": "Universal assessment and economics",
+            "status": "unknown",
+            "issue": 1133
+          },
+          {
+            "level": "milestone",
+            "key": "S06",
+            "title": "Templates and Studio",
+            "status": "unknown",
+            "issue": 1134
+          },
+          {
+            "level": "milestone",
+            "key": "S07",
+            "title": "Secure integrations and handover",
+            "status": "unknown",
+            "issue": 1135
+          },
+          {
+            "level": "milestone",
+            "key": "S08",
+            "title": "AI workspace",
+            "status": "unknown",
+            "issue": 1136
+          },
+          {
+            "level": "milestone",
+            "key": "S09",
+            "title": "Professional collaboration and trust",
+            "status": "unknown",
+            "issue": 1137
+          },
+          {
+            "level": "milestone",
+            "key": "S10",
+            "title": "Performance and continuous improvement",
+            "status": "unknown",
+            "issue": 1138
+          },
+          {
+            "level": "milestone",
+            "key": "S11",
+            "title": "Service commerce",
+            "status": "unknown",
+            "issue": 1139
+          },
+          {
+            "level": "milestone",
+            "key": "S12",
+            "title": "Pilot and public readiness",
+            "status": "unknown",
+            "issue": 1140
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "ARCHITECTURE",
+        "title": "Aum universal AI backend and five environments",
+        "status": "unknown",
+        "issue": 1141,
+        "budget": "Not recorded",
+        "note": "Milestones A01 to A11 are named in the issue and have no issues of their own."
+      },
+      {
+        "level": "program",
+        "key": "UNIVERSE",
+        "title": "Operation Aum Universe",
+        "status": "unknown",
+        "issue": 1145,
+        "budget": "Not recorded"
+      },
+      {
+        "level": "program",
+        "key": "CLEAN-DAWN",
+        "title": "Operation Clean Dawn and Clean Slate",
+        "status": "blocked",
+        "issue": 1048,
+        "pull": 1120,
+        "blocker": "The production inventory needs database access that no engineering session has. Nothing is removed without the founder's final confirmation.",
+        "budget": "Not recorded",
+        "evidence": [
+          {
+            "label": "State of the Clean Slate lane (ledger)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7853350579"
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "AUTONOMY",
+        "title": "Operation Aum Autonomy (governance)",
+        "status": "in_progress",
+        "issue": 1122,
+        "pull": 1124,
+        "budget": "Not recorded",
+        "evidence": [
+          {
+            "label": "Governance in force (ledger)",
+            "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7852828403"
+          }
+        ]
+      },
+      {
+        "level": "program",
+        "key": "ECONOMY",
+        "title": "Operation Aum Economy",
+        "status": "unknown",
+        "issue": 1111,
+        "budget": "No new spending is authorized. Usage figures are not published in this repository.",
+        "note": "Conservation rules are in force. This register records no usage figures."
+      },
+      {
+        "level": "program",
+        "key": "DOMAINS",
+        "title": "Custom domains",
+        "status": "unknown",
+        "owner": "Claude Pro",
+        "issue": 1061,
+        "budget": "Not recorded"
+      }
+    ]
+  }
+}

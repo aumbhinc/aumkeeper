@@ -1210,6 +1210,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
+	mux.Handle("GET /admin/hq", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)
