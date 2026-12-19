@@ -1,0 +1,134 @@
+{{ define "connect" }}{{ $email := supportEmail }}{{ $reply := supportReplyTime }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>AumKeeper Connect · See it, set it up and get help from anywhere</title>
+<meta name="description" content="One link to try AumKeeper, set up your business on a phone or computer, and get help from the AumKeeper team, wherever you are.">
+<link rel="canonical" href="https://aumkeeper.com/connect">
+{{ template "social_meta" (dict "Title" "AumKeeper Connect" "Description" "One link to try AumKeeper, set up your business on a phone or computer, and get help from the AumKeeper team, wherever you are." "URL" "https://aumkeeper.com/connect") }}
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+{{ template "site_css" . }}
+<style>
+.connect-hero{padding:56px 0 24px;text-align:center}
+.connect-hero h1{font-size:clamp(30px,5vw,44px);margin:0 0 12px}
+.connect-hero .lead{color:var(--muted);font-size:18px;max-width:640px;margin:0 auto}
+.connect-hero .actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:22px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;max-width:1000px;margin:0 auto}
+.step{border:1px solid var(--line);border-radius:16px;padding:clamp(16px,4vw,22px);background:var(--card)}
+.step h2{font-size:20px;margin:0 0 8px}
+.step p,.step li{color:var(--muted)}
+.step p{margin:0 0 12px}
+.step ul{margin:0 0 12px;padding-inline-start:20px}
+.step li+li{margin-top:6px}
+.step a{color:var(--tint);font-weight:600;text-decoration:none}
+.step a:hover{text-decoration:underline}
+.step .num{display:inline-block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.soon{max-width:1000px;margin:0 auto;border:1px dashed var(--line);border-radius:16px;padding:clamp(16px,4vw,22px)}
+.soon h2{font-size:20px;margin:0 0 8px}
+.soon ul{margin:0;padding-inline-start:20px;color:var(--muted)}
+.soon li+li{margin-top:6px}
+.tag{display:inline-block;font-size:12px;font-weight:700;border:1px solid var(--line);border-radius:999px;padding:2px 8px;margin-inline-start:6px;color:var(--muted);vertical-align:middle}
+</style>
+{{ template "app_meta" . }}
+{{ adsTag }}
+</head>
+<body class="no-js">
+{{ template "site_nav" . }}
+<main>
+<section class="connect-hero">
+  <div class="wrap">
+    <span class="eyebrow">AumKeeper Connect</span>
+    <h1>See it, set it up and get help, from anywhere</h1>
+    <p class="lead">Everything you need to try AumKeeper and get your business running, from your phone or computer. Nothing to install, and you never share a password.</p>
+    <div class="actions">
+      <a class="btn primary" href="/#start">{{ if earlyAccess }}Start my business workspace{{ else }}Start free{{ end }}</a>
+      <a class="btn" href="/demo">Try a sample sale</a>
+    </div>
+  </div>
+</section>
+
+<section class="block" style="padding-top:0">
+  <div class="wrap">
+    <div class="steps">
+      <article class="step" id="see">
+        <span class="num">1 · See it work</span>
+        <h2>Try it without signing up</h2>
+        <p>Ring up a sample sale, watch the stock change and see the receipt. Then look at a sample online store.</p>
+        <ul>
+          <li><a href="/demo">Try a sample sale →</a></li>
+          <li><a href="/demo/store">See a sample online store →</a></li>
+        </ul>
+      </article>
+
+      <article class="step" id="your-business">
+        <span class="num">2 · Your kind of business</span>
+        <h2>See how it fits your shop</h2>
+        <ul>
+          <li><a href="/for/convenience-stores">Convenience stores →</a></li>
+          <li><a href="/for/smoke-shops">Smoke shops →</a></li>
+          <li><a href="/for/liquor-stores">Liquor stores →</a></li>
+          <li><a href="/for/grocery-stores">Grocery stores →</a></li>
+          <li><a href="/for/wholesale-distributors">Wholesale distributors →</a></li>
+          <li>Restaurants<span class="tag">Coming soon</span></li>
+        </ul>
+      </article>
+
+      <article class="step" id="set-up">
+        <span class="num">3 · Set up on any device</span>
+        <h2>Phone, tablet or computer</h2>
+        <p>AumKeeper runs in your web browser. Sign in with a link sent to your email, then add your products and make your first sale.</p>
+        <ul>
+          <li>iPhone or iPad: open it in Safari, tap Share, then Add to Home Screen.</li>
+          <li>Android: open it in Chrome, open the menu, then Add to Home screen.</li>
+          <li>Computer: any up-to-date browser works.</li>
+        </ul>
+        <p><a href="/#start">Start my business workspace →</a></p>
+      </article>
+
+      <article class="step" id="help">
+        <span class="num">4 · Get help</span>
+        <h2>Answers and a real person</h2>
+        <p>Common questions are answered on the Help page.{{ if publicAssistant }} You can also ask the Aum helper on any page of this site.{{ end }}</p>
+        <ul>
+          <li><a href="/help">Read the Help page →</a></li>
+          {{ if $email }}<li><a href="mailto:{{ $email }}?subject=AumKeeper%20Connect">Email {{ $email }}</a>{{ if $reply }} (we reply within {{ $reply }}){{ end }}</li>{{ end }}
+        </ul>
+      </article>
+
+      <article class="step" id="specialist">
+        <span class="num">5 · Let our team help, on your terms</span>
+        <h2>Support access you control</h2>
+        <p>After you sign in, you can let the AumKeeper team help set up your business. You choose what they can change and for how long.</p>
+        <ul>
+          <li>Only the parts you pick: business info and opening hours, menu items, or both.</li>
+          <li>For 7 or 30 days, and you can turn it off at any time.</li>
+          <li>They can never publish your store, change selling prices, turn on ordering or create orders.</li>
+          <li>You see a list of everything the team did.</li>
+        </ul>
+        <p>We will never ask for your password.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="block" style="padding-top:0">
+  <div class="wrap">
+    <div class="soon" id="coming-soon">
+      <h2>Not available yet</h2>
+      <ul>
+        <li>Booking a live demo or setup call online.{{ if $email }} Until then, <a href="mailto:{{ $email }}?subject=AumKeeper%20live%20demo">email us</a> to arrange one.{{ end }}</li>
+        <li>Screen sharing inside AumKeeper.</li>
+        <li>Step-by-step guided tours inside the app.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+</main>
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}
