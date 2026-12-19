@@ -202,3 +202,14 @@ func (i ProspectItem) PriceNote() string {
 	c := *i.HistoricalPriceCents
 	return fmt.Sprintf("historical $%d.%02d, unconfirmed", c/100, c%100)
 }
+
+// UnclaimedProspectByName returns the newest unclaimed prospect with that
+// name (case-insensitive), or 0 when there is none.
+func UnclaimedProspectByName(ctx context.Context, pool *pgxpool.Pool, name string) (int, error) {
+	var id int
+	err := pool.QueryRow(ctx, `SELECT id FROM workspaces WHERE unclaimed AND lower(name)=lower($1) ORDER BY id DESC LIMIT 1`, strings.TrimSpace(name)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}

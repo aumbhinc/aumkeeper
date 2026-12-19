@@ -1182,11 +1182,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("GET /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects", prospects)
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
+		mux.Handle("POST /admin/prospects/from-draft", prospects)
+		mux.Handle("POST /admin/prospects/{id}/import/{draft}", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
+		mux.Handle("GET /admin/prospects/{id}/package", pages(handlers.NewAdminProspectPackageHandler(pool, billingService.IsAdmin)))
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
