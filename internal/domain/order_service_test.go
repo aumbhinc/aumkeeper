@@ -28,3 +28,22 @@ func TestOrderServiceLabel(t *testing.T) {
 		}
 	}
 }
+
+// An online pickup order keeps service "" but shows as takeaway (#1156);
+// only that combination changes, nothing else.
+func TestOrderServiceDisplay(t *testing.T) {
+	cases := []struct{ channel, service, want string }{
+		{OrderChannelOnlinePickup, "", "Takeaway (online pickup)"},
+		{OrderChannelOnlinePickup, OrderServiceTakeaway, "Takeaway"},
+		{OrderChannelOnlinePickup, OrderServiceDineIn, "Dine-in"},
+		{OrderChannelCounter, "", ""},
+		{OrderChannelCounter, OrderServiceDineIn, "Dine-in"},
+		{OrderChannelCounter, OrderServiceTakeaway, "Takeaway"},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		if got := OrderServiceDisplay(c.channel, c.service); got != c.want {
+			t.Errorf("OrderServiceDisplay(%q, %q) = %q, want %q", c.channel, c.service, got, c.want)
+		}
+	}
+}

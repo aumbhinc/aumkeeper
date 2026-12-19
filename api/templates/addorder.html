@@ -674,7 +674,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     if (form.inert) return;
     try {
       if (!S.lines.length) { localStorage.removeItem(DRAFT); return; }
-      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, at: Date.now() }));
+      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, service: $("serviceInput").value, at: Date.now() }));
     } catch (e) {}
   };
   const loadDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch (e) { return null; } };
@@ -988,7 +988,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("clearSale").addEventListener("click", () => {
     if (!clearArmed) { clearArmed = true; $("clearSale").textContent = "Tap again to clear"; clearTimer = setTimeout(disarmClear, 3000); return; }
     disarmClear();
-    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = "";
+    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = ""; $("serviceInput").value = "";
     S.walkIn = true; S.custId = ""; showCust();
     $("token").value = newToken();
     render(); toast("Sale cleared"); prodSearch.focus();
@@ -1009,6 +1009,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Opening the options shows Discount on each line; closing hides it again.
   $("more").addEventListener("toggle", () => render());
   $("dateInput").addEventListener("change", saveDraft);
+  $("serviceInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
   const sheetBackground = document.querySelectorAll(".catalog, .bar, .appnav-account, .fb-fab");
@@ -1271,13 +1272,15 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
       if (d.note) $("noteInput").value = d.note;
       if (d.date) $("dateInput").value = d.date;
+      // Only a choice the form offers comes back; anything else stays "Not stated".
+      if (d.service === "dine_in" || d.service === "takeaway") { $("serviceInput").value = d.service; $("more").open = true; }
       if (d.note || (d.date && d.date !== today)) $("more").open = true;
       if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
       if (S.lines.length) $("restored").hidden = false;
     }
   }
   const clearRecoveredCart = () => {
-    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
+    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = ""; $("serviceInput").value = "";
     $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
   };
 

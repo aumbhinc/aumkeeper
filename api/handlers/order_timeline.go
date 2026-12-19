@@ -44,6 +44,12 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	v.Query = strings.TrimSpace(q.Get("q"))
 	v.Status, v.Channel, v.Service = q.Get("status"), q.Get("channel"), q.Get("service")
+	// A service the page does not offer is not applied: say so, and search
+	// on whatever else was asked for (#1156).
+	if !domain.ValidOrderService(v.Service) {
+		v.Notice = "That service isn't one we know, so it was not applied. Choose Any service, Dine-in or Takeaway."
+		v.Service = ""
+	}
 	if h.Service == nil {
 		v.Unavailable = true
 		h.Renderer.OK(w, "order_find", data)
@@ -111,7 +117,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	v.PickupDetails = o.PickupDetails
 	v.Customer, v.Date = o.CustomerName, o.OrderDate.Format("Jan 2, 2006")
 	v.Status, v.Channel, v.Total = o.Status, o.Channel, render.USD(o.Total)
-	v.Service = domain.OrderServiceLabel(o.Service)
+	v.Service = domain.OrderServiceDisplay(o.Channel, o.Service)
 	for _, e := range events {
 		row := render.OrderEventRow{Timed: e.Timed, Kind: e.Kind, Title: e.Title, Detail: e.Detail, Actor: e.Actor, When: "Time not recorded"}
 		if e.Timed {
@@ -130,7 +136,7 @@ func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
 		Date:     o.OrderDate.In(loc).Format("Jan 2, 2006"),
 		Status:   o.Status,
 		Channel:  o.Channel,
-		Service:  domain.OrderServiceLabel(o.Service),
+		Service:  domain.OrderServiceDisplay(o.Channel, o.Service),
 		Total:    render.USD(o.Total),
 	}
 }
