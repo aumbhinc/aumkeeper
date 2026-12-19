@@ -99,15 +99,15 @@ Use an already-authorized domain on staging (`APP_ENV=staging`, docs/staging.md)
 
 Run these yourself in a terminal with `flyctl` signed in to the AumKeeper organization. Never paste a token into chat, an issue, a commit or a document.
 
-**Staging first** (app `aumkeeper-staging`; staging deploys need the repository variable `STAGING_ENABLED=true`, see docs/staging.md):
+**Staging first** (app `aumkeeper-staging` in `sjc`; deploy it by hand with `Staging deploy (manual)`, which does not need `STAGING_ENABLED`; see docs/staging.md):
 
-1. Create an app-scoped token: `fly tokens create deploy -a aumkeeper-staging -x 8760h`. It can manage only that app.
+1. Create an app-scoped token: `fly tokens create deploy -a aumkeeper-staging -x 720h`. It can manage only that app and expires after 30 days.
 2. Store it as the app's secret, straight from the command, without copying it anywhere else:
-   `fly secrets set -a aumkeeper-staging FLY_API_TOKEN="$(fly tokens create deploy -a aumkeeper-staging -x 8760h)"`
+   `fly secrets set -a aumkeeper-staging FLY_API_TOKEN="$(fly tokens create deploy -a aumkeeper-staging -x 720h)"`
    (one command replaces steps 1 and 2).
 3. Read the app's addresses: `fly ips list -a aumkeeper-staging`. Note the shared IPv4 (marked `shared`) and the IPv6.
 4. Set the targets: `fly secrets set -a aumkeeper-staging CUSTOM_DOMAIN_CNAME_TARGET=aumkeeper-staging.fly.dev CUSTOM_DOMAIN_IPV4=<shared v4> CUSTOM_DOMAIN_IPV6=<v6> CUSTOM_DOMAINS_ENABLED=true`. (These four aren't secret, but setting them as secrets keeps production's fly.toml unchanged.)
-5. Test domain: use a domain the business already owns. Pick a subdomain nobody uses, such as `shoptest.<your domain>`, so production DNS is untouched. Give it to the engineering session; the owner-side DNS records come from the staging "Your domain" page.
+5. Test domain: use a domain the business already owns. Pick a subdomain nobody uses, so production DNS is untouched. The staging test host is `domain-test.aumkeeper.com` (founder order, 19 Dec 2026), with A/AAAA records to staging's addresses. Check it with `scripts/domain-acceptance.sh live domain-test.aumkeeper.com <shop-slug>`. Give it to the engineering session; the owner-side DNS records come from the staging "Your domain" page.
 6. Tell the engineering session "staging is configured"; it then runs the staging proof checklist above and posts evidence on #776.
 
 **Production**, only after the staging proof passes: repeat steps 2–4 with `-a aumkeeper-icy-smoke-5765` and `CUSTOM_DOMAIN_CNAME_TARGET=aumkeeper-icy-smoke-5765.fly.dev`, leaving `CUSTOM_DOMAINS_ENABLED` for the last step below.
