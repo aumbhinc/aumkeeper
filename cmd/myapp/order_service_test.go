@@ -24,7 +24,10 @@ func TestOrderServiceTemplates(t *testing.T) {
 	r := render.NewRenderer(loadTemplates(t), false)
 
 	rec := httptest.NewRecorder()
-	r.OK(rec, "addorder", &render.RenderData{Orders: render.OrdersView{Form: render.OrderForm{Service: "takeaway"}}})
+	r.OK(rec, "addorder", &render.RenderData{Orders: render.OrdersView{
+		Form:     render.OrderForm{Service: "takeaway"},
+		Products: []render.OrderOption{{ID: 3, Label: "Rice (RICE)", Price: 12.99, Stock: 4}},
+	}})
 	body := rec.Body.String()
 	for _, want := range []string{`name="service"`, `<option value="dine_in">Dine-in</option>`, `<option value="takeaway" selected>Takeaway</option>`} {
 		if !strings.Contains(body, want) {
