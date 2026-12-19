@@ -47,7 +47,7 @@ type CountableProduct struct {
 func CountableProducts(ctx context.Context, db StockCountDB, workspaceID int) ([]CountableProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id, name, COALESCE(sku, ''), COALESCE(unit, ''), stock_quantity
-		FROM products WHERE workspace_id = $1 AND status = 'active'
+		FROM products WHERE workspace_id = $1 AND status = 'active' AND track_stock
 		ORDER BY lower(name), id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("countable products: %w", err)
@@ -100,7 +100,7 @@ func CreateStockCount(ctx context.Context, db StockCountDB, workspaceID int, cou
 			INSERT INTO stock_count_lines (count_id, product_id, expected, counted, last_movement_id)
 			SELECT $1, p.id, p.stock_quantity, $4,
 			       COALESCE((SELECT max(m.id) FROM stock_movements m WHERE m.product_id = p.id), 0)
-			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active'`,
+			FROM products p WHERE p.id = $2 AND p.workspace_id = $3 AND p.status = 'active' AND p.track_stock`,
 			id, pid, workspaceID, counted[pid])
 		if err != nil {
 			return 0, fmt.Errorf("add count line: %w", err)

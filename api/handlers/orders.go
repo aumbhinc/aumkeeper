@@ -772,7 +772,7 @@ func (h *OrdersHandler) renderFormWithNotes(w http.ResponseWriter, r *http.Reque
 				displayName += " · " + p.Variant
 			}
 			view.Products = append(view.Products, render.OrderOption{
-				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.StockQuantity,
+				ID: p.ID, Label: displayName + " (" + p.SKU + ")", Price: p.Price, Stock: p.SellableStock(), MadeToOrder: p.MadeToOrder,
 				Name: displayName, Sub: p.SKU, Category: p.Category, Thumb: productThumbURL(p),
 				Search: strings.ToLower(strings.Join([]string{p.Name, p.SKU, p.Category, p.Brand, p.Family, p.Variant, p.PartNumber, codes}, " ")),
 				Sell:   sell, Packs: packNames,

@@ -122,7 +122,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	rows, err = db.Query(ctx, `
 		SELECT id, sku, name, unit, stock_quantity, reorder_level
 		FROM products
-		WHERE workspace_id = $1 AND status = 'active' AND reorder_level > 0 AND stock_quantity <= reorder_level
+		WHERE workspace_id = $1 AND status = 'active' AND track_stock AND reorder_level > 0 AND stock_quantity <= reorder_level
 		ORDER BY stock_quantity, lower(name) LIMIT 10`, ws)
 	if err != nil {
 		return s, fmt.Errorf("low stock: %w", err)

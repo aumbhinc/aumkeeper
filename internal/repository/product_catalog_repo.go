@@ -32,6 +32,10 @@ func (e *ErrCodeTaken) Error() string {
 // for editing.
 var ErrEditConflict = errors.New("the product was changed by someone else")
 
+// ErrStockNotTracked is returned when someone changes, counts or receives
+// the stock of a made-to-order product, which has none (#1158).
+var ErrStockNotTracked = errors.New("this product is made to order, so its stock is not tracked")
+
 // ErrStockBelowZero is returned when a stock change would leave less than
 // none. Available is what's on hand.
 type ErrStockBelowZero struct{ Available int }
@@ -139,6 +143,16 @@ func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change in
 		var bal int
 		err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&bal)
 		return bal, err
+	}
+	// A made-to-order product has no stock to move: a sale, cancel or
+	// return leaves its count and history alone (#1158).
+	var tracked bool
+	var onHand int
+	if err := tx.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE id = $1`, productID).Scan(&tracked, &onHand); err != nil {
+		return 0, fmt.Errorf("read stock: %w", err)
+	}
+	if !tracked {
+		return onHand, nil
 	}
 	var bal int
 	err := tx.QueryRow(ctx, `
@@ -298,11 +312,11 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE products SET sku = $3, name = $4, brand = $5, description = $6, category = $7, unit = $8,
-		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, updated_at = NOW()
+		       price = $9, wholesale_price = $10, cost = $11, reorder_level = $12, status = $13, family_id=NULLIF($15::bigint,0),variant=$16,manufacturer=$17,part_number=$18,attributes=$19, track_stock = NOT $20::boolean, updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND updated_at = $14
 		RETURNING updated_at`,
 		p.WorkspaceID, p.ID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, version, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.MadeToOrder,
 	).Scan(&p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
@@ -455,13 +469,17 @@ func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, produc
 		return domain.StockMovement{}, fmt.Errorf("lock workspace: %w", err)
 	}
 	var have int
-	err = tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		workspaceID, productID).Scan(&have)
+	var tracked bool
+	err = tx.QueryRow(ctx, `SELECT stock_quantity, track_stock FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		workspaceID, productID).Scan(&have, &tracked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StockMovement{}, ErrNotFound
 	}
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("lock product: %w", err)
+	}
+	if !tracked {
+		return domain.StockMovement{}, ErrStockNotTracked
 	}
 	if setTo != nil {
 		change = *setTo - have

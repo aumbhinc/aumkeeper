@@ -131,13 +131,17 @@ func ReceiveStockTx(ctx context.Context, tx pgx.Tx, ws, productID int, in Receip
 	}
 	var have int
 	var cost float64
-	err := tx.QueryRow(ctx, `SELECT stock_quantity, cost::float8 FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		ws, productID).Scan(&have, &cost)
+	var tracked bool
+	err := tx.QueryRow(ctx, `SELECT stock_quantity, cost::float8, track_stock FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		ws, productID).Scan(&have, &cost, &tracked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Receipt{}, ErrNotFound
 	}
 	if err != nil {
 		return Receipt{}, fmt.Errorf("lock product: %w", err)
+	}
+	if !tracked {
+		return Receipt{}, ErrStockNotTracked
 	}
 	// With the product locked, an earlier receipt with this key is visible.
 	if prior, err := receiptBy(ctx, tx, ws, `r.request_key = $2`, in.Key); err == nil {
