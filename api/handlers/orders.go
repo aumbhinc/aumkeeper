@@ -821,7 +821,7 @@ func orderRow(o domain.Order) render.OrderRow {
 		StatusLabel:  orderStatusLabel(o.Status),
 		Online:       o.Channel == domain.OrderChannelOnlinePickup,
 		Service:      o.Service,
-		ServiceLabel: domain.OrderServiceLabel(o.Service),
+		ServiceLabel: domain.OrderServiceDisplay(o.Channel, o.Service),
 		Total:        o.Total,
 		Notes:        o.Notes,
 		Open:         o.Status == domain.OrderStatusOpen,

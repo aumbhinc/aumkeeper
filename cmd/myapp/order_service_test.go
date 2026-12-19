@@ -35,6 +35,14 @@ func TestOrderServiceTemplates(t *testing.T) {
 		}
 	}
 
+	// The saved draft keeps the service and only a choice the form offers
+	// comes back (#1156).
+	for _, want := range []string{`service: $("serviceInput").value`, `d.service === "dine_in" || d.service === "takeaway"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sale-screen draft missing %q", want)
+		}
+	}
+
 	rec = httptest.NewRecorder()
 	r.OK(rec, "order_find", &render.RenderData{OrderFind: render.OrderFindView{Service: "dine_in"}})
 	body = rec.Body.String()
@@ -42,6 +50,13 @@ func TestOrderServiceTemplates(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("order lookup missing %q", want)
 		}
+	}
+
+	// A filter value that was not applied shows its message (#1156).
+	rec = httptest.NewRecorder()
+	r.OK(rec, "order_find", &render.RenderData{OrderFind: render.OrderFindView{Notice: "That service isn't one we know, so it was not applied."}})
+	if !strings.Contains(rec.Body.String(), "it was not applied") {
+		t.Error("order lookup should show its notice")
 	}
 }
 
@@ -151,6 +166,28 @@ func TestOrderServiceFlow(t *testing.T) {
 		t.Fatalf("a refused order must not be saved: %d orders, %v", len(list), err)
 	}
 
+	// An online pickup order keeps service "" but reads as takeaway (#1156).
+	pickup := place("")
+	if _, err := pool.Exec(ctx, `UPDATE orders SET channel = $1 WHERE id = $2 AND workspace_id = $3`, domain.OrderChannelOnlinePickup, pickup, ws); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := orders.GetOrder(ctx, ws, pickup); err != nil || got.Service != "" {
+		t.Fatalf("online pickup must keep service empty: %q %v", got.Service, err)
+	}
+	const pickupLabel = "Takeaway (online pickup)"
+	if body := do(owner, http.MethodGet, "/orders?id="+itoa(pickup), nil).Body.String(); !strings.Contains(body, pickupLabel) {
+		t.Error("order page should show the pickup as takeaway")
+	}
+	if body := do(owner, http.MethodGet, "/orders/"+itoa(pickup)+"/receipt", nil).Body.String(); !strings.Contains(body, pickupLabel) {
+		t.Error("receipt should show the pickup as takeaway")
+	}
+	if body := do(owner, http.MethodGet, "/orders/"+itoa(pickup)+"/timeline", nil).Body.String(); !strings.Contains(body, pickupLabel) {
+		t.Error("order history should show the pickup as takeaway")
+	}
+	if body := do(owner, http.MethodGet, "/orders/"+itoa(takeaway)+"/timeline", nil).Body.String(); strings.Contains(body, pickupLabel) {
+		t.Error("a counter takeaway order is not an online pickup")
+	}
+
 	// The order page and the receipt show it.
 	if body := do(owner, http.MethodGet, "/orders?id="+itoa(dineIn), nil).Body.String(); !strings.Contains(body, "Dine-in") {
 		t.Error("order page should show Dine-in")
@@ -172,22 +209,48 @@ func TestOrderServiceFlow(t *testing.T) {
 	if !strings.Contains(body, link(takeaway)) || strings.Contains(body, link(dineIn)) || strings.Contains(body, link(unstated)) {
 		t.Errorf("takeaway filter: %s", body)
 	}
-	// An unknown filter value is ignored, so with nothing else to search for
-	// nothing comes back.
-	body = do(owner, http.MethodGet, "/orders/find?service=patio", nil).Body.String()
+	// The Takeaway filter includes the online pickup, labelled as such;
+	// Dine-in does not.
+	if !strings.Contains(body, link(pickup)) || !strings.Contains(body, pickupLabel) {
+		t.Errorf("takeaway filter should include the online pickup: %s", body)
+	}
+	if body := do(owner, http.MethodGet, "/orders/find?service=dine_in", nil).Body.String(); strings.Contains(body, link(pickup)) {
+		t.Errorf("dine-in filter must not include the online pickup: %s", body)
+	}
+	// An unknown filter value is not applied and the page says so (200, like
+	// the page's other messages). With nothing else to search for, nothing
+	// is listed; with a search, it runs without the service filter.
+	const notice = "it was not applied"
+	rec = do(owner, http.MethodGet, "/orders/find?service=patio", nil)
+	body = rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, notice) {
+		t.Errorf("unknown service filter: want 200 and a message, got %d: %s", rec.Code, body)
+	}
 	if strings.Contains(body, link(dineIn)) || strings.Contains(body, link(takeaway)) || strings.Contains(body, link(unstated)) {
 		t.Errorf("unknown service filter listed orders: %s", body)
+	}
+	body = do(owner, http.MethodGet, "/orders/find?service=patio&q=Table", nil).Body.String()
+	if !strings.Contains(body, notice) || !strings.Contains(body, link(dineIn)) || !strings.Contains(body, link(takeaway)) {
+		t.Errorf("unknown service with a search should search without the filter: %s", body)
+	}
+	for _, valid := range []string{"/orders/find?service=takeaway", "/orders/find"} {
+		if strings.Contains(do(owner, http.MethodGet, valid, nil).Body.String(), notice) {
+			t.Errorf("%s should not show the unknown-service message", valid)
+		}
 	}
 
 	// Another business cannot see or filter these orders by service.
 	for _, service := range []string{"dine_in", "takeaway"} {
 		body = do(other, http.MethodGet, "/orders/find?service="+service, nil).Body.String()
-		if strings.Contains(body, link(dineIn)) || strings.Contains(body, link(takeaway)) || strings.Contains(body, link(unstated)) {
+		if strings.Contains(body, link(dineIn)) || strings.Contains(body, link(takeaway)) || strings.Contains(body, link(unstated)) || strings.Contains(body, link(pickup)) {
 			t.Errorf("other business filtered %s: %s", service, body)
 		}
 	}
 	if rec := do(other, http.MethodGet, "/orders/"+itoa(dineIn)+"/timeline", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("other business timeline: want 404, got %d", rec.Code)
+	}
+	if rec := do(other, http.MethodGet, "/orders/"+itoa(pickup)+"/timeline", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("other business pickup timeline: want 404, got %d", rec.Code)
 	}
 	if rec := do(other, http.MethodGet, "/orders/"+itoa(dineIn)+"/receipt", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("other business receipt: want 404, got %d", rec.Code)
