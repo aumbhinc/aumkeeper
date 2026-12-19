@@ -44,6 +44,13 @@
                         <option value="online_pickup" {{ if eq .OrderFind.Channel "online_pickup" }}selected{{ end }}>Online pickup</option>
                     </select>
                 </label>
+                <label>Service
+                    <select name="service">
+                        <option value="" {{ if eq .OrderFind.Service "" }}selected{{ end }}>Any service</option>
+                        <option value="dine_in" {{ if eq .OrderFind.Service "dine_in" }}selected{{ end }}>Dine-in</option>
+                        <option value="takeaway" {{ if eq .OrderFind.Service "takeaway" }}selected{{ end }}>Takeaway</option>
+                    </select>
+                </label>
             </div>
             <button class="btn primary" type="submit">Search</button>
         </form>
@@ -54,7 +61,7 @@
                 {{ range . }}
                 <li>
                     <p><a href="/orders/{{ .ID }}/timeline"><strong>{{ .Code }}</strong> · {{ .Customer }}</a></p>
-                    <p>{{ .Date }} · {{ .Status }} · {{ .Channel }} · {{ .Total }}</p>
+                    <p>{{ .Date }} · {{ .Status }} · {{ .Channel }}{{ with .Service }} · {{ . }}{{ end }} · {{ .Total }}</p>
                 </li>
                 {{ end }}
             </ul>

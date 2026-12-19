@@ -410,10 +410,10 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	}
 
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO orders (workspace_id, number, customer_id, order_date, status, notes, client_token, channel)
-		VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM orders WHERE workspace_id = $1), $2, $3, $4, $5, $6, $7)
+		INSERT INTO orders (workspace_id, number, customer_id, order_date, status, notes, client_token, channel, service)
+		VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM orders WHERE workspace_id = $1), $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, number, created_at, updated_at`,
-		o.WorkspaceID, o.CustomerID, o.OrderDate, o.Status, o.Notes, o.ClientToken, orderChannel(pickupSlug),
+		o.WorkspaceID, o.CustomerID, o.OrderDate, o.Status, o.Notes, o.ClientToken, orderChannel(pickupSlug), o.Service,
 	).Scan(&o.ID, &o.Number, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return domain.Order{}, fmt.Errorf("insert order: %w", err)
 	}
@@ -467,7 +467,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.notes, o.channel, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
+		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
 		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details
 		FROM orders o
@@ -476,7 +476,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		LEFT JOIN pickup_workflows pw ON pw.order_id = o.id
 		WHERE o.id = $1 AND o.workspace_id = $2`, orderID, workspaceID,
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
-		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Subtotal, &o.Discount, &o.TaxRate,
+		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 		&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
 		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -624,7 +624,7 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.notes, o.channel, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
+		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
 		       COALESCE(i.id, 0), COALESCE(i.number, 0)
 		FROM orders o
@@ -642,7 +642,7 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 	for rows.Next() {
 		var o domain.Order
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
-			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Subtotal, &o.Discount, &o.TaxRate,
+			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 			&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
 			&o.InvoiceID, &o.InvoiceNumber); err != nil {
 			rows.Close()

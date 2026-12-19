@@ -176,6 +176,7 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	form := render.OrderForm{
 		OrderDate:     strings.TrimSpace(r.PostFormValue("orderDate")),
 		Notes:         r.PostFormValue("notes"),
+		Service:       strings.TrimSpace(r.PostFormValue("service")),
 		OrderDiscount: strings.TrimSpace(r.PostFormValue("orderDiscount")),
 		TaxExempt:     r.PostFormValue("taxExempt") != "",
 		Token:         r.PostFormValue("token"),
@@ -191,6 +192,10 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		CreatedBy:   acct.User,
 		WorkspaceID: workspaceID(r), CustomerID: form.CustomerID, WalkIn: form.WalkIn,
 		Notes: form.Notes, TaxExempt: form.TaxExempt, ClientToken: form.Token,
+		Service: form.Service,
+	}
+	if !domain.ValidOrderService(form.Service) {
+		errs["service"] = "Choose Dine-in or Takeaway, or leave it blank."
 	}
 
 	productIDs, quantities, discounts, packs := r.PostForm["product"], r.PostForm["quantity"], r.PostForm["discount"], r.PostForm["pack"]
@@ -808,16 +813,18 @@ func newFormToken() string {
 
 func orderRow(o domain.Order) render.OrderRow {
 	row := render.OrderRow{
-		ID:          o.ID,
-		Code:        o.Code(),
-		Customer:    o.CustomerName,
-		Date:        o.OrderDate.Format("Jan 2, 2006"),
-		Status:      o.Status,
-		StatusLabel: orderStatusLabel(o.Status),
-		Online:      o.Channel == domain.OrderChannelOnlinePickup,
-		Total:       o.Total,
-		Notes:       o.Notes,
-		Open:        o.Status == domain.OrderStatusOpen,
+		ID:           o.ID,
+		Code:         o.Code(),
+		Customer:     o.CustomerName,
+		Date:         o.OrderDate.Format("Jan 2, 2006"),
+		Status:       o.Status,
+		StatusLabel:  orderStatusLabel(o.Status),
+		Online:       o.Channel == domain.OrderChannelOnlinePickup,
+		Service:      o.Service,
+		ServiceLabel: domain.OrderServiceLabel(o.Service),
+		Total:        o.Total,
+		Notes:        o.Notes,
+		Open:         o.Status == domain.OrderStatusOpen,
 
 		Subtotal:      o.Subtotal,
 		ItemDiscounts: o.ItemDiscounts(),
