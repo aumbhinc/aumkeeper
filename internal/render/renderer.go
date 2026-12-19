@@ -1265,6 +1265,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
+	// links to the staff pages. The pages check the address themselves.
+	PlatformAdmin bool
 	Email         string
 	FirstName     string
 	WorkspaceName string
@@ -1309,6 +1312,9 @@ type TwoFactorView struct {
 	// its current value.
 	IsOwner, BusinessRequires bool
 	BusinessName              string
+	// NoBusiness is a platform admin with no business of their own (#1118):
+	// the page links back to the staff pages, not a dashboard.
+	NoBusiness bool
 	// TriesLeft is shown on the sign-in code page after a wrong code.
 	TriesLeft int
 }
@@ -1328,6 +1334,9 @@ type AuthView struct {
 	Resent bool
 	// UserEmail is the signed-in user's address.
 	UserEmail string
+	// PlatformAdmin is set on workspace setup for AumKeeper staff, who are
+	// pointed to the staff pages instead (#889).
+	PlatformAdmin bool
 
 	Workspace WorkspaceForm
 	// Choices for the workspace setup selects.
