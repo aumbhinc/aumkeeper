@@ -32,7 +32,7 @@ func (r CatalogReplenishmentReader) ReadReplenishment(ctx context.Context, works
 			continue
 		}
 		cents := math.Round(p.Cost * 100)
-		if p.Status != domain.ProductStatusActive || p.ReorderLevel <= 0 || math.IsNaN(cents) || cents <= 0 || cents >= float64(1<<63) {
+		if p.Status != domain.ProductStatusActive || p.MadeToOrder || p.ReorderLevel <= 0 || math.IsNaN(cents) || cents <= 0 || cents >= float64(1<<63) {
 			return ReplenishmentInput{}, errors.New("assistant: product not eligible for replenishment")
 		}
 		incoming, reserved, budget, err := r.Purchasing.PurchasingState(ctx, workspaceID, productID)

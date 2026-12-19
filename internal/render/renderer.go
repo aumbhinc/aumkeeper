@@ -1017,6 +1017,9 @@ type OrderOption struct {
 	// Products only: price and stock, for the form's running total.
 	Price float64
 	Stock int
+	// MadeToOrder products are sold without tracking stock (#1158); Stock
+	// then holds a large limit and the page says "Made to order".
+	MadeToOrder bool
 	// Name and Sub show the choice: a product's name and SKU, or a
 	// customer's name and company / email / phone. Search is the text the
 	// search box matches; Category and Thumb are for products.
@@ -1049,6 +1052,7 @@ type ProductFormData struct {
 	Cost                                                      string
 	StockQuantity                                             string
 	ReorderLevel                                              string
+	MadeToOrder                                               bool
 	Status                                                    string
 }
 
@@ -1075,6 +1079,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MadeToOrder is set for a product sold without tracking stock (#1158).
+	MadeToOrder bool
 	// StockPercent fills the stock meter: 100 at three times the reorder
 	// level (or 100 when reordering is not tracked and stock remains).
 	StockPercent  int
@@ -1754,7 +1760,9 @@ type ProductDetailView struct {
 	Reorder    int
 	LowStock   bool
 	OutOfStock bool
-	Reasons    []Choice
+	// MadeToOrder products are sold without tracking stock (#1158).
+	MadeToOrder bool
+	Reasons     []Choice
 	// ReceiptKey is the receive form's one-time key; ReceivePacks are the
 	// pack sizes a delivery can be counted in. Receipt explains the
 	// delivery just recorded.

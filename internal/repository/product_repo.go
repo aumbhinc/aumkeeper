@@ -82,13 +82,13 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // productColumns and productDest read a product row (joined to its
 // picture as i).
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
-	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock,
 	p.status, i.updated_at, p.created_at, p.updated_at,
     COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
-		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder,
 		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
 }
 
@@ -109,11 +109,11 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17)
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,track_stock)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NOT $18::boolean)
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.MadeToOrder,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError

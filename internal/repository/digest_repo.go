@@ -88,7 +88,7 @@ func (s *DigestStore) fill(ctx context.Context, w *digest.Workspace, day string,
 	rows, err = db.Query(ctx, `
 		SELECT name, stock_quantity, reorder_level, count(*) OVER ()
 		FROM products
-		WHERE workspace_id = $1 AND status = 'active'
+		WHERE workspace_id = $1 AND status = 'active' AND track_stock
 		  AND (stock_quantity <= 0 OR (reorder_level > 0 AND stock_quantity <= reorder_level))
 		ORDER BY stock_quantity, name, id
 		LIMIT $2`, w.ID, digest.MaxItems)

@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"aumkeeper/api/handlers"
+	"aumkeeper/db"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+)
+
+// TestMadeToOrderMenuItem covers #1158 through the real handlers and router:
+// a restaurant adds a dish as "Made to order (don't track stock)" with no
+// stock, sees it as made to order rather than out of stock, cannot change its
+// stock, and a shopper sees it as available and can order it.
+func TestMadeToOrderMenuItem(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	t.Setenv("BASE_URL", "https://app.test")
+	t.Setenv("STOREFRONT_BASE_DOMAIN", "")
+	t.Setenv("STOREFRONT_ORDERS_ENABLED", "true")
+	t.Setenv("CHECKOUT_SIGNING_KEY", strings.Repeat("k", 32))
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "made_to_order")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	owner := newAccount(t, ctx, pool, "owner@made-to-order.example")
+	if err := repository.SaveStorefront(ctx, pool, owner.Workspace.ID, repository.Storefront{WorkspaceID: owner.Workspace.ID, Slug: "kitchen",
+		DisplayName: "Kitchen", PickupAddress: "1 Main St", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	renderer := render.NewRenderer(loadTemplates(t), false)
+	svc := services.NewProductService(repository.NewProductRepository(repository.New(pool)))
+	add := asAccount(owner, handlers.NewAddProductHandler(renderer, svc))
+	pages := asAccount(owner, handlers.NewProductsHandler(renderer, svc))
+	send := func(h http.Handler, method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://app.test"+path, strings.NewReader(form.Encode()))
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// The form offers the checkbox.
+	if body := send(add, http.MethodGet, "/addproduct", nil).Body.String(); !strings.Contains(body, `name="madeToOrder"`) || !(strings.Contains(body, "Made to order (don&#39;t track stock)") || strings.Contains(body, "Made to order (don't track stock)")) {
+		t.Error("the add product form should offer 'Made to order (don't track stock)'")
+	}
+
+	// A dish with no stock is accepted when it is made to order; the stock
+	// fields are not required.
+	form := url.Values{"name": {"Pad thai"}, "price": {"12.00"}, "status": {"active"}, "madeToOrder": {"1"}}
+	if rec := send(add, http.MethodPost, "/addproduct", form); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add a made-to-order dish: status %d, body %q", rec.Code, rec.Body.String())
+	}
+	var dish int
+	var tracked bool
+	var stock int
+	if err := pool.QueryRow(ctx, `SELECT id, track_stock, stock_quantity FROM products WHERE name = 'Pad thai'`).Scan(&dish, &tracked, &stock); err != nil {
+		t.Fatal(err)
+	}
+	if tracked || stock != 0 {
+		t.Fatalf("dish: track_stock=%v stock=%d, want false and 0", tracked, stock)
+	}
+
+	// From a new sale, a tracked product still needs stock; a dish does not.
+	sale := url.Values{"name": {"Soup"}, "price": {"5.00"}, "status": {"active"}}
+	if rec := send(add, http.MethodPost, "/addproduct?next=order", sale); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Enter at least 1 in stock") {
+		t.Fatalf("tracked product from a sale with no stock: status %d", rec.Code)
+	}
+	sale.Set("madeToOrder", "1")
+	if rec := send(add, http.MethodPost, "/addproduct?next=order", sale); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/addorder?product=") {
+		t.Fatalf("dish from a sale: status %d, redirect %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// The product list and page say made to order, not out of stock.
+	list := send(pages, http.MethodGet, "/products", nil).Body.String()
+	if !strings.Contains(list, `<span class="stock">Made to order</span>`) || strings.Contains(list, `class="stock out"`) {
+		t.Error("the products list should say Made to order and not Out of stock")
+	}
+	detail := send(pages, http.MethodGet, "/products/"+strconv.Itoa(dish), nil)
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), "made to order, so its stock is not tracked") {
+		t.Errorf("product page: status %d", detail.Code)
+	}
+	// Its stock cannot be changed.
+	change := url.Values{"reason": {"received"}, "quantity": {"5"}}
+	if rec := send(pages, http.MethodPost, "/products/"+strconv.Itoa(dish)+"/stock", change); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("changing a made-to-order product's stock: status %d, want 422", rec.Code)
+	}
+	if err := pool.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, dish).Scan(&stock); err != nil || stock != 0 {
+		t.Fatalf("stock after a refused change: %d, err %v", stock, err)
+	}
+
+	// The storefront shows it as available, takes it in the cart and at
+	// checkout, though nothing is in stock.
+	if _, err := pool.Exec(ctx, `UPDATE products SET online_published = true, online_pickup = true, online_price = 12 WHERE id = $1`, dish); err != nil {
+		t.Fatal(err)
+	}
+	app := secureHandler(buildRoutes(renderer, pool), false)
+	shopper := &browser{t: t, app: app, cookies: map[string]string{}}
+	store := "/shop/kitchen"
+	tiles := shopper.page(store)
+	if !strings.Contains(tiles, ">Available</p>") || strings.Contains(tiles, ">Sold out</p>") || !strings.Contains(tiles, `name="qty_`+strconv.Itoa(dish)+`"`) {
+		t.Error("a made-to-order dish should show Available with a quantity box")
+	}
+	if rec := shopper.do(http.MethodPost, store+"/cart", url.Values{"qty_" + strconv.Itoa(dish): {"3"}}); rec.Code != http.StatusOK {
+		t.Fatalf("add a made-to-order dish to the cart: status %d", rec.Code)
+	}
+	if body := shopper.page(store + "/cart"); !strings.Contains(body, "Pad thai") || strings.Contains(body, "sold out") {
+		t.Error("the cart should keep the made-to-order dish")
+	}
+	if rec := shopper.do(http.MethodGet, store+"/cart/checkout", nil); rec.Code != http.StatusOK {
+		t.Errorf("checkout of a made-to-order dish: status %d, want 200", rec.Code)
+	}
+}

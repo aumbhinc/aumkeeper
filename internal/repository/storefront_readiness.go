@@ -94,7 +94,7 @@ func LoadStorefrontReadiness(ctx context.Context, db CommerceDB, workspaceID int
 	}
 	var forSale, inStock int
 	if err := db.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0) FROM products
+		SELECT count(*), count(*) FILTER (WHERE stock_quantity > 0 OR NOT track_stock) FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
 	`, workspaceID).Scan(&forSale, &inStock); err != nil {
 		return StorefrontReadiness{}, err

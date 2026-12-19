@@ -321,7 +321,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		ids[i] = it.ProductID
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
+		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity, NOT track_stock
 		FROM products
 		WHERE workspace_id = $1 AND id = ANY($2) AND status = 'active'
 		ORDER BY id
@@ -332,7 +332,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	var locked []domain.Product
 	for rows.Next() {
 		var p domain.Product
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity); err != nil {
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity, &p.MadeToOrder); err != nil {
 			rows.Close()
 			return domain.Order{}, fmt.Errorf("scan product: %w", err)
 		}
@@ -393,7 +393,9 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 			note = "Online pickup"
 		}
 		o.Items[i].UnitPrice, o.Items[i].PriceNote = domain.Dollars(unit), note
-		need[it.ProductID] += o.Items[i].StockUnits()
+		if !p.MadeToOrder {
+			need[it.ProductID] += o.Items[i].StockUnits()
+		}
 		lines[i] = domain.PriceLine{UnitCents: unit, Quantity: it.Quantity, Discount: it.LineDiscount}
 	}
 	for id, n := range need {

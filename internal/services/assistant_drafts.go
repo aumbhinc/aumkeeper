@@ -573,6 +573,9 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 		lines = append(lines, domain.PriceLine{UnitCents: unit, Quantity: l.Quantity})
 		pl := PreviewLine{ProductID: p.ID, Name: p.Name, Quantity: l.Quantity, Unit: unit, Net: unit * int64(l.Quantity),
 			PriceNote: note, StockBefore: p.StockQuantity, StockAfter: p.StockQuantity - l.Quantity}
+		if p.MadeToOrder {
+			pl.StockAfter = p.StockQuantity
+		}
 		if pl.StockAfter < 0 && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
 			pv.Missing = append(pv.Missing, fmt.Sprintf("Not enough stock: only %d of %s left.", p.StockQuantity, p.Name))
 		}

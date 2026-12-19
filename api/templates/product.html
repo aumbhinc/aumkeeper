@@ -136,7 +136,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
 
   <div class="facts">
     <div class="fact"><small>Price</small><b class="num">{{ currency $v.Price }}</b><span>per {{ $v.Unit }}{{ if $v.HasWholesale }} · wholesale {{ currency $v.WholesalePrice }}{{ end }}</span></div>
-    <div class="fact"><small>On hand</small><b class="num">{{ $v.Stock }}</b><span>{{ $v.Unit }}{{ if $v.OutOfStock }} · <span class="badge out">Out of stock</span>{{ else if $v.LowStock }} · <span class="badge low">Reorder</span>{{ end }}</span></div>
+    {{ if $v.MadeToOrder }}<div class="fact"><small>On hand</small><b>Made to order</b><span>Stock is not tracked</span></div>{{ else }}<div class="fact"><small>On hand</small><b class="num">{{ $v.Stock }}</b><span>{{ $v.Unit }}{{ if $v.OutOfStock }} · <span class="badge out">Out of stock</span>{{ else if $v.LowStock }} · <span class="badge low">Reorder</span>{{ end }}</span></div>{{ end }}
     {{ if $v.CanPrice }}<div class="fact"><small>Cost</small><b class="num">{{ currency $v.Cost }}</b><span>{{ if $v.HasMargin }}{{ $v.Margin }}% margin{{ else }}Set a cost to see margin{{ end }}</span></div>{{ end }}
     {{ with index $v.Sales 0 }}<div class="fact"><small>Sold, last 30 days</small><b class="num">{{ .Units }}</b><span>{{ currency .Revenue }}</span></div>{{ end }}
   </div>
@@ -179,6 +179,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
           {{ template "product_description_draft" }}
         </div>
         <div class="full">{{ template "product_master" $f }}</div>
+        <div class="full"><label class="f"><input type="checkbox" id="madeToOrder" name="madeToOrder" value="1"{{ if $f.MadeToOrder }} checked{{ end }}{{ if not $v.CanPrice }} disabled{{ end }}> Made to order (don't track stock)</label></div>
         <div><label class="f" for="reorderLevel">Reorder when stock reaches <span class="hint">(0 = don't track)</span></label><input class="in num" id="reorderLevel" name="reorderLevel" inputmode="numeric" value="{{ $f.ReorderLevel }}"></div>
       </div>
       </details>
@@ -223,9 +224,10 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   <!-- Stock -->
   <section class="card" id="stock" aria-labelledby="h-stock">
     <h2 id="h-stock">Stock</h2>
-    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>
+    {{ if $v.MadeToOrder }}<p class="lead">This product is made to order, so its stock is not tracked. Sales and returns leave the count alone.</p>{{ else }}
+    <p class="lead"><b class="num">{{ $v.Stock }}</b> {{ $v.Unit }} on hand{{ range $v.Packs }}{{ if .Active }} · {{ .InStock }} × {{ .Name }}{{ end }}{{ end }}{{ if $v.Reorder }} · reorder at {{ $v.Reorder }}{{ end }}. Every change is recorded below.</p>{{ end }}
     {{ if and $v.Error (eq $v.Section "stock") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
-    {{ if or $v.LowStock $v.OutOfStock }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
+    {{ if and (not $v.MadeToOrder) (or $v.LowStock $v.OutOfStock) }}<p><a class="btn" href="/products/{{ $v.ID }}?receive=1#stock">Receive a delivery</a></p>{{ end }}
     {{ with $v.Receipt }}
     <div class="notice" role="status" id="receipt">
       {{ if .Again }}<p><b>This delivery was already recorded, so nothing was added again.</b></p>{{ end }}
@@ -234,7 +236,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
       {{ if .ReorderLevel }}<p>{{ if .StillLow }}Still at or below the reorder level of {{ .ReorderLevel }}, so it stays on the reorder list.{{ else }}Above the reorder level of {{ .ReorderLevel }}, so it is off the reorder list.{{ end }}</p>{{ end }}
     </div>
     {{ end }}
-    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm" data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
+    <form method="POST" action="/products/{{ $v.ID }}/stock" novalidate id="stockForm"{{ if $v.MadeToOrder }} hidden{{ end }} data-stock="{{ $v.Stock }}"{{ if $v.CanPrice }} data-cost="{{ printf "%.2f" $v.Cost }}"{{ end }} data-unit="{{ $v.Unit }}">
       <input type="hidden" name="receiptKey" value="{{ $v.ReceiptKey }}">
       <div class="grid">
         <div><label class="f" for="reason">What happened</label>
