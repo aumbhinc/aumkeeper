@@ -212,7 +212,9 @@ func main() {
 				Mail:    mail.FromEnv(),
 				BaseURL: os.Getenv("BASE_URL"),
 				ReplyTo: api.SupportEmail(),
-				Loc:     config.Location(),
+				// Offer a card only when card checkout is set up (#1151).
+				CardPayments: cardCheckoutConfigured(),
+				Loc:          config.Location(),
 			}
 			if !domain.EarlyAccess { // no trial ends during early access
 				go trials.Run(ctx, time.Minute, time.Hour)
@@ -1230,29 +1232,20 @@ func newInvoiceMailer(pool *pgxpool.Pool, invoices *services.InvoiceService) *in
 	}
 }
 
+// cardCheckoutConfigured reports whether card checkout is set up, by the
+// same rule the billing page uses (BillingService.Enabled), without the
+// mailer or the startup warnings. Emails use it so they never offer a
+// card while Stripe is off (#1151).
+func cardCheckoutConfigured() bool {
+	return services.NewBillingService(nil, stripeClient(), stripeConfig()).Enabled()
+}
+
 // newBillingService sets up Stripe billing from STRIPE_SECRET_KEY,
 // STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET. With no secret key the
 // billing page still shows the plan, but checkout is disabled.
 func newBillingService(repos *repository.Repositories) *services.BillingService {
-	cfg := services.BillingConfig{
-		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
-		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
-		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
-		BaseURL:           os.Getenv("BASE_URL"),
-		SalesEmail:        os.Getenv("SALES_EMAIL"),
-		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
-	}
-	var api services.StripeAPI
-	key := os.Getenv("STRIPE_SECRET_KEY")
-	if config.Staging() {
-		var err error
-		if key, err = config.StagingStripeKey(key); err != nil {
-			log.Printf("⚠️ %v", err)
-		}
-	}
-	if key != "" {
-		api = billing.NewClient(key)
-	}
+	cfg := stripeConfig()
+	api := stripeClient()
 	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
 	switch {
 	case api == nil:
@@ -1357,4 +1350,32 @@ func industrySitemap() string {
 		b.WriteString("  <url><loc>https://aumkeeper.com/for/" + slug + "</loc></url>\n")
 	}
 	return b.String()
+}
+
+// stripeConfig is the billing configuration read from the environment.
+func stripeConfig() services.BillingConfig {
+	return services.BillingConfig{
+		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
+		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
+		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:           os.Getenv("BASE_URL"),
+		SalesEmail:        os.Getenv("SALES_EMAIL"),
+		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
+	}
+}
+
+// stripeClient is the Stripe client from STRIPE_SECRET_KEY, or nil when
+// the key is unset (card checkout off).
+func stripeClient() services.StripeAPI {
+	key := os.Getenv("STRIPE_SECRET_KEY")
+	if config.Staging() {
+		var err error
+		if key, err = config.StagingStripeKey(key); err != nil {
+			log.Printf("⚠️ %v", err)
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	return billing.NewClient(key)
 }
