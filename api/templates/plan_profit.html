@@ -1,0 +1,193 @@
+{{ define "plan_profit" }}{{ $m := .PlanProfit }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Plan Profitability Calculator | AumKeeper</title>
+<meta name="description" content="Compare AumKeeper Free, Intelligent and Specialist against your own sales, costs and hours, and see what each plan must save to pay for itself.">
+<link rel="canonical" href="https://aumkeeper.com/tools/plan-profit-calculator">
+{{ template "social_meta" (dict "Title" "Plan Profitability Calculator | AumKeeper" "Description" "See what each AumKeeper plan must save to pay for itself, from your own figures." "URL" "https://aumkeeper.com/tools/plan-profit-calculator") }}
+{{ template "site_css" . }}
+{{ template "app_meta" . }}
+<style>
+.tool-hero{padding:56px 0 24px}
+.tool-hero h1{font-size:clamp(34px,6vw,56px)}
+.tool-hero .lead{margin-bottom:0}
+.tool-sec{padding:12px 0 64px}
+.tool{max-width:720px;margin:0 auto}
+.tool-card{background:var(--bg);border:1px solid var(--line);border-radius:24px;padding:28px;box-shadow:0 10px 30px rgba(15,23,42,.05)}
+.fields{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+legend{font-weight:700;font-size:18px;margin-bottom:10px}
+.estimate{background:var(--bg-2);border-radius:14px;padding:14px 16px;margin:16px 0;font-size:15px}
+.field label{display:block;font-weight:600;font-size:15px;margin-bottom:6px}
+.ctl{position:relative}
+.ctl input{width:100%;min-height:52px;padding:0 16px;font:inherit;font-size:17px;color:var(--text);background:var(--bg);border:1px solid var(--field-border);border-radius:14px;outline:none}
+.ctl input:focus{border-color:var(--action);box-shadow:0 0 0 4px rgba(30,58,138,.16)}
+.ctl .pre{position:absolute;top:0;bottom:0;left:16px;display:flex;align-items:center;color:var(--text-muted);pointer-events:none}
+.ctl.money input{padding-left:32px}
+.hint{font-size:14px;color:var(--text-muted);margin-top:6px}
+.form-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:24px}
+.form-actions .btn{min-width:200px}
+.form-actions .fine{color:var(--text-muted);font-size:14px}
+.form-summary{display:flex;gap:10px;align-items:flex-start;background:var(--problem-soft);color:var(--problem);border-radius:14px;padding:14px 16px;margin-bottom:20px;font-weight:600}
+.results{margin-top:28px}
+.results h2{font-size:24px;letter-spacing:-.02em;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.stat{background:var(--bg-2);border-radius:18px;padding:16px}
+.stat dt{font-size:14px;color:var(--text-muted);font-weight:600}
+.stat dd{font-size:24px;font-weight:800;letter-spacing:-.02em;margin:4px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stat dd.loss{color:var(--problem)}
+.stat dd.small{font-size:16px;font-weight:600;padding-top:6px}
+.target-form{margin-top:20px}
+.target-form .field{max-width:320px}
+.handoff{margin-top:20px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.compare{width:100%;border-collapse:collapse;margin-top:14px;font-size:16px}
+.compare th,.compare td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.compare th{font-size:14px;color:var(--text-muted);font-weight:600}
+.compare td.loss{color:var(--problem)}
+.compare td:nth-child(n+2),.compare th:nth-child(n+2){text-align:right}
+.scroll{overflow-x:auto}
+.learn{max-width:720px;margin:0 auto;padding:0 0 64px}
+.learn h2{font-size:24px;letter-spacing:-.02em;margin:28px 0 8px}
+.learn p{color:var(--text-muted);font-size:17px;max-width:66ch}
+@media(max-width:700px){.fields,.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-card{padding:20px 16px}.form-actions .btn{width:100%}}
+@media(max-width:420px){.fields,.stats{grid-template-columns:minmax(0,1fr)}}
+</style>
+{{ adsTag }}
+</head>
+<body class="no-js">
+
+{{ template "site_nav" . }}
+
+<main>
+<section class="tool-hero hero">
+  <div class="wrap">
+    <span class="eyebrow">Free tool · No account needed</span>
+    <h1>Is an AumKeeper plan worth it for your shop?</h1>
+    <p class="lead">Enter your own monthly figures. See your profit today, and what each plan would have to save or earn to pay for itself.</p>
+  </div>
+</section>
+
+<section class="tool-sec">
+  <div class="wrap">
+    <form class="tool tool-card" method="post" action="/tools/plan-profit-calculator#results">
+      {{ with $m.Error }}<div class="form-summary" role="alert">{{ icon "alert" }}<span>{{ . }}</span></div>{{ end }}
+      <fieldset>
+        <legend>Your business today</legend>
+      <div class="fields">
+        <div class="field">
+          <label for="sales">Monthly sales</label>
+          <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="sales" name="sales" type="number" inputmode="decimal" min="0" step="any" required value="{{ $m.Sales }}" aria-describedby="sales-hint"></div>
+          <p class="hint" id="sales-hint">Everything you sell in a month.</p>
+        </div>
+        <div class="field">
+          <label for="product_cost">Product cost, % of sales</label>
+          <div class="ctl"><input id="product_cost" name="product_cost" type="number" inputmode="decimal" min="0" step="any" max="100" required value="{{ $m.ProductCost }}" aria-describedby="product_cost-hint"></div>
+          <p class="hint" id="product_cost-hint">What the goods you sell cost you. 60 means 60%.</p>
+        </div>
+        <div class="field">
+          <label for="other">Rent and other expenses</label>
+          <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="other" name="other" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Other }}" aria-describedby="other-hint"></div>
+          <p class="hint" id="other-hint">Rent, utilities, insurance and the rest, a month.</p>
+        </div>
+        <div class="field">
+          <label for="hours">Staff hours a month</label>
+          <div class="ctl"><input id="hours" name="hours" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.Hours }}" aria-describedby="hours-hint"></div>
+          <p class="hint" id="hours-hint">Everyone's hours, yours included.</p>
+        </div>
+        <div class="field">
+          <label for="wage">Cost of one staff hour</label>
+          <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="wage" name="wage" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Wage }}" aria-describedby="wage-hint"></div>
+          <p class="hint" id="wage-hint">Pay plus payroll costs.</p>
+        </div>
+        <div class="field">
+          <label for="locations">Locations</label>
+          <div class="ctl"><input id="locations" name="locations" type="number" inputmode="numeric" step="1" min="1" max="100" value="{{ $m.Locations }}" aria-describedby="locations-hint"></div>
+          <p class="hint" id="locations-hint">Specialist is priced per location.</p>
+        </div>
+      </div>
+      </fieldset>
+      <fieldset>
+        <legend>What you expect to improve (optional)</legend>
+        <p class="hint">Your own estimates. Leave them empty to see only what each plan must save to pay for itself.</p>
+      <div class="fields">
+        <div class="field">
+          <label for="waste">Product cost saved, %</label>
+          <div class="ctl"><input id="waste" name="waste" type="number" inputmode="decimal" min="0" step="any" max="100" value="{{ $m.Waste }}" aria-describedby="waste-hint"></div>
+          <p class="hint" id="waste-hint">From less waste, spoilage and overstock. 2 means 2%.</p>
+        </div>
+        <div class="field">
+          <label for="hours_saved">Staff hours saved a month</label>
+          <div class="ctl"><input id="hours_saved" name="hours_saved" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.HoursSaved }}" aria-describedby="hours_saved-hint"></div>
+          <p class="hint" id="hours_saved-hint">Time no longer spent on counts, orders and paperwork.</p>
+        </div>
+        <div class="field">
+          <label for="added_sales">Added sales a month</label>
+          <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="added_sales" name="added_sales" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.AddedSales }}" aria-describedby="added_sales-hint"></div>
+          <p class="hint" id="added_sales-hint">For example from online orders.</p>
+        </div>
+      </div>
+      </fieldset>
+      <div class="form-actions">
+        <button class="btn primary" type="submit">Compare plans</button>
+        <span class="fine">Free. Nothing you enter is saved.</span>
+      </div>
+
+      {{ if $m.Ready }}
+      <section class="results" id="results" aria-label="Results"{{ if $m.Submitted }} data-journey-event="tool_completed"{{ end }}>
+        <h2>Your business today</h2>
+        <dl class="stats">
+          {{ range $m.Baseline }}<div class="stat"><dt>{{ .Label }}</dt><dd{{ if .Loss }} class="loss"{{ end }}>{{ .Value }}</dd></div>
+          {{ end }}
+        </dl>
+        {{ if $m.HasImprovement }}
+        <h2>Your expected improvement: {{ $m.ImprovementTotal }} a month</h2>
+        <dl class="stats">
+          {{ range $m.Improvement }}<div class="stat"><dt>{{ .Label }}</dt><dd>{{ .Value }}</dd></div>
+          {{ end }}
+        </dl>
+        {{ end }}
+        <p class="estimate"><strong>These are estimates from the figures you entered, not results.</strong> AumKeeper does not promise any saving. Once you use AumKeeper, your real sales, costs and margins come from your own records.</p>
+        <h2>The plans, side by side</h2>
+        <div class="scroll">
+        <table class="compare">
+          <caption class="sr-only">Each plan's monthly cost, your net profit with it, and what it must save or earn to pay for itself</caption>
+          <thead><tr><th scope="col">Plan</th><th scope="col">Cost a month</th>{{ if $m.HasImprovement }}<th scope="col">Improvement less cost</th>{{ end }}<th scope="col">Net profit with plan</th><th scope="col">Pays for itself if it saves</th><th scope="col">or adds sales of</th></tr></thead>
+          <tbody>
+            {{ range $m.Plans }}<tr><th scope="row">{{ .Name }}<br><span class="hint">{{ .Note }}</span></th><td>{{ .Cost }}</td>{{ if $m.HasImprovement }}<td{{ if .ChangeLoss }} class="loss"{{ end }}>{{ .NetChange }}</td>{{ end }}<td{{ if .NetLoss }} class="loss"{{ end }}>{{ .NetProfit }}</td><td>{{ .BreakEvenHours }}</td><td>{{ .BreakEvenSales }}</td></tr>
+            {{ end }}
+          </tbody>
+        </table>
+        </div>
+        <p class="hint">Weekly prices count 52 weeks over 12 months. "Pays for itself" uses your cost of a staff hour and your gross margin. The same expected improvement is used for every plan; Free has no AI assistant or automation, so judge what each plan can really do for you.</p>
+      </section>
+      {{ end }}
+    </form>
+  </div>
+</section>
+
+<section class="learn">
+  <div class="wrap">
+    <h2>How the comparison is worked out</h2>
+    <p>Gross profit is sales less product cost. Net profit is gross profit less staff hours at their cost and your other expenses. An improvement adds the product cost you save, the staff hours you save at their cost, and the gross profit on any added sales. Each plan's net profit is today's net profit plus that improvement, less the plan's price.</p>
+    <p>Working out a price instead? Try the <a href="/tools/profit-margin-calculator">free profit margin calculator</a>.</p>
+  </div>
+</section>
+
+<section class="closing">
+  <div class="wrap">
+    <h2>See your real numbers</h2>
+    <p>AumKeeper Free records every sale with its cost, so your margin and profit come from your own records, not estimates.</p>
+    {{ template "site_signup" . }}
+  </div>
+</section>
+</main>
+
+{{ template "site_footer" . }}
+{{ template "site_js" . }}
+</body>
+</html>
+{{ end }}
