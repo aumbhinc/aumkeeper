@@ -1265,6 +1265,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
+	// links to the staff pages. The pages check the address themselves.
+	PlatformAdmin bool
 	Email         string
 	FirstName     string
 	WorkspaceName string
@@ -1328,6 +1331,9 @@ type AuthView struct {
 	Resent bool
 	// UserEmail is the signed-in user's address.
 	UserEmail string
+	// PlatformAdmin is set on workspace setup for AumKeeper staff, who are
+	// pointed to the staff pages instead (#889).
+	PlatformAdmin bool
 
 	Workspace WorkspaceForm
 	// Choices for the workspace setup selects.

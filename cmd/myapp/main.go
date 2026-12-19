@@ -399,6 +399,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 		twoFactorService = services.NewTwoFactorService(repository.NewTwoFactorRepository(repos))
 		billingService = newBillingService(repos).WithMailer(mailer)
+		// One list (ADMIN_EMAILS) decides who is AumKeeper staff, on the
+		// account and on every staff page.
+		onboardingService.WithPlatformAdmins(billingService.IsAdmin)
 		adminService = services.NewAdminService(repository.NewAdminRepository(repos), config.Location())
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
 		if feedbackInbox == "" {
@@ -615,6 +618,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// open when saving is blocked (data, billing, admin).
 	pages := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
+	}
+	// staffPages is pages for AumKeeper's own staff pages (/admin and
+	// below): a platform admin with no business of their own gets in too,
+	// so an administrator account needs no business (#889). Each handler
+	// still checks ADMIN_EMAILS itself and answers 404 to everyone else.
+	staffPages := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspaceOrPlatformAdmin(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
 	}
 	// The command assistant (#565, #570) is on when a Claude API key is set
 	// (#901: a key of only spaces counts as unset).
@@ -1137,14 +1147,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// inbox (ADMIN_EMAILS only).
 	feedback := handlers.NewFeedbackHandler(renderer, feedbackService)
 	feedback.Limit.WithStore(rateStore, "feedback")
-	feedbackHandler := pages(feedback)
-	mux.Handle("POST /feedback", feedbackHandler)
-	mux.Handle("/admin/feedback", feedbackHandler)
-	mux.Handle("/admin/feedback/", feedbackHandler)
+	mux.Handle("POST /feedback", pages(feedback))
+	staffFeedback := staffPages(feedback)
+	mux.Handle("/admin/feedback", staffFeedback)
+	mux.Handle("/admin/feedback/", staffFeedback)
 	mux.Handle("/billing/", pages(billingHandler))
 	mux.Handle("/stripe/webhook", withDeadline(stripeBudget, handlers.NewStripeWebhookHandler(billingService)))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
-	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
+	adminBilling := staffPages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
 	// The pricing notice to existing businesses, platform admins only (#145).
@@ -1153,7 +1163,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		notices := handlers.NewPricingNoticeHandler(renderer, repository.NewPricingNoticeStore(repository.New(pool)), billingService, mailer)
 		notices.Support = api.SupportEmail()
 		notices.Loc = config.Location()
-		noticePage := pages(notices)
+		noticePage := staffPages(notices)
 		mux.Handle("GET /admin/pricing-notice", noticePage)
 		mux.Handle("POST /admin/pricing-notice/send", noticePage)
 		mux.Handle("POST /admin/pricing-notice/test", noticePage)
@@ -1161,7 +1171,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
-		prospects := pages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
+		prospects := staffPages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
 		claimHandler := handlers.NewOwnerClaimHandler(ownerClaims, baseURL, devMode)
 		mux.Handle("GET /claim/{token}", claimHandler)
 		mux.Handle("POST /claim/{token}", claimHandler)
@@ -1197,7 +1207,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if aiSpend != nil {
 		adminHandler.PricedModel = aiSpend.Config.Prices.Has
 	}
-	adminOverview := pages(adminHandler)
+	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)

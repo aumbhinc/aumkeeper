@@ -31,6 +31,7 @@
         <p class="lead">Two quick answers and you're in. You can change everything later.</p>
         {{ with .Auth.UserEmail }}<p class="who">Signed in as {{ . }}</p>{{ end }}
 
+        {{ if .Auth.PlatformAdmin }}<div class="alert alert-notice" role="status">This is an AumKeeper staff account. <a href="/admin">Open platform administration</a>. Fill in this form only if this account should also run a business of its own: it creates a real business.</div>{{ end }}
         {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
         {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 

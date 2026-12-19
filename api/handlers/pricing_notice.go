@@ -32,7 +32,7 @@ const maxNoticesPerSend = 200
 //	POST /admin/pricing-notice/test         email the notice for one business to the signed-in admin only
 //	POST /admin/pricing-notice/sales-test   email a short test to the sales address
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type PricingNoticeHandler struct {
 	Renderer *render.Renderer
 	Store    *repository.PricingNoticeStore

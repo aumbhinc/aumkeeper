@@ -49,6 +49,24 @@ func workspaceID(r *http.Request) int {
 // Others are sent to sign in, or to workspace setup. With no onboarding
 // service (no database) it passes requests through unchanged.
 func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.Handler {
+	return requireWorkspace(svc, false, next)
+}
+
+// RequireWorkspaceOrPlatformAdmin is RequireWorkspace for AumKeeper's own
+// staff pages (/admin and below). The one difference: a signed-in platform
+// admin (Account.PlatformAdmin, from ADMIN_EMAILS) who has no business is
+// let through with a nil Workspace instead of being sent to set one up, so
+// an administrator account needs no business of its own (#889). Everyone
+// else is treated exactly as RequireWorkspace treats them.
+//
+// It admits nobody to anything by itself: each staff handler still checks
+// the email on every request and answers 404 to the rest. Mount only
+// handlers that work without a workspace behind it.
+func RequireWorkspaceOrPlatformAdmin(svc *services.OnboardingService, next http.Handler) http.Handler {
+	return requireWorkspace(svc, true, next)
+}
+
+func requireWorkspace(svc *services.OnboardingService, staffPages bool, next http.Handler) http.Handler {
 	if svc == nil {
 		return next
 	}
@@ -87,8 +105,10 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 			serviceUnavailable(w)
 			return
 		}
-		if acct.Workspace == nil {
-			http.Redirect(w, r, "/onboarding", http.StatusSeeOther)
+		if acct.Workspace == nil && !(staffPages && acct.PlatformAdmin) {
+			// No business yet: workspace setup, or the staff pages for
+			// AumKeeper staff who have no business of their own.
+			http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)
 			return
 		}
 		// The business requires two-factor of its owner and admins (#468):
@@ -110,7 +130,12 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 		// kept after sign-out.
 		w.Header().Set("Cache-Control", "private, no-store")
 		// A page rendered for another business saves nothing here (#841).
-		boundToSession(w, r, acct.Workspace.ID, func() {
+		// Staff with no business are bound to none (0).
+		business := 0
+		if acct.Workspace != nil {
+			business = acct.Workspace.ID
+		}
+		boundToSession(w, r, business, func() {
 			next.ServeHTTP(w, r.WithContext(WithAccount(r.Context(), acct)))
 		})
 	})
