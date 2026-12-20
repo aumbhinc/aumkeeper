@@ -591,6 +591,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
 		}
+		// Quote requests for services (#1192 WP06): no cart or pickup. The
+		// form is shown read-only when orders are off; POST needs them on.
+		inquiry := handlers.NewServiceInquiryHandler(pool, checkoutKey, ordersEnabled)
+		shopMux.Handle("GET /shop/{slug}/ask", browse(inquiry))
+		if ordersEnabled {
+			shopMux.Handle("POST /shop/{slug}/ask", write(inquiry))
+		}
 		// A guest's private order status page and link recovery (#526).
 		// Recovery sends email, so it also has a per-address allowance.
 		shopMux.Handle("GET /shop/{slug}/order", browse(handlers.NewPickupStatusHandler(pool, config.Location())))
@@ -692,6 +699,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		inquiries := protect(handlers.NewServiceInquiriesHandler(pool, config.Location()))
+		mux.Handle("GET /online-store/inquiries", inquiries)
+		mux.Handle("POST /online-store/inquiries", inquiries)
 		// Your domain (#1057). Off, the page shows the coming-soon notice.
 		domainSettings := protect(handlers.NewDomainSettingsHandler(handlers.DomainSettings{
 			Enabled:      customDomainsEnabled(),
