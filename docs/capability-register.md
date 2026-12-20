@@ -45,7 +45,7 @@ Each capability has exactly one of seven statuses, taken from evidence only. Whe
 | Email sign-in link, account creation, business setup and two-factor sign-in (`/auth/start`, `/auth/verify`, `/onboarding`, `/account/two-factor`) | Deployed | `api/handlers/onboarding.go:89-101`; `main.go:671-672`, `1114-1115`, `1187-1188`; `api/handlers/two_factor.go:17`; `internal/totp`; tests `cmd/myapp/auth_lifecycle_test.go`, `golden_path_test.go`, `keyboard_signup_browser_test.go` | Sign-up was never completed on production by a recorded check: sessions had no inbox (#776, 03:36Z 17 Dec). Depends on email delivery (section 15). #936 reopened as not verified on production (#776, 00:04Z 18 Dec); #142 and #537 open. |
 | Team invitations, roles and access removal (`/team`, `/invite`) | Deployed | `main.go:1116-1118`; tests `cmd/myapp/access_removal_test.go`, `dashboard_sidebar_roles_test.go`, `background_role_change_test.go` | #541 (invitation through payroll and access removal) open. No production check. |
 | In-store register sign-in by device and staff PIN (`/store`, `/store/pin`, `/store/setup`) | Deployed (switch state unverified) | `main.go:726-736`; PINs are off unless `STORE_PIN_KEY` has 32+ characters (`main.go:1320-1330`) | Whether `STORE_PIN_KEY` is set in production is not recorded. |
-| Owner-controlled specialist and support access (grant, revoke) | Deployed | `main.go:663-666`; PR #886 in Train 2, migration `202612160600` support_delegations, run 50143496592 (#776, 20:14Z 17 Dec) | #870 reopened as not verified on production (#776, 03:00Z 18 Dec); #914 (revocation takes effect at once) open. |
+| Owner-controlled Aum Influencer and support access (grant, revoke; "specialist" in code) | Deployed | `main.go:663-666`; PR #886 in Train 2, migration `202612160600` support_delegations, run 50143496592 (#776, 20:14Z 17 Dec) | #870 reopened as not verified on production (#776, 03:00Z 18 Dec); #914 (revocation takes effect at once) open. |
 
 ## 3. Workspaces, tenancy and platform administration
 
@@ -122,7 +122,7 @@ Each capability has exactly one of seven statuses, taken from evidence only. Whe
 | Aum sessions: start from plain words, pause and resume, emailed notices, recurring scheduled runs (`/aum/sessions`) | Deployed (switch state unverified) | `main.go:181`, `186`, `1006-1010`; PRs #971 (#969) and #1034 (#647) in Train 4; #1036 (#952) and #1006 (#954) in Train 6, run 50186198944 | #969, #953 and #954 reopened as not verified on production (#776, 00:04Z 18 Dec); #951 also lacks its browser test; #647 open. |
 | Business memory (`/aum/memory`) and saved Ask Aum conversations with retention | Deployed (switch state unverified) | `main.go:190`, `1013-1019`; PR #879 (#642) in Train 5, migration `202612172200_aum_memory`; PR #1024 (#903) in Train 2 | #642, #903, #904, #907 open. |
 | Routine tool tier under standing delegation | Under implementation | Draft PR #844 (#695) | It registers no tool (#776, 05:07Z 18 Dec). |
-| Autonomous marketing, digital workplace, specialist handoff, outcome ledger, exception-only dashboard | Planned | #645, #646, #650, #652, #653, #696 (milestone 4 · Aum) | No code on `main` for these programs. |
+| Autonomous marketing, digital workplace, Aum Influencer handoff ("specialist handoff" in #650), outcome ledger, exception-only dashboard | Planned | #645, #646, #650, #652, #653, #696 (milestone 4 · Aum) | No code on `main` for these programs. |
 
 ## 11. Custom domains (D08)
 

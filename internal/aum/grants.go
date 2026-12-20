@@ -18,8 +18,9 @@ import (
 // needs a new grant, and so a fresh decision by the owner.
 const MaxGrant = 30 * 24 * time.Hour
 
-// Grant is an owner's consent for a human specialist, who is not a member
-// of the business, to run named Aum tools there for a limited time (#643).
+// Grant is an owner's consent for an Aum Influencer (a professional who is
+// not a member of the business; "specialist" in stored identifiers, #1196)
+// to run named Aum tools there for a limited time (#643).
 type Grant struct {
 	ID           int64      `json:"id"`
 	WorkspaceID  int        `json:"workspace_id"`
