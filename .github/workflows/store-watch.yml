@@ -53,6 +53,7 @@ jobs:
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
         run: |
           set -euo pipefail
           touch store-watch-state.txt
@@ -68,6 +69,8 @@ jobs:
           fi
           jq -r --arg since "$SINCE" '.[] | select(.updated_at > $since) | "\(.updated_at) \(.slug)"' "$RUNNER_TEMP/stores.json" > "$RUNNER_TEMP/todo.txt"
           : > "$RUNNER_TEMP/report.txt"
+          # New results are marked reported only after the email is sent.
+          : > "$RUNNER_TEMP/pending.txt"
           checked=0; failed=0; new=0
           mark() { printf '%s' "$1" | sha256sum | cut -c1-32; }
           while read -r updated slug; do
@@ -75,21 +78,24 @@ jobs:
             grep -qx "$(mark "$slug:$updated:PASS")" store-watch-state.txt && continue
             checked=$((checked + 1))
             set +e
-            out=$(scripts/storefront-acceptance.sh "$ORIGIN" "$slug" 2>&1); code=$?
+            out=$(scripts/storefront-acceptance.sh "$ORIGIN" "$slug" 2>&1 </dev/null); code=$?
             set -e
             result=PASS; [ "$code" = 0 ] || { result=FAIL; failed=$((failed + 1)); }
             m=$(mark "$slug:$updated:$result")
             grep -qx "$m" store-watch-state.txt && continue
             new=$((new + 1))
-            echo "$m" >> store-watch-state.txt
+            echo "$m" >> "$RUNNER_TEMP/pending.txt"
             printf '%s\n%s\n\n%s\n\n' "$result: $ORIGIN/shop/$slug (published or changed $updated)" "Signed out, GET only. Nothing was sent to the store or its owner." "$out" >> "$RUNNER_TEMP/report.txt"
           done < "$RUNNER_TEMP/todo.txt"
           echo "Checked $checked store version(s): $failed failed, $new new result(s). Addresses are not logged; results go to ALERT_EMAILS."
           if [ "$new" -gt 0 ]; then
+            # set -e: a failed send fails the run and nothing is marked, so the
+            # next run sends it again.
             "$RUNNER_TEMP/deploycheck" alert -subject "AumKeeper store check: $new new result(s), $failed failed" < "$RUNNER_TEMP/report.txt"
+            cat "$RUNNER_TEMP/pending.txt" >> store-watch-state.txt
           fi
       - name: Save what was reported
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: store-watch-state.txt
