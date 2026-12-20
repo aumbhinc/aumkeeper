@@ -37,8 +37,18 @@ func TestInquiryTicket(t *testing.T) {
 			_, ok := verifyInquiryTicket(bytes.Repeat([]byte("x"), 32), ticket, 7, "glass", 3, now)
 			return ok
 		},
-		"tampered nonce": func() bool { _, ok := verifyInquiryTicket(inquiryKey, "Z"+ticket[1:], 7, "glass", 3, now); return ok },
-		"garbage":        func() bool { _, ok := verifyInquiryTicket(inquiryKey, "a.b", 7, "glass", 3, now); return ok },
+		"tampered nonce": func() bool {
+			// Change the first character to a different one. Always writing "Z"
+			// left the ticket unchanged whenever the random nonce already began
+			// with "Z" (1 run in 64), which made this test flaky.
+			swap := "Z"
+			if ticket[0] == 'Z' {
+				swap = "Y"
+			}
+			_, ok := verifyInquiryTicket(inquiryKey, swap+ticket[1:], 7, "glass", 3, now)
+			return ok
+		},
+		"garbage": func() bool { _, ok := verifyInquiryTicket(inquiryKey, "a.b", 7, "glass", 3, now); return ok },
 	} {
 		if check() {
 			t.Errorf("%s: ticket accepted", name)
