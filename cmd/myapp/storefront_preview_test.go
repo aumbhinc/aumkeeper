@@ -94,7 +94,7 @@ func TestStorefrontDraftPreviewAndPublish(t *testing.T) {
 		t.Errorf("private store is public: %d", code)
 	}
 	page := get(owner, settings, "/online-store?saved=1").Body.String()
-	for _, want := range []string{"Private: only you can see your store", "/shop/corner-shop", "No products are for sale online yet", "Preview as a customer", "Go online", "has not changed"} {
+	for _, want := range []string{"Private: only you can see your store", "/shop/corner-shop", "No products are for sale online yet", "Preview as a customer", "Put my store live", "has not changed"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("private store page missing %q", want)
 		}
