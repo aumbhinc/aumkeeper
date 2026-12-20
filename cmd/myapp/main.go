@@ -577,7 +577,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled)))
+		// The footer's "Edit my website" goes to Store Studio on the app
+		// host (#1223), which asks for the owner's sign-in.
+		studioURL := strings.TrimSuffix(baseURL, "/") + handlers.StudioPath
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandlerWithEdit(pool, ordersEnabled, studioURL)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")

@@ -60,7 +60,14 @@ type storefrontView struct {
 	CartCents int64
 	// Pickup is whether pickup orders are taken right now, and the hours.
 	Pickup pickupState
+	// EditHref is the footer's "Edit my website" link to Store Studio
+	// (Operation Aum Direct, #1223); "" hides it. Studio needs the
+	// owner's sign-in and only ever edits the signed-in owner's store.
+	EditHref string
 }
+
+// StudioPath is Store Studio's address on the app host.
+const StudioPath = "/online-store/design"
 
 // catalogText reads a search or category value from the address: trimmed
 // and at most 100 characters.
@@ -84,6 +91,14 @@ func (v storefrontView) CartItems() bool {
 }
 
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
+	return NewPublicStorefrontHandlerWithEdit(db, ordering, "")
+}
+
+// NewPublicStorefrontHandlerWithEdit is NewPublicStorefrontHandler with an
+// "Edit my website" footer link to editURL, Store Studio's full address:
+// stores can be served from their own subdomain or domain, so a relative
+// link would not reach the app.
+func NewPublicStorefrontHandlerWithEdit(db repository.CommerceDB, ordering bool, editURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -123,7 +138,8 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		}
 		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering,
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
-			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
+			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != "",
+			EditHref: editURL}
 		// The filter is a convenience: without the category list the
 		// search still works.
 		view.Categories, _ = repository.PublicCategories(r.Context(), db, store)
