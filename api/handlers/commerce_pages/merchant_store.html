@@ -151,9 +151,9 @@
         </label>
         <label class="commerce-field">
             Web address
-            <input name="slug" id="store-slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
+            <input name="slug" id="store-slug" required maxlength="200" inputmode="url"
                 autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
-            <span class="commerce-muted" id="store-url-hint">Use lowercase letters, numbers and hyphens.</span>
+            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example kramersglass. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
             <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
         </label>
         <label class="commerce-field">
@@ -226,7 +226,10 @@ document.querySelectorAll("button[data-confirm]").forEach(function (b) {
 var slug = document.getElementById("store-slug"), preview = document.getElementById("store-url-preview");
 if (slug && preview) {
     slug.addEventListener("input", function () {
-        var v = slug.value.trim().toLowerCase(), d = preview.getAttribute("data-domain");
+        // Same rule as normalizeStoreSlug on the server (#1188).
+        var v = slug.value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/^\/+|\/+$/g, "");
+        v = v.slice(v.lastIndexOf("/") + 1).replace(/[ _]/g, "-").replace(/^-+|-+$/g, "");
+        var d = preview.getAttribute("data-domain");
         preview.textContent = v ? "Your link: " + (d ? v + "." + d + "/shop/" + v : "/shop/" + v) : "";
     });
 }

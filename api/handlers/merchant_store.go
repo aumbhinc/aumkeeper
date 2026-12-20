@@ -141,6 +141,29 @@ var onlineStoreNotices = map[string]string{
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
+// normalizeStoreSlug turns what an owner types in the web address box into
+// the store's identifier. Owners often type or paste their whole link
+// ("www.aumkeeper.com/kramersglass", "https://x.shop.example/shop/x/"), which
+// the browser used to refuse without saying why (#1188). The identifier is
+// the last part of the path; with no path it is the input itself. Spaces and
+// underscores become hyphens. The result is still checked by
+// storeDetailsProblem.
+func normalizeStoreSlug(in string) string {
+	s := strings.ToLower(strings.TrimSpace(in))
+	for _, p := range []string{"https://", "http://"} {
+		s = strings.TrimPrefix(s, p)
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Trim(s, "/")
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.NewReplacer(" ", "-", "_", "-").Replace(s)
+	return strings.Trim(s, "-")
+}
+
 // reservedStoreSlugs match the storefronts table's CHECK constraint.
 var reservedStoreSlugs = map[string]bool{"www": true, "api": true, "admin": true, "app": true, "mail": true, "auth": true, "support": true, "shop": true, "dashboard": true, "static": true, "assets": true}
 
@@ -274,7 +297,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				PickupAddress:       strings.TrimSpace(r.PostForm.Get("pickup-address")),
 				ArrivalInstructions: strings.TrimSpace(r.PostForm.Get("arrival-instructions")),
 			}
-			s.Slug = strings.ToLower(s.Slug)
+			s.Slug = normalizeStoreSlug(s.Slug)
 			showError := func(status int, message string) {
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
 			}
