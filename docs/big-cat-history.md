@@ -46,7 +46,7 @@ One entry per Big Cat generation: an engineering session the founder names Big C
 
 ### Open at the end of the session
 - The customer's website: waiting on the owner's own **Go online** tap (the owner's publication approval). After #1243 merges, the result appears on #1198 automatically.
-- The button reads **Go online** while the owner's guidance email says "Put my store live"; fixed by #1244 (in review).
+- The owner's two emails name the button differently (*Put my store live*, then *Go online*); #1247 shows both on the card.
 
 ### For Big Cat II
 Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed before saying anything to a customer. Trial-merge before reviewing a stacked PR. Any check that can roll back a release must first pass on the live release.
@@ -63,7 +63,7 @@ Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed bef
   - Review queue set: #1244 → #1235 → #1243 → #1236.
   - 20:50Z: a fresh-context reviewer agent was started for #1244, #1235 and #1243, because no peer session had taken the queue. Results: #1244 PASS; #1235 had two real defects (isolation passed on a timeout; the closed-quotes text was misread), fixed at 21:04Z; #1243 is held for a founder decision on listing stores publicly.
   - 20:58Z: at the founder's request and with his approval, one email (*Your website is ready.*) went to the owner's sign-in address. Delivered at 20:58:18Z.
-  - 21:05Z: read-only activation check. Opens and clicks are **not measurable** (tracking is off for the sending domain); no new sign-in email since 15:33Z; four likely store addresses return 404; no technical fault found.
+  - 21:05Z: read-only activation check. Opens and clicks are **not measurable** (tracking is off for the sending domain); four likely store addresses return 404; no technical fault found.
 - **Resources allocated:** one reviewer agent (about 127k tokens, 32 tool calls, 13 minutes, as reported by the agent runtime). This session's own compute: **unknown**, not measured. No new sessions or spending.
 - **Waiting time:** reviewer wait about 20:46–21:00Z; the customer's own tap is outstanding since #1207 deployed at 20:24Z. That wait belongs to the customer, not to engineering.
 - **Lesson:** the founder could not see whether the customer engaged, because email tracking is off and agents have no app-side signal. Prefer id-only in-app events (opened Online store, tapped Go online) shown in the Customer Success Command Center over email tracking pixels.
@@ -72,5 +72,5 @@ Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed bef
 
 ## Corrections
 
-_None yet. Append corrections here with date and author; don't edit the entries above._
+- 20 Dec 2026, 21:25Z, Big Cat I: #1244 (merged 21:08Z) relabelled the button *Put my store live* **after** the 20:58Z email told the owner to tap *Go online*, which broke the rule *Don't hard-code a name that is changing* that this session wrote. Corrected by #1247 (heading *Put my store live*, button *Go online*). Lesson: before sending a customer anything that names a control, check every open PR that touches that control, including your own.
 
