@@ -87,7 +87,7 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 
 ## Customer-facing work (lessons from Operation Jared, #1198)
 
-Each rule below comes from a mistake made on 20 Dec 2026.
+Each rule below comes from a mistake made on 20 Dec 2026. The full record, including what was delivered and the limits met, is the founding entry of [docs/big-cat-history.md](docs/big-cat-history.md); start there.
 
 - **Tell a customer only what is deployed.** Instructions, emails and page text describe the production code as it is now, never an open PR. Check the page they will see first. For a store, run `scripts/storefront-acceptance.sh` ([docs/deploy-smoke.md](docs/deploy-smoke.md), "Checking a customer's store"). *Why:* a checkpoint told Jared to add a pickup address and tick Pickup, and two open PRs made that wrong within 30 minutes.
 - **One voice per customer.** One session owns each customer's status comment (Jared: #1198). Founder and customer instructions come only from it. If you find a better path, post it there; don't post a parallel set of steps. *Why:* three sessions posted different steps for Jared within an hour.
