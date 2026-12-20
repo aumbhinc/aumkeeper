@@ -15,6 +15,7 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
 )
 
@@ -37,6 +38,8 @@ type AdminHandler struct {
 	Journey func(context.Context) ([]growth.PathRow, error)
 	// Funnel reports the visit-to-paying funnel (#939). Optional.
 	Funnel func(context.Context) (growth.Funnel, error)
+	// GoOnline reports the zero-friction onboarding funnel (#1204). Optional.
+	GoOnline func(context.Context) (repository.OnboardingFunnel, error)
 	// PricedModel reports whether a model has its own price in AI_PRICES
 	// rather than the fallback (#1093). Optional.
 	PricedModel func(model string) bool
@@ -382,6 +385,15 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 			journey = funnelTable(f)
 		}
 	}
+	if h.GoOnline != nil {
+		f, err := h.GoOnline(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth go-online funnel:", err)
+			journey += "<p>The Go Online numbers can't be loaded right now.</p>"
+		} else {
+			journey += goOnlineTable(f)
+		}
+	}
 	if h.Journey != nil {
 		rows, err := h.Journey(r.Context())
 		if err != nil {
@@ -443,6 +455,26 @@ func funnelTable(f growth.Funnel) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	return b.String()
+}
+
+// goOnlineTable shows how many new businesses reach each Go Online step
+// (#1204) and how fast: the target is online within 60 seconds of the
+// sign-in link. Businesses that stop before a step are the abandonment.
+func goOnlineTable(f repository.OnboardingFunnel) string {
+	median := "—"
+	if f.WentOnline > 0 {
+		median = fmt.Sprintf("%d s", f.MedianSecondsOnline)
+	}
+	return fmt.Sprintf(`<h2>Go Online</h2>
+  <p>Businesses set up in the last %d days. Times run from the sign-in link to the Go Online tap.</p>
+  <div class="scroll"><table>
+  <thead><tr><th scope="col">Step</th><th scope="col">Businesses</th></tr></thead><tbody>
+  <tr><td>Named the business</td><td>%d</td></tr>
+  <tr><td>Took a product photo</td><td>%d</td></tr>
+  <tr><td>Went online</td><td>%d</td></tr>
+  <tr><td>Went online within 60 s</td><td>%d</td></tr>
+  <tr><td>Median time to online</td><td>%s</td></tr>
+  </tbody></table></div>`, growth.ReportDays, f.Created, f.PhotoTaken, f.WentOnline, f.WithinTarget, median)
 }
 
 // journeyTable shows conversion by entry path. The three groups are kept

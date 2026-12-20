@@ -437,6 +437,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	if pool != nil {
 		onboardingHandler.BusinessSetup = true
+		// New owners answer one question, then go online from a photo (#1204).
+		onboardingHandler.GoOnline = handlers.GoOnlinePhotoPath
 		onboardingHandler.NoteEntry = func(ctx context.Context, email, entry string) {
 			if err := growth.RecordSignupEntry(ctx, pool, email, entry); err != nil {
 				log.Print("growth sign-up entry unavailable")
@@ -609,6 +611,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// App pages need a signed-in user with a workspace (in DB mode). Saving
 	// works on every plan, Free included (#730); paid features are checked
 	// separately with handlers.RequireFeature.
+	// The Go Online flow (#1204); nil without a database.
+	var goOnline *handlers.GoOnlineHandler
 	protectAPI := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.RequireWritable(h))
 	}
@@ -689,6 +693,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		businessSetup := protect(handlers.NewBusinessSetupHandler(pool))
 		mux.Handle("GET "+handlers.BusinessSetupPath, businessSetup)
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
+		// Go Online (#1204): photo, review, live. Aum drafts the details when
+		// it is on (goOnline.Draft is set with the executor below).
+		goOnline = &handlers.GoOnlineHandler{DB: pool, Products: productService,
+			ShopLink: handlers.StorefrontLink(pool, shopHosts.shopDomain, baseURL)}
+		goOnlinePage := protect(goOnline)
+		goOnlinePhotos := handlers.NewRateLimiter(10, time.Minute).WithStore(rateStore, "go-online")
+		mux.Handle("GET "+handlers.GoOnlinePhotoPath, goOnlinePage)
+		mux.Handle("POST "+handlers.GoOnlinePhotoPath, protect(httpsec.RateLimit(goOnlinePhotos, time.Minute, handlers.WithIdempotencyKey(goOnline))))
+		mux.Handle("GET "+handlers.GoOnlineReviewPath, goOnlinePage)
+		mux.Handle("POST "+handlers.GoOnlineReviewPath, goOnlinePage)
+		mux.Handle("GET "+handlers.GoOnlineLivePath, goOnlinePage)
 		publishing := protect(handlers.NewPublishingHandler(pool))
 		// The owner's own read-only preview, also while the store is hidden (#391).
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))
@@ -981,6 +996,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		assistantHandler.Exec = executor
 		// The photo routes run supplier_invoice and product_photo through
 		// the executor too (#961).
+		if goOnline != nil {
+			goOnline.Draft = handlers.ExecProductPhoto(executor)
+		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
@@ -1213,6 +1231,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if pool != nil {
 		adminHandler.Journey = func(ctx context.Context) ([]growth.PathRow, error) {
 			return growth.Report(ctx, pool, time.Now())
+		}
+		adminHandler.GoOnline = func(ctx context.Context) (repository.OnboardingFunnel, error) {
+			return repository.OnboardingFunnelSince(ctx, pool, growth.ReportDays)
 		}
 		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
 			return growth.FunnelReport(ctx, pool, time.Now())

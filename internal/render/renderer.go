@@ -1360,6 +1360,9 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	// Quick is the one-question setup (#1204): only the business name is
+	// asked, and the owner's name may stay blank.
+	Quick bool
 }
 
 // TimesheetView is everything the weekly timesheet page renders.

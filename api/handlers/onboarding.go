@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
@@ -71,6 +72,10 @@ type OnboardingHandler struct {
 	// hours, #936) after the business is created. Set where that page is
 	// served (it needs the database).
 	BusinessSetup bool
+	// GoOnline is where the one-question setup continues (#1204): the
+	// photo step of the Go Online flow. Empty sends quick setups on like
+	// the full form.
+	GoOnline string
 }
 
 func NewOnboardingHandler(r *render.Renderer, svc *services.OnboardingService, baseURL string, dev bool) *OnboardingHandler {
@@ -305,7 +310,10 @@ func (h *OnboardingHandler) showSetup(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("deleted") == "1" {
 		notice = "Your business was deleted. You can set up a new one below, or simply close this page."
 	}
-	h.renderSetup(w, http.StatusOK, acct, render.WorkspaceForm{FullName: acct.User.FullName}, nil, "", notice)
+	// New owners get one question (#1204); the full form stays one tap
+	// away for anyone who wants to fill everything in now.
+	form := render.WorkspaceForm{FullName: acct.User.FullName, Quick: r.URL.Query().Get("details") != "1"}
+	h.renderSetup(w, http.StatusOK, acct, form, nil, "", notice)
 }
 
 func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +336,20 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 		State:        r.PostFormValue("state"),
 		SalesTaxRate: r.PostFormValue("salesTaxRate"),
 		TimeZone:     r.PostFormValue("timeZone"),
+		Quick:        r.PostFormValue("quick") == "1",
+	}
+	if form.Quick && strings.TrimSpace(form.FullName) == "" {
+		// Saving the workspace also saves the owner's name: keep the one
+		// already on the account instead of blanking it.
+		form.FullName = acct.User.FullName
+	}
+	if form.Quick && form.TimeZone != "" {
+		// The quick page sends the device's zone without asking. One the
+		// Data page would refuse is dropped, not shown as an error the
+		// owner never chose.
+		if _, err := config.ParseBusinessLocation(strings.TrimSpace(form.TimeZone)); err != nil {
+			form.TimeZone = ""
+		}
 	}
 
 	ws, err := h.Service.CreateWorkspace(r.Context(), acct.User.ID, services.WorkspaceInput(form))
@@ -349,6 +371,11 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 			http.Redirect(w, r, PlanTasksPath, http.StatusSeeOther)
 			return
 		}
+		if form.Quick && h.GoOnline != "" {
+			log.Printf("growth_event=quick_setup workspace_id=%d", ws.ID)
+			http.Redirect(w, r, h.GoOnline, http.StatusSeeOther)
+			return
+		}
 		if h.BusinessSetup {
 			http.Redirect(w, r, BusinessSetupPath, http.StatusSeeOther)
 			return
@@ -366,7 +393,11 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 
 func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct domain.Account, form render.WorkspaceForm, errs map[string]string, msg string, notice ...string) {
 	w.Header().Set("Cache-Control", "no-store")
-	h.Renderer.RenderStatus(w, status, "onboarding", &render.RenderData{
+	page := "onboarding"
+	if form.Quick {
+		page = "onboarding_quick"
+	}
+	h.Renderer.RenderStatus(w, status, page, &render.RenderData{
 		Title:  "Set up your workspace",
 		Page:   "onboarding",
 		Errors: errs,

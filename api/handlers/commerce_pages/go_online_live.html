@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>You're online · AumKeeper</title>
+    <style>
+    .go-url{display:block;font-size:17px;font-weight:600;word-break:break-all;padding:14px;border-radius:12px;background:var(--surface);text-align:center}
+    .go-later{list-style:none;margin:0;padding:0}
+    .go-later li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--field-border)}
+    .go-later li:first-child{border-top:0}
+    .go-later strong{display:block}
+    </style>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ template "merchant_nav" .Account }}
+    <header class="commerce-heading">
+        <div>
+            <p class="commerce-muted">{{ .BusinessName }}</p>
+            <h1>You're online 🎉</h1>
+            <p>Your store is live and works on any phone. Share the link with your customers.</p>
+        </div>
+    </header>
+
+    <section class="commerce-card commerce-stack">
+        {{ if .ShopURL }}
+        <a class="go-url" href="{{ .ShopURL }}" target="_blank" rel="noopener" data-shop-url>{{ .ShopURL }}</a>
+        <div class="commerce-actions">
+            <button type="button" class="commerce-button" data-share hidden>Share</button>
+            <button type="button" class="commerce-button commerce-secondary" data-copy>Copy link</button>
+            <a class="commerce-button commerce-secondary" href="/online-store/preview">See it as customers do</a>
+        </div>
+        {{ else }}
+        <a class="commerce-button" href="/online-store/preview">See your store</a>
+        {{ end }}
+    </section>
+
+    {{ if .Later }}
+    <section class="commerce-card commerce-stack" aria-labelledby="later-title">
+        <h2 id="later-title">Later</h2>
+        <p class="commerce-muted">Nothing here is needed to stay online. Do them when it suits you, or ask Aum to walk you through any of them.</p>
+        <ul class="go-later">
+            {{ range .Later }}
+            <li><span><strong>{{ .Title }}</strong><span class="commerce-muted">{{ .Why }}</span></span><a class="commerce-link" href="{{ .Href }}">{{ .Action }}</a></li>
+            {{ end }}
+        </ul>
+    </section>
+    {{ end }}
+    <p><a class="commerce-button commerce-secondary" href="/dashboard?welcome=1">Go to your dashboard</a></p>
+</main>
+<script>
+(function () {
+    var link = document.querySelector("[data-shop-url]");
+    if (!link) return;
+    var url = link.getAttribute("href");
+    var share = document.querySelector("[data-share]");
+    if (navigator.share && share) {
+        share.hidden = false;
+        share.addEventListener("click", function () { navigator.share({ title: document.title, url: url }).catch(function () {}); });
+    }
+    var copy = document.querySelector("[data-copy]");
+    if (copy) copy.addEventListener("click", function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(url).then(function () { copy.textContent = "Copied"; }).catch(function () {});
+    });
+})();
+</script>
+</body>
+</html>
