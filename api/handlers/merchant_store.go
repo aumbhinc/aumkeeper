@@ -162,8 +162,8 @@ var errForeignStoreLink = errors.New("store link is on another site")
 
 // normalizeStoreSlug turns what an owner types in the web address box into
 // the store's identifier. Owners often type or paste their whole link
-// ("www.aumkeeper.com/kramersglass", "https://aumkeeper.com/shop/KramerGlass",
-// "kramerglass.shop.example"), which the browser used to refuse with only
+// ("www.aumkeeper.com/mainstreetmarket", "https://aumkeeper.com/shop/MainStreetMarket",
+// "mainstreetmarket.shop.example"), which the browser used to refuse with only
 // "Please match the requested format" (#1188, #1191). From a link on one of
 // hosts it keeps the last part of the path, or with no path the store's own
 // subdomain. Spaces and underscores become hyphens. The result is still
@@ -369,7 +369,7 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
 			}
 			if slugErr != nil {
-				showError(http.StatusBadRequest, "That link is to another website. Enter just your store's name, for example kramerglass.")
+				showError(http.StatusBadRequest, "That link is to another website. Enter just your store's name, for example mainstreetmarket.")
 				return
 			}
 			if msg := storeDetailsProblem(s); msg != "" {

@@ -47,7 +47,7 @@ func SlugFromName(name string) string {
 			b.WriteRune(r)
 			hyphen = false
 		case r == '\'' || r == '’':
-			// "Jared's Glass" is jareds-glass, not jared-s-glass.
+			// "Joe's Glass" is joes-glass, not joe-s-glass.
 		default:
 			if b.Len() > 0 && !hyphen {
 				b.WriteByte('-')
