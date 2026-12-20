@@ -158,10 +158,15 @@ addEventListener("pageshow", function () {
                     <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
                     {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <strong class="commerce-price">{{ money .PriceCents }}</strong>
+                    <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>
+                    {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
+                    <p class="commerce-small">Ask for a quote</p>
+                    {{ else }}
                     <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else }}Sold out{{ end }}</p>
+                    {{ end }}
+                    {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>
-                {{ if and $.Ordering .InStock }}
+                {{ if and $.Ordering .InStock (or .Pickup .Delivery .Shipping) }}
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
                         aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
@@ -176,7 +181,7 @@ addEventListener("pageshow", function () {
             {{ end }}
             {{ end }}
         </div>
-        {{ if and .Products .Ordering }}
+        {{ if and .Products .Ordering .CartItems }}
         <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>

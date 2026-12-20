@@ -2915,6 +2915,29 @@
       "tool": "",
       "autonomy": "none",
       "note": "A customer withdraws promotional consent from an emailed link (#812)."
+    },
+    {
+      "key": "POST /shop/{}/ask",
+      "surface": "form",
+      "route": "POST /shop/{slug}/ask",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer asks a service business for a quote (#1192 WP06)."
+    },
+    {
+      "key": "POST /online-store/inquiries",
+      "surface": "form",
+      "route": "POST /online-store/inquiries",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }

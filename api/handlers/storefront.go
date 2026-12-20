@@ -20,7 +20,10 @@ type storefrontView struct {
 	Store    repository.Storefront
 	Products []repository.PublicProduct
 	Ordering bool
-	Next     int
+	// Asking: the store takes quote requests for items marked for them
+	// (#1192 WP06). It needs no pickup address.
+	Asking bool
+	Next   int
 	// Preview is the owner's read-only preview: no cart, and a banner
 	// saying whether customers can see the store.
 	Preview bool
@@ -69,6 +72,17 @@ func catalogText(r *http.Request, name string) string {
 	return string(s)
 }
 
+// CartItems reports whether any listed item can go in the cart. A store
+// that only takes quote requests shows no cart button.
+func (v storefrontView) CartItems() bool {
+	for _, p := range v.Products {
+		if p.Pickup || p.Delivery || p.Shipping {
+			return true
+		}
+	}
+	return false
+}
+
 func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -107,7 +121,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(),
+		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering,
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
 			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
 		// The filter is a convenience: without the category list the
