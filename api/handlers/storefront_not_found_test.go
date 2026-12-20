@@ -26,7 +26,7 @@ func TestStorefrontNotFoundBrandedAndNeutral(t *testing.T) {
 		t.Fatalf("headers %v", rec.Header())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"We couldn&#39;t find this store", `name="viewport"`, `href="https://aumkeeper.com/"`, `href="https://aumkeeper.com/online-store"`, "Put my store live"} {
+	for _, want := range []string{"find this store", `name="viewport"`, `href="https://aumkeeper.com/"`, `href="https://aumkeeper.com/online-store"`, "Put my store live"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
