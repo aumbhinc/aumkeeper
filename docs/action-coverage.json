@@ -2454,6 +2454,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/success/incidents/",
+      "surface": "route",
+      "route": "POST /admin/success/incidents/",
+      "job": "platform-admin",
+      "service": "handlers.AdminHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Founder acknowledges or closes an Aum AI incident (#1201); changes only the incident."
+    },
+    {
       "key": "GET /admin/users",
       "surface": "form",
       "route": "GET /admin/users",
