@@ -75,6 +75,16 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 - Name the files `YYYYMMDDHHMM_name` with the current 12-digit UTC timestamp (see `docs/migrations.md`). If two open PRs pick the same timestamp, the one merged second renames before merging.
 - Always add the matching `.down.sql`. See `docs/migrations.md`.
 
+## Claims, the LOCK and stale locks (Operation Zero Waste)
+
+Founder directive, 20 Dec 2026. The founder is not the coordination mechanism; these rules are.
+
+- **Check before you build.** Read open issues and their claims, open PRs (`gh api "repos/aumbhinc/aumkeeper/pulls?state=open"`) and the last 20 comments on #776.
+- **Earliest claim wins.** After posting `Claimed by` on an issue, or `LOCK` on #776, re-read the comments. The earliest claim or LOCK posted after the last release is the owner. Any later claimant posts `Withdrawn by <agent>: <owner> holds it` and stops at once. GitHub's comment timestamps are the tie-break, so no other tooling is needed. Others may review or assist, but they don't implement in parallel.
+- **A LOCK covers one merge, or one already green and reviewed batch, plus its production check.** Post `UNLOCK` as soon as the check is logged. Don't hold the LOCK while you wait for a review, a rebase or CI. A train keeps its order through a queue posted on #776, not by holding the LOCK.
+- **Checkpoint.** If a LOCK lasts more than 20 minutes, the holder posts one line on #776: what is running and when it should finish.
+- **Stale LOCK.** A LOCK is stale when 30 minutes have passed since its last post or checkpoint and no run on `main` is queued or in progress (`gh api "repos/aumbhinc/aumkeeper/actions/runs?branch=main&status=in_progress"`, then `status=queued`). Another session with merge authority posts `STALE LOCK? <holder>: please UNLOCK or checkpoint` and waits 10 minutes. If there is no answer and still no run on `main`, it posts `LOCK RECOVERED from <holder>` with that evidence, and only then may take the LOCK. Never cancel, re-run or interrupt a deploy to recover a LOCK.
+
 ## Repo docs
 
 See [docs/README.md](docs/README.md) for the index of every document and which one is authoritative.
