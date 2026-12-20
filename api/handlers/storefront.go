@@ -27,6 +27,9 @@ type storefrontView struct {
 	// Preview is the owner's read-only preview: no cart, and a banner
 	// saying whether customers can see the store.
 	Preview bool
+	// OwnerEdit shows the store's signed-in owner a link to Store Studio
+	// (#1223). Never set for customers, previews or the sample store.
+	OwnerEdit bool
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
@@ -83,7 +86,16 @@ func (v storefrontView) CartItems() bool {
 	return false
 }
 
-func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
+// StoreOwnerCheck reports whether the request comes from the signed-in
+// owner of the business with this workspace ID. It must fail closed: no
+// session, another business, an admin or member, or a lookup error is false.
+type StoreOwnerCheck func(r *http.Request, workspaceID int) bool
+
+// NewPublicStorefrontHandler serves a published store. With an owner check,
+// the store's own signed-in owner also sees an "Edit my website" link to
+// Store Studio at the bottom of the page (Operation Aum Direct, #1223).
+// Customers never see it.
+func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner ...StoreOwnerCheck) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -144,6 +156,11 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		}
 		if view.Ordering {
 			view.CartCount, view.CartCents, _ = cartSummary(r.Context(), db, store, readCartCookie(r, store.WorkspaceID))
+		}
+		for _, isOwner := range owner {
+			if isOwner != nil && isOwner(r, store.WorkspaceID) {
+				view.OwnerEdit = true
+			}
 		}
 		// Customers only ever see the published theme.
 		view.applyTheme(store.Theme)
