@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Store not found · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow commerce-center" aria-labelledby="nf-title">
+    <p class="commerce-muted"><strong>AumKeeper</strong></p>
+    <h1 id="nf-title">We couldn't find this store</h1>
+    <p class="commerce-muted">The link may have a typo, or the store isn't online yet. Check the address with the business, or try again later.</p>
+    <a class="commerce-button commerce-wide" href="{{ .Home }}">Go to AumKeeper</a>
+    <section aria-labelledby="nf-owner" style="margin-top:2rem;text-align:left">
+        <h2 id="nf-owner" style="font-size:1.05rem">Is this your store?</h2>
+        <p class="commerce-muted">Sign in, open <strong>Online store</strong> and tap <strong>Put my store live</strong>. Your web address is shown there, and your products stay as they are.</p>
+        <a class="commerce-button commerce-wide" href="{{ .OwnerLink }}">Open my online store</a>
+    </section>
+</main>
+</body>
+</html>
