@@ -45,7 +45,7 @@ One entry per Big Cat generation: an engineering session the founder names Big C
 - **Permission prompts:** a merge can be blocked in auto mode; present the approval request and don't retry around it.
 
 ### Open at the end of the session
-- The customer's website: waiting on the owner's own **Go online** tap (his publication approval). After #1243 merges, the result appears on #1198 automatically.
+- The customer's website: waiting on the owner's own **Go online** tap (the owner's publication approval). After #1243 merges, the result appears on #1198 automatically.
 - The button reads **Go online** while the owner's guidance email says "Put my store live"; fixed by #1244 (in review).
 
 ### For Big Cat II

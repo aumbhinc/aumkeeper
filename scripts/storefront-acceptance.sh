@@ -5,7 +5,7 @@
 #
 # Checks what a signed-out customer sees, against the code that is actually
 # deployed: the store page, its products, product links (when the deploy has
-# them), quote request forms (when it has them), checkout only where an item
+# them), quote request forms (when it has them), whether any item
 # can really be ordered, and a store that doesn't exist. With another shop's
 # slug it also checks that this store's products are not served under it.
 #
@@ -16,7 +16,9 @@
 # approval.
 #
 # Prints PASS / FAIL / SKIP per check and exits non-zero on any FAIL.
-set -uo pipefail
+# No pipefail: `curl | grep -q` would report a match as a failure when grep
+# stops reading early. Each check tests its own result instead.
+set -u
 
 origin="${1:-}"
 slug="${2:-}"
@@ -75,8 +77,10 @@ else
     form=$(curl -s --max-time 20 "$origin$a")
     if echo "$form" | grep -q "action=\"/shop/$slug/ask\"" && echo "$form" | grep -q 'name="ticket"'; then
       pass "quote form $a opens with a signed ticket"
-    elif echo "$form" | grep -q 'taking requests'; then
+    elif echo "$form" | grep -q "Quote requests aren"; then
       fail "quote form $a says requests aren't open (STOREFRONT_ORDERS_ENABLED or signing key)"
+    elif echo "$form" | grep -q "taking requests"; then
+      fail "quote form $a says this item isn't taking requests"
     else
       fail "quote form $a did not render a form"
     fi
@@ -101,14 +105,12 @@ if [ -z "$other" ]; then
 elif [ -z "$products$asks" ]; then
   skip "no product ids to test isolation with"
 else
-  for id in $(printf '%s\n' $products $asks | grep -o '[0-9]*$' | sort -u); do
+  # Only a 404 proves isolation: a timeout (000) or a 5xx proves nothing.
+  for id in $(printf '%s\n' $products $asks | grep -oE '[0-9]+$' | sort -u); do
     c=$(code "$origin/shop/$other/p/$id")
-    [ "$c" = 200 ] && fail "product $id is served under $other (/p/$id returns 200)" || pass "product $id not served under $other (/p/$id returns $c)"
-    if curl -s --max-time 20 "$origin/shop/$other/ask?product=$id" | grep -q 'name="ticket"'; then
-      fail "a quote form for product $id opens under $other"
-    else
-      pass "no quote form for product $id under $other"
-    fi
+    [ "$c" = 404 ] && pass "product $id not served under $other (/p/$id returns 404)" || fail "product $id under $other: /p/$id returns $c, want 404"
+    c=$(code "$origin/shop/$other/ask?product=$id")
+    [ "$c" = 404 ] && pass "no quote form for product $id under $other (404)" || fail "quote form for product $id under $other returns $c, want 404"
   done
 fi
 
