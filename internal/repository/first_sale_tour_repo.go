@@ -59,6 +59,15 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 	return t, nil
 }
 
+// Begin remembers that the tour has been shown to this person, so it keeps
+// its place even before they skip or finish anything. It never changes an
+// existing row.
+func (r *FirstSaleTourRepository) Begin(ctx context.Context, workspaceID, userID int) error {
+	return r.exec(ctx, "begin", `
+		INSERT INTO first_sale_tour (workspace_id, user_id) VALUES ($1, $2)
+		ON CONFLICT (workspace_id, user_id) DO NOTHING`, workspaceID, userID)
+}
+
 // Skip hides the tour; progress is kept.
 func (r *FirstSaleTourRepository) Skip(ctx context.Context, workspaceID, userID int) error {
 	return r.exec(ctx, "skip", `

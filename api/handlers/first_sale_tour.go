@@ -46,8 +46,13 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	case TourReplayPath:
 		err = h.Tours.Replay(r.Context(), ws, user)
 	case TourReportPath:
-		err = h.Tours.MarkReportSeen(r.Context(), ws, user)
+		// Only counts once there is a sale to look at; otherwise just go
+		// to the sales list.
 		to = "/orders"
+		var t repository.FirstSaleTour
+		if t, err = h.Tours.Get(r.Context(), ws, user); err == nil && t.HasSale {
+			err = h.Tours.MarkReportSeen(r.Context(), ws, user)
+		}
 	default:
 		http.NotFound(w, r)
 		return
@@ -63,7 +68,8 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 // firstSaleTourView turns saved progress into what the owner sees. It is nil
 // when the tour should not appear: an older business that never used it.
 func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
-	if !t.Started && !t.NewBusiness {
+	if !t.Started && (!t.NewBusiness || (t.HasProduct && t.HasSale)) {
+		// Never shown, and the business already sells: leave it alone.
 		return nil
 	}
 	steps := []render.SetupStep{
@@ -71,7 +77,7 @@ func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
 			Hint: "Add one thing you sell, with its price and how many you have."},
 		{Label: "Ring up a sale", Href: "/addorder", Done: t.HasSale,
 			Hint: "Pick your product and place the sale, just like at the counter."},
-		{Label: "See your sale in today's sales", Done: t.ReportSeen,
+		{Label: "See your sale in today's sales", Done: t.HasSale && t.ReportSeen,
 			Hint: "Your sale shows up in your sales list and in today's total."},
 	}
 	v := &render.FirstSaleTourView{Steps: steps, SkipPath: TourSkipPath, ResumePath: TourResumePath, ReplayPath: TourReplayPath, ReportPath: TourReportPath}

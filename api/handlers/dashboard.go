@@ -106,6 +106,12 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				log.Println("❌ Dashboard tour:", err)
 			} else {
 				data.Dashboard.Tour = firstSaleTourView(t)
+				if data.Dashboard.Tour != nil && !t.Started {
+					// Keep the owner's place from the first time it is shown.
+					if err := h.Tours.Begin(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
+						log.Println("❌ Dashboard tour:", err)
+					}
+				}
 			}
 		}
 		if acct.Role == domain.RoleOwner && acct.Workspace != nil {

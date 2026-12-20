@@ -440,7 +440,7 @@ a.row:active{background:var(--fill)}
     <div class="card-head"><h2 id="planning-step">Continue planning your business</h2></div>
     <p><a class="btn primary" href="{{ $d.Lifecycle.Stage.Href }}">{{ $d.Lifecycle.Stage.Action }}</a></p>
   </section>
-  {{ else if and $d.FirstSaleShow (not (and $d.Tour $d.Tour.Active)) }}
+  {{ else if $d.FirstSaleShow }}
   <section class="card first-sale next-action" aria-labelledby="first-sale">
     <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
@@ -463,25 +463,25 @@ a.row:active{background:var(--fill)}
       {{ if $s.Href }}
       <a class="row step next" href="{{ $s.Href }}"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span><span class="hint">{{ $s.Hint }}</span></span><span class="chev">{{ icon "chevron" }}</span></a>
       {{ else }}
-      <form class="row step next" method="POST" action="{{ $t.ReportPath }}"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span><span class="hint">{{ $s.Hint }}</span></span><button class="btn primary" type="submit">Show me</button></form>
+      <form class="row step next" method="POST" action="/dashboard/first-sale-tour/report"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span><span class="hint">{{ $s.Hint }}</span></span><button class="btn primary" type="submit">Show me</button></form>
       {{ end }}
       {{ else }}
       <div class="row step"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span></span></div>
       {{ end }}
       {{ end }}
     </div>
-    <form class="foot" method="POST" action="{{ .SkipPath }}"><button type="submit">Skip for now</button></form>
+    <form class="foot" method="POST" action="/dashboard/first-sale-tour/skip"><button type="submit">Skip for now</button></form>
     {{ else if eq .State "skipped" }}
     <div class="card-head"><h2 id="tour-h">First sale tour</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
     <p class="note">You skipped this. Pick it up where you left off, or start over.</p>
     <div class="tour-actions">
-      <form method="POST" action="{{ .ResumePath }}"><button class="btn primary" type="submit">Resume</button></form>
-      <form method="POST" action="{{ .ReplayPath }}"><button class="btn" type="submit">Start over</button></form>
+      <form method="POST" action="/dashboard/first-sale-tour/resume"><button class="btn primary" type="submit">Resume</button></form>
+      <form method="POST" action="/dashboard/first-sale-tour/replay"><button class="btn" type="submit">Start over</button></form>
     </div>
     {{ else }}
     <div class="card-head"><h2 id="tour-h">You made your first sale</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
     <p class="note">You added a product, rang up a sale and found it in today's sales. Want to practice again?</p>
-    <div class="tour-actions"><form method="POST" action="{{ .ReplayPath }}"><button class="btn" type="submit">Replay the tour</button></form></div>
+    <div class="tour-actions"><form method="POST" action="/dashboard/first-sale-tour/replay"><button class="btn" type="submit">Replay the tour</button></form></div>
     {{ end }}
   </section>
   {{ end }}
