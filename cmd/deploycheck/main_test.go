@@ -48,11 +48,11 @@ func site(t *testing.T, ready bool) string {
 	// One live store; every other shop address is the not-found page,
 	// which never shows the store's own address (#1198).
 	mux.HandleFunc("GET /shop/{slug}", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("slug") != "kramer-glass" {
+		if r.PathValue("slug") != "harbor-glass" {
 			http.Error(w, "We couldn't find this store", http.StatusNotFound)
 			return
 		}
-		w.Write([]byte(`<form class="shop-search" method="get" action="/shop/kramer-glass">`))
+		w.Write([]byte(`<form class="shop-search" method="get" action="/shop/harbor-glass">`))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -110,7 +110,7 @@ func TestMissingSessionsAreUnverified(t *testing.T) {
 			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page"}, []string{"unknown store is not found"}},
 		{"merchant only", map[string]string{"SMOKE_SESSION": "good"},
 			[]string{"signed-in admin prospects", "live store page"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
-		{"both and a store", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin", "SMOKE_STORE_SLUG": "kramer-glass"},
+		{"both and a store", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin", "SMOKE_STORE_SLUG": "harbor-glass"},
 			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page", "unknown store is not found"}},
 	}
 	for _, c := range cases {
@@ -189,7 +189,7 @@ func TestStoreSmoke(t *testing.T) {
 	for _, c := range []struct {
 		slug string
 		want int
-	}{{"kramer-glass", exitOK}, {"gone-store", exitFailed}, {"Bad Slug/../x", exitUsage}} {
+	}{{"harbor-glass", exitOK}, {"gone-store", exitFailed}, {"Bad Slug/../x", exitUsage}} {
 		var out, errOut strings.Builder
 		got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
 		if got != c.want {
@@ -207,13 +207,13 @@ func TestStoreOnlyPrecheck(t *testing.T) {
 	for _, c := range []struct {
 		slug string
 		want int
-	}{{"kramer-glass", exitOK}, {"made-private", exitFailed}, {"", exitUsage}} {
+	}{{"harbor-glass", exitOK}, {"made-private", exitFailed}, {"", exitUsage}} {
 		var out, errOut strings.Builder
 		got := run([]string{"smoke", "-base", healthy, "-attempts", "1", "-only", "store"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
 		if got != c.want {
 			t.Errorf("-only store with %q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
 		}
-		if c.slug == "kramer-glass" && strings.Contains(out.String(), "readiness") {
+		if c.slug == "harbor-glass" && strings.Contains(out.String(), "readiness") {
 			t.Error("-only store ran checks other than the store")
 		}
 	}
