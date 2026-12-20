@@ -80,7 +80,7 @@ func TestStorefrontDraftPreviewAndPublish(t *testing.T) {
 
 	// A new store's settings page explains the steps; saving details,
 	// even with the old "enabled" field sent, keeps it private.
-	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, "It stays private") {
+	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, `value="go-online"`) {
 		t.Error("new store page should not offer a publish checkbox in the details form")
 	}
 	details := url.Values{"name": {"Corner Shop"}, "slug": {"corner-shop"}, "email": {"hi@corner.test"}, "enabled": {"yes"}}
@@ -94,7 +94,7 @@ func TestStorefrontDraftPreviewAndPublish(t *testing.T) {
 		t.Errorf("private store is public: %d", code)
 	}
 	page := get(owner, settings, "/online-store?saved=1").Body.String()
-	for _, want := range []string{"Private: only you can see your store", "/shop/corner-shop", "No products are for sale online yet", "Preview as a customer", "Put my store live", "has not changed"} {
+	for _, want := range []string{"Private: only you can see your store", "/shop/corner-shop", "No products are for sale online yet", "Preview as a customer", "Go online", "has not changed"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("private store page missing %q", want)
 		}

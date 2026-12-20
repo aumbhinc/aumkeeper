@@ -12,7 +12,7 @@ func StoreCategories(ctx context.Context, db CommerceDB, workspaceID int) ([]str
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT p.category FROM products p
 		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'
-		AND p.online_price IS NOT NULL AND p.category <> ''
+		AND p.category <> ''
 		ORDER BY 1 LIMIT 50
 	`, workspaceID)
 	if err != nil {

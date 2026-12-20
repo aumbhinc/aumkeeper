@@ -132,6 +132,10 @@ type PublicProduct struct {
 	Variant string
 	// InStock is whether any can be ordered now. The count stays private.
 	InStock bool
+	// Priced is whether the product has an online price. A product
+	// without one is shown ("Ask for a price") but can never be ordered:
+	// carts, checkout and orders all require a price (#1192 showcase).
+	Priced bool
 }
 
 // PublicCatalog returns a bounded page of published products for an enabled slug.
@@ -174,13 +178,14 @@ func searchPatterns(search string) []string {
 // before).
 func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront, f CatalogFilter) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
+		SELECT p.id,p.name,p.description,p.category,COALESCE((p.online_price*100)::bigint,0),
 		p.online_pickup,p.online_delivery,p.online_shipping,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,
+		p.online_price IS NOT NULL
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$3 AND s.enabled AND p.online_published AND p.status='active'
-		AND p.online_price IS NOT NULL AND p.id>$2
+		AND p.id>$2
 		AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) AS w(pattern)
 			WHERE NOT (p.name ILIKE w.pattern OR p.description ILIKE w.pattern OR p.category ILIKE w.pattern))
 		AND ($5::text = '' OR p.category = $5::text)
@@ -193,7 +198,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock, &p.Priced); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -207,7 +212,7 @@ func PublicCategories(ctx context.Context, db CommerceDB, store Storefront) ([]s
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT p.category FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.online_published AND p.status='active'
-		AND p.online_price IS NOT NULL AND p.category <> ''
+		AND p.category <> ''
 		ORDER BY 1 LIMIT 50
 	`, store.Slug, store.WorkspaceID)
 	if err != nil {
@@ -233,7 +238,7 @@ func PublicPhoto(ctx context.Context, db CommerceDB, slug string, productID int)
 		FROM product_images i
 		JOIN products p ON p.id=i.product_id AND p.workspace_id=i.workspace_id
 		JOIN storefronts s ON s.workspace_id=p.workspace_id
-		WHERE s.slug=$1 AND s.enabled AND p.id=$2 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		WHERE s.slug=$1 AND s.enabled AND p.id=$2 AND p.online_published AND p.status='active'
 	`, slug, productID).Scan(&data, &contentType)
 	return data, contentType, err
 }

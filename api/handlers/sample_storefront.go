@@ -23,14 +23,14 @@ var sampleStore = repository.Storefront{
 }
 
 var sampleProducts = []repository.PublicProduct{
-	{ID: 1, Name: "Cold brew coffee", Category: "Drinks", Description: "16 oz, brewed in the store every morning.", PriceCents: 450, Pickup: true, InStock: true},
-	{ID: 2, Name: "Sparkling water", Category: "Drinks", Variant: "Lime, 12 oz can", PriceCents: 150, Pickup: true, InStock: true},
-	{ID: 3, Name: "Orange juice", Category: "Drinks", Description: "Fresh squeezed, 12 oz.", PriceCents: 399, Pickup: true, InStock: true},
-	{ID: 4, Name: "Everything bagel", Category: "Bakery", Description: "Baked daily.", PriceCents: 225, Pickup: true, InStock: true},
-	{ID: 5, Name: "Blueberry muffin", Category: "Bakery", PriceCents: 275, Pickup: true, InStock: false},
-	{ID: 6, Name: "Trail mix", Category: "Snacks", Variant: "8 oz bag", PriceCents: 599, Pickup: true, InStock: true},
-	{ID: 7, Name: "Sea salt chips", Category: "Snacks", PriceCents: 249, Pickup: true, InStock: true},
-	{ID: 8, Name: "Paper towels", Category: "Household", Variant: "2 rolls", PriceCents: 549, Pickup: true, InStock: true},
+	{ID: 1, Name: "Cold brew coffee", Category: "Drinks", Description: "16 oz, brewed in the store every morning.", PriceCents: 450, Pickup: true, Priced: true, InStock: true},
+	{ID: 2, Name: "Sparkling water", Category: "Drinks", Variant: "Lime, 12 oz can", PriceCents: 150, Pickup: true, Priced: true, InStock: true},
+	{ID: 3, Name: "Orange juice", Category: "Drinks", Description: "Fresh squeezed, 12 oz.", PriceCents: 399, Pickup: true, Priced: true, InStock: true},
+	{ID: 4, Name: "Everything bagel", Category: "Bakery", Description: "Baked daily.", PriceCents: 225, Pickup: true, Priced: true, InStock: true},
+	{ID: 5, Name: "Blueberry muffin", Category: "Bakery", PriceCents: 275, Pickup: true, Priced: true, InStock: false},
+	{ID: 6, Name: "Trail mix", Category: "Snacks", Variant: "8 oz bag", PriceCents: 599, Pickup: true, Priced: true, InStock: true},
+	{ID: 7, Name: "Sea salt chips", Category: "Snacks", PriceCents: 249, Pickup: true, Priced: true, InStock: true},
+	{ID: 8, Name: "Paper towels", Category: "Household", Variant: "2 rolls", PriceCents: 549, Pickup: true, Priced: true, InStock: true},
 }
 
 // NewSampleStorefrontHandler serves the sample store page.

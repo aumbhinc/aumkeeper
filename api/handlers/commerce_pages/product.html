@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" class="dark-ready"{{ with .TypeScale }} data-type="{{ . }}"{{ end }}>
+<head>
+    {{ template "commerce_head" }}
+    <title>{{ .Product.Name }} · {{ .Store.DisplayName }}</title>
+    <meta name="description" content="{{ with .Product.Description }}{{ . }}{{ else }}{{ .Product.Name }} from {{ .Store.DisplayName }}{{ end }}">
+    <meta property="og:type" content="product">
+    <meta property="og:site_name" content="{{ .Store.DisplayName }}">
+    <meta property="og:title" content="{{ .Product.Name }}">
+    <meta property="og:description" content="{{ with .Product.Description }}{{ . }}{{ else }}From {{ .Store.DisplayName }}{{ end }}">
+    {{ if .Product.PhotoVersion }}<meta property="og:image" content="{{ .PhotoURL }}">{{ end }}
+    <style>
+    .shop-product-page{display:grid;gap:20px}
+    .shop-product-page img,.shop-product-page .commerce-photo{width:100%;max-width:480px;height:auto;aspect-ratio:1;object-fit:contain;border-radius:var(--radius-lg)}
+    .shop-product-page .commerce-photo{display:grid;place-items:center;font-size:3rem}
+    @media (min-width:760px){.shop-product-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+    </style>
+</head>
+<body{{ with .Accent }} data-accent="{{ . }}"{{ end }}>
+<main class="commerce-page">
+    <header class="commerce-shop-head">
+        <p style="min-width:0;overflow-wrap:anywhere;margin:0"><a class="commerce-link" href="/shop/{{ .Store.Slug }}">← {{ .Store.DisplayName }}</a></p>
+        {{ if .Ordering }}<a class="commerce-button commerce-secondary commerce-cart-link" href="/shop/{{ .Store.Slug }}/cart">Cart</a>{{ end }}
+    </header>
+    <article class="shop-product-page" aria-labelledby="product-name">
+        {{ if .Product.PhotoVersion }}
+        <img src="/shop/{{ .Store.Slug }}/photo/{{ .Product.ID }}?v={{ .Product.PhotoVersion }}" alt="" decoding="async">
+        {{ else }}
+        <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Product.Name }}</div>
+        {{ end }}
+        <div class="commerce-stack">
+            <h1 id="product-name" style="overflow-wrap:anywhere">{{ .Product.Name }}</h1>
+            {{ with .Product.Variant }}<p><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
+            {{ if .Product.Priced }}
+            <p><strong class="commerce-price">{{ money .Product.PriceCents }}</strong></p>
+            <p class="{{ if not .Product.InStock }}commerce-muted{{ end }}">{{ if .Product.InStock }}Available{{ else }}Sold out{{ end }}</p>
+            {{ else }}
+            <p><strong>Ask for a price</strong></p>
+            {{ end }}
+            {{ with .Product.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+            {{ if .CanOrder }}
+            <form method="post" action="/shop/{{ .Store.Slug }}/cart" class="commerce-stack">
+                <label class="commerce-field">Quantity
+                    <input type="number" inputmode="numeric" name="qty_{{ .Product.ID }}" min="1" max="100" value="1" data-stepper="{{ .Product.Name }}">
+                </label>
+                <div class="commerce-actions"><button class="commerce-button">Add to cart</button></div>
+                <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>
+            </form>
+            {{ else if or .Store.PublicPhone .Store.ContactEmail }}
+            <p class="commerce-muted">{{ if and .Product.Priced .Product.InStock }}Online ordering isn't open yet.{{ end }} Contact the store about this item:</p>
+            <div class="commerce-actions">
+                {{ with .Store.PublicPhone }}<a class="commerce-button" href="tel:{{ . }}">Call {{ . }}</a>{{ end }}
+                {{ with .Store.ContactEmail }}<a class="commerce-button{{ if $.Store.PublicPhone }} commerce-secondary{{ end }}" href="mailto:{{ . }}?subject={{ $.Product.Name | urlquery }}">Email the store</a>{{ end }}
+            </div>
+            {{ end }}
+            <div class="commerce-actions">
+                <button type="button" class="commerce-button commerce-secondary" id="share" hidden>Share</button>
+                <a class="commerce-link" href="/shop/{{ .Store.Slug }}">See everything in this store</a>
+            </div>
+        </div>
+    </article>
+    <footer class="commerce-footer">
+        <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
+    </footer>
+</main>
+{{ template "stepper" }}
+<script>
+(function () {
+    var b = document.getElementById("share");
+    if (!b || !(navigator.share || navigator.clipboard)) return;
+    b.hidden = false;
+    b.addEventListener("click", function () {
+        var url = location.origin + location.pathname, title = document.getElementById("product-name").textContent;
+        if (navigator.share) { navigator.share({ title: title, url: url }).catch(function () {}); return; }
+        navigator.clipboard.writeText(url).then(function () { b.textContent = "Link copied"; });
+    });
+})();
+</script>
+</body>
+</html>

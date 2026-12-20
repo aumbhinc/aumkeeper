@@ -69,12 +69,12 @@ func OwnerStorefront(ctx context.Context, db StorefrontQueryer, workspaceID int)
 }
 
 // StorefrontProductCount is how many products customers would see in the
-// workspace's store.
+// workspace's store, priced or not (#1192 showcase).
 func StorefrontProductCount(ctx context.Context, db StorefrontQueryer, workspaceID int) (int, error) {
 	var n int
 	err := db.QueryRow(ctx, `
 		SELECT count(*) FROM products
-		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
+		WHERE workspace_id=$1 AND online_published AND status='active'
 	`, workspaceID).Scan(&n)
 	return n, err
 }
@@ -83,13 +83,14 @@ func StorefrontProductCount(ctx context.Context, db StorefrontQueryer, workspace
 // products, prices and pickup details, also while the store is hidden.
 func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
-		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
+		SELECT p.id,p.name,p.description,p.category,COALESCE((p.online_price*100)::bigint,0),
 		p.online_pickup,p.online_delivery,p.online_shipping,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0,
+		p.online_price IS NOT NULL
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'
-		AND p.online_price IS NOT NULL AND p.id>$2
+		AND p.id>$2
 		ORDER BY p.id LIMIT 100
 	`, workspaceID, afterID)
 	if err != nil {
@@ -99,7 +100,7 @@ func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock, &p.Priced); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -115,7 +116,7 @@ func PreviewPhoto(ctx context.Context, db CommerceDB, workspaceID, productID int
 		SELECT COALESCE(i.thumb,i.data), CASE WHEN i.thumb IS NULL THEN i.content_type ELSE 'image/jpeg' END
 		FROM product_images i
 		JOIN products p ON p.id=i.product_id AND p.workspace_id=i.workspace_id
-		WHERE p.workspace_id=$1 AND p.id=$2 AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		WHERE p.workspace_id=$1 AND p.id=$2 AND p.online_published AND p.status='active'
 	`, workspaceID, productID).Scan(&data, &contentType)
 	return data, contentType, err
 }
