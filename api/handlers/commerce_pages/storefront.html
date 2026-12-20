@@ -155,7 +155,7 @@ addEventListener("pageshow", function () {
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
                 <div class="commerce-product-info">
-                    <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                    <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="commerce-link shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
                     {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>
