@@ -260,6 +260,10 @@ func publicPageRoutes(t *testing.T, base string) []string {
 	resp.Body.Close()
 	var pages []string
 	for _, m := range regexp.MustCompile(`<loc>https://aumkeeper\.com(/[^<]*)</loc>`).FindAllStringSubmatch(string(sitemap), -1) {
+		// Published customer stores (#1198) are not marketing pages.
+		if strings.HasPrefix(m[1], "/shop/") {
+			continue
+		}
 		pages = append(pages, m[1])
 	}
 	if len(pages) < 10 {

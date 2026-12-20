@@ -1,0 +1,57 @@
+name: New store verification
+
+# Finds customer stores that were published or changed (#1198) from the
+# public sitemap, checks each one signed out with
+# scripts/storefront-acceptance.sh (GET requests only), and records the
+# result once per store and outcome on the customer activation issue. Nobody
+# has to ask the owner for the link, and nothing is sent to the owner.
+
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: store-watch
+  cancel-in-progress: false
+
+env:
+  ORIGIN: https://aumkeeper.com
+  # Where results are recorded, and only stores changed after this time:
+  # the stores published before it are development stores (docs/clean-slate.md).
+  WATCH_ISSUE: ${{ vars.STORE_WATCH_ISSUE || '1198' }}
+  SINCE: ${{ vars.STORE_WATCH_SINCE || '2026-12-20T20:30:00Z' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check stores published or changed since the cutoff
+        run: |
+          set -uo pipefail
+          sitemap=$(curl -sf --max-time 20 --retry 2 "$ORIGIN/sitemap.xml") || { echo "::warning::sitemap unavailable"; exit 0; }
+          # <loc>…/shop/<slug></loc><lastmod>…</lastmod>, written one per line by the app.
+          stores=$(echo "$sitemap" | sed -n 's|.*<loc>https://aumkeeper.com/shop/\([a-z0-9-]*\)</loc><lastmod>\([^<]*\)</lastmod>.*|\2 \1|p')
+          posted=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" --jq '.[].body' | grep -o 'store-watch:[a-z0-9-]*:[A-Z]*' || true)
+          echo "$stores" | while read -r lastmod slug; do
+            [ -n "${slug:-}" ] || continue
+            [[ "$lastmod" > "$SINCE" ]] || continue
+            out=$(scripts/storefront-acceptance.sh "$ORIGIN" "$slug" 2>&1); code=$?
+            result=PASS; [ "$code" = 0 ] || result=FAIL
+            echo "$slug: $result"
+            if echo "$posted" | grep -qx "store-watch:$slug:$result"; then
+              continue
+            fi
+            body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n<!-- store-watch:%s:%s -->' \
+              "**Store check, automatic: $result** for $ORIGIN/shop/$slug (published or changed $lastmod)." \
+              "Signed out, GET only, by \`scripts/storefront-acceptance.sh\`. Nothing was sent to the store or its owner." \
+              "$out" "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$slug" "$result")
+            gh api "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" -f body="$body" --jq .html_url
+          done

@@ -545,7 +545,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/features/staff</loc></url>
   <url><loc>https://aumkeeper.com/tools/profit-margin-calculator</loc></url>
   <url><loc>https://aumkeeper.com/tools/business-plan-generator</loc></url>
-` + industrySitemap() + `</urlset>
+` + industrySitemap() + liveStoreSitemap(r.Context(), pool) + `</urlset>
 `))
 	})
 	businessPlan := handlers.NewBusinessPlanHandler(renderer, func(ctx context.Context) {
@@ -1370,6 +1370,27 @@ func storePINKey(dev bool) []byte {
 	}
 	log.Println("⚠️ STORE_PIN_KEY is not set (32+ characters): store login PINs are off")
 	return nil
+}
+
+// liveStoreSitemap lists published stores for /sitemap.xml (#1198): each
+// store's address and when it last changed, so a new customer website can be
+// found and verified without asking its owner for the link. Only enabled
+// stores, which anyone can already open, are listed; on a database error the
+// stores are left out and the rest of the sitemap still serves.
+func liveStoreSitemap(ctx context.Context, pool *pgxpool.Pool) string {
+	if pool == nil {
+		return ""
+	}
+	stores, err := repository.LiveStores(ctx, pool, 5000)
+	if err != nil {
+		log.Print("sitemap: live stores unavailable")
+		return ""
+	}
+	var b strings.Builder
+	for _, s := range stores {
+		fmt.Fprintf(&b, "  <url><loc>https://aumkeeper.com/shop/%s</loc><lastmod>%s</lastmod></url>\n", s.Slug, s.Updated.UTC().Format(time.RFC3339))
+	}
+	return b.String()
 }
 
 // industrySitemap lists the shop-type pages for /sitemap.xml.
