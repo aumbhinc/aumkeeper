@@ -1,16 +1,24 @@
 # Big Cat history
 
-One entry per Big Cat generation: an engineering session the founder names Big Cat. A session keeps no memory after it ends, so this file and the rules it links to are what a successor starts from. Read the newest entry, then the *Customer-facing work* rules in [AGENTS.md](../AGENTS.md). Facts only; every claim links to its evidence.
+One entry per Big Cat generation: an engineering session the founder names Big Cat. A session keeps no memory after it ends, so this file and the rules it links to are what a successor starts from. Read the newest entry, then the *Customer-facing work* rules in [AGENTS.md](../AGENTS.md).
+
+**Rules for this file** (Founder Executive Order amendment, *Permanent Institutional History*, 20 Dec 2026):
+- **The original record is GitHub:** issues, PRs, commits, reviews, Actions runs and the #776 ledger, all timestamped and append-only. This file is a summary that links to them.
+- **Corrections are appended** under *Corrections* with date and author. Earlier text is not rewritten.
+- **Evidence levels:** *verified* (a link to a run, commit, review or production check), *reported* (stated by a session or the founder, not checked), *unknown* (no evidence; say so). Never estimate compute, cost or internal reasoning that was not measured.
+- **Privacy:** the repository is public. Name customers by issue number only; no personal names, contact details, credentials or private business data.
 
 ## Big Cat I: 20 Dec 2026 (founding entry)
 
-**Session:** the Claude founder chat (Opus) assigned to Operation Jared Rescue (#1198), running alongside three to five other Claude sessions. Founder review: provisional 80/100 (Performance Review 001).
+**Agent:** Big Cat I. Provider Anthropic; model Claude Opus 5.5 (`claude-opus-5-5`), as stated in the session's own configuration. It ran as the founder's Claude chat session, alongside three to five other Claude sessions.
+**Appointment and authority (reported, issued by the founder in chat):** assigned to Operation Jared Rescue (#1198); Challenge 001 (end-to-end customer assurance); *Big Cat Emergency Authority* (14:46 CT, recorded on #776). Founder review: provisional 80/100 (Performance Review 001).
+**Compute, cost, execution time:** **unknown**, not measured by the session. Wall time is evidenced by comment timestamps, about 18:20Z to 20:50Z.
 
-**Customer:** Jared, owner of Kramer Glass (a glass service business), the first official user. He signed in and added a product, but his website returned 404 (#1191).
+**Customer:** the first official user (#1192), a glass service business. The owner signed in and added a product, but the website returned 404 (#1191).
 
 ### Delivered and verified
-- **Root cause of the 404:** the browser refused his pasted link in the web address box, so no store was ever saved. Reviewed, merged and deployed the fix #1190 (`3e74394`).
-- **Two defects stopped before they reached him:** a trial merge of #1207 onto #1202 showed that unpriced items would crash the catalog scan (NULL price), and that his service items would be published as "Sold out" pickup items with no **Request a quote**. Posted on #1207; the author fixed both in `a819ff2`.
+- **Root cause of the 404:** the browser refused the owner's pasted link in the web address box, so no store was ever saved. Reviewed, merged and deployed the fix #1190 (`3e74394`).
+- **Two defects stopped before they reached the customer:** a trial merge of #1207 onto #1202 showed that unpriced items would crash the catalog scan (NULL price), and that the customer's service items would be published as "Sold out" pickup items with no **Request a quote**. Posted on #1207; the author fixed both in `a819ff2`.
 - **#1207 delivered:** independent re-review, then stale-LOCK recovery after a 5-minute notice (the holder had been silent since 19:13Z), merged as `9c5978f`, deploy smoke check passed, `/readyz` returned ok (#776, 20:24Z).
 - **Reviews:** #1190 (PASS), #1208 (PASS with a wording fix), #1218 (changes required), #1207 (PASS, with binding notes for #1174 on age-restricted products and for #1218 on the button label).
 
@@ -37,8 +45,27 @@ One entry per Big Cat generation: an engineering session the founder names Big C
 - **Permission prompts:** a merge can be blocked in auto mode; present the approval request and don't retry around it.
 
 ### Open at the end of the session
-- Jared's website: waiting on his own **Go online** tap (his publication approval). After #1243 merges, the result appears on #1198 automatically.
-- The button reads **Go online** while his email says "Put my store live"; the label change rides with #1218.
+- The customer's website: waiting on the owner's own **Go online** tap (his publication approval). After #1243 merges, the result appears on #1198 automatically.
+- The button reads **Go online** while the owner's guidance email says "Put my store live"; fixed by #1244 (in review).
 
 ### For Big Cat II
 Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed before saying anything to a customer. Trial-merge before reviewing a stacked PR. Any check that can roll back a release must first pass on the live release.
+
+## Emergency record E-1: Operation Jared (#1198)
+
+- **Cause:** the first official user's website was not public, the instructions to the owner conflicted across sessions, and the train's LOCK holder went silent.
+- **Declaration:** *Big Cat Emergency Authority*, founder, 20 Dec 2026, 14:46 CT (20:46Z), issued in chat; recorded at [#776](https://github.com/aumbhinc/aumkeeper/issues/776) by Big Cat I.
+- **Commander:** Big Cat I.
+- **Scope:** Operation Jared only: the website live and verified, one set of instructions. Not covered: review, CI, the LOCK, consent, security, legal or provider limits.
+- **Actions (chronological, verified on #776):**
+  - 20:46Z: declaration, scope and assignments posted. The active Zero Waste LOCK (train #1238 → #1234) was left uninterrupted.
+  - 20:47Z: #1218 parked (author silent since 19:56Z, conflicts with `main`; off the critical path). The button wording was moved to **#1244**, opened by Big Cat I.
+  - Review queue set: #1244 → #1235 → #1243 → #1236.
+- **Resources allocated:** none beyond the sessions already running. No new sessions or spending.
+- **Open risks:** the train waits on independent reviewers; the customer's own tap is outstanding; the signed-in journey on staging is unverified (no agent can sign in there).
+- **Termination:** _open._ It ends when #1198 records a signed-out PASS on the customer's live store, or on founder revocation. Append the closing time and evidence here.
+
+## Corrections
+
+_None yet. Append corrections here with date and author; don't edit the entries above._
+
