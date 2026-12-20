@@ -93,7 +93,7 @@ func TestGoOnlineShowcaseAndProductLinks(t *testing.T) {
 	// Before: one button, named for the business; no address to type.
 	rec := httptest.NewRecorder()
 	asAccount(owner, settings).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/online-store", nil))
-	if page := rec.Body.String(); !strings.Contains(page, `value="go-online"`) || !strings.Contains(page, "Put Harbor Glass online") {
+	if page := rec.Body.String(); !strings.Contains(page, `value="go-online"`) || !strings.Contains(page, "Put my store live") || !strings.Contains(page, "puts Harbor Glass online") || !strings.Contains(page, ">Go online</button>") {
 		t.Fatal("new store page should offer Go online for the business")
 	}
 	if code := post(member, goOnline).Code; code != http.StatusForbidden {
