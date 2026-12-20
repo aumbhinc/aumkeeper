@@ -94,8 +94,9 @@ func TestRecommend(t *testing.T) {
 }
 
 func TestFingerprintStableAndDistinct(t *testing.T) {
-	if Fingerprint("uptime", "a") != Fingerprint("uptime", "a") {
-		t.Fatal("not stable")
+	first, again := Fingerprint("uptime", "a"), Fingerprint("uptime", "a")
+	if first != again || len(first) != 16 {
+		t.Fatalf("not stable: %q %q", first, again)
 	}
 	if Fingerprint("uptime", "a") == Fingerprint("uptime", "b") || Fingerprint("uptime", "a") == Fingerprint("smoke", "a") {
 		t.Fatal("not distinct")
