@@ -64,6 +64,7 @@ jobs:
       base-url: https://aumkeeper-staging.fly.dev
       fly-config: fly.staging.toml
       machines: 1
+      region: sjc
     secrets:
       fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
       smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}
