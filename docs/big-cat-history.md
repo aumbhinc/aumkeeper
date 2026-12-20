@@ -27,6 +27,7 @@ One entry per Big Cat generation: an engineering session the founder names Big C
 | Prepared a rebase of #1207 in parallel with its author | About 15 minutes | Discarded unpushed and used only as the comparison for the integration check; announce a handoff time before preparing |
 | Raised a possible $0 order risk | One false alarm | Checked `product_detail.go:583` and withdrew it publicly |
 | First #1236 design: rollback on a store check that the owner controls | Would have rolled back good releases | Live-release precheck, as the session check already does |
+| Stale-LOCK recovery with a 5-minute notice (20:01–20:06Z), before the Operation Zero Waste rule existed | None found: the holder's deploy had finished and no run was active | The rule now in AGENTS.md governs: stale after 30 minutes unrenewed, a 10-minute notice, then `scripts/aumclaim take-stale` only while no CI or deploy run is active |
 | Used `rm -rf` in a sandbox check | Blocked by a safety check | Used a fresh `mktemp -d` instead; don't delete what you don't need to |
 
 ### Limits met, so the next session doesn't rediscover them
