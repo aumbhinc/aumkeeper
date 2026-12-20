@@ -1,0 +1,343 @@
+// Package success is the Founder Customer Success Command Center (#1192,
+// Operation Aum Customer Success, slice 1): where every business stands on
+// the commerce lifecycle, what is in its way and the one next action, read
+// only from the business's own records.
+//
+// Nothing here sends a message, changes a record or calls an AI model. The
+// rule is that no customer stays stuck without someone seeing it: a business
+// that stops moving is flagged as stalled, and one that needs a person (an
+// overdue plan payment, online orders left waiting, a long stall) is sorted
+// to the top for the founder.
+package success
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"aumkeeper/internal/repository"
+)
+
+// Stage is a step of the commerce lifecycle, in order.
+type Stage int
+
+const (
+	Prepared   Stage = iota // unclaimed workspace prepared for a prospect
+	Registered              // business set up, no product yet
+	Product                 // has a product, none online
+	Online                  // a product is online, the store is off
+	Live                    // store on with a product for sale
+	FirstOrder              // an online order came in, no paid sale yet
+	FirstSale               // first paid sale recorded
+	Paying                  // paid plan active
+	Growing                 // paying and selling steadily
+	stageCount
+)
+
+var stageLabels = [stageCount]string{
+	"Prepared (unclaimed)", "Registered", "First product", "Product online", "Store live",
+	"First order", "First paid sale", "Paying plan", "Growing",
+}
+
+// Label names the stage for the page.
+func (s Stage) Label() string {
+	if s < 0 || s >= stageCount {
+		return "Unknown"
+	}
+	return stageLabels[s]
+}
+
+// Stages lists every stage in order.
+func Stages() []Stage {
+	out := make([]Stage, stageCount)
+	for i := range out {
+		out[i] = Stage(i)
+	}
+	return out
+}
+
+const (
+	// StallAfter is how long without progress before a business is stalled.
+	StallAfter = 48 * time.Hour
+	// EscalateAfter is how long a stall lasts before it needs a person.
+	EscalateAfter = 72 * time.Hour
+	// OrderWaitLimit is how long an open online order may wait.
+	OrderWaitLimit = 24 * time.Hour
+	// GrowingSales is the paid sales in the last 30 days that make a paying
+	// business "Growing". A working threshold, not a measured benchmark.
+	GrowingSales = 10
+)
+
+// Signals are one business's facts, each read from its own records.
+type Signals struct {
+	WorkspaceID int64
+	Name        string
+	OwnerEmail  string
+	Industry    string
+	Unclaimed   bool
+	CreatedAt   time.Time
+
+	FirstProductAt   *time.Time
+	FirstPublishedAt *time.Time // earliest active product now online (its creation time)
+	PublishedCount   int        // active, priced products online now
+	OrderableCount   int        // of those, ones with pickup, delivery or shipping
+	StoreEnabled     bool
+	StoreUpdatedAt   *time.Time
+	FirstOnlineAt    *time.Time
+	FirstPaidSaleAt  *time.Time
+	PlanPaidAt       *time.Time // first activated plan order, or card subscription start
+	PlanPastDue      bool
+	PlanActive       bool
+	OrdersWaiting    int // open online orders older than OrderWaitLimit
+	SalesLast30      int // fulfilled orders in the last 30 days
+	LastActivityAt   *time.Time
+}
+
+// Customer is one business as the command center shows it.
+type Customer struct {
+	Signals
+	Stage       Stage
+	StageSince  time.Time
+	Idle        time.Duration // since the last recorded activity
+	Stalled     bool
+	NeedsPerson bool
+	Obstacle    string // empty when nothing is in the way
+	Next        string // the one recommended next action
+	Why         string // why it needs a person, when it does
+}
+
+// Classify places a business on the lifecycle at now.
+func Classify(s Signals, now time.Time) Customer {
+	c := Customer{Signals: s}
+	at := func(t *time.Time) time.Time {
+		if t == nil {
+			return s.CreatedAt
+		}
+		return *t
+	}
+
+	switch {
+	case s.Unclaimed:
+		c.Stage, c.StageSince = Prepared, s.CreatedAt
+	case s.PlanActive && s.SalesLast30 >= GrowingSales:
+		c.Stage, c.StageSince = Growing, at(s.PlanPaidAt)
+	case s.PlanActive || s.PlanPastDue:
+		c.Stage, c.StageSince = Paying, at(s.PlanPaidAt)
+	case s.FirstPaidSaleAt != nil:
+		c.Stage, c.StageSince = FirstSale, *s.FirstPaidSaleAt
+	case s.FirstOnlineAt != nil:
+		c.Stage, c.StageSince = FirstOrder, *s.FirstOnlineAt
+	case s.StoreEnabled && s.PublishedCount > 0:
+		since := at(s.FirstPublishedAt)
+		if s.StoreUpdatedAt != nil && s.StoreUpdatedAt.After(since) {
+			since = *s.StoreUpdatedAt
+		}
+		c.Stage, c.StageSince = Live, since
+	case s.PublishedCount > 0:
+		c.Stage, c.StageSince = Online, at(s.FirstPublishedAt)
+	case s.FirstProductAt != nil:
+		c.Stage, c.StageSince = Product, *s.FirstProductAt
+	default:
+		c.Stage, c.StageSince = Registered, s.CreatedAt
+	}
+
+	last := at(s.LastActivityAt)
+	if c.StageSince.After(last) {
+		last = c.StageSince
+	}
+	if now.After(last) {
+		c.Idle = now.Sub(last)
+	}
+	c.Stalled = c.Stage != Prepared && c.Stage < Paying && c.Idle >= StallAfter
+
+	c.Obstacle, c.Next = obstacle(c)
+	switch {
+	case s.PlanPastDue:
+		c.NeedsPerson, c.Why = true, "Plan payment overdue"
+	case s.OrdersWaiting > 0:
+		c.NeedsPerson, c.Why = true, "Customers' orders are waiting"
+	case c.Stalled && c.Idle >= EscalateAfter:
+		c.NeedsPerson, c.Why = true, "No progress for "+Ago(c.Idle)
+	}
+	return c
+}
+
+// obstacle names what is in the business's way and the next action.
+func obstacle(c Customer) (string, string) {
+	s := c.Signals
+	switch {
+	case s.PlanPastDue:
+		return "Plan payment is overdue", "Call the owner about the overdue plan payment"
+	case s.OrdersWaiting > 0:
+		return plural(s.OrdersWaiting, "online order") + " waiting over 24 hours",
+			"Help the owner fulfill or cancel the waiting orders today"
+	case c.Stage == Prepared:
+		return "", "Demonstrate the prepared store and invite the owner to claim it"
+	case s.StoreEnabled && s.PublishedCount == 0:
+		return "Store is on but has nothing for sale", "Put one priced product online"
+	case s.PublishedCount > 0 && s.OrderableCount == 0:
+		return "No online product offers pickup, delivery or shipping, so nobody can order",
+			"Turn on pickup for a product, or set up the service inquiry path (#1192 WP06)"
+	}
+	switch c.Stage {
+	case Registered:
+		return "No product yet", "Add the first product with a price"
+	case Product:
+		return "No product is online", "Publish one product to the online store"
+	case Online:
+		return "Store is off", "Choose the store web address and turn the store on"
+	case Live:
+		return "", "Share the store link with the owner's first customers"
+	case FirstOrder:
+		return "First order not completed as a paid sale", "Help the owner fulfill and record the first sale"
+	case FirstSale:
+		return "", "Check the first results with the owner; plan ordering opens when early access ends"
+	case Paying:
+		return "", "Review profit and repeat sales with the owner"
+	case Growing:
+		return "", "Ask what would help them grow next"
+	}
+	return "", ""
+}
+
+// Sort puts businesses that need a person first, then stalled ones (idle
+// longest first), then the rest, newest progress first.
+func Sort(list []Customer) {
+	rank := func(c Customer) int {
+		switch {
+		case c.NeedsPerson:
+			return 0
+		case c.Stalled:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra < rb
+		}
+		if rank(a) < 2 && a.Idle != b.Idle {
+			return a.Idle > b.Idle
+		}
+		return a.StageSince.After(b.StageSince)
+	})
+}
+
+// Summary counts businesses by stage and by attention.
+type Summary struct {
+	ByStage     [stageCount]int
+	NeedsPerson int
+	Stalled     int
+}
+
+// Summarize counts list.
+func Summarize(list []Customer) Summary {
+	var s Summary
+	for _, c := range list {
+		s.ByStage[c.Stage]++
+		if c.NeedsPerson {
+			s.NeedsPerson++
+		}
+		if c.Stalled {
+			s.Stalled++
+		}
+	}
+	return s
+}
+
+// Count returns how many businesses are at stage st.
+func (s Summary) Count(st Stage) int {
+	if st < 0 || st >= stageCount {
+		return 0
+	}
+	return s.ByStage[st]
+}
+
+// Ago is a short duration: "5 min", "3 h", "4 days".
+func Ago(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// Limit is the most businesses one page loads.
+const Limit = 500
+
+// DB is what Load needs from pgxpool.Pool.
+type DB interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// Load reads every business's signals (up to Limit, newest first) and
+// classifies them at now. truncated is true when there were more.
+func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated bool, err error) {
+	status := repository.EffectiveStatusSQL("s", "$2::timestamptz")
+	rows, err := db.Query(ctx, `
+		SELECT w.id, w.name, COALESCE(w.industry, ''), COALESCE(u.email, ''), COALESCE(w.unclaimed, false), w.created_at,
+		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id),
+		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id
+		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id
+		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id
+		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0
+		           AND (p.online_pickup OR p.online_delivery OR p.online_shipping)),
+		       COALESCE(sf.enabled, false), sf.updated_at,
+		       (SELECT min(o.created_at) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'),
+		       (SELECT min(g.occurred_at) FROM growth_conversion_events g
+		           WHERE g.workspace_id = w.id AND g.event_type = 'first_paid_sale'),
+		       LEAST((SELECT min(po.activated_at) FROM plan_orders po WHERE po.workspace_id = w.id),
+		             CASE WHEN s.stripe_subscription_id IS NOT NULL THEN s.updated_at END),
+		       COALESCE(`+status+` = 'past_due', false),
+		       COALESCE(`+status+` = 'active', false),
+		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
+		           AND o.status = 'open' AND o.created_at < $2::timestamptz - $3::interval),
+		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.status = 'fulfilled'
+		           AND o.updated_at >= $2::timestamptz - interval '30 days'),
+		       GREATEST((SELECT max(o.updated_at) FROM orders o WHERE o.workspace_id = w.id),
+		                (SELECT max(p.updated_at) FROM products p WHERE p.workspace_id = w.id),
+		                sf.updated_at)
+		FROM workspaces w
+		LEFT JOIN users u ON u.id = w.created_by
+		LEFT JOIN storefronts sf ON sf.workspace_id = w.id
+		LEFT JOIN subscriptions s ON s.workspace_id = w.id
+		ORDER BY w.created_at DESC, w.id DESC
+		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())))
+	if err != nil {
+		return nil, false, fmt.Errorf("success: load: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s Signals
+		if err := rows.Scan(&s.WorkspaceID, &s.Name, &s.Industry, &s.OwnerEmail, &s.Unclaimed, &s.CreatedAt,
+			&s.FirstProductAt, &s.FirstPublishedAt, &s.PublishedCount, &s.OrderableCount,
+			&s.StoreEnabled, &s.StoreUpdatedAt, &s.FirstOnlineAt, &s.FirstPaidSaleAt, &s.PlanPaidAt,
+			&s.PlanPastDue, &s.PlanActive, &s.OrdersWaiting, &s.SalesLast30, &s.LastActivityAt); err != nil {
+			return nil, false, fmt.Errorf("success: load: %w", err)
+		}
+		list = append(list, Classify(s, now))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("success: load: %w", err)
+	}
+	if len(list) > Limit {
+		list, truncated = list[:Limit], true
+	}
+	Sort(list)
+	return list, truncated, nil
+}
