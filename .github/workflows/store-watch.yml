@@ -1,10 +1,12 @@
 name: New store verification
 
-# Finds customer stores that were published or changed (#1198) from the
-# public sitemap, checks each one signed out with
-# scripts/storefront-acceptance.sh (GET requests only), and records the
-# result once per store and outcome on the customer activation issue. Nobody
-# has to ask the owner for the link, and nothing is sent to the owner.
+# Checks customer stores that were published or changed (#1198). The list of
+# live stores comes from the staff-only /admin/stores/live.json (addresses and
+# last change only), read with the admin smoke account's session; stores are
+# not listed publicly. Each store is checked signed out with
+# scripts/storefront-acceptance.sh (GET requests only) until it passes for its
+# current version, and the result is recorded once per store version and
+# outcome on the Customer Success issue. Nothing is sent to the owner.
 
 on:
   schedule:
@@ -21,11 +23,9 @@ concurrency:
 
 env:
   ORIGIN: https://aumkeeper.com
-  # Where results are recorded, and only stores changed after this time:
-  # the stores published before it are development stores (docs/clean-slate.md).
-  WATCH_ISSUE: ${{ vars.STORE_WATCH_ISSUE || '1198' }}
+  WATCH_ISSUE: ${{ vars.STORE_WATCH_ISSUE || '1192' }}
+  # Stores last changed before this are development stores (docs/clean-slate.md).
   SINCE: ${{ vars.STORE_WATCH_SINCE || '2026-12-20T20:30:00Z' }}
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   watch:
@@ -33,25 +33,41 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Check stores published or changed since the cutoff
+        with:
+          persist-credentials: false
+      - name: Check new or changed stores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMIN_SESSION: ${{ secrets.SMOKE_ADMIN_SESSION }}
         run: |
-          set -uo pipefail
-          sitemap=$(curl -sf --max-time 20 --retry 2 "$ORIGIN/sitemap.xml") || { echo "::warning::sitemap unavailable"; exit 0; }
-          # <loc>…/shop/<slug></loc><lastmod>…</lastmod>, written one per line by the app.
-          stores=$(echo "$sitemap" | sed -n 's|.*<loc>https://aumkeeper.com/shop/\([a-z0-9-]*\)</loc><lastmod>\([^<]*\)</lastmod>.*|\2 \1|p')
-          posted=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" --jq '.[].body' | grep -o 'store-watch:[a-z0-9-]*:[A-Z]*' || true)
-          echo "$stores" | while read -r lastmod slug; do
-            [ -n "${slug:-}" ] || continue
-            [[ "$lastmod" > "$SINCE" ]] || continue
+          set -eu
+          if [ -z "$ADMIN_SESSION" ]; then
+            echo "::warning::SMOKE_ADMIN_SESSION is not set, so live stores can't be listed (docs/deploy-smoke.md)"
+            exit 0
+          fi
+          status=$(curl -s -o stores.json -w '%{http_code}' --max-time 20 --retry 2 \
+            -H "Cookie: aumkeeper_session=$ADMIN_SESSION" "$ORIGIN/admin/stores/live.json")
+          if [ "$status" != 200 ]; then
+            echo "::warning::/admin/stores/live.json answered $status (expired admin session, or not deployed yet)"
+            exit 0
+          fi
+          # Results already recorded by this workflow (its own comments only).
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > posted.txt
+          grep -o 'store-watch:[a-z0-9-]*:[0-9TZ:-]*:[A-Z]*' posted.txt > markers.txt || true
+          jq -r --arg since "$SINCE" '.[] | select(.updated_at > $since) | "\(.updated_at) \(.slug)"' stores.json |
+          while read -r updated slug; do
+            # A store version that already passed is done until it changes.
+            if grep -qx "store-watch:$slug:$updated:PASS" markers.txt; then continue; fi
+            set +e
             out=$(scripts/storefront-acceptance.sh "$ORIGIN" "$slug" 2>&1); code=$?
+            set -e
             result=PASS; [ "$code" = 0 ] || result=FAIL
-            echo "$slug: $result"
-            if echo "$posted" | grep -qx "store-watch:$slug:$result"; then
-              continue
-            fi
-            body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n<!-- store-watch:%s:%s -->' \
-              "**Store check, automatic: $result** for $ORIGIN/shop/$slug (published or changed $lastmod)." \
+            echo "$slug ($updated): $result"
+            if grep -qx "store-watch:$slug:$updated:$result" markers.txt; then continue; fi
+            body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n<!-- store-watch:%s:%s:%s -->' \
+              "**Store check, automatic: $result** for $ORIGIN/shop/$slug (published or changed $updated)." \
               "Signed out, GET only, by \`scripts/storefront-acceptance.sh\`. Nothing was sent to the store or its owner." \
-              "$out" "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$slug" "$result")
+              "$out" "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$slug" "$updated" "$result")
             gh api "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" -f body="$body" --jq .html_url
           done

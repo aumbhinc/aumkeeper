@@ -87,15 +87,15 @@ func TrackingStorefront(ctx context.Context, db StorefrontQueryer, slug string) 
 	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.slug = $1`, slug))
 }
 
-// LiveStore is a published store, for the public sitemap (#1198).
+// LiveStore is a published store: its address and last change (#1198).
 type LiveStore struct {
 	Slug    string
 	Updated time.Time
 }
 
 // LiveStores lists published (enabled) stores, newest change first, at most
-// limit. Only what customers can already open is listed, so the sitemap
-// never reveals a private store.
+// limit: address and last change only. It serves the staff-only
+// /admin/stores/live.json (#1198); the stores are not listed publicly.
 func LiveStores(ctx context.Context, db StorefrontLister, limit int) ([]LiveStore, error) {
 	rows, err := db.Query(ctx, `SELECT slug, updated_at FROM storefronts WHERE enabled ORDER BY updated_at DESC, slug LIMIT $1`, limit)
 	if err != nil {
