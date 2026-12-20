@@ -30,7 +30,7 @@ func TestNormalizeStoreSlug(t *testing.T) {
 
 // What normalization cannot fix still gets a message naming the field.
 func TestNormalizedSlugStillValidated(t *testing.T) {
-	for _, in := range []string{"www.aumkeeper.com", "kramers.glass", "kråmers", "admin"} {
+	for _, in := range []string{"www.aumkeeper.com", "kramers.glass", "kråmers", "admin", "-corner"} {
 		s := repository.Storefront{DisplayName: "Kramers Glass", Slug: normalizeStoreSlug(in)}
 		if storeDetailsProblem(s) == "" {
 			t.Errorf("slug from %q = %q was accepted", in, s.Slug)

@@ -160,8 +160,8 @@ func normalizeStoreSlug(in string) string {
 	if i := strings.LastIndex(s, "/"); i >= 0 {
 		s = s[i+1:]
 	}
-	s = strings.NewReplacer(" ", "-", "_", "-").Replace(s)
-	return strings.Trim(s, "-")
+	// Leading or trailing hyphens are left for validation to refuse.
+	return strings.NewReplacer(" ", "-", "_", "-").Replace(s)
 }
 
 // reservedStoreSlugs match the storefronts table's CHECK constraint.
