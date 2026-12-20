@@ -104,6 +104,12 @@ case "$cmd" in
     age=$(age_min "$(field "$i" 2)")
     [ "$age" -ge "$STALE_MIN" ] || die "LOCK renewed $age min ago (stale after $STALE_MIN); ask its holder on #776"
     if main_busy; then die "a run on main is in progress; never interrupt a deployment"; fi
+    # A merge's run takes a few seconds to appear: wait out a fresh commit.
+    last=$(gh api "repos/$REPO/commits/main" --jq .commit.committer.date)
+    [ "$(age_min "$last")" -ge 3 ] || die "main changed $(age_min "$last") min ago; check again in a few minutes"
+    # Someone may have taken over or renewed meanwhile: only remove the
+    # exact LOCK judged stale.
+    [ "$(info "$LOCK")" = "$i" ] || die "the LOCK changed while checking; run status"
     gh api -X DELETE "repos/$REPO/labels/$(jq -rn --arg s "$LOCK" '$s|@uri')" >/dev/null
     echo "removed stale LOCK of $(field "$i" 1) ($age min)"
     create "$LOCK" "${1:-took over stale lock}" ;;
