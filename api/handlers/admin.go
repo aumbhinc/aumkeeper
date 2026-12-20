@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/aumai"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
@@ -27,6 +28,8 @@ import (
 //	GET /admin/users            everyone, searchable (view only)
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
 //	GET /admin/success          customer success command center (#1192)
+//	                            with Aum AI's Action Required inbox (#1201)
+//	POST /admin/success/incidents/{id}/{acknowledge|close}
 //
 // Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminHandler struct {
@@ -45,6 +48,10 @@ type AdminHandler struct {
 	// Success loads every business's lifecycle stage for the customer
 	// success command center (#1192). Optional.
 	Success func(context.Context) ([]success.Customer, bool, error)
+	// Incidents loads Aum AI's Action Required inbox (#1201). Optional.
+	Incidents func(context.Context) (aumai.Inbox, error)
+	// IncidentAct acknowledges or closes an incident (#1201). Optional.
+	IncidentAct func(ctx context.Context, id int64, action string, userID int64) error
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -58,6 +65,10 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
 	if !ok || h.Admin == nil || h.Billing == nil || !h.Billing.IsAdmin(acct.User.Email) {
 		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/admin/success/incidents/") {
+		h.incidentAct(w, r, acct)
 		return
 	}
 	switch r.URL.Path {

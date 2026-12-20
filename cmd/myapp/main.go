@@ -23,6 +23,7 @@ import (
 	aumtools "aumkeeper/internal/aum"
 	"aumkeeper/internal/aum/conversation"
 	aummemory "aumkeeper/internal/aum/memory"
+	"aumkeeper/internal/aumai"
 	"aumkeeper/internal/billing"
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/consent"
@@ -232,6 +233,14 @@ func main() {
 			// at a time. PICKUP_EXPIRY_DISABLED=true turns it off.
 			if expiry := pickupexpiry.FromEnv(pool); expiry != nil {
 				go expiry.Run(ctx, 2*time.Minute, 15*time.Minute)
+			}
+
+			// Aum AI (#1201): every minute, turn verified obstacles into
+			// deduplicated incidents, checkpoint critical ones every two
+			// minutes and verify when they clear. Reads only; one machine at
+			// a time. AUM_AI_DISABLED=true turns it off.
+			if aum := aumai.FromEnv(pool); aum != nil {
+				go aum.Run(ctx, time.Minute, time.Minute)
 			}
 
 			// Custom domain ownership and certificates (#1055), when on.
@@ -1211,6 +1220,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
 			return success.Load(ctx, pool, time.Now())
 		}
+		adminHandler.Incidents = func(ctx context.Context) (aumai.Inbox, error) {
+			return aumai.LoadInbox(ctx, pool, time.Now())
+		}
+		adminHandler.IncidentAct = func(ctx context.Context, id int64, action string, userID int64) error {
+			return aumai.Act(ctx, pool, id, action, userID, time.Now())
+		}
 	}
 	if aiSpend != nil {
 		adminHandler.PricedModel = aiSpend.Config.Prices.Has
@@ -1218,6 +1233,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/success", adminOverview)
+	mux.Handle("POST /admin/success/incidents/", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)

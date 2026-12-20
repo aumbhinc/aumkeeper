@@ -65,6 +65,7 @@ First audit: `audits/1046-documentation-audit.md`. "Last changed" is the date of
 | [customer-first-value.md](customer-first-value.md) | private-beta.md | current | 2026-12-14 | Onboarding and weekly follow-up playbook |
 | [register-audit.md](register-audit.md) | transaction-contracts.md | historical | 2026-12-14 | Pinned to a named revision (`bd88b50`) |
 | [us-regional-retail-verification.md](us-regional-retail-verification.md) | commercial-release-gate.md | historical | 2026-12-14 | Evidence from 12 Dec 2026 on Go 1.27.5; `go.mod` now says 1.26.12 (noted in the file) |
+| [aum-ai.md](aum-ai.md) | This index | current | 2026-12-20 | Aum AI incident loop and Action Required inbox (#1201, #1199): what is built, privacy, founder actions |
 | [audits/537-first-sale-trace.md](audits/537-first-sale-trace.md) | commercial-release-gate.md | historical | 2026-12-15 | Sign-up to first receipt, pinned to `5c80c43` |
 | [audits/543-customer-support-trace.md](audits/543-customer-support-trace.md) | business-os.md | historical | 2026-12-15 | Customer history trace, pinned to `e7ae4a2` |
 | [audits/545-plan-to-budget-trace.md](audits/545-plan-to-budget-trace.md) | business-os.md | historical | 2026-12-15 | Plan to tasks and budgets trace, pinned to `e7ae4a2` |
