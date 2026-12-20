@@ -56,6 +56,12 @@ type Account struct {
 	// SecondFactorPending is set while a session waits for the person's
 	// authenticator code. Such a session opens no business page.
 	SecondFactorPending bool
+	// PlatformAdmin is set when the person's sign-in email is one of
+	// AumKeeper's own staff addresses (ADMIN_EMAILS). It is not a workspace
+	// role. It decides what a page offers and where someone with no
+	// business lands; every staff page still checks the address itself on
+	// each request.
+	PlatformAdmin bool
 }
 
 // NeedsTwoFactorSetup reports whether the business requires two-factor
