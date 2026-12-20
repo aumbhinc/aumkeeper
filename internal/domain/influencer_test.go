@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The Aum Influencer rename (#1196) changes how the person is named, never
 // the Specialist plan: its stored key, tier, name, price, interval and
@@ -36,5 +39,22 @@ func TestInfluencerTerminology(t *testing.T) {
 	}
 	if InfluencerTagline != "Influence through value creation." {
 		t.Fatalf("tagline = %q", InfluencerTagline)
+	}
+}
+
+// Founder-approved wording (#1196, 20 Dec 2026), keeping the #730
+// qualifiers: remote support is never offered as available on demand.
+func TestRemoteSupportLineNamesAumInfluencers(t *testing.T) {
+	const want = "Remote professional support from Aum Influencers"
+	if !strings.HasPrefix(RemoteSupportLine, want) {
+		t.Fatalf("RemoteSupportLine = %q, want it to start %q", RemoteSupportLine, want)
+	}
+	for _, need := range []string{"by request", "consent", "subject to availability"} {
+		if !strings.Contains(RemoteSupportLine, need) {
+			t.Errorf("RemoteSupportLine lacks %q", need)
+		}
+	}
+	if strings.Contains(strings.ToLower(RemoteSupportLine), "specialist") {
+		t.Error("RemoteSupportLine still says specialist")
 	}
 }

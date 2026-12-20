@@ -22,7 +22,7 @@ These need separate founder approval (#1196):
 
 - The Specialist plan: its name, the $690/week per-location price, its features, its Coming soon state and its ordering gate (#979).
 - Billing identifiers, the `plan` check constraint, Stripe price IDs, entitlements, contracts, invoices, receipts and historical records.
-- Legal terms and plan copy already shown or sent to customers, including the advance pricing notice (#1086, #1094) and `domain.RemoteSupportLine` ("Remote specialist help, by request…"), which is listed in the Intelligent plan's features. See [Open founder decisions](#open-founder-decisions).
+- Legal terms and copy already sent to customers, including advance pricing notices already issued (#1086, #1094). The notice text in `internal/lifecycle/pricing_notice.go` is not changed here; it changes only with #1094 and only for notices not yet issued.
 - Stored and internal identifiers for the role: database columns and values, JSON fields, Go names and routes. Renaming them would need a reviewed migration and gains nothing a customer can see. Two tests lock this: `TestInfluencerRenameLeavesSpecialistPlanUnchanged` (`internal/domain`) and `TestInfluencerKeepsStoredGrantIdentifiers` (`internal/aum`).
 - Authorization: grants, consent, the 30-day limit, tool opt-in (`Specialists: true`), tenant isolation and independent review are unchanged.
 - Historical founder orders and audit records. They keep the word they used; this page is the dated supersession note.
@@ -57,8 +57,9 @@ The role has no customer-facing screen on `main` today (grants are created throu
 | 2026-12-20 | Compatibility tests for the plan and stored identifiers | `internal/domain/influencer_test.go`, `internal/aum/influencer_test.go` |
 | 2026-12-20 | Role renamed in the roles and capability documents; plan wording kept | `roles.md`, `capability-register.md` |
 | 2026-12-20 | Grant doc comment names the Aum Influencer | `internal/aum/grants.go` |
+| 2026-12-20 | Approved remote support wording on the Billing page plan list | `internal/domain/subscription.go` (`RemoteSupportLine`), comments in `entitlement.go`, `plan_copy.go` |
 
-Not changed here, to avoid conflicts (Lifeline): `internal/aum/registry.go` (open PR #844), `AGENTS.md` (open PR #1194), the pricing notice (#1094), plan copy in #1095 and #979, and Connect (#1183). Each owner applies this glossary when their PR next changes that text.
+Not changed here, to avoid conflicts (Lifeline): `internal/aum/registry.go` (open PR #844), `AGENTS.md` (open PR #1194), the pricing notice (#1094), plan copy in #1095, #979 (also edits `subscription.go`; the one-line `RemoteSupportLine` change does not overlap its hunks), and Connect (#1183). Each owner applies this glossary when their PR next changes that text.
 
 ## Outside the repository
 
@@ -69,7 +70,8 @@ Not changed here, to avoid conflicts (Lifeline): `internal/aum/registry.go` (ope
 | Production site and emails | No customer-facing role text to change (see Inventory). Plan copy unchanged by design. |
 | Stakeholder communications | Founder-only (external communication). Drafts go to the founder; nothing is sent by agents. |
 
-## Open founder decisions
+## Founder decisions
 
-1. **Remote help wording.** `RemoteSupportLine` and the pricing notice say "remote specialist help". Should Intelligent's feature read "Remote help from an Aum Influencer, by request, with the owner's consent and subject to availability"? It is plan copy that customers may already have been sent, so it waits for approval.
-2. **Influencer module and Aum Impact Score.** Profiles, portfolios, reputation, earnings and the score are new product scope. Proposed roadmap: #1196 comment from engineering. Earnings and payouts would move money and need the founder's financial approval.
+1. **Remote support wording** (approved 20 Dec 2026): future customer-facing materials say "Remote professional support from Aum Influencers". The plan line keeps the #730 qualifiers: `domain.RemoteSupportLine` = "Remote professional support from Aum Influencers, by request, with the owner's consent and subject to availability" (test `TestRemoteSupportLineNamesAumInfluencers`). Previously issued pricing notices, agreements and records keep their original words.
+2. **Platform milestones** (approved 20 Dec 2026): the Aum Influencer platform is built in nine milestones, each its own issue: registration and verification, profiles and portfolios, discovery and matching, scoped assignments, owner-confirmed satisfaction, Aum Impact Score, reputation, earnings (needs separate financial approval), Aum AI recommendations. Influence is earned through contribution, never followers, popularity or paid rankings.
+3. **Stakeholder announcement:** not sent until the terminology and rollout are verified.

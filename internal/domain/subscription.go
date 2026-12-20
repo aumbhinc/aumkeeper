@@ -135,11 +135,14 @@ type PlanOption struct {
 	Includes    []string
 }
 
-// RemoteSupportLine is the one wording for remote specialist help wherever a
-// plan lists it (#730). There is no request or consent step in the product
-// yet, so it is never offered as something available on demand: the owner
-// asks, agrees to it, and it depends on a specialist being free.
-const RemoteSupportLine = "Remote specialist help, by request, with the owner's consent and subject to availability"
+// RemoteSupportLine is the one wording for remote professional support
+// wherever a plan lists it (#730). There is no request or consent step in
+// the product yet, so it is never offered as something available on demand:
+// the owner asks, agrees to it, and it depends on an Aum Influencer being
+// free. Wording approved by the founder on 20 Dec 2026 (#1196); it replaces
+// "Remote specialist help" in future materials only. Pricing notices
+// already issued keep the words they were sent with.
+const RemoteSupportLine = "Remote professional support from Aum Influencers, by request, with the owner's consent and subject to availability"
 
 // The three permanent plans (#639, #730) are Free, Intelligent and
 // Specialist. Free is every workspace's plan when it pays for nothing, so

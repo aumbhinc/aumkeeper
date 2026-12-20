@@ -17,7 +17,8 @@ const (
 	// TierFree: the manual business operating system, forever, at $0.
 	TierFree Tier = "free"
 	// TierIntelligent: Free plus Aum (the AI assistant), automation and
-	// remote specialist support with the owner's consent ($69/month).
+	// remote professional support from Aum Influencers with the owner's
+	// consent ($69/month).
 	TierIntelligent Tier = "intelligent"
 	// TierSpecialist: Intelligent plus an on-site specialist ($690/week).
 	TierSpecialist Tier = "specialist"
