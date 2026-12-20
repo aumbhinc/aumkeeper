@@ -52,7 +52,8 @@ grep -qi '^cache-control:.*no-store' "$page.h" && pass "store page is not cached
 # 2. Customers can see at least one product.
 products=$(grep -o "/shop/$slug/p/[0-9]*" "$page" | sort -u)
 asks=$(grep -o "/shop/$slug/ask?product=[0-9]*" "$page" | sort -u)
-carts=$(grep -c "/shop/$slug/cart" "$page" || true)
+# A quantity box appears only for items that can really be ordered now.
+carts=$(grep -c 'name="qty_' "$page" || true)
 if [ -n "$products$asks" ] || grep -q 'commerce-price' "$page"; then
   pass "store page shows products"
 else
@@ -89,7 +90,7 @@ fi
 
 # 5. Ordering: report what a customer can actually do.
 if [ "$carts" -gt 0 ]; then
-  pass "cart links present: some items can be ordered"
+  pass "$carts item(s) can be ordered now"
 else
   skip "no cart on the page: browsing and quotes only (expected without a pickup address and prices)"
 fi
@@ -102,6 +103,11 @@ c=$(code "$origin/shop/$missing")
 # 7. Tenant isolation: this store's products are not served under another shop.
 if [ -z "$other" ]; then
   skip "no other shop given, isolation check not run"
+elif [ "$other" = "$slug" ]; then
+  fail "the other shop must be a different store than $slug"
+elif [ "$(code "$origin/shop/$other")" != 200 ]; then
+  # A missing or private shop answers 404 to everything, which proves nothing.
+  fail "other shop $other is not a live store, so isolation can't be tested"
 elif [ -z "$products$asks" ]; then
   skip "no product ids to test isolation with"
 else
