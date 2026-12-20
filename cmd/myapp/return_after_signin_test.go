@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,9 +35,17 @@ func TestReturnAfterSignIn(t *testing.T) {
 	}
 	mailer := &captureMailer{}
 	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, mailer), false)
+	// Each sign-in comes from its own address, so the per-address sign-in
+	// limit (5 per 15 minutes) never interferes.
+	client := 0
 	send := func(method, path string, form url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, origin+path, strings.NewReader(form.Encode()))
-		req.RemoteAddr = "192.0.2.7:1234"
+		req.RemoteAddr = fmt.Sprintf("192.0.2.%d:1234", 10+client)
+		if method == http.MethodGet {
+			// A page opened in the browser, as from the email's link.
+			req.Header.Set("Sec-Fetch-Mode", "navigate")
+			req.Header.Set("Sec-Fetch-Dest", "document")
+		}
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Origin", origin)
@@ -63,8 +72,13 @@ func TestReturnAfterSignIn(t *testing.T) {
 	// where the sign-in link sent the person.
 	signIn := func(email string, extra ...*http.Cookie) (*http.Cookie, string) {
 		t.Helper()
+		client++
+		before := len(mailer.sent)
 		if rec := send(http.MethodPost, "/auth/start", url.Values{"email": {email}}, extra...); rec.Code != http.StatusSeeOther {
 			t.Fatalf("start: %d", rec.Code)
+		}
+		if len(mailer.sent) != before+1 {
+			t.Fatal("no new sign-in email was sent")
 		}
 		var token string
 		for _, w := range strings.Fields(mailer.sent[len(mailer.sent)-1].Body) {
@@ -112,14 +126,14 @@ func TestReturnAfterSignIn(t *testing.T) {
 	if _, dest := signIn(email); dest != "/dashboard" {
 		t.Fatalf("plain sign-in: %q, want /dashboard", dest)
 	}
-	// A forged cookie that points off the site is ignored.
-	for _, bad := range []string{"%2F%2Fevil.test%2Fx", "https%3A%2F%2Fevil.test", "%2Fauth%2Flogout"} {
-		if _, dest := signIn(email, &http.Cookie{Name: "aum_return", Value: bad}); dest != "/dashboard" {
-			t.Fatalf("forged return %q: %q, want /dashboard", bad, dest)
-		}
+	// A forged cookie that points off the site is ignored (more cases in
+	// api/handlers' TestReturnPath).
+	if _, dest := signIn(email, &http.Cookie{Name: "aum_return", Value: url.QueryEscape("/../\\evil.test")}); dest != "/dashboard" {
+		t.Fatalf("forged return: %q, want /dashboard", dest)
 	}
-	// A form post is never remembered.
-	if c := cookie(send(http.MethodPost, "/online-store", url.Values{"action": {"go-online"}}), "aum_return"); c != nil {
-		t.Fatal("a POST must not be remembered")
+	// A signed-out form post is sent to sign in but never remembered.
+	post := send(http.MethodPost, "/online-store", url.Values{"action": {"go-online"}})
+	if post.Header().Get("Location") != "/?err=signin" || cookie(post, "aum_return") != nil {
+		t.Fatalf("signed-out POST: %d %q, remembered=%v", post.Code, post.Header().Get("Location"), cookie(post, "aum_return") != nil)
 	}
 }

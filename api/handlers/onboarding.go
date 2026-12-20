@@ -289,6 +289,7 @@ func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: h.secureCookies(), SameSite: http.SameSiteLaxMode,
 	})
+	forgetReturn(w)
 	http.Redirect(w, r, "/?msg=signedout", http.StatusSeeOther)
 }
 
