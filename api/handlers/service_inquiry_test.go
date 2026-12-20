@@ -173,3 +173,24 @@ func TestInquiryHandlerRefusesCrossSitePosts(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+func TestInquiryAlertEmail(t *testing.T) {
+	m := composeInquiryAlert("owner@example.test", "https://aumkeeper.test",
+		repository.InquiryProduct{ID: 9, Name: "Window\nrepair", Variant: "Large"},
+		inquiryForm{Name: "Ana", Email: "ana@example.test", Phone: "555-010-0100", Message: "4x6 ft, cracked"})
+	if m.To != "owner@example.test" || m.ReplyTo != "ana@example.test" {
+		t.Fatalf("to %q reply-to %q", m.To, m.ReplyTo)
+	}
+	if strings.ContainsAny(m.Subject, "\r\n") || !strings.Contains(m.Subject, "New quote request: Window repair (Large)") {
+		t.Fatalf("subject %q", m.Subject)
+	}
+	for _, want := range []string{"Ana asked for a quote", "4x6 ft, cracked", "Phone: 555-010-0100", "Email: ana@example.test", "https://aumkeeper.test/online-store/inquiries", "Nothing was ordered or charged"} {
+		if !strings.Contains(m.Body, want) {
+			t.Errorf("alert missing %q", want)
+		}
+	}
+	// Phone only: no reply-to, so replies don't go to an empty address.
+	if m := composeInquiryAlert("o@example.test", "", repository.InquiryProduct{Name: "Repair"}, inquiryForm{Name: "Bo", Phone: "5550100100", Message: "x"}); m.ReplyTo != "" || strings.Contains(m.Body, "Email:") {
+		t.Fatalf("phone-only alert: %+v", m)
+	}
+}

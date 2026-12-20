@@ -8,11 +8,13 @@ package handlers
 // Nothing here emails the customer.
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	netmail "net/mail"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -127,7 +130,15 @@ func renderInquiry(w http.ResponseWriter, status int, view inquiryView) {
 // NewServiceInquiryHandler serves GET and POST /shop/{slug}/ask. enabled
 // and a signing key of at least 32 bytes are both needed to take requests.
 func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool) http.Handler {
+	return NewServiceInquiryHandlerWithAlerts(db, key, enabled, nil, "")
+}
+
+// NewServiceInquiryHandlerWithAlerts also emails the business about each
+// new request (#1198: an owner must not miss a customer). The request is
+// stored first, so a failed email loses nothing: it stays in the inbox.
+func NewServiceInquiryHandlerWithAlerts(db repository.CommerceDB, key []byte, enabled bool, mailer mail.Mailer, baseURL string) http.Handler {
 	key = append([]byte(nil), key...)
+	baseURL = strings.TrimRight(baseURL, "/")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -231,6 +242,9 @@ func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool
 		}
 		// Ids only: the customer's contact details stay out of logs.
 		log.Printf("service inquiry %d workspace=%d product=%d repeat=%t", inquiryID, store.WorkspaceID, product.ID, repeat)
+		if !repeat && mailer != nil {
+			go sendInquiryAlert(db, mailer, baseURL, store, product, view.Form, inquiryID)
+		}
 		view.Sent, view.Repeat = true, repeat
 		status := http.StatusCreated
 		if repeat {
@@ -305,4 +319,55 @@ func NewServiceInquiriesHandler(db repository.CommerceDB, loc *time.Location) ht
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "inquiries.html", view)
 	})
+}
+
+// inquiryAlertTimeout bounds the alert email, which runs after the customer
+// already has their answer.
+const inquiryAlertTimeout = 20 * time.Second
+
+// sendInquiryAlert emails the store's contact address, else its owner, about
+// a new quote request. Replies go to the customer's email when they gave one.
+// Logs carry ids only, never the customer's details.
+func sendInquiryAlert(db repository.CommerceDB, mailer mail.Mailer, baseURL string, store repository.Storefront, product repository.InquiryProduct, f inquiryForm, inquiryID int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), inquiryAlertTimeout)
+	defer cancel()
+	to, err := repository.InquiryAlertRecipient(ctx, db, store.WorkspaceID)
+	if err != nil || to == "" {
+		log.Printf("service inquiry %d alert: no recipient (workspace=%d)", inquiryID, store.WorkspaceID)
+		return
+	}
+	if err := mailer.Send(ctx, composeInquiryAlert(to, baseURL, product, f)); err != nil {
+		log.Printf("❌ service inquiry %d alert failed workspace=%d", inquiryID, store.WorkspaceID)
+		return
+	}
+	log.Printf("service inquiry %d alert sent workspace=%d", inquiryID, store.WorkspaceID)
+}
+
+// composeInquiryAlert is the owner's email. The customer's name and email
+// were checked for line breaks and form by inquiryProblems.
+func composeInquiryAlert(to, baseURL string, product repository.InquiryProduct, f inquiryForm) mail.Message {
+	about := product.Name
+	if product.Variant != "" {
+		about += " (" + product.Variant + ")"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s asked for a quote about %s.\n\n%s\n\n", f.Name, about, f.Message)
+	if f.Phone != "" {
+		fmt.Fprintf(&b, "Phone: %s\n", f.Phone)
+	}
+	if f.Email != "" {
+		fmt.Fprintf(&b, "Email: %s\n", f.Email)
+	}
+	fmt.Fprintf(&b, "\nNothing was ordered or charged. Reply to the customer, then mark the request answered:\n%s/online-store/inquiries\n", baseURL)
+	// The product name is the owner's own text; keep it on one line.
+	subject := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, "New quote request: "+about)
+	if r := []rune(subject); len(r) > 120 {
+		subject = string(r[:120])
+	}
+	return mail.Message{To: to, Subject: subject, ReplyTo: f.Email, Body: b.String()}
 }
