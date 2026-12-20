@@ -345,6 +345,19 @@ func paymentState(total, paid float64) (string, float64) {
 	}
 }
 
+// justSoldWindow is how long after a counter sale is committed its receipt
+// still counts as the sale's landing page.
+const justSoldWindow = 2 * time.Minute
+
+// justSold reports whether a receipt view is the moment a counter sale was
+// completed: paid in full, committed within justSoldWindow, and not a repeat
+// submit or a refund or void view. The browser also rings at most once per
+// order, so a reload does not ring again.
+func justSold(o domain.Order, state string, again, reversal bool, now time.Time) bool {
+	return o.Channel == domain.OrderChannelCounter && state == "paid" && !again && !reversal &&
+		len(o.Reversals) == 0 && !o.CreatedAt.IsZero() && now.Sub(o.CreatedAt) >= 0 && now.Sub(o.CreatedAt) < justSoldWindow
+}
+
 func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
 	h.receiptWithReversal(w, r, nil, "")
 }
@@ -429,6 +442,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
+	rc.JustSold = justSold(o, rc.PaymentState, rc.Again, rc.ReversalRecorded || quote != nil || reversalError != "", time.Now())
 	for _, p := range o.Payments {
 		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
 			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),

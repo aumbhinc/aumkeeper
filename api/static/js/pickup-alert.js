@@ -11,6 +11,7 @@
     const Audio = window.AudioContext || window.webkitAudioContext;
     const endpoint = "/dashboard/pickup-alert?summary=1&workspace=" + encodeURIComponent(panel.dataset.workspace);
     const preference = "aumkeeper.pickupSound." + panel.dataset.workspace;
+    const seenKey = "aumkeeper.pickupHeard." + panel.dataset.workspace;
     let audio, latest, timer;
     let enabled = true;
     try {
@@ -127,7 +128,16 @@
             if (count.textContent !== message) count.textContent = message;
             action.hidden = alert.open === 0;
             updateOrderBadges(alert.open, message);
-            const hasNewOrder = latest !== undefined && alert.latest > latest;
+            // The newest order this browser has already rung for, shared by
+            // every open dashboard tab (#1192 WP05): one ring per order, not
+            // one per tab, and an order that came in while the dashboard was
+            // closed or offline rings once when it opens again.
+            let heard = 0;
+            try { heard = Number(localStorage.getItem(seenKey)) || 0; } catch { /* this tab only */ }
+            const hasNewOrder = alert.latest > heard && (latest !== undefined ? alert.latest > latest : heard > 0);
+            if (alert.latest > heard) {
+                try { localStorage.setItem(seenKey, String(alert.latest)); } catch { /* this tab only */ }
+            }
             latest = alert.latest;
             if (enabled && hasNewOrder) pending = true;
             updateSound();
