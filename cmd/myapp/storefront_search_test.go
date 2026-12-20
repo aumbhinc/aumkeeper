@@ -48,7 +48,8 @@ func TestStorefrontSearchAndCartSummary(t *testing.T) {
 	shows := func(body string) string {
 		var got []string
 		for _, n := range []string{"Cold brew coffee", "Everything bagel", "Local honey 12 oz", "Oat milk 1 L"} {
-			if strings.Contains(body, ">"+n+"</h3>") {
+			// The name links to the product's own page (#1192 WP03).
+			if strings.Contains(body, ">"+n+"</a></h3>") || strings.Contains(body, ">"+n+"</h3>") {
 				got = append(got, n)
 			}
 		}
