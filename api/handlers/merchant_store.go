@@ -141,27 +141,56 @@ var onlineStoreNotices = map[string]string{
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
+// storeLinkHosts are the hosts an owner's own store link can be on. A link
+// to any other site is refused rather than mined for a name (#1191).
+func storeLinkHosts(shopDomain string) []string {
+	hosts := []string{"aumkeeper.com"}
+	if d := strings.ToLower(strings.Trim(shopDomain, ". ")); d != "" && d != "aumkeeper.com" {
+		hosts = append(hosts, d)
+	}
+	return hosts
+}
+
+// errForeignStoreLink is returned for a link to a site that is not ours.
+var errForeignStoreLink = errors.New("store link is on another site")
+
 // normalizeStoreSlug turns what an owner types in the web address box into
 // the store's identifier. Owners often type or paste their whole link
-// ("www.aumkeeper.com/kramersglass", "https://x.shop.example/shop/x/"), which
-// the browser used to refuse without saying why (#1188). The identifier is
-// the last part of the path; with no path it is the input itself. Spaces and
-// underscores become hyphens. The result is still checked by
-// storeDetailsProblem.
-func normalizeStoreSlug(in string) string {
+// ("www.aumkeeper.com/kramersglass", "https://aumkeeper.com/shop/KramerGlass",
+// "kramerglass.shop.example"), which the browser used to refuse with only
+// "Please match the requested format" (#1188, #1191). From a link on one of
+// hosts it keeps the last part of the path, or with no path the store's own
+// subdomain. Spaces and underscores become hyphens. The result is still
+// checked by storeDetailsProblem; leading or trailing hyphens are left for it
+// to refuse.
+func normalizeStoreSlug(in string, hosts []string) (string, error) {
 	s := strings.ToLower(strings.TrimSpace(in))
-	for _, p := range []string{"https://", "http://"} {
-		s = strings.TrimPrefix(s, p)
-	}
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		s = s[:i]
 	}
 	s = strings.Trim(s, "/")
-	if i := strings.LastIndex(s, "/"); i >= 0 {
-		s = s[i+1:]
+	host, path, hasPath := strings.Cut(s, "/")
+	if hasPath || strings.Contains(host, ".") {
+		host, _, _ = strings.Cut(host, ":")
+		host = strings.TrimPrefix(host, "www.")
+		sub, trusted := "", false
+		for _, h := range hosts {
+			if host == h {
+				trusted = true
+			} else if strings.HasSuffix(host, "."+h) {
+				trusted, sub = true, strings.TrimSuffix(host, "."+h)
+			}
+		}
+		if !trusted {
+			return strings.NewReplacer(" ", "-", "_", "-").Replace(s), errForeignStoreLink
+		}
+		s = sub
+		if path = strings.Trim(path, "/"); path != "" {
+			s = path[strings.LastIndex(path, "/")+1:]
+		}
 	}
-	// Leading or trailing hyphens are left for validation to refuse.
-	return strings.NewReplacer(" ", "-", "_", "-").Replace(s)
+	return strings.NewReplacer(" ", "-", "_", "-").Replace(s), nil
 }
 
 // reservedStoreSlugs match the storefronts table's CHECK constraint.
@@ -297,9 +326,19 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				PickupAddress:       strings.TrimSpace(r.PostForm.Get("pickup-address")),
 				ArrivalInstructions: strings.TrimSpace(r.PostForm.Get("arrival-instructions")),
 			}
-			s.Slug = normalizeStoreSlug(s.Slug)
+			typedSlug := s.Slug
+			slug, slugErr := normalizeStoreSlug(s.Slug, storeLinkHosts(shopDomain))
+			s.Slug = slug
 			showError := func(status int, message string) {
+				// Keep what the owner typed in the box, so nothing is lost.
+				if slugErr != nil {
+					s.Slug = typedSlug
+				}
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
+			}
+			if slugErr != nil {
+				showError(http.StatusBadRequest, "That link is to another website. Enter just your store's name, for example kramerglass.")
+				return
 			}
 			if msg := storeDetailsProblem(s); msg != "" {
 				showError(http.StatusBadRequest, msg)

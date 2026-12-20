@@ -224,6 +224,17 @@ document.querySelectorAll("button[data-confirm]").forEach(function (b) {
     });
 });
 var slug = document.getElementById("store-slug"), preview = document.getElementById("store-url-preview");
+// A new store gets a web address suggested from its name until the owner
+// types one (#1192 WP02). The server still checks it and keeps it unique.
+var storeName = slug && slug.form && slug.form.querySelector('input[name="name"]');
+if (slug && storeName && !slug.value) {
+    var suggest = function () {
+        slug.value = storeName.value.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/, "");
+        slug.dispatchEvent(new Event("input"));
+    };
+    storeName.addEventListener("input", suggest);
+    slug.addEventListener("input", function (e) { if (e.isTrusted) storeName.removeEventListener("input", suggest); });
+}
 if (slug && preview) {
     slug.addEventListener("input", function () {
         // Same rule as normalizeStoreSlug on the server (#1188).
