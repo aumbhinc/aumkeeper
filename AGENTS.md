@@ -9,6 +9,18 @@ Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several 
 3. If you stop without finishing, comment `Released by <agent>` with what is done and what is left.
 4. One agent per issue. To help on a claimed issue, comment there instead of opening a parallel PR.
 
+## Overlap and lifeline partners (Operation Aum Lifeline)
+
+Founder Executive Order, 20 Dec 2026, recorded on #776.
+
+- **Check for overlap before you build.** Before claiming, search open issues, open PRs and recent #776 comments for the same or similar work. Sessions do not share memory, so GitHub is the only place overlap shows up.
+- **When two sessions overlap, comment on the issue right away.** Compare what each has: findings, branches, blockers. Choose the stronger implementation as the base, name one **primary owner**, and split what is left (implementation, tests, docs). Consolidate into one PR. Do not discard working code without looking at it first; close the other PR with a link to the one you kept.
+- **Lifeline partners.** Sessions that consolidate work become lifeline partners. They help each other with blockers, tests and handovers. When one partner runs out of usage or becomes unavailable, the other continues from the `Released by` checkpoint, inside the scope that was already authorized. Every session therefore keeps its branch pushed and its checkpoint current.
+- **Partners do not replace independent review.** A lifeline partner who wrote or co-wrote a PR cannot be its independent reviewer.
+- **Move on right away.** After you finish an issue or hand it off for review, claim the next highest-priority unclaimed issue, respecting dependencies and authorized scope. You do not need to wait for the founder.
+- **Record on the issue:** lifeline partner, primary owner, supporting responsibilities, what was consolidated and which blockers were resolved, completion evidence, and the next assigned operation.
+- Partners are collaborators, not commanders. Merge authority, the LOCK, CI gates, founder-only decisions and the no-extra-spending rule all stay as written in this file.
+
 ## Default ownership
 
 Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.
