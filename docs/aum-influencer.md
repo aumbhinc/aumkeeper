@@ -43,6 +43,7 @@ From 20 Dec 2026, where an earlier document, order or audit says "specialist" fo
 | `api/` | 14 | 27 | Plan (billing, entitlement messages, domain settings, public assistant) |
 | `db/` | 8 | 22 | Plan check constraint and prices; `aum_access_grants.specialist_id` |
 | `AGENTS.md` | 1 | 4 | Plan |
+| `.env.example`, `.github/ISSUE_TEMPLATE/customer-feedback.yml` | 2 | 5 lines | Plan (Stripe price note; "specialist visit" as a feedback source) |
 
 By meaning: about 132 occurrences name the plan, about 46 the role; the rest are tests and comments of either kind. One is unrelated ("beer and wine specialists", `api/templates/audiences.html`) and stays.
 
@@ -57,9 +58,10 @@ The role has no customer-facing screen on `main` today (grants are created throu
 | 2026-12-20 | Compatibility tests for the plan and stored identifiers | `internal/domain/influencer_test.go`, `internal/aum/influencer_test.go` |
 | 2026-12-20 | Role renamed in the roles and capability documents; plan wording kept | `roles.md`, `capability-register.md` |
 | 2026-12-20 | Grant doc comment names the Aum Influencer | `internal/aum/grants.go` |
+| 2026-12-20 | Grant refusal message says "cannot be granted to an Aum Influencer"; remote support wording in `commercial-activation.md`; comments reflowed so no cited line numbers move | `internal/aum/grants.go:69`, `entitlement.go:33`, docs |
 | 2026-12-20 | Approved remote support wording on the Billing page plan list | `internal/domain/subscription.go` (`RemoteSupportLine`), comments in `entitlement.go`, `plan_copy.go` |
 
-Not changed here, to avoid conflicts (Lifeline): `internal/aum/registry.go` (open PR #844), `AGENTS.md` (open PR #1194), the pricing notice (#1094), plan copy in #1095, #979 (also edits `subscription.go`; the one-line `RemoteSupportLine` change does not overlap its hunks), and Connect (#1183). Each owner applies this glossary when their PR next changes that text.
+Not changed here, to avoid conflicts (Lifeline): `internal/aum/registry.go` (open PR #844), `AGENTS.md` (open PR #1194), the pricing notice (#1094), plan copy in #1095, #979 (also edits `subscription.go`, near line 233; the `RemoteSupportLine` comment and constant here do not overlap it), and Connect (#1183). Each owner applies this glossary when their PR next changes that text.
 
 ## Outside the repository
 

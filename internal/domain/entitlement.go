@@ -17,8 +17,7 @@ const (
 	// TierFree: the manual business operating system, forever, at $0.
 	TierFree Tier = "free"
 	// TierIntelligent: Free plus Aum (the AI assistant), automation and
-	// remote professional support from Aum Influencers with the owner's
-	// consent ($69/month).
+	// remote support from Aum Influencers with the owner's consent ($69/month).
 	TierIntelligent Tier = "intelligent"
 	// TierSpecialist: Intelligent plus an on-site specialist ($690/week).
 	TierSpecialist Tier = "specialist"
@@ -30,7 +29,7 @@ type Feature string
 const (
 	FeatureAum           Feature = "aum"            // the in-app AI assistant
 	FeatureAutomation    Feature = "automation"     // automated follow-ups and routines
-	FeatureRemoteSupport Feature = "remote_support" // specialist help from afar, with consent
+	FeatureRemoteSupport Feature = "remote_support" // Aum Influencer help from afar, with consent
 	FeatureOnSite        Feature = "on_site"        // a specialist at the business
 )
 

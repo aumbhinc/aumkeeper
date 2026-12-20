@@ -135,13 +135,10 @@ type PlanOption struct {
 	Includes    []string
 }
 
-// RemoteSupportLine is the one wording for remote professional support
-// wherever a plan lists it (#730). There is no request or consent step in
-// the product yet, so it is never offered as something available on demand:
-// the owner asks, agrees to it, and it depends on an Aum Influencer being
-// free. Wording approved by the founder on 20 Dec 2026 (#1196); it replaces
-// "Remote specialist help" in future materials only. Pricing notices
-// already issued keep the words they were sent with.
+// RemoteSupportLine is the one wording for remote support wherever a plan
+// lists it (#730, founder wording 20 Dec 2026, #1196; issued notices keep
+// theirs). Never offered on demand: the owner asks, agrees to it, and it
+// depends on an Aum Influencer being free.
 const RemoteSupportLine = "Remote professional support from Aum Influencers, by request, with the owner's consent and subject to availability"
 
 // The three permanent plans (#639, #730) are Free, Intelligent and
