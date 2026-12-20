@@ -87,10 +87,10 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 
 ## Customer-facing work (lessons from Operation Jared, #1198)
 
-Each rule below comes from a mistake made on 20 Dec 2026.
+Each rule below comes from a mistake made on 20 Dec 2026. The full record, including what was delivered and the limits met, is the founding entry of [docs/big-cat-history.md](docs/big-cat-history.md); start there.
 
-- **Tell a customer only what is deployed.** Instructions, emails and page text describe the production code as it is now, never an open PR. Check the page they will see first. For a store, run `scripts/storefront-acceptance.sh` ([docs/deploy-smoke.md](docs/deploy-smoke.md), "Checking a customer's store"). *Why:* a checkpoint told Jared to add a pickup address and tick Pickup, and two open PRs made that wrong within 30 minutes.
-- **One voice per customer.** One session owns each customer's status comment (Jared: #1198). Founder and customer instructions come only from it. If you find a better path, post it there; don't post a parallel set of steps. *Why:* three sessions posted different steps for Jared within an hour.
+- **Tell a customer only what is deployed.** Instructions, emails and page text describe the production code as it is now, never an open PR. Check the page they will see first. For a store, run `scripts/storefront-acceptance.sh` ([docs/deploy-smoke.md](docs/deploy-smoke.md), "Checking a customer's store"). *Why:* a checkpoint told the first user to add a pickup address and tick Pickup, and two open PRs made that wrong within 30 minutes.
+- **One voice per customer.** One session owns each customer's status comment (first user: #1198). Founder and customer instructions come only from it. If you find a better path, post it there; don't post a parallel set of steps. *Why:* three sessions posted different steps for the first user within an hour.
 - **Don't hard-code a name that is changing.** Before customer text names a button, label or step, check whether an open PR renames it. If one does, word the text so it reads right either way. *Why:* the branded 404 page (#1208) told owners to tap *Put my store live*, a button #1207 renames to *Go online*.
 - **One merge executor per train.** When several sessions are delivering one customer outcome, name one LOCK holder for the whole train on #776. The others review. Before taking the LOCK, re-read the last #776 comments. *Why:* three sessions tried to merge #1202 within six minutes.
 - **Delivered means verified by a customer-eye check,** not merged or deployed: the public page signed out, the action a customer takes, and what the owner receives. Report SKIPs and limits plainly.
