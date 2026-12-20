@@ -47,7 +47,7 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 			prospectPage(w, influencerTmpl, map[string]any{
 				"Registered": registered, "Inf": inf, "Now": time.Now(), "Msg": r.URL.Query().Get("msg"),
 				"Classes": domain.Classifications, "Kinds": domain.CredentialKinds,
-				"Max": domain.MaxCredentials, "Name": domain.InfluencerName, "Tagline": domain.InfluencerTagline,
+				"Max": domain.MaxCredentials, "Name": "Aum Influencer", "Tagline": "Influence through value creation.", // domain.InfluencerName/Tagline once #1200 lands
 			})
 			return
 		}
