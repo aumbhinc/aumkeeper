@@ -55,6 +55,9 @@ func TestSuccessPage(t *testing.T) {
 			t.Errorf("page missing %q", want)
 		}
 	}
+	if strings.Count(body, `href="mailto:`) != 0 {
+		t.Error("no owner email, so no draft link")
+	}
 	if strings.Contains(body, "Glass <Shop>") {
 		t.Error("business name not escaped")
 	}
@@ -74,5 +77,19 @@ func TestSuccessPage(t *testing.T) {
 	h.success(w, httptest.NewRequest(http.MethodGet, "/admin/success", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unwired: got %d", w.Code)
+	}
+}
+
+func TestSuccessCardDraftsAnEmailOnlyWhenStuck(t *testing.T) {
+	now := time.Now()
+	stuck := success.Classify(success.Signals{WorkspaceID: 1, Name: "Glass", OwnerEmail: "owner@example.test",
+		CreatedAt: now.Add(-10 * 24 * time.Hour)}, now)
+	card := successCard(stuck, now, time.UTC)
+	if !strings.Contains(card, `href="mailto:owner@example.test?subject=Your%20AumKeeper%20store`) || !strings.Contains(card, "no%20products%20yet") {
+		t.Fatalf("stuck card: %s", card)
+	}
+	fresh := success.Classify(success.Signals{WorkspaceID: 2, Name: "New", OwnerEmail: "new@example.test", CreatedAt: now}, now)
+	if strings.Contains(successCard(fresh, now, time.UTC), "mailto:") {
+		t.Fatal("a business that is moving gets no draft")
 	}
 }

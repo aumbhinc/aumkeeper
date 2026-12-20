@@ -203,6 +203,42 @@ func obstacle(c Customer) (string, string) {
 	return "", ""
 }
 
+// OwnerDraft is a short email to the business owner about its blocker, for
+// the founder to review and send from their own mail app. It is never sent
+// automatically. ok is false when there is nothing to ask the owner to do.
+func OwnerDraft(c Customer) (subject, body string, ok bool) {
+	var problem, step string
+	s := c.Signals
+	switch {
+	case s.PlanPastDue:
+		problem, step = "your AumKeeper plan payment is overdue", "let me know a good time to settle it, or if anything about the plan isn't working for you"
+	case s.OrdersWaiting > 0:
+		problem, step = "you have "+plural(s.OrdersWaiting, "online order")+" waiting for more than a day", "open Orders in AumKeeper and mark each one ready, or cancel it, so your customers know where they stand"
+	case c.Stage == Prepared:
+		return "", "", false
+	case s.StoreEnabled && s.PublishedCount == 0:
+		problem, step = "your online store is on but has nothing for sale yet", "open a product, set its online price and tick Show in online store"
+	case s.PublishedCount > 0 && s.OrderableCount == 0:
+		problem, step = "customers can see your items online but can't order or ask about them yet", "open a product and turn on pickup, or tick Customers can ask for a quote if it's a service"
+	case c.Stage == Registered:
+		problem, step = "your business is set up but has no products yet", "add your first product or service with a price; it takes about a minute"
+	case c.Stage == Product:
+		problem, step = "your products aren't online yet", "open a product and tick Show in online store"
+	case c.Stage == Online:
+		problem, step = "your online store is still switched off", "open Online store, choose your web address and turn the store on"
+	case c.Stage == Live:
+		problem, step = "your store is live and ready for its first customer", "share your store link with a few regular customers"
+	case c.Stage == FirstOrder:
+		problem, step = "you have your first online order", "when the customer collects and pays, mark it fulfilled so it counts as a sale"
+	default:
+		return "", "", false
+	}
+	subject = "Your AumKeeper store: one next step"
+	body = "Hi,\n\nI noticed " + problem + ". The quickest next step: " + step + ".\n\n" +
+		"Reply to this email or call me and I'll help you do it.\n\nThank you,\nAumKeeper"
+	return subject, body, true
+}
+
 // Sort puts businesses that need a person first, then stalled ones (idle
 // longest first), then the rest, newest progress first.
 func Sort(list []Customer) {

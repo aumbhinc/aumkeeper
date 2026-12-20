@@ -161,3 +161,27 @@ func TestAgo(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerDraft(t *testing.T) {
+	s := base()
+	s.OrdersWaiting = 2
+	subject, body, ok := OwnerDraft(Classify(s, now))
+	if !ok || subject == "" || !strings.Contains(body, "2 online orders waiting") || !strings.Contains(body, "mark each one ready") {
+		t.Fatalf("waiting orders draft: %q", body)
+	}
+	svc := base()
+	svc.PublishedCount, svc.StoreEnabled = 1, true
+	if _, body, _ := OwnerDraft(Classify(svc, now)); !strings.Contains(body, "Customers can ask for a quote") {
+		t.Fatalf("service draft: %q", body)
+	}
+	u := base()
+	u.Unclaimed = true
+	if _, _, ok := OwnerDraft(Classify(u, now)); ok {
+		t.Fatal("a prepared workspace has no owner to write to")
+	}
+	p := base()
+	p.PlanActive = true
+	if _, _, ok := OwnerDraft(Classify(p, now)); ok {
+		t.Fatal("a paying business with no blocker gets no draft")
+	}
+}

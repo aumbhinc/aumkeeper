@@ -5,6 +5,7 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -137,6 +138,12 @@ func successCard(c success.Customer, now time.Time, loc *time.Location) string {
 	}
 	if c.Next != "" {
 		fmt.Fprintf(&b, `<p class="next">Next: %s</p>`, html.EscapeString(c.Next))
+	}
+	// A draft for the founder to review and send from their own mail app.
+	// Nothing is sent from here.
+	if subject, body, ok := success.OwnerDraft(c); ok && c.OwnerEmail != "" && (c.NeedsPerson || c.Stalled) {
+		href := "mailto:" + url.PathEscape(c.OwnerEmail) + "?subject=" + url.PathEscape(subject) + "&body=" + url.PathEscape(body)
+		fmt.Fprintf(&b, `<a href="%s">Email the owner a draft about this</a>`, html.EscapeString(href))
 	}
 	b.WriteString("</section>\n")
 	return b.String()
