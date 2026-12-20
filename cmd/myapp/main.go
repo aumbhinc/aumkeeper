@@ -577,7 +577,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled)))
+		// The store's own signed-in owner also sees "Edit my website" (#1223).
+		var ownerCheck handlers.StoreOwnerCheck
+		if onboardingService != nil {
+			ownerCheck = storeOwnerCheck(onboardingService)
+		}
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
 		// A product's own page, the link owners share (#1192 WP03).
 		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
 		// One catalog page asks for up to 100 pictures, so they have their
