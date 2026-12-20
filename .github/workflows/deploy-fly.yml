@@ -23,6 +23,10 @@ on:
         description: Machines to keep running in the app process group
         type: number
         default: 2
+      region:
+        description: Fly region for those machines; must match primary_region in fly-config
+        type: string
+        default: dfw
       drill:
         description: Fail the smoke check on purpose to rehearse a rollback (refused for production)
         type: boolean
@@ -185,7 +189,9 @@ jobs:
       - name: Keep machines running
         if: steps.deploy.outcome == 'success'
         # No-op when enough already run; creates the missing ones otherwise.
-        run: flyctl scale count ${{ inputs.machines }} --process-group app --region dfw --yes --config "$FLY_CONFIG"
+        env:
+          REGION: ${{ inputs.region }}
+        run: flyctl scale count ${{ inputs.machines }} --process-group app --region "$REGION" --yes --config "$FLY_CONFIG"
 
       - name: Report requests during the deploy
         if: always()

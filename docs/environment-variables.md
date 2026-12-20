@@ -16,8 +16,8 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | `APP_TIMEZONE` | `internal/config/timezone.go:16` | IANA time zone that splits timesheet days and drives business-day logic | `America/Chicago`; an unknown name also falls back to it | no |
 | `SUPPORT_EMAIL` | `api/templates.go:121` | Support address shown on public pages | Falls back to `SALES_EMAIL` | no |
 | `SUPPORT_REPLY_TIME` | `api/templates.go:60` | Promised reply time shown with the support address, for example a phrase | The promise is left out | no |
-| `SALES_EMAIL` | `cmd/myapp/main.go:1223` | Receives an email for each in-person plan order; also the fallback for `SUPPORT_EMAIL` and `FEEDBACK_EMAIL` | No order email; fallbacks resolve to empty | no |
-| `ADMIN_EMAILS` | `cmd/myapp/main.go:1224` | Comma-separated sign-in emails of AumKeeper staff (platform admins): admin pages, in-person order activation, feedback inbox; also the fallback for `ALERT_EMAILS`. See [roles.md](roles.md) | Nobody is a platform admin | no |
+| `SALES_EMAIL` | `cmd/myapp/main.go:1248` | Receives an email for each in-person plan order; also the fallback for `SUPPORT_EMAIL` and `FEEDBACK_EMAIL` | No order email; fallbacks resolve to empty | no |
+| `ADMIN_EMAILS` | `cmd/myapp/main.go:1253` | Comma-separated sign-in emails of AumKeeper staff (platform admins): admin pages, customer stores, in-person order activation, pricing notice, feedback inbox; also the fallback for `ALERT_EMAILS`. The account needs no business. `/admin` shows how many addresses are set, never which. To change who is an administrator, follow [roles.md](roles.md#changing-the-platform-administrator) | Nobody is a platform admin | no |
 | `FEEDBACK_EMAIL` | `cmd/myapp/main.go:403` | Inbox for in-app feedback | Falls back to `SALES_EMAIL` | no |
 | `GOOGLE_ADS_TAG_ID` | `internal/adtag/adtag.go:23` | Google Ads tag id for public pages | No tag is loaded; a value that does not match the id pattern is treated as unset | no |
 | `GOOGLE_ADS_SIGNUP_LABEL` | `internal/adtag/adtag.go:31` | Conversion label for sign-ups | No conversion is reported; a malformed value is treated as unset | no |

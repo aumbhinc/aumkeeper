@@ -169,6 +169,9 @@ type RenderData struct {
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
 	BillingAdmin BillingAdminView
+
+	// PricingNotice is the view model for AumKeeper staff's pricing notice page.
+	PricingNotice PricingNoticeView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
@@ -796,6 +799,48 @@ type BillingAdminView struct {
 	Orders []BillingOrder
 }
 
+// PricingNoticeView is AumKeeper staff's pricing notice page (#145): the
+// notice status, readiness yes/no answers, the activation preview counts and
+// the businesses a notice can be sent to. It never carries a configured
+// address, only whether one is set.
+type PricingNoticeView struct {
+	Notice string
+	Error  string
+
+	EarlyAccess bool
+	NoticeDays  int
+	// MayEndOn is the day early access may end on or after, "" when no
+	// notice has been sent.
+	MayEndOn string
+
+	SalesAddressSet      bool
+	AdminAddresses       int
+	MailConfigured       bool
+	CardCheckoutOff      bool
+	SpecialistComingSoon bool
+
+	PreviewLoaded                                                   bool
+	TotalBusinesses, OnPaidPlan, InPersonPastGrace, InComplimentary int
+	OnFree, TrialEndingEmails, TrialEndedEmails                     int
+	OrdersWaiting, OrdersActivated                                  int
+
+	Businesses []PricingNoticeRow
+}
+
+// PricingNoticeRow is one business on the pricing notice page.
+type PricingNoticeRow struct {
+	ID        int
+	Name      string
+	Created   string
+	Creator   string
+	Unclaimed bool
+	// Sent reads "Notice sent Dec 18, 2026; pricing starts Jan 1, 2027"
+	// once the notice went out.
+	Sent string
+	// CanSelect is true when a notice can still be sent to this business.
+	CanSelect bool
+}
+
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
 	// RepeatNotes explain a sale filled from an earlier order.
@@ -1222,6 +1267,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
+	// links to the staff pages. The pages check the address themselves.
+	PlatformAdmin bool
 	Email         string
 	FirstName     string
 	WorkspaceName string
@@ -1266,6 +1314,9 @@ type TwoFactorView struct {
 	// its current value.
 	IsOwner, BusinessRequires bool
 	BusinessName              string
+	// NoBusiness is a platform admin with no business of their own (#1118):
+	// the page links back to the staff pages, not a dashboard.
+	NoBusiness bool
 	// TriesLeft is shown on the sign-in code page after a wrong code.
 	TriesLeft int
 }
@@ -1285,6 +1336,9 @@ type AuthView struct {
 	Resent bool
 	// UserEmail is the signed-in user's address.
 	UserEmail string
+	// PlatformAdmin is set on workspace setup for AumKeeper staff, who are
+	// pointed to the staff pages instead (#889).
+	PlatformAdmin bool
 
 	Workspace WorkspaceForm
 	// Choices for the workspace setup selects.

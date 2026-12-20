@@ -13,7 +13,7 @@
 {{ template "auth_nav" . }}
 {{ $v := .TwoFactor }}
 <main class="page wide">
-    <a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>
+    {{ if $v.NoBusiness }}<a class="back-link" href="/admin">{{ icon "back" }}Platform admin</a>{{ else }}<a class="back-link" href="/dashboard">{{ icon "back" }}Dashboard</a>{{ end }}
     {{ with $v.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with $v.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 

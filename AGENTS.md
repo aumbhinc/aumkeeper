@@ -17,7 +17,17 @@ The owner (aumbhinc) can reassign anything. Owner-action issues are decided by t
 
 ## Merge authority
 
-Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and the usual merge executor.
+Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander. Since the Merge Authority Amendment below (18 Dec 2026), Fable keeps overall command and coordination but no longer has exclusive merge authority.
+
+- **Merge Authority Amendment** (founder, 18 Dec 2026, 14:33 CT, recorded on #776; effective on the founder's communication). Fable, Claude Pro, Opus and Duet are each authorized to merge qualified pull requests, on these conditions:
+  - Only one session holds the merge-and-deploy LOCK at any given time.
+  - All required CI checks must pass.
+  - Independent review is mandatory: a session other than the PR's author reviews it at its exact head.
+  - Production health is verified after the deploy.
+  - The LOCK is released immediately after that verification.
+  - Financial, destructive and commercially sensitive changes stay subject to the existing founder approval requirements.
+
+  "Merge executor" below means whichever of these sessions holds the LOCK.
 
 - The merge executor merges an eligible PR without asking the founder. A PR is eligible once required CI passes, along with any security, financial integrity or other review gates that apply to it. Failing checks are fixed, never bypassed; branch protection stays on.
 - After each merge, the merge executor checks that the production deploy succeeded (smoke check, #613) and rolls back if it failed.
@@ -25,7 +35,7 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - The founder's own session may also merge and deploy its work when all required gates pass (16 Dec 2026).
 - **Custom domains (D08, Operation Aum Domain)** (Founder Executive Orders 018 and 019, 17 Dec 2026): the Claude Pro session holds independent engineering, integration and deployment authority for the custom domain work only (epic #1061), under the same gates, until that work is finished, blocked or handed back on #776. Fable commands everything else. Neither changes the other's work or starts a conflicting deploy.
 - **One lock** (Founder Executive Order 019, recorded on #776, 05:07Z 18 Dec 2026). Only one session integrates and deploys at a time. Post `LOCK` on #776 before a merge to `main` and `UNLOCK` when the production check is logged.
-- Every other session opens PRs and leaves the merge to the merge executor.
+- Any other session opens PRs and leaves the merge to a session with merge authority.
 - Log each merge, CI result and production check on #776.
 
 ## Sessions and usage (Claude Pro)
@@ -36,18 +46,18 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - ChatGPT handles oversight, audits and strategic planning.
 - Before usage runs out, push the WIP branch and post a `Released by` checkpoint.
 - **From the handover on** (Founder Executive Order 016, #1048): Session 0 is the handover, Session 1 is Product Command, and from Session 2 on each session works one identified issue. New work starts from a real user's problem, a problem observed at a business or a verified defect, filed with the feedback form; security, reliability and infrastructure work is always in scope. See `docs/clean-dawn-handover.md`.
-- **Environments** (Order 016): development, staging and production stay apart. Do not create demonstration or test stores in production. The stores now in production are development stores, not customers, and none is removed except by `docs/clean-slate.md`.
+- **Environments** (Order 016): development, staging and production stay apart. Do not create demonstration or test stores in production. The stores now in production are development stores, not customers, except Picayune G Mart and any other legitimate business: their data is preserved, and no business is removed to avoid notifying it (Founder Executive Order 021). Nothing is removed except by `docs/clean-slate.md`.
 
 ## Pricing and billing
 
-Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision on #690, 16 Dec 2026; "per location" confirmed by Founder Executive Order 019, 17 Dec 2026 CT; see the plan table in `docs/production-configuration.md`). No plan can be ordered while early access is on (`EarlyAccess`, a code constant in `internal/domain/early_access.go`): new orders and checkouts are refused (`api/handlers/billing.go:103`), and Specialist also stays Coming soon (`SpecialistComingSoon`). The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
+Official plans (#690): Free $0, Intelligent $69/month from the first paid period, Specialist $690/week per location (founder decision on #690, 16 Dec 2026; "per location" confirmed by Founder Executive Order 019, 17 Dec 2026 CT; see the plan table in `docs/production-configuration.md`). No plan can be ordered while early access is on (`EarlyAccess`, a code constant in `internal/domain/early_access.go`): new orders and checkouts are refused (`api/handlers/billing.go:103`), and Specialist also stays Coming soon (`SpecialistComingSoon`). Ending early access is conditionally authorized (Founder Executive Order 021, 18 Dec 2026): the switch, #1082, is merged only when the conditions in `docs/commercial-activation.md` are evidenced on #776. Specialist ordering needs its own authorization. The earlier launch offer is retired for new orders; existing purchases keep their terms. Invoicing and payment recording stay manual. Automated Stripe billing stays off until the founder authorizes it.
 
 ## Branches and PRs
 
 - Branch names: `claude/<issue>-<slug>` or `chatgpt/<issue>-<slug>`.
 - Keep PRs small: one issue, or one tightly related bundle. Put `Closes #N` in the description.
 - Before pushing, merge or rebase the latest `main`. Never force-push a branch another agent pushed to.
-- Never push to `main` directly. Merging to `main` deploys to production; only the merge executor merges (see Merge authority).
+- Never push to `main` directly. Merging to `main` deploys to production; only a session with merge authority that holds the LOCK merges (see Merge authority).
 - Do not edit files another open PR is changing unless the change is needed; if it is, say so in both PRs.
 
 ## Checks before every push

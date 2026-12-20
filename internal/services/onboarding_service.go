@@ -154,10 +154,29 @@ type OnboardingService struct {
 	mail   mailer.Mailer
 	now    func() time.Time
 	random func([]byte) (int, error)
+	// platformAdmin reports whether an email is AumKeeper staff
+	// (ADMIN_EMAILS). Nil: nobody is.
+	platformAdmin func(email string) bool
 }
 
 func NewOnboardingService(repo repository.AccountRepository, m mailer.Mailer) *OnboardingService {
 	return &OnboardingService{repo: repo, mail: m, now: time.Now, random: rand.Read}
+}
+
+// WithPlatformAdmins marks every account whose sign-in email isAdmin
+// accepts as AumKeeper staff (Account.PlatformAdmin). Pass the same check
+// the staff pages use, so the two can never disagree.
+func (s *OnboardingService) WithPlatformAdmins(isAdmin func(email string) bool) *OnboardingService {
+	s.platformAdmin = isAdmin
+	return s
+}
+
+// staff sets Account.PlatformAdmin from the person's sign-in email. A PIN
+// sign-in on a store device has no email and is never staff.
+func (s *OnboardingService) staff(acct domain.Account) domain.Account {
+	acct.PlatformAdmin = s.platformAdmin != nil && acct.User.Email != "" &&
+		!acct.IsStore() && s.platformAdmin(acct.User.Email)
+	return acct
 }
 
 // NormalizeEmail trims and lower-cases an address and checks it is a bare
@@ -280,7 +299,7 @@ func (s *OnboardingService) CompleteSignIn(ctx context.Context, token string) (s
 	if err != nil {
 		return "", domain.Account{}, err
 	}
-	return session, acct, nil
+	return session, s.staff(acct), nil
 }
 
 // startSession creates a session for the user and returns its cookie
@@ -298,7 +317,7 @@ func (s *OnboardingService) startSession(ctx context.Context, userID int, now ti
 	if err != nil {
 		return "", domain.Account{}, err
 	}
-	return session, acct, nil
+	return session, s.staff(acct), nil
 }
 
 // Account returns the account for a session cookie value.
@@ -315,7 +334,10 @@ func (s *OnboardingService) Account(ctx context.Context, session string) (domain
 		// Two-factor sign-in (#468): nothing opens until the code is in.
 		return domain.Account{}, ErrSecondFactorNeeded
 	}
-	return acct, err
+	if err != nil {
+		return domain.Account{}, err
+	}
+	return s.staff(acct), nil
 }
 
 // SignOut ends the session.
