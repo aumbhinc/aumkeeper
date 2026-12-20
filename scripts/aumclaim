@@ -17,13 +17,13 @@
 #   scripts/aumclaim take-stale "holder silent since 19:13Z"
 #
 # take-stale replaces a LOCK not renewed for AUM_LOCK_STALE_MIN minutes
-# (default 45), and only while no CI or deploy run on main is in progress,
+# (default 30), and only while no CI or deploy run on main is in progress,
 # so an active deployment is never interrupted. Keep posting LOCK, renewals
 # and UNLOCK on #776; the label is what makes them exclusive.
 set -euo pipefail
 
 REPO="${AUM_REPO:-aumbhinc/aumkeeper}"
-STALE_MIN="${AUM_LOCK_STALE_MIN:-45}"
+STALE_MIN="${AUM_LOCK_STALE_MIN:-30}"
 LOCK="lock:deploy"
 
 die() { echo "aumclaim: $*" >&2; exit 1; }
