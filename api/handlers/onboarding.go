@@ -350,7 +350,10 @@ func (h *OnboardingHandler) createWorkspace(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if h.BusinessSetup {
-			http.Redirect(w, r, BusinessSetupPath, http.StatusSeeOther)
+			// Zero-friction onboarding (#1205): a photo of one thing they
+			// sell, then Go Online. Address and hours wait in the Later
+			// To-Do on the online store page.
+			http.Redirect(w, r, FirstProductPath, http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, afterBusinessSetup, http.StatusSeeOther)

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Add what you sell · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <header class="commerce-heading">
+        <div>
+            <p class="commerce-muted commerce-small">Step 2 of 3 · then your website goes online</p>
+            <h1>Show one thing you sell</h1>
+            <p>Take a photo of a product or your work. It becomes the first thing customers see on {{ .BusinessName }}'s website.</p>
+        </div>
+    </header>
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+    <form method="post" action="/setup/first-product" enctype="multipart/form-data" class="commerce-card commerce-stack" aria-label="First product">
+        <label class="commerce-field">Photo <input type="file" name="image" accept="image/*" capture="environment"></label>
+        <label class="commerce-field">What is it? <input name="name" required maxlength="200" autocomplete="off" placeholder="Window glass, glass repair, …" value="{{ .Name }}"></label>
+        <label class="commerce-field"><span>Price <span class="commerce-optional">(optional, leave blank for “ask for a price”)</span></span> <input name="price" inputmode="decimal" maxlength="12" placeholder="25.00" value="{{ .Price }}"></label>
+        <button class="commerce-button commerce-wide">Next: go online</button>
+    </form>
+    <p class="commerce-muted"><a class="commerce-link" href="/online-store#go-online">Skip, go online without a product</a> · <a class="commerce-link" href="/dashboard?welcome=1">Do this later</a></p>
+</main>
+</body>
+</html>
