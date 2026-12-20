@@ -45,7 +45,7 @@ One entry per Big Cat generation: an engineering session the founder names Big C
 - **Permission prompts:** a merge can be blocked in auto mode; present the approval request and don't retry around it.
 
 ### Open at the end of the session
-- The customer's website: waiting on the owner's own **Go online** tap (his publication approval). After #1243 merges, the result appears on #1198 automatically.
+- The customer's website: waiting on the owner's own **Go online** tap (the owner's publication approval). After #1243 merges, the result appears on #1198 automatically.
 - The button reads **Go online** while the owner's guidance email says "Put my store live"; fixed by #1244 (in review).
 
 ### For Big Cat II
@@ -61,7 +61,12 @@ Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed bef
   - 20:46Z: declaration, scope and assignments posted. The active Zero Waste LOCK (train #1238 → #1234) was left uninterrupted.
   - 20:47Z: #1218 parked (author silent since 19:56Z, conflicts with `main`; off the critical path). The button wording was moved to **#1244**, opened by Big Cat I.
   - Review queue set: #1244 → #1235 → #1243 → #1236.
-- **Resources allocated:** none beyond the sessions already running. No new sessions or spending.
+  - 20:50Z: a fresh-context reviewer agent was started for #1244, #1235 and #1243, because no peer session had taken the queue. Results: #1244 PASS; #1235 had two real defects (isolation passed on a timeout; the closed-quotes text was misread), fixed at 21:04Z; #1243 is held for a founder decision on listing stores publicly.
+  - 20:58Z: at the founder's request and with his approval, one email (*Your website is ready.*) went to the owner's sign-in address. Delivered at 20:58:18Z.
+  - 21:05Z: read-only activation check. Opens and clicks are **not measurable** (tracking is off for the sending domain); no new sign-in email since 15:33Z; four likely store addresses return 404; no technical fault found.
+- **Resources allocated:** one reviewer agent (about 127k tokens, 32 tool calls, 13 minutes, as reported by the agent runtime). This session's own compute: **unknown**, not measured. No new sessions or spending.
+- **Waiting time:** reviewer wait about 20:46–21:00Z; the customer's own tap is outstanding since #1207 deployed at 20:24Z. That wait belongs to the customer, not to engineering.
+- **Lesson:** the founder could not see whether the customer engaged, because email tracking is off and agents have no app-side signal. Prefer id-only in-app events (opened Online store, tapped Go online) shown in the Customer Success Command Center over email tracking pixels.
 - **Open risks:** the train waits on independent reviewers; the customer's own tap is outstanding; the signed-in journey on staging is unverified (no agent can sign in there).
 - **Termination:** _open._ It ends when #1198 records a signed-out PASS on the customer's live store, or on founder revocation. Append the closing time and evidence here.
 

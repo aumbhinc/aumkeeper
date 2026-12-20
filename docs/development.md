@@ -14,7 +14,7 @@ Checked against the repository on 18 Dec 2026. Anything not in the repository is
 
 Some agent sessions can't reach `proxy.golang.org`, so `go` fails at "downloading go1.26.12" and at `go mod download`.
 - **Toolchain:** the same build `actions/setup-go` uses can be downloaded from GitHub. Unpack it and run with `GOTOOLCHAIN=local`:
-  `curl -sL "$(curl -s https://raw.githubusercontent.com/actions/go-versions/main/versions-manifest.json | python3 -c "import json,sys;print(next(f['download_url'] for v in json.load(sys.stdin) if v['version']=='1.26.12' for f in v['files'] if f['platform']=='linux' and f['arch']=='x64'))")" | tar -xz -C /opt/go126`
+  `curl -sL "$(curl -s https://raw.githubusercontent.com/actions/go-versions/main/versions-manifest.json | python3 -c "import json,sys;print(next(f['download_url'] for v in json.load(sys.stdin) if v['version']=='1.26.12' for f in v['files'] if f['platform']=='linux' and f['arch']=='x64'))")" | (mkdir -p /opt/go126 && tar -xz -C /opt/go126)`
 - **Modules:** several dependencies are served only from golang.org, gopkg.in, go.yaml.in and go.opentelemetry.io. Without `proxy.golang.org` and `sum.golang.org` allowed in the session's network settings, the module graph can't be downloaded, and CI is the build and test environment (founder authorization, 15 Dec 2026). `gofmt` works without modules.
 - **Postgres:** the sandbox has PostgreSQL 16 (`/usr/lib/postgresql/16/bin`), CI has 18. Start a throwaway cluster as the `postgres` user with `initdb` and `pg_ctl`; a migration that needs a newer server than 16 is reported as a sandbox limit, not a defect.
 
