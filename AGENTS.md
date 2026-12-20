@@ -9,6 +9,16 @@ Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several 
 3. If you stop without finishing, comment `Released by <agent>` with what is done and what is left.
 4. One agent per issue. To help on a claimed issue, comment there instead of opening a parallel PR.
 
+## Atomic claims and the LOCK (Operation Zero Waste, 20 Dec 2026)
+
+The founder is not the coordination mechanism. Comments alone race: two sessions can post the same claim a minute apart. So:
+
+1. **Check before building.** Run `scripts/aumclaim status`, then search open issues, open PRs and the latest #776 comments for the problem. If someone owns it, review or assist there; never build a second implementation.
+2. **Claim atomically.** `export AUM_SESSION="<your session name>"`, then `scripts/aumclaim claim <issue> "<what>"`. GitHub refuses a label that already exists, so only one session gets the `claim:<issue>` label; the loser is told who owns it. Then post the usual `Claimed by` comment. `scripts/aumclaim release <issue>` when done or released.
+3. **One owner per customer problem.** One implementation owner; other sessions review, test or assist under that owner.
+4. **The LOCK is the `lock:deploy` label.** `scripts/aumclaim lock "<PRs and heads>"` before merging, and post `LOCK` on #776 as before. While holding it, `scripts/aumclaim renew "<state>"` at least every 30 minutes with a #776 checkpoint (merged, deploying, verifying). `scripts/aumclaim unlock` right after the production check, then post `UNLOCK`.
+5. **Stale LOCK recovery.** A LOCK not renewed for 45 minutes is stale. First ask its holder on #776. `scripts/aumclaim take-stale "<reason>"` then takes it only if no CI or deploy run on `main` is in progress, so an active deployment is never interrupted. Post what you took over and why.
+
 ## Default ownership
 
 Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.

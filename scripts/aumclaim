@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# aumclaim: atomic issue claims and the merge-and-deploy LOCK (Operation
+# Zero Waste). GitHub refuses to create a label whose name already exists
+# (422 already_exists), so two sessions can never both get the same claim
+# or the LOCK. A claim is the repository label "claim:<issue>", the LOCK is
+# the label "lock:deploy". Every session uses the same GitHub account, so
+# the owner is the session name in AUM_SESSION, kept in the label's
+# description as "owner | time | note".
+#
+#   export AUM_SESSION="Jared monitor"
+#   scripts/aumclaim claim 1234 "Edit my website"   # also tags issue #1234
+#   scripts/aumclaim status
+#   scripts/aumclaim release 1234
+#   scripts/aumclaim lock "merging #1234 at 6e2eb9d"
+#   scripts/aumclaim renew "deploy of #1234 running"   # checkpoint
+#   scripts/aumclaim unlock
+#   scripts/aumclaim take-stale "holder silent since 19:13Z"
+#
+# take-stale replaces a LOCK not renewed for AUM_LOCK_STALE_MIN minutes
+# (default 45), and only while no CI or deploy run on main is in progress,
+# so an active deployment is never interrupted. Keep posting LOCK, renewals
+# and UNLOCK on #776; the label is what makes them exclusive.
+set -euo pipefail
+
+REPO="${AUM_REPO:-aumbhinc/aumkeeper}"
+STALE_MIN="${AUM_LOCK_STALE_MIN:-45}"
+LOCK="lock:deploy"
+
+die() { echo "aumclaim: $*" >&2; exit 1; }
+need_session() {
+  [ -n "${AUM_SESSION:-}" ] || die "set AUM_SESSION to this session's name"
+  [[ "$AUM_SESSION" != *"|"* ]] || die "AUM_SESSION must not contain |"
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+label_of() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad claim name: $1"
+  echo "claim:$1"
+}
+
+desc() { # NOTE -> description, at most 100 characters
+  printf '%s | %s | %s' "$AUM_SESSION" "$(now)" "$1" | cut -c1-100
+}
+
+# info LABEL: prints "owner|time|note" or nothing if the label is free.
+info() {
+  local d
+  # gh prints the 404 body on stdout, so only use the output on success.
+  d=$(gh api "repos/$REPO/labels/$(jq -rn --arg s "$1" '$s|@uri')" --jq .description 2>/dev/null) || return 0
+  echo "$d" | sed 's/ | /|/; s/ | /|/'
+}
+field() { echo "$1" | cut -d'|' -f"$2"; }
+
+age_min() { # ISO time -> whole minutes ago
+  echo $(( ( $(date -u +%s) - $(date -u -d "$1" +%s) ) / 60 ))
+}
+
+create() { # LABEL NOTE: atomic; fails if taken
+  if gh api "repos/$REPO/labels" -f name="$1" -f color=b60205 -f description="$(desc "$2")" >/dev/null 2>&1; then
+    echo "got $1 as $AUM_SESSION"
+  else
+    local i; i=$(info "$1")
+    [ -n "$i" ] || die "could not create $1 (check gh auth)"
+    die "$1 is held by $(field "$i" 1) since $(field "$i" 2): $(field "$i" 3)"
+  fi
+}
+
+remove() { # LABEL: only its owner removes it
+  local i; i=$(info "$1")
+  [ -n "$i" ] || die "$1 is not held"
+  [ "$(field "$i" 1)" = "$AUM_SESSION" ] || die "$1 is held by $(field "$i" 1), not $AUM_SESSION"
+  gh api -X DELETE "repos/$REPO/labels/$(jq -rn --arg s "$1" '$s|@uri')" >/dev/null
+  echo "released $1"
+}
+
+main_busy() { # any CI or deploy run on main still going?
+  local n
+  n=$(gh api "repos/$REPO/actions/runs?branch=main&per_page=20" \
+    --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+  [ "$n" != 0 ]
+}
+
+cmd="${1:-status}"; shift || true
+case "$cmd" in
+  claim)
+    need_session; [ $# -ge 1 ] || die "claim ISSUE [note]"
+    create "$(label_of "$1")" "${2:-}"
+    # Show it on the issue too; the label, not this, is the claim.
+    if [[ "$1" =~ ^[0-9]+$ ]]; then
+      gh api "repos/$REPO/issues/$1/labels" -f "labels[]=claim:$1" >/dev/null 2>&1 || true
+    fi ;;
+  release) need_session; [ $# -ge 1 ] || die "release ISSUE"; remove "$(label_of "$1")" ;;
+  lock)    need_session; create "$LOCK" "${1:-}" ;;
+  unlock)  need_session; remove "$LOCK" ;;
+  renew)
+    need_session
+    i=$(info "$LOCK")
+    [ "$(field "$i" 1)" = "$AUM_SESSION" ] || die "only the LOCK holder renews"
+    gh api -X PATCH "repos/$REPO/labels/$(jq -rn --arg s "$LOCK" '$s|@uri')" -f description="$(desc "${1:-checkpoint}")" >/dev/null
+    echo "renewed $LOCK" ;;
+  take-stale)
+    need_session
+    i=$(info "$LOCK"); [ -n "$i" ] || die "the LOCK is free; use lock"
+    age=$(age_min "$(field "$i" 2)")
+    [ "$age" -ge "$STALE_MIN" ] || die "LOCK renewed $age min ago (stale after $STALE_MIN); ask its holder on #776"
+    if main_busy; then die "a run on main is in progress; never interrupt a deployment"; fi
+    gh api -X DELETE "repos/$REPO/labels/$(jq -rn --arg s "$LOCK" '$s|@uri')" >/dev/null
+    echo "removed stale LOCK of $(field "$i" 1) ($age min)"
+    create "$LOCK" "${1:-took over stale lock}" ;;
+  status)
+    i=$(info "$LOCK")
+    if [ -n "$i" ]; then
+      echo "LOCK: $(field "$i" 1), renewed $(age_min "$(field "$i" 2)") min ago: $(field "$i" 3)"
+    else echo "LOCK: free"; fi
+    gh api --paginate "repos/$REPO/labels?per_page=100" \
+      --jq '.[] | select(.name|startswith("claim:")) | .name + "|" + (.description // "")' |
+    while IFS= read -r line; do
+      name=${line%%|*}; d=$(echo "${line#*|}" | sed 's/ | /|/; s/ | /|/')
+      echo "${name}: $(field "$d" 1), $(age_min "$(field "$d" 2)") min: $(field "$d" 3)"
+    done ;;
+  *) die "unknown command $cmd (claim, release, lock, renew, unlock, take-stale, status)" ;;
+esac
