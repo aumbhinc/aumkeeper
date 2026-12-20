@@ -27,7 +27,7 @@ import (
 //	POST /influencer/credentials                declare a credential
 //	POST /influencer/credentials/{id}/remove    remove one of their own
 func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return InfluencerHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		acct, ok := AccountFrom(r.Context())
@@ -138,8 +138,17 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 		default:
 			http.NotFound(w, r)
 		}
-	})
+	})}
 }
+
+// InfluencerHandler serves a person's own Aum Influencer registration
+// (NewInfluencerHandler). It is named so docs/action-coverage.json can
+// point at it.
+type InfluencerHandler struct{ http.Handler }
+
+// AdminInfluencersHandler serves staff verification of Aum Influencer
+// credentials (NewAdminInfluencersHandler).
+type AdminInfluencersHandler struct{ http.Handler }
 
 // NewAdminInfluencersHandler lets AumKeeper staff (ADMIN_EMAILS) review Aum
 // Influencer registrations and record how each credential was checked
@@ -149,7 +158,7 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 //	GET  /admin/influencers                          registrations and credentials
 //	POST /admin/influencers/credentials/{id}/verify  record an outcome and method
 func NewAdminInfluencersHandler(pool *pgxpool.Pool, isAdmin func(email string) bool) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return AdminInfluencersHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		acct, ok := AccountFrom(r.Context())
@@ -197,7 +206,7 @@ func NewAdminInfluencersHandler(pool *pgxpool.Pool, isAdmin func(email string) b
 			msg = "Could not record just now."
 		}
 		http.Redirect(w, r, "/admin/influencers?msg="+url.QueryEscape(msg), http.StatusSeeOther)
-	})
+	})}
 }
 
 var influencerFuncs = template.FuncMap{
