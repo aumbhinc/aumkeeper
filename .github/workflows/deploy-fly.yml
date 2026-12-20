@@ -73,6 +73,11 @@ jobs:
       FLY_CONFIG: ${{ inputs.fly-config }}
       BASE_URL: ${{ inputs.base-url }}
       HAS_SMOKE_SESSION: ${{ secrets.smoke-session != '' }}
+      # A live store the smoke check loads signed out (#1198). A repository
+      # variable, not a secret: store addresses are public.
+      # Each environment names its own store, so a production store never
+      # fails a staging deploy.
+      SMOKE_STORE_SLUG: ${{ inputs.environment == 'production' && vars.SMOKE_STORE_SLUG || vars.STAGING_SMOKE_STORE_SLUG }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

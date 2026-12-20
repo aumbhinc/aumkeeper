@@ -16,6 +16,8 @@ Checker: `cmd/deploycheck` (logic in `internal/smoke`).
    | Home page | `GET /` | 200 and the page renders |
    | Sign-in form | `GET /` | the passwordless sign-in form (`action="/auth/start"`) is on the page |
    | Features page | `GET /features/orders` | 200 |
+   | Unknown store | `GET /shop/admin` (a reserved address no store can have) | 404, never a store page or an error |
+   | Live store (optional) | `GET /shop/<SMOKE_STORE_SLUG>` signed out; production reads the repository variable `SMOKE_STORE_SLUG`, staging `STAGING_SMOKE_STORE_SLUG` | 200 with the store's own search form. A release that breaks public stores is rolled back. Without the variable, the check is reported UNVERIFIED (#1198) |
    | Signed-in page | `GET /dashboard` with the smoke account's session | 200 with the Sign out button, not a redirect to sign in |
    | Merchant kept out of staff pages | `GET /admin/prospects` with the same smoke account's session | 404. A 200 means the merchant account is staff, or staff pages opened to everyone, and fails the check |
    | Signed-in staff page | `GET /admin/prospects` with the admin smoke account's session (`SMOKE_ADMIN_SESSION`, optional) | 200 with "Unclaimed businesses". A signed-in account that is not in `ADMIN_EMAILS` gets a 404 and fails the check |

@@ -45,6 +45,15 @@ func site(t *testing.T, ready bool) string {
 			w.Write([]byte(`<h1>Unclaimed businesses</h1>`))
 		}
 	})
+	// One live store; every other shop address is the not-found page,
+	// which never shows the store's own address (#1198).
+	mux.HandleFunc("GET /shop/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("slug") != "kramer-glass" {
+			http.Error(w, "We couldn't find this store", http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`<form class="shop-search" method="get" action="/shop/kramer-glass">`))
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -98,11 +107,11 @@ func TestMissingSessionsAreUnverified(t *testing.T) {
 		passed     []string
 	}{
 		{"no sessions", nil,
-			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}, nil},
+			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page"}, []string{"unknown store is not found"}},
 		{"merchant only", map[string]string{"SMOKE_SESSION": "good"},
-			[]string{"signed-in admin prospects"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
-		{"both", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"},
-			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}},
+			[]string{"signed-in admin prospects", "live store page"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
+		{"both and a store", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin", "SMOKE_STORE_SLUG": "kramer-glass"},
+			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page", "unknown store is not found"}},
 	}
 	for _, c := range cases {
 		var out, errOut strings.Builder
@@ -169,5 +178,22 @@ func TestAlertNeedsConfiguration(t *testing.T) {
 	}
 	if code := run([]string{"alert"}, strings.NewReader(""), &out, &out, env(nil)); code != exitUsage {
 		t.Fatalf("exit %d without a subject", code)
+	}
+}
+
+// TestStoreSmoke (#1198): a live store that stops loading fails the smoke
+// check, so the deploy is rolled back; a bad SMOKE_STORE_SLUG is refused
+// rather than silently checking nothing.
+func TestStoreSmoke(t *testing.T) {
+	healthy := site(t, true)
+	for _, c := range []struct {
+		slug string
+		want int
+	}{{"kramer-glass", exitOK}, {"gone-store", exitFailed}, {"Bad Slug/../x", exitUsage}} {
+		var out, errOut strings.Builder
+		got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
+		if got != c.want {
+			t.Errorf("SMOKE_STORE_SLUG=%q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
+		}
 	}
 }

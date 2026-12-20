@@ -43,6 +43,19 @@ var Public = []Check{
 	// smoke test does not submit it, so a deploy never sends email.
 	{Name: "sign-in form", Path: "/", Want: `action="/auth/start"`},
 	{Name: "features page", Path: "/features/orders", Want: "AumKeeper"},
+	// "admin" is a reserved store address (storefronts CHECK constraint), so
+	// no store can ever exist there: the shop routes must answer 404, never
+	// another store's page or an error (#1198).
+	{Name: "unknown store is not found", Path: "/shop/admin", WantStatus: http.StatusNotFound},
+}
+
+// Storefront is the check for one live store, named by the repository
+// variable SMOKE_STORE_SLUG (#1198). A signed-out customer must get the
+// store's page: its search form posts to the store's own address, which the
+// not-found page never shows. A release that breaks public stores (a query
+// error, a template error) fails it and is rolled back.
+func Storefront(slug string) Check {
+	return Check{Name: "live store page", Path: "/shop/" + slug, Want: `action="/shop/` + slug + `"`}
 }
 
 // SignedIn are the read-only pages opened with the smoke account's session,

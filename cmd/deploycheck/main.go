@@ -33,6 +33,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -47,6 +48,9 @@ const (
 	exitUsage           = 2
 	exitSessionRejected = 3
 )
+
+// storeSlugPattern is a store web address, as in handlers.storeSlugPattern.
+var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -115,10 +119,21 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		}
 		return smoke.AdminSignedIn
 	}
+	storeSlug := strings.TrimSpace(getenv("SMOKE_STORE_SLUG"))
+	if storeSlug != "" && !storeSlugPattern.MatchString(storeSlug) {
+		fmt.Fprintf(stderr, "SMOKE_STORE_SLUG %q is not a store address (docs/deploy-smoke.md)\n", storeSlug)
+		return exitUsage
+	}
 	var checks []smoke.Check
 	switch *only {
 	case "":
 		checks = append(checks, smoke.Public...)
+		if storeSlug == "" {
+			fmt.Fprintln(stdout, "UNVERIFIED live store page (GET /shop/<SMOKE_STORE_SLUG>): SMOKE_STORE_SLUG is not set, so no live store was checked")
+			unverified = append(unverified, "live store page")
+		} else {
+			checks = append(checks, smoke.Storefront(storeSlug))
+		}
 		checks = append(checks, signedIn()...)
 		checks = append(checks, adminChecks()...)
 	case "signed-in":
@@ -138,7 +153,7 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	smoke.Report(stdout, results)
 	if len(unverified) > 0 {
-		fmt.Fprintf(stdout, "NOT VERIFIED: %d signed-in check(s) did not run: %s\n", len(unverified), strings.Join(unverified, "; "))
+		fmt.Fprintf(stdout, "NOT VERIFIED: %d check(s) did not run: %s\n", len(unverified), strings.Join(unverified, "; "))
 	}
 	if *drill {
 		fmt.Fprintln(stdout, "FAIL rollback drill: failing on purpose")
