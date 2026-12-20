@@ -128,15 +128,18 @@ func clockInput(m int) string {
 
 // onlineStoreNotices confirm the resulting state after each action.
 var onlineStoreNotices = map[string]string{
-	"1":        "Saved. Whether customers can see your store has not changed.",
-	"live":     "Your store is live. Customers can see it now.",
-	"private":  "Your store is now private. Customers can't see it, and you can still preview it.",
-	"branding": "Store branding saved.",
-	"pickup":   "Pickup hours saved.",
-	"closure":  "Closed days saved.",
-	"slots":    "Pickup times saved. Orders already placed keep their times.",
-	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
-	"resumed":  "Pickup orders are on again.",
+	"1":    "Saved. Whether customers can see your store has not changed.",
+	"live": "Your store is live. Customers can see it now.",
+	// Gone live without a pickup address (#1205): customers can browse and
+	// ask for quotes; pickup orders start once an address is added.
+	"live-later": "Your store is live. Customers can see it now. Add a pickup address in Store details when you want to take pickup orders.",
+	"private":    "Your store is now private. Customers can't see it, and you can still preview it.",
+	"branding":   "Store branding saved.",
+	"pickup":     "Pickup hours saved.",
+	"closure":    "Closed days saved.",
+	"slots":      "Pickup times saved. Orders already placed keep their times.",
+	"paused":     "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
+	"resumed":    "Pickup orders are on again.",
 }
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -299,14 +302,25 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			if action := r.PostForm.Get("action"); action == "publish" || action == "unpublish" {
 				live := action == "publish"
 				var err error
+				later := false
 				if live && len(ordering) > 0 && ordering[0] {
 					err = repository.PublishPickupStorefront(r.Context(), db, ws)
+					// One-tap Go Online (#1205): a missing pickup address no
+					// longer keeps the store hidden. It goes live for browsing
+					// and quote requests; checkout stays off until there is an
+					// address (PickupLocationReady, CreateGuestOrder).
+					if errors.Is(err, repository.ErrPickupAddressRequired) {
+						err, later = repository.SetStorefrontLive(r.Context(), db, ws, true), true
+					}
 				} else {
 					err = repository.SetStorefrontLive(r.Context(), db, ws, live)
 				}
 				switch {
 				case errors.Is(err, repository.ErrPickupAddressRequired):
 					http.Redirect(w, r, "/online-store?publish=address#store-details", http.StatusSeeOther)
+				case err == nil && later:
+					log.Printf("growth_event=store_live_without_address workspace_id=%d", ws)
+					http.Redirect(w, r, "/online-store?saved=live-later", http.StatusSeeOther)
 				case errors.Is(err, pgx.ErrNoRows):
 					http.Redirect(w, r, "/online-store", http.StatusSeeOther)
 				case err != nil:
@@ -367,7 +381,10 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 		}
 		s, err := repository.OwnerStorefront(r.Context(), db, ws)
 		if errors.Is(err, pgx.ErrNoRows) {
-			s, err = repository.Storefront{WorkspaceID: ws}, nil
+			// Automatic storefront (#1205): a business with no store gets a
+			// private one named after the business, with a web address made
+			// from the name. Nothing is public until the owner taps Go Online.
+			s, err = autoCreateStore(r.Context(), db, ws, acct)
 		}
 		if err != nil {
 			http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
@@ -524,4 +541,35 @@ func parsePickupSlots(form map[string][]string) (minutes, capacity int, ok bool)
 		return 0, 0, false
 	}
 	return minutes, capacity, true
+}
+
+// autoCreateStore creates the workspace's private store from the business
+// name (#1205), so an owner never has to invent a web address before going
+// online. If the name can't make a valid store, it returns an empty store
+// and the owner fills in the details as before.
+func autoCreateStore(ctx context.Context, db repository.CommerceDB, ws int, acct domain.Account) (repository.Storefront, error) {
+	empty := repository.Storefront{WorkspaceID: ws}
+	if acct.Workspace == nil {
+		return empty, nil
+	}
+	name := strings.TrimSpace(acct.Workspace.Name)
+	store := repository.Storefront{WorkspaceID: ws, DisplayName: name, Slug: storeSlugFor(name)}
+	if name == "" {
+		return empty, nil
+	}
+	// A taken address is fine (saveSetupStore adds -2, -3); any other
+	// problem means the owner picks the details by hand.
+	if problem := storeDetailsProblem(store); problem != "" && !strings.Contains(problem, "URL identifier") {
+		return empty, nil
+	}
+	if err := saveSetupStore(ctx, db, store); err != nil {
+		log.Printf("automatic store failed workspace=%d error_type=%T", ws, err)
+		return empty, nil
+	}
+	log.Printf("growth_event=store_auto_created workspace_id=%d", ws)
+	created, err := repository.OwnerStorefront(ctx, db, ws)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return empty, nil
+	}
+	return created, err
 }

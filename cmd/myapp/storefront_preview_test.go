@@ -78,10 +78,14 @@ func TestStorefrontDraftPreviewAndPublish(t *testing.T) {
 		return s.Enabled
 	}
 
-	// A new store's settings page explains the steps; saving details,
-	// even with the old "enabled" field sent, keeps it private.
-	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, "It stays private") {
-		t.Error("new store page should not offer a publish checkbox in the details form")
+	// Opening the page creates the store automatically (#1205), private,
+	// with a web address made from the business name. Saving details, even
+	// with the old "enabled" field sent, keeps it private.
+	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, "Private: only you can see your store") {
+		t.Error("new store page should show an automatic private store and no publish checkbox in the details form")
+	}
+	if isLive() {
+		t.Fatal("the automatic store must start private")
 	}
 	details := url.Values{"name": {"Corner Shop"}, "slug": {"corner-shop"}, "email": {"hi@corner.test"}, "enabled": {"yes"}}
 	if rec := post(owner, details); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/online-store?saved=1" {

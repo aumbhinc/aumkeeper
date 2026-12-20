@@ -58,9 +58,15 @@ func TestStorefrontPublicPickupDetails(t *testing.T) {
 	}
 	owner.expect(http.MethodPost, settings, form, settings, "saved", "1")
 	publish := url.Values{"action": {"publish"}}
-	owner.expect(http.MethodPost, settings, publish, settings, "publish", "address")
+	// One-tap Go Online (#1205): with no pickup address the store goes live
+	// for browsing, but customers can't check out until there is one.
+	owner.expect(http.MethodPost, settings, publish, settings, "saved", "live-later")
+	if body := guest.page(shop); strings.Contains(body, `id="add-to-cart"`) || strings.Contains(body, shop+"/cart/checkout") {
+		t.Fatal("a store with no pickup address offered checkout")
+	}
+	owner.expect(http.MethodPost, settings, url.Values{"action": {"unpublish"}}, settings, "saved", "private")
 	if rec := guest.do(http.MethodGet, shop, nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("store became public without a pickup address: %d", rec.Code)
+		t.Fatalf("store stayed public after it was made private: %d", rec.Code)
 	}
 
 	address := "12 Main St, Suite #3 & Rear Entrance"
