@@ -12,7 +12,7 @@
 # Read-only: GET requests only. It sends no orders, no quote requests and no
 # credentials, so it is safe against a real customer's store. Submitting a
 # test order or quote request, and hearing the owner's alert, stay manual
-# steps (docs/storefront-acceptance.md), on staging or with the owner's
+# steps (docs/deploy-smoke.md, "Checking a customer's store"), on staging or with the owner's
 # approval.
 #
 # Prints PASS / FAIL / SKIP per check and exits non-zero on any FAIL.

@@ -90,3 +90,16 @@ go run ./cmd/deploycheck smoke -base https://aumkeeper.com
 ```
 
 Exit codes: 0 all passed; 1 a check failed; 2 bad flags; 3 only the session was rejected.
+
+## Checking a customer's store (#1198)
+
+The deploy smoke check proves the app works. Before telling an owner or the founder that **a store** is live, also check it as a signed-out customer:
+
+```sh
+scripts/storefront-acceptance.sh https://aumkeeper.com <shop-slug> [another-shop-slug]
+```
+
+GET requests only, so it is safe on a real customer's store. It checks the store page, visible products, product links, quote forms, whether anything can be ordered, a 404 for an unknown store, and with a second shop that this store's products aren't served under it. A SKIP is a feature not deployed or not applicable, never a pass.
+
+Steps that submit something are done by a person on a phone, **on staging** ([staging.md](staging.md)), or on a real store only with its owner's approval: publish, share, send a quote request or test order, see it once in the owner's inbox, hear the owner's alert on an open tab (phones don't play sound in the background; say so), and note the time. Record the outcome on the customer's issue, without contact details.
+
