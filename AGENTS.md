@@ -85,6 +85,17 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 - Name the files `YYYYMMDDHHMM_name` with the current 12-digit UTC timestamp (see `docs/migrations.md`). If two open PRs pick the same timestamp, the one merged second renames before merging.
 - Always add the matching `.down.sql`. See `docs/migrations.md`.
 
+## Customer-facing work (lessons from Operation Jared, #1198)
+
+Each rule below comes from a mistake made on 20 Dec 2026.
+
+- **Tell a customer only what is deployed.** Instructions, emails and page text describe the production code as it is now, never an open PR. Check the page they will see first. For a store, run `scripts/storefront-acceptance.sh` ([docs/deploy-smoke.md](docs/deploy-smoke.md), "Checking a customer's store"). *Why:* a checkpoint told Jared to add a pickup address and tick Pickup, and two open PRs made that wrong within 30 minutes.
+- **One voice per customer.** One session owns each customer's status comment (Jared: #1198). Founder and customer instructions come only from it. If you find a better path, post it there; don't post a parallel set of steps. *Why:* three sessions posted different steps for Jared within an hour.
+- **Don't hard-code a name that is changing.** Before customer text names a button, label or step, check whether an open PR renames it. If one does, word the text so it reads right either way. *Why:* the branded 404 page (#1208) told owners to tap *Put my store live*, a button #1207 renames to *Go online*.
+- **One merge executor per train.** When several sessions are delivering one customer outcome, name one LOCK holder for the whole train on #776. The others review. Before taking the LOCK, re-read the last #776 comments. *Why:* three sessions tried to merge #1202 within six minutes.
+- **Delivered means verified by a customer-eye check,** not merged or deployed: the public page signed out, the action a customer takes, and what the owner receives. Report SKIPs and limits plainly.
+- **Trial-merge before reviewing a stacked or parallel PR.** Merge it onto current `main` locally and read the semantic conflicts, not only the textual ones. *Why:* #1207 and #1202 both changed the catalog query; a naive resolution scans NULL prices into an int and breaks the whole store page.
+
 ## Repo docs
 
 See [docs/README.md](docs/README.md) for the index of every document and which one is authoritative.

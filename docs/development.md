@@ -10,6 +10,14 @@ Checked against the repository on 18 Dec 2026. Anything not in the repository is
 - `tesseract` on the path, only if you want the practice-photo reading in `api/handlers/ask_practice.go:82` to work. The production image installs it (`Dockerfile`). Whether any test needs it is not established from the repository.
 - Docker is not mentioned anywhere in the repository. The command below is one way to get the same database CI uses; any Postgres you can discard works.
 
+## Building in an agent sandbox
+
+Some agent sessions can't reach `proxy.golang.org`, so `go` fails at "downloading go1.26.12" and at `go mod download`.
+- **Toolchain:** the same build `actions/setup-go` uses can be downloaded from GitHub. Unpack it and run with `GOTOOLCHAIN=local`:
+  `curl -sL "$(curl -s https://raw.githubusercontent.com/actions/go-versions/main/versions-manifest.json | python3 -c "import json,sys;print(next(f['download_url'] for v in json.load(sys.stdin) if v['version']=='1.26.12' for f in v['files'] if f['platform']=='linux' and f['arch']=='x64'))")" | tar -xz -C /opt/go126`
+- **Modules:** several dependencies are served only from golang.org, gopkg.in, go.yaml.in and go.opentelemetry.io. Without `proxy.golang.org` and `sum.golang.org` allowed in the session's network settings, the module graph can't be downloaded, and CI is the build and test environment (founder authorization, 15 Dec 2026). `gofmt` works without modules.
+- **Postgres:** the sandbox has PostgreSQL 16 (`/usr/lib/postgresql/16/bin`), CI has 18. Start a throwaway cluster as the `postgres` user with `initdb` and `pg_ctl`; a migration that needs a newer server than 16 is reported as a sandbox limit, not a defect.
+
 ## A disposable Postgres
 
 CI starts a Postgres service with user `postgres`, password `postgres`, database `aumkeeper_test` and port 5432. A local equivalent:
