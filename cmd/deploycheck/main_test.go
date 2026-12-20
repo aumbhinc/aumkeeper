@@ -197,3 +197,24 @@ func TestStoreSmoke(t *testing.T) {
 		}
 	}
 }
+
+// TestStoreOnlyPrecheck (#1198): the workflow runs "-only store" on the live
+// release before deploying. A store that is already down there (its owner
+// made it private) fails this precheck, so the deploy skips the store check
+// instead of rolling back a good release.
+func TestStoreOnlyPrecheck(t *testing.T) {
+	healthy := site(t, true)
+	for _, c := range []struct {
+		slug string
+		want int
+	}{{"kramer-glass", exitOK}, {"made-private", exitFailed}, {"", exitUsage}} {
+		var out, errOut strings.Builder
+		got := run([]string{"smoke", "-base", healthy, "-attempts", "1", "-only", "store"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
+		if got != c.want {
+			t.Errorf("-only store with %q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
+		}
+		if c.slug == "kramer-glass" && strings.Contains(out.String(), "readiness") {
+			t.Error("-only store ran checks other than the store")
+		}
+	}
+}

@@ -79,7 +79,7 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	fs := flag.NewFlagSet("smoke", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	base := fs.String("base", "", "origin to check, e.g. https://aumkeeper.com")
-	only := fs.String("only", "", `"signed-in" runs only the signed-in checks`)
+	only := fs.String("only", "", `"signed-in" runs only the signed-in checks, "store" only the live store check`)
 	drill := fs.Bool("drill", false, "fail on purpose to rehearse a rollback")
 	attempts := fs.Int("attempts", 3, "tries per check")
 	delay := fs.Duration("delay", 5*time.Second, "wait between tries")
@@ -141,8 +141,17 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		if session == "" {
 			return exitSessionRejected
 		}
+	case "store":
+		// Run before a deploy, on the live release: a store its owner has
+		// made private, or that is missing, must not roll back a good
+		// deploy, so the workflow only uses the store check if this passes.
+		if storeSlug == "" {
+			fmt.Fprintln(stderr, "-only store needs SMOKE_STORE_SLUG")
+			return exitUsage
+		}
+		checks = append(checks, smoke.Storefront(storeSlug))
 	default:
-		fmt.Fprintf(stderr, "-only %q: want signed-in\n", *only)
+		fmt.Fprintf(stderr, "-only %q: want signed-in or store\n", *only)
 		return exitUsage
 	}
 	r := &smoke.Runner{BaseURL: *base, Session: session, AdminSession: adminSession, Attempts: *attempts, Delay: *delay}

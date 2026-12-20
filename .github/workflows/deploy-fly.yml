@@ -74,10 +74,10 @@ jobs:
       BASE_URL: ${{ inputs.base-url }}
       HAS_SMOKE_SESSION: ${{ secrets.smoke-session != '' }}
       # A live store the smoke check loads signed out (#1198). A repository
-      # variable, not a secret: store addresses are public.
-      # Each environment names its own store, so a production store never
-      # fails a staging deploy.
-      SMOKE_STORE_SLUG: ${{ inputs.environment == 'production' && vars.SMOKE_STORE_SLUG || vars.STAGING_SMOKE_STORE_SLUG }}
+      # variable, not a secret: store addresses are public. Each environment
+      # names its own store, so a production store never fails a staging
+      # deploy. Used after the deploy only if it passes on the live release.
+      STORE_SLUG_SETTING: ${{ inputs.environment == 'production' && vars.SMOKE_STORE_SLUG || vars.STAGING_SMOKE_STORE_SLUG }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -143,6 +143,25 @@ jobs:
             fi
           fi
           echo "older=$older" >> "$GITHUB_OUTPUT"
+
+      - name: Check the smoke store on the live release
+        id: store
+        # Like the session check below: only a store that already loads on
+        # the live release is checked after the deploy. A store its owner
+        # made private, renamed or removed never rolls back a good deploy;
+        # it is reported UNVERIFIED with a warning instead.
+        if: steps.order.outputs.older != 'true'
+        run: |
+          if [ -z "$STORE_SLUG_SETTING" ]; then
+            echo "use=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if SMOKE_STORE_SLUG="$STORE_SLUG_SETTING" "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" -only store; then
+            echo "use=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The smoke store does not load on the live release (made private, renamed or removed?). The live store check is UNVERIFIED for this deploy, not passed. Update the SMOKE_STORE_SLUG variable (docs/deploy-smoke.md)."
+            echo "use=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check the smoke account's session on the live release
         id: session
@@ -220,6 +239,7 @@ jobs:
         env:
           SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
           SMOKE_ADMIN_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-admin-session || '' }}
+          SMOKE_STORE_SLUG: ${{ steps.store.outputs.use == 'true' && env.STORE_SLUG_SETTING || '' }}
           DRILL: ${{ inputs.drill }}
         run: |
           set -o pipefail
@@ -257,6 +277,7 @@ jobs:
           LIVE_IMAGE: ${{ steps.live.outputs.image }}
           SMOKE_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-session || '' }}
           SMOKE_ADMIN_SESSION: ${{ steps.session.outputs.use == 'true' && secrets.smoke-admin-session || '' }}
+          SMOKE_STORE_SLUG: ${{ steps.store.outputs.use == 'true' && env.STORE_SLUG_SETTING || '' }}
         run: |
           set -o pipefail
           flyctl deploy --config "$FLY_CONFIG" --image "$LIVE_IMAGE"
