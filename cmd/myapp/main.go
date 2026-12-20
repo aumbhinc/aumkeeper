@@ -684,6 +684,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		businessSetup := protect(handlers.NewBusinessSetupHandler(pool))
 		mux.Handle("GET "+handlers.BusinessSetupPath, businessSetup)
 		mux.Handle("POST "+handlers.BusinessSetupPath, businessSetup)
+		// Onboarding journey (#1205): business name, then one product
+		// photo, then the Go Online card.
+		firstProduct := protect(handlers.NewFirstProductHandler(productService))
+		mux.Handle("GET "+handlers.FirstProductPath, firstProduct)
+		mux.Handle("POST "+handlers.FirstProductPath, firstProduct)
 		publishing := protect(handlers.NewPublishingHandler(pool))
 		// The owner's own read-only preview, also while the store is hidden (#391).
 		preview := protect(handlers.NewStorefrontPreviewHandler(pool, ordersEnabled))

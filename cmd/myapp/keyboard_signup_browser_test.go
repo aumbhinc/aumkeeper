@@ -221,10 +221,10 @@ func TestKeyboardOnlySignupToFirstSale(t *testing.T) {
 	}
 	tabTo("onboarding", "Start using AumKeeper", active(`form[action="/onboarding"] button[type=submit]`))
 	press("Enter starts the workspace", kb.Enter)
-	// The address and hours step (#936) can be skipped from the keyboard.
-	waitPath("business setup", is("/setup/business"))
-	tabTo("business setup", "Skip for now", active(`a[href="/dashboard?welcome=1"]`))
-	press("Enter skips the address and hours", kb.Enter)
+	// The first product step (#1205) can be left for later from the keyboard.
+	waitPath("first product", is("/setup/first-product"))
+	tabTo("first product", "Do this later", active(`a[href="/dashboard?welcome=1"]`))
+	press("Enter leaves the first product for later", kb.Enter)
 	waitPath("the dashboard", is("/dashboard"))
 
 	// 4. Add the first product from the dashboard.

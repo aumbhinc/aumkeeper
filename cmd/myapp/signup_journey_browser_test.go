@@ -179,6 +179,12 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 		chromedp.Click(`label[for="size-0"]`, chromedp.ByQuery),
 		chromedp.SetValue(`#state`, "Texas", chromedp.ByQuery),
 		chromedp.Click(`form[action="/onboarding"] button[type=submit]`, chromedp.ByQuery),
+		// Zero-friction onboarding (#1205): the photo step comes next.
+		waitPath("/setup/first-product"),
+		chromedp.WaitVisible(`form[action="/setup/first-product"]`, chromedp.ByQuery),
+		// Address and hours are in the Later To-Do; this journey adds them
+		// now because it takes a pickup order later.
+		chromedp.Navigate(base+"/setup/business"),
 		waitPath("/setup/business"),
 	)
 	// Address and hours on a phone (#936). The hours are cleared so the
