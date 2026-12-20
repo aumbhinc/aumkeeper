@@ -160,7 +160,7 @@
             Web address
             <input name="slug" id="store-slug" required maxlength="200" inputmode="url"
                 autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
-            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example kramersglass. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
+            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example mainstreetmarket. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
             <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
         </label>
         <label class="commerce-field">
