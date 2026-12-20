@@ -1,12 +1,13 @@
 name: New store verification
 
-# Checks customer stores that were published or changed (#1198). The list of
-# live stores comes from the staff-only /admin/stores/live.json (addresses and
-# last change only), read with the admin smoke account's session; stores are
-# not listed publicly. Each store is checked signed out with
-# scripts/storefront-acceptance.sh (GET requests only) until it passes for its
-# current version, and the result is recorded once per store version and
-# outcome on the Customer Success issue. Nothing is sent to the owner.
+# Checks customer stores that were published or changed (#1198). This
+# repository is public, so no store address is ever written anywhere public:
+# not in issues, not in this run's log, not in the cache. The live store list
+# comes from the staff-only /admin/stores/live.json, read with the admin
+# smoke account's session. Each store version is checked signed out with
+# scripts/storefront-acceptance.sh (GET only) until it passes. New results go
+# only to ALERT_EMAILS by the existing alert email (deploycheck alert). The
+# log shows counts only. Nothing is sent to the store's owner.
 
 on:
   schedule:
@@ -15,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: store-watch
@@ -23,7 +23,6 @@ concurrency:
 
 env:
   ORIGIN: https://aumkeeper.com
-  WATCH_ISSUE: ${{ vars.STORE_WATCH_ISSUE || '1192' }}
   # Stores last changed before this are development stores (docs/clean-slate.md).
   SINCE: ${{ vars.STORE_WATCH_SINCE || '2026-12-20T20:30:00Z' }}
 
@@ -35,39 +34,63 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the alert sender
+        run: go build -o "$RUNNER_TEMP/deploycheck" ./cmd/deploycheck
+      - name: Restore what was already reported (hashes only)
+        uses: actions/cache/restore@v4
+        with:
+          path: store-watch-state.txt
+          key: store-watch-${{ github.run_id }}
+          restore-keys: store-watch-
       - name: Check new or changed stores
         env:
-          GH_TOKEN: ${{ github.token }}
           ADMIN_SESSION: ${{ secrets.SMOKE_ADMIN_SESSION }}
+          ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
         run: |
-          set -eu
+          set -euo pipefail
+          touch store-watch-state.txt
           if [ -z "$ADMIN_SESSION" ]; then
             echo "::warning::SMOKE_ADMIN_SESSION is not set, so live stores can't be listed (docs/deploy-smoke.md)"
             exit 0
           fi
-          status=$(curl -s -o stores.json -w '%{http_code}' --max-time 20 --retry 2 \
+          status=$(curl -s -o "$RUNNER_TEMP/stores.json" -w '%{http_code}' --max-time 20 --retry 2 \
             -H "Cookie: aumkeeper_session=$ADMIN_SESSION" "$ORIGIN/admin/stores/live.json")
           if [ "$status" != 200 ]; then
-            echo "::warning::/admin/stores/live.json answered $status (expired admin session, or not deployed yet)"
-            exit 0
+            echo "::error::/admin/stores/live.json answered $status: the admin session expired, or the route is not deployed"
+            exit 1
           fi
-          # Results already recorded by this workflow (its own comments only).
-          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > posted.txt
-          grep -o 'store-watch:[a-z0-9-]*:[0-9TZ:-]*:[A-Z]*' posted.txt > markers.txt || true
-          jq -r --arg since "$SINCE" '.[] | select(.updated_at > $since) | "\(.updated_at) \(.slug)"' stores.json |
+          jq -r --arg since "$SINCE" '.[] | select(.updated_at > $since) | "\(.updated_at) \(.slug)"' "$RUNNER_TEMP/stores.json" > "$RUNNER_TEMP/todo.txt"
+          : > "$RUNNER_TEMP/report.txt"
+          checked=0; failed=0; new=0
+          mark() { printf '%s' "$1" | sha256sum | cut -c1-32; }
           while read -r updated slug; do
-            # A store version that already passed is done until it changes.
-            if grep -qx "store-watch:$slug:$updated:PASS" markers.txt; then continue; fi
+            [ -n "${slug:-}" ] || continue
+            grep -qx "$(mark "$slug:$updated:PASS")" store-watch-state.txt && continue
+            checked=$((checked + 1))
             set +e
             out=$(scripts/storefront-acceptance.sh "$ORIGIN" "$slug" 2>&1); code=$?
             set -e
-            result=PASS; [ "$code" = 0 ] || result=FAIL
-            echo "$slug ($updated): $result"
-            if grep -qx "store-watch:$slug:$updated:$result" markers.txt; then continue; fi
-            body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n<!-- store-watch:%s:%s:%s -->' \
-              "**Store check, automatic: $result** for $ORIGIN/shop/$slug (published or changed $updated)." \
-              "Signed out, GET only, by \`scripts/storefront-acceptance.sh\`. Nothing was sent to the store or its owner." \
-              "$out" "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$slug" "$updated" "$result")
-            gh api "repos/$GITHUB_REPOSITORY/issues/$WATCH_ISSUE/comments" -f body="$body" --jq .html_url
-          done
+            result=PASS; [ "$code" = 0 ] || { result=FAIL; failed=$((failed + 1)); }
+            m=$(mark "$slug:$updated:$result")
+            grep -qx "$m" store-watch-state.txt && continue
+            new=$((new + 1))
+            echo "$m" >> store-watch-state.txt
+            printf '%s\n%s\n\n%s\n\n' "$result: $ORIGIN/shop/$slug (published or changed $updated)" "Signed out, GET only. Nothing was sent to the store or its owner." "$out" >> "$RUNNER_TEMP/report.txt"
+          done < "$RUNNER_TEMP/todo.txt"
+          echo "Checked $checked store version(s): $failed failed, $new new result(s). Addresses are not logged; results go to ALERT_EMAILS."
+          if [ "$new" -gt 0 ]; then
+            "$RUNNER_TEMP/deploycheck" alert -subject "AumKeeper store check: $new new result(s), $failed failed" < "$RUNNER_TEMP/report.txt"
+          fi
+      - name: Save what was reported
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: store-watch-state.txt
+          key: store-watch-${{ github.run_id }}
