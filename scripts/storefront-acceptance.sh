@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Customer acceptance check for a live online store (#1198, Operation Jared).
+#
+#   scripts/storefront-acceptance.sh <origin> <shop-slug> [other-shop-slug]
+#
+# Checks what a signed-out customer sees, against the code that is actually
+# deployed: the store page, its products, product links (when the deploy has
+# them), quote request forms (when it has them), checkout only where an item
+# can really be ordered, and a store that doesn't exist. With another shop's
+# slug it also checks that this store's products are not served under it.
+#
+# Read-only: GET requests only. It sends no orders, no quote requests and no
+# credentials, so it is safe against a real customer's store. Submitting a
+# test order or quote request, and hearing the owner's alert, stay manual
+# steps (docs/storefront-acceptance.md), on staging or with the owner's
+# approval.
+#
+# Prints PASS / FAIL / SKIP per check and exits non-zero on any FAIL.
+set -uo pipefail
+
+origin="${1:-}"
+slug="${2:-}"
+other="${3:-}"
+if [ -z "$origin" ] || [ -z "$slug" ]; then
+  echo "usage: $0 <origin> <shop-slug> [other-shop-slug]" >&2
+  exit 2
+fi
+origin="${origin%/}"
+fails=0
+pass() { echo "PASS  $*"; }
+fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
+skip() { echo "SKIP  $*"; }
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
+
+store="$origin/shop/$slug"
+page=$(mktemp)
+trap 'rm -f "$page" "$page.h"' EXIT
+
+# 1. The store page loads for a signed-out visitor and is not cached.
+status=$(curl -s -D "$page.h" -o "$page" -w '%{http_code}' --max-time 20 "$store")
+if [ "$status" = 200 ]; then
+  pass "store page $store returns 200"
+else
+  fail "store page $store returns $status (store missing, private, or down)"
+  echo "RESULT: $fails failure(s)"
+  exit 1
+fi
+grep -qi '^cache-control:.*no-store' "$page.h" && pass "store page is not cached" || fail "store page has no Cache-Control: no-store"
+
+# 2. Customers can see at least one product.
+products=$(grep -o "/shop/$slug/p/[0-9]*" "$page" | sort -u)
+asks=$(grep -o "/shop/$slug/ask?product=[0-9]*" "$page" | sort -u)
+carts=$(grep -c "/shop/$slug/cart" "$page" || true)
+if [ -n "$products$asks" ] || grep -q 'commerce-price' "$page"; then
+  pass "store page shows products"
+else
+  fail "store page shows no products (nothing published, or all hidden)"
+fi
+
+# 3. Each product link opens (deploys with product links, #1207).
+if [ -z "$products" ]; then
+  skip "no product links on the page (feature not deployed, or no products)"
+else
+  for p in $products; do
+    c=$(code "$origin$p")
+    [ "$c" = 200 ] && pass "product link $p returns 200" || fail "product link $p returns $c"
+  done
+fi
+
+# 4. Each quote request form opens and can be sent (deploys with #1202).
+if [ -z "$asks" ]; then
+  skip "no Request a quote links (no quote items, or feature not deployed)"
+else
+  for a in $asks; do
+    form=$(curl -s --max-time 20 "$origin$a")
+    if echo "$form" | grep -q "action=\"/shop/$slug/ask\"" && echo "$form" | grep -q 'name="ticket"'; then
+      pass "quote form $a opens with a signed ticket"
+    elif echo "$form" | grep -q 'taking requests'; then
+      fail "quote form $a says requests aren't open (STOREFRONT_ORDERS_ENABLED or signing key)"
+    else
+      fail "quote form $a did not render a form"
+    fi
+  done
+fi
+
+# 5. Ordering: report what a customer can actually do.
+if [ "$carts" -gt 0 ]; then
+  pass "cart links present: some items can be ordered"
+else
+  skip "no cart on the page: browsing and quotes only (expected without a pickup address and prices)"
+fi
+
+# 6. A made-up store is a 404, never another store's page.
+missing="$slug-does-not-exist-$RANDOM"
+c=$(code "$origin/shop/$missing")
+[ "$c" = 404 ] && pass "unknown store returns 404" || fail "unknown store /shop/$missing returns $c"
+
+# 7. Tenant isolation: this store's products are not served under another shop.
+if [ -z "$other" ]; then
+  skip "no other shop given, isolation check not run"
+elif [ -z "$products$asks" ]; then
+  skip "no product ids to test isolation with"
+else
+  for id in $(printf '%s\n' $products $asks | grep -o '[0-9]*$' | sort -u); do
+    c=$(code "$origin/shop/$other/p/$id")
+    [ "$c" = 200 ] && fail "product $id is served under $other (/p/$id returns 200)" || pass "product $id not served under $other (/p/$id returns $c)"
+    if curl -s --max-time 20 "$origin/shop/$other/ask?product=$id" | grep -q 'name="ticket"'; then
+      fail "a quote form for product $id opens under $other"
+    else
+      pass "no quote form for product $id under $other"
+    fi
+  done
+fi
+
+echo "RESULT: $fails failure(s)"
+[ "$fails" = 0 ]
