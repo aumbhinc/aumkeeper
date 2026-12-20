@@ -615,6 +615,23 @@ type DashboardView struct {
 	FirstSaleShow                 bool
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
+
+	// Tour is the "first sale in five minutes" rehearsal (#1177); nil when
+	// it should not show.
+	Tour *FirstSaleTourView
+}
+
+// FirstSaleTourView is one owner's place in the first-sale tour. State is
+// "active", "skipped" or "done". Next is the index of the step to do now.
+type FirstSaleTourView struct {
+	State   string
+	Active  bool
+	Steps   []SetupStep
+	Next    int
+	Done    int
+	Percent int
+
+	SkipPath, ResumePath, ReplayPath, ReportPath string
 }
 
 // MailApp is a webmail link: "Open Gmail".

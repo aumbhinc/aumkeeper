@@ -32,6 +32,9 @@ type DashboardHandler struct {
 	// Storefront loads the online store launch checklist; nil without a
 	// database.
 	Storefront repository.CommerceDB
+	// Tours loads the owner's place in the first-sale tour (#1177). Nil
+	// without a database: the tour is not shown.
+	Tours *repository.FirstSaleTourRepository
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -97,6 +100,13 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fillDashboard(&data.Dashboard, o)
 		if data.Dashboard.CanManage && h.Storefront != nil {
 			data.Dashboard.Store = dashboardStore(r, h.Storefront)
+		}
+		if data.Dashboard.CanManage && h.Tours != nil && acct.Workspace != nil {
+			if t, err := h.Tours.Get(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
+				log.Println("❌ Dashboard tour:", err)
+			} else {
+				data.Dashboard.Tour = firstSaleTourView(t)
+			}
 		}
 		if acct.Role == domain.RoleOwner && acct.Workspace != nil {
 			lifecycle := dashboardLifecycle(o.Counts)
