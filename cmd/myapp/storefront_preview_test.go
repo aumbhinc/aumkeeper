@@ -80,7 +80,7 @@ func TestStorefrontDraftPreviewAndPublish(t *testing.T) {
 
 	// A new store's settings page explains the steps; saving details,
 	// even with the old "enabled" field sent, keeps it private.
-	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, "It stays private") {
+	if page := get(owner, settings, "/online-store").Body.String(); strings.Contains(page, `name="enabled"`) || !strings.Contains(page, `value="go-online"`) {
 		t.Error("new store page should not offer a publish checkbox in the details form")
 	}
 	details := url.Values{"name": {"Corner Shop"}, "slug": {"corner-shop"}, "email": {"hi@corner.test"}, "enabled": {"yes"}}

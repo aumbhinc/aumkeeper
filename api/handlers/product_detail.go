@@ -282,7 +282,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 				price = p.Price // not set yet: start from the register price
 			}
 			v.Online = &render.ProductOnlineView{
-				Published: o.Published, Pickup: o.Pickup || !o.Published, Price: moneyText(price),
+				Published: o.Published, Pickup: o.Pickup || (!o.Published && !o.Inquiry), Inquiry: o.Inquiry, Price: moneyText(price),
 				Slug: o.Slug, StoreEnabled: o.StoreEnabled, Active: p.Status == "active",
 			}
 		}
@@ -573,12 +573,15 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 	p.PriceCents = int64(math.Round(price * 100))
 	p.Published = r.PostFormValue("published") == "1"
 	p.Pickup = r.PostFormValue("pickup") == "1"
-	if p.Published && !p.Pickup && !p.Delivery && !p.Shipping {
-		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Turn on pickup to show this product online.")
+	// A service takes quote requests instead of pickup orders (#1192 WP06).
+	p.Inquiry = r.PostFormValue("inquiry") == "1"
+	if p.Published && !p.Orderable() {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Turn on pickup or quote requests to show this online.")
 		return
 	}
-	if p.Published && p.PriceCents == 0 {
-		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to show this product online.")
+	// With quote requests only, no price means "price on request".
+	if p.Published && p.PriceCents == 0 && (p.Pickup || p.Delivery || p.Shipping) {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to sell this online, or turn off pickup to take quote requests only.")
 		return
 	}
 	if err := repository.SaveOnlinePublishing(r.Context(), h.Online, ws, id, p); err != nil {

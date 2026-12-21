@@ -147,3 +147,68 @@ func TestAgeRestrictedProductsStayOfflineIntegration(t *testing.T) {
 		t.Fatal("clearing a restriction must not publish the product")
 	}
 }
+
+// Integration (#1164, binding note from the #1207 review): Go Online
+// publishes every active product in one tap, so it must leave an
+// age-restricted product offline instead of tripping
+// products_age_restricted_offline and refusing the whole store. The product
+// page and the owner's share links never list it either.
+func TestGoOnlineSkipsAgeRestrictedIntegration(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	run := time.Now().UnixNano() % 1_000_000_000
+	ws := newWorkspace(t, ctx, pool, fmt.Sprintf("go-online-age-%d@example.com", run))
+	products := NewProductRepository(New(pool))
+	create := func(sku, name string) domain.Product {
+		t.Helper()
+		p, err := products.Create(ctx, domain.Product{WorkspaceID: ws.ID, SKU: fmt.Sprintf("%s-%d", sku, run), Name: name, Price: 9.50, StockQuantity: 20, Status: domain.ProductStatusActive}, domain.User{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	vape := create("GO-VAPE", "Vape pen")
+	soda := create("GO-SODA", "Soda")
+	age := 21
+	if err := SetProductMinAge(ctx, pool, ws.ID, vape.ID, &age); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := GoOnline(ctx, pool, ws.ID)
+	if err != nil {
+		t.Fatalf("Go Online with an age-restricted product: %v", err)
+	}
+	if res.ProductsShown != 1 {
+		t.Fatalf("products shown = %d, want 1 (the soda only)", res.ProductsShown)
+	}
+	var vapeOnline, sodaOnline bool
+	if err := pool.QueryRow(ctx, `SELECT (SELECT online_published FROM products WHERE id=$1), (SELECT online_published FROM products WHERE id=$2)`, vape.ID, soda.ID).Scan(&vapeOnline, &sodaOnline); err != nil {
+		t.Fatal(err)
+	}
+	if vapeOnline || !sodaOnline {
+		t.Fatalf("online: vape=%t soda=%t; want only the soda", vapeOnline, sodaOnline)
+	}
+
+	store := Storefront{WorkspaceID: ws.ID, Slug: res.Slug}
+	if _, err := PublicProductByID(ctx, pool, store, vape.ID); err == nil {
+		t.Fatal("the restricted product must have no public page")
+	}
+	if _, err := PublicProductByID(ctx, pool, store, soda.ID); err != nil {
+		t.Fatalf("soda page: %v", err)
+	}
+	links, err := StoreProductLinks(ctx, pool, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 1 || links[0].ID != soda.ID {
+		t.Fatalf("share links %+v; want the soda only", links)
+	}
+}

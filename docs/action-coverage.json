@@ -1946,6 +1946,20 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#go-online-form",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store/branding/banner",
       "surface": "form",
       "route": "POST /online-store/branding/{kind}",
@@ -2915,6 +2929,29 @@
       "tool": "",
       "autonomy": "none",
       "note": "A customer withdraws promotional consent from an emailed link (#812)."
+    },
+    {
+      "key": "POST /shop/{}/ask",
+      "surface": "form",
+      "route": "POST /shop/{slug}/ask",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer asks a service business for a quote (#1192 WP06)."
+    },
+    {
+      "key": "POST /online-store/inquiries",
+      "surface": "form",
+      "route": "POST /online-store/inquiries",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }
