@@ -678,7 +678,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
 		perBusiness := handlers.NewRateLimiter(handlers.GuideBusinessDailyLimit, 24*time.Hour).WithStore(rateStore, "guide-day-ws")
-		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget, perBusiness))
+		// Signed-in questions are answered from the business's own memory,
+		// products and (owners and admins) recent sales, with sources (#902).
+		grounder := &handlers.GuideGrounder{Memory: aummemory.NewStore(pool)}
+		if productService != nil {
+			grounder.Products = productService
+		}
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			grounder.Profits = p
+		}
+		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandlerWithGrounding(newGuideModel(), budget, perBusiness, grounder))
 		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
