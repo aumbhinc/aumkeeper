@@ -94,6 +94,7 @@
         <p>Common questions are answered on the Help page.{{ if publicAssistant }} You can also ask the Aum helper on any page of this site.{{ end }}</p>
         <ul>
           <li><a href="/help">Read the Help page →</a></li>
+          {{ if .FounderDirectAvailable }}<li><a href="/founder-direct">Call or text the founder →</a></li>{{ end }}
           {{ if $email }}<li><a href="mailto:{{ $email }}?subject=AumKeeper%20Connect">Email {{ $email }}</a>{{ if $reply }} (we reply within {{ $reply }}){{ end }}</li>{{ end }}
         </ul>
       </article>

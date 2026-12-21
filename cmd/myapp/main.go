@@ -525,12 +525,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		})
 	})
 	mux.Handle("GET /demo/store", handlers.NewSampleStorefrontHandler())
-	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	direct := handlers.NewFounderDirect(renderer, baseURL, rateStore)
+	mux.Handle("GET /founder-direct", direct)
+	mux.Handle("POST /founder-direct", direct)
+	help := handlers.NewHelpHandler(renderer)
+	help.FounderDirectAvailable = direct != nil
+	mux.Handle("GET /help", help)
 	mux.HandleFunc("GET /connect", func(w http.ResponseWriter, r *http.Request) {
 		renderer.OK(w, "connect", &render.RenderData{
-			Title:       "AumKeeper Connect",
-			Description: "Try AumKeeper, set up your business on any device and get help from anywhere.",
-			Page:        "connect",
+			Title:                  "AumKeeper Connect",
+			Description:            "Try AumKeeper, set up your business on any device and get help from anywhere.",
+			Page:                   "connect",
+			FounderDirectAvailable: direct != nil,
 		})
 	})
 	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))

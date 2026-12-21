@@ -1,0 +1,40 @@
+{{ define "founder-direct" }}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact the founder · AumKeeper</title>
+<style>
+body{margin:0;background:#f4f7fa;color:#172938;font:1rem/1.55 system-ui,sans-serif}
+main{max-width:32rem;margin:5vh auto;padding:clamp(1rem,5vw,2rem);background:white;border-radius:1rem}
+h1{font-size:1.65rem;line-height:1.2}a{color:#165695}
+button,.action{display:block;width:100%;box-sizing:border-box;margin:1rem 0;padding:.85rem;background:#095f52;border:0;border-radius:.6rem;color:white;text-align:center;text-decoration:none;font:inherit;font-weight:bold;cursor:pointer}
+:focus-visible{outline:3px solid #ae4700;outline-offset:3px}
+</style>
+</head>
+<body><main>
+<a href="/connect">AumKeeper Connect</a>
+<h1>Contact the founder</h1>
+{{ if .Number }}
+<p>Call or text from this device, or use this number on your phone.</p>
+<p><strong>{{ .Number }}</strong></p>
+<a class="action" href="tel:{{ .Number }}">Call founder</a>
+<a class="action" href="sms:{{ .Number }}">Text founder</a>
+<p>Your carrier’s rates may apply. Never share passwords or sign-in codes.</p>
+{{ else }}
+{{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
+{{ if .SiteKey }}
+<p>Complete a quick check to see the direct phone number. No account needed.</p>
+<p>Cloudflare Turnstile processes browser and network information to reduce automated requests. AumKeeper temporarily counts attempts by IP address. Calling or texting may share your number with the recipient.</p>
+<form method="post" action="/founder-direct">
+<div class="cf-turnstile" data-sitekey="{{ .SiteKey }}" data-action="founder_direct" data-size="flexible"></div>
+<noscript>JavaScript is required for this check. You can still use the support link below.</noscript>
+<button type="submit">Show contact options</button>
+</form>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{{ end }}
+{{ end }}
+<p><a href="/help#contact">Other ways to get help</a></p>
+</main></body></html>
+{{ end }}
