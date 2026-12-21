@@ -1802,6 +1802,7 @@ type ReceiptView struct {
 // ProductOnlineView is the product page's online store section.
 type ProductOnlineView struct {
 	Published, Pickup bool
+	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string
 	Slug              string // empty until the store is set up
 	StoreEnabled      bool
