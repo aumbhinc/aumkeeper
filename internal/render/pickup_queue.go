@@ -25,7 +25,7 @@ type PickupQueueRow struct {
 	CanAccept            bool
 	CanNoShow            bool   // ready, and the grace period has ended (#530)
 	UnpaidHandoff        string // the balance handed over unpaid, if any
-	// CanTakePayment shows "Paid, hand over" on a ready order with money
-	// owed: the counter records the payment and the handoff in one step (#1262).
-	CanTakePayment bool
+	// DueCents is the balance the page shows; "Paid, hand over" sends it
+	// back so a payment is taken only for that amount (#1262).
+	DueCents int64
 }

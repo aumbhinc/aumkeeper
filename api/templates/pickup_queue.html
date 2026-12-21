@@ -99,10 +99,10 @@
       <button class="btn" name="action" value="decline">Decline</button>
     </form>
     {{ end }}
-    {{ $payAtHandoff := and (eq .NextAction "collect") .Outstanding .CanTakePayment }}
+    {{ $payAtHandoff := and (eq .NextAction "collect") .Outstanding }}
     {{ if $payAtHandoff }}
     <form method="POST" action="/orders/pickups/{{ .ID }}" aria-label="Take payment and hand over {{ .Code }}">
-      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}"><input type="hidden" name="due" value="{{ .DueCents }}">
       <fieldset class="pickup-paid">
         <legend>Customer paid {{ .Due }}</legend>
         <label><input type="radio" name="method" value="cash" checked> Cash</label>

@@ -943,7 +943,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	timelineHandler := protect(handlers.NewOrderTimelineHandler(renderer, orderTimelineService, config.Location()))
 	mux.Handle("GET /orders/find", timelineHandler)
 	mux.Handle("GET /orders/{id}/timeline", timelineHandler)
-	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL).WithPayments(pickupPayments(invoiceService)))
+	pickupQueue := protect(handlers.NewPickupQueueHandler(renderer, pickupRepo, mailer, config.Location()).WithBaseURL(baseURL))
 	mux.Handle("GET "+handlers.PickupQueuePath, pickupQueue)
 	mux.Handle("POST "+handlers.PickupQueuePath+"/{id}", pickupQueue)
 	mux.Handle("GET "+handlers.PickupReviewPath, protect(handlers.NewPickupReviewHandler(renderer, pickupRepo, config.Location())))
@@ -1431,14 +1431,4 @@ func stripeClient() services.StripeAPI {
 		return nil
 	}
 	return billing.NewClient(key)
-}
-
-// pickupPayments lets the pickup queue take payment at handoff (#1262), and
-// leaves it off without an invoice service (a nil pointer in an interface
-// would look available).
-func pickupPayments(svc *services.InvoiceService) handlers.PickupPayments {
-	if svc == nil {
-		return nil
-	}
-	return svc
 }

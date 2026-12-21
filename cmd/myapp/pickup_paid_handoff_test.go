@@ -153,12 +153,12 @@ func TestPickupPaidHandoff(t *testing.T) {
 	}
 	ready(first)
 	body := office.page(queue)
-	for _, want := range []string{`name="action" value="paid"`, `name="method" value="cash" checked`, `name="method" value="card"`, "Paid $10.00, hand over", "Hand over unpaid ($10.00 owed)"} {
+	for _, want := range []string{`name="action" value="paid"`, `name="due" value="1000"`, `name="method" value="cash" checked`, `name="method" value="card"`, "Paid $10.00, hand over", "Hand over unpaid ($10.00 owed)"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ready order is missing %q", want)
 		}
 	}
-	paid := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(first))}, "event": {"paid-handoff-first-0001"}, "method": {"cash"}}
+	paid := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(first))}, "event": {"paid-handoff-first-0001"}, "method": {"cash"}, "due": {"1000"}}
 	if strings.Contains(outsider.page(queue), "Guest 1") || send(outsider, first, paid).Code != http.StatusNotFound {
 		t.Fatal("another business could see or pay this pickup")
 	}
@@ -182,13 +182,13 @@ func TestPickupPaidHandoff(t *testing.T) {
 	// 2. A stale page takes no money and hands nothing over.
 	second := place(1)
 	ready(second)
-	stale := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second) - 1)}, "event": {"paid-handoff-second-001"}, "method": {"card"}}
+	stale := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second) - 1)}, "event": {"paid-handoff-second-001"}, "method": {"card"}, "due": {"500"}}
 	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(second), stale, queue, "notice", "changed")
 	if m := read(second); m.invoices != 0 || m.payments != 0 || m.stage != "ready" {
 		t.Fatalf("a stale page wrote money records: %+v", m)
 	}
 	// Only cash or card is taken at the counter.
-	bad := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second))}, "event": {"paid-handoff-second-002"}, "method": {"crypto"}}
+	bad := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second))}, "event": {"paid-handoff-second-002"}, "method": {"crypto"}, "due": {"500"}}
 	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(second), bad, queue, "notice", "method")
 	if m := read(second); m.invoices != 0 || m.payments != 0 {
 		t.Fatalf("an unknown method wrote money records: %+v", m)
@@ -207,13 +207,69 @@ func TestPickupPaidHandoff(t *testing.T) {
 	if body := office.page(queue); !strings.Contains(body, "Paid $3.00, hand over") {
 		t.Fatal("the counter should offer only the remaining $3.00")
 	}
-	rest := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second))}, "event": {"paid-handoff-second-003"}, "method": {"card"}}
+	rest := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(second))}, "event": {"paid-handoff-second-003"}, "method": {"card"}, "due": {"300"}}
 	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(second), rest, queue, "notice", "paid")
 	if m := read(second); m.invoices != 1 || m.payments != 2 || m.method != "cash,card" && m.method != "card,cash" || m.paid != 5 || m.stage != "collected" {
 		t.Fatalf("after paying the rest: %+v", m)
 	}
 
-	// 4. Hand over unpaid still works as the exception, with a reason.
+	// 4. Review cases (#1264): each refused submit writes nothing at all.
+	fourth := place(1)
+	ready(fourth)
+	nothing := func(id int, why string) {
+		t.Helper()
+		if m := read(id); m.invoices != 0 || m.payments != 0 || m.journals != 0 || m.stage != "ready" || m.status != domain.OrderStatusOpen {
+			t.Fatalf("%s wrote records: %+v", why, m)
+		}
+	}
+	// A malformed event key.
+	short := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(fourth))}, "event": {"short"}, "method": {"cash"}, "due": {"500"}}
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fourth), short, queue, "notice", "changed")
+	nothing(fourth, "a malformed event key")
+	// The event key already spent on "ready" (an old page's form).
+	var readyKey string
+	if err := pool.QueryRow(ctx, `SELECT event_key FROM pickup_events WHERE order_id = $1 AND action = 'ready'`, fourth).Scan(&readyKey); err != nil {
+		t.Fatal(err)
+	}
+	reused := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(fourth))}, "event": {readyKey}, "method": {"cash"}, "due": {"500"}}
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fourth), reused, queue, "notice", "reused")
+	nothing(fourth, "a reused event key")
+	// A form without the balance it showed.
+	noDue := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(fourth))}, "event": {"paid-handoff-fourth-01"}, "method": {"cash"}}
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fourth), noDue, queue, "notice", "method")
+	nothing(fourth, "a form without its balance")
+	// The page showed $3.00 after a $2.00 payment, then the payment was
+	// removed: the stale form must not take $5.00 or hand over.
+	office.do(http.MethodPost, "/invoices", url.Values{"order": {strconv.Itoa(fourth)}})
+	var inv4 int
+	if err := pool.QueryRow(ctx, "SELECT id FROM invoices WHERE order_id = $1", fourth).Scan(&inv4); err != nil {
+		t.Fatal(err)
+	}
+	if rec := office.do(http.MethodPost, "/invoices/"+strconv.Itoa(inv4)+"/payments",
+		url.Values{"amount": {"2.00"}, "method": {"cash"}, "requestKey": {"paid-handoff-part-0004"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("part payment: %d", rec.Code)
+	}
+	staleRest := url.Values{"action": {"paid"}, "version": {strconv.Itoa(version(fourth))}, "event": {"paid-handoff-fourth-02"}, "method": {"cash"}, "due": {"300"}}
+	var payID int
+	if err := pool.QueryRow(ctx, "SELECT id FROM invoice_payments WHERE invoice_id = $1", inv4).Scan(&payID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := office.do(http.MethodPost, "/invoices/"+strconv.Itoa(inv4)+"/payments/"+strconv.Itoa(payID)+"/delete", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove payment: %d", rec.Code)
+	}
+	before := read(fourth)
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fourth), staleRest, queue, "notice", "balance")
+	if after := read(fourth); after != before || after.stage != "ready" || after.paid != 0 {
+		t.Fatalf("a stale balance changed records: %+v, was %+v", after, before)
+	}
+	// The same form with the balance the page now shows works.
+	staleRest.Set("due", "500")
+	office.expect(http.MethodPost, queue+"/"+strconv.Itoa(fourth), staleRest, queue, "notice", "paid")
+	if m := read(fourth); m.paid != 5 || m.stage != "collected" || m.status != domain.OrderStatusFulfilled {
+		t.Fatalf("after paying the current balance: %+v", m)
+	}
+
+	// 5. Hand over unpaid still works as the exception, with a reason.
 	third := place(1)
 	ready(third)
 	step(third, "collect", "unpaid", "1", "reason", "Paying on account")
