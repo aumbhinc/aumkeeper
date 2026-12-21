@@ -184,4 +184,22 @@ func TestGoOnlineShowcaseAndProductLinks(t *testing.T) {
 	if code, _ := publicGet("/shop/harbor-glass/p/" + strconv.Itoa(quote)); code != http.StatusNotFound {
 		t.Fatalf("unpublished product link: %d", code)
 	}
+
+	// A renamed shop still owns its old address. The base is occupied and
+	// the second candidate is retired, so a third shop must get the third.
+	exec(`UPDATE storefronts SET slug='renamed-shop' WHERE workspace_id=$1`, twin.Workspace.ID)
+	third := newAccount(t, ctx, pool, "glass-third@example.test")
+	exec(`UPDATE workspaces SET name='Harbor Glass' WHERE id=$1`, third.Workspace.ID)
+	product(third.Workspace.ID, "Window", 0)
+	result, err := repository.GoOnline(ctx, pool, third.Workspace.ID)
+	if err != nil || result.Slug != "harbor-glass-3" || result.ProductsShown != 1 {
+		t.Fatalf("retired address retry: %+v (%v)", result, err)
+	}
+	var claimant int
+	if err := pool.QueryRow(ctx, `SELECT workspace_id FROM storefront_slug_claims WHERE slug='harbor-glass-2'`).Scan(&claimant); err != nil || claimant != twin.Workspace.ID {
+		t.Fatalf("retired address claimant: %d (%v)", claimant, err)
+	}
+	if code, _ := publicGet("/shop/harbor-glass-2"); code != http.StatusNotFound {
+		t.Fatalf("retired address served: %d", code)
+	}
 }

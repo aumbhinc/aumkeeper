@@ -41,16 +41,16 @@ type businessSetupView struct {
 	Error        string
 }
 
-// defaultSetupDays suggests Monday to Saturday, 9 to 5. The owner changes
-// or clears any day before saving.
+// defaultSetupDays lists the week with no hours filled in (#1259). Hours
+// the owner didn't type would become real limits: a store with hours set
+// refuses pickup orders outside them, so pre-filled Monday to Saturday,
+// 9 to 5 sent new stores live closed on Sundays and every evening. With no
+// hours a store takes pickup orders at any time and never claims to be open
+// (#523); the owner adds hours only to limit when orders come in.
 func defaultSetupDays() []businessSetupDay {
 	days := make([]businessSetupDay, 0, 7)
 	for _, d := range []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday} {
-		day := businessSetupDay{Weekday: int(d), Name: d.String()}
-		if d != time.Sunday {
-			day.Opens, day.Closes = "09:00", "17:00"
-		}
-		days = append(days, day)
+		days = append(days, businessSetupDay{Weekday: int(d), Name: d.String()})
 	}
 	return days
 }

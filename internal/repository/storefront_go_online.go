@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // GoOnlineResult is what Go Online did.
@@ -118,13 +119,22 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 			name = string(r[:120])
 		}
 		for _, slug := range slugCandidates(SlugFromName(name), workspaceID) {
-			// ON CONFLICT DO NOTHING covers a taken address without
-			// aborting the transaction; the workspace row lock above
-			// stops a second Go Online for this workspace racing it.
-			tag, err := tx.Exec(ctx, `
-				INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
-				VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, slug, name)
+			// ON CONFLICT handles current addresses. A retired address
+			// collides in the AFTER trigger instead (migration 000049).
+			// Use a savepoint so that error only rolls back this attempt.
+			var tag pgconn.CommandTag
+			err := pgx.BeginFunc(ctx, tx, func(attempt pgx.Tx) error {
+				var insertErr error
+				tag, insertErr = attempt.Exec(ctx, `
+					INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
+					VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, slug, name)
+				return insertErr
+			})
 			if err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "storefront_slug_claims_pkey" {
+					continue
+				}
 				return res, err
 			}
 			if tag.RowsAffected() == 1 {
