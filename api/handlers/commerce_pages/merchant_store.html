@@ -160,7 +160,7 @@
             Web address
             <input name="slug" id="store-slug" required maxlength="200" inputmode="url"
                 autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
-            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example kramersglass. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
+            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example mainstreetmarket. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
             <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
         </label>
         <label class="commerce-field">
@@ -287,12 +287,12 @@ if (slug && preview) {
      shown (unpriced ones as quote items, "Price on request"), and the store is switched
      on. Ordering still needs a pickup address and prices. */}}
 <section class="commerce-card commerce-stack store-status" id="go-online" aria-labelledby="go-online-heading">
-    <h2 id="go-online-heading">Put {{ if .DisplayName }}{{ .DisplayName }}{{ else if .BusinessName }}{{ .BusinessName }}{{ else }}your business{{ end }} online</h2>
-    <p>One tap gives you a website to share.{{ if .StoreAddress }} It will be at <span class="store-address">{{ .StoreAddress }}</span>.{{ else }} Its web address is made from your business name.{{ end }}</p>
+    <h2 id="go-online-heading">Put my store live</h2>
+    <p>One tap puts {{ if .DisplayName }}{{ .DisplayName }}{{ else if .BusinessName }}{{ .BusinessName }}{{ else }}your business{{ end }} online and gives you a website to share.{{ if .StoreAddress }} It will be at <span class="store-address">{{ .StoreAddress }}</span>.{{ else }} Its web address is made from your business name.{{ end }}</p>
     <p class="commerce-muted">{{ if .Products }}Customers will see your {{ .Products }} product{{ if ne .Products 1 }}s{{ end }}.{{ else }}Customers will see your active products. Items without a price show "Price on request", and customers can ask you for a quote.{{ end }} You can change anything later, or make the store private again.</p>
     <form method="post" id="go-online-form">
         <input type="hidden" name="action" value="go-online">
-        <button class="commerce-button" data-confirm="Put your store online? Customers will be able to see it and your products.">Put my store live</button>
+        <button class="commerce-button" data-confirm="Put your store online? Customers will be able to see it and your products.">Go online</button>
     </form>
 </section>
 {{ end }}
