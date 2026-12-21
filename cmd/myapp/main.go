@@ -703,10 +703,11 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /review-business/prices", reviewBusiness)
 		mux.Handle("POST /review-business/activate", reviewBusiness)
 		dashboard.ReviewNeeded = func(ctx context.Context, ws int) bool { return repository.ReviewNeeded(ctx, pool, ws) }
-		supportAccess := protect(handlers.NewSupportAccessHandler(pool))
-		mux.Handle("GET /support-access", supportAccess)
-		mux.Handle("POST /support-access/grant", supportAccess)
-		mux.Handle("POST /support-access/revoke", supportAccess)
+		supportAccess := handlers.NewSupportAccessHandler(pool)
+		mux.Handle("GET /support-access", pages(supportAccess))
+		mux.Handle("POST /support-access/grant", protect(supportAccess))
+		// Owners must be able to stop access even on a read-only plan.
+		mux.Handle("POST /support-access/revoke", pages(supportAccess))
 		merchantStore := protect(handlers.NewMerchantStoreHandler(pool, shopHosts.shopDomain, ordersEnabled))
 		mux.Handle("GET /online-store", merchantStore)
 		mux.Handle("POST /online-store", merchantStore)

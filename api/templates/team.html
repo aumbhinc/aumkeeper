@@ -15,6 +15,10 @@
     {{ with .Team.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with .Team.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
 
+    {{ if .Team.IsOwner }}
+    <p><a href="/support-access">Review or revoke AumKeeper support access</a></p>
+    {{ end }}
+
     {{ if .Team.CanManage }}
     <section class="card">
         <h1>Invite people</h1>
