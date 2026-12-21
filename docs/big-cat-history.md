@@ -64,11 +64,29 @@ Start with `scripts/aumclaim status`, #1198 and #776. Check what is deployed bef
   - 20:50Z: a fresh-context reviewer agent was started for #1244, #1235 and #1243, because no peer session had taken the queue. Results: #1244 PASS; #1235 had two real defects (isolation passed on a timeout; the closed-quotes text was misread), fixed at 21:04Z; #1243 is held for a founder decision on listing stores publicly.
   - 20:58Z: at the founder's request and with his approval, one email (*Your website is ready.*) went to the owner's sign-in address. Delivered at 20:58:18Z.
   - 21:05Z: read-only activation check. Opens and clicks are **not measurable** (tracking is off for the sending domain); four likely store addresses return 404; no technical fault found.
+  - 21:07Z founder order: Option 1 (no public store listing). Results delivered after this point:
+    - #1244 (button label) merged 21:08Z.
+    - #1247 (heading *Put my store live*, button *Go online*, matching both customer emails) and #1245 (no customer name in interface examples) merged 21:35Z and deployed.
+    - **#1246 (P0)** merged 00:05Z and deployed. An owner who opens the emailed link while signed out now returns to Online store after the sign-in link. Before this, sign-in sent everyone to the dashboard.
+    - #1235 (acceptance script and rules) squash-merged 00:05Z.
+    - #1243 merged 01:55Z and deployed: a staff-only live-store list, and a scheduled check whose results go only to private email.
+    - Every merge had an independent review at its exact head, green CI and a deploy smoke check.
+  - The reviewer agents blocked eight real defects before they reached production:
+    - an open redirect;
+    - background polls overwriting the return page;
+    - a rate-limited test;
+    - isolation checks that could pass vacuously (twice);
+    - store addresses posted to a public repository;
+    - an email failure that would silently lose results;
+    - an ordering check that miscounted.
+  - **P0 link check (21:15Z):** the exact emailed link opens on phone and desktop sizes, signed out, and asks to sign in. The signed-in steps are verified by CI integration tests only. No agent can sign in on staging or production.
+  - The session was interrupted twice (about 21:45–00:03Z and 00:17–01:43Z), each time while holding the LOCK. Lesson: never hold the LOCK across a long wait; release right after each production check.
+- **Agents (Phoenix):** no agent named Phoenix could be found on #776, #1192 or #1198, so the work went to fresh-context reviewer agents started by this session. They ran 8 review rounds across #1235, #1243, #1244, #1245, #1246 and #1247, using roughly 100–130k tokens each, as reported by the agent runtime.
 - **Resources allocated:** one reviewer agent (about 127k tokens, 32 tool calls, 13 minutes, as reported by the agent runtime). This session's own compute: **unknown**, not measured. No new sessions or spending.
 - **Waiting time:** reviewer wait about 20:46–21:00Z; the customer's own tap is outstanding since #1207 deployed at 20:24Z. That wait belongs to the customer, not to engineering.
 - **Lesson:** the founder could not see whether the customer engaged, because email tracking is off and agents have no app-side signal. Prefer id-only in-app events (opened Online store, tapped Go online) shown in the Customer Success Command Center over email tracking pixels.
 - **Open risks:** the train waits on independent reviewers; the customer's own tap is outstanding; the signed-in journey on staging is unverified (no agent can sign in there).
-- **Termination:** _open._ It ends when #1198 records a signed-out PASS on the customer's live store, or on founder revocation. Append the closing time and evidence here.
+- **Termination:** _open_ (engineering readiness reached 02:18Z; the customer's own Go online tap is outstanding). It ends when #1198 records a signed-out PASS on the customer's live store, or on founder revocation. Append the closing time and evidence here.
 
 ## Corrections
 
