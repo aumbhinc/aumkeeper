@@ -61,7 +61,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 		switch {
 		case err == nil:
 			log.Printf("🔑 second factor accepted")
-			http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+			http.Redirect(w, r, signedInDestination(w, r, "/dashboard"), http.StatusSeeOther)
 			return
 		case errors.Is(err, services.ErrTooManyTries):
 			clearSessionCookie(w, h.secureCookies())

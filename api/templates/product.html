@@ -353,6 +353,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
         <div><label class="f" for="onlinePrice">Online price ($)</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }} style="width:20px;height:20px"> Show in online store</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
+        <label class="row full" style="min-height:44px"><input type="checkbox" name="inquiry" value="1"{{ if .Inquiry }} checked{{ end }} style="width:20px;height:20px"> Customers can ask for a quote <span class="hint">(for services; no pickup needed, leave the price at 0 for “price on request”)</span></label>
       </div>
       <div class="actions">
         {{ if and .Published .StoreEnabled .Active }}<a class="btn plain" href="/shop/{{ .Slug }}">View store</a>{{ end }}
