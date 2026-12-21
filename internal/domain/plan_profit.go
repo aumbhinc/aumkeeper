@@ -11,15 +11,19 @@ package domain
 type PlanProfitInput struct {
 	SalesCents    int64 // monthly sales
 	ProductCostBP int64 // cost of the goods sold, as a share of sales
-	LaborTenths   int64 // staff hours a month, in tenths of an hour
-	WageCents     int64 // cost of one staff hour
+	LaborTenths   int64 // paid staff hours a month, in tenths of an hour
+	WageCents     int64 // cost of one paid staff hour
 	OtherCents    int64 // rent and every other monthly expense
 	Locations     int64 // locations, for the Specialist price (at least 1)
 
 	// The improvements the owner expects, all optional (zero is none).
-	WasteBP          int64 // share of product cost saved: less waste, spoilage and overstock
-	HoursSavedTenths int64 // staff hours saved a month, in tenths of an hour
-	AddedSalesCents  int64 // additional monthly sales, for example online
+	WasteBP int64 // share of product cost saved: less waste, spoilage and overstock
+	// PaidHoursCutTenths is paid staff hours the owner would stop paying
+	// for each month, in tenths of an hour. Only hours that come off payroll
+	// count: the owner's own time, or staff time moved to other work, saves
+	// no cash.
+	PaidHoursCutTenths int64
+	AddedSalesCents    int64 // additional monthly sales, for example online
 }
 
 // PlanProfitBaseline is the business as it is today, from the inputs.
@@ -36,7 +40,7 @@ type PlanProfitBaseline struct {
 // worth a month, the same whichever plan they choose.
 type PlanProfitImprovement struct {
 	WasteCents      int64 // product cost saved
-	LaborCents      int64 // staff hours saved at the wage
+	LaborCents      int64 // paid staff hours cut, at the wage
 	AddedGrossCents int64 // gross profit on the additional sales
 	TotalCents      int64
 }
@@ -49,10 +53,16 @@ type PlanProfitRow struct {
 	PriceCents  int64
 	Interval    BillingInterval
 	PerLocation bool
-	// Orderable is false while the plan can't be ordered (Specialist is
-	// coming soon).
-	Orderable bool
-	// CostCents is the plan's price normalized to a month.
+	// ComingSoon is true while the plan can't be ordered (Specialist is
+	// "Coming soon", SpecialistComingSoon). Such a plan has no price on
+	// public pages, so its row carries no cost, net or break-even.
+	ComingSoon bool
+	// FreeInEarlyAccess is true for a paid plan while EarlyAccess is on:
+	// nothing is charged, so its cost today is zero and it has no
+	// break-even.
+	FreeInEarlyAccess bool
+	// CostCents is what the plan costs a month today: the price
+	// normalized to a month, or zero (see ComingSoon, FreeInEarlyAccess).
 	CostCents int64
 	// NetChangeCents is the improvement less the plan's cost; it can be
 	// negative.
@@ -65,6 +75,10 @@ type PlanProfitRow struct {
 	// free.
 	BreakEvenHoursTenths int64
 	HasBreakEvenHours    bool
+	// BreakEvenHoursOverStaff is true when the plan would need more paid
+	// hours cut than the business pays for, so hours alone can't pay for
+	// it.
+	BreakEvenHoursOverStaff bool
 	// BreakEvenSalesCents is how much more a month the business must sell,
 	// at its gross margin, for the plan to pay for itself, rounded up.
 	// HasBreakEvenSales is false when the margin is not positive or the
@@ -95,7 +109,9 @@ func mulDivUp(a, b, c int64) int64 { return (a*b + c - 1) / c }
 
 // CalculatePlanProfit works out the comparison. Inputs are assumed to be
 // validated: amounts not negative, shares at most 100%, one location or
-// more.
+// more. It follows the launch gates as they stand: a plan that is Coming
+// soon is shown without a price, and paid plans cost nothing during early
+// access.
 func CalculatePlanProfit(in PlanProfitInput) PlanProfit {
 	var out PlanProfit
 	b := &out.Baseline
@@ -110,7 +126,7 @@ func CalculatePlanProfit(in PlanProfitInput) PlanProfit {
 
 	im := &out.Improvement
 	im.WasteCents = mulDivRound(b.ProductCostCents, in.WasteBP, 10000)
-	im.LaborCents = mulDivRound(in.HoursSavedTenths, in.WageCents, 10)
+	im.LaborCents = mulDivRound(in.PaidHoursCutTenths, in.WageCents, 10)
 	im.AddedGrossCents = mulDivRound(in.AddedSalesCents, 10000-in.ProductCostBP, 10000)
 	im.TotalCents = im.WasteCents + im.LaborCents + im.AddedGrossCents
 
@@ -124,11 +140,20 @@ func CalculatePlanProfit(in PlanProfitInput) PlanProfit {
 			qty = int(locations)
 		}
 		row := PlanProfitRow{Key: p.Key, Name: p.Name, PriceCents: int64(p.Rate.UnitCents), Interval: p.Rate.Interval,
-			PerLocation: p.PerLocation, Orderable: p.Available(), CostCents: int64(p.Rate.MonthlyCents(qty))}
+			PerLocation: p.PerLocation, CostCents: int64(p.Rate.MonthlyCents(qty))}
+		switch {
+		case !p.Available():
+			row = PlanProfitRow{Key: p.Key, Name: p.Name, ComingSoon: true}
+			out.Plans = append(out.Plans, row)
+			continue
+		case EarlyAccess && row.CostCents > 0:
+			row.FreeInEarlyAccess, row.CostCents = true, 0
+		}
 		row.NetChangeCents = im.TotalCents - row.CostCents
 		row.NetProfitCents = b.NetProfitCents + row.NetChangeCents
 		if row.CostCents > 0 && in.WageCents > 0 {
 			row.BreakEvenHoursTenths, row.HasBreakEvenHours = mulDivUp(row.CostCents, 10, in.WageCents), true
+			row.BreakEvenHoursOverStaff = row.BreakEvenHoursTenths > in.LaborTenths
 		}
 		if margin := 10000 - in.ProductCostBP; row.CostCents > 0 && margin > 0 {
 			row.BreakEvenSalesCents, row.HasBreakEvenSales = mulDivUp(row.CostCents, 10000, margin), true

@@ -77,10 +77,16 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 	check(good)
 	in.WasteBP, good = parseScaled(v.Waste, 100, 100)
 	check(good)
-	in.HoursSavedTenths, good = parseScaled(v.HoursSaved, 10, planProfitMaxHours)
+	in.PaidHoursCutTenths, good = parseScaled(v.PaidHoursCut, 10, planProfitMaxHours)
 	check(good)
 	in.AddedSalesCents, good = parseCents(v.AddedSales)
 	check(good)
+	if strings.TrimSpace(v.ProductCost) == "" {
+		// An empty product cost would read as zero and imply a 100% gross
+		// margin, so it must be entered, even as 0.
+		v.Error = "Enter your product cost as a share of sales. Enter 0 only if you sell no goods."
+		return v
+	}
 	if !ok {
 		v.Error = "Enter amounts of zero or more (up to $100 million), shares from 0 to 100 and hours up to 100,000 a month."
 		return v
@@ -98,8 +104,8 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		v.Error = "Enter your monthly sales to compare the plans."
 		return v
 	}
-	if in.HoursSavedTenths > in.LaborTenths {
-		v.Error = "Hours saved can't be more than the staff hours you entered."
+	if in.PaidHoursCutTenths > in.LaborTenths {
+		v.Error = "Paid hours cut can't be more than the paid staff hours you entered."
 		return v
 	}
 
@@ -117,7 +123,7 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 	v.HasImprovement = im.TotalCents > 0
 	v.Improvement = []render.PlanProfitStat{
 		{Label: "Less waste and overstock", Value: centsText(im.WasteCents)},
-		{Label: "Staff hours saved", Value: centsText(im.LaborCents)},
+		{Label: "Paid staff hours cut", Value: centsText(im.LaborCents)},
 		{Label: "Gross profit on added sales", Value: centsText(im.AddedGrossCents)},
 	}
 	v.ImprovementTotal = centsText(im.TotalCents)
@@ -125,7 +131,7 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		row := render.PlanProfitRowView{
 			Name: p.Name, Cost: centsText(p.CostCents), NetChange: centsText(p.NetChangeCents),
 			NetProfit: centsText(p.NetProfitCents), ChangeLoss: p.NetChangeCents < 0, NetLoss: p.NetProfitCents < 0,
-			BreakEvenHours: "—", BreakEvenSales: "—",
+			BreakEvenHours: "—", BreakEvenSales: "—", BreakEvenHoursOver: p.BreakEvenHoursOverStaff,
 		}
 		if p.HasBreakEvenHours {
 			row.BreakEvenHours = tenthsText(p.BreakEvenHoursTenths) + " hours"
@@ -134,6 +140,12 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 			row.BreakEvenSales = centsText(p.BreakEvenSalesCents)
 		}
 		switch {
+		case p.ComingSoon:
+			// Coming soon has no price anywhere on the site.
+			row.Cost, row.NetChange, row.NetProfit = "—", "—", "—"
+			row.Note = "Coming soon."
+		case p.FreeInEarlyAccess:
+			row.Note = "Free during early access, with every feature. AumKeeper will email before any pricing starts."
 		case p.CostCents == 0:
 			row.Note = "Free forever. No AI assistant or automation."
 		default:
@@ -148,12 +160,10 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 			if p.Key == domain.PlanStandard {
 				row.Note += " Includes Aum, the AI assistant."
 			}
-			if !p.Orderable {
-				row.Note += " Not yet open for orders."
-			}
 		}
 		v.Plans = append(v.Plans, row)
 	}
+	v.EarlyAccess = domain.EarlyAccess
 	v.Ready = true
 	return v
 }
@@ -177,7 +187,7 @@ func (h *PlanProfitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := r.PostForm.Get
 		v = render.PlanProfitView{Sales: f("sales"), ProductCost: f("product_cost"), Hours: f("hours"), Wage: f("wage"),
-			Other: f("other"), Locations: f("locations"), Waste: f("waste"), HoursSaved: f("hours_saved"), AddedSales: f("added_sales")}
+			Other: f("other"), Locations: f("locations"), Waste: f("waste"), PaidHoursCut: f("paid_hours_cut"), AddedSales: f("added_sales")}
 		v.Submitted = true
 	}
 	v = calculatePlanProfit(v)

@@ -5,7 +5,7 @@ package render
 type PlanProfitView struct {
 	// Form values, as typed.
 	Sales, ProductCost, Hours, Wage, Other, Locations string
-	Waste, HoursSaved, AddedSales                     string
+	Waste, PaidHoursCut, AddedSales                   string
 
 	Error     string
 	Submitted bool
@@ -16,6 +16,9 @@ type PlanProfitView struct {
 	ImprovementTotal string
 	HasImprovement   bool
 	Plans            []PlanProfitRowView
+	// EarlyAccess: AumKeeper is free during early access, so no plan
+	// costs anything today.
+	EarlyAccess bool
 }
 
 // PlanProfitStat is one labelled amount.
@@ -30,4 +33,7 @@ type PlanProfitRowView struct {
 	BreakEvenHours, BreakEvenSales   string
 	ChangeLoss, NetLoss              bool
 	Note                             string
+	// BreakEvenHoursOver: the plan would need more paid hours cut than
+	// the business pays for.
+	BreakEvenHoursOver bool
 }

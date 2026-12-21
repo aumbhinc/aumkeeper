@@ -94,12 +94,12 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
           <p class="hint" id="other-hint">Rent, utilities, insurance and the rest, a month.</p>
         </div>
         <div class="field">
-          <label for="hours">Staff hours a month</label>
+          <label for="hours">Paid staff hours a month</label>
           <div class="ctl"><input id="hours" name="hours" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.Hours }}" aria-describedby="hours-hint"></div>
-          <p class="hint" id="hours-hint">Everyone's hours, yours included.</p>
+          <p class="hint" id="hours-hint">Hours you pay for, everyone on payroll.</p>
         </div>
         <div class="field">
-          <label for="wage">Cost of one staff hour</label>
+          <label for="wage">Cost of one paid hour</label>
           <div class="ctl money"><span class="pre" aria-hidden="true">$</span><input id="wage" name="wage" type="number" inputmode="decimal" min="0" step="any" value="{{ $m.Wage }}" aria-describedby="wage-hint"></div>
           <p class="hint" id="wage-hint">Pay plus payroll costs.</p>
         </div>
@@ -120,9 +120,9 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
           <p class="hint" id="waste-hint">From less waste, spoilage and overstock. 2 means 2%.</p>
         </div>
         <div class="field">
-          <label for="hours_saved">Staff hours saved a month</label>
-          <div class="ctl"><input id="hours_saved" name="hours_saved" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.HoursSaved }}" aria-describedby="hours_saved-hint"></div>
-          <p class="hint" id="hours_saved-hint">Time no longer spent on counts, orders and paperwork.</p>
+          <label for="paid_hours_cut">Paid hours cut a month</label>
+          <div class="ctl"><input id="paid_hours_cut" name="paid_hours_cut" type="number" inputmode="decimal" min="0" step="any" max="100000" value="{{ $m.PaidHoursCut }}" aria-describedby="paid_hours_cut-hint"></div>
+          <p class="hint" id="paid_hours_cut-hint">Only hours you would stop paying for. Your own time, or staff time moved to other work, doesn't lower your costs.</p>
         </div>
         <div class="field">
           <label for="added_sales">Added sales a month</label>
@@ -152,17 +152,18 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
         {{ end }}
         <p class="estimate"><strong>These are estimates from the figures you entered, not results.</strong> AumKeeper does not promise any saving. Once you use AumKeeper, your real sales, costs and margins come from your own records.</p>
         <h2>The plans, side by side</h2>
+        {{ if $m.EarlyAccess }}<p class="estimate">AumKeeper is free during early access, with every feature and nothing to pay, so no plan costs you anything today. AumKeeper will email before any pricing starts.</p>{{ end }}
         <div class="scroll">
         <table class="compare">
           <caption class="sr-only">Each plan's monthly cost, your net profit with it, and what it must save or earn to pay for itself</caption>
-          <thead><tr><th scope="col">Plan</th><th scope="col">Cost a month</th>{{ if $m.HasImprovement }}<th scope="col">Improvement less cost</th>{{ end }}<th scope="col">Net profit with plan</th><th scope="col">Pays for itself if it saves</th><th scope="col">or adds sales of</th></tr></thead>
+          <thead><tr><th scope="col">Plan</th><th scope="col">Cost a month</th>{{ if $m.HasImprovement }}<th scope="col">Improvement less cost</th>{{ end }}<th scope="col">Net profit with plan</th><th scope="col">Pays for itself if it cuts</th><th scope="col">or adds sales of</th></tr></thead>
           <tbody>
-            {{ range $m.Plans }}<tr><th scope="row">{{ .Name }}<br><span class="hint">{{ .Note }}</span></th><td>{{ .Cost }}</td>{{ if $m.HasImprovement }}<td{{ if .ChangeLoss }} class="loss"{{ end }}>{{ .NetChange }}</td>{{ end }}<td{{ if .NetLoss }} class="loss"{{ end }}>{{ .NetProfit }}</td><td>{{ .BreakEvenHours }}</td><td>{{ .BreakEvenSales }}</td></tr>
+            {{ range $m.Plans }}<tr><th scope="row">{{ .Name }}<br><span class="hint">{{ .Note }}</span></th><td>{{ .Cost }}</td>{{ if $m.HasImprovement }}<td{{ if .ChangeLoss }} class="loss"{{ end }}>{{ .NetChange }}</td>{{ end }}<td{{ if .NetLoss }} class="loss"{{ end }}>{{ .NetProfit }}</td><td>{{ .BreakEvenHours }}{{ if .BreakEvenHoursOver }}<br><span class="hint">more than your paid staff hours</span>{{ end }}</td><td>{{ .BreakEvenSales }}</td></tr>
             {{ end }}
           </tbody>
         </table>
         </div>
-        <p class="hint">Weekly prices count 52 weeks over 12 months. "Pays for itself" uses your cost of a staff hour and your gross margin. The same expected improvement is used for every plan; Free has no AI assistant or automation, so judge what each plan can really do for you.</p>
+        <p class="hint">Weekly prices count 52 weeks over 12 months. "Pays for itself" uses your cost of a paid hour and your gross margin. The same expected improvement is used for every plan; Free has no AI assistant or automation, so judge what each plan can really do for you.</p>
       </section>
       {{ end }}
     </form>
@@ -172,7 +173,7 @@ legend{font-weight:700;font-size:18px;margin-bottom:10px}
 <section class="learn">
   <div class="wrap">
     <h2>How the comparison is worked out</h2>
-    <p>Gross profit is sales less product cost. Net profit is gross profit less staff hours at their cost and your other expenses. An improvement adds the product cost you save, the staff hours you save at their cost, and the gross profit on any added sales. Each plan's net profit is today's net profit plus that improvement, less the plan's price.</p>
+    <p>Gross profit is sales less product cost. Net profit is gross profit less staff hours at their cost and your other expenses. An improvement adds the product cost you save, the paid hours you cut at their cost, and the gross profit on any added sales. Time saved that stays on payroll, including your own, is not counted as cash. Each plan's net profit is today's net profit plus that improvement, less what the plan costs you today.</p>
     <p>Working out a price instead? Try the <a href="/tools/profit-margin-calculator">free profit margin calculator</a>.</p>
   </div>
 </section>
