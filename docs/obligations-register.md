@@ -183,7 +183,7 @@ Ordering risk: #870, #894 and #928 were checked against existing production stor
 
 ## Field discovery follow-up, 21 December 2026
 
-[#1186](https://github.com/aumbhinc/aumkeeper/issues/1186) records the founder's 19 December El Greengo field report in San Antonio. A prospect could not open a texted link and was unsure which email to use. The original URL, device and cause remain unknown. This entry supplements the 18 December snapshot above.
+[#1186](https://github.com/aumbhinc/aumkeeper/issues/1186) records a report of an SMS link that would not open and uncertainty about which email to use. The original URL, device and cause remain unknown. This entry supplements the 18 December snapshot above.
 
 | Customer outcome | Evidence and next check |
 |---|---|
