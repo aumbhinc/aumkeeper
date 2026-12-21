@@ -1,6 +1,6 @@
 # Staging
 
-Tracking: #612. Config: `fly.staging.toml`. Deploys: the `staging` job in `.github/workflows/ci.yml` and the manual `Staging deploy` workflow (`.github/workflows/staging.yml`), both through `.github/workflows/deploy-fly.yml`.
+Tracking: #612, #613, #1059. Config: `fly.staging.toml`. Region: staging and its database run in **`sjc` (San Jose)**; production stays in `dfw`. The deploy workflows pass `region: sjc` for staging, and `db/staging_region_workflow_test.go` fails if any of them drift apart. Deploys: the `staging` job in `.github/workflows/ci.yml` and the manual `Staging deploy` workflow (`.github/workflows/staging.yml`), both through `.github/workflows/deploy-fly.yml`.
 
 ## The flow on every merge to `main`
 
@@ -28,12 +28,12 @@ Staging has no SMS or other outbound channels. The assistant (`ANTHROPIC_API_KEY
 
 ## Owner setup (one time)
 
-These steps need your Fly and GitHub accounts. Nothing here touches production.
+These steps need your Fly and GitHub accounts. Nothing here touches production. `scripts/staging-setup.sh` does steps 1 to 4 and keeps anything that already exists (app, database, secrets), so it is safe to run again. It never sets `STAGING_ENABLED`.
 
 1. **Create the app.** `fly apps create aumkeeper-staging --org personal`. If the name is taken, choose another and change `app` and `BASE_URL` in `fly.staging.toml` and `base-url` in `ci.yml` and `staging.yml`.
 2. **Create its own database.** Its name must contain `staging`:
    ```sh
-   fly postgres create --name aumkeeper-staging-db --org personal --region dfw \
+   fly postgres create --name aumkeeper-staging-db --org personal --region sjc \
      --initial-cluster-size 1 --vm-size shared-cpu-1x --volume-size 1
    fly postgres attach aumkeeper-staging-db -a aumkeeper-staging
    ```
@@ -43,9 +43,10 @@ These steps need your Fly and GitHub accounts. Nothing here touches production.
    - Optional, for real email to those addresses and for the staging alert test in #45: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `ALERT_EMAILS`. A sandbox SMTP service such as Mailtrap is fine.
    - Optional: Stripe **test-mode** keys only (`STRIPE_SECRET_KEY=sk_test_…`, a test `STRIPE_PRICE_ID` and a test webhook secret).
    - Do not set production's `CHECKOUT_SIGNING_KEY` or Stripe live keys. `SSN_ENCRYPTION_KEY` is retired and no code reads it (see [production-configuration.md](production-configuration.md)); do not copy it either.
-4. **Deploy token for GitHub.** `fly tokens create deploy -a aumkeeper-staging`, then save it as the repository secret `STAGING_FLY_API_TOKEN`. A deploy token for one app cannot touch production.
-5. **First deploy by hand**, from Actions, then `Staging deploy (manual)`, then Run workflow with drill off. Then open https://aumkeeper-staging.fly.dev/readyz, which should show `ok`.
+   - For a test order on staging: `STOREFRONT_ORDERS_ENABLED=true` and a staging-only `CHECKOUT_SIGNING_KEY="$(openssl rand -hex 32)"`.
+4. **Deploy token for GitHub.** `fly tokens create deploy -a aumkeeper-staging -x 720h | gh secret set STAGING_FLY_API_TOKEN -R aumbhinc/aumkeeper` (the token goes through standard input, never the command line). A deploy token for one app cannot touch production. It expires after 30 days: replace it the same way.
+5. **First deploy by hand**, from Actions, then `Staging deploy (manual)`, then Run workflow with drill off (or `gh workflow run staging.yml -R aumbhinc/aumkeeper -f drill=false`). This works with `STAGING_ENABLED` unset. Then open https://aumkeeper-staging.fly.dev/readyz, which should show `ok`. A staging app only starts if the database guard passes, so `ok` also proves `DATABASE_URL` is not production's.
 6. **Test shops.** Sign up on staging with an allowed address, or read the sign-in link with `fly logs -a aumkeeper-staging`. Create one or two shops with made-up products and customers.
 7. **Smoke account.** Sign up a staging smoke account and save its `aumkeeper_session` cookie as `STAGING_SMOKE_SESSION`, the same way as production's (see [docs/deploy-smoke.md](deploy-smoke.md), Owner setup step 1).
-8. **Turn on promotion.** Set the repository variable `STAGING_ENABLED=true` (Settings, then Secrets and variables, then Actions, then Variables). From then on every merge goes to staging first.
+8. **Turn on promotion, only with founder approval** and after steps 5 to 7 and 9 have passed. Set the repository variable `STAGING_ENABLED=true` (Settings, then Secrets and variables, then Actions, then Variables). From then on every merge goes to staging first.
 9. **Rehearse a rollback** for #613: run `Staging deploy (manual)` with drill on. The smoke check fails on purpose, staging rolls back to the previous release, the smoke check passes again and `ALERT_EMAILS` gets the email. Link the run in #613.

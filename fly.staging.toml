@@ -2,7 +2,7 @@
 # The owner creates the app, database and secrets once; see docs/staging.md.
 # Deployed by the staging job in .github/workflows/ci.yml before production.
 app = "aumkeeper-staging"
-primary_region = "dfw"
+primary_region = "sjc"
 
 [build]
 
