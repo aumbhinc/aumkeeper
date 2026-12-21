@@ -13,5 +13,6 @@ Private business documents for the same operations (commercial model, prospects,
 | AE-D16 | [AumGrowth product requirements](AE-D16-aumgrowth.md) | #1254 |
 | AE-D17 | [Certified store publication architecture](AE-D17-store-publication.md) | #1250, #1255 |
 | AE-D20 | [Organic marketing and referral architecture](AE-D20-organic-marketing-referrals.md) | #1255 |
+| AE-D10 | [Engineering milestones and implementation roadmap](AE-D10-roadmap.md) (sequences all of the above; no dates) | #1250, #1251, #1252, #1254 |
 
-The engineering roadmap (AE-D10) will be added here once these drafts are reviewed. Any implementation needs an architecture review and the usual issue, independent review and merge governance in [AGENTS.md](../../AGENTS.md).
+Any implementation needs an architecture review and the usual issue, independent review and merge governance in [AGENTS.md](../../AGENTS.md).
