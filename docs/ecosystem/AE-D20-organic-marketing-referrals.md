@@ -9,7 +9,7 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1255 (Operation Quiet Prosperity), #1254 (AumGrowth, AG03, AG05), #1182 (Operation Aum Connect) and milestones #1176, #1177, #1178, #1179, #1180, #1181; PR #1183 (`/connect`), #1250 (AumMarket AM06, AM08), #1251 (AumChef), #1196, PR #1200 and PR #1222 (Aum Influencer), #1216 (AI01-8 earnings, needs separate financial approval), #812 (promotional consent), #371 (rewards program review), #939 (growth funnel) |
-| Canonical home | `docs/ecosystem/AE-D20-organic-marketing-referrals.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D20-organic-marketing-referrals.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Referral compensation (founder-reserved; none in this design); link system delivered by #1182; first external channels; consent capture points; counsel review of messaging and referral terms; AE-D16, AE-D17, AE-D03, AE-D07 |
 
 ## 1. Status legend and principles

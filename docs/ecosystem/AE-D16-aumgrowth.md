@@ -9,7 +9,7 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1254 (epic), #1255 (Operation Quiet Prosperity), #1253 (Operation Aum Ecosystem), #1250 (AumMarket), #1251 (AumChef), #1252 (AumFood), #1182 (Operation Aum Connect) and milestones #1176-#1181, #145 and PR #1082 (end of early access), #1086 and PR #1094 (pricing notice), PR #1195 (Customer Success Command Center), PR #1187 (first-sale tour), PR #1218 (onboarding journey), PR #1237 (Go Online email), #1196 and PR #1222 (Aum Influencer), #939 (growth funnel) |
-| Canonical home | `docs/ecosystem/AE-D16-aumgrowth.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D16-aumgrowth.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Free-scope definition versus the existing Free plan and trial; enrollment eligibility; consent text (counsel); report contents and cadence; whether Aum Influencers may be assigned to merchants; AE-D17 (publication), AE-D20 (marketing and referrals), AE-D03 (AumMarket), AumTrust (ownership verification, certification); founder-reserved items in section 11 |
 
 ## 1. Status legend
@@ -66,7 +66,7 @@ Small businesses do not adopt software for its features; they adopt it when it b
 | Days | Stage | Owner outcome | Exit evidence |
 |---|---|---|---|
 | 1-3 | Activate | Ownership verified, consent recorded, baseline captured, goals set, store online | Claimed workspace; enrollment record; baseline; readiness checklist complete; acceptance check passes |
-| 4-7 | Distribute | Owner-approved store pages, AumMarket listing (if certified), QR codes, share links | Listing live; QR codes downloaded; links issued |
+| 4-7 | Distribute | Owner-shared links and QR codes to the merchant's own store; AumMarket listing and public sitemap entry are Blocked on a new founder opt-in decision ("no public listing of stores", PR #1243, 20 Dec 2026; AE-D07 D6) | QR codes downloaded; links issued; listing only after that decision |
 | 8-14 | Genuine orders | First genuine customer orders or quote requests, fulfilled | Completed online orders not placed by owner, staff or AumKeeper |
 | 15-21 | Optimize | Aum recommendations approved or declined by owner | Decision records |
 | 22-30 | Report and choose | Verified growth report; voluntary continuation | Report delivered; owner's choice recorded |
@@ -88,7 +88,7 @@ Slice IDs match #1254.
 
 ### AG02. Verified store publication and discovery (Proposed)
 
-Owner-approved publication, eligible catalog sync, canonical pages, sitemap, AumMarket discovery and prompt unpublish, as specified in AE-D17 and AE-D03. No separate publication path for enrolled stores.
+Owner-approved publication, eligible catalog sync, canonical pages, sitemap, AumMarket discovery and prompt unpublish, as specified in AE-D17 and AE-D03. Public sitemap entries and AumMarket listing are Blocked on the new founder opt-in decision (PR #1243; AE-D07 D6); owner-shared links and QR codes are not. No separate publication path for enrolled stores.
 
 ### AG03. Organic marketing engine (Proposed)
 

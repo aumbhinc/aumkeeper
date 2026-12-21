@@ -9,7 +9,7 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1251 (epic), #1250 (AumMarket), #1252 (AumFood), #1253 (Operation Aum Ecosystem), #1255 (Operation Quiet Prosperity), #1254 (AumGrowth), #1182 (Operation Aum Connect), #1196, PR #1200 and PR #1222 (Aum Influencer), #1126 and PR #1143 (proposed platform roles matrix), #1158 and PR #1161 (made-to-order items) |
-| Canonical home | `docs/ecosystem/AE-D04-aumchef.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D04-aumchef.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Whether a chef is an Aum Influencer classification or its own capacity; recipe ownership and licence terms (counsel); any royalty or commission (founder-reserved); food-sale eligibility rules (counsel); AE-D07 collaboration architecture under Operation Aum Connect (#1182); AumTrust certification; AE-D05 food ontology; AE-D03 listings |
 
 ## 1. Status legend

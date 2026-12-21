@@ -9,7 +9,7 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1253, #1255, #1254, #1250, #1251, #1252, #1182 and #1176-#1181, #1243, #1198, #140, #1164 / PR #1174, #1158 / PR #1161, PR #1195, PR #1208, PR #1221, PR #1222, PR #1256 (specs) |
-| Canonical home | `docs/ecosystem/AE-D10-roadmap.md` in aumbhinc/aumkeeper (proposed; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D10-roadmap.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Every milestone depends on architecture review and on the founder decisions listed per milestone and in section 4. Specs: AE-D03, AE-D04, AE-D05, AE-D07, AE-D16, AE-D17, AE-D20 |
 
 ## 1. How to read this roadmap
@@ -17,7 +17,7 @@
 - Every slice named here is **Proposed** in its source spec. This roadmap approves nothing and schedules nothing. It gives no calendar dates, only order and rough size.
 - **Ordering rule.** Milestones are ordered first by dependency, then by first-revenue value under Operation Quiet Prosperity (#1255). Merchant activation, store publication, organic discovery and the 30-day programme come before depth in chef and food features.
 - **Sizes.** S is one small PR or a few small ones. M is several PRs touching one area. L spans several areas or needs a new trust boundary.
-- **Protected work.** The first live merchant and existing customer activation (#1198, #1192) and the first-sale golden path keep priority. No milestone changes pricing, billing or early access.
+- **Protected work.** The first live merchant and existing customer activation (#1198) and the first-sale golden path keep priority. No milestone changes pricing, billing or early access.
 - **Governance.** Each slice becomes a child issue. Each follows the AGENTS.md rules: claim, independent review, green CI, LOCK, production check. Each new feature sits behind a flag that is off by default, with staging proof first.
 - **Slice IDs.** IDs refer to the source specs:
   - AM: AE-D03
@@ -117,14 +117,15 @@ These close the gaps found while writing the specs. Each is small and useful on 
 ### M3. Owner-approved store publication and organic search (M)
 
 **Slices**
-- AE-D17 levels L1 and L2: owner approval of search indexing and the ownership-verification gate.
-- AE-D17 section 6: canonical URLs, owner-previewed JSON-LD, shop sitemaps.
+- AE-D17 L1: ownership-verification gate; owner-shared links to the merchant's own store.
+- AE-D17 section 6: canonical URLs and owner-previewed JSON-LD on the store's own pages.
+- **Blocked:** AE-D17 L2 search indexing and any public shop sitemap entry, until a new founder opt-in decision ("no public listing of stores", PR #1243, 20 Dec 2026; AE-D07 D6).
 - AE-D17 section 7: withdrawal triggers and 410/404 behaviour.
 - AM06.5: QR codes and share links that encode canonical URLs. Campaign markers are added in M4.
 
 **Prerequisites**
 - M1 slices 3 to 5.
-- Founder decision on whether L2 needs certification. The recommendation is ownership verification only.
+- For L2 only: the new founder opt-in decision above, then whether L2 needs certification. The recommendation is ownership verification only.
 - Founder decision on withdrawal targets.
 - Founder decision on the wording of the AumKeeper attribution line.
 
@@ -135,7 +136,7 @@ These close the gaps found while writing the specs. Each is small and useful on 
 - No private field in the sitemap or JSON-LD.
 - A customer-eye check using `scripts/storefront-acceptance.sh`.
 
-This serves AumGrowth Days 4-7 without AumMarket.
+This serves AumGrowth Days 4-7 through owner-shared links and QR codes, without public listing.
 
 ### M4. Unified attribution and growth economics (M)
 
@@ -264,6 +265,7 @@ Restaurant menus wait for PR #1161. Restricted categories stay excluded.
 - AC05: costing, with no margin shown when a cost is unknown.
 - AC04: owner-approved collaborations.
 - AC07: food safety and IP moderation.
+- AF04.1-2: recipe and kit tags computed from ingredients, chef and store confirmation, revalidation on change (AE-D05 test 11).
 - AC08: staging pilot. This corresponds to D07 phase 7.
 
 **Prerequisites**
@@ -319,7 +321,7 @@ M4 ledgers let terms apply later without changing recorded history.
 
 | Topic | Blocks | Source |
 |---|---|---|
-| Public cross-store listing opt-in (new decision after PR #1243 kept the live list staff-only) | All public AumMarket pages (M6); AumGrowth distribution through AumMarket | AE-D03, AE-D07 D6 |
+| Public listing opt-in: the founder decided "no public listing of stores" (PR #1243, 20 Dec 2026); a new decision is needed | Any public sitemap entry or search indexing (AE-D17 L2, M3); all public AumMarket pages (M6); AumGrowth distribution through AumMarket | AE-D03, AE-D07 D6 |
 | Certification criteria, expiry, appeal, badge wording | AM01 certification, AM09, AE-D17 L3 | AE-D03, AE-D17 |
 | Free scope of the 30-day programme versus the Free plan and trial; eligibility | AG01 enrollment | AE-D16 |
 | Owner of the unified attribution design | M4 | AE-D07 D3 |

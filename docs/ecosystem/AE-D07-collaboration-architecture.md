@@ -9,7 +9,7 @@
 | Responsible agent | Worker W2 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1253 (Operation Aum Ecosystem), #1255 (Operation Quiet Prosperity), #1182 and #1175 to #1181 (Operation Aum Connect), #1250 (AumMarket), #1251 (AumChef), #1252 (AumFood), #1254 (AumGrowth), #1196 and #1209 to #1217 (Aum Influencer), #1197 (stakeholder connectivity), #468 (multiple businesses per login), #870 and #914 (support access), #643 (specialist grants), #140 (tenant isolation) |
-| Canonical home | aumbhinc/aumkeeper, `docs/` (engineering source of truth); copy in the Operation Aum Ecosystem library folder |
+| Canonical home | `docs/ecosystem/AE-D07-collaboration-architecture.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Architecture review of the business-to-business trust boundary (section 3); #468 multiple businesses per login; #1178 delivery of the consent-scoped access model; PR #1222 review outcome; AumMarket public listing versus the 20 Dec "no public listing of stores" decision; one attribution system for #1180 prospect links and AE-D20 referrals; referral compensation (founder-reserved, #1255); counsel review of collaboration terms. Full list in section 12. |
 
 **Status legend.** Every component carries exactly one state. *Implemented*: code on `main` at `c0bd741`, cited. *Approved*: a founder decision is cited; code may not exist. *Proposed*: design only. *Blocked*: cannot proceed until the named dependency clears. Implemented means on `main`; it does not mean production verified (see `docs/capability-register.md` for deploy and verification status).
@@ -45,7 +45,7 @@ These need an architecture review before any collaboration code is written. They
 
 **Conflict 1: a new trust boundary.** Everything in #1182 is staff-to-prospect or professional-to-customer: AumKeeper staff or an Aum Influencer is invited into one business by its owner, and access flows one way. Stakeholder collaboration is business-to-business across workspaces: a chef's workspace and a store's workspace each own objects and each grant the other something. The existing access tables have one `workspace_id` and one outside user (`aum_access_grants.specialist_id`, `support_delegations.workspace_id`); neither can represent two owning parties or mutual grants. Extending them is a new trust boundary, not a configuration of #1178. It needs its own threat model, negative tests (section 7.2) and independent architecture review. Until then it is Proposed.
 
-**Conflict 2: deadlines.** #1182 carries proposed targets of 3, 12, 24, 48 and 72 hours (#1176 to #1180) and a 30-day commercial expansion (#1181) aimed at remote customer acquisition. Placing collaboration under Operation Aum Connect must not pull Proposed collaboration features into those deadlines or into the P0 priority of the remote acquisition work, and must not divert work from customer activation (#1192, #1198). Collaboration phases (section 10) carry their own schedule after #1178 ships.
+**Conflict 2: deadlines.** #1182 carries proposed targets of 3, 12, 24, 48 and 72 hours (#1176 to #1180) and a 30-day commercial expansion (#1181) aimed at remote customer acquisition. Placing collaboration under Operation Aum Connect must not pull Proposed collaboration features into those deadlines or into the P0 priority of the remote acquisition work, and must not divert work from customer activation (#1198). Collaboration phases (section 10) carry their own schedule after #1178 ships.
 
 **Conflict 3: one attribution system.** #1180 specifies personalized prospect links with transparent conversion analytics. AE-D20 (organic marketing and referrals) specifies referral attribution: origin, introductions, activation, genuine orders, anti-fraud. AumGrowth (#1254 AG05) adds campaign attribution. These measure the same thing (who brought this business or this order) and must be one system: one link and token format, one attribution record, one consent and privacy rule, one anti-fraud check. Building them separately would create duplicate tables and conflicting counts, which #1255 forbids. Owner of the unified design: to be named by the founder or Big Cat I (decision D3).
 
@@ -135,7 +135,7 @@ States: `draft`, `invited`, `accepted`, `active`, `suspended`, `revoked`, `expir
 | Growth program enrollment | Business and AumKeeper | 30-day program dates, consent, baseline, goals; no charge | AumGrowth AG01 |
 | Recipe publication | Chef and store | Store shows a recipe version with attribution; chef sees linked products and aggregate attributed orders | AumChef AC04 |
 | Prepared food or meal kit production | Chef and store or kitchen operator | Fulfillment and food-safety duties recorded per party | AumChef AC04, AC07 |
-| Supply relationship | Supplier and store | Supplier sees purchase orders addressed to them; store sees supplier's published catalog | Purchasing (`main.go:861`) extended |
+| Supply relationship | Supplier and store | Supplier sees purchase orders addressed to them; store sees supplier's published catalog | Purchasing (`cmd/myapp/main.go:890`) extended |
 | Referral introduction | Referrer and business | Origin and milestones; no compensation | AumGrowth, AE-D20, #1255 |
 | Food data review | Advisor and AumKeeper | Review queue for classification tags | AumFood AF06 |
 
@@ -171,7 +171,7 @@ Scope allowlists live in database CHECK constraints, so a Go bug cannot widen th
 3. **Field allowlists.** AumMarket indexes only allowlisted public fields (#1250 AM01, AM04): no costs, private inventory, customer, staff or supplier data.
 4. **The owner owns their data.** One owning party per object; revocation or deletion propagates everywhere it is shared ("Stakeholders retain ownership").
 5. **Aggregates, not rows.** Collaborators and referrers see counts and milestones, never customer identities, and only above a minimum count (D7).
-6. **Consumer preferences stay with the consumer.** Dietary and cultural preferences (AumFood AF02) are optional, stored on the consumer's record, never shared with merchants as identity attributes. Religion is never inferred or stored.
+6. **Consumer preferences stay with the consumer.** Dietary and cultural preferences (AumFood AF02) are optional and stay in the consumer's browser by default; saving them to an account is a founder decision (D12) and needs explicit, withdrawable consent (AE-D05 section 8). They are never shared with merchants as identity attributes. Religion is never inferred or stored.
 7. **Platform staff see no private records** except through owner-granted support access (`docs/roles.md`). The AumGrowth command center (AG07) shows stages and aggregates only.
 8. **Brand position.** Shared content appears under the merchant's brand, with AumKeeper identified as technology provider without dominating it (#1255).
 

@@ -9,8 +9,8 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1255 (Operation Quiet Prosperity), #1254 (AumGrowth, AG02), #1250 (AumMarket, AM01, AM04, AM06, AM09), #1253, #1198 and #1243 (live store list and new-store check), PR #1237 (Go Online email), PR #1208 (branded store 404), #893 and PR #977 (shop subdomains), #1061 (custom domains), #1164 and PR #1174 (age restriction), #140 (tenant isolation) |
-| Canonical home | `docs/ecosystem/AE-D17-store-publication.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
-| Open decisions and dependencies | AumTrust certification criteria and expiry; whether certification is required for sitemap inclusion of a store's own pages or only for AumMarket; withdrawal latency targets; which external channels are supported first; counsel review of certification wording; AE-D03, AE-D16, AE-D20 |
+| Canonical home | `docs/ecosystem/AE-D17-store-publication.md` in aumbhinc/aumkeeper |
+| Open decisions and dependencies | AumTrust certification criteria and expiry; new founder opt-in decision for any public sitemap entry or listing (PR #1243, AE-D07 D6); whether certification is required for sitemap inclusion of a store's own pages or only for AumMarket; withdrawal latency targets; which external channels are supported first; counsel review of certification wording; AE-D03, AE-D16, AE-D20 |
 
 ## 1. Status legend and purpose
 
@@ -51,8 +51,8 @@ Each level requires all levels below it. Each is a separate, recorded owner deci
 |---|---|---|---|
 | L0 Private | Store exists, not enabled | none | Implemented |
 | L1 Live store | `/shop/{slug}` reachable by link | Owner enables; readiness checklist | Implemented |
-| L2 Indexable store | Store pages carry structured data and appear in the shop sitemap | Owner approves search indexing; ownership verified | Proposed |
-| L3 Certified listing | Store and products appear in AumMarket search and directory | Owner approves AumMarket participation; AumTrust certification current | Proposed; Blocked on AumTrust criteria |
+| L2 Indexable store | Store pages carry structured data and appear in the shop sitemap | Owner approves search indexing; ownership verified | Blocked: any public sitemap entry or search indexing needs a new founder opt-in decision; the founder decided "no public listing of stores" (PR #1243, 20 Dec 2026; AE-D07 D6) |
+| L3 Certified listing | Store and products appear in AumMarket search and directory | Owner approves AumMarket participation; AumTrust certification current | Blocked on the same founder opt-in decision and on AumTrust criteria |
 | L4 External channel | Store data sent to a named external channel (for example a maps or social profile, a feed) | Owner authorizes that channel; channel policy check | Proposed |
 
 Decision needed: whether L2 requires certification or only ownership verification. Recommendation: ownership verification only, since the store is the merchant's own site; certification gates L3.
@@ -80,7 +80,7 @@ Decision needed: whether L2 requires certification or only ownership verificatio
 3. JSON-LD generated from allowlisted fields only: `LocalBusiness` (name, address as published, phone, URL), `Product` and `Offer` (name, description, price, availability as in stock or out of stock), `Recipe` for AumChef. No reviews or ratings markup (no reviews exist; fabricating them is prohibited).
 4. Owner previews the structured data and sitemap entry before L2 is turned on.
 5. Store preview pages keep `noindex` (existing `TestStorefrontPreviewTitleAndNoindex`, `api/handlers/store_seo_test.go:71`).
-6. The staff live-store list stays staff-only; the public sitemap lists only L2-approved stores, which is the owner's consent to public listing.
+6. The staff live-store list stays staff-only. A public sitemap of stores is **Blocked**: the founder decided "no public listing of stores" (PR #1243, 20 Dec 2026), so no store enters the public sitemap until the founder makes a new opt-in decision (AE-D07 D6). Owner approval alone is not enough. Links and QR codes the owner shares to their own store stay allowed (L1).
 
 ## 7. Withdrawal
 

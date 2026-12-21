@@ -9,7 +9,7 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1250 (epic), #1253 (Operation Aum Ecosystem), #1255 (Operation Quiet Prosperity), #1254 (AumGrowth), #1251 (AumChef), #1252 (AumFood), #1182 (Operation Aum Connect), #1164 and PR #1174 (age-restricted products), #1158 and PR #1161 (made-to-order items), PR #1221 (quote request alerts), #1196, PR #1200 and PR #1222 (Aum Influencer), #893 and PR #977 (shop subdomains), #1061 (custom domains), #140 (tenant isolation) |
-| Canonical home | `docs/ecosystem/AE-D03-aummarket.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D03-aummarket.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Certification criteria and revocation (AumTrust); public field allowlist; plan-tier requirement; marketplace path; ranking policy; restricted-category gates; AE-D07 (stakeholder collaboration under Operation Aum Connect, #1182); AE-D17 (store publication mechanics); architecture review before any implementation |
 
 ## 1. Status legend
@@ -48,7 +48,7 @@ AumMarket must reuse these. It must not build a second catalog, checkout, quote 
 
 | Capability | State | Evidence | Relevance |
 |---|---|---|---|
-| Public storefront `/shop/{slug}` | Implemented | Route `cmd/myapp/main.go:585`; `NewPublicStorefrontHandler`, `api/handlers/storefront.go:98`; production check on a development store recorded in `docs/capability-register.md` section 7 | Every result links here. Sends `Cache-Control: no-store` and a frame-ancestors CSP, refuses non-GET (`storefront.go:100-106`) |
+| Public storefront `/shop/{slug}` | Implemented | Route `cmd/myapp/main.go:585`; `NewPublicStorefrontHandler`, `api/handlers/storefront.go:98`; production check on a development store recorded in `docs/capability-register.md` section 7 | Every result links here. Sends `Cache-Control: no-store` and a frame-ancestors CSP, allows only GET and HEAD (`storefront.go:103`) |
 | Only enabled stores resolve | Implemented | `PublicStorefront` filters `s.enabled` (`internal/repository/storefront.go:78`) | First eligibility condition |
 | Storefront holds merchant-approved public identity only | Implemented | `Storefront` struct comment, `storefront.go:16` | Base of the field allowlist |
 | Go online (creates the store, publishes priced items) | Implemented | `GoOnline`, `internal/repository/storefront_go_online.go:99`; refused for unclaimed prospect workspaces | Activation entry point (AE-D16, AE-D17) |
@@ -93,7 +93,7 @@ Slice IDs match #1250. All Proposed unless stated.
 
 ### AM02. Public marketplace and business directory (Proposed)
 
-1. Proposed path `/market`; must not collide with shop host routing (`newStorefrontHosts`, `main.go:427`).
+1. **Public exposure Blocked** on a new founder opt-in decision: the founder decided on 20 Dec 2026 that stores are not listed publicly (PR #1243; AE-D07 D6). Until then nothing below is reachable by the public. Proposed path `/market`; must not collide with shop host routing (`newStorefrontHosts`, `main.go:427`).
 2. Directory by category, state, city, ZIP. Needs owner-confirmed structured address fields. Any geocoding provider is a cost decision (Proposal, needs founder approval).
 3. "Near me" only after browser permission, per request, never stored or logged. Otherwise state or ZIP typed by the consumer.
 4. Server-rendered, works without JavaScript, mobile-first, accessible (`docs/design-directive.md`).
@@ -125,7 +125,7 @@ Slice IDs match #1250. All Proposed unless stated.
 1. Zero paid marketing (#1255): no paid search, paid social, paid endorsements, sponsorships, purchased traffic or paid lead generation. No paid placement in results.
 2. Canonical URLs: the merchant's store (or its live custom domain or subdomain) is canonical for its own products; marketplace pages are canonical only for marketplace views (category, city).
 3. Structured data (schema.org `LocalBusiness`, `Product`, `Offer`) from allowlisted fields only, owner-previewed before first publication.
-4. Sitemap index of certified, approved listings only (mechanics in AE-D17).
+4. Sitemap index of certified, approved listings only (mechanics in AE-D17). **Blocked** on the new founder opt-in decision for public listing (PR #1243; AE-D07 D6).
 5. QR codes and share links per store and product, generated server-side, encoding the canonical URL plus a first-party campaign marker from the link system planned in #1182 (see AE-D20); printable for counter, window and flyer use. The owner downloads them; AumKeeper posts nothing externally.
 6. External channels (social profiles, maps listings, email lists) only with the merchant's explicit authorization per channel and within that channel's policies.
 7. No unsolicited messages. Merchant brand first; AumKeeper attribution small and transparent. The existing Google Ads tag (`internal/adtag`) is not added to merchant or marketplace pages.
@@ -153,7 +153,7 @@ Slice IDs match #1250. All Proposed unless stated.
 
 ### AM10. Staging pilot (Proposed)
 
-1. Staging with consenting eligible merchants or synthetic stores; no production enablement or real certification without founder approval.
+1. Staging with synthetic stores; real merchants, even on staging, and any public exposure are **Blocked** on the new founder opt-in decision for public listing (PR #1243; AE-D07 D6). No production enablement or real certification without founder approval.
 2. Flag `MARKET_ENABLED` (proposed) off by default; rollback is flag off plus truncating the projection.
 3. Verify search, isolation, withdrawal latency, checkout and quote handoff, accessibility, performance, and no regression to the five-minute first-sale golden path.
 
@@ -235,14 +235,15 @@ Baselines first, then targets (#1250): opt-in to searchable time; withdrawal lat
 
 ## 11. Open founder decisions
 
-1. Certification criteria, cadence, expiry, appeal (with AumTrust).
-2. Plan-tier requirement; any future fee or commission (none implied).
-3. `/market` versus subdomain; public module name.
-4. Whether admins may approve participation.
-5. Ranking policy; confirm no sponsored placement during Quiet Prosperity.
-6. Geocoding provider and cost, or ZIP-only distance.
-7. Restricted categories and gates (counsel).
-8. Wording and size of the "powered by AumKeeper" attribution during the low-profile period.
+1. **Public listing opt-in (blocking):** the founder decided "no public listing of stores" (PR #1243, 20 Dec 2026). Any public AumMarket page, directory or search needs a new founder decision (AE-D07 D6).
+2. Certification criteria, cadence, expiry, appeal (with AumTrust).
+3. Plan-tier requirement; any future fee or commission (none implied).
+4. `/market` versus subdomain; public module name.
+5. Whether admins may approve participation.
+6. Ranking policy; confirm no sponsored placement during Quiet Prosperity.
+7. Geocoding provider and cost, or ZIP-only distance.
+8. Restricted categories and gates (counsel).
+9. Wording and size of the "powered by AumKeeper" attribution during the low-profile period.
 
 Naming (decided by the founder, relayed by Big Cat I): there is no separate AumConnect programme. Stakeholder collaboration is part of Operation Aum Connect (#1182) and is specified in AE-D07.
 

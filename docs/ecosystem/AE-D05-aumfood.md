@@ -9,12 +9,12 @@
 | Responsible agent | Worker W3 (Operation Aum Ecosystem) |
 | Approval status | Draft, awaiting founder approval |
 | Related GitHub issues | #1252 (epic), #1250 (AumMarket), #1251 (AumChef), #1253 (Operation Aum Ecosystem), #1255 (Operation Quiet Prosperity), #1254 (AumGrowth), #1164 and PR #1174 (age restriction, fail-closed pattern) |
-| Canonical home | `docs/ecosystem/AE-D05-aumfood.md` in aumbhinc/aumkeeper (proposed path; Big Cat I assembles the PR) |
+| Canonical home | `docs/ecosystem/AE-D05-aumfood.md` in aumbhinc/aumkeeper |
 | Open decisions and dependencies | Allergen list and jurisdiction (counsel); nutrition reference source and licence; which traditional sources are cited; qualified nutrition, allergen and cultural advisors; preset wording reviewed by members of each tradition; storage of consumer preferences (consent design); AE-D03, AE-D04; AumTrust (verified claims); AE-D07 |
 
 ## 1. Status legend and scope
 
-**Implemented** (code on `main`, cited), **Approved** (founder approval cited), **Proposed**, **Blocked**. No food ontology, allergen, nutrition, dietary or cultural-preference code exists on `main`. The only related structures are the product catalog and free-form product attributes (section 3). Every AumFood item below is Proposed or Blocked.
+**Implemented** (code on `main`, cited), **Approved** (founder approval cited), **Proposed**, **Blocked**. No food ontology, allergen, nutrition, dietary or cultural-preference code exists on `main`. The only related structures are the product catalog and free-form product attributes (section 3). The product form already suggests free-text "Ingredients" and "Allergens" attribute keys for Grocery, Cosmetics and Restaurant products (`api/static/js/product-master.js:4,11`), so some products may already hold such text; AumFood treats every existing value as unconfirmed until the owner confirms it. Every AumFood item below is Proposed or Blocked.
 
 The founder direction in #1252 and #1253 sets fixed principles that this framework treats as requirements, not options:
 
@@ -43,7 +43,7 @@ Shoppers who avoid allergens, follow a diet (vegetarian, vegan, gluten-free) or 
 | Capability | State | Evidence | Relevance |
 |---|---|---|---|
 | Product with name, description, category, brand, unit | Implemented | `domain.Product`, `internal/domain/product.go:48-59` | Foods attach to products by reference |
-| Free-form attributes (key: value, 60 and 250 rune limits) | Implemented | `ProductMaster.Attributes`, `ParseAttributes`, `internal/domain/product_master.go:10-35` | Not suitable for allergens: untyped, unconfirmed, unversioned. AumFood must not parse safety data from it |
+| Free-form attributes (key: value, 60 and 250 rune limits) | Implemented | `ProductMaster.Attributes`, `ParseAttributes`, `internal/domain/product_master.go:10-35` | Not suitable for allergens: untyped, unconfirmed, unversioned. The product form suggests free-text "Ingredients" and "Allergens" keys (`api/static/js/product-master.js:4,11`). Existing values may be imported as suggestions at claim level "estimated" only, and stay unconfirmed until the owner confirms them; filters never use them directly |
 | Public product projection (allowlist of public fields) | Implemented | `PublicProduct`, `internal/repository/commerce.go:129` | Food facts become public only through an extended allowlist |
 | Per-store search and category filter | Implemented | `PublicCatalogFiltered`, `commerce.go:186` | Dietary filters extend AumMarket search (AE-D03), not this per-store query first |
 | Fail-closed restriction pattern for online sale | Proposed | Age restriction, #1164 and PR #1174 (open) | Same principle for strict dietary exclusions |
