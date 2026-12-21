@@ -72,7 +72,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				http.Error(w, "Invalid product or price", http.StatusBadRequest)
 				return
 			}
-			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: domain.Cents(dollars), Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on"}
+			p := repository.OnlinePublishing{Published: r.PostForm.Get("published") == "on", PriceCents: domain.Cents(dollars), Pickup: r.PostForm.Get("pickup") == "on", Delivery: r.PostForm.Get("delivery") == "on", Shipping: r.PostForm.Get("shipping") == "on", Inquiry: r.PostForm.Get("inquiry") == "on"}
 			if err := repository.SaveOnlinePublishing(r.Context(), db, ws, id, p); err != nil {
 				http.Error(w, "Unable to save publishing settings", http.StatusBadRequest)
 				return
@@ -92,7 +92,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// ?show=waiting lists only what "Sell all online" would add, so the
 		// owner can review that subset first.
 		waitingOnly := r.URL.Query().Get("show") == "waiting"
-		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,
+		rows, err := db.Query(r.Context(), `SELECT p.id,p.name,(COALESCE(NULLIF(p.online_price,0),p.price)*100)::bigint,p.online_published,p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
 			p.stock_quantity, EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id),
 			(SELECT count(*) FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))
 			FROM products p WHERE p.workspace_id=$1 AND p.status='active' AND p.id>$2
@@ -126,6 +126,8 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			WaitingOnly     bool
 			// NoneChosen: "Sell the chosen ones" was sent with none ticked.
 			NoneChosen bool
+			// NewInquiries counts unanswered quote requests (#1192 WP06).
+			NewInquiries int
 		}
 		view.WaitingOnly = waitingOnly
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
@@ -136,12 +138,12 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		for rows.Next() {
 			var p row
 			chk := catalogCheck{}
-			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping,
+			if err := rows.Scan(&p.ID, &p.Name, &p.PriceCents, &p.Published, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry,
 				&chk.Stock, &chk.HasPhoto, &chk.SameName); err != nil {
 				http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			chk.ID, chk.PriceCents, chk.Published, chk.Pickup = p.ID, int64(p.PriceCents), p.Published, p.Pickup
+			chk.ID, chk.PriceCents, chk.Published, chk.Pickup, chk.Inquiry = p.ID, int64(p.PriceCents), p.Published, p.Pickup, p.Inquiry
 			p.Issues = catalogIssues(chk)
 			view.Rows = append(view.Rows, p)
 		}
@@ -169,9 +171,11 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 		// The same rules as catalogIssues, over the whole list: blocked when
 		// there is no price or a published product is not offered for
 		// pickup; otherwise warned for a shared name, no stock or no photo.
+		// An item that takes quote requests (#1192 WP06) needs neither a
+		// price nor pickup, and its stock is not counted.
 		if err := db.QueryRow(r.Context(), `WITH c AS (
-			SELECT (COALESCE(NULLIF(p.online_price,0),p.price) <= 0 OR (p.online_published AND NOT p.online_pickup)) AS blocked,
-				(p.stock_quantity <= 0
+			SELECT (NOT p.online_inquiry AND (COALESCE(NULLIF(p.online_price,0),p.price) <= 0 OR (p.online_published AND NOT p.online_pickup))) AS blocked,
+				((p.stock_quantity <= 0 AND NOT (p.online_inquiry AND NOT p.online_pickup))
 				 OR NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id=p.id)
 				 OR EXISTS (SELECT 1 FROM products d WHERE d.workspace_id=p.workspace_id AND d.status='active' AND d.id<>p.id AND lower(btrim(d.name))=lower(btrim(p.name)))) AS doubtful
 			FROM products p WHERE p.workspace_id=$1 AND p.status='active'
@@ -180,6 +184,8 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// The count is a reminder; the page works without it.
+		view.NewInquiries, _ = repository.CountNewServiceInquiries(r.Context(), db, ws)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = commercePages.ExecuteTemplate(w, "publishing.html", view)
 	})
