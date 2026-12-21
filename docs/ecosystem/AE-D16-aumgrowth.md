@@ -185,7 +185,8 @@ Paid acquisition of any kind; guaranteed results; automatic billing; AumKeeper-f
 3. Any offer, discount or incentive beyond the free program.
 4. Aum Influencer assignment and any compensation (none implied).
 5. End of the low-profile period; public campaigns; production launch.
-6. Pricing and billing changes (none proposed). The 100 paying Intelligent businesses target informs planning only.
+6. Owner opt-in to public listing, sitemap and search indexing (PR #1243; AE-D07 D6). Day 4-7 public distribution stays Blocked until decided; owner-shared links and QR codes are unaffected.
+7. Pricing and billing changes (none proposed). The 100 paying Intelligent businesses target informs planning only.
 
 ## 12. Dependencies
 

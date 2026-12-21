@@ -134,6 +134,7 @@ Negative tests added to `docs/tenant-isolation-audit.md`: a projection row never
 3. Withdrawal targets.
 4. First external channels, if any, during the low-profile period.
 5. Badge and attribution wording (counsel).
+6. Owner opt-in to public listing, sitemap and search indexing (PR #1243 recorded no public listing; AE-D07 D6). L2 and L3 stay Blocked until decided.
 
 ## 12. Dependencies
 

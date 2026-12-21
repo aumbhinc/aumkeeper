@@ -14,7 +14,7 @@
 
 ## 1. Status legend and scope
 
-**Implemented** (code on `main`, cited), **Approved** (founder approval cited), **Proposed**, **Blocked**. No food ontology, allergen, nutrition, dietary or cultural-preference code exists on `main`. The only related structures are the product catalog and free-form product attributes (section 3). The product form already suggests free-text "Ingredients" and "Allergens" attribute keys for Grocery, Cosmetics and Restaurant products (`api/static/js/product-master.js:4,11`), so some products may already hold such text; AumFood treats every existing value as unconfirmed until the owner confirms it. Every AumFood item below is Proposed or Blocked.
+**Implemented** (code on `main`, cited), **Approved** (founder approval cited), **Proposed**, **Blocked**. No food ontology, allergen, nutrition, dietary or cultural-preference code exists on `main`. The only related structures are the product catalog and free-form product attributes (section 3). The product form already suggests free-text "Ingredients" and "Allergens" attribute keys for Grocery and Restaurant products (`api/static/js/product-master.js:5,11`; Cosmetics suggests "Ingredients" only, line 9), so some products may already hold such text; AumFood treats every existing value as unconfirmed until the owner confirms it. Every AumFood item below is Proposed or Blocked.
 
 The founder direction in #1252 and #1253 sets fixed principles that this framework treats as requirements, not options:
 

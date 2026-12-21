@@ -246,7 +246,7 @@ None of these phases is inside the #1176 to #1181 target windows (conflict 2). N
 | D3 | Owner of the unified attribution design covering #1180, AE-D20 and AG05 | Conflict 3 |
 | D4 | May admins, not only owners, send and accept agreements | Today grants are owner-only (`grants.go:52`) |
 | D5 | Maximum length of content-sharing agreements versus the 30-day access ceiling | Section 6.2 |
-| D6 | May participating stores opt in to public listing on AumMarket, given PR #1243 | Blocks AumMarket public exposure and AumGrowth Day 4-7 distribution |
+| D6 | May participating stores opt in to public listing (AumMarket, the public sitemap and search indexing), given PR #1243 | Blocks AumMarket public exposure, sitemap and search-index inclusion, and AumGrowth Day 4-7 distribution |
 | D7 | Minimum count before attributed figures are shown to a collaborator or referrer | Privacy |
 | D8 | Retention of shared-agreement events after one party deletes its workspace | Counsel |
 | D9 | Standard collaboration terms (licensing, attribution, food safety, liability) | Counsel |

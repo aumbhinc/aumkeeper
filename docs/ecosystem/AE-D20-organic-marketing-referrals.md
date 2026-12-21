@@ -67,7 +67,7 @@ Three capabilities, each reusing existing infrastructure:
 
 1. On-store: promotion banner, featured collections, Studio content (existing publish and rollback).
 2. Printed: QR codes and flyers the owner downloads and uses in person.
-3. Organic search: store pages, structured data and sitemap through AE-D17.
+3. Organic search: store pages and structured data through AE-D17. Listing stores in the public sitemap or any search index is **Blocked** until the founder decides on owner opt-in to public listing (PR #1243; AE-D07 D6).
 4. External channels: only per-channel merchant authorization (AE-D17 L4). AumKeeper posts nothing in a merchant's name without a specific approval of that post. No paid, boosted or sponsored posts.
 
 ## 5. Consented repeat-customer messages (Proposed)

@@ -74,7 +74,7 @@ These close the gaps found while writing the specs. Each is small and useful on 
 2. **Structured, owner-confirmed address fields.** Add city and ZIP to the storefront, with optional coordinates (AM02.2). Today the pickup address is free text and only `Workspace.State` is structured.
 3. **One public-field allowlist function** with a snapshot test that fails when a new column appears (AM01.5, AE-D17 section 5.5).
 4. **`public_listings` projection and reconciler.** Event writes come from the existing publishing functions. The table is rebuildable and fails closed (AE-D17 section 5, AM04). It is one table, called `market_listings` in AE-D03.
-5. **Sitemap index.** Convert the static `/sitemap.xml` (`cmd/myapp/main.go:534`) to an index that can include generated shop sitemaps. No shop is included until M3 approval exists.
+5. **Sitemap index.** Convert the static `/sitemap.xml` (`cmd/myapp/main.go:534`) to an index that can include generated shop sitemaps. No shop is included until the founder decides on owner opt-in to public listing (PR #1243; AE-D07 D6); M3 approval alone is not enough.
 6. **Certification record shell.** Add a `store_certifications` table with states and expiry. AumTrust owns it. No certification is issued until the criteria are approved.
 7. **Genuine-order exclusion flags.** Record orders placed by the owner, staff, platform staff, assigned helpers or test flags as excluded (AG04.4, OM07.2).
 8. **Review and land the dependency PRs owned by other sessions.** This milestone does not rebuild them:
