@@ -1228,11 +1228,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if aiSpend != nil {
 		adminHandler.PricedModel = aiSpend.Config.Prices.Has
 	}
+	if pool != nil {
+		// Live stores for the staff-only store check (#1198), never public.
+		adminHandler.LiveStores = func(ctx context.Context) ([]repository.LiveStore, error) {
+			return repository.LiveStores(ctx, pool, 5000)
+		}
+	}
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
+	mux.Handle("GET /admin/stores/live.json", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
