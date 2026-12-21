@@ -173,10 +173,13 @@
     open.classList.toggle("tucked", !modal.open && coversTappable());
   }
 
-  // Where the round button sits when it isn't tucked: its box less the
-  // tuck's 60px slide, so measuring never has to untuck it (no flicker).
+  // Where the round button sits when it isn't tucked: its box less however
+  // far it has slid right now, read from the live transform so a slide still
+  // animating is measured correctly and measuring never untucks it.
   function home() {
-    const b = open.getBoundingClientRect(), dx = open.classList.contains("tucked") ? 60 : 0;
+    const b = open.getBoundingClientRect();
+    let dx = 0;
+    try { dx = new DOMMatrixReadOnly(getComputedStyle(open).transform).m41 || 0; } catch { dx = 0; }
     return { top: b.top, bottom: b.bottom, left: b.left - dx, right: b.right - dx };
   }
   // Is a control the visitor can tap under the button's home spot (#1263)?

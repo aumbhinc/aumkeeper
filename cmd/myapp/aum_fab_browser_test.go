@@ -136,11 +136,11 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 	}
 
 	// A field sitting under the button moves the button away once focused.
-	// The button's home spot: a tucked button (#1263) is measured as if it
-	// weren't, so "under the button" means where it normally floats.
+	// The button's home spot: a tucked button (#1263), or one still sliding,
+	// is measured as if it weren't, so "under the button" means where it normally floats.
 	overlaps := `(sel) => {
 	  const o = document.querySelector("aum-guide").shadowRoot.getElementById("open"), b = o.getBoundingClientRect();
-	  const dx = o.classList.contains("tucked") ? 60 : 0;
+	  const dx = new DOMMatrixReadOnly(getComputedStyle(o).transform).m41 || 0;
 	  const a = { left: b.left - dx, right: b.right - dx, top: b.top, bottom: b.bottom };
 	  const r = document.querySelector(sel).getBoundingClientRect();
 	  return r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top;
