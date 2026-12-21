@@ -17,10 +17,10 @@ Each step below says what works today, what the owner does around a gap, and the
 
 ## Pilot scenarios (hypothetical)
 
-Golden Moon (Chinese restaurant) and Delfina's Kitchen (Mexican kitchen) are **prospective** pilots used to walk the path. Neither owner has consented to anything, and neither store is activated. Before any real step:
+Delfina's Kitchen (Mexican kitchen, the in-code test business) and an unnamed Chinese restaurant are **prospective** pilots used to walk the path. Neither owner has consented to anything, and neither store is activated. Prospect names stay in the private Drive, not this public repository (Operation Quiet Prosperity, #1255). Before any real step:
 
 - No store is created or published, and no owner is contacted, without founder authorization ([AGENTS.md](../AGENTS.md); Operation Aum Delivery on #776).
-- Delfina's Kitchen reference menu exists for platform admins only (`internal/prospectimport/delfina.go`, `POST /admin/prospects/{id}/import-delfina`); its prices are reference values and are never made active. There is no Golden Moon data, and none is to be invented as if it were real.
+- Delfina's Kitchen reference menu exists for platform admins only (`internal/prospectimport/delfina.go`, `POST /admin/prospects/{id}/import-delfina`); its prices are reference values and are never made active. There is no data for the second restaurant, and none is to be invented as if it were real.
 - Nothing is promised as a result. Pricing, billing and early access follow [commercial-activation.md](commercial-activation.md): Stripe off, plans not orderable while early access is on.
 
 ## 1. Owner registration (works)
@@ -32,7 +32,7 @@ Owner step: sign up at the home page with the business email, open the link, pre
 ## 2. Restaurant setup (partial)
 
 - Choose **Restaurant & food service** on `/onboarding`. Today the choice is saved but changes nothing in the product (`internal/services/onboarding_service.go:61-65`). Gap: #1159 (restaurant next steps).
-- `/setup/business`: address, phone, pickup hours. Hours default to Monday to Saturday 9 to 5 (`api/handlers/business_setup.go:35-47`). **Set the real hours before going live**, including Sunday.
+- `/setup/business`: address, phone and pickup hours. **Check the hours before going live:** a store with hours set refuses pickup orders outside them, and a store with no hours takes them at any time.
 - Sales tax: one flat rate per business, applied to every item at the counter and online (`internal/repository/order_repo.go:404-407`).
 
 ### Tax rule
@@ -77,7 +77,7 @@ Owner: `/orders/pickups` queue: accept, preparing, ready (email if mail is confi
 
 1. Sign up and confirm the email.
 2. Choose Restaurant & food service; enter the tax rate for your location.
-3. Set address, phone and real hours.
+3. Set address and phone; add pickup hours only if orders should come in just while you're open.
 4. Add each dish with its price and food cost (and, until #1158, a large stock).
 5. Ring up one real dine-in sale and print the receipt.
 6. Ring up one real takeaway sale.
