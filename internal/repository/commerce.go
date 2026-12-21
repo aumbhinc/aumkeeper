@@ -41,6 +41,15 @@ type OnlinePublishing struct {
 	Pickup     bool
 	Delivery   bool
 	Shipping   bool
+	// Inquiry: customers can ask for a quote (#1192 WP06). An item sold
+	// only this way needs no pickup and may show "price on request" (0).
+	Inquiry bool
+}
+
+// Orderable reports whether a published item can be ordered or asked
+// about in some way.
+func (p OnlinePublishing) Orderable() bool {
+	return p.Pickup || p.Delivery || p.Shipping || p.Inquiry
 }
 
 // ProductOnline is how one product appears in its workspace's online store.
@@ -55,24 +64,24 @@ func GetProductOnline(ctx context.Context, db CommerceDB, workspaceID, productID
 	var p ProductOnline
 	err := db.QueryRow(ctx, `
 		SELECT p.online_published, COALESCE((p.online_price*100)::bigint,0),
-		p.online_pickup, p.online_delivery, p.online_shipping,
+		p.online_pickup, p.online_delivery, p.online_shipping, p.online_inquiry,
 		COALESCE(s.slug,''), COALESCE(s.enabled,FALSE)
 		FROM products p LEFT JOIN storefronts s ON s.workspace_id=p.workspace_id
 		WHERE p.workspace_id=$1 AND p.id=$2
-	`, workspaceID, productID).Scan(&p.Published, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Slug, &p.StoreEnabled)
+	`, workspaceID, productID).Scan(&p.Published, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.Slug, &p.StoreEnabled)
 	return p, err
 }
 
 // SaveOnlinePublishing requires prior owner authorization.
 func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, productID int, p OnlinePublishing) error {
-	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Pickup && !p.Delivery && !p.Shipping) {
+	if workspaceID <= 0 || productID <= 0 || p.PriceCents < 0 || p.PriceCents > 999999999999 || (p.Published && !p.Orderable()) {
 		return errors.New("invalid publishing settings")
 	}
 	tag, err := db.Exec(ctx, `
 		UPDATE products SET online_published=$3, online_price=$4::numeric/100,
-		online_pickup=$5, online_delivery=$6, online_shipping=$7, updated_at=now()
+		online_pickup=$5, online_delivery=$6, online_shipping=$7, online_inquiry=$8, updated_at=now()
 		WHERE workspace_id=$1 AND id=$2
-	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping)
+	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping, p.Inquiry)
 	if err == nil && tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
@@ -126,6 +135,8 @@ type PublicProduct struct {
 	Pickup      bool
 	Delivery    bool
 	Shipping    bool
+	// Inquiry: the store takes quote requests for it (#1192 WP06).
+	Inquiry bool
 	// PhotoVersion changes when the picture does; 0 means no picture.
 	PhotoVersion int64
 	// Variant is the size or option of a product that has one ("" if none).
@@ -175,7 +186,7 @@ func searchPatterns(search string) []string {
 func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront, f CatalogFilter) ([]PublicProduct, error) {
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
-		p.online_pickup,p.online_delivery,p.online_shipping,
+		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
 		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
 		FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
@@ -193,7 +204,7 @@ func PublicCatalogFiltered(ctx context.Context, db CommerceDB, store Storefront,
 	out := make([]PublicProduct, 0)
 	for rows.Next() {
 		var p PublicProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents, &p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

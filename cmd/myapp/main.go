@@ -577,7 +577,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled)))
+		// The store's own signed-in owner also sees "Edit my website" (#1223).
+		var ownerCheck handlers.StoreOwnerCheck
+		if onboardingService != nil {
+			ownerCheck = storeOwnerCheck(onboardingService)
+		}
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
+		// A product's own page, the link owners share (#1192 WP03).
+		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
@@ -590,6 +597,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// so the mux answers 405 as it did before orders existed.
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
+		}
+		// Quote requests for services (#1192 WP06): no cart or pickup. The
+		// form is shown read-only when orders are off; POST needs them on.
+		inquiry := handlers.NewServiceInquiryHandler(pool, checkoutKey, ordersEnabled)
+		shopMux.Handle("GET /shop/{slug}/ask", browse(inquiry))
+		if ordersEnabled {
+			shopMux.Handle("POST /shop/{slug}/ask", write(inquiry))
 		}
 		// A guest's private order status page and link recovery (#526).
 		// Recovery sends email, so it also has a per-address allowance.
@@ -701,6 +715,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		inquiries := protect(handlers.NewServiceInquiriesHandler(pool, config.Location()))
+		mux.Handle("GET /online-store/inquiries", inquiries)
+		mux.Handle("POST /online-store/inquiries", inquiries)
 		// Your domain (#1057). Off, the page shows the coming-soon notice.
 		domainSettings := protect(handlers.NewDomainSettingsHandler(handlers.DomainSettings{
 			Enabled:      customDomainsEnabled(),
@@ -1220,11 +1237,18 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	if aiSpend != nil {
 		adminHandler.PricedModel = aiSpend.Config.Prices.Has
 	}
+	if pool != nil {
+		// Live stores for the staff-only store check (#1198), never public.
+		adminHandler.LiveStores = func(ctx context.Context) ([]repository.LiveStore, error) {
+			return repository.LiveStores(ctx, pool, 5000)
+		}
+	}
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
+	mux.Handle("GET /admin/stores/live.json", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
