@@ -100,6 +100,37 @@ func (r *PickupWorkflowRepository) Queue(ctx context.Context, workspaceID int) (
 	return queue, rows.Err()
 }
 
+// PickupPaymentState is what the counter reads before taking a pickup's
+// payment at handoff (#1262): the order's stage and version, its live
+// invoice (0 if none) and the balance still owed, in cents.
+type PickupPaymentState struct {
+	Stage     string
+	Version   int
+	InvoiceID int
+	DueCents  int64
+}
+
+// PaymentState reads one online pickup order of the workspace for a paid
+// handoff. It only reads: the payment goes through the invoice service and
+// the handoff through Transition, which re-checks the stage and version.
+// ErrNotFound for an unknown order or another business's order.
+func (r *PickupWorkflowRepository) PaymentState(ctx context.Context, workspaceID, orderID int) (PickupPaymentState, error) {
+	var st PickupPaymentState
+	err := r.repos.DB.QueryRow(ctx, `
+		SELECT CASE o.status WHEN 'cancelled' THEN 'cancelled' WHEN 'fulfilled' THEN 'collected' ELSE COALESCE(p.stage, 'new') END,
+		       COALESCE(p.version, 0), COALESCE(i.id, 0),
+		       GREATEST(0, ROUND((COALESCE(i.amount, o.total) - COALESCE(i.amount_paid, 0)) * 100))::bigint
+		FROM orders o
+		LEFT JOIN invoices i ON i.order_id = o.id AND i.workspace_id = o.workspace_id AND i.status <> 'void'
+		LEFT JOIN pickup_workflows p ON p.order_id = o.id
+		WHERE o.id = $1 AND o.workspace_id = $2 AND o.channel = $3`,
+		orderID, workspaceID, domain.OrderChannelOnlinePickup).Scan(&st.Stage, &st.Version, &st.InvoiceID, &st.DueCents)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PickupPaymentState{}, ErrNotFound
+	}
+	return st, err
+}
+
 // Apply reserves the one "ready" email for an order (action "notify"),
 // serialized with order status changes. Stage changes go through
 // Transition, which checks the version and records the step.

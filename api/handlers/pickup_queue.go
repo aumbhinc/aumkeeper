@@ -18,6 +18,7 @@ import (
 	"aumkeeper/internal/pickupmail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
 )
 
 const PickupQueuePath = "/orders/pickups"
@@ -28,6 +29,22 @@ type PickupQueueHandler struct {
 	mailer   mail.Mailer
 	loc      *time.Location
 	baseURL  string
+	payments PickupPayments
+}
+
+// PickupPayments is the part of the invoice service the counter uses to
+// take a pickup's payment at handoff (#1262). The pickup contract itself
+// never records a payment; the handler records it through the same code
+// as the invoice page, then hands over.
+type PickupPayments interface {
+	CreateInvoice(ctx context.Context, workspaceID, orderID int) (domain.Invoice, error)
+	RecordPayment(ctx context.Context, workspaceID, invoiceID int, by domain.User, in services.PaymentInput) (domain.Invoice, error)
+}
+
+// WithPayments lets ready orders be paid and handed over in one step.
+func (h *PickupQueueHandler) WithPayments(p PickupPayments) *PickupQueueHandler {
+	h.payments = p
+	return h
 }
 
 func NewPickupQueueHandler(renderer *render.Renderer, repo *repository.PickupWorkflowRepository, mailer mail.Mailer, loc *time.Location) *PickupQueueHandler {
@@ -91,6 +108,16 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 		view.Error = "This order is not a no-show yet: it must be ready, and the grace period after ready must have ended."
 	case "noreverse":
 		view.Error = "The payments on this order can't be reversed today (the cash drawer is closed or the sale is already posted). Nothing changed."
+	case "paid":
+		view.Notice = "Payment recorded and order handed over."
+	case "paidonly":
+		view.Error = "The payment is recorded, but the order changed before it was handed over. Review it and tap Mark collected."
+	case "drawerclosed":
+		view.Error = "Today's cash drawer is closed, so no payment was recorded. Reopen the drawer, or record the payment on the invoice."
+	case "payfail":
+		view.Error = "The payment couldn't be recorded, so nothing changed. Reload the page and try again, or record it on the invoice."
+	case "method":
+		view.Error = "Choose cash or card, then try again. Nothing changed."
 	}
 	rows, err := h.repo.Queue(r.Context(), workspaceID)
 	if err != nil {
@@ -102,6 +129,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	for _, row := range rows {
 		item := pickupQueueRow(row, loc, h.mailer != nil)
+		item.CanTakePayment = h.payments != nil
 		if row.Stage == "collected" || row.Stage == "cancelled" {
 			view.Recent = append(view.Recent, item)
 		} else {
@@ -189,6 +217,9 @@ func (h *PickupQueueHandler) apply(w http.ResponseWriter, r *http.Request, accou
 	switch action {
 	case "accept", "decline", "noshow", "prepare", "ready", "collect":
 		h.transition(w, r, account, id, action)
+		return
+	case "paid":
+		h.paidHandoff(w, r, account, id)
 		return
 	case "revoke_link":
 		h.revokeLink(w, r, workspaceID, id)
@@ -369,4 +400,112 @@ func (h *PickupQueueHandler) resend(w http.ResponseWriter, r *http.Request, work
 	}
 	log.Printf("pickup order %d: %d failed email(s) resent by user %d", id, n, userID)
 	h.redirect(w, r, id, result)
+}
+
+// paidHandoff takes the full balance at the counter and hands the order
+// over in one submit (#1262). It creates the order's invoice when there is
+// none, records the balance as one payment through the invoice service
+// (same validation, request key, ledger posting and drawer rules as the
+// invoice page) and then collects through Transition, which re-checks the
+// stage and version and now finds nothing owed. The form's event ID is the
+// payment's request key and the handoff's event key, so a repeated submit
+// records one payment and one handoff.
+func (h *PickupQueueHandler) paidHandoff(w http.ResponseWriter, r *http.Request, account domain.Account, id int) {
+	if h.payments == nil {
+		http.Error(w, "Payments are unavailable right now.", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, workspaceID := r.Context(), account.Workspace.ID
+	st, err := h.repo.PaymentState(ctx, workspaceID, id)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		log.Printf("pickup paid handoff order=%d: %v", id, err)
+		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
+		return
+	}
+	method := r.PostForm.Get("method")
+	if method != domain.PayCash && method != domain.PayCard {
+		h.redirect(w, r, id, "method")
+		return
+	}
+	version, err := strconv.Atoi(r.PostForm.Get("version"))
+	if err != nil {
+		version = -1
+	}
+	event := r.PostForm.Get("event")
+	// Money is taken only for a ready order the page showed as it is now.
+	// Anything else (including a repeat after the handoff) goes straight to
+	// Transition, which answers with the earlier result or "changed".
+	if st.Stage == "ready" && st.Version == version && st.DueCents > 0 {
+		invoiceID := st.InvoiceID
+		if invoiceID == 0 {
+			inv, err := h.payments.CreateInvoice(ctx, workspaceID, id)
+			switch {
+			case errors.Is(err, services.ErrAlreadyInvoiced):
+				// Invoiced a moment ago from elsewhere: use that invoice.
+			case err != nil:
+				log.Printf("pickup paid handoff order=%d invoice: %v", id, err)
+				h.redirect(w, r, id, "payfail")
+				return
+			default:
+				invoiceID = inv.ID
+			}
+			// Read the balance again: the invoice is now what is owed.
+			if st, err = h.repo.PaymentState(ctx, workspaceID, id); err != nil {
+				log.Printf("pickup paid handoff order=%d reread: %v", id, err)
+				h.redirect(w, r, id, "payfail")
+				return
+			}
+			if st.InvoiceID != 0 {
+				invoiceID = st.InvoiceID
+			}
+		}
+		if st.DueCents > 0 && invoiceID != 0 {
+			_, err := h.payments.RecordPayment(ctx, workspaceID, invoiceID, account.User, services.PaymentInput{
+				Amount: float64(st.DueCents) / 100, Method: method, RequestKey: event,
+				Note: "Paid at pickup handoff",
+			})
+			var pe services.PaymentErrors
+			switch {
+			case err == nil:
+			case errors.Is(err, repository.ErrDrawerClosed):
+				h.redirect(w, r, id, "drawerclosed")
+				return
+			case errors.Is(err, services.ErrInvoiceClosed):
+				// Paid or voided meanwhile: Transition decides what is owed.
+			case errors.As(err, &pe):
+				h.redirect(w, r, id, "payfail")
+				return
+			default:
+				log.Printf("pickup paid handoff order=%d payment: %v", id, err)
+				h.redirect(w, r, id, "payfail")
+				return
+			}
+		}
+	}
+	res, err := h.repo.Transition(ctx, workspaceID, id, repository.PickupAction{
+		Action: "collect", Version: version, EventKey: event, Actor: account.User,
+	})
+	switch {
+	case err == nil && res.Replayed:
+		h.redirect(w, r, id, "done")
+	case err == nil:
+		h.redirect(w, r, id, "paid")
+	case errors.Is(err, repository.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, repository.ErrStatusChange), errors.Is(err, repository.ErrPickupKeyReused):
+		if st.Stage == "ready" && st.Version == version {
+			h.redirect(w, r, id, "paidonly")
+			return
+		}
+		h.redirect(w, r, id, "changed")
+	case errors.Is(err, repository.ErrPickupUnpaid):
+		h.redirect(w, r, id, "unpaid")
+	default:
+		log.Printf("pickup paid handoff order=%d collect: %v", id, err)
+		http.Error(w, "The pickup could not be updated.", http.StatusServiceUnavailable)
+	}
 }

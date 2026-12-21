@@ -99,6 +99,18 @@
       <button class="btn" name="action" value="decline">Decline</button>
     </form>
     {{ end }}
+    {{ $payAtHandoff := and (eq .NextAction "collect") .Outstanding .CanTakePayment }}
+    {{ if $payAtHandoff }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}" aria-label="Take payment and hand over {{ .Code }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <fieldset class="pickup-paid">
+        <legend>Customer paid {{ .Due }}</legend>
+        <label><input type="radio" name="method" value="cash" checked> Cash</label>
+        <label><input type="radio" name="method" value="card"> Card</label>
+      </fieldset>
+      <button class="btn primary" name="action" value="paid">Paid {{ .Due }}, hand over</button>
+    </form>
+    {{ end }}
     {{ if .NextAction }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
@@ -106,7 +118,7 @@
       <label><input type="checkbox" name="unpaid" value="1"> Hand over unpaid ({{ .Due }} owed)</label>
       <label>Reason <input name="reason" maxlength="300" placeholder="Paying on account"></label>
       {{ end }}
-      <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
+      <button class="btn{{ if not $payAtHandoff }} primary{{ end }}" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
     </form>
     {{ end }}
     {{ if or (eq .Stage "accepted") (eq .Stage "preparing") (eq .Stage "ready") }}
