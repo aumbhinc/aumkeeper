@@ -339,7 +339,12 @@ func when(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// short abbreviates a commit; an empty one (deploy history didn't reach
+// it) reads "unknown" rather than an empty code span.
 func short(sha string) string {
+	if sha == "" {
+		return "unknown"
+	}
 	if len(sha) > 8 {
 		return sha[:8]
 	}

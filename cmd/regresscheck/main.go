@@ -261,6 +261,10 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, cl
 		}
 	}
 	rep := regress.Report{Check: *check, CheckID: *checkID, Critical: *critical, Impact: *impact, EvidenceURL: *runURL, Now: t}
+	// windowKnown is false when the deploy history doesn't reach back to
+	// the last good probe: then no release is named as before or after,
+	// and nothing is offered for rollback.
+	windowKnown := true
 
 	if args[0] == "investigate" {
 		if *good == "" || *bad == "" {
@@ -292,12 +296,13 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, cl
 		var ok1, ok2 bool
 		rep.Good, ok1 = regress.LiveAt(deploys, rep.Class.LastGood)
 		rep.Bad, ok2 = regress.LiveAt(deploys, rep.Class.FirstBad)
-		if !ok1 || !ok2 {
+		windowKnown = ok1 && ok2
+		if !windowKnown {
 			fmt.Fprintln(stderr, "regresscheck: production deploy history does not cover the window; filing without a release diff")
 		}
-		rep.SameRelease = rep.Good.SHA == rep.Bad.SHA
+		rep.SameRelease = windowKnown && rep.Good.SHA == rep.Bad.SHA
 	}
-	if !rep.SameRelease && rep.Good.SHA != "" && rep.Bad.SHA != "" {
+	if windowKnown && !rep.SameRelease && rep.Good.SHA != "" && rep.Bad.SHA != "" {
 		commits, changes, err := g.window(rep.Good.SHA, rep.Bad.SHA)
 		if err != nil {
 			fmt.Fprintln(stderr, "regresscheck:", err)
@@ -306,6 +311,13 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, cl
 		rep.Commits, rep.Changes = commits, changes
 	}
 	rep.Recommendation = regress.Recommend(rep.Good, rep.Bad, rep.SameRelease, rep.Changes)
+	if !windowKnown {
+		rep.Recommendation = regress.Recommendation{
+			Action: "Release window unknown: the production deploy history read here does not reach back to the last good probe, so no release is named and nothing is offered for rollback. " +
+				"Find the last good release by hand (deploy records, #776), then run `regresscheck investigate -good SHA -bad SHA` for the window.",
+			Reason: "deploy history does not cover the window",
+		}
+	}
 	fmt.Fprintf(stdout, "critical=%t\n", rep.Critical)
 	if *dry {
 		fmt.Fprintf(stderr, "%s\n\n%s", rep.Title(), rep.Markdown())

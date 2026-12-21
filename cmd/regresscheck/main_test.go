@@ -157,6 +157,29 @@ func TestProbeSameReleaseBlamesNoCommit(t *testing.T) {
 	_ = f
 }
 
+// Review of #1220: when the deploy history doesn't reach the last good
+// probe, the report must not claim "same release" or offer a rollback to an
+// empty image.
+func TestProbeWithoutDeployHistoryNamesNoReleaseAndNoRollback(t *testing.T) {
+	f, run := setup(t)
+	f.uptime = []map[string]any{{"conclusion": "success", "created_at": ts(-200)}, {"conclusion": "failure", "created_at": ts(-10)}}
+	code, out, errs := run("probe", "-current-failed", "-dry-run")
+	if code != 0 || !strings.Contains(out, "verdict=regression") {
+		t.Fatalf("code %d out %s\n%s", code, out, errs)
+	}
+	if !strings.Contains(errs, "`unknown` (good)") {
+		t.Errorf("the good release should read unknown:\n%s", errs)
+	}
+	if !strings.Contains(errs, "Release window unknown") {
+		t.Errorf("missing the unknown-window recommendation:\n%s", errs)
+	}
+	for _, bad := range []string{"Do not roll back", "candidate rollback", "git-`", "git- "} {
+		if strings.Contains(errs, bad) {
+			t.Errorf("report contains %q:\n%s", bad, errs)
+		}
+	}
+}
+
 func TestUsage(t *testing.T) {
 	_, run := setup(t)
 	if code, _, _ := run(); code != 2 {
