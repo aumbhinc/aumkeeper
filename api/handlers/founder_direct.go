@@ -86,7 +86,7 @@ func (h *FounderDirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	policy := "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'unsafe-inline'"
+	policy := "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'"
 	w.Header().Set("Content-Security-Policy", policy)
 	if h == nil || !strings.EqualFold(r.Host, h.host) {
 		http.NotFound(w, r)

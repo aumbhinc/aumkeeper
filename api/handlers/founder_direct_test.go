@@ -25,7 +25,7 @@ func TestFounderDirectVerification(t *testing.T) {
 	t.Setenv("FOUNDER_DIRECT_NUMBER", number)
 	t.Setenv("TURNSTILE_SITE_KEY", "widget-key")
 	t.Setenv("TURNSTILE_SECRET_KEY", "private-key")
-	tmpl := template.Must(template.ParseFiles("../templates/founder_direct.html"))
+	tmpl := template.Must(template.ParseFiles("../templates/founder_direct.html", "../templates/partials/app_meta.html"))
 	makeHandler := func() *FounderDirect {
 		return NewFounderDirect(render.NewRenderer(tmpl, false), "https://aumkeeper.test", nil)
 	}

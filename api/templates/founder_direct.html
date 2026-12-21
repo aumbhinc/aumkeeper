@@ -5,12 +5,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Contact the founder · AumKeeper</title>
+{{ template "app_meta_static" . }}
 <style>
-body{margin:0;background:#f4f7fa;color:#172938;font:1rem/1.55 system-ui,sans-serif}
-main{max-width:32rem;margin:5vh auto;padding:clamp(1rem,5vw,2rem);background:white;border-radius:1rem}
-h1{font-size:1.65rem;line-height:1.2}a{color:#165695}
-button,.action{display:block;width:100%;box-sizing:border-box;margin:1rem 0;padding:.85rem;background:#095f52;border:0;border-radius:.6rem;color:white;text-align:center;text-decoration:none;font:inherit;font-weight:bold;cursor:pointer}
-:focus-visible{outline:3px solid #ae4700;outline-offset:3px}
+body{margin:0;background:var(--bg-2);color:var(--text);font:var(--text-body)/var(--leading-body) var(--font)}
+main{max-width:32rem;margin:5vh auto;padding:clamp(1rem,5vw,2rem);background:var(--bg);border-radius:1rem}
+h1{font-size:1.65rem;line-height:1.2}a{color:var(--action)}
+button,.action{display:block;width:100%;box-sizing:border-box;margin:1rem 0;padding:.85rem;background:var(--action);border:0;border-radius:.6rem;color:var(--on-action);text-align:center;text-decoration:none;font:inherit;font-weight:bold;cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 </style>
 </head>
 <body><main>
