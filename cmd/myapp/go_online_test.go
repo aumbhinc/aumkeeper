@@ -165,7 +165,8 @@ func TestGoOnlineShowcaseAndProductLinks(t *testing.T) {
 	rec = httptest.NewRecorder()
 	asAccount(owner, settings).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/online-store?saved=online", nil))
 	page := rec.Body.String()
-	for _, want := range []string{"Share your link below", "/shop/harbor-glass", "Share your store", "/shop/harbor-glass/p/" + strconv.Itoa(priced), "Later to-do", "Public pickup address"} {
+	// The address an owner reads and copies is a full link, not a bare path (#1272).
+	for _, want := range []string{"Share your link below", ">example.com/shop/harbor-glass<", "Share your store", "/shop/harbor-glass/p/" + strconv.Itoa(priced), "Later to-do", "Public pickup address"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("online store page missing %q", want)
 		}
