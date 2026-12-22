@@ -111,8 +111,8 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 			To:      m.Recipient,
 			Subject: "New pickup order " + code,
 			ReplyTo: m.CheckoutEmail,
-			Body: fmt.Sprintf("New online pickup order %s, payment due when the order is ready.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n\n%s\nSee it: %s/orders?id=%d\n",
-				code, plain(m.CustomerName), plain(m.CheckoutEmail), plain(m.CustomerPhone), lines.String(), base, m.OrderID),
+			Body: fmt.Sprintf("New online pickup order %s, payment due when the order is ready.\n\nCustomer: %s\nEmail: %s\nPhone: %s\n%s\n%s\nSee it: %s/orders?id=%d\n",
+				code, plain(m.CustomerName), plain(m.CheckoutEmail), plain(m.CustomerPhone), customerNoteLine(m.Notes), lines.String(), base, m.OrderID),
 		}, true
 	case repository.PickupEventReceived:
 		if cancelled {
@@ -272,4 +272,16 @@ func (s *Sender) Run(ctx context.Context, first, interval time.Duration) {
 		cancel()
 		timer.Reset(interval)
 	}
+}
+
+// customerNoteLine is the "Note from the customer" line for the store's
+// email, or "" when the customer left none (#1302). Only the store's email
+// carries it: the customer's own confirmation repeats nothing a visitor typed.
+func customerNoteLine(notes string) string {
+	for _, line := range strings.Split(notes, "\n") {
+		if note, ok := strings.CutPrefix(line, "Customer note: "); ok && note != "" {
+			return "Note from the customer: " + plain(note) + "\n"
+		}
+	}
+	return ""
 }
