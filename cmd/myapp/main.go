@@ -38,6 +38,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"aumkeeper/internal/success"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -1271,6 +1272,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
 			return growth.FunnelReport(ctx, pool, time.Now())
 		}
+		adminHandler.Success = func(ctx context.Context) ([]success.Customer, bool, error) {
+			return success.Load(ctx, pool, time.Now())
+		}
 	}
 	if aiSpend != nil {
 		adminHandler.PricedModel = aiSpend.Config.Prices.Has
@@ -1283,6 +1287,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
+	mux.Handle("GET /admin/success", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)

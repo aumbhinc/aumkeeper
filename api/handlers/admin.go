@@ -18,6 +18,7 @@ import (
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"aumkeeper/internal/success"
 )
 
 // AdminHandler is AumKeeper staff's overview of every business
@@ -27,6 +28,7 @@ import (
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
+//	GET /admin/success          customer success command center (#1192)
 //	GET /admin/stores/live.json live stores' addresses and last change (#1198)
 //
 // Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
@@ -45,6 +47,9 @@ type AdminHandler struct {
 	// PricedModel reports whether a model has its own price in AI_PRICES
 	// rather than the fallback (#1093). Optional.
 	PricedModel func(model string) bool
+	// Success loads every business's lifecycle stage for the customer
+	// success command center (#1192). Optional.
+	Success func(context.Context) ([]success.Customer, bool, error)
 	// LiveStores lists published stores for the automatic store check
 	// (#1198): address and last change only, no owner details. Optional.
 	LiveStores func(context.Context) ([]repository.LiveStore, error)
@@ -74,6 +79,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.users(w, r, acct)
 	case "/admin/ai-economics":
 		h.aiEconomics(w, r)
+	case "/admin/success":
+		h.success(w, r)
 	case "/admin/stores/live.json":
 		h.liveStores(w, r)
 	default:
