@@ -17,7 +17,7 @@ import (
 
 func TestTaskTimingConsentAndRecord(t *testing.T) {
 	var got []growth.TaskRun
-	h := NewTaskTimingHandler(func(_ context.Context, r growth.TaskRun) error { got = append(got, r); return nil })
+	h := NewTaskTimingHandler(true, func(_ context.Context, r growth.TaskRun) error { got = append(got, r); return nil })
 	post := func(fn http.HandlerFunc, form url.Values, cookie string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -94,7 +94,7 @@ func TestTaskTimingConsentAndRecord(t *testing.T) {
 		h.Page(rec, req)
 		return rec.Body.String()
 	}
-	if b := page(""); !strings.Contains(b, "What is never recorded") || !strings.Contains(b, `name="consent"`) {
+	if b := page(""); !strings.Contains(b, "What is never recorded") || !strings.Contains(b, `name="consent"`) || !strings.Contains(b, "deleted after 180 days") {
 		t.Errorf("consent page missing parts")
 	}
 	if b := page("P7"); !strings.Contains(b, "Measuring is on for <strong>P7</strong>") || !strings.Contains(b, "/measure/stop") {
@@ -112,5 +112,32 @@ func TestTaskTimingTable(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("table lacks %q: %s", want, s)
 		}
+	}
+}
+
+// Switched off (the default, and production), every route is a 404 and
+// nothing is recorded, even with a session cookie (review of #1284).
+func TestTaskTimingOffByDefault(t *testing.T) {
+	stored := 0
+	h := NewTaskTimingHandler(false, func(context.Context, growth.TaskRun) error { stored++; return nil })
+	form := url.Values{"participant": {"P1"}, "consent": {"yes"}, "task": {"change-price"}, "method": {"dashboard"},
+		"attempt": {"1"}, "outcome": {"finished"}, "duration_ms": {"1000"}, "taps": {"1"}, "errors": {"0"}}
+	for name, fn := range map[string]http.HandlerFunc{"page": h.Page, "start": h.Start, "stop": h.Stop, "record": h.RecordRun} {
+		req := httptest.NewRequest(http.MethodPost, "/measure", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: TaskTimingCookie, Value: "P1"})
+		rec := httptest.NewRecorder()
+		fn(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%s while off: %d, cookie %q", name, rec.Code, rec.Header().Get("Set-Cookie"))
+		}
+	}
+	if stored != 0 {
+		t.Errorf("recorded %d runs while off", stored)
+	}
+	rec := httptest.NewRecorder()
+	ClearTaskTimingCookie(rec)
+	if sc := rec.Header().Get("Set-Cookie"); !strings.Contains(sc, "ak_measure=;") || !strings.Contains(sc, "Max-Age=0") {
+		t.Errorf("sign-out clear = %q", sc)
 	}
 }

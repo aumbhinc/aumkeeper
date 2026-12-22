@@ -26,15 +26,33 @@ const TaskTimingCookie = "ak_measure"
 // taskTimingSession is how long a session stays on without being stopped.
 const taskTimingSession = 4 * time.Hour
 
-// TaskTimingHandler serves /measure and its actions.
+// TaskTimingHandler serves /measure and its actions. Unless Enabled (the
+// TASK_TIMING=on setting, meant for staging), every route answers 404, so
+// owners in production can't start a session or record runs.
 type TaskTimingHandler struct {
-	Record func(ctx context.Context, run growth.TaskRun) error
-	Now    func() time.Time
+	Record  func(ctx context.Context, run growth.TaskRun) error
+	Enabled bool
 }
 
-// NewTaskTimingHandler returns the handler.
-func NewTaskTimingHandler(record func(ctx context.Context, run growth.TaskRun) error) *TaskTimingHandler {
-	return &TaskTimingHandler{Record: record, Now: time.Now}
+// NewTaskTimingHandler returns the handler, switched on or off.
+func NewTaskTimingHandler(enabled bool, record func(ctx context.Context, run growth.TaskRun) error) *TaskTimingHandler {
+	return &TaskTimingHandler{Record: record, Enabled: enabled}
+}
+
+// off answers 404 while task timing is switched off.
+func (h *TaskTimingHandler) off(w http.ResponseWriter, r *http.Request) bool {
+	if h.Enabled {
+		return false
+	}
+	http.NotFound(w, r)
+	return true
+}
+
+// ClearTaskTimingCookie ends any task-timing session, for sign-out, so the
+// next person on a shared device isn't measured under someone else's
+// consent.
+func ClearTaskTimingCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: TaskTimingCookie, Path: "/", MaxAge: -1, Secure: true, SameSite: http.SameSiteStrictMode})
 }
 
 // Participant returns the code of the session this request belongs to, or
@@ -49,6 +67,9 @@ func taskTimingParticipant(r *http.Request) string {
 
 // Page shows the consent and the session state (GET /measure).
 func (h *TaskTimingHandler) Page(w http.ResponseWriter, r *http.Request) {
+	if h.off(w, r) {
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	p := taskTimingParticipant(r)
@@ -106,15 +127,18 @@ func (h *TaskTimingHandler) Page(w http.ResponseWriter, r *http.Request) {
     <li>Your name, email, business or account</li>
     <li>Anything you type, the pages you visit or what is on the screen</li>
   </ul>
-  <p>Measuring stops when you press Stop measuring, or after four hours.</p>
+  <p>Measuring stops when you press Stop measuring, sign out, or after four hours. Timed results are deleted after %d days.</p>
   %s
 </main>
 </body>
-</html>`, body)
+</html>`, growth.TaskTimingRetentionDays, body)
 }
 
 // Start turns a session on (POST /measure/start).
 func (h *TaskTimingHandler) Start(w http.ResponseWriter, r *http.Request) {
+	if h.off(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
@@ -132,13 +156,19 @@ func (h *TaskTimingHandler) Start(w http.ResponseWriter, r *http.Request) {
 
 // Stop turns the session off (POST /measure/stop).
 func (h *TaskTimingHandler) Stop(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: TaskTimingCookie, Path: "/", MaxAge: -1, Secure: true, SameSite: http.SameSiteStrictMode})
+	if h.off(w, r) {
+		return
+	}
+	ClearTaskTimingCookie(w)
 	http.Redirect(w, r, "/measure", http.StatusSeeOther)
 }
 
 // RecordRun stores one attempt (POST /measure/record). Without a session
 // nothing is stored, so a page can never measure someone who didn't agree.
 func (h *TaskTimingHandler) RecordRun(w http.ResponseWriter, r *http.Request) {
+	if h.off(w, r) {
+		return
+	}
 	p := taskTimingParticipant(r)
 	if p == "" {
 		http.Error(w, "No measuring session", http.StatusForbidden)

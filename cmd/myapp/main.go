@@ -679,7 +679,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// Consented task timing for Operation Aum Direct (#1224): signed-in
 	// people only, and nothing is stored without a session started on
 	// /measure. pages, not protect: a read-only business can still be timed.
-	taskTiming := handlers.NewTaskTimingHandler(func(ctx context.Context, run growth.TaskRun) error {
+	// Off unless TASK_TIMING=on (staging), so production owners never see it.
+	taskTiming := handlers.NewTaskTimingHandler(api.TaskTimingEnabled(), func(ctx context.Context, run growth.TaskRun) error {
 		if pool == nil {
 			return fmt.Errorf("task timing: no database")
 		}

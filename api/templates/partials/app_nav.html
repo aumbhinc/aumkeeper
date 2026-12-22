@@ -127,7 +127,7 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
 </aside>
 
 {{ template "feedback_widget" }}
-<script src="/static/js/task-timing.js" defer></script>{{/* shows only during a consented /measure session (#1224) */}}
+{{ if taskTiming }}<script src="/static/js/task-timing.js" defer></script>{{ end }}{{/* TASK_TIMING=on only; the bar shows only during a consented /measure session (#1224) */}}
 {{ if $tabs }}
 <nav class="appnav-tabs" aria-label="Tabs">
   <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>

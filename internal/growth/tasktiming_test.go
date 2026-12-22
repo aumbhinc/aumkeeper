@@ -111,6 +111,24 @@ func TestTaskReportMedians(t *testing.T) {
 	if h := rows[1]; h.MedianSeconds != 15 || h.Learning != 0 || h.Label != "Hide a sold-out item" {
 		t.Errorf("hide row = %+v", h)
 	}
+	// Retention: a run older than TaskTimingRetentionDays is deleted when
+	// the next run is recorded (review of #1284).
+	old := now.AddDate(0, 0, -growth.TaskTimingRetentionDays-1)
+	if _, err := tx.Exec(ctx, `UPDATE task_timing_runs SET recorded_at = $1 WHERE task = 'hide-sold-out'`, old); err != nil {
+		t.Fatal(err)
+	}
+	rec("P4", "fix-name", 1, true, 10, 3, 0)
+	var left int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM task_timing_runs WHERE task = 'hide-sold-out'`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Errorf("runs older than %d days kept: %d", growth.TaskTimingRetentionDays, left)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM task_timing_runs`).Scan(&left); err != nil || left != 6 {
+		t.Errorf("recent runs = %d, want 6 (%v)", left, err)
+	}
+
 	// Nothing that could name a person is stored.
 	var cols []string
 	r2, err := tx.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_name = 'task_timing_runs' ORDER BY ordinal_position`)

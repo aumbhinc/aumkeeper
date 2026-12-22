@@ -75,6 +75,12 @@ func validMethod(m string) bool {
 	return false
 }
 
+// TaskTimingRetentionDays is how long a timed attempt is kept. Older rows
+// are deleted whenever a new attempt is recorded, and the consent page says
+// so. Participant codes are pseudonymous (the facilitator knows who P1 is),
+// so the rows don't outlive the study.
+const TaskTimingRetentionDays = 180
+
 // ErrInvalidRun is returned for a run outside the allowed values.
 var ErrInvalidRun = errors.New("growth: invalid task run")
 
@@ -106,6 +112,10 @@ func RecordTaskRun(ctx context.Context, db DB, now time.Time, r TaskRun) error {
 		r.Participant, r.Task, r.Method, r.Attempt, outcome, r.Duration.Milliseconds(), r.Taps, r.Errors, now)
 	if err != nil {
 		return fmt.Errorf("record task run: %w", err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM task_timing_runs WHERE recorded_at < $1::timestamptz - make_interval(days => $2)`,
+		now, TaskTimingRetentionDays); err != nil {
+		return fmt.Errorf("prune task runs: %w", err)
 	}
 	return nil
 }
