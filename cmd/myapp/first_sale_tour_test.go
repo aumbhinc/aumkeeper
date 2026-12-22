@@ -157,6 +157,11 @@ func TestFirstSaleTour(t *testing.T) {
 	body = view(alice)
 	has("done", body, "You made your first sale", "Practice with a sample shop", `href="/demo"`, "3 of 3")
 	lacks("done", body, "Skip for now", "today's sales")
+	// Closing the finished card removes it for good (review of #1187).
+	if rec := act(alice, handlers.TourSkipPath); rec.Code != http.StatusSeeOther {
+		t.Fatalf("close finished tour: %d, want 303", rec.Code)
+	}
+	lacks("closed", view(alice), "You made your first sale", title)
 
 	// Isolation at the data layer: one workspace's tour rows and records are
 	// invisible to another, even for the same user id.
