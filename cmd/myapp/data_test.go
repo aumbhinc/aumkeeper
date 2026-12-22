@@ -17,9 +17,12 @@ import (
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/export"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Owners and admins can download everything; only the owner can delete,
@@ -113,6 +116,16 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		}
 		exec(`INSERT INTO accounting_lines (workspace_id, journal_id, account_id, debit_cents, credit_cents) VALUES ($1, $2, $3, 2000, 0), ($1, $2, $4, 0, 2000)`, ws, j, a1, a2)
 		exec(`UPDATE accounting_journals SET posted = true WHERE id = $1`, j)
+		// A supplier bill's journal and a supplier payment carry one-time
+		// form keys, which must stay out of the files.
+		exec(`INSERT INTO accounting_journals (workspace_id, entry_date, source_key, description) VALUES
+			($1, CURRENT_DATE, 'receipt:bill-key-for-order-'||$2::text, 'Supplier bill'),
+			($1, CURRENT_DATE, 'vendor-payment:po-pay-secretpay'||$2::text, 'Vendor payment po-pay-secretpay'||$2::text)`, ws, tag)
+		exec(`INSERT INTO shifts (workspace_id, staff_id, starts_at, ends_at, position) VALUES ($1, $2, '2026-12-01 09:00Z', '2026-12-01 17:00Z', $3)`, ws, st.ID, "Front counter "+tag)
+		exec(`WITH r AS (INSERT INTO payroll_runs (workspace_id, period_start, period_end, total_gross) VALUES ($1, '2026-11-01', '2026-11-15', 640) RETURNING id)
+			INSERT INTO payroll_lines (run_id, staff_id, name, pay_type, rate, regular_hours, overtime_hours, gross) SELECT id, $2, $3, 'hourly', 16, 40, 0, 640 FROM r`, ws, st.ID, "Payline "+tag)
+		exec(`UPDATE staff SET wage = 16.75 WHERE id = $1`, st.ID)
+		exec(`INSERT INTO audit_events (workspace_id, actor_label, subject, subject_id, action, fields) VALUES ($1, $2, 'staff', $3, 'update', '{wage}')`, ws, "auditor-"+tag, st.ID)
 	}
 
 	owner := newAccount(t, ctx, pool, "owner@example.com")
@@ -159,17 +172,19 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := ""
-	files := map[string]string{}
-	for _, f := range zr.File {
-		rc, _ := f.Open()
-		b, _ := io.ReadAll(rc)
-		rc.Close()
-		content := string(b)
-		files[f.Name] = content
+	files := zipFiles(t, rec.Body.Bytes())
+	for _, content := range files {
 		all += content
 	}
+	if len(zr.File) != len(files) {
+		t.Errorf("duplicate file names in the export")
+	}
 	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt",
-		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "purchase_orders.csv", "purchase_order_items.csv"} {
+		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "purchase_orders.csv", "purchase_order_items.csv",
+		"supplier_bills.csv", "stock_receipts.csv", "stock_movements.csv", "stock_counts.csv", "stock_count_lines.csv", "shifts.csv",
+		"accounting_accounts.csv", "accounting_journals.csv", "accounting_lines.csv", "payroll_runs.csv", "payroll_lines.csv",
+		"parked_sales.csv", "online_store.csv", "pickup_steps.csv", "product_packs.csv", "price_tiers.csv", "product_codes.csv",
+		"product_families.csv", "improvement_plans.csv", "customer_consent.csv", "audit_history.csv", "business.csv", "team_members.csv"} {
 		if _, ok := files[n]; !ok {
 			t.Errorf("export missing %s", n)
 		}
@@ -191,6 +206,25 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 			t.Errorf("%s must hold this business's one record %q: %q", file, want, files[file])
 		}
 	}
+	// The records added in #1307, this business's only.
+	for file, want := range map[string]string{
+		"supplier_bills.csv": ",4140,", "shifts.csv": "Front counter a", "payroll_runs.csv": "640.00",
+		"payroll_lines.csv": "Payline a", "accounting_journals.csv": "test-a", "accounting_accounts.csv": "Cash test",
+		"accounting_lines.csv": ",2000,0", "staff.csv": "16.75", "audit_history.csv": "auditor-a",
+		"team_members.csv": "owner@example.com",
+	} {
+		if !strings.Contains(files[file], want) {
+			t.Errorf("%s must hold %q: %q", file, want, files[file])
+		}
+	}
+	for _, theirs := range []string{"Front counter b", "Payline b", "test-b", "auditor-b", "other@example.com", "Supply house b"} {
+		if strings.Contains(all, theirs) {
+			t.Errorf("export holds another business's %q", theirs)
+		}
+	}
+	if strings.Contains(all, "bill-key-for-order") || strings.Contains(all, "secretpay") {
+		t.Error("export must not include one-time form keys")
+	}
 	if strings.Contains(all, "secret-form-token") || strings.Contains(all, "secret-request-key") {
 		t.Error("export must not include internal tokens")
 	}
@@ -207,6 +241,29 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 	admin.Role = domain.RoleAdmin
 	if rec := do(member, http.MethodGet, "/data/export.zip", nil); rec.Code != http.StatusForbidden {
 		t.Errorf("member export: %d", rec.Code)
+	}
+	// An admin may see payroll, so gets it, but not the owner-only records.
+	adminFiles := zipFiles(t, do(admin, http.MethodGet, "/data/export.zip", nil).Body.Bytes())
+	if !strings.Contains(adminFiles["payroll_lines.csv"], "Payline a") {
+		t.Error("an admin's export must hold payroll")
+	}
+	if _, ok := adminFiles["audit_history.csv"]; ok {
+		t.Error("audit history is the owner's only")
+	}
+	// With no permission given, payroll, pay and owner-only records stay out.
+	bare, err := repository.ExportWorkspace(ctx, repos, ws, export.Access{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tb := range bare {
+		switch tb.Name {
+		case "payroll_runs", "payroll_lines", "audit_history":
+			t.Errorf("%s exported without permission", tb.Name)
+		case "staff":
+			if h := strings.Join(tb.Header, ","); strings.Contains(h, "wage") || strings.Contains(h, "dependents") {
+				t.Errorf("pay columns exported without permission: %s", h)
+			}
+		}
 	}
 	if rec := do(admin, http.MethodPost, "/data/delete", url.Values{"confirm": {owner.Workspace.Name}}); rec.Code != http.StatusForbidden {
 		t.Errorf("admin delete: %d", rec.Code)
@@ -405,5 +462,80 @@ func TestExportOrderItemsIncludeRecordedCostAndPackSize(t *testing.T) {
 	}
 	if row := bySKU["NOCOST"]; row == nil || row[col["unit_cost_snapshot"]] != "" || row[col["pack_units"]] != "1" {
 		t.Errorf("line with no recorded cost should export an empty cost cell: %v", row)
+	}
+}
+
+func zipFiles(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[f.Name] = string(b)
+	}
+	return files
+}
+
+// Every table that holds a business's data, by workspace_id or through a
+// parent row, is either in the export or listed as left out with a reason
+// (#1307), so a new table forces the decision.
+func TestEveryBusinessTableIsExportedOrOmitted(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_data_coverage")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, `
+		WITH RECURSIVE owned(oid) AS (
+			SELECT c.oid FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+				AND (c.relname = 'workspaces' OR EXISTS (SELECT 1 FROM pg_attribute a
+					WHERE a.attrelid = c.oid AND a.attname = 'workspace_id' AND NOT a.attisdropped))
+			UNION
+			SELECT f.conrelid FROM pg_constraint f JOIN owned ON f.confrelid = owned.oid WHERE f.contype = 'f'
+		)
+		SELECT c.relname FROM owned JOIN pg_class c ON c.oid = owned.oid ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, omitted := repository.ExportCoverage()
+	found := map[string]bool{}
+	for _, table := range tables {
+		found[table] = true
+		_, out := omitted[table]
+		switch {
+		case !exported[table] && !out:
+			t.Errorf("%s holds business data: add it to exportQueries, or to exportOmitted with the reason", table)
+		case exported[table] && out:
+			t.Errorf("%s is both exported and omitted", table)
+		}
+	}
+	for table := range exported {
+		if !found[table] {
+			t.Errorf("exportQueries reads %s, which holds no business data", table)
+		}
+	}
+	for table, reason := range omitted {
+		if !found[table] || reason == "" {
+			t.Errorf("exportOmitted entry %s is stale or has no reason", table)
+		}
 	}
 }

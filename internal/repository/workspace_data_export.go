@@ -1,0 +1,332 @@
+package repository
+
+import (
+	"strings"
+
+	"aumkeeper/internal/export"
+)
+
+// What a business's data export (#62) holds, table by table. Every table
+// with a business's data is either read by exportQueries or listed in
+// exportOmitted with the reason; TestEveryBusinessTableIsExportedOrOmitted
+// fails on one that is in neither. This file has no database code.
+
+// ExportTable is one CSV file in a business's data export (#62).
+type ExportTable = export.Table
+
+// exportQuery reads one CSV file for one workspace ($1). Every column is
+// cast to text so the CSV shows exactly what's stored; "expression AS name"
+// names a computed column. The first table after FROM is the one the file
+// covers. Staff SSNs are never exported, not even the last four digits.
+type exportQuery struct {
+	name    string
+	columns []string
+	from    string // FROM ... WHERE ..., using $1 for the workspace
+	order   string
+	need    exportNeed // who gets the file
+	pay     []string   // columns only for people who may see pay
+}
+
+// exportNeed is the extra permission a file needs beyond exporting.
+type exportNeed int
+
+const (
+	anyone    exportNeed = iota // everyone who may export
+	payroll                     // may see payroll (export.Access.Payroll)
+	ownerOnly                   // the owner (export.Access.Owner)
+)
+
+// statement returns the query and CSV header for what access allows, or
+// false when the file is left out. The zero Access gets the least.
+func (q exportQuery) statement(access export.Access) (sql string, header []string, ok bool) {
+	if q.need == payroll && !access.Payroll || q.need == ownerOnly && !access.Owner {
+		return "", nil, false
+	}
+	columns := append([]string(nil), q.columns...)
+	if access.Payroll {
+		columns = append(columns, q.pay...)
+	}
+	selects := make([]string, len(columns))
+	header = make([]string, len(columns))
+	for i, c := range columns {
+		if at := strings.LastIndex(c, " AS "); at >= 0 {
+			header[i] = c[at+4:]
+			selects[i] = "(" + c[:at] + ")::text AS " + header[i]
+			continue
+		}
+		header[i] = c[strings.LastIndex(c, ".")+1:]
+		selects[i] = c + "::text"
+	}
+	return "SELECT " + strings.Join(selects, ", ") + " " + q.from + " ORDER BY " + q.order, header, true
+}
+
+// exportOmitted names every business table left out of the export, and why.
+var exportOmitted = map[string]string{
+	// Sign-in and security material.
+	"ownership_claims":          "hand-over links made by AumKeeper staff (token hashes)",
+	"pickup_status_links":       "private order-status links (token digests)",
+	"store_devices":             "which devices are signed in for store PIN use (token hashes)",
+	"store_sessions":            "sign-in sessions",
+	"sessions":                  "sign-in sessions",
+	"shopify_connections":       "an encrypted provider token; unused",
+	"stripe_checkout_attempts":  "payment provider identifiers",
+	"shopify_product_snapshots": "provider copy with provider identifiers; unused",
+
+	// Aum: conversations, its working records and access logs.
+	"assistant_drafts":          "Aum drafts",
+	"aum_access_events":         "internal AI access log",
+	"aum_access_grants":         "internal AI access log",
+	"aum_conversations":         "Aum conversations",
+	"aum_conversation_messages": "Aum conversations",
+	"aum_execution_events":      "internal AI run log",
+	"aum_executions":            "internal AI run log",
+	"aum_memories":              "Aum memory",
+	"aum_objective_events":      "internal AI run log",
+	"aum_objective_schedules":   "Aum working records",
+	"aum_objective_tasks":       "Aum working records",
+	"aum_objectives":            "Aum working records",
+	"aum_refusals":              "internal AI access log",
+	"aum_session_notices":       "Aum notices",
+	"ai_spend_events":           "AumKeeper's own AI cost log",
+	"ai_spend_limits":           "AumKeeper's own AI cost limit",
+	"delegation_decisions":      "Aum spending limits, not switched on in the app",
+	"delegation_policies":       "Aum spending limits, not switched on in the app",
+	"delegation_settings":       "Aum spending limits, not switched on in the app",
+	"delegation_spend":          "Aum spending limits, not switched on in the app",
+
+	// Photos and files.
+	"customer_photos":               "photos",
+	"product_images":                "photos",
+	"staff_photos":                  "photos",
+	"storefront_brand_images":       "pictures",
+	"storefront_studio_hero_images": "pictures",
+
+	// AumKeeper's own bookkeeping and each person's own settings.
+	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
+	"digest_prefs":             "each person's own email choices",
+	"digest_sends":             "log of AumKeeper's summary emails",
+	"entitlement_grants":       "AumKeeper's free-period bookkeeping, with email hashes",
+	"feedback":                 "messages people sent to AumKeeper's team, with browser details",
+	"first_sale_tour":          "each person's progress through the welcome tour",
+	"growth_conversion_events": "AumKeeper's product analytics",
+	"pricing_notices":          "log of AumKeeper's pricing emails",
+	"prospect_audit":           "log of AumKeeper staff actions",
+	"storefront_slug_claims":   "reservation of web addresses; the current one is in online_store",
+	"trial_emails":             "log of AumKeeper's trial emails",
+	"workspace_deletions":      "AumKeeper's record that a business was deleted",
+}
+
+// ExportCoverage returns the tables the export reads and the ones it leaves
+// out with reasons, for the schema guard test.
+func ExportCoverage() (exported map[string]bool, omitted map[string]string) {
+	exported = map[string]bool{}
+	for _, q := range exportQueries {
+		exported[strings.Fields(q.from)[1]] = true
+	}
+	return exported, exportOmitted
+}
+
+var exportQueries = []exportQuery{
+	{"customers", []string{"id", "first_name", "last_name", "company", "email", "phone_number", "street_address", "city", "state", "zip_code", "price_level", "is_walk_in", "status", "notes", "created_at"},
+		"FROM customers WHERE workspace_id = $1", "id", anyone, nil},
+	{"products", []string{"id", "sku", "name", "brand", "category", "description", "unit", "price", "wholesale_price", "cost", "stock_quantity", "reorder_level", "status", "created_at", "family_id", "variant", "manufacturer", "part_number", "attributes", "min_age", "online_published", "online_price", "online_pickup", "online_delivery", "online_shipping", "online_inquiry"},
+		"FROM products WHERE workspace_id = $1", "id", anyone, nil},
+	{"orders", []string{"id", "number", "customer_id", "order_date", "status", "subtotal", "discount", "tax_rate", "tax", "total", "notes", "channel", "service", "created_at"},
+		"FROM orders WHERE workspace_id = $1", "id", anyone, nil},
+	{"order_items", []string{"i.id", "i.order_id", "i.product_id", "i.sku", "i.name", "i.quantity", "i.unit_price", "i.discount", "i.line_total", "i.price_note", "i.unit_cost_snapshot", "i.pack_units", "i.pack_id"},
+		"FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1", "i.id", anyone, nil},
+	{"sale_reversals", []string{"r.id", "r.order_id", "r.kind", "r.reversal_date", "r.reason", "r.actor_email", "r.net_cents", "r.tax_cents", "r.created_at"},
+		"FROM sale_reversals r JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "r.id", anyone, nil},
+	{"sale_reversal_items", []string{"i.reversal_id", "i.item_id", "i.quantity", "i.restocked", "i.cost_cents"},
+		"FROM sale_reversal_items i JOIN sale_reversals r ON r.id = i.reversal_id JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "i.reversal_id, i.item_id", anyone, nil},
+	{"sale_reversal_tenders", []string{"t.reversal_id", "t.payment_id", "t.method", "t.amount_cents"},
+		"FROM sale_reversal_tenders t JOIN sale_reversals r ON r.id = t.reversal_id JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1", "t.reversal_id, t.payment_id", anyone, nil},
+	{"cash_drawer_days", []string{"business_date", "opening_cents", "opened_at", "opened_by", "closed_at", "closed_by", "close_record"},
+		"FROM cash_drawer_days WHERE workspace_id = $1", "business_date", anyone, nil},
+	{"cash_drawer_movements", []string{"id", "business_date", "kind", "cents", "reason", "recorded_at", "recorded_by"},
+		"FROM cash_drawer_movements WHERE workspace_id = $1", "id", anyone, nil},
+	{"invoices", []string{"id", "number", "order_id", "issue_date", "due_date", "amount", "amount_paid", "status", "paid_on", "created_at"},
+		"FROM invoices WHERE workspace_id = $1", "id", anyone, nil},
+	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
+		"FROM invoice_payments WHERE workspace_id = $1", "id", anyone, nil},
+	// Quote requests from the online store. The form token stays out.
+	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
+		"FROM service_inquiries WHERE workspace_id = $1", "id", anyone, nil},
+	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
+		"FROM ledger_entries WHERE workspace_id = $1", "id", anyone, nil},
+	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
+		"FROM suppliers WHERE workspace_id = $1", "id", anyone, nil},
+	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
+		"FROM purchase_orders WHERE workspace_id = $1", "id", anyone, nil},
+	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},
+		"FROM purchase_order_lines WHERE workspace_id = $1", "po_id, id", anyone, nil},
+	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "status", "notes", "created_at"},
+		"FROM staff WHERE workspace_id = $1", "id", anyone, []string{"wage", "payment_frequency", "tax_file_status", "dependents_claimed"}},
+	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out", "t.reviewed_at"},
+		"FROM time_entries t JOIN staff s ON s.id = t.staff_id WHERE s.workspace_id = $1", "t.id", anyone, nil},
+	{"tasks", []string{"id", "staff_id", "title", "notes", "kind", "priority", "status", "due_date", "created_at", "completed_at", "cancelled_at", "cancel_reason", "plan_id", "repeat", "needs_check", "submitted_at", "checked_at", "check_note", "pickup_order_id"},
+		"FROM tasks WHERE workspace_id = $1", "id", anyone, nil},
+	{"task_issues", []string{"i.id", "i.task_id", "i.title", "i.resolved"},
+		"FROM task_issues i JOIN tasks t ON t.id = i.task_id WHERE t.workspace_id = $1", "i.task_id, i.id", anyone, nil},
+	{"task_comments", []string{"c.id", "c.task_id", "c.author", "c.body", "c.created_at"},
+		"FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE t.workspace_id = $1", "c.task_id, c.id", anyone, nil},
+	{"customer_documents", []string{"d.id", "d.customer_id", "d.kind", "d.title", "d.number", "d.issuing_state", "d.expires_on", "d.file_name", "d.source", "d.verified_at", "d.created_at"},
+		"FROM customer_documents d WHERE d.workspace_id = $1", "d.customer_id, d.id", anyone, nil},
+	{"checklists", []string{"id", "name", "position", "archived", "created_at"},
+		"FROM checklists WHERE workspace_id = $1", "id", anyone, nil},
+	{"checklist_items", []string{"i.id", "i.checklist_id", "i.title", "i.position", "i.archived"},
+		"FROM checklist_items i JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "i.checklist_id, i.id", anyone, nil},
+	{"checklist_ticks", []string{"t.item_id", "t.day", "t.done_by_name", "t.done_at"},
+		"FROM checklist_ticks t JOIN checklist_items i ON i.id = t.item_id JOIN checklists c ON c.id = i.checklist_id WHERE c.workspace_id = $1", "t.day, t.item_id", anyone, nil},
+	{"launch_guides", []string{"id", "start_date", "outcome", "decision", "decision_note", "reviewed_at", "review_task_id", "created_at"},
+		"FROM launch_guides WHERE workspace_id = $1", "id", anyone, nil},
+	{"launch_guide_steps", []string{"guide_id", "day", "task_id"},
+		"FROM launch_guide_steps WHERE workspace_id = $1", "guide_id, day", anyone, nil},
+	{"pricing_checks", []string{"id", "created_email", "created_at", "label", "price_cents", "unit_cost_cents", "fixed_cents", "units", "costs_verified_at", "costs_note", "test_price_cents", "compared_at", "decision", "decision_note", "decided_at", "plan_price_cents", "plan_updated_at"},
+		"FROM pricing_checks WHERE workspace_id = $1", "id", anyone, nil},
+	{"support_cases", []string{"id", "customer_id", "customer_name", "order_id", "kind", "subject", "details", "status", "assigned_to", "due_date", "resolution", "resolved_at", "reopened_count", "reopened_at", "opened_by", "created_at", "updated_at"},
+		"FROM support_cases WHERE workspace_id = $1", "id", anyone, nil},
+	{"support_case_events", []string{"id", "case_id", "kind", "body", "actor_id", "actor_name", "created_at"},
+		"FROM support_case_events WHERE workspace_id = $1", "id", anyone, nil},
+	{"workspace_targets", []string{"id", "measure", "baseline_cents", "target_cents", "budget_cents", "period_start", "period_end", "owner_user_id", "status", "approved_by", "approved_at", "created_by", "created_at", "updated_at"},
+		"FROM workspace_targets WHERE workspace_id = $1", "id", anyone, nil},
+	{"workspace_target_changes", []string{"id", "target_id", "action", "changed_by", "old_target_cents", "new_target_cents", "old_budget_cents", "new_budget_cents", "reason", "created_at"},
+		"FROM workspace_target_changes WHERE workspace_id = $1", "id", anyone, nil},
+	{"ratings", []string{"id", "kind", "task_id", "staff_id", "staff_name", "task_title", "completion", "quality", "timeliness", "consistency", "training", "overall", "on_time", "comment", "reviewer_name", "rated_on", "reviewed_at"},
+		"FROM task_reviews WHERE workspace_id = $1", "id", anyone, nil},
+
+	// The business itself and who is on its team.
+	{"business", []string{"name", "industry", "team_size", "state", "sales_tax_rate", "invoice_reminders", "require_two_factor", "time_zone", "created_at"},
+		"FROM workspaces WHERE id = $1", "name", anyone, nil},
+	{"team_members", []string{"u.email", "u.full_name", "m.role", "m.created_at"},
+		"FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1", "u.email", anyone, nil},
+	{"invitations", []string{"id", "email", "role", "created_at", "expires_at", "accepted_at"},
+		"FROM invitations WHERE workspace_id = $1", "invitations.id", anyone, nil},
+	{"subscription", []string{"status", "plan", "locations", "billing_interval", "unit_price_cents", "payment_method", "trial_ends_at", "paid_through", "created_at"},
+		"FROM subscriptions WHERE workspace_id = $1", "created_at", anyone, nil},
+	{"plan_orders", []string{"id", "plan", "locations", "billing_interval", "unit_price_cents", "start_fee_cents", "months_paid", "weeks_paid", "launch_offer", "status", "contact_name", "contact_phone", "notes", "created_by_email", "created_at", "activated_at"},
+		"FROM plan_orders WHERE workspace_id = $1", "plan_orders.id", anyone, nil},
+
+	// Catalog, stock and purchasing.
+	{"product_families", []string{"id", "name"},
+		"FROM product_families WHERE workspace_id = $1", "product_families.id", anyone, nil},
+	{"product_packs", []string{"id", "product_id", "name", "units", "price", "wholesale_price", "active", "created_at", "updated_at"},
+		"FROM product_packs WHERE workspace_id = $1", "product_packs.id", anyone, nil},
+	{"price_tiers", []string{"id", "product_id", "pack_id", "min_qty", "price"},
+		"FROM price_tiers WHERE workspace_id = $1", "price_tiers.id", anyone, nil},
+	{"product_codes", []string{"id", "product_id", "pack_id", "kind", "code", "created_at"},
+		"FROM product_codes WHERE workspace_id = $1", "product_codes.id", anyone, nil},
+	{"product_history", []string{"id", "product_id", "summary", "user_email", "created_at"},
+		"FROM product_events WHERE workspace_id = $1", "product_events.id", anyone, nil},
+	{"menu_price_sources", []string{"product_id", "item_key", "historical_price_cents", "source"},
+		"FROM prospect_menu_items WHERE workspace_id = $1", "product_id", anyone, nil},
+	{"stock_locations", []string{"id", "name"},
+		"FROM stock_locations WHERE workspace_id = $1", "stock_locations.id", anyone, nil},
+	{"location_stock", []string{"location_id", "product_id", "quantity"},
+		"FROM location_stock WHERE workspace_id = $1", "location_id, product_id", anyone, nil},
+	{"stock_movements", []string{"id", "product_id", "change", "balance", "reason", "note", "order_id", "user_email", "created_at"},
+		"FROM stock_movements WHERE workspace_id = $1", "stock_movements.id", anyone, nil},
+	{"stock_receipts", []string{"id", "product_id", "movement_id", "po_line_id", "pack_id", "pack_name", "pack_units", "packs", "units", "pack_cost", "unit_cost", "cost_before", "cost_after", "stock_before", "vendor_ref", "note", "user_email", "created_at"},
+		"FROM stock_receipts WHERE workspace_id = $1", "stock_receipts.id", anyone, nil},
+	{"stock_counts", []string{"id", "status", "note", "created_email", "created_at", "posted_email", "posted_at"},
+		"FROM stock_counts WHERE workspace_id = $1", "stock_counts.id", anyone, nil},
+	{"stock_count_lines", []string{"l.count_id", "l.product_id", "l.expected", "l.counted", "l.counted_at", "l.applied_change", "l.movement_id"},
+		"FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.workspace_id = $1", "l.count_id, l.product_id", anyone, nil},
+	{"supplier_bills", []string{"b.id", "b.po_id", "b.supplier_id", "b.invoice_ref", "b.cents", "b.billed_on", "b.ahead_cents", "b.ahead_reason", "b.created_at", "(SELECT j.id FROM accounting_journals j WHERE j.workspace_id = b.workspace_id AND j.source_key = 'receipt:' || b.bill_key) AS journal_id"},
+		"FROM purchase_order_bills b WHERE b.workspace_id = $1", "b.id", anyone, nil},
+
+	// Customers, sales and service.
+	{"customer_consent", []string{"customer_id", "channel", "status", "source", "granted_at", "withdrawn_at", "updated_at"},
+		"FROM customer_contact_consent WHERE workspace_id = $1", "customer_id, channel", anyone, nil},
+	{"customer_document_requests", []string{"id", "customer_id", "kinds", "message", "expires_at", "created_at", "cancelled_at", "last_upload_at"},
+		"FROM customer_document_requests WHERE workspace_id = $1", "customer_document_requests.id", anyone, nil},
+	{"customer_merges", []string{"id", "kept_customer_id", "merged_customer_id", "merged_name", "merged_email", "merged_phone", "orders_moved", "documents_moved", "merged_at"},
+		"FROM customer_merges WHERE workspace_id = $1", "customer_merges.id", anyone, nil},
+	{"parked_sales", []string{"id", "label", "items", "payload", "status", "created_at", "expires_at", "closed_at"},
+		"FROM parked_sales WHERE workspace_id = $1", "parked_sales.id", anyone, nil},
+	{"invoice_emails", []string{"id", "invoice_id", "kind", "to_email", "sent_by", "sent_at"},
+		"FROM invoice_emails WHERE workspace_id = $1", "invoice_emails.id", anyone, nil},
+	{"pickup_orders", []string{"p.order_id", "p.checkout_email", "p.stage", "p.accepted_at", "p.estimate_at", "p.preparing_at", "p.ready_at", "p.collected_at", "p.declined_at", "p.decline_reason", "p.expired_by_system_at", "p.unpaid_handoff_cents", "p.unpaid_reason", "p.notice_attempted_at", "p.notice_result", "p.pickup_details"},
+		"FROM pickup_workflows p JOIN orders o ON o.id = p.order_id WHERE o.workspace_id = $1", "p.order_id", anyone, nil},
+	{"pickup_times_chosen", []string{"order_id", "slot_start", "slot_end"},
+		"FROM pickup_order_slots WHERE workspace_id = $1", "order_id", anyone, nil},
+	{"pickup_steps", []string{"id", "order_id", "action", "from_stage", "to_stage", "reason", "estimate_at", "unpaid_cents", "actor_label", "recorded_at"},
+		"FROM pickup_events WHERE workspace_id = $1", "pickup_events.id", anyone, nil},
+	{"pickup_messages", []string{"id", "order_id", "event", "channel", "recipient", "status", "attempts", "accepted_at", "resent_at", "created_at"},
+		"FROM pickup_notifications WHERE workspace_id = $1", "pickup_notifications.id", anyone, nil},
+
+	// The online store and its settings.
+	{"online_store", []string{"slug", "display_name", "description", "contact_email", "enabled", "public_phone", "pickup_address", "arrival_instructions", "legacy_pickup", "pickup_paused", "pickup_prep_minutes", "pickup_cutoff_minutes", "theme", "updated_at"},
+		"FROM storefronts WHERE workspace_id = $1", "slug", anyone, nil},
+	{"online_store_pickup_hours", []string{"weekday", "opens_minute", "closes_minute"},
+		"FROM storefront_pickup_hours WHERE workspace_id = $1", "storefront_pickup_hours.weekday, storefront_pickup_hours.opens_minute", anyone, nil},
+	{"online_store_closed_days", []string{"day", "note"},
+		"FROM storefront_pickup_closures WHERE workspace_id = $1", "day", anyone, nil},
+	{"online_store_pickup_slots", []string{"slot_minutes", "capacity"},
+		"FROM storefront_pickup_slots WHERE workspace_id = $1", "slot_minutes", anyone, nil},
+	{"online_store_design_draft", []string{"theme", "updated_at"},
+		"FROM storefront_studio_drafts WHERE workspace_id = $1", "updated_at", anyone, nil},
+	{"online_store_design_versions", []string{"version", "theme", "source", "restored_from", "published_at"},
+		"FROM storefront_versions WHERE workspace_id = $1", "storefront_versions.version", anyone, nil},
+	{"online_store_domains", []string{"hostname", "status", "activated_at", "created_at"},
+		"FROM storefront_domains WHERE workspace_id = $1", "storefront_domains.id", anyone, nil},
+
+	// Schedules, staff notes and work files.
+	{"shifts", []string{"id", "staff_id", "starts_at", "ends_at", "position", "notes", "published_at", "created_at", "updated_at"},
+		"FROM shifts WHERE workspace_id = $1", "shifts.id", anyone, nil},
+	{"schedule_publications", []string{"id", "week_start", "published_at", "actor_email", "shift_count", "acknowledged"},
+		"FROM schedule_publications WHERE workspace_id = $1", "schedule_publications.id", anyone, nil},
+	{"time_entry_changes", []string{"id", "entry_id", "kind", "old_clock_in", "old_clock_out", "new_clock_in", "new_clock_out", "reason", "actor_email", "created_at"},
+		"FROM time_entry_changes WHERE workspace_id = $1", "time_entry_changes.id", anyone, nil},
+	{"improvement_plans", []string{"id", "staff_id", "notes", "status", "outcome", "baseline_rating", "baseline_reviews", "created_by_name", "created_at", "closed_at"},
+		"FROM improvement_plans WHERE workspace_id = $1", "improvement_plans.id", anyone, nil},
+	{"improvement_plan_resources", []string{"id", "plan_id", "kind", "title", "url", "created_at"},
+		"FROM plan_resources WHERE workspace_id = $1", "plan_resources.id", anyone, nil},
+	{"staff_feedback", []string{"id", "staff_id", "author_name", "body", "created_at"},
+		"FROM staff_feedback WHERE workspace_id = $1", "staff_feedback.id", anyone, nil},
+	{"checklist_handoffs", []string{"id", "item_id", "day", "checklist_name", "item_title", "note", "created_by_name", "created_at", "resolved_by_name", "resolved_at"},
+		"FROM checklist_handoffs WHERE workspace_id = $1", "checklist_handoffs.id", anyone, nil},
+	{"task_attachments", []string{"id", "task_id", "kind", "title", "url", "created_at"},
+		"FROM task_media WHERE workspace_id = $1", "task_media.id", anyone, nil},
+	{"business_plans", []string{"id", "title", "proposed_tasks", "status", "approved_at", "executed_at", "created_at"},
+		"FROM startup_plans WHERE workspace_id = $1", "startup_plans.id", anyone, nil},
+
+	// Payroll: only for people who may open the payroll page.
+	{"payroll_runs", []string{"id", "period_start", "period_end", "status", "paid_on", "total_gross", "created_at", "updated_at"},
+		"FROM payroll_runs WHERE workspace_id = $1", "payroll_runs.id", payroll, nil},
+	{"payroll_lines", []string{"l.id", "l.run_id", "l.staff_id", "l.name", "l.pay_type", "l.rate", "l.regular_hours", "l.overtime_hours", "l.gross", "l.note"},
+		"FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id WHERE r.workspace_id = $1", "l.id", payroll, nil},
+
+	// Accounting. Some posting keys end in a one-time form key, which is
+	// cut off here.
+	{"accounting_accounts", []string{"id", "code", "name", "account_group", "normal_side", "active", "parent_id", "archived_at"},
+		"FROM accounting_accounts WHERE workspace_id = $1", "accounting_accounts.id", anyone, nil},
+	{"accounting_journals", []string{"id", "entry_date", "CASE WHEN source_key ~ '^(receipt|bill-paid|vendor-payment|vendor-payment-reversal|vendor-credit):' THEN split_part(source_key, ':', 1) ELSE source_key END AS source", "regexp_replace(description, ' po-pay-[A-Za-z0-9_-]+', '', 'g') AS description", "posted", "reverses_journal_id", "created_at"},
+		"FROM accounting_journals WHERE workspace_id = $1", "accounting_journals.id", anyone, nil},
+	{"accounting_lines", []string{"id", "journal_id", "account_id", "debit_cents", "credit_cents"},
+		"FROM accounting_lines WHERE workspace_id = $1", "accounting_lines.id", anyone, nil},
+	{"accounting_bill_allocations", []string{"id", "bill_journal_id", "journal_id", "kind", "cents", "created_at"},
+		"FROM accounting_bill_allocations WHERE workspace_id = $1", "accounting_bill_allocations.id", anyone, nil},
+	{"accounting_opening_balances", []string{"opening_date", "balances", "status", "journal_id", "updated_at"},
+		"FROM accounting_opening_drafts WHERE workspace_id = $1", "opening_date", anyone, nil},
+	{"card_settlements", []string{"id", "provider", "reference", "settled_on", "gross_cents", "refund_cents", "fee_cents", "net_cents", "journal_id", "imported_at"},
+		"FROM processor_settlements WHERE workspace_id = $1", "processor_settlements.id", anyone, nil},
+	{"bank_deposits", []string{"id", "bank_code", "deposit_ref", "deposited_on", "total_cents", "recorded_at"},
+		"FROM bank_deposits WHERE workspace_id = $1", "bank_deposits.id", anyone, nil},
+	{"bank_deposit_matches", []string{"id", "settlement_id", "deposit_id", "deposit_ref", "deposited_on", "cents", "bank_code", "manual", "reason", "journal_id", "matched_email", "matched_at", "reversed_on", "reverse_reason", "reversal_journal_id"},
+		"FROM bank_deposit_matches WHERE workspace_id = $1", "bank_deposit_matches.id", anyone, nil},
+
+	// Records whose pages only the owner may open.
+	{"books_closed_through", []string{"closed_through", "updated_at"},
+		"FROM accounting_period_locks WHERE workspace_id = $1", "closed_through", ownerOnly, nil},
+	{"books_close_history", []string{"id", "action", "previous_through", "new_through", "reason", "created_at"},
+		"FROM accounting_period_lock_events WHERE workspace_id = $1", "accounting_period_lock_events.id", ownerOnly, nil},
+	{"audit_history", []string{"id", "recorded_at", "actor_label", "subject", "subject_id", "action", "fields"},
+		"FROM audit_events WHERE workspace_id = $1", "audit_events.id", ownerOnly, nil},
+	{"owner_decisions", []string{"id", "kind", "summary", "status", "expires_at"},
+		"FROM owner_decisions WHERE workspace_id = $1", "owner_decisions.id", ownerOnly, nil},
+	{"owner_decision_history", []string{"decision_id", "from_status", "to_status", "reason", "decided_at"},
+		"FROM owner_decision_audit WHERE workspace_id = $1", "decided_at", ownerOnly, nil},
+	{"support_access_grants", []string{"id", "scopes", "granted_at", "expires_at", "revoked_at"},
+		"FROM support_delegations WHERE workspace_id = $1", "support_delegations.id", ownerOnly, nil},
+}

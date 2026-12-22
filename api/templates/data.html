@@ -28,11 +28,16 @@
         <p>Your data can't be reached right now. Please try again in a moment.</p>
         {{ else if $v.CanExport }}
         <ul class="facts">
-            <li>Customers, products, orders and their items, invoices and payments</li>
-            <li>Quote requests from your online store, income and expenses, suppliers and purchase orders</li>
-            <li>Staff, hours clocked, tasks, task issues and ratings</li>
-            <li>One CSV file each, in a ZIP, ready for Excel, Google Sheets or another system. Staff Social Security numbers are left out.</li>
-            <li>Not included yet: payroll runs, accounting journals, stock counts and movements, work schedules, photos, store settings and Aum conversations.</li>
+            <li>Customers and their consent, products, packs, price tiers and codes, orders, sales, parked sales, invoices and payments</li>
+            <li>Suppliers, purchase orders, supplier bills, and stock receipts, movements and counts</li>
+            <li>Staff, schedules, hours and corrections, tasks, checklists, ratings, notes and improvement plans</li>
+            {{ if $v.CanExportPayroll }}<li>Pay rates and payroll runs</li>{{ end }}
+            <li>Accounts, journals and lines, income and expenses, cash drawer, card settlements and bank deposits</li>
+            <li>Online store settings and design history, pickup orders, pickup steps and quote requests</li>
+            <li>Your team, business details, plan, business plans, support cases and targets</li>
+            {{ if $v.CanDelete }}<li>Audit history, books closing history, decisions and support access</li>{{ else }}<li>Audit history, books closing history, decisions and support access are only in the owner's download.</li>{{ end }}
+            <li>One CSV file for each kind of record, in a ZIP, ready for Excel, Google Sheets or another system.</li>
+            <li>Not included: photos, pictures and uploaded files (customer documents and task attachments are listed, without the files), Aum conversations, memory and activity, messages sent to AumKeeper, each person's notification and sign-in settings, passwords, keys and Social Security numbers.</li>
         </ul>
         <a class="btn btn-primary" href="/data/export.zip" download>Download your records (ZIP)</a>
         {{ else }}

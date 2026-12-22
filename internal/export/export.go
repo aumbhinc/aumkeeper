@@ -19,12 +19,19 @@ type Table struct {
 	Rows   [][]string
 }
 
+// Access is what the person exporting may see beyond the ordinary records.
+// The zero value leaves all of it out.
+type Access struct {
+	Payroll bool // payroll runs, pay rates and dependents
+	Owner   bool // records whose pages only the owner may open
+}
+
 // Zip writes one CSV per table plus a short README.
 func Zip(tables []Table, business string, now time.Time) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	var readme strings.Builder
-	fmt.Fprintf(&readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). Money is in dollars; times are UTC. Staff Social Security numbers are not included.\n\n",
+	fmt.Fprintf(&readme, "AumKeeper export for %s\nMade %s\n\nOne CSV file per kind of record. Columns ending in _id link records across files (for example orders.customer_id is customers.id). Money is in dollars, or in cents where a column name ends in cents; times are UTC. Staff Social Security numbers are not included.\n\n",
 		strings.Join(strings.Fields(business), " "), now.Format("January 2, 2006 3:04 PM MST"))
 	for _, t := range tables {
 		fmt.Fprintf(&readme, "%s.csv: %d rows\n", t.Name, len(t.Rows))
