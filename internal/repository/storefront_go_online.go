@@ -96,6 +96,8 @@ var ErrNoFreeStoreAddress = errors.New("no free web address for this store")
 // online price, else its shop price, for pickup; with neither, as a quote
 // item at price 0 ("Price on request").
 // Products already chosen for the store are left as the owner set them.
+// Age-restricted products stay offline (#1164): publishing one would break
+// products_age_restricted_offline and refuse the whole Go Online.
 // An unclaimed prospect workspace is refused by the database (23514).
 func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResult, error) {
 	var res GoOnlineResult
@@ -160,7 +162,8 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 			online_pickup=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NOT NULL),
 			online_inquiry=(COALESCE(NULLIF(online_price,0), NULLIF(price,0)) IS NULL),
 			updated_at=now()
-			WHERE workspace_id=$1 AND status='active' AND NOT online_published`, workspaceID)
+			WHERE workspace_id=$1 AND status='active' AND NOT online_published
+			AND min_age IS NULL`, workspaceID)
 		if err != nil {
 			return res, err
 		}
@@ -185,6 +188,7 @@ func PublicProductByID(ctx context.Context, db CommerceDB, store Storefront, pro
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE s.slug=$1 AND s.workspace_id=$2 AND s.enabled AND p.id=$3
 		AND p.online_published AND p.status='active' AND p.online_price IS NOT NULL
+		AND p.min_age IS NULL
 	`, store.Slug, store.WorkspaceID, productID).Scan(&p.ID, &p.Name, &p.Description, &p.Category, &p.PriceCents,
 		&p.Pickup, &p.Delivery, &p.Shipping, &p.Inquiry, &p.PhotoVersion, &p.Variant, &p.InStock)
 	return p, err
@@ -196,6 +200,7 @@ func StoreProductLinks(ctx context.Context, db CommerceDB, workspaceID int) ([]P
 	rows, err := db.Query(ctx, `
 		SELECT id,name,variant FROM products
 		WHERE workspace_id=$1 AND online_published AND status='active' AND online_price IS NOT NULL
+		AND min_age IS NULL
 		ORDER BY id LIMIT 50`, workspaceID)
 	if err != nil {
 		return nil, err

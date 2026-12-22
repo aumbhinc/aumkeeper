@@ -82,29 +82,33 @@ func SaveOnlinePublishing(ctx context.Context, db CommerceDB, workspaceID, produ
 		online_pickup=$5, online_delivery=$6, online_shipping=$7, online_inquiry=$8, updated_at=now()
 		WHERE workspace_id=$1 AND id=$2
 	`, workspaceID, productID, p.Published, p.PriceCents, p.Pickup, p.Delivery, p.Shipping, p.Inquiry)
-	if err == nil && tag.RowsAffected() == 0 {
+	if err != nil {
+		// An age-restricted product cannot be published (#1164).
+		return ageRestrictedViolation(err)
+	}
+	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	return err
+	return nil
 }
 
 // PublishCatalog puts every active, priced product that isn't online yet
 // into the store for pickup, at its online price or else its shop price. It
-// returns how many it added. It requires prior owner authorization.
+// returns how many it added. Age-restricted products are skipped (#1164). It requires prior owner authorization.
 func PublishCatalog(ctx context.Context, db CommerceDB, workspaceID int) (int64, error) {
 	tag, err := db.Exec(ctx, `
 		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
 		online_pickup=TRUE, updated_at=now()
 		WHERE workspace_id=$1 AND status='active' AND NOT online_published
-		AND COALESCE(NULLIF(online_price,0), price) > 0
+		AND COALESCE(NULLIF(online_price,0), price) > 0 AND min_age IS NULL
 	`, workspaceID)
 	return tag.RowsAffected(), err
 }
 
 // PublishProducts is PublishCatalog for the products an owner chose after
 // reviewing them (issue 436): the same rules, only those IDs, at most 100.
-// IDs from another workspace, or of products already online or without a
-// price, are skipped.
+// IDs from another workspace, or of products already online, without a
+// price or age-restricted, are skipped.
 func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []int) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -120,7 +124,7 @@ func PublishProducts(ctx context.Context, db CommerceDB, workspaceID int, ids []
 		UPDATE products SET online_published=TRUE, online_price=COALESCE(NULLIF(online_price,0), price),
 		online_pickup=TRUE, updated_at=now()
 		WHERE workspace_id=$1 AND status='active' AND NOT online_published
-		AND COALESCE(NULLIF(online_price,0), price) > 0 AND id = ANY($2::bigint[])
+		AND COALESCE(NULLIF(online_price,0), price) > 0 AND min_age IS NULL AND id = ANY($2::bigint[])
 	`, workspaceID, want)
 	return tag.RowsAffected(), err
 }
