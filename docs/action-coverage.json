@@ -473,6 +473,42 @@
       "note": "First-run and lifecycle cards."
     },
     {
+      "key": "POST /dashboard/first-sale-tour/skip",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/skip",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Hides the first-sale tour for this person; progress is kept. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/resume",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/resume",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Brings a skipped first-sale tour back where it was. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/report",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/report",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Notes that the owner opened their sales after a sale, then goes to the orders list. (#1177)."
+    },
+    {
       "key": "POST /dashboard/lifecycle",
       "surface": "form",
       "route": "POST /dashboard/lifecycle",

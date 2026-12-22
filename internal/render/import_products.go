@@ -7,6 +7,11 @@ type ImportProductsView struct {
 	Stage string
 	// Problem explains why the file could not be used.
 	Problem string
+	// Source names a recognised export file, such as "Shopify product
+	// export file"; empty for a spreadsheet in AumKeeper's own columns.
+	Source  string
+	Ignored []string // columns in the file that are not used
+	Notes   []string // how the file was read
 	Rows    []ImportProductsRow
 	Create  int
 	Skip    int
