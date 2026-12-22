@@ -71,7 +71,7 @@
     {{ if and $v.CanDelete (not $v.Unavailable) }}
     <section class="card danger-zone">
         <h2>Delete {{ $v.Business }}</h2>
-        <p class="lead">This permanently deletes the business and everything in it for everyone on your team. It can't be undone, so download your data first.</p>
+        <p class="lead">This permanently deletes the business and everything in it for everyone on your team. Messages you sent to AumKeeper support are kept. It can't be undone, so download your data first.</p>
         {{ if $v.PlanActive }}
         <p>You have a paid plan. <a href="/billing">Cancel it on the Billing page</a> first, so you aren't charged for a deleted business.</p>
         {{ else }}
