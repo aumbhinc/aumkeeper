@@ -28,6 +28,7 @@ import (
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
+//	GET /admin/hq               the portfolio register, read-only (#1144)
 //	GET /admin/success          customer success command center (#1192)
 //	GET /admin/stores/live.json live stores' addresses and last change (#1198)
 //
@@ -81,6 +82,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.users(w, r, acct)
 	case "/admin/ai-economics":
 		h.aiEconomics(w, r)
+	case "/admin/hq":
+		h.headquarters(w, r, acct)
 	case "/admin/success":
 		h.success(w, r)
 	case "/admin/stores/live.json":

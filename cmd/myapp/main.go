@@ -1313,6 +1313,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("GET /admin/growth", adminOverview)
 	mux.Handle("GET /admin/success", adminOverview)
 	mux.Handle("GET /admin/ai-economics", adminOverview)
+	mux.Handle("GET /admin/hq", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
 	mux.Handle("GET /admin/stores/live.json", adminOverview)
