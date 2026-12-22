@@ -128,6 +128,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ with $rc.Business }}<b>{{ . }}</b>{{ end }}
       <span>{{ $o.Code }} · {{ $rc.Placed }}</span>
       <span>{{ $o.Customer }}</span>
+      {{ with $o.ServiceLabel }}<span>{{ . }}</span>{{ end }}
     </header>
     {{ range $o.Items }}
     <div class="it">

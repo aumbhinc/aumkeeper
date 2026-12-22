@@ -954,6 +954,10 @@ type OrderRow struct {
 	StatusLabel string // "Open", "Fulfilled", "Cancelled"
 	// Online is set for orders placed through the online store.
 	Online bool
+	// Service is "dine_in", "takeaway" or ""; ServiceLabel is it in words
+	// ("" when not stated).
+	Service      string
+	ServiceLabel string
 	// Selected opens this order's card (?id=ID).
 	Selected  bool
 	Total     float64
@@ -995,6 +999,7 @@ type OrderForm struct {
 	WalkIn     bool
 	OrderDate  string // YYYY-MM-DD
 	Notes      string
+	Service    string // "", "dine_in" or "takeaway" (#1154)
 	Lines      []OrderLine
 	// OrderDiscount is as typed ("10%" or "5.00"); TaxExempt removes tax.
 	OrderDiscount string

@@ -129,3 +129,55 @@ func TestServiceInquiries(t *testing.T) {
 		t.Fatalf("new count after closing = %d", n)
 	}
 }
+
+// TestInquiryAlertRecipient (privacy hold on #1221): quote request alerts go
+// to the owner's verified sign-in email, never the store's public contact
+// address, and to nobody when no owner has a verified email.
+func TestInquiryAlertRecipient(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := newWorkspace(t, ctx, pool, "alert-owner@example.test")
+	if err := SaveStorefront(ctx, pool, ws.ID, Storefront{WorkspaceID: ws.ID, Slug: "alert-store", DisplayName: "Alert", Enabled: true, ContactEmail: "store-contact@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	var contact string
+	if err := pool.QueryRow(ctx, `SELECT contact_email FROM storefronts WHERE workspace_id = $1`, ws.ID).Scan(&contact); err != nil || contact != "store-contact@example.test" {
+		t.Fatalf("public contact not stored: %q, %v", contact, err)
+	}
+
+	// Not yet verified: no recipient, even with a public contact on file.
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := InquiryAlertRecipient(ctx, pool, ws.ID); err != nil || to != "" {
+		t.Fatalf("no verified owner: got %q, %v", to, err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE email = 'alert-owner@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := InquiryAlertRecipient(ctx, pool, ws.ID); err != nil || to != "alert-owner@example.test" {
+		t.Fatalf("verified owner: got %q, %v", to, err)
+	}
+
+	// Another business's verified owner is never chosen.
+	other := newWorkspace(t, ctx, pool, "alert-other@example.test")
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE email = 'alert-other@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := InquiryAlertRecipient(ctx, pool, other.ID); err != nil || to != "" {
+		t.Fatalf("other workspace: got %q, %v", to, err)
+	}
+}
