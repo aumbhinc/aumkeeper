@@ -78,6 +78,7 @@ a.tile:hover{border-color:var(--action)}
     {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
     <p class="sub">Signed in as {{ $.Account.Email }}. Platform administrator addresses set (ADMIN_EMAILS): {{ .Admins }}.</p>
     <div class="adm-links">
+      <a href="/admin/success">{{ icon "team" }}Customer success</a>
       <a href="/admin/prospects">{{ icon "box" }}Customer stores</a>
 <a href="/admin/growth">Mission 100 growth</a>
       <a href="/admin/ai-economics">AI spending</a>

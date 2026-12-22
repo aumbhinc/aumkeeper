@@ -50,6 +50,7 @@
       <a class="btn primary" href="mailto:{{ $email }}?subject=AumKeeper%20help">{{ $email }}</a>
     </div>
     {{ end }}
+    {{ if .FounderDirectAvailable }}<p><a class="btn" href="/founder-direct">Call or text the founder</a></p>{{ end }}
     <div class="faq">
       {{ range .Help.FAQs }}
       <details id="{{ .ID }}"><summary>{{ .Question }}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary><p>{{ .Answer }}{{ if .LinkHref }} <a href="{{ .LinkHref }}">{{ .LinkLabel }} →</a>{{ end }}</p></details>

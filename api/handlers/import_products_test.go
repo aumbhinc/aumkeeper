@@ -1,12 +1,25 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/services"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestImportSampleCSV(t *testing.T) {
@@ -74,5 +87,161 @@ func TestImportDoneStageReportsCounts(t *testing.T) {
 	featureRenderer(t).OK(rec, "importproducts", &render.RenderData{ImportProducts: render.ImportProductsView{Stage: "done", Created: 3, Skipped: 1, Failed: 2}})
 	if !strings.Contains(rec.Body.String(), "3 added") || !strings.Contains(rec.Body.String(), "2 failed") {
 		t.Fatalf("result counts missing: %s", rec.Body.String())
+	}
+}
+
+// importMain is the page's own content, without the shared navigation.
+func importMain(t *testing.T, body string) string {
+	t.Helper()
+	start, end := strings.Index(body, "<main"), strings.Index(body, "</main>")
+	if start < 0 || end < start {
+		t.Fatalf("no main element in %s", body)
+	}
+	return body[start:end]
+}
+
+// The page offers vendor files as export files and never as a connection
+// or an integration (#1104; docs/commerce-release-scope.md).
+func TestImportPageSaysExportFileNeverConnect(t *testing.T) {
+	pages := map[string]render.ImportProductsView{
+		"form": {Stage: "form"},
+		"preview": {Stage: "preview", Source: services.SourceShopify, Create: 1, CSV: "x",
+			Ignored: []string{"Tags", "Compare-at price"}, Notes: []string{"1 row that only adds a product image was left out. Images are not imported."},
+			Rows: []render.ImportProductsRow{{Line: 2, Name: "Tee · S / Black", SKU: "TEE-S-BLK", Label: "Will add"}}},
+		"square preview": {Stage: "preview", Source: services.SourceSquare, CSV: "x"},
+		"done":           {Stage: "done", Created: 1},
+	}
+	for name, v := range pages {
+		rec := httptest.NewRecorder()
+		featureRenderer(t).OK(rec, "importproducts", &render.RenderData{ImportProducts: v})
+		page := strings.ToLower(importMain(t, rec.Body.String()))
+		for _, banned := range []string{"connect", "integrat", "sync"} {
+			if strings.Contains(page, banned) {
+				t.Errorf("%s: the page says %q", name, banned)
+			}
+		}
+		if name != "done" && !strings.Contains(page, "export file") {
+			t.Errorf("%s: the page should say export file", name)
+		}
+	}
+	rec := httptest.NewRecorder()
+	featureRenderer(t).OK(rec, "importproducts", &render.RenderData{ImportProducts: pages["preview"]})
+	body := rec.Body.String()
+	for _, want := range []string{"Shopify product export file", "Columns ignored (2): Tags, Compare-at price.", "Images are not imported"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview missing %q", want)
+		}
+	}
+}
+
+func importUpload(t *testing.T, h http.Handler, ws int, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw.Write(data)
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/products/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return importServe(h, req, ws)
+}
+
+func importServe(h http.Handler, req *http.Request, ws int) *httptest.ResponseRecorder {
+	acct := domain.Account{User: domain.User{ID: 0, Email: "owner-1104@example.test"}, Workspace: &domain.Workspace{ID: ws}, Role: domain.RoleOwner}
+	req = req.WithContext(WithAccount(req.Context(), acct))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// Uploading a vendor export file previews it, and adding it twice adds
+// nothing the second time, in one workspace only (#1104).
+func TestImportVendorExportFilesTwice(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	svc := services.NewProductService(repository.NewProductRepository(repository.New(pool)))
+	h := NewImportProductsHandler(featureRenderer(t), svc)
+
+	cases := []struct {
+		file, source string
+		added        int
+	}{
+		{"shopify_products_export.csv", "Shopify product export file", 5},
+		{"shopify_products_export_older_columns.csv", "Shopify product export file", 2},
+		{"square_item_library_export.csv", "Square item library export file", 4},
+	}
+	for _, c := range cases {
+		t.Run(c.file, func(t *testing.T) {
+			var ws, other int
+			for _, id := range []*int{&ws, &other} {
+				name := fmt.Sprintf("Import 1104 %s %d", c.file, time.Now().UnixNano())
+				if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, name).Scan(id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = ANY($1)`, []int{ws, other})
+			})
+			count := func(id int) int {
+				var n int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id=$1`, id).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+
+			path := filepath.Join("..", "..", "internal", "services", "testdata", "import", c.file)
+			rec := importUpload(t, h, ws, path)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("preview: status %d %s", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, c.source) || !strings.Contains(body, fmt.Sprintf("%d to add", c.added)) || !strings.Contains(body, "Columns ignored") {
+				t.Fatalf("preview does not show the file as read: %s", importMain(t, body))
+			}
+			if count(ws) != 0 {
+				t.Fatal("the preview saved products")
+			}
+			data, _ := os.ReadFile(path)
+			commit := func() string {
+				req := httptest.NewRequest(http.MethodPost, "/products/import/commit", strings.NewReader(url.Values{"csv": {string(data)}}.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				rec := importServe(h, req, ws)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("commit: status %d %s", rec.Code, rec.Body.String())
+				}
+				return rec.Body.String()
+			}
+			if body := commit(); !strings.Contains(body, fmt.Sprintf("%d added", c.added)) {
+				t.Fatalf("first commit: %s", importMain(t, body))
+			}
+			if n := count(ws); n != c.added {
+				t.Fatalf("first commit saved %d products, want %d", n, c.added)
+			}
+			if body := commit(); !strings.Contains(body, "0 added") || !strings.Contains(body, fmt.Sprintf("%d skipped", c.added)) {
+				t.Fatalf("second commit: %s", importMain(t, body))
+			}
+			if n := count(ws); n != c.added {
+				t.Fatalf("the same file twice saved %d products, want %d", n, c.added)
+			}
+			if n := count(other); n != 0 {
+				t.Fatalf("another workspace got %d products", n)
+			}
+		})
 	}
 }

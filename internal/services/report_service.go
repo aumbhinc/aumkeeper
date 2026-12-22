@@ -54,3 +54,17 @@ func (s *ReportService) Executive(ctx context.Context, workspaceID int, from, to
 	end := config.BusinessDayStart(to.AddDate(0, 0, 1), loc)
 	return s.repo.Executive(ctx, workspaceID, from, to, s.Today(ctx), start, end)
 }
+
+// Waste returns the stock taken out as damaged, expired or lost in
+// [from, to] (inclusive dates, the business's own days), by product and at
+// the cost when it was taken out (#1117). Read-only.
+func (s *ReportService) Waste(ctx context.Context, workspaceID int, from, to time.Time) (domain.WasteReport, error) {
+	if workspaceID <= 0 {
+		return domain.WasteReport{}, ErrNoWorkspace
+	}
+	if to.Before(from) || to.Sub(from) > (MaxReportDays-1)*24*time.Hour {
+		return domain.WasteReport{}, ErrReportRange
+	}
+	loc := config.BusinessLocation(ctx, s.loc)
+	return s.repo.Waste(ctx, workspaceID, config.BusinessDayStart(from, loc), config.BusinessDayStart(to.AddDate(0, 0, 1), loc))
+}

@@ -11,7 +11,12 @@
     const Audio = window.AudioContext || window.webkitAudioContext;
     const endpoint = "/dashboard/pickup-alert?summary=1&workspace=" + encodeURIComponent(panel.dataset.workspace);
     const preference = "aumkeeper.pickupSound." + panel.dataset.workspace;
-    let audio, latest, timer;
+    const seenKey = "aumkeeper.pickupHeard." + panel.dataset.workspace;
+    let audio, timer;
+    // The newest order number waiting to be heard (0 for none), and this
+    // tab's copy of the heard marker for when browser storage is unavailable.
+    let unheard = 0;
+    let heardHere;
     let enabled = true;
     try {
         enabled = localStorage.getItem(preference) !== "off";
@@ -54,6 +59,22 @@
         }
     }
 
+    // The newest order this browser has rung for, shared by every open
+    // dashboard tab (#1192 WP05). Undefined before the first check here;
+    // 0 means checked, with no orders yet.
+    function readHeard() {
+        try {
+            const stored = localStorage.getItem(seenKey);
+            if (stored !== null) return Math.max(Number(stored) || 0, heardHere || 0);
+        } catch { /* this tab only */ }
+        return heardHere;
+    }
+
+    function markHeard(number) {
+        heardHere = Math.max(number, readHeard() || 0);
+        try { localStorage.setItem(seenKey, String(heardHere)); } catch { /* this tab only */ }
+    }
+
     function updateOrderBadges(open, message) {
         for (const badge of orderBadges) {
             badge.textContent = open > 99 ? "99+" : String(open);
@@ -69,6 +90,7 @@
     function setSound(on, message) {
         enabled = on;
         if (!on) pending = false;
+        // unheard is kept: an order nobody heard rings if sound comes back.
         test.hidden = !on;
         button.textContent = on ? "Turn sound off" : "Enable sound";
         status.textContent = message;
@@ -85,9 +107,15 @@
             return;
         }
         status.textContent = "Listening for new pickup orders.";
-        if (pending) {
+        // Another tab may have rung for it while this one could not.
+        if (unheard && readHeard() >= unheard) unheard = 0;
+        if (pending || unheard) {
             chime();
+            // Only now that the sound is scheduled does the order count
+            // as heard: a silent tab must not stop an audible one.
+            if (unheard) markHeard(unheard);
             pending = false;
+            unheard = 0;
         }
     }
 
@@ -127,9 +155,13 @@
             if (count.textContent !== message) count.textContent = message;
             action.hidden = alert.open === 0;
             updateOrderBadges(alert.open, message);
-            const hasNewOrder = latest !== undefined && alert.latest > latest;
-            latest = alert.latest;
-            if (enabled && hasNewOrder) pending = true;
+            // One ring per order, not one per tab, and an order that came
+            // in while the dashboard was closed or offline rings when it
+            // opens again. The first check in a browser only notes where
+            // things stand.
+            const heard = readHeard();
+            if (heard === undefined) markHeard(alert.latest);
+            else if (alert.latest > heard) unheard = alert.latest;
             updateSound();
         } catch {
             if (enabled) status.textContent = "Unable to check for orders. Retrying…";

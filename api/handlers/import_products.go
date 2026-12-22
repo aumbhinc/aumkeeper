@@ -119,6 +119,7 @@ func (h *ImportProductsHandler) failFile(w http.ResponseWriter, err error) {
 func previewView(plan services.ImportPreview, csv string) render.ImportProductsView {
 	v := render.ImportProductsView{
 		Stage: "preview", Create: plan.Create, Skip: plan.Skip, Errors: plan.Errors, CSV: csv,
+		Source: plan.Source, Ignored: plan.Ignored, Notes: plan.Notes,
 	}
 	for _, row := range plan.Rows {
 		label := map[string]string{
