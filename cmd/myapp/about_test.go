@@ -27,10 +27,14 @@ func TestPublicAboutPage(t *testing.T) {
 	}
 	about := get("/about")
 	for _, want := range []string{
-		"<title>About AumKeeper", `<meta name="description" content="AumKeeper helps independent American businesses`,
+		"<title>About AumKeeper — Helping American Businesses Prosper</title>",
+		`<meta name="description" content="AumKeeper helps American businesses prosper`,
 		`<link rel="canonical" href="https://aumkeeper.com/about">`, `"@type":"AboutPage"`,
-		"<h1>Your business. Under control.</h1>", "Our mission", "What AumKeeper does today", "AI recommends. You decide.",
-		"What we stand for", "Profitability", "Humanity", `id="start"`, `action="/auth/start"`,
+		"<h1>When businesses prosper, communities prosper.</h1>", "Our mission", "Compassion in action",
+		"What we stand for", "Shared prosperity", "AI recommends. The owner approves.",
+		"Available today", "Still being built",
+		"Compassion is our foundation.", "Technology is our instrument.", "Shared prosperity is our purpose.",
+		`id="start"`, `action="/auth/start"`,
 		`href="/about" aria-current="page"`,
 	} {
 		if !strings.Contains(about, want) {
@@ -41,10 +45,16 @@ func TestPublicAboutPage(t *testing.T) {
 	// sign-up form carries the canonical offer (#731), so its note is left
 	// out of this check.
 	about = regexp.MustCompile(`(?s)<p class="fine">.*?</p>`).ReplaceAllString(about, "")
-	for _, re := range []string{`\$\d`, `(?i)/\s*(month|week)\b`, `(?i)\bspecialist\b`, `(?i)intelligent (plan|month)`, `(?i)complimentary`} {
+	for _, re := range []string{`\$\d`, `(?i)/\s*(month|week)\b`, `(?i)\bspecialists?\b`, `(?i)intelligent (plan|month)`, `(?i)complimentary`, `(?i)guarantee`} {
 		if m := regexp.MustCompile(re).FindString(about); m != "" {
 			t.Errorf("/about makes a plan or price claim: %q", m)
 		}
+	}
+	if n := strings.Count(about, "<h1"); n != 1 {
+		t.Errorf("/about has %d <h1> elements, want 1", n)
+	}
+	if m := regexp.MustCompile(`(?s)<main.*?</main>`).FindString(about); strings.Contains(m, "<img") {
+		t.Error("/about shows an image in <main>; no founder portrait")
 	}
 	if help := get("/help"); !strings.Contains(help, `href="/about"`) {
 		t.Error("the site menu and footer on other public pages do not link /about")

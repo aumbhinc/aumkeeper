@@ -82,6 +82,7 @@ func PublicPages() map[string]string {
 		"/help":                           "Help",
 		"/for":                            "Who it's for",
 		"/demo":                           "Try a sample sale",
+		"/connect":                        "AumKeeper Connect",
 		"/tools/business-plan-generator":  "Business plan generator",
 		"/tools/profit-margin-calculator": "Profit margin calculator",
 	}

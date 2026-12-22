@@ -140,11 +140,12 @@ func serveStorefrontHost(w http.ResponseWriter, r *http.Request, shops http.Hand
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover":
+	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover", path + "/ask":
 	default:
-		// Product photos and the merchant's logo and banner are the only
-		// variable shop paths; the shop mux checks the rest of each one.
-		if p := r.URL.EscapedPath(); !strings.HasPrefix(p, path+"/photo/") && !strings.HasPrefix(p, path+"/branding/") {
+		// Product pages (#1192 WP03), product photos and the merchant's
+		// logo and banner are the only variable shop paths; the shop mux
+		// checks the rest of each one.
+		if p := r.URL.EscapedPath(); !strings.HasPrefix(p, path+"/p/") && !strings.HasPrefix(p, path+"/photo/") && !strings.HasPrefix(p, path+"/branding/") {
 			storefrontNotFound(w, r)
 			return
 		}

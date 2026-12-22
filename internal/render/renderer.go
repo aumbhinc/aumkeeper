@@ -1312,6 +1312,9 @@ type TwoFactorView struct {
 	// its current value.
 	IsOwner, BusinessRequires bool
 	BusinessName              string
+	// NoBusiness is a platform admin with no business of their own (#1118):
+	// the page links back to the staff pages, not a dashboard.
+	NoBusiness bool
 	// TriesLeft is shown on the sign-in code page after a wrong code.
 	TriesLeft int
 }
@@ -1797,6 +1800,7 @@ type ReceiptView struct {
 // ProductOnlineView is the product page's online store section.
 type ProductOnlineView struct {
 	Published, Pickup bool
+	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string
 	Slug              string // empty until the store is set up
 	StoreEnabled      bool
