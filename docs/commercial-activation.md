@@ -40,7 +40,7 @@ Fourteen days. A business's pricing starts no earlier than 14 days after the day
 | | Early access on (today) | Early access off |
 |---|---|---|
 | What a business may use | Everything, as Intelligent (`internal/domain/entitlement.go:155`) | Its paid plan; otherwise its complimentary first month while that lasts; otherwise Free (`Entitle`, same file) |
-| A business on Free | n/a | Keeps all manual work and its data. Nothing locks and nothing is charged (`Access`, `internal/domain/subscription.go`). It loses Aum, automation and remote specialist support (`entitlement.go:30-33`) |
+| A business on Free | n/a | Keeps all manual work and its data. Nothing locks and nothing is charged (`Access`, `internal/domain/subscription.go`). It loses Aum, automation and remote professional support from Aum Influencers (`entitlement.go:30-33`) |
 | Ordering a plan | Refused | Owners and admins place an order to pay in person: `POST /billing/order` |
 | Paying by card | Off | Still off while the Stripe secrets are unset (`cmd/myapp/main.go:1243`). Turning Stripe on is a separate founder decision |
 | Specialist | Hidden as "Coming soon" | Still "Coming soon" until `SpecialistComingSoon` is turned off (draft #979) |

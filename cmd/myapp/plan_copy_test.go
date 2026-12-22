@@ -106,7 +106,7 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 		has("/", domain.PublicPlanPrice(p))
 	}
 	if strings.Contains(pages["/"], template.HTMLEscapeString(domain.RemoteSupportLine)) {
-		t.Error("the homepage offers remote specialist help, which is not available")
+		t.Error("the homepage offers remote professional support, which is not available")
 	}
 	if !strings.Contains(pages["/"], ">Start free<") {
 		t.Error("the homepage is missing the Start free button")

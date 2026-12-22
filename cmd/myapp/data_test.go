@@ -87,6 +87,19 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		}
 		exec(`INSERT INTO task_issues (task_id, title, resolved) VALUES ($1, $2, true), ($1, $3, false)`,
 			taskID, "Check register "+tag, "Check window "+tag)
+		exec(`INSERT INTO service_inquiries (workspace_id, product_id, product_name, name, email, message, token)
+			VALUES ($1, $2, 'Shower door', 'Quinn', $3, 'How much?', $4)`, ws, p.ID, "quote-"+tag+"@client.test", "secret-form-token-"+tag)
+		exec(`INSERT INTO ledger_entries (workspace_id, entry_date, kind, category, description, amount) VALUES ($1, '2026-12-01', 'expense', 'Rent', $2, 850.25)`, ws, "Shop rent "+tag)
+		exec(`WITH s AS (INSERT INTO suppliers (workspace_id, name) VALUES ($1, $2) RETURNING id),
+			po AS (INSERT INTO purchase_orders (workspace_id, supplier_id, number, note, request_key) SELECT $1, id, 1, $3, $4 FROM s RETURNING id)
+			INSERT INTO purchase_order_lines (workspace_id, po_id, product_id, ordered_units, unit_cost_cents) SELECT $1, id, $5, 12, 345 FROM po`,
+			ws, "Supply house "+tag, "Weekly order "+tag, "secret-request-key-"+tag, p.ID)
+		// A receipt and a bill hang off the order; together they used to block
+		// the delete below (#1275).
+		exec(`INSERT INTO stock_receipts (workspace_id, product_id, packs, units, cost_before, cost_after, stock_before, request_key, po_line_id)
+			SELECT $1, product_id, 12, 12, 0, 3.45, 0, $2, id FROM purchase_order_lines WHERE workspace_id = $1`, ws, "receipt-request-key-"+tag)
+		exec(`INSERT INTO purchase_order_bills (workspace_id, po_id, supplier_id, bill_key, cents, billed_on, request_key)
+			SELECT $1, id, supplier_id, $2, 4140, '2026-12-01', $3 FROM purchase_orders WHERE workspace_id = $1`, ws, "bill-key-for-order-"+tag, "bill-request-key-000-"+tag)
 		// A posted journal, which is otherwise immutable.
 		var a1, a2, j int
 		if err := pool.QueryRow(ctx, `INSERT INTO accounting_accounts (workspace_id, code, name, account_group, normal_side) VALUES ($1, '9001', 'Cash test', 1, 'debit') RETURNING id`, ws).Scan(&a1); err != nil {
@@ -155,7 +168,8 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		files[f.Name] = content
 		all += content
 	}
-	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt"} {
+	for _, n := range []string{"customers.csv", "products.csv", "orders.csv", "order_items.csv", "invoices.csv", "invoice_payments.csv", "staff.csv", "time_entries.csv", "tasks.csv", "task_issues.csv", "ratings.csv", "README.txt",
+		"quote_requests.csv", "income_and_expenses.csv", "suppliers.csv", "purchase_orders.csv", "purchase_order_items.csv"} {
 		if _, ok := files[n]; !ok {
 			t.Errorf("export missing %s", n)
 		}
@@ -166,6 +180,19 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		!strings.Contains(issues, ",Check window a,false\n") ||
 		strings.Contains(issues, ",Check register b,") || strings.Contains(issues, ",Check window b,") {
 		t.Errorf("task issues export must contain this business's issues with their resolution status: %q", issues)
+	}
+	// Records owners typed or customers sent, which a delete would destroy
+	// (#1274): this business's only, without internal tokens.
+	for file, want := range map[string]string{
+		"quote_requests.csv": "quote-a@client.test", "income_and_expenses.csv": "Rent,Shop rent a,850.25",
+		"suppliers.csv": "Supply house a", "purchase_orders.csv": "Weekly order a", "purchase_order_items.csv": ",12,345,0,0",
+	} {
+		if !strings.Contains(files[file], want) || strings.Count(files[file], "\n") != 2 {
+			t.Errorf("%s must hold this business's one record %q: %q", file, want, files[file])
+		}
+	}
+	if strings.Contains(all, "secret-form-token") || strings.Contains(all, "secret-request-key") {
+		t.Error("export must not include internal tokens")
 	}
 	if !strings.Contains(all, "a@client.test") || strings.Contains(all, "b@client.test") {
 		t.Error("export must hold this business's records and no other's")
@@ -205,9 +232,16 @@ func TestExportAndDeleteBusiness(t *testing.T) {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	for _, table := range []string{"customers", "products", "orders", "invoices", "invoice_payments", "staff", "tasks",
+		"service_inquiries", "ledger_entries", "suppliers", "purchase_orders", "purchase_order_lines",
+		"purchase_order_bills", "stock_receipts",
 		"accounting_journals", "accounting_lines", "accounting_accounts", "subscriptions", "workspace_members"} {
 		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, ws); n != 0 {
 			t.Errorf("%s: %d rows left", table, n)
+		}
+	}
+	for _, table := range []string{"service_inquiries", "purchase_orders", "purchase_order_lines", "purchase_order_bills", "stock_receipts"} {
+		if n := count(`SELECT count(*) FROM `+table+` WHERE workspace_id = $1`, other.Workspace.ID); n != 1 {
+			t.Errorf("%s: the other business has %d rows, want 1", table, n)
 		}
 	}
 	if n := count(`SELECT count(*) FROM users WHERE email = 'owner@example.com'`); n != 1 {

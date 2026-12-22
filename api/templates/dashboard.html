@@ -234,6 +234,16 @@ a.row:active{background:var(--fill)}
 .step .circle .ic{width:14px;height:14px;stroke-width:2.6}
 .list.steps .row + .row::before{left:54px}
 .first-run{margin-bottom:16px}
+.first-sale-tour .lead{margin:-4px 0 8px;color:var(--text-muted);font-size:15px}
+.first-sale-tour .step .hint{display:block;color:var(--text-muted);font-size:13px;margin-top:2px}
+.first-sale-tour .step.next .t{font-weight:700}
+.first-sale-tour .step.next .circle{border-color:var(--action)}
+.first-sale-tour form.row{margin:0}
+.first-sale-tour .foot{display:flex;justify-content:flex-end;margin-top:6px}
+.first-sale-tour .foot button{background:none;border:0;color:var(--text-muted);font:inherit;font-size:14px;min-height:44px;padding:0 10px;border-radius:10px;cursor:pointer}
+.tour-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tour-actions form{margin:0}
+.tour-actions .btn,.first-sale-tour form.row .btn{min-height:44px}
 .business-stage summary{min-height:44px;align-content:center}
 .business-stage form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:8px}
 .business-stage label{display:grid;gap:4px}
@@ -358,7 +368,7 @@ a.row:active{background:var(--fill)}
       <span class="go" aria-hidden="true">{{ icon "chevron" }}</span>
     </a>
   </div>
-  <script src="/static/js/pickup-alert.js?v=4" defer></script>
+  <script src="/static/js/pickup-alert.js?v=5" defer></script>
   {{ end }}
 
   {{ with .Account }}
@@ -435,6 +445,46 @@ a.row:active{background:var(--fill)}
     <div class="card-head"><h2 id="first-sale">Make your first sale</h2></div>
     <p class="note">{{ $d.FirstSaleHint }}</p>
     <p><a class="btn primary" href="{{ $d.FirstSaleHref }}">{{ $d.FirstSaleLabel }}</a></p>
+  </section>
+  {{ end }}
+
+  {{ with $d.Tour }}
+  <section class="card first-sale-tour" id="first-sale-tour" aria-labelledby="tour-h">
+    {{ if eq .State "active" }}
+    <div class="card-head"><h2 id="tour-h">Your first sale in five minutes</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
+    <p class="lead">Three quick steps. Leave any time: we keep your place.</p>
+    <div class="progress" role="progressbar" aria-label="First sale tour · {{ .Done }} of {{ len .Steps }}" aria-valuemin="0" aria-valuemax="{{ len .Steps }}" aria-valuenow="{{ .Done }}"><span style="width:{{ .Percent }}%"></span></div>
+    <div class="list steps flush">
+      {{ $t := . }}
+      {{ range $i, $s := .Steps }}
+      {{ if $s.Done }}
+      <div class="row step done"><span class="circle">{{ icon "check" }}</span><span class="body"><span class="t">{{ $s.Label }}</span></span></div>
+      {{ else if eq $i $t.Next }}
+      {{ if $s.Href }}
+      <a class="row step next" href="{{ $s.Href }}"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span><span class="hint">{{ $s.Hint }}</span></span><span class="chev">{{ icon "chevron" }}</span></a>
+      {{ else }}
+      <form class="row step next" method="POST" action="/dashboard/first-sale-tour/report"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span><span class="hint">{{ $s.Hint }}</span></span><button class="btn primary" type="submit">Show me</button></form>
+      {{ end }}
+      {{ else }}
+      <div class="row step"><span class="circle"></span><span class="body"><span class="t">{{ $s.Label }}</span></span></div>
+      {{ end }}
+      {{ end }}
+    </div>
+    <form class="foot" method="POST" action="/dashboard/first-sale-tour/skip"><button type="submit">Skip for now</button></form>
+    {{ else if eq .State "skipped" }}
+    <div class="card-head"><h2 id="tour-h">First sale tour</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
+    <p class="note">You skipped this. Pick it up where you left off.</p>
+    <div class="tour-actions">
+      <form method="POST" action="/dashboard/first-sale-tour/resume"><button class="btn primary" type="submit">Resume</button></form>
+      <a class="btn" href="{{ .PracticePath }}">Practice with a sample shop</a>
+    </div>
+    <p class="note">The sample shop uses made-up products. Your products, stock and sales stay as they are.</p>
+    {{ else }}
+    <div class="card-head"><h2 id="tour-h">You made your first sale</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
+    <p class="note">You added a product, completed a sale and found it in your sales list. Want to practice without touching your real records?</p>
+    <div class="tour-actions"><a class="btn" href="{{ .PracticePath }}">Practice with a sample shop</a></div>
+    <p class="note">The sample shop uses made-up products. Your products, stock and sales stay as they are.</p>
+    {{ end }}
   </section>
   {{ end }}
 

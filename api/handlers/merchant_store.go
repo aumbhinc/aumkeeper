@@ -417,8 +417,13 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			view.StoreURL = "/shop/" + s.Slug
 			if shopDomain != "" {
 				view.StoreURL = "https://" + s.Slug + "." + shopDomain + view.StoreURL
+				view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
+			} else {
+				// Without shop subdomains the store lives under the app's
+				// own host. Show that host too: a bare /shop/... path opens
+				// nothing when an owner pastes it into a text or a bio (#1272).
+				view.StoreAddress = r.Host + view.StoreURL
 			}
-			view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
 			if view.Products, err = repository.StorefrontProductCount(r.Context(), db, ws); err != nil {
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return

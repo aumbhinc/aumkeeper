@@ -136,8 +136,12 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 	}
 
 	// A field sitting under the button moves the button away once focused.
+	// The button's home spot: a tucked button (#1263), or one still sliding,
+	// is measured as if it weren't, so "under the button" means where it normally floats.
 	overlaps := `(sel) => {
-	  const a = document.querySelector("aum-guide").shadowRoot.getElementById("open").getBoundingClientRect();
+	  const o = document.querySelector("aum-guide").shadowRoot.getElementById("open"), b = o.getBoundingClientRect();
+	  const dx = new DOMMatrixReadOnly(getComputedStyle(o).transform).m41 || 0;
+	  const a = { left: b.left - dx, right: b.right - dx, top: b.top, bottom: b.bottom };
 	  const r = document.querySelector(sel).getBoundingClientRect();
 	  return r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top;
 	}`
@@ -175,4 +179,44 @@ func TestAumButtonLeavesPagesUsableOnPhones(t *testing.T) {
 			}
 		})
 	}
+
+	// #1263 (#1198 audit, obstacle 2): on a store, the button never sits on
+	// an Add or + button. Scrolled through the whole catalog, the topmost
+	// element at the centre of every visible stepper button is that button.
+	t.Run("store/add-buttons-reachable", func(t *testing.T) {
+		var covered []string
+		var positions int
+		run(t, "owner", "/shop/corner-shop", false, chromedp.ActionFunc(func(ctx context.Context) error {
+			var height int
+			if err := chromedp.Evaluate(`document.documentElement.scrollHeight`, &height).Do(ctx); err != nil {
+				return err
+			}
+			for y := 0; y <= height; y += 40 {
+				var hit []string
+				if err := chromedp.Evaluate(fmt.Sprintf(`window.scrollTo(0, %d); true`, y), nil).Do(ctx); err != nil {
+					return err
+				}
+				if err := chromedp.Sleep(80 * time.Millisecond).Do(ctx); err != nil {
+					return err
+				}
+				if err := chromedp.Evaluate(`[...document.querySelectorAll(".commerce-stepper button, #add-to-cart")].filter((b) => {
+				  const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+				  return r.width && y >= 0 && y < innerHeight && document.elementFromPoint(x, y) !== b;
+				}).map((b) => b.getAttribute("aria-label") || b.textContent)`, &hit).Do(ctx); err != nil {
+					return err
+				}
+				positions++
+				for _, h := range hit {
+					covered = append(covered, fmt.Sprintf("%s at scroll %d", h, y))
+				}
+			}
+			return nil
+		}))
+		if positions == 0 {
+			t.Fatal("setup: the store page was not scrolled")
+		}
+		if len(covered) > 0 {
+			t.Errorf("Aum covers store buttons: %v", covered)
+		}
+	})
 }

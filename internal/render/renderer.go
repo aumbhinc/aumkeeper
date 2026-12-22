@@ -97,7 +97,8 @@ type RenderData struct {
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
-	Help HelpView
+	Help                   HelpView
+	FounderDirectAvailable bool
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar
@@ -387,6 +388,24 @@ type ExecutiveView struct {
 
 	StaffHours  string // e.g. "312.5"
 	ActiveStaff int
+
+	// Waste is stock taken out as damaged, expired or lost in the range,
+	// at its cost when taken out (#1117). WasteShown is false when the
+	// figure could not be read.
+	WasteShown   bool
+	Waste        []WasteRow
+	WasteUnits   int
+	WasteCost    float64 // known lines only
+	WasteUnknown int     // products whose cost is unavailable
+}
+
+// WasteRow is one product's damaged, expired or lost stock.
+type WasteRow struct {
+	Name, SKU, Unit string
+	Units           int
+	Cost            float64
+	CostKnown       bool
+	Reason          string
 }
 
 // ReportPreset is a quick date-range link, e.g. "Last month".
@@ -615,6 +634,23 @@ type DashboardView struct {
 	FirstSaleShow                 bool
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
+
+	// Tour is the "first sale in five minutes" rehearsal (#1177); nil when
+	// it should not show.
+	Tour *FirstSaleTourView
+}
+
+// FirstSaleTourView is one owner's place in the first-sale tour. State is
+// "active", "skipped" or "done". Next is the index of the step to do now.
+type FirstSaleTourView struct {
+	State   string
+	Active  bool
+	Steps   []SetupStep
+	Next    int
+	Done    int
+	Percent int
+
+	SkipPath, ResumePath, PracticePath, ReportPath string
 }
 
 // MailApp is a webmail link: "Open Gmail".
@@ -884,6 +920,10 @@ type OrdersView struct {
 
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
+	// JustSold: this receipt is the landing page of a counter sale that was
+	// committed and fully paid moments ago, not a repeat submit, a reversal
+	// or a later visit. The page rings the sale sound once for it (#1192 WP05).
+	JustSold bool
 	Order    OrderRow
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
@@ -953,6 +993,10 @@ type OrderRow struct {
 	StatusLabel string // "Open", "Fulfilled", "Cancelled"
 	// Online is set for orders placed through the online store.
 	Online bool
+	// Service is "dine_in", "takeaway" or ""; ServiceLabel is it in words
+	// ("" when not stated).
+	Service      string
+	ServiceLabel string
 	// Selected opens this order's card (?id=ID).
 	Selected  bool
 	Total     float64
@@ -994,6 +1038,7 @@ type OrderForm struct {
 	WalkIn     bool
 	OrderDate  string // YYYY-MM-DD
 	Notes      string
+	Service    string // "", "dine_in" or "takeaway" (#1154)
 	Lines      []OrderLine
 	// OrderDiscount is as typed ("10%" or "5.00"); TaxExempt removes tax.
 	OrderDiscount string
@@ -1360,6 +1405,9 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	// Quick is the one-question setup (#1204): only the business name is
+	// asked, and the owner's name may stay blank.
+	Quick bool
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1626,7 +1674,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=6" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}
