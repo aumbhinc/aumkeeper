@@ -162,3 +162,19 @@ func TestComposeExpiredOrderSaysStoreDidNotConfirm(t *testing.T) {
 		t.Errorf("staff decline wording changed: %q", msg.Body)
 	}
 }
+
+// With no verified owner email the new-order alert is dropped, never sent
+// to some other address (#1281).
+func TestComposeStoreAlertNeedsRecipient(t *testing.T) {
+	m := repository.PickupMail{
+		Event: repository.PickupEventStoreReceived, OrderStatus: domain.OrderStatusOpen,
+		OrderID: 3, Number: 3, StoreName: "Corner", StoreReplyTo: "public@example.test", CheckoutEmail: "c@example.test",
+	}
+	if msg, ok := Compose(m, "https://app.test", ""); ok {
+		t.Fatalf("alert with no recipient was composed for %q", msg.To)
+	}
+	m.Recipient = "owner@example.test"
+	if msg, ok := Compose(m, "https://app.test", ""); !ok || msg.To != "owner@example.test" {
+		t.Fatalf("verified owner alert: ok=%v to=%q", ok, msg.To)
+	}
+}
