@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aumkeeper/internal/prospectimport"
 	"aumkeeper/internal/repository"
@@ -140,7 +141,7 @@ func TestAdminProspectsPrepareFromUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = prospectDo(mux, prospectAdmin, "POST", "/admin/prospects/prepare", form(raw))
-	if loc := w.Header().Get("Location"); !strings.Contains(loc, fmt.Sprintf("already-prepared-%d-added-0-missing-items", ws)) {
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, fmt.Sprintf("already-prepared-%d-nothing-created-added-0-missing-items", ws)) {
 		t.Fatalf("second prepare: %d %q", w.Code, loc)
 	}
 	if n := one(`SELECT count(*) FROM workspaces WHERE prospect_key=$1`, d.Identity()); n != 1 {
@@ -372,6 +373,44 @@ func TestPrepareProspectFindsHandTyped(t *testing.T) {
 	}
 }
 
+// insertUnkeyedProspect makes a prospect the way older releases did: no
+// stored identity.
+func insertUnkeyedProspect(t *testing.T, pool *pgxpool.Pool, ctx context.Context, name, address string) int {
+	t.Helper()
+	var id int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, industry, time_zone, unclaimed, created_by) VALUES ($1,'','',true,NULL) RETURNING id`, name).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address, public_phone) VALUES ($1,$2,$3,false,$4,'')`, id, fmt.Sprintf("prospect-%d", id), name, address); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM workspaces WHERE id=$1`, id) })
+	return id
+}
+
+// matchingWorkspaces counts every workspace for this business and
+// location, with or without a stored identity.
+func matchingWorkspaces(t *testing.T, pool *pgxpool.Pool, ctx context.Context, d prospectimport.Draft) int {
+	t.Helper()
+	rows, err := pool.Query(ctx, `SELECT w.name, COALESCE(s.pickup_address,''), w.prospect_key FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id WHERE w.prospect_key=$1 OR (w.prospect_key IS NULL AND w.name ILIKE '%example%')`, d.Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name, addr string
+		var key *string
+		if err := rows.Scan(&name, &addr, &key); err != nil {
+			t.Fatal(err)
+		}
+		if (key != nil && *key == d.Identity()) || (key == nil && prospectimport.IdentityOf(name, addr) == d.Identity()) {
+			n++
+		}
+	}
+	return n
+}
+
 // Two hand-typed businesses with the draft's identity: nothing is made, and
 // the admin is told to pick one.
 func TestPrepareProspectAmbiguous(t *testing.T) {
@@ -380,9 +419,10 @@ func TestPrepareProspectAmbiguous(t *testing.T) {
 	d, raw := syntheticDraft(t, "11 Twin Way")
 	cleanProspects(t, pool, ctx, d)
 	for range 2 {
-		if _, err := repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address}); err != nil {
-			t.Fatal(err)
-		}
+		insertUnkeyedProspect(t, pool, ctx, d.Name, d.Address)
+	}
+	if _, _, err := repository.CreateOrFindProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address}); err != repository.ErrAmbiguousProspect {
+		t.Fatalf("ambiguous create: %v", err)
 	}
 	if _, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d); err != repository.ErrAmbiguousProspect {
 		t.Fatalf("ambiguous prepare: %v", err)
@@ -428,20 +468,81 @@ func TestPrepareProspectWhileTypedByHand(t *testing.T) {
 	var wg sync.WaitGroup
 	var perr, cerr error
 	var p repository.Prepared
+	var cid int
 	wg.Add(2)
 	go func() { defer wg.Done(); p, perr = repository.PrepareProspect(ctx, pool, prospectAdmin, d) }()
 	go func() {
 		defer wg.Done()
-		_, cerr = repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
+		cid, cerr = repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
 	}()
 	wg.Wait()
 	if perr != nil || cerr != nil {
 		t.Fatalf("prepare %v, create %v", perr, cerr)
 	}
-	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces WHERE prospect_key=$1`, d.Identity()); n != 1 {
-		t.Fatalf("%d keyed workspaces", n)
+	if cid != p.ID {
+		t.Fatalf("prepare %d and create %d made two workspaces", p.ID, cid)
+	}
+	if n := matchingWorkspaces(t, pool, ctx, d); n != 1 {
+		t.Fatalf("%d workspaces match the business", n)
 	}
 	if n := countRows(t, pool, ctx, `SELECT count(*) FROM products WHERE workspace_id=$1`, p.ID); n != len(d.Menu) {
 		t.Fatalf("%d products, want %d", n, len(d.Menu))
+	}
+}
+
+// Typing a business in by hand after it was prepared reuses it and says so.
+func TestCreateProspectAfterPrepare(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	mux := prospectMux(pool)
+	d, _ := syntheticDraft(t, "14 Reverse Way")
+	cleanProspects(t, pool, ctx, d)
+	p, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, reused, err := repository.CreateOrFindProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
+	if err != nil || !reused || id != p.ID {
+		t.Fatalf("create after prepare: %d %v %v, want %d reused", id, reused, err, p.ID)
+	}
+	w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects", url.Values{"name": {strings.ToLower(d.Name)}, "address": {d.Address}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, fmt.Sprintf("already-exists-%d-nothing-created", p.ID)) {
+		t.Fatalf("form create after prepare: %d %q", w.Code, loc)
+	}
+	if n := matchingWorkspaces(t, pool, ctx, d); n != 1 {
+		t.Fatalf("%d workspaces match the business", n)
+	}
+	// A legacy workspace without a stored identity is found too.
+	legacy, _ := syntheticDraft(t, "15 Legacy Way")
+	cleanProspects(t, pool, ctx, legacy)
+	old := insertUnkeyedProspect(t, pool, ctx, legacy.Name, legacy.Address)
+	if id, reused, err := repository.CreateOrFindProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: legacy.Name, Address: legacy.Address}); err != nil || !reused || id != old {
+		t.Fatalf("create over legacy: %d %v %v, want %d", id, reused, err, old)
+	}
+}
+
+// A lock someone holds on an unrelated business never holds up preparing a
+// business whose name has no Latin letters or digits.
+func TestPrepareProspectNotBlockedByUnrelatedLock(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	d, _ := syntheticDraft(t, "16 Script Way")
+	d.Name = "测试商店"
+	cleanProspects(t, pool, ctx, d)
+	unrelated := insertUnkeyedProspect(t, pool, ctx, "Unrelated Locked Shop", "1 Elsewhere Road")
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err := holder.Exec(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR UPDATE`, unrelated); err != nil {
+		t.Fatal(err)
+	}
+	deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	p, err := repository.PrepareProspect(deadline, pool, prospectAdmin, d)
+	if err != nil {
+		t.Fatalf("prepare while an unrelated row is locked: %v", err)
+	}
+	if p.Created != len(d.Menu) {
+		t.Fatalf("%+v", p)
 	}
 }

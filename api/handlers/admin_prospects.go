@@ -76,15 +76,24 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
-			nid, err := repository.CreateProspect(r.Context(), pool, admin, repository.ProspectInput{
+			nid, reused, err := repository.CreateOrFindProspect(r.Context(), pool, admin, repository.ProspectInput{
 				Name: r.PostForm.Get("name"), Address: r.PostForm.Get("address"), Phone: r.PostForm.Get("phone"),
 				TimeZone: r.PostForm.Get("timezone"), Category: r.PostForm.Get("category")})
-			if err != nil {
+			switch {
+			case errors.Is(err, repository.ErrProspectClaimed):
+				http.Error(w, "This business has been claimed by its owner, so no private copy is made", http.StatusConflict)
+			case errors.Is(err, repository.ErrAmbiguousProspect):
+				http.Error(w, "More than one business already has this name and address. Nothing was created.", http.StatusConflict)
+			case err != nil:
 				log.Println("❌ prospect create:", err)
 				http.Error(w, "Could not create: name and address are required", http.StatusBadRequest)
-				return
+			case reused:
+				// Nothing new: the business and location already has its
+				// private workspace.
+				http.Redirect(w, r, "/admin/prospects?msg=already-exists-"+strconv.Itoa(nid)+"-nothing-created", http.StatusSeeOther)
+			default:
+				http.Redirect(w, r, "/admin/prospects?msg=created-"+strconv.Itoa(nid), http.StatusSeeOther)
 			}
-			http.Redirect(w, r, "/admin/prospects?msg=created-"+strconv.Itoa(nid), http.StatusSeeOther)
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/prospects/prepare":
 			// Real businesses' drafts come from a private source, never from
 			// this public repository (#1255).
@@ -102,7 +111,7 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 				log.Println("❌ prospect prepare:", err)
 				http.Error(w, "Could not prepare the business. Nothing was saved; try again.", http.StatusServiceUnavailable)
 			case p.Resumed:
-				http.Redirect(w, r, "/admin/prospects?msg=already-prepared-"+strconv.Itoa(p.ID)+"-added-"+strconv.Itoa(p.Created)+"-missing-items", http.StatusSeeOther)
+				http.Redirect(w, r, "/admin/prospects?msg=already-prepared-"+strconv.Itoa(p.ID)+"-nothing-created-added-"+strconv.Itoa(p.Created)+"-missing-items", http.StatusSeeOther)
 			default:
 				http.Redirect(w, r, "/admin/prospects?msg=prepared-"+strconv.Itoa(p.ID)+"-with-"+strconv.Itoa(p.Created)+"-items", http.StatusSeeOther)
 			}

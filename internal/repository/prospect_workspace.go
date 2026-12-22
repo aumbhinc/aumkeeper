@@ -57,21 +57,40 @@ func audit(ctx context.Context, tx pgx.Tx, ws int, admin, action string, detail 
 }
 
 func CreateProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in ProspectInput) (int, error) {
+	id, _, err := CreateOrFindProspect(ctx, pool, admin, in)
+	return id, err
+}
+
+// CreateOrFindProspect makes the unclaimed workspace for a business typed in
+// by hand, unless that business and location already has one: then it
+// returns that one, with reused true, and changes nothing. It refuses a
+// business that has been claimed, and a name and address that already
+// match more than one workspace.
+func CreateOrFindProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in ProspectInput) (id int, reused bool, err error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback(ctx)
+	key := prospectimport.IdentityOf(in.Name, in.Address)
 	// Same lock as preparing from a draft, so a business typed in by hand
 	// and the same business prepared at that moment never become two.
-	if err := lockProspectIdentity(ctx, tx, prospectimport.IdentityOf(in.Name, in.Address)); err != nil {
-		return 0, err
+	if err := lockProspectIdentity(ctx, tx, key); err != nil {
+		return 0, false, err
 	}
-	id, err := createProspectTx(ctx, tx, admin, in, "")
-	if err != nil {
-		return 0, err
+	found, open, err := findProspectTx(ctx, tx, key, in.Name)
+	switch {
+	case err != nil:
+		return 0, false, err
+	case found > 0 && !open:
+		return 0, false, ErrProspectClaimed
+	case found > 0:
+		return found, true, nil
 	}
-	return id, tx.Commit(ctx)
+	if id, err = createProspectTx(ctx, tx, admin, in, key); err != nil {
+		return 0, false, err
+	}
+	return id, false, tx.Commit(ctx)
 }
 
 // createProspectTx inserts the unclaimed workspace, its hidden storefront
@@ -196,32 +215,83 @@ func lockProspectIdentity(ctx context.Context, tx pgx.Tx, key string) error {
 	return err
 }
 
-// unkeyedMatches returns the workspaces without a stored identity (typed in
-// by hand, or owned businesses) whose current name and address have this
-// identity, locked, with whether each is still unclaimed.
-func unkeyedMatches(ctx context.Context, tx pgx.Tx, d prospectimport.Draft) (ids []int, unclaimed []bool, err error) {
-	key := d.Identity()
+// findProspectTx finds the one workspace for this business and location,
+// under the caller's identity lock: the one holding the key, or else one
+// without a stored key whose current name and address have that identity
+// (typed in before keys existed, or an owner's business). It returns 0 when
+// there is none, ErrAmbiguousProspect when several match, and whether the
+// one found is still unclaimed. The match is locked; unrelated rows never
+// are.
+func findProspectTx(ctx context.Context, tx pgx.Tx, key, name string) (id int, unclaimed bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT id, unclaimed FROM workspaces WHERE prospect_key=$1 FOR UPDATE`, key).Scan(&id, &unclaimed)
+	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+		return id, unclaimed, err
+	}
+	// Narrow without locking: the ASCII token is in every name with this
+	// identity; with none (a name in another script) every unkeyed row is
+	// read, but still none is locked.
 	rows, err := tx.Query(ctx, `
-		SELECT w.id, w.unclaimed, w.name, COALESCE(s.pickup_address,'')
+		SELECT w.id, w.name, COALESCE(s.pickup_address,'')
 		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
-		WHERE w.prospect_key IS NULL AND position($1 in lower(w.name)) > 0
-		ORDER BY w.id FOR UPDATE OF w`, prospectimport.NameToken(d.Name))
+		WHERE w.prospect_key IS NULL AND position($1 in lower(w.name)) > 0`, prospectimport.NameToken(name))
 	if err != nil {
-		return nil, nil, err
+		return 0, false, err
+	}
+	var ids []int
+	for rows.Next() {
+		var cid int
+		var n, a string
+		if err := rows.Scan(&cid, &n, &a); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		if prospectimport.IdentityOf(n, a) == key {
+			ids = append(ids, cid)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, false, err
+	}
+	if len(ids) == 0 {
+		return 0, false, nil
+	}
+	// Lock only the matches, then check them again as they are now.
+	rows, err = tx.Query(ctx, `
+		SELECT w.id, w.unclaimed, w.name, COALESCE(s.pickup_address,''), w.prospect_key IS NULL
+		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
+		WHERE w.id = ANY($1) ORDER BY w.id FOR UPDATE OF w`, ids)
+	if err != nil {
+		return 0, false, err
 	}
 	defer rows.Close()
+	matches := 0
 	for rows.Next() {
-		var id int
-		var open bool
-		var name, address string
-		if err := rows.Scan(&id, &open, &name, &address); err != nil {
-			return nil, nil, err
+		var cid int
+		var open, unkeyed bool
+		var n, a string
+		if err := rows.Scan(&cid, &open, &n, &a, &unkeyed); err != nil {
+			return 0, false, err
 		}
-		if prospectimport.IdentityOf(name, address) == key {
-			ids, unclaimed = append(ids, id), append(unclaimed, open)
+		if unkeyed && prospectimport.IdentityOf(n, a) == key {
+			matches++
+			id, unclaimed = cid, open
 		}
 	}
-	return ids, unclaimed, rows.Err()
+	if err := rows.Err(); err != nil {
+		return 0, false, err
+	}
+	switch {
+	case matches > 1:
+		return 0, false, ErrAmbiguousProspect
+	case matches == 0:
+		return 0, false, nil
+	}
+	// It now carries the identity, so the next search finds it by key.
+	if _, err := tx.Exec(ctx, `UPDATE workspaces SET prospect_key=$2 WHERE id=$1`, id, key); err != nil {
+		return 0, false, err
+	}
+	return id, unclaimed, nil
 }
 
 // ErrDraftMismatch means a draft describes another business or location
@@ -262,38 +332,19 @@ func PrepareProspect(ctx context.Context, pool *pgxpool.Pool, admin string, d pr
 		return Prepared{}, err
 	}
 	var out Prepared
-	var unclaimed bool
-	err = tx.QueryRow(ctx, `SELECT id, unclaimed FROM workspaces WHERE prospect_key=$1 FOR UPDATE`, key).Scan(&out.ID, &unclaimed)
+	found, open, err := findProspectTx(ctx, tx, key, d.Name)
 	switch {
-	case err == nil && !unclaimed:
+	case err != nil:
+		return Prepared{}, err
+	case found > 0 && !open:
 		return Prepared{}, ErrProspectClaimed
-	case err == nil:
-		out.Resumed = true
-	case errors.Is(err, pgx.ErrNoRows):
-		// Not prepared from a draft before; it may still have been typed in
-		// by hand, or be an owner's business already.
-		ids, open, err := unkeyedMatches(ctx, tx, d)
-		if err != nil {
+	case found > 0:
+		out.ID, out.Resumed = found, true
+	default:
+		if out.ID, err = createProspectTx(ctx, tx, admin, ProspectInput{
+			Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category}, key); err != nil {
 			return Prepared{}, err
 		}
-		switch {
-		case len(ids) > 1:
-			return Prepared{}, ErrAmbiguousProspect
-		case len(ids) == 1 && !open[0]:
-			return Prepared{}, ErrProspectClaimed
-		case len(ids) == 1:
-			out.ID, out.Resumed = ids[0], true
-			if _, err := tx.Exec(ctx, `UPDATE workspaces SET prospect_key=$2 WHERE id=$1`, out.ID, key); err != nil {
-				return Prepared{}, err
-			}
-		default:
-			if out.ID, err = createProspectTx(ctx, tx, admin, ProspectInput{
-				Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category}, key); err != nil {
-				return Prepared{}, err
-			}
-		}
-	default:
-		return Prepared{}, err
 	}
 	if out.Created, out.Existing, err = importDraftTx(ctx, tx, admin, out.ID, d); err != nil {
 		return Prepared{}, err
