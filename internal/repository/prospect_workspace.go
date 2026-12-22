@@ -57,20 +57,31 @@ func audit(ctx context.Context, tx pgx.Tx, ws int, admin, action string, detail 
 }
 
 func CreateProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in ProspectInput) (int, error) {
-	in.Name, in.Address = strings.TrimSpace(in.Name), strings.TrimSpace(in.Address)
-	in.Phone, in.TimeZone, in.Category = strings.TrimSpace(in.Phone), strings.TrimSpace(in.TimeZone), strings.TrimSpace(in.Category)
-	if in.Name == "" || len(in.Name) > 120 || in.Address == "" || len(in.Address) > 320 || len(in.Phone) > 40 {
-		return 0, errors.New("name and address required; fields too long")
-	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	id, err := createProspectTx(ctx, tx, admin, in, "")
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+// createProspectTx inserts the unclaimed workspace, its hidden storefront
+// and the audit row. key is the draft identity, or "" for a business typed
+// in by hand.
+func createProspectTx(ctx context.Context, tx pgx.Tx, admin string, in ProspectInput, key string) (int, error) {
+	in.Name, in.Address = strings.TrimSpace(in.Name), strings.TrimSpace(in.Address)
+	in.Phone, in.TimeZone, in.Category = strings.TrimSpace(in.Phone), strings.TrimSpace(in.TimeZone), strings.TrimSpace(in.Category)
+	if in.Name == "" || len(in.Name) > 120 || in.Address == "" || len(in.Address) > 320 || len(in.Phone) > 40 {
+		return 0, errors.New("name and address required; fields too long")
+	}
 	var id int
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO workspaces (name, industry, time_zone, unclaimed, created_by)
-		VALUES ($1,$2,$3,true,NULL) RETURNING id`, in.Name, in.Category, in.TimeZone).Scan(&id); err != nil {
+		INSERT INTO workspaces (name, industry, time_zone, unclaimed, created_by, prospect_key)
+		VALUES ($1,$2,$3,true,NULL,NULLIF($4,'')) RETURNING id`, in.Name, in.Category, in.TimeZone, key).Scan(&id); err != nil {
 		return 0, err
 	}
 	// Hidden storefront: enabled stays false (the database refuses true).
@@ -82,7 +93,7 @@ func CreateProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in Pr
 	if err := audit(ctx, tx, id, admin, "create", map[string]any{"name": in.Name, "category": in.Category}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit(ctx)
+	return id, nil
 }
 
 func ListProspects(ctx context.Context, pool *pgxpool.Pool) ([]ProspectRow, error) {
@@ -124,6 +135,15 @@ func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, 
 	if err := tx.QueryRow(ctx, `SELECT unclaimed FROM workspaces WHERE id=$1 FOR UPDATE`, ws).Scan(&ok); err != nil || !ok {
 		return 0, 0, ErrNotProspect
 	}
+	if created, existing, err = importDraftTx(ctx, tx, admin, ws, d); err != nil {
+		return 0, 0, err
+	}
+	return created, existing, tx.Commit(ctx)
+}
+
+// importDraftTx adds the draft's missing items to a workspace the caller has
+// already locked and checked. It writes one audit row.
+func importDraftTx(ctx context.Context, tx pgx.Tx, admin string, ws int, d prospectimport.Draft) (created, existing int, err error) {
 	for _, it := range d.Menu {
 		key := itemKey(it.Category, it.Name)
 		var pid int
@@ -153,6 +173,124 @@ func ImportProspectDraft(ctx context.Context, pool *pgxpool.Pool, admin string, 
 		}
 	}
 	if err := audit(ctx, tx, ws, admin, "import_draft", map[string]any{"created": created, "existing": existing}); err != nil {
+		return 0, 0, err
+	}
+	return created, existing, nil
+}
+
+// ErrProspectClaimed means the draft's business was prepared before and has
+// since been claimed by its owner, so it is not prepared again.
+var ErrProspectClaimed = errors.New("this business has been claimed by its owner")
+
+// ErrDraftMismatch means a draft describes another business or location
+// than the workspace it was loaded into.
+var ErrDraftMismatch = errors.New("the draft describes another business or location")
+
+// Prepared says what PrepareProspect did.
+type Prepared struct {
+	ID                int
+	Created, Existing int
+	// Resumed is true when the business had already been prepared: the
+	// draft's missing items were added to that workspace, and nothing
+	// else changed.
+	Resumed bool
+}
+
+// PrepareProspect creates the private workspace for a reviewed draft and
+// loads its items, all in one transaction: an interruption leaves nothing
+// half made. The draft's identity (business and location) finds the same
+// workspace every time, so a retry, a second admin at the same moment, or a
+// workspace left incomplete by an older release all end in one workspace
+// holding every item. Another location with the same name is another
+// workspace.
+func PrepareProspect(ctx context.Context, pool *pgxpool.Pool, admin string, d prospectimport.Draft) (Prepared, error) {
+	if err := d.Validate(); err != nil {
+		return Prepared{}, err
+	}
+	key := d.Identity()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return Prepared{}, err
+	}
+	defer tx.Rollback(ctx)
+	// Two admins preparing the same business wait for each other here; the
+	// second then finds the first one's workspace.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('prospect:' || $1, 0))`, key); err != nil {
+		return Prepared{}, err
+	}
+	var out Prepared
+	var unclaimed bool
+	err = tx.QueryRow(ctx, `SELECT id, unclaimed FROM workspaces WHERE prospect_key=$1 FOR UPDATE`, key).Scan(&out.ID, &unclaimed)
+	switch {
+	case err == nil && !unclaimed:
+		return Prepared{}, ErrProspectClaimed
+	case err == nil:
+		out.Resumed = true
+	case errors.Is(err, pgx.ErrNoRows):
+		if out.ID, err = createProspectTx(ctx, tx, admin, ProspectInput{
+			Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category}, key); err != nil {
+			return Prepared{}, err
+		}
+	default:
+		return Prepared{}, err
+	}
+	if out.Created, out.Existing, err = importDraftTx(ctx, tx, admin, out.ID, d); err != nil {
+		return Prepared{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+// ImportMatchingDraft loads a draft into an existing prospect only if the
+// draft describes that same business and location: the workspace's stored
+// identity, or, for a business first typed in by hand, its current name and
+// address. A hand-typed business that matches takes the draft's identity, so
+// later preparations find it.
+func ImportMatchingDraft(ctx context.Context, pool *pgxpool.Pool, admin string, ws int, d prospectimport.Draft) (created, existing int, err error) {
+	if err := d.Validate(); err != nil {
+		return 0, 0, err
+	}
+	key := d.Identity()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('prospect:' || $1, 0))`, key); err != nil {
+		return 0, 0, err
+	}
+	var unclaimed bool
+	var stored *string
+	var name, address string
+	err = tx.QueryRow(ctx, `
+		SELECT w.unclaimed, w.prospect_key, w.name, COALESCE(s.pickup_address,'')
+		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
+		WHERE w.id=$1 FOR UPDATE OF w`, ws).Scan(&unclaimed, &stored, &name, &address)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !unclaimed) {
+		return 0, 0, ErrNotProspect
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	switch {
+	case stored != nil && *stored != key:
+		return 0, 0, ErrDraftMismatch
+	case stored == nil && prospectimport.IdentityOf(name, address) != key:
+		return 0, 0, ErrDraftMismatch
+	case stored == nil:
+		var other int
+		err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE prospect_key=$1`, key).Scan(&other)
+		if err == nil {
+			// The same business was already prepared from a draft.
+			return 0, 0, ErrDraftMismatch
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE workspaces SET prospect_key=$2 WHERE id=$1`, ws, key); err != nil {
+			return 0, 0, err
+		}
+	}
+	if created, existing, err = importDraftTx(ctx, tx, admin, ws, d); err != nil {
 		return 0, 0, err
 	}
 	return created, existing, tx.Commit(ctx)
@@ -201,15 +339,4 @@ func (i ProspectItem) PriceNote() string {
 	}
 	c := *i.HistoricalPriceCents
 	return fmt.Sprintf("historical $%d.%02d, unconfirmed", c/100, c%100)
-}
-
-// UnclaimedProspectByName returns the newest unclaimed prospect with that
-// name (case-insensitive), or 0 when there is none.
-func UnclaimedProspectByName(ctx context.Context, pool *pgxpool.Pool, name string) (int, error) {
-	var id int
-	err := pool.QueryRow(ctx, `SELECT id FROM workspaces WHERE unclaimed AND lower(name)=lower($1) ORDER BY id DESC LIMIT 1`, strings.TrimSpace(name)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
 }

@@ -2391,9 +2391,9 @@
       "autonomy": "none"
     },
     {
-      "key": "POST /admin/prospects/from-draft",
+      "key": "POST /admin/prospects/prepare",
       "surface": "route",
-      "route": "POST /admin/prospects/from-draft",
+      "route": "POST /admin/prospects/prepare",
       "job": "platform-admin",
       "service": "services.AdminService",
       "permission": "platform-admin",
@@ -2402,9 +2402,9 @@
       "autonomy": "none"
     },
     {
-      "key": "POST /admin/prospects/{}/import/{}",
+      "key": "POST /admin/prospects/{}/import-draft",
       "surface": "route",
-      "route": "POST /admin/prospects/{id}/import/{draft}",
+      "route": "POST /admin/prospects/{id}/import-draft",
       "job": "platform-admin",
       "service": "services.AdminService",
       "permission": "platform-admin",
