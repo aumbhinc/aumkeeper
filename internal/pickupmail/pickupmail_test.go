@@ -13,6 +13,8 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestClassify(t *testing.T) {
@@ -176,5 +178,40 @@ func TestComposeStoreAlertNeedsRecipient(t *testing.T) {
 	m.Recipient = "owner@example.test"
 	if msg, ok := Compose(m, "https://app.test", ""); !ok || msg.To != "owner@example.test" {
 		t.Fatalf("verified owner alert: ok=%v to=%q", ok, msg.To)
+	}
+}
+
+// TestComposeQuoteAlert (privacy hold on #1221, unchanged by #1311): a fixed
+// subject and a sign-in link to the inbox, with none of the customer's
+// details and no Reply-To; with no verified owner email nothing is composed.
+func TestComposeQuoteAlert(t *testing.T) {
+	m := repository.PickupMail{Event: repository.PickupEventQuoteReceived, InquiryID: 41, StoreReplyTo: "public@example.test"}
+	if msg, ok := Compose(m, "https://aumkeeper.test/", ""); ok {
+		t.Fatalf("alert with no recipient was composed for %q", msg.To)
+	}
+	m.Recipient = "owner@example.test"
+	msg, ok := Compose(m, "https://aumkeeper.test/", "")
+	if !ok || msg.To != "owner@example.test" || msg.ReplyTo != "" || msg.FromName != "" || msg.Subject != "New quote request" {
+		t.Fatalf("ok=%v %+v", ok, msg)
+	}
+	want := "A customer sent a quote request through your online store.\n\n" +
+		"Sign in to read it and reply:\nhttps://aumkeeper.test/online-store/inquiries\n\n" +
+		"Nothing was ordered or charged.\n"
+	if msg.Body != want {
+		t.Fatalf("body changed:\n%s", msg.Body)
+	}
+}
+
+// TestErrKindHidesErrorText: a log line names the kind of failure, never
+// the error's text.
+func TestErrKindHidesErrorText(t *testing.T) {
+	for err, want := range map[error]string{
+		context.DeadlineExceeded: "timeout",
+		fmt.Errorf("lookup: %w", &pgconn.PgError{Code: "57014", Message: "owner@example.test"}): "database error 57014",
+		errors.New("owner@example.test"): "*errors.errorString",
+	} {
+		if got := errKind(err); got != want {
+			t.Errorf("errKind(%v) = %q, want %q", err, got, want)
+		}
 	}
 }
