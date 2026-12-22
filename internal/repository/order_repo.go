@@ -320,6 +320,14 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	for i, it := range o.Items {
 		ids[i] = it.ProductID
 	}
+	// Online orders never include age-restricted products (#1164), even
+	// if one were published: the database constraint is the first guard,
+	// this is the second.
+	if pickupSlug != "" {
+		if err := refuseAgeRestricted(ctx, tx, o.WorkspaceID, ids); err != nil {
+			return domain.Order{}, err
+		}
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
 		FROM products
