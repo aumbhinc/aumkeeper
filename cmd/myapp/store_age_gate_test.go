@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
@@ -120,5 +121,62 @@ func TestStoreAgeGate(t *testing.T) {
 	fresh := &browser{t: t, app: app, cookies: map[string]string{}}
 	if page := fresh.page(store); strings.Contains(page, "or older?") || strings.Contains(page, "ID is checked at pickup") {
 		t.Error("age check still shown after turning it off")
+	}
+}
+
+// On a store's own subdomain (or custom domain) the age check's answer must
+// reach its handler too, or a visitor could never get in (review of #1291).
+func TestStoreAgeGateOnStoreSubdomain(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	t.Setenv("BASE_URL", "https://aumkeeper.test")
+	t.Setenv("STOREFRONT_BASE_DOMAIN", "shops.aumkeeper.test")
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_store_age_gate_host")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	owner := newAccount(t, ctx, pool, "gate-host@example.test")
+	if err := repository.SaveStorefront(ctx, pool, owner.Workspace.ID, repository.Storefront{
+		WorkspaceID: owner.Workspace.ID, Slug: "gatehost", DisplayName: "Gate Host", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SetStorefrontLive(ctx, pool, owner.Workspace.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SetStorefrontAgeGate(ctx, pool, owner.Workspace.ID, 21); err != nil {
+		t.Fatal(err)
+	}
+	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), false)
+	const host = "https://gatehost.shops.aumkeeper.test"
+	get := func(cookie string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, host+"/", nil)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "aum_age_gatehost", Value: cookie})
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / on the store host: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if !strings.Contains(get(""), "Are you 21 or older?") {
+		t.Fatal("the store host should ask first")
+	}
+	req := httptest.NewRequest(http.MethodPost, host+"/shop/gatehost/age", strings.NewReader(url.Values{"confirm": {"yes"}, "next": {"/shop/gatehost"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", host)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Set-Cookie"), "aum_age_gatehost=21") {
+		t.Fatalf("answer on the store host: status %d cookie %q", rec.Code, rec.Header().Get("Set-Cookie"))
+	}
+	if page := get("21"); strings.Contains(page, "or older?") || !strings.Contains(page, "ID is checked at pickup") {
+		t.Error("after answering, the store host should show the store")
 	}
 }

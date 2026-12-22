@@ -9,7 +9,7 @@
 <main class="commerce-page commerce-narrow commerce-center" aria-labelledby="age-title">
     <p class="commerce-muted"><strong>{{ .Store.DisplayName }}</strong></p>
     <h1 id="age-title">Are you {{ .Store.AgeGate }} or older?</h1>
-    <p>This store sells products for people {{ .Store.AgeGate }} and over.</p>
+    <p>This store is for customers {{ .Store.AgeGate }} and over.</p>
     <form method="post" action="/shop/{{ .Store.Slug }}/age">
         <input type="hidden" name="confirm" value="yes">
         <input type="hidden" name="next" value="{{ .Next }}">

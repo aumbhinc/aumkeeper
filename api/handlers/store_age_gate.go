@@ -6,6 +6,10 @@ package handlers
 // visitor's own statement, labeled as such, and never a substitute for
 // checking ID: the page says ID is checked at pickup, and age-limited
 // products stay off the online store regardless (#1164).
+//
+// It is not enforcement: only the store's front page and product pages
+// ask, so a direct link to the cart, checkout or order pages skips it.
+// What keeps restricted products from online sale is #1164, not this.
 
 import (
 	"bytes"
