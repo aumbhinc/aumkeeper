@@ -34,17 +34,21 @@
             "title": "Identity segregation",
             "status": "in_progress",
             "owner": "Opus and Claude Pro",
-            "note": "Platform administration and business ownership are separate identities. None of the three pieces below is on main yet.",
+            "note": "Platform administration and business ownership are separate identities. Two of the three pieces below reached main on 19 Dec; the roles piece waits on a founder decision.",
             "children": [
               {
                 "level": "issue",
                 "title": "Platform admin pages open for an administrator account with no business",
-                "status": "in_progress",
+                "status": "merged",
                 "owner": "Opus (release train 14)",
                 "issue": 889,
                 "pull": 1114,
-                "note": "Approved at b91acf9. Carried by release train 14 (pull request 1121), which is not merged.",
+                "note": "Approved at b91acf9. Merged to main on 19 Dec with release train 14 (pull request 1121). Issue 889 stays open for its other parts.",
                 "evidence": [
+                  {
+                    "label": "Release train 14 merged (pull request 1121, 19 Dec 04:40 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/pull/1121"
+                  },
                   {
                     "label": "Independent review (ledger, 18 Dec 21:26 UTC)",
                     "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7853805753"
@@ -54,12 +58,16 @@
               {
                 "level": "issue",
                 "title": "Two-factor sign-in for an administrator with no business",
-                "status": "in_progress",
+                "status": "merged",
                 "owner": "Claude Pro",
                 "issue": 1118,
-                "pull": 1142,
-                "note": "Approved at 885c45b. Must be retargeted to main and checked again after train 14 lands.",
+                "pull": 1150,
+                "note": "Approved at 885c45b. Merged to main on 19 Dec with release train 15 (pull request 1150); pull request 1142 was closed unmerged because that train carried its head.",
                 "evidence": [
+                  {
+                    "label": "Release train 15 merged (pull request 1150, 19 Dec 04:40 UTC)",
+                    "url": "https://github.com/aumbhinc/aumkeeper/pull/1150"
+                  },
                   {
                     "label": "Independent review (ledger, 18 Dec 21:47 UTC)",
                     "url": "https://github.com/aumbhinc/aumkeeper/issues/776#issuecomment-7854262667"
