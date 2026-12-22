@@ -461,7 +461,7 @@ func htmlToText(s string) string {
 			name = name[:j]
 		}
 		if !closing && (name == "script" || name == "style") {
-			if j := strings.Index(strings.ToLower(s[i:]), "</"+name); j >= 0 {
+			if j := indexClosingTag(s[i:], name); j >= 0 {
 				i += j
 			} else {
 				i = len(s)
@@ -496,16 +496,31 @@ func startsTag(s string) bool {
 	return c == '/' || c == '!' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+// hasHTMLTag reports whether s holds a tag: a "<" that starts one, with a
+// ">" somewhere after it. One pass, however many "<" there are: descriptions
+// come from an uploaded file.
 func hasHTMLTag(s string) bool {
-	for i := strings.IndexByte(s, '<'); i >= 0; {
-		if startsTag(s[i+1:]) && strings.IndexByte(s[i:], '>') > 0 {
+	last := strings.LastIndexByte(s, '>')
+	for i := 0; i < last; i++ {
+		if s[i] == '<' && startsTag(s[i+1:]) {
 			return true
 		}
-		j := strings.IndexByte(s[i+1:], '<')
-		if j < 0 {
-			break
-		}
-		i += 1 + j
 	}
 	return false
+}
+
+// indexClosingTag finds "</name" in s, ignoring case, or -1. It stops at the
+// first match, so a file full of script tags is still read once.
+func indexClosingTag(s, name string) int {
+	for from := 0; ; {
+		j := strings.Index(s[from:], "</")
+		if j < 0 {
+			return -1
+		}
+		at := from + j
+		if end := at + 2 + len(name); end <= len(s) && strings.EqualFold(s[at+2:end], name) {
+			return at
+		}
+		from = at + 2
+	}
 }
