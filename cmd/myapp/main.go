@@ -676,6 +676,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	dashboardHandler := protect(dashboard)
 	mux.Handle("/dashboard", dashboardHandler)
+	// Consented task timing for Operation Aum Direct (#1224): signed-in
+	// people only, and nothing is stored without a session started on
+	// /measure. pages, not protect: a read-only business can still be timed.
+	taskTiming := handlers.NewTaskTimingHandler(func(ctx context.Context, run growth.TaskRun) error {
+		if pool == nil {
+			return fmt.Errorf("task timing: no database")
+		}
+		return growth.RecordTaskRun(ctx, pool, time.Now(), run)
+	})
+	taskTimingLimit := handlers.NewRateLimiter(120, time.Minute)
+	mux.Handle("GET /measure", pages(http.HandlerFunc(taskTiming.Page)))
+	mux.Handle("POST /measure/start", pages(http.HandlerFunc(taskTiming.Start)))
+	mux.Handle("POST /measure/stop", pages(http.HandlerFunc(taskTiming.Stop)))
+	mux.Handle("POST /measure/record", httpsec.RateLimit(taskTimingLimit, time.Minute, pages(http.HandlerFunc(taskTiming.RecordRun))))
 	// Aum drafts field values on workspace pages (#604): on whenever a
 	// Claude key is set, unless AUM_GUIDE=off. It reaches the model, so it
 	// is part of Intelligent like the rest of Aum (#730, #761): a signed-in
@@ -1249,6 +1263,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		adminHandler.Funnel = func(ctx context.Context) (growth.Funnel, error) {
 			return growth.FunnelReport(ctx, pool, time.Now())
+		}
+		adminHandler.TaskTiming = func(ctx context.Context) ([]growth.TaskRow, error) {
+			return growth.TaskReport(ctx, pool)
 		}
 	}
 	if aiSpend != nil {

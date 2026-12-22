@@ -40,6 +40,8 @@ type AdminHandler struct {
 	Journey func(context.Context) ([]growth.PathRow, error)
 	// Funnel reports the visit-to-paying funnel (#939). Optional.
 	Funnel func(context.Context) (growth.Funnel, error)
+	// TaskTiming reports the Aum Direct benchmark task timing (#1224). Optional.
+	TaskTiming func(context.Context) ([]growth.TaskRow, error)
 	// PricedModel reports whether a model has its own price in AI_PRICES
 	// rather than the fallback (#1093). Optional.
 	PricedModel func(model string) bool
@@ -399,6 +401,15 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 			journey += journeyTable(rows)
 		}
 	}
+	if h.TaskTiming != nil {
+		rows, err := h.TaskTiming(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth task timing:", err)
+			journey += "<p>Task timing can't be loaded right now.</p>"
+		} else {
+			journey += taskTimingTable(rows)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!doctype html>
 <html lang="en">
@@ -432,6 +443,35 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 </main>
 </body>
 </html>`, counts[0], counts[1], counts[2], journey)
+}
+
+// taskTimingTable shows the Aum Direct benchmark tasks (#1224): medians
+// over finished runs, with every count shown so a small sample is never
+// read as proof.
+func taskTimingTable(rows []growth.TaskRow) string {
+	var b strings.Builder
+	b.WriteString(`<h2>Task timing (Aum Direct)</h2>
+  <p>Consented test sessions started on <a href="/measure">/measure</a>. Times and taps are medians of finished attempts. Learning is the median of each participant's second-attempt time divided by their first. Small samples are not statistical proof.</p>`)
+	if len(rows) == 0 {
+		b.WriteString(`<p>No timed tasks yet.</p>`)
+		return b.String()
+	}
+	b.WriteString(`<div class="scroll"><table>
+  <thead><tr><th scope="col">Task</th><th scope="col">Method</th><th scope="col">People</th><th scope="col">Attempts</th><th scope="col">Finished</th><th scope="col">Given up</th><th scope="col">Median time</th><th scope="col">Median taps</th><th scope="col">Errors</th><th scope="col">Learning</th></tr></thead><tbody>`)
+	for _, r := range rows {
+		secs, taps, learn := "—", "—", "—"
+		if r.Finished > 0 {
+			secs = fmt.Sprintf("%.1f s", r.MedianSeconds)
+			taps = strconv.FormatFloat(r.MedianTaps, 'f', -1, 64)
+		}
+		if r.Learning > 0 {
+			learn = fmt.Sprintf("%.2f", r.Learning)
+		}
+		fmt.Fprintf(&b, `<tr><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%d (%d%%)</td><td>%d</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>`,
+			html.EscapeString(r.Label), html.EscapeString(r.Method), r.Participants, r.Runs, r.Finished, r.Completion(), r.Abandoned, secs, taps, r.Errors, learn)
+	}
+	b.WriteString(`</tbody></table></div>`)
+	return b.String()
 }
 
 // funnelTable shows the journey from a visit to a paying business (#939),
