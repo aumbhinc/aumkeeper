@@ -15,8 +15,9 @@ type TourDB interface {
 }
 
 // FirstSaleTour is where one person stands in the first-sale tour (#1177).
-// Product and sale come from the business's records created since the tour
-// (re)started; ReportSeen and Skipped are the person's own choices.
+// Product and sale come from the business's own records: any product, and
+// only a completed (fulfilled) sale, since an open or cancelled order is not
+// a sale. ReportSeen and Skipped are the person's own choices.
 type FirstSaleTour struct {
 	Started     bool // a row exists: the person has acted on the tour
 	Skipped     bool
@@ -40,16 +41,14 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 	var t FirstSaleTour
 	err := r.db.QueryRow(ctx, `
 		WITH s AS (
-			SELECT started_at, skipped_at, report_seen_at
+			SELECT skipped_at, report_seen_at
 			FROM first_sale_tour WHERE workspace_id = $1 AND user_id = $2
 		)
 		SELECT
 			EXISTS (SELECT 1 FROM s),
 			COALESCE((SELECT skipped_at IS NOT NULL FROM s), false),
-			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1
-			        AND p.created_at >= COALESCE((SELECT started_at FROM s), 'epoch')),
-			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1
-			        AND o.created_at >= COALESCE((SELECT started_at FROM s), 'epoch')),
+			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1),
+			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'),
 			COALESCE((SELECT report_seen_at IS NOT NULL FROM s), false),
 			COALESCE((SELECT created_at > NOW() - interval '30 days' FROM workspaces WHERE id = $1), false)
 	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.HasSale, &t.ReportSeen, &t.NewBusiness)
@@ -80,14 +79,6 @@ func (r *FirstSaleTourRepository) Resume(ctx context.Context, workspaceID, userI
 	return r.exec(ctx, "resume", `
 		UPDATE first_sale_tour SET skipped_at = NULL
 		WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-}
-
-// Replay starts again from step 1: only what is created from now counts.
-func (r *FirstSaleTourRepository) Replay(ctx context.Context, workspaceID, userID int) error {
-	return r.exec(ctx, "replay", `
-		INSERT INTO first_sale_tour (workspace_id, user_id, started_at) VALUES ($1, $2, NOW())
-		ON CONFLICT (workspace_id, user_id) DO UPDATE
-		SET started_at = NOW(), skipped_at = NULL, report_seen_at = NULL`, workspaceID, userID)
 }
 
 // MarkReportSeen records that the person opened their sales after the sale.

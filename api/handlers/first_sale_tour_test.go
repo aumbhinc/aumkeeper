@@ -33,7 +33,7 @@ func TestFirstSaleTourView(t *testing.T) {
 		{"report seen before any sale does not count", repository.FirstSaleTour{NewBusiness: true, HasProduct: true, ReportSeen: true}, false, "active", 1, 1},
 		{"all three", repository.FirstSaleTour{Started: true, NewBusiness: true, HasProduct: true, HasSale: true, ReportSeen: true}, false, "done", 3, 0},
 		{"skipped keeps its place", repository.FirstSaleTour{Started: true, Skipped: true, HasProduct: true}, false, "skipped", 1, 1},
-		{"replayed older business shows", repository.FirstSaleTour{Started: true}, false, "active", 0, 0},
+		{"started older business shows", repository.FirstSaleTour{Started: true}, false, "active", 0, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

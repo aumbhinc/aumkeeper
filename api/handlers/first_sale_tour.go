@@ -12,7 +12,9 @@ import (
 const (
 	TourSkipPath   = "/dashboard/first-sale-tour/skip"
 	TourResumePath = "/dashboard/first-sale-tour/resume"
-	TourReplayPath = "/dashboard/first-sale-tour/replay"
+	// TourPracticePath is the sample shop: practice there touches no real
+	// products, stock or sales (review of #1187).
+	TourPracticePath = "/demo"
 	// TourReportPath notes that the owner went to look at their sale, then
 	// opens the sales list.
 	TourReportPath = "/dashboard/first-sale-tour/report"
@@ -43,8 +45,6 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		err = h.Tours.Skip(r.Context(), ws, user)
 	case TourResumePath:
 		err = h.Tours.Resume(r.Context(), ws, user)
-	case TourReplayPath:
-		err = h.Tours.Replay(r.Context(), ws, user)
 	case TourReportPath:
 		// Only counts once there is a sale to look at; otherwise just go
 		// to the sales list.
@@ -77,10 +77,10 @@ func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
 			Hint: "Add one thing you sell, with its price and how many you have."},
 		{Label: "Ring up a sale", Href: "/addorder", Done: t.HasSale,
 			Hint: "Pick your product and place the sale, just like at the counter."},
-		{Label: "See your sale in today's sales", Done: t.HasSale && t.ReportSeen,
-			Hint: "Your sale shows up in your sales list and in today's total."},
+		{Label: "See your sale in your sales list", Done: t.HasSale && t.ReportSeen,
+			Hint: "Every completed sale shows up there, with its date and total."},
 	}
-	v := &render.FirstSaleTourView{Steps: steps, SkipPath: TourSkipPath, ResumePath: TourResumePath, ReplayPath: TourReplayPath, ReportPath: TourReportPath}
+	v := &render.FirstSaleTourView{Steps: steps, SkipPath: TourSkipPath, ResumePath: TourResumePath, PracticePath: TourPracticePath, ReportPath: TourReportPath}
 	for i := range steps {
 		if steps[i].Done {
 			v.Done++

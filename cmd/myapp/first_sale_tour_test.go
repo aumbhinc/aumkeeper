@@ -101,7 +101,7 @@ func TestFirstSaleTour(t *testing.T) {
 		t.Fatalf("skip: %d, want 303", rec.Code)
 	}
 	body = view(alice)
-	has("skipped", body, "You skipped this", "Resume", "Start over", "1 of 3")
+	has("skipped", body, "You skipped this", "Resume", "Practice with a sample shop", "1 of 3")
 	lacks("skipped", body, "Skip for now")
 	// Skipping is Alice's own choice: Bob still sees the tour.
 	has("bob after alice skipped", view(bob), title, "Skip for now")
@@ -110,17 +110,43 @@ func TestFirstSaleTour(t *testing.T) {
 	}
 	has("resumed", view(alice), title, "1 of 3")
 
-	// Ring up a sale: step 2 ticks, step 3 (see it in today's sales) is next.
+	// An open order is not a sale yet, and neither is a cancelled one
+	// (review of #1187): step 2 ticks only for a completed sale.
 	carl, err := customers.CreateCustomer(ctx, domain.Customer{WorkspaceID: ws, FirstName: "Carl", LastName: "Client", Email: "carl@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := orders.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: carl.ID,
-		Items: []domain.OrderItem{{ProductID: rice.ID, Quantity: 1}}}); err != nil {
-		t.Fatal(err)
+	sale := func() int {
+		t.Helper()
+		o, err := orders.CreateOrder(ctx, domain.Order{WorkspaceID: ws, CustomerID: carl.ID,
+			Items: []domain.OrderItem{{ProductID: rice.ID, Quantity: 1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.ID
 	}
+	setStatus := func(id int, status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE orders SET status = $2 WHERE id = $1`, id, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := sale()
+	has("open order", view(alice), "1 of 3", "Ring up a sale")
+	cancelled := sale()
+	setStatus(cancelled, domain.OrderStatusCancelled)
+	has("cancelled order", view(alice), "1 of 3", "Ring up a sale")
+	// Looking at the sales list before a completed sale doesn't count.
+	if rec := act(alice, handlers.TourReportPath); rec.Code != http.StatusSeeOther {
+		t.Fatalf("early report: %d, want 303", rec.Code)
+	}
+	if a, err := tours.Get(ctx, ws, alice.User.ID); err != nil || a.ReportSeen || a.HasSale {
+		t.Fatalf("report before a completed sale = %+v, %v; want nothing counted", a, err)
+	}
+	// Complete the sale: step 2 ticks, step 3 (see it in the sales list) is next.
+	setStatus(open, domain.OrderStatusFulfilled)
 	body = view(alice)
-	has("after sale", body, "2 of 3", "See your sale in today", "Show me")
+	has("after sale", body, "2 of 3", "See your sale in your sales list", "Show me")
 	has("bob after alice's sale", view(bob), "0 of 3")
 
 	// Opening the sales list finishes the tour and goes to /orders.
@@ -129,14 +155,8 @@ func TestFirstSaleTour(t *testing.T) {
 		t.Fatalf("report: %d to %q, want 303 to /orders", rec.Code, rec.Header().Get("Location"))
 	}
 	body = view(alice)
-	has("done", body, "You made your first sale", "Replay the tour", "3 of 3")
-	lacks("done", body, "Skip for now")
-
-	// Replay starts again from step 1: earlier records no longer count.
-	if rec := act(alice, handlers.TourReplayPath); rec.Code != http.StatusSeeOther {
-		t.Fatalf("replay: %d, want 303", rec.Code)
-	}
-	has("replayed", view(alice), title, "0 of 3", "Add your first product")
+	has("done", body, "You made your first sale", "Practice with a sample shop", `href="/demo"`, "3 of 3")
+	lacks("done", body, "Skip for now", "today's sales")
 
 	// Isolation at the data layer: one workspace's tour rows and records are
 	// invisible to another, even for the same user id.
@@ -144,8 +164,8 @@ func TestFirstSaleTour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Started || a.HasProduct || a.HasSale || a.ReportSeen {
-		t.Errorf("alice after replay = %+v, want started with nothing counted", a)
+	if !a.Started || !a.HasProduct || !a.HasSale || !a.ReportSeen {
+		t.Errorf("alice when done = %+v, want every step counted", a)
 	}
 	crossed, err := tours.Get(ctx, bob.Workspace.ID, alice.User.ID)
 	if err != nil {
@@ -156,7 +176,7 @@ func TestFirstSaleTour(t *testing.T) {
 	}
 	var rows int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM first_sale_tour WHERE workspace_id = $1
-		AND (skipped_at IS NOT NULL OR report_seen_at IS NOT NULL OR started_at > 'epoch')`, bob.Workspace.ID).Scan(&rows); err != nil {
+		AND (skipped_at IS NOT NULL OR report_seen_at IS NOT NULL)`, bob.Workspace.ID).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 0 {

@@ -631,7 +631,7 @@ type FirstSaleTourView struct {
 	Done    int
 	Percent int
 
-	SkipPath, ResumePath, ReplayPath, ReportPath string
+	SkipPath, ResumePath, PracticePath, ReportPath string
 }
 
 // MailApp is a webmail link: "Open Gmail".
