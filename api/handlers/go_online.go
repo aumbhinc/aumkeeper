@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/httpsec"
@@ -20,7 +21,7 @@ import (
 )
 
 // The Go Online flow (#1204): after the one-question setup, the owner takes
-// a product photo, checks what Aum drafted and taps Go Online. AumKeeper
+// a product photo, checks what Aum drafted and taps Go online. AumKeeper
 // then creates the store and its web address and puts the item live as a
 // showcase item customers can ask about (#1202). Prices, stock, pickup and
 // branding wait on the Later list; purchases stay off until those are set.
@@ -50,7 +51,8 @@ type goOnlineView struct {
 	Description  string
 	Category     string
 	Price        string
-	Drafted      bool // Aum filled in the details
+	Version      string // repository.GoOnlineReviewVersion the form shows
+	Drafted      bool   // Aum filled in the details
 	PhotoVersion int64
 	Error        string
 	Errors       map[string]string
@@ -101,7 +103,7 @@ func (h *GoOnlineHandler) render(w http.ResponseWriter, status int, page string,
 
 // takePhoto saves the photo as a draft product with what Aum read from it,
 // then shows the review step. The product is a draft, so it is not for
-// sale or online until the owner taps Go Online.
+// sale or online until the owner taps Go online.
 func (h *GoOnlineHandler) takePhoto(w http.ResponseWriter, r *http.Request, acct domain.Account, view goOnlineView) {
 	data, reason := readUploadedImage(w, r)
 	if reason != "" {
@@ -193,17 +195,24 @@ func photoVersion(p domain.Product) int64 {
 }
 
 func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, view goOnlineView) {
-	p, ok := h.draftProduct(r, r.URL.Query().Get("id"))
+	raw := r.URL.Query().Get("id")
+	// Read the version before the product: a change in between is then
+	// caught when the form is sent.
+	version, err := h.reviewVersion(r, raw)
+	if err != nil {
+		log.Printf("go online: review version workspace=%d: %v", workspaceID(r), err)
+	}
+	p, ok := h.draftProduct(r, raw)
 	if !ok {
 		http.Redirect(w, r, GoOnlinePhotoPath, http.StatusSeeOther)
 		return
 	}
 	if p.Status != domain.ProductStatusDraft {
-		http.Redirect(w, r, GoOnlineLivePath, http.StatusSeeOther)
+		h.alreadyDone(w, r)
 		return
 	}
 	view.ProductID, view.Name, view.Description, view.Category = p.ID, p.Name, p.Description, p.Category
-	view.PhotoVersion = photoVersion(p)
+	view.PhotoVersion, view.Version = photoVersion(p), version
 	view.Drafted = r.URL.Query().Get("aum") == "1"
 	if price := r.URL.Query().Get("price"); price != "" {
 		if _, ok := parseMoney(price); ok {
@@ -213,9 +222,60 @@ func (h *GoOnlineHandler) showReview(w http.ResponseWriter, r *http.Request, vie
 	h.render(w, http.StatusOK, "go_online_review.html", view)
 }
 
+// reviewVersion is "" with no error for an id that names no product here.
+func (h *GoOnlineHandler) reviewVersion(r *http.Request, raw string) (string, error) {
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return "", nil
+	}
+	v, err := repository.GoOnlineReviewVersion(r.Context(), h.DB, workspaceID(r), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+// alreadyDone answers a review page or form for an item that is no longer a
+// draft, without writing anything: a double tap lands on the live page, and
+// a store the owner has since closed stays closed.
+func (h *GoOnlineHandler) alreadyDone(w http.ResponseWriter, r *http.Request) {
+	store, err := repository.OwnerStorefront(r.Context(), h.DB, workspaceID(r))
+	if err == nil && store.Enabled {
+		http.Redirect(w, r, GoOnlineLivePath, http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/online-store", http.StatusSeeOther)
+}
+
+// outdated shows the current details again, so that only a new tap on what
+// the owner now sees can publish.
+func (h *GoOnlineHandler) outdated(w http.ResponseWriter, r *http.Request, view goOnlineView) {
+	raw := strconv.Itoa(view.ProductID)
+	version, err := h.reviewVersion(r, raw)
+	if err != nil {
+		log.Printf("go online: review version workspace=%d: %v", workspaceID(r), err)
+	}
+	p, ok := h.draftProduct(r, raw)
+	if !ok {
+		http.Redirect(w, r, GoOnlinePhotoPath, http.StatusSeeOther)
+		return
+	}
+	if p.Status != domain.ProductStatusDraft {
+		h.alreadyDone(w, r)
+		return
+	}
+	view.Name, view.Description, view.Category, view.Price = p.Name, p.Description, p.Category, ""
+	if p.Price > 0 {
+		view.Price = strconv.FormatFloat(p.Price, 'f', 2, 64)
+	}
+	view.PhotoVersion, view.Version, view.Errors = photoVersion(p), version, nil
+	view.Error = "Your product or store changed after this page was opened, so nothing was saved. Check the details and tap Go online again."
+	h.render(w, http.StatusConflict, "go_online_review.html", view)
+}
+
 // goOnline saves the reviewed details, makes the product active and
 // published as a showcase item, creates the store if there is none and
-// puts it live.
+// puts it live, all or nothing (repository.PublishReviewedItem).
 func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct domain.Account, view goOnlineView) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
@@ -227,7 +287,12 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		http.Redirect(w, r, GoOnlinePhotoPath, http.StatusSeeOther)
 		return
 	}
+	if p.Status != domain.ProductStatusDraft {
+		h.alreadyDone(w, r)
+		return
+	}
 	view.ProductID, view.PhotoVersion = p.ID, photoVersion(p)
+	view.Version = r.PostForm.Get("version")
 	view.Name = strings.Join(strings.Fields(r.PostForm.Get("name")), " ")
 	view.Description = strings.TrimSpace(r.PostForm.Get("description"))
 	view.Category = strings.Join(strings.Fields(r.PostForm.Get("category")), " ")
@@ -248,67 +313,64 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 
-	if p.Status == domain.ProductStatusDraft {
-		edit := services.ProductEdit{
-			SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
-			Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
-			Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
-			ReorderLevel: p.ReorderLevel,
-		}
-		if _, err := h.Products.UpdateProduct(r.Context(), p.WorkspaceID, p.ID, edit, p.UpdatedAt, acct.User, true); err != nil {
-			var invalid services.ProductErrors
-			if errors.As(err, &invalid) {
-				for k, v := range invalid {
-					view.Errors[k] = v
-				}
-				h.render(w, http.StatusUnprocessableEntity, "go_online_review.html", view)
-				return
+	ws := acct.Workspace.ID
+	edit := services.ProductEdit{
+		SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
+		Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
+		Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
+		ReorderLevel: p.ReorderLevel,
+	}
+	edited, changes, err := services.PrepareEdit(p, edit)
+	if err != nil {
+		var invalid services.ProductErrors
+		if errors.As(err, &invalid) {
+			for k, v := range invalid {
+				view.Errors[k] = v
 			}
-			log.Printf("❌ go online: update product workspace=%d product=%d: %v", p.WorkspaceID, p.ID, err)
-			view.Error = "We couldn't save the product just now. Please try again."
-			h.render(w, http.StatusServiceUnavailable, "go_online_review.html", view)
+			h.render(w, http.StatusUnprocessableEntity, "go_online_review.html", view)
 			return
 		}
-	}
-
-	ws := acct.Workspace.ID
-	// A showcase item: customers see it and can ask about it (#1202).
-	// Buying waits until the owner adds pickup and stock from the Later list.
-	pub := repository.OnlinePublishing{Published: true, PriceCents: domain.Cents(dollars), Inquiry: true}
-	if err := repository.SaveOnlinePublishing(r.Context(), h.DB, ws, p.ID, pub); err != nil {
-		log.Printf("❌ go online: publish product workspace=%d product=%d: %v", ws, p.ID, err)
-		view.Error = "Your product is saved, but we couldn't put it online. Please tap Go Online again."
+		log.Printf("❌ go online: prepare product workspace=%d product=%d: %v", ws, p.ID, err)
+		view.Error = "We couldn't save the product just now. Please try again."
 		h.render(w, http.StatusServiceUnavailable, "go_online_review.html", view)
 		return
 	}
-	if err := h.ensureLiveStore(r.Context(), acct); err != nil {
-		log.Printf("❌ go online: store live workspace=%d: %v", ws, err)
-		view.Error = "Your product is saved, but we couldn't open your store. Please tap Go Online again."
+	beginner, ok := h.DB.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		http.Error(w, "Going online is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+		return
+	}
+	err = repository.PublishReviewedItem(r.Context(), beginner, ws, repository.ReviewedItem{
+		Product: edited, ReadAt: p.UpdatedAt, Version: view.Version, Changes: changes,
+	}, acct.User)
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, repository.ErrNotDraftAnymore):
+		h.alreadyDone(w, r)
+		return
+	case errors.Is(err, repository.ErrReviewOutdated):
+		h.outdated(w, r, view)
+		return
+	case errors.As(err, &pgErr) && pgErr.Code == "23514":
+		log.Printf("go online refused workspace=%d constraint=%s", ws, pgErr.ConstraintName)
+		view.Error = "This business can't go online yet. Contact support."
+		h.render(w, http.StatusConflict, "go_online_review.html", view)
+		return
+	case err != nil:
+		log.Printf("❌ go online: publish workspace=%d product=%d: %v", ws, p.ID, err)
+		view.Error = "We couldn't put your store online just now. Please tap Go online again."
 		h.render(w, http.StatusServiceUnavailable, "go_online_review.html", view)
 		return
 	}
-	if err := repository.RecordOnboardingStep(r.Context(), h.DB, ws, acct.User.ID, repository.OnboardingWentOnline); err != nil {
+	// The store is live now: record the step even if a second tap has
+	// already cancelled this request.
+	if err := repository.RecordOnboardingStep(context.WithoutCancel(r.Context()), h.DB, ws, acct.User.ID, repository.OnboardingWentOnline); err != nil {
 		log.Printf("go online: funnel online step workspace=%d: %v", ws, err)
 	}
 	log.Printf("growth_event=went_online workspace_id=%d", ws)
 	http.Redirect(w, r, GoOnlineLivePath, http.StatusSeeOther)
-}
-
-// ensureLiveStore creates the store with an address made from the
-// business name (adding -2, -3 … when taken) and puts it live. A store
-// that already exists keeps its details; only its visibility changes.
-func (h *GoOnlineHandler) ensureLiveStore(ctx context.Context, acct domain.Account) error {
-	ws := acct.Workspace.ID
-	if _, err := repository.OwnerStorefront(ctx, h.DB, ws); errors.Is(err, pgx.ErrNoRows) {
-		name := strings.TrimSpace(acct.Workspace.Name)
-		store := repository.Storefront{WorkspaceID: ws, DisplayName: name, Slug: storeSlugFor(name)}
-		if err := saveSetupStore(ctx, h.DB, store); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	return repository.SetStorefrontLive(ctx, h.DB, ws, true)
 }
 
 func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view goOnlineView) {

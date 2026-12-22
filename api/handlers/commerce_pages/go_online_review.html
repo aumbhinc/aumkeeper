@@ -26,6 +26,7 @@
 
     <form method="post" action="/start/review" class="commerce-card commerce-stack">
         <input type="hidden" name="id" value="{{ .ProductID }}">
+        <input type="hidden" name="version" value="{{ .Version }}">
         {{ if .PhotoVersion }}<img class="go-photo" src="/products/{{ .ProductID }}/image?v={{ .PhotoVersion }}" alt="Your product photo">{{ end }}
         <label class="commerce-field">
             <span>Product name</span>
@@ -48,7 +49,7 @@
             {{ with index .Errors "price" }}<span class="commerce-error">{{ . }}</span>{{ end }}
         </label>
         <p class="commerce-muted">Customers can see this item and ask you about it. Online buying turns on later, once you add pickup details and stock.</p>
-        <button class="commerce-button go-live">Go Online</button>
+        <button class="commerce-button go-live">Go online</button>
     </form>
 </main>
 </body>

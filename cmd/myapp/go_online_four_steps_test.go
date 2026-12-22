@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +41,7 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	t.Setenv("STOREFRONT_ORDERS_ENABLED", "true")
 	t.Setenv("CHECKOUT_SIGNING_KEY", strings.Repeat("q", 32))
 	ctx := context.Background()
-	pool := isolatedPool(t, ctx, dbURL, "e2e_go_online")
+	pool := isolatedPool(t, ctx, dbURL, "e2e_go_online_four_steps")
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +106,11 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {productID}, "name": {"Honey cake"}, "price": {"abc"}}); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("Go Online with a bad price: %d, want 422", rec.Code)
 	}
-	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath,
-		url.Values{"id": {productID}, "name": {"Honey cake"}, "description": {"Baked this morning."}, "category": {"Bakery"}},
-		handlers.GoOnlineLivePath, "", "")
+	reviewed := url.Values{"id": {productID}, "version": {formVersion(t, owner.page(review))},
+		"name": {"Honey cake"}, "description": {"Baked this morning."}, "category": {"Bakery"}}
+	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, handlers.GoOnlineLivePath, "", "")
+	// A double tap lands on the live page too, not on an error.
+	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, handlers.GoOnlineLivePath, "", "")
 
 	var slug string
 	var live, published, inquiry, timeZoneSet bool
@@ -118,7 +122,7 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if slug != "lotus-bakery" || !live || status != "active" || !published || !inquiry || price != 0 || timeZoneSet {
-		t.Fatalf("after Go Online: slug=%q live=%t status=%q published=%t inquiry=%t price=%v tz=%t", slug, live, status, published, inquiry, price, timeZoneSet)
+		t.Fatalf("after Go online: slug=%q live=%t status=%q published=%t inquiry=%t price=%v tz=%t", slug, live, status, published, inquiry, price, timeZoneSet)
 	}
 
 	done := owner.page(handlers.GoOnlineLivePath)
@@ -157,7 +161,8 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	// The same business name gets its own address.
 	review = uploadPhoto(t, other, handlers.GoOnlinePhotoPath)
 	u, _ = url.Parse(review)
-	other.expect(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {u.Query().Get("id")}, "name": {"Bread"}, "price": {"4.50"}}, handlers.GoOnlineLivePath, "", "")
+	other.expect(http.MethodPost, handlers.GoOnlineReviewPath, url.Values{"id": {u.Query().Get("id")}, "version": {formVersion(t, other.page(review))},
+		"name": {"Bread"}, "price": {"4.50"}}, handlers.GoOnlineLivePath, "", "")
 	var otherSlug string
 	if err := pool.QueryRow(ctx, `SELECT s.slug FROM storefronts s JOIN products p USING (workspace_id) WHERE p.id = $1`, u.Query().Get("id")).Scan(&otherSlug); err != nil || otherSlug != "lotus-bakery-2" {
 		t.Fatalf("second Lotus Bakery address %q (%v), want lotus-bakery-2", otherSlug, err)
@@ -168,6 +173,121 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	if err != nil || funnel.Created != 2 || funnel.PhotoTaken != 2 || funnel.WentOnline != 2 || funnel.WithinTarget != 2 {
 		t.Fatalf("go online funnel %+v (%v), want 2 at every step, both within 60 s", funnel, err)
 	}
+
+	// An old form changes nothing newer: the owner sets a price and pickup,
+	// then the first review form is sent again.
+	state := func(id string) string {
+		t.Helper()
+		var v string
+		if err := pool.QueryRow(ctx, `
+			SELECT concat_ws('|', p.name, p.status, p.online_published, p.online_price, p.online_pickup, p.online_inquiry, s.enabled)
+			FROM products p LEFT JOIN storefronts s ON s.workspace_id = p.workspace_id
+			WHERE p.id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	exec(`UPDATE products SET online_price = 12.50, online_pickup = TRUE, updated_at = now() WHERE id = $1`, productID)
+	newer := state(productID)
+	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, handlers.GoOnlineLivePath, "", "")
+	if got := state(productID); got != newer {
+		t.Fatalf("old form changed newer settings: %q, want %q", got, newer)
+	}
+	// Nor does it reopen a store the owner has closed.
+	exec(`UPDATE storefronts s SET enabled = FALSE, updated_at = now() FROM products p WHERE p.id = $1 AND s.workspace_id = p.workspace_id`, productID)
+	closed := state(productID)
+	owner.expect(http.MethodPost, handlers.GoOnlineReviewPath, reviewed, "/online-store", "", "")
+	owner.expect(http.MethodGet, handlers.GoOnlineReviewPath+"?id="+productID, nil, "/online-store", "", "")
+	if got := state(productID); got != closed {
+		t.Fatalf("old form reopened the store: %q, want %q", got, closed)
+	}
+
+	// A draft's review page that is older than a change to the store or the
+	// item saves nothing and shows the current details to tap again.
+	review = uploadPhoto(t, owner, handlers.GoOnlinePhotoPath)
+	u, _ = url.Parse(review)
+	second := u.Query().Get("id")
+	form := url.Values{"id": {second}, "version": {formVersion(t, owner.page(review))}, "name": {"Plum tart"}}
+	refused := func(why string) {
+		t.Helper()
+		before := state(second)
+		rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, form)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "nothing was saved") {
+			t.Fatalf("%s: %d, want 409 and the current details", why, rec.Code)
+		}
+		if got := state(second); got != before {
+			t.Fatalf("%s: saved %q, want %q", why, got, before)
+		}
+		form.Set("version", formVersion(t, rec.Body.String()))
+	}
+	exec(`UPDATE storefronts s SET updated_at = now() FROM products p WHERE p.id = $1 AND s.workspace_id = p.workspace_id`, second)
+	refused("store changed after review")
+	exec(`UPDATE products SET description = 'Edited elsewhere', updated_at = now() WHERE id = $1`, second)
+	refused("item changed after review")
+
+	// All or nothing: when the store can't be switched on, the item stays a
+	// draft, and the same form works once the fault is gone.
+	exec(`CREATE FUNCTION fail_go_live() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault'; END $$`)
+	exec(`CREATE TRIGGER fail_go_live BEFORE UPDATE ON storefronts FOR EACH ROW WHEN (NEW.enabled) EXECUTE FUNCTION fail_go_live()`)
+	before := state(second)
+	if rec := owner.do(http.MethodPost, handlers.GoOnlineReviewPath, form); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("go online with a failing store: %d, want 503", rec.Code)
+	}
+	if got := state(second); got != before {
+		t.Fatalf("a failed go online left %q, want %q", got, before)
+	}
+	exec(`DROP TRIGGER fail_go_live ON storefronts`)
+
+	// Two taps at once: one publishes, both land on the live page.
+	results := make(chan string, 2)
+	for range 2 {
+		tap := &browser{t: t, app: app, cookies: maps.Clone(owner.cookies)}
+		go func() {
+			rec := tap.do(http.MethodPost, handlers.GoOnlineReviewPath, form)
+			results <- fmt.Sprintf("%d %s", rec.Code, rec.Header().Get("Location"))
+		}()
+	}
+	for range 2 {
+		if got, want := <-results, "303 "+handlers.GoOnlineLivePath; got != want {
+			t.Fatalf("double tap: %q, want %q", got, want)
+		}
+	}
+	var activations int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM product_events WHERE product_id = $1 AND summary LIKE 'Status %'`, second).Scan(&activations); err != nil || activations != 1 {
+		t.Fatalf("activations after a double tap: %d (%v), want 1", activations, err)
+	}
+
+	// Without a used sign-in link the time is unknown: stored as NULL, and
+	// not counted as within 60 seconds or in the median.
+	unknown := newAccount(t, ctx, pool, "no-link@example.test")
+	if err := repository.RecordOnboardingStep(ctx, pool, unknown.Workspace.ID, unknown.User.ID, repository.OnboardingWentOnline); err != nil {
+		t.Fatal(err)
+	}
+	var timed bool
+	if err := pool.QueryRow(ctx, `SELECT seconds_from_signin IS NOT NULL FROM growth_conversion_events
+		WHERE workspace_id = $1 AND event_type = 'went_online'`, unknown.Workspace.ID).Scan(&timed); err != nil || timed {
+		t.Fatalf("time without a sign-in link: recorded=%t (%v), want NULL", timed, err)
+	}
+	funnel, err = repository.OnboardingFunnelSince(ctx, pool, 30)
+	if err != nil || funnel.WentOnline != 3 || funnel.Timed != 2 || funnel.WithinTarget != 2 {
+		t.Fatalf("go online funnel %+v (%v), want 3 online, 2 timed, 2 within 60 s", funnel, err)
+	}
+}
+
+// formVersion reads the reviewed version the review form sends back.
+func formVersion(t *testing.T, page string) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="version" value="([^"]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("review form has no version")
+	}
+	return m[1]
 }
 
 // uploadPhoto posts a small PNG as the "image" field and returns where the

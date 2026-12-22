@@ -469,11 +469,11 @@ func funnelTable(f growth.Funnel) string {
 // sign-in link. Businesses that stop before a step are the abandonment.
 func goOnlineTable(f repository.OnboardingFunnel) string {
 	median := "—"
-	if f.WentOnline > 0 {
+	if f.Timed > 0 {
 		median = fmt.Sprintf("%d s", f.MedianSecondsOnline)
 	}
 	return fmt.Sprintf(`<h2>Go Online</h2>
-  <p>Businesses set up in the last %d days. Times run from the sign-in link to the Go Online tap.</p>
+  <p>Businesses set up in the last %d days. Times run from the sign-in link to the Go online tap.</p>
   <div class="scroll"><table>
   <thead><tr><th scope="col">Step</th><th scope="col">Businesses</th></tr></thead><tbody>
   <tr><td>Named the business</td><td>%d</td></tr>

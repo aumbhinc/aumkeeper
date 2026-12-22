@@ -112,40 +112,8 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 	if err := tx.QueryRow(ctx, `SELECT name FROM workspaces WHERE id=$1 FOR UPDATE`, workspaceID).Scan(&name); err != nil {
 		return res, err
 	}
-	err = tx.QueryRow(ctx, `SELECT slug FROM storefronts WHERE workspace_id=$1 FOR UPDATE`, workspaceID).Scan(&res.Slug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		name = strings.TrimSpace(name)
-		if r := []rune(name); len(r) > 120 {
-			name = string(r[:120])
-		}
-		for _, slug := range slugCandidates(SlugFromName(name), workspaceID) {
-			// ON CONFLICT handles current addresses. A retired address
-			// collides in the AFTER trigger instead (migration 000049).
-			// Use a savepoint so that error only rolls back this attempt.
-			var tag pgconn.CommandTag
-			err := pgx.BeginFunc(ctx, tx, func(attempt pgx.Tx) error {
-				var insertErr error
-				tag, insertErr = attempt.Exec(ctx, `
-					INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
-					VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, slug, name)
-				return insertErr
-			})
-			if err != nil {
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "storefront_slug_claims_pkey" {
-					continue
-				}
-				return res, err
-			}
-			if tag.RowsAffected() == 1 {
-				res.Slug, res.Created = slug, true
-				break
-			}
-		}
-		if res.Slug == "" {
-			return res, ErrNoFreeStoreAddress
-		}
-	} else if err != nil {
+	res.Slug, res.Created, err = ensureStorefront(ctx, tx, workspaceID, name)
+	if err != nil {
 		return res, err
 	}
 
@@ -170,6 +138,47 @@ func GoOnline(ctx context.Context, db txBeginner, workspaceID int) (GoOnlineResu
 		return res, err
 	}
 	return res, tx.Commit(ctx)
+}
+
+// ensureStorefront returns the workspace's store address, creating the
+// store, still hidden, from the business name when there is none. It runs
+// inside the caller's transaction, which must hold the workspace's row lock.
+func ensureStorefront(ctx context.Context, tx pgx.Tx, workspaceID int, name string) (slug string, created bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT slug FROM storefronts WHERE workspace_id=$1 FOR UPDATE`, workspaceID).Scan(&slug)
+	if err == nil {
+		return slug, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > 120 {
+		name = string(r[:120])
+	}
+	for _, candidate := range slugCandidates(SlugFromName(name), workspaceID) {
+		// ON CONFLICT handles current addresses. A retired address
+		// collides in the AFTER trigger instead (migration 000049).
+		// Use a savepoint so that error only rolls back this attempt.
+		var tag pgconn.CommandTag
+		err := pgx.BeginFunc(ctx, tx, func(attempt pgx.Tx) error {
+			var insertErr error
+			tag, insertErr = attempt.Exec(ctx, `
+				INSERT INTO storefronts (workspace_id, slug, display_name, enabled)
+				VALUES ($1,$2,$3,FALSE) ON CONFLICT DO NOTHING`, workspaceID, candidate, name)
+			return insertErr
+		})
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "storefront_slug_claims_pkey" {
+				continue
+			}
+			return "", false, err
+		}
+		if tag.RowsAffected() == 1 {
+			return candidate, true, nil
+		}
+	}
+	return "", false, ErrNoFreeStoreAddress
 }
 
 // PublicProductByID is one product of an enabled store, for its own page
