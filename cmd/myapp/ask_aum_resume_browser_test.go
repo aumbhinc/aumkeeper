@@ -4,7 +4,8 @@ package main
 // person moves to another page, never shows it to another account on the
 // same device, forgets it on sign-out or Clear, and hands a public-page
 // conversation into the signed-in one only after a sign-in started from
-// that browser. It drives the real ask-aum.js against stand-in pages, so it
+// that browser, on the page that sign-in lands on. Store devices (staff PIN
+// sessions, no scope) keep nothing. It drives the real ask-aum.js against stand-in pages, so it
 // needs Chrome but no database or model.
 
 import (
@@ -55,6 +56,23 @@ func resumeStandIn(t *testing.T) *httptest.Server {
 <script src="/static/js/ask-aum.js" data-mode="public" data-endpoint="/answer"></script>`)
 	})
 	mux.HandleFunc("POST /auth/start", func(w http.ResponseWriter, r *http.Request) { page(w, "<h1>Check your email</h1>") })
+	// The page a sign-in link opens (public, like auth_verify.html): sending
+	// it signs in and lands on the page in "to", or shows an error page.
+	mux.HandleFunc("GET /verify", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<form method="post" action="/auth/verify"><input type="hidden" name="to" value="`+r.URL.Query().Get("to")+`"><button id="continue">Continue</button></form>
+<script src="/static/js/ask-aum.js" data-mode="public" data-endpoint="/answer"></script>`)
+	})
+	mux.HandleFunc("POST /auth/verify", func(w http.ResponseWriter, r *http.Request) {
+		if to := r.FormValue("to"); strings.HasPrefix(to, "/ws/") {
+			http.Redirect(w, r, to, http.StatusSeeOther)
+			return
+		}
+		page(w, `<h1>Unable to sign in</h1><script src="/static/js/ask-aum.js" data-mode="public" data-endpoint="/answer"></script>`)
+	})
+	// A store device page: staff PIN sessions render Aum with no scope.
+	mux.HandleFunc("GET /store", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<p>My Day</p><script src="/static/js/ask-aum.js" data-mode="workspace" data-endpoint="/answer" data-scope=""></script>`)
+	})
 	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) { page(w, "<h1>Signed out</h1>") })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -110,6 +128,15 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		t.Helper()
 		run(t, chromedp.Evaluate(`document.getElementById("`+id+`").closest("form").requestSubmit(); true`, nil))
 		if err := waitTrue(bctx, `document.querySelector("h1")?.textContent === "`+wait+`"`, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// signIn opens the sign-in link page and continues, landing on "to".
+	signIn := func(t *testing.T, to string) {
+		t.Helper()
+		visit(t, "/verify?to="+to)
+		run(t, chromedp.Evaluate(`document.getElementById("continue").closest("form").requestSubmit(); true`, nil))
+		if err := waitTrue(bctx, `location.pathname === "`+to+`" && !!document.querySelector("aum-guide")?.shadowRoot?.getElementById("open")`, 10*time.Second); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -179,7 +206,7 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		visit(t, "/pub")
 		ask(t, "what does it cost")
 		submit(t, "signin", "Check your email")
-		visit(t, "/ws/w2u9")
+		signIn(t, "/ws/w2u9")
 		got := logText(t)
 		if !strings.Contains(got, "what does it cost") || !strings.Contains(got, "signed in now") {
 			t.Fatalf("after signing in the conversation shows %q", got)
@@ -220,6 +247,60 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		visit(t, "/ws/w4u4")
 		if got := logText(t); got != "" {
 			t.Fatalf("a public conversation reached a signed-in page without a sign-in: %q", got)
+		}
+	})
+
+	t.Run("an account that was already signed in doesn't take a handoff", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "is my data safe")
+		submit(t, "signin", "Check your email") // A starts a sign-in and leaves it
+		// B, already signed in, opens a workspace page (no sign-in landed here).
+		visit(t, "/ws/w7u7")
+		if got := logText(t); got != "" {
+			t.Fatalf("an already-signed-in account shows A's conversation: %q", got)
+		}
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("the handoff must be deleted unused: %s", keys)
+		}
+	})
+
+	t.Run("a failed sign-in link doesn't let the next page take a handoff", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "can I import products")
+		submit(t, "signin", "Check your email")
+		visit(t, "/verify?to=bad")
+		submit(t, "continue", "Unable to sign in")
+		visit(t, "/ws/w7u7") // the device's usual, already signed-in account
+		if got := logText(t); got != "" {
+			t.Fatalf("after a failed sign-in another account shows %q", got)
+		}
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("the handoff must be deleted unused: %s", keys)
+		}
+	})
+
+	t.Run("staff on a store device keep nothing and take no handoff", func(t *testing.T) {
+		reset(t)
+		visit(t, "/store") // staff member A
+		ask(t, "order for table four")
+		if keys := storedKeys(t); keys != "" {
+			t.Fatalf("a store device kept: %s", keys)
+		}
+		visit(t, "/store") // staff member B, same tab, no sign-out between
+		if got := logText(t); got != "" {
+			t.Fatalf("the next staff member sees %q", got)
+		}
+		// Even right after a sign-in mark, a store page adopts nothing.
+		run(t, chromedp.Evaluate(`localStorage.setItem("aum.chat.handoff", JSON.stringify({at: Date.now(), items: [{t: "visitor question", c: "me"}]}));
+			sessionStorage.setItem("aum.landing", String(Date.now())); true`, nil))
+		visit(t, "/store")
+		if got := logText(t); got != "" {
+			t.Fatalf("a store page adopted a handoff: %q", got)
+		}
+		if keys := storedKeys(t); keys != "" {
+			t.Fatalf("a store page must delete the handoff: %s", keys)
 		}
 	})
 

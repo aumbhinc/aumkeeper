@@ -132,13 +132,22 @@
   // drafts are never kept. A public-page conversation moves into the
   // signed-in one only when the sign-in was started from this browser in
   // the last 30 minutes, and only once (the email link may open a new tab,
-  // so that one copy waits in localStorage). Nothing new goes to the server.
+  // so that one copy waits in localStorage). It is adopted only on the page
+  // the sign-in lands on, in the tab that finished it (a one-time mark set
+  // when the sign-in link or code form is sent); any other workspace page,
+  // such as an account that was already signed in, deletes it unused.
+  // Store devices (staff PIN sessions) render no scope, so nothing is kept
+  // there and a store page adopts nothing. Nothing new goes to the server.
   const scope = /^w\d+u\d+$/.test(script?.dataset.scope || "") ? script.dataset.scope : "";
   const MEM = "aum.chat.";
   const HANDOFF = MEM + "handoff";
   const MAX_ITEMS = 40;
   const MAX_TEXT = 2000;
   const HANDOFF_MS = 30 * 60 * 1000;
+  // Set in this tab when the sign-in link or two-factor code is sent; the
+  // next page in the tab is the one the sign-in lands on.
+  const LANDING = "aum.landing";
+  const LANDING_MS = 2 * 60 * 1000;
   const memKey = mode === "workspace" ? (scope ? MEM + scope : "") : mode === "public" ? MEM + "public" : "";
   const tab = (() => {
     try {
@@ -175,6 +184,7 @@
     memory = [];
     try {
       for (const k of Object.keys(tab || {})) if (k.startsWith(MEM)) tab.removeItem(k);
+      tab?.removeItem(LANDING);
       disk?.removeItem(HANDOFF);
     } catch {}
   }
@@ -185,6 +195,17 @@
     const c = root.getElementById("clear");
     if (c) c.hidden = false;
   }
+  // Read and remove the landing mark on every page, so it is good for the
+  // one page that follows the sign-in and no other.
+  const landed = (() => {
+    try {
+      const at = Number(tab?.getItem(LANDING) || 0);
+      tab?.removeItem(LANDING);
+      return at > 0 && Date.now() >= at && Date.now() - at <= LANDING_MS;
+    } catch {
+      return false;
+    }
+  })();
   try {
     // A workspace page keeps only its own person's conversation in this tab.
     if (mode === "workspace" && tab) {
@@ -192,9 +213,12 @@
     }
     const h = JSON.parse(disk?.getItem(HANDOFF) || "null");
     if (h && (typeof h.at !== "number" || Date.now() - h.at > HANDOFF_MS || Date.now() < h.at)) disk.removeItem(HANDOFF);
-    else if (h && mode === "workspace" && scope) {
-      disk.removeItem(HANDOFF); // once, into this signed-in person's tab only
-      if (!memory.length) {
+    else if (h && mode === "workspace") {
+      // Once, and only into the account that just signed in, on the page its
+      // sign-in landed on. Any other workspace page (an account that was
+      // already signed in, a store device) deletes it unused.
+      disk.removeItem(HANDOFF);
+      if (landed && scope && !memory.length) {
         memory = readItems(JSON.stringify(h.items));
         if (memory.length) memory.push({ t: "You're signed in now. Ask about your business here.", c: "" });
         saveMemory();
@@ -208,6 +232,11 @@
     (e) => {
       const action = e.target?.getAttribute?.("action") || "";
       if (/\/(auth\/logout|store\/signout)$/.test(action)) forgetAll();
+      else if (/\/auth\/(verify|two-factor)$/.test(action) && mode === "public") {
+        try {
+          tab?.setItem(LANDING, String(Date.now()));
+        } catch {}
+      }
       else if (/\/auth\/start$/.test(action) && mode === "public") {
         // The newest sign-in started in this browser owns the handoff: one
         // started with no conversation removes an earlier person's copy.

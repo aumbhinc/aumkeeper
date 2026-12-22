@@ -1677,9 +1677,14 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
 		// data-scope keys the conversation Aum keeps in the tab (#904), as
-		// drafts are keyed (#547): one person in one business.
+		// drafts are keyed (#547): one person in one business. A store
+		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+		aumScope := data.Account.Scope
+		if data.Account.Store {
+			aumScope = ""
+		}
 		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=7" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(data.Account.Scope))
+			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)

@@ -111,12 +111,29 @@ func TestAumScope(t *testing.T) {
 		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: "w12u34"}, `data-scope="w12u34"`},
 		{"public", render.AccountBar{}, `data-scope=""`},
 		{"escaped", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: `"><b`}, `data-scope="&#34;&gt;&lt;b"`},
+		// A store device (staff PIN sessions) keeps no conversation.
+		{"store", render.AccountBar{Email: "", WorkspaceName: "Shop", Store: true, Scope: "w12s5"}, `data-scope=""`},
 	} {
 		rec := httptest.NewRecorder()
 		r.OK(rec, "home", &render.RenderData{Account: tc.account})
 		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
 			t.Errorf("%s: want %s", tc.name, tc.want)
 		}
+	}
+}
+
+// Staff who sign in with their PIN on a store device have no user id, so a
+// scope built from it ("w12u0") would be shared by every staff member on
+// that device. Each gets their own (#904, #547).
+func TestAccountBarScopeIsPerStaffOnStoreDevices(t *testing.T) {
+	ws := &domain.Workspace{ID: 12}
+	a := accountBar(domain.Account{Workspace: ws, StoreStaffID: 5, User: domain.User{FullName: "A"}})
+	b := accountBar(domain.Account{Workspace: ws, StoreStaffID: 6, User: domain.User{FullName: "B"}})
+	if a.Scope != "w12s5" || b.Scope != "w12s6" {
+		t.Fatalf("store staff scopes = %q, %q; want w12s5, w12s6", a.Scope, b.Scope)
+	}
+	if o := accountBar(domain.Account{Workspace: ws, User: domain.User{ID: 34, Email: "o@example.org"}}); o.Scope != "w12u34" {
+		t.Fatalf("owner scope = %q, want w12u34", o.Scope)
 	}
 }
 
