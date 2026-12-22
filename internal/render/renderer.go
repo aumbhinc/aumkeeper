@@ -662,6 +662,8 @@ type FirstSaleTourView struct {
 	Next    int
 	Done    int
 	Percent int
+	// Menu is set for restaurants: steps and notes use menu words (#1296).
+	Menu bool
 
 	SkipPath, ResumePath, PracticePath, ReportPath string
 }
