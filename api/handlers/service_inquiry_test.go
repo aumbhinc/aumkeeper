@@ -2,13 +2,18 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -181,5 +186,75 @@ func TestInquiryHandlerRefusesCrossSitePosts(t *testing.T) {
 	// No database is wired: 503 would mean the origin check came too late.
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("got %d", w.Code)
+	}
+}
+
+// recordingMailer keeps what it was asked to send; err makes every send fail.
+type recordingMailer struct {
+	sent []mail.Message
+	err  error
+}
+
+func (m *recordingMailer) Send(_ context.Context, msg mail.Message) error {
+	m.sent = append(m.sent, msg)
+	return m.err
+}
+
+// TestInquiryAlertEmail (privacy hold on #1221): the alert is a fixed
+// subject and a sign-in link to the inbox, with none of the customer's
+// details and no Reply-To, for email and phone-only requests alike.
+func TestInquiryAlertEmail(t *testing.T) {
+	m := composeInquiryAlert("owner@example.test", "https://aumkeeper.test")
+	if m.To != "owner@example.test" || m.ReplyTo != "" || m.Subject != "New quote request" {
+		t.Fatalf("to %q reply-to %q subject %q", m.To, m.ReplyTo, m.Subject)
+	}
+	for _, want := range []string{"Sign in", "https://aumkeeper.test/online-store/inquiries", "Nothing was ordered or charged"} {
+		if !strings.Contains(m.Body, want) {
+			t.Errorf("alert missing %q", want)
+		}
+	}
+}
+
+// TestInquiryAlertSend: the alert goes only to the address the recipient
+// lookup returns (the owner's verified sign-in email, tested against a
+// public contact in internal/repository); with no
+// verified owner email nothing is sent; a failed send is reported, and the
+// customer's details appear in neither the email nor the logs.
+func TestInquiryAlertSend(t *testing.T) {
+	customer := []string{"Ana Customer", "ana.customer@example.test", "555-010-0199", "cracked storefront window"}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+
+	owner := func(context.Context, int) (string, error) { return "owner@example.test", nil }
+	m := &recordingMailer{}
+	if !sendInquiryAlert(context.Background(), owner, m, "https://aumkeeper.test", 7, 41) {
+		t.Fatal("alert not sent to a verified owner")
+	}
+	if len(m.sent) != 1 || m.sent[0].To != "owner@example.test" || m.sent[0].ReplyTo != "" {
+		t.Fatalf("sent %+v", m.sent)
+	}
+	for _, msg := range m.sent {
+		for _, c := range customer {
+			if strings.Contains(msg.Subject+msg.Body+msg.ReplyTo, c) {
+				t.Errorf("alert carries customer detail %q", c)
+			}
+		}
+	}
+
+	none := func(context.Context, int) (string, error) { return "", nil }
+	m = &recordingMailer{}
+	if sendInquiryAlert(context.Background(), none, m, "", 7, 42) || len(m.sent) != 0 {
+		t.Fatalf("no verified owner email, but sent %+v", m.sent)
+	}
+
+	m = &recordingMailer{err: errors.New("smtp down")}
+	if sendInquiryAlert(context.Background(), owner, m, "", 7, 43) {
+		t.Fatal("failed send reported as sent")
+	}
+	for _, c := range append(customer, "owner@example.test") {
+		if strings.Contains(logs.String(), c) {
+			t.Errorf("logs carry %q", c)
+		}
 	}
 }

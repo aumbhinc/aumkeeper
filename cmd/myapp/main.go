@@ -617,7 +617,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		}
 		// Quote requests for services (#1192 WP06): no cart or pickup. The
 		// form is shown read-only when orders are off; POST needs them on.
-		inquiry := handlers.NewServiceInquiryHandler(pool, checkoutKey, ordersEnabled)
+		inquiry := handlers.NewServiceInquiryHandlerWithAlerts(pool, checkoutKey, ordersEnabled, mailer, baseURL)
 		shopMux.Handle("GET /shop/{slug}/ask", browse(inquiry))
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/ask", write(inquiry))
