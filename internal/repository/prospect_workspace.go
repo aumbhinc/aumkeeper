@@ -85,7 +85,9 @@ func CreateOrFindProspect(ctx context.Context, pool *pgxpool.Pool, admin string,
 	case found > 0 && !open:
 		return 0, false, ErrProspectClaimed
 	case found > 0:
-		return found, true, nil
+		// Commit: a legacy row found here has just been given its
+		// identity, and that must last.
+		return found, true, tx.Commit(ctx)
 	}
 	if id, err = createProspectTx(ctx, tx, admin, in, key); err != nil {
 		return 0, false, err

@@ -546,3 +546,26 @@ func TestPrepareProspectNotBlockedByUnrelatedLock(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// A legacy row reused by manual entry keeps its new identity, so a later
+// rename does not hide it from the draft.
+func TestLegacyReuseThenRename(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	d, _ := syntheticDraft(t, "17 Legacy Rename Way")
+	cleanProspects(t, pool, ctx, d)
+	old := insertUnkeyedProspect(t, pool, ctx, d.Name, d.Address)
+	id, reused, err := repository.CreateOrFindProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
+	if err != nil || !reused || id != old {
+		t.Fatalf("reuse: %d %v %v, want %d", id, reused, err, old)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces WHERE id=$1 AND prospect_key=$2`, old, d.Identity()); n != 1 {
+		t.Fatal("the reused legacy row did not keep its identity")
+	}
+	if err := repository.EditProspectInfo(ctx, pool, prospectAdmin, old, repository.ProspectInput{Name: "Renamed Legacy Shop", Address: "99 New Address", TimeZone: "America/Chicago"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d)
+	if err != nil || p.ID != old || !p.Resumed {
+		t.Fatalf("prepare after rename: %+v %v, want workspace %d", p, err, old)
+	}
+}
