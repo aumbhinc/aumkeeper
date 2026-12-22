@@ -106,6 +106,24 @@ func TestLoadReadsEachBusinessFromItsRecords(t *testing.T) {
 	exec(`INSERT INTO orders (workspace_id, number, customer_id, order_date, status, total, channel, created_at)
 		VALUES ($1, 1, $2, CURRENT_DATE, 'cancelled', 3, 'online_pickup', $3)`, cancelled, guest, now.Add(-30*time.Hour))
 
+	// An online order the owner marked ready: it waits for the customer to
+	// collect it, which is not the owner leaving an order waiting.
+	ready := business("success-ready@example.test", "Success Ready")
+	exec(`INSERT INTO products (workspace_id, sku, name, price, online_price, stock_quantity, status, online_published, online_pickup)
+		VALUES ($1, 'JAM', 'Jam', 6, 6, 5, 'active', true, true)`, ready)
+	exec(`INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address)
+		VALUES ($1, 'success-ready-test', 'Success Ready', true, '2 Side St')`, ready)
+	var buyer, readyOrder int64
+	if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id, first_name, email, status, price_level)
+		VALUES ($1, 'Guest', 'guest3@example.test', 'active', 'retail') RETURNING id`, ready).Scan(&buyer); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO orders (workspace_id, number, customer_id, order_date, status, total, channel, created_at)
+		VALUES ($1, 1, $2, CURRENT_DATE, 'open', 6, 'online_pickup', $3) RETURNING id`, ready, buyer, now.Add(-30*time.Hour)).Scan(&readyOrder); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO pickup_workflows (order_id, stage, ready_at) VALUES ($1, 'ready', $2)`, readyOrder, now.Add(-29*time.Hour))
+
 	// Signed up, nothing else.
 	empty := business("success-empty@example.test", "Success Empty")
 
@@ -129,6 +147,9 @@ func TestLoadReadsEachBusinessFromItsRecords(t *testing.T) {
 	if s.Stage != success.Online || s.PublishedCount != 1 || s.OrderableCount != 0 {
 		t.Errorf("service business: %+v", s)
 	}
+	if r := got[ready]; r.OrdersWaiting != 0 || r.OpenPickups != 1 || r.NeedsPerson {
+		t.Errorf("order marked ready, waiting for the customer: %+v", r.Signals)
+	}
 	q := got[quotes]
 	if q.Stage != success.Live || q.PublishedCount != 2 || q.InquiryCount != 2 || q.OrderableCount != 0 || q.Obstacle != "" {
 		t.Errorf("store with quote items: stage %v, %+v, obstacle %q", q.Stage, q.Signals, q.Obstacle)
@@ -149,5 +170,60 @@ func TestLoadReadsEachBusinessFromItsRecords(t *testing.T) {
 	}
 	if len(list) > 0 && !list[0].NeedsPerson {
 		t.Error("a business needing a person must come first")
+	}
+}
+
+// LoadAll reads past the newest Limit businesses, so a background check
+// never ignores older ones.
+func TestLoadAllReadsPastTheFirstPage(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := migrations.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// Limit+1 businesses created at the same moment: the page boundary
+	// falls inside equal timestamps, which the id breaks.
+	rows, err := tx.Query(ctx, `INSERT INTO workspaces (name, created_at)
+		SELECT 'Paging ' || g, now() - interval '400 days' FROM generate_series(1, $1) g RETURNING id`, success.Limit+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		want[id] = true
+	}
+	rows.Close()
+	all, err := success.LoadAll(ctx, tx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[int64]int{}
+	for _, c := range all {
+		seen[c.WorkspaceID]++
+	}
+	for id := range want {
+		if seen[id] != 1 {
+			t.Fatalf("workspace %d read %d times, want once", id, seen[id])
+		}
+	}
+	if _, truncated, err := success.Load(ctx, tx, time.Now()); err != nil || !truncated {
+		t.Fatalf("Load should still stop at one page: truncated=%v err=%v", truncated, err)
 	}
 }
