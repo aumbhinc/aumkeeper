@@ -33,7 +33,9 @@
     {{ end }}
 </div>
 {{ end }}
-<main class="commerce-page">
+{{/* data-aum-store marks a store's own page, whatever sections its owner
+     hides in Store Studio: the deploy smoke check looks for it (#1198). */}}
+<main class="commerce-page" data-aum-store="{{ .Store.Slug }}">
     <header class="commerce-shop-head">
         <div style="min-width:0;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px">
             {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
@@ -49,6 +51,7 @@
 
     <footer class="commerce-footer">
         {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+        {{ with .Store.AgeGate }}<p>For customers {{ . }} and over. ID is checked at pickup.</p>{{ end }}
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
         {{ if .OwnerEdit }}<p class="shop-owner-edit"><a class="commerce-button commerce-secondary" href="/online-store/design">Edit my website</a></p>{{ end }}
     </footer>

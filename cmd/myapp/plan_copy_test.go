@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -65,9 +66,11 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 	pages := planCopySurfaces(t)
 
 	gone := []string{"$169", "first year", "free trial", "start free trial", "paused until you subscribe"}
-	priceForm := regexp.MustCompile(`\$[\d,.]+/(month|week)`)
+	priceForm := regexp.MustCompile(`\$[\d,.]+/(month|week)( per location)?`)
 	typedAmount := regexp.MustCompile(`\$69\b|\$690\b`)
 	allowed := map[string]bool{domain.IntelligentPrice(): true, domain.SpecialistPrice(): true}
+	spec, _ := domain.PlanByKey(domain.PlanSpecialist)
+	specialistRate := fmt.Sprintf("$%d/%s", spec.Rate.UnitCents/100, spec.Rate.Interval) // "$690/week"
 	for name, body := range pages {
 		lower := strings.ToLower(body)
 		for _, g := range gone {
@@ -81,6 +84,11 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 			if !allowed[m] {
 				t.Errorf("%s shows %q, which is not a catalog price", name, m)
 			}
+		}
+		// Specialist is charged per location: every statement of its weekly
+		// rate says so (docs/commercial-playbook.md, #1299).
+		if n := strings.Count(body, specialistRate); n != strings.Count(body, specialistRate+" per location") {
+			t.Errorf("%s states Specialist's price %q without \"per location\"", name, specialistRate)
 		}
 		rest := strings.ReplaceAll(strings.ReplaceAll(body, domain.SpecialistPrice(), ""), domain.IntelligentPrice(), "")
 		if m := typedAmount.FindString(rest); m != "" {
@@ -131,7 +139,7 @@ func TestEarlyAccessOffPagesCarryTheCanonicalOffer(t *testing.T) {
 	}
 	// The canonical sentence, word for word.
 	want := "Free forever. The first month of Intelligent is included for new eligible customers. " +
-		"After that, continue on Free or choose Intelligent at $69/month. Specialist is $690/week. " +
+		"After that, continue on Free or choose Intelligent at $69/month. Specialist is $690/week per location. " +
 		"No automatic charges and no credit card required. Your business data and manual functions stay."
 	if got := domain.OfferCopy(); got != want {
 		t.Errorf("OfferCopy() = %q, want %q", got, want)
