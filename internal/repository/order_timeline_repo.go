@@ -42,7 +42,8 @@ func (r *orderTimelineRepository) Search(ctx context.Context, workspaceID int, s
 		WHERE o.workspace_id = $1
 		  AND ($2 = '' OR o.status = $2)
 		  AND ($3 = '' OR o.channel = $3)
-		  AND ($8 = '' OR o.service = $8)
+		  AND ($8 = '' OR o.service = $8
+		       OR ($8 = 'takeaway' AND o.channel = 'online_pickup' AND o.service = ''))
 		  AND (
 		        ($4 = 0 AND $5 = '' AND $6 = '')
 		     OR ($4 > 0 AND o.number = $4)

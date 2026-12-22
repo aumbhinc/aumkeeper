@@ -54,6 +54,7 @@
             </div>
             <button class="btn primary" type="submit">Search</button>
         </form>
+        {{ with .OrderFind.Notice }}<p role="status">{{ . }}</p>{{ end }}
         {{ with .OrderFind.Error }}<p role="alert">{{ . }}</p>{{ end }}
         {{ if .OrderFind.Searched }}
             {{ with .OrderFind.Rows }}
