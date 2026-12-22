@@ -330,15 +330,11 @@ type ProductEdit struct {
 	ReorderLevel                                          int
 }
 
-// UpdateProduct saves changes to a product loaded at version (its
-// UpdatedAt). Only owners and admins (canPrice) may change prices, cost
-// or status: ErrPricesLocked. ErrEditConflict when someone else saved it
-// first; ProductErrors for bad fields; *CodeTakenError.
-func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int, e ProductEdit, version time.Time, by domain.User, canPrice bool) (domain.Product, error) {
-	old, err := s.GetProduct(ctx, workspaceID, id)
-	if err != nil {
-		return domain.Product{}, err
-	}
+// PrepareEdit applies e to old: the normalized, validated product and the
+// history lines for what changed. It saves nothing and checks no
+// permission, for a caller that writes inside its own transaction.
+// ProductErrors for bad fields.
+func PrepareEdit(old domain.Product, e ProductEdit) (domain.Product, []string, error) {
 	p := old
 	if e.Master != nil {
 		p.ProductMaster = *e.Master
@@ -350,7 +346,23 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 		p.SKU = old.SKU
 	}
 	if errs := validateProduct(p); errs != nil {
-		return domain.Product{}, errs
+		return domain.Product{}, nil, errs
+	}
+	return p, productChanges(old, p), nil
+}
+
+// UpdateProduct saves changes to a product loaded at version (its
+// UpdatedAt). Only owners and admins (canPrice) may change prices, cost
+// or status: ErrPricesLocked. ErrEditConflict when someone else saved it
+// first; ProductErrors for bad fields; *CodeTakenError.
+func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int, e ProductEdit, version time.Time, by domain.User, canPrice bool) (domain.Product, error) {
+	old, err := s.GetProduct(ctx, workspaceID, id)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	p, changes, err := PrepareEdit(old, e)
+	if err != nil {
+		return domain.Product{}, err
 	}
 	if !canPrice {
 		changed := domain.Cents(p.Price) != domain.Cents(old.Price) || domain.Cents(p.Cost) != domain.Cents(old.Cost) ||
@@ -359,7 +371,6 @@ func (s *ProductService) UpdateProduct(ctx context.Context, workspaceID, id int,
 			return domain.Product{}, ErrPricesLocked
 		}
 	}
-	changes := productChanges(old, p)
 	if len(changes) == 0 {
 		return old, nil
 	}

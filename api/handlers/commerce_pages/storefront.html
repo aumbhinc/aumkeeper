@@ -112,9 +112,17 @@ addEventListener("pageshow", function () {
         <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>
         {{ end }}
         {{ else }}
+        {{/* A showcase store (#1204): items customers can ask about, no pickup yet. */}}
+        {{ $ask := false }}{{ if .Asking }}{{ range .Products }}{{ if .Inquiry }}{{ $ask = true }}{{ end }}{{ end }}{{ end }}
+        {{ if $ask }}
+        <h2 id="shop-intro-heading">See something you like? Ask us</h2>
+        {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        <p class="commerce-muted">Tap “Request a quote” on any item and the store will get back to you. Nothing is ordered or charged.</p>
+        {{ else }}
         <h2 id="shop-intro-heading">Online ordering is paused</h2>
         {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
         <p class="commerce-muted">You can still browse what this store sells. Check back soon to order for pickup.</p>
+        {{ end }}
         {{ end }}
     </section>
 {{ end }}

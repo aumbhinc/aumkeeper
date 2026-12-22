@@ -38,3 +38,31 @@ func TestExecutiveTemplateRendersData(t *testing.T) {
 		}
 	}
 }
+
+// The waste section (#1117): the total, each product, "Unavailable" with
+// its reason, and a plain statement that the cost is not in the books.
+func TestExecutiveTemplateRendersWaste(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", Label: "Dec 1, 2026 – Dec 6, 2026", StaffHours: "0.0",
+		WasteShown: true, WasteUnits: 9, WasteCost: 15.75, WasteUnknown: 1,
+		Waste: []render.WasteRow{
+			{Name: "Milk", SKU: "MILK", Unit: "carton", Units: 4, Cost: 15.75, CostKnown: true},
+			{Name: "Eggs", Units: 5, Reason: "No cost was entered for this product when the stock was taken out."},
+		},
+	}})
+	body := rec.Body.String()
+	for _, want := range []string{"Damaged, expired or lost", "$15.75", "4 carton", "Unavailable", "No cost was entered", "1 product has no cost we can show", "not in gross profit or net profit"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("waste section missing %q", want)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", StaffHours: "0.0", WasteShown: true,
+	}})
+	if !strings.Contains(rec.Body.String(), "No stock was marked damaged, expired or lost in this period.") {
+		t.Error("empty waste section should say nothing was marked damaged")
+	}
+}
