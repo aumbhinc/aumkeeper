@@ -64,7 +64,7 @@ func TestImportPreviewStageRendersTheCommitForm(t *testing.T) {
 	rec := httptest.NewRecorder()
 	featureRenderer(t).OK(rec, "importproducts", &render.RenderData{ImportProducts: v})
 	body := rec.Body.String()
-	for _, want := range []string{"1 to add", "Will add", "Fix this row", `action="/products/import/commit"`, `name="csv"`, "Add 1 product"} {
+	for _, want := range []string{"1 to add", "Will add", "Fix this row", `action="/products/import/commit" enctype="multipart/form-data"`, `name="csv"`, "Add 1 product"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview missing %q", want)
 		}
@@ -243,5 +243,87 @@ func TestImportVendorExportFilesTwice(t *testing.T) {
 				t.Fatalf("another workspace got %d products", n)
 			}
 		})
+	}
+}
+
+// #1285: an import sets prices, costs and status, so only an owner or
+// administrator may open or use it.
+func TestImportIsForOwnersAndAdmins(t *testing.T) {
+	h := NewImportProductsHandler(featureRenderer(t), nil)
+	for _, role := range []string{domain.RoleMember} {
+		for _, req := range []*http.Request{
+			httptest.NewRequest(http.MethodGet, "/products/import", nil),
+			httptest.NewRequest(http.MethodPost, "/products/import", nil),
+			httptest.NewRequest(http.MethodPost, "/products/import/commit", nil),
+			httptest.NewRequest(http.MethodGet, "/products/import/sample.csv", nil),
+		} {
+			acct := domain.Account{User: domain.User{ID: 7}, Workspace: &domain.Workspace{ID: 1}, Role: role}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), acct)))
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s %s: status %d, want 403", role, req.Method, req.URL.Path, rec.Code)
+			}
+		}
+	}
+	for _, role := range []string{domain.RoleOwner, domain.RoleAdmin} {
+		req := httptest.NewRequest(http.MethodGet, "/products/import", nil)
+		acct := domain.Account{User: domain.User{ID: 7}, Workspace: &domain.Workspace{ID: 1}, Role: role}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), acct)))
+		if rec.Code == http.StatusForbidden {
+			t.Errorf("%s may import", role)
+		}
+	}
+}
+
+// #1285: the preview posts the file back as multipart, so a file near the
+// 1 MB limit, which grew past it when URL-encoded, is added in full.
+func TestImportCommitTakesALargeFileAsMultipart(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	svc := services.NewProductService(repository.NewProductRepository(repository.New(pool)))
+	h := NewImportProductsHandler(featureRenderer(t), svc)
+	var ws int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, fmt.Sprintf("Import 1285 %d", time.Now().UnixNano())).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws) })
+
+	// 450 products with long descriptions full of commas and quotes: about
+	// 900 KB as a file, well over 1 MB once URL-encoded.
+	var b strings.Builder
+	b.WriteString("name,sku,price,description\n")
+	desc := `"` + strings.Repeat(`Fresh, ""local"", sliced & bagged; `, 55) + `"`
+	for i := 0; i < 450; i++ {
+		fmt.Fprintf(&b, "Bread %d,B-%d,3.50,%s\n", i, i, desc)
+	}
+	csv := b.String()
+	if len(csv) > services.MaxImportBytes || len(url.Values{"csv": {csv}}.Encode()) <= services.MaxImportBytes+64<<10 {
+		t.Fatalf("fixture is %d bytes (%d encoded); want under the limit as a file and over it encoded", len(csv), len(url.Values{"csv": {csv}}.Encode()))
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("csv", csv); err != nil {
+		t.Fatal(err)
+	}
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/products/import/commit", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := importServe(h, req, ws)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "450 added") {
+		t.Fatalf("commit: status %d %s", rec.Code, importMain(t, rec.Body.String()))
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1`, ws).Scan(&n); err != nil || n != 450 {
+		t.Fatalf("saved %d products, %v", n, err)
 	}
 }

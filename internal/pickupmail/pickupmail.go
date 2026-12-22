@@ -103,7 +103,8 @@ func Compose(m repository.PickupMail, baseURL, statusURL string) (mail.Message, 
 
 	switch m.Event {
 	case repository.PickupEventStoreReceived:
-		if cancelled {
+		// No verified owner email: send nothing rather than guess (#1281).
+		if cancelled || m.Recipient == "" {
 			return mail.Message{}, false
 		}
 		return mail.Message{

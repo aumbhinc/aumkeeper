@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/services"
@@ -27,6 +28,13 @@ const importSampleCSV = "name,sku,barcode,price,cost,opening stock,family,varian
 
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	// An import sets prices, costs and status, which only owners and
+	// administrators may change (as on a product's page, #1285). With no
+	// account in the context (local mode) there is nothing to protect.
+	if acct, ok := AccountFrom(r.Context()); ok && !acct.CanManageTeam() {
+		http.Error(w, "Only an owner or administrator can import products.", http.StatusForbidden)
+		return
+	}
 	switch {
 	case r.URL.Path == "/products/import/sample.csv" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -91,12 +99,21 @@ func (h *ImportProductsHandler) commit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
 		return
 	}
+	// The preview form posts the file back as multipart, which sends it as
+	// it is: URL encoding grew a CSV up to three times, so a file that
+	// previewed failed here (#1285). URL-encoded posts still work.
 	r.Body = http.MaxBytesReader(w, r.Body, services.MaxImportBytes+64<<10)
-	if err := r.ParseForm(); err != nil {
+	var err error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		err = r.ParseMultipartForm(services.MaxImportBytes + 64<<10)
+	} else {
+		err = r.ParseForm()
+	}
+	if err != nil {
 		h.show(w, http.StatusBadRequest, render.ImportProductsView{Stage: "form", Problem: "The import was too large. Preview the file again."})
 		return
 	}
-	data := []byte(r.PostForm.Get("csv"))
+	data := []byte(r.PostFormValue("csv"))
 	res, err := h.Service.CommitImport(r.Context(), workspaceID(r), data, actor(r))
 	if err != nil {
 		h.failFile(w, err)

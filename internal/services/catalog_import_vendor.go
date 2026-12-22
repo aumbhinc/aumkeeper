@@ -386,6 +386,11 @@ func squareStock(rec []string, cols []int) string {
 		}
 		total += n
 		found = true
+		if total > MaxImportStock {
+			// Stop before the sum can overflow; the row shows the usual
+			// "too large" error for this figure (#1285).
+			return strconv.Itoa(total)
+		}
 	}
 	if !found {
 		return ""

@@ -97,6 +97,9 @@ func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
 	}
 	v.Percent = 100 * v.Done / len(steps)
 	switch {
+	case v.Done == len(steps) && t.Skipped:
+		// Finished and closed by the owner: the card goes away for good.
+		return nil
 	case v.Done == len(steps):
 		v.State = "done"
 	case t.Skipped:

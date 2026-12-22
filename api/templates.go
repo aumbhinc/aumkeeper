@@ -29,6 +29,10 @@ func PublicAssistantEnabled() bool {
 	return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" && os.Getenv("PUBLIC_ASSISTANT") != "off"
 }
 
+// TaskTimingEnabled reports whether consented task timing is on
+// (TASK_TIMING=on), the same setting that opens /measure (#1224).
+func TaskTimingEnabled() bool { return os.Getenv("TASK_TIMING") == "on" }
+
 // FuncMap returns reusable template helpers for all templates.
 func FuncMap() template.FuncMap {
 	return template.FuncMap{
@@ -43,6 +47,9 @@ func FuncMap() template.FuncMap {
 		"cardPayments": CardPaymentsEnabled,
 		// publicAssistant: the website helper is on (issue 595).
 		"publicAssistant": PublicAssistantEnabled,
+		// taskTiming: consented task timing is on (TASK_TIMING=on, staging
+		// only, #1224), so app pages load its timing bar script.
+		"taskTiming": TaskTimingEnabled,
 		// earlyAccess hides trial and pricing text while AumKeeper is free.
 		"earlyAccess": func() bool { return domain.EarlyAccess },
 		// The owner's canonical plan offer, from the plan catalog (#731).
