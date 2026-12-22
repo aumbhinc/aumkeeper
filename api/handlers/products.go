@@ -94,6 +94,16 @@ func (h *ProductsHandler) list(w http.ResponseWriter, r *http.Request) {
 		data.ProductsUnavailable = true
 	} else {
 		data.Products, data.ProductsSummary = productRows(products)
+		// Age-restricted products carry an 18+ or 21+ badge (#1166).
+		if h.Online != nil {
+			if ages, err := repository.RestrictedProductAges(r.Context(), h.Online, workspaceID(r)); err != nil {
+				log.Println("❌ RestrictedProductAges error:", err)
+			} else {
+				for i := range data.Products {
+					data.Products[i].MinAge = ages[data.Products[i].ID]
+				}
+			}
+		}
 	}
 	data.ProductsCanSeeCost = canPrice(r)
 

@@ -1862,6 +1862,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /products/{}/age",
+      "surface": "form",
+      "route": "/products/",
+      "job": "storefront",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
+    },
+    {
       "key": "POST /start/photo",
       "surface": "form",
       "route": "POST /start/photo",
