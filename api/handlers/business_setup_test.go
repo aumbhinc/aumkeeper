@@ -24,20 +24,26 @@ func TestStoreSlugFor(t *testing.T) {
 	}
 }
 
+// #1259: setup suggests no hours. Pre-filled hours became real limits and
+// sent new stores live closed on Sundays and after 5 pm.
 func TestDefaultSetupDays(t *testing.T) {
 	days := defaultSetupDays()
-	if len(days) != 7 || days[0].Name != "Monday" || days[0].Opens != "09:00" || days[6].Name != "Sunday" || days[6].Opens != "" {
+	if len(days) != 7 || days[0].Name != "Monday" || days[6].Name != "Sunday" {
 		t.Fatalf("default days %+v", days)
 	}
-	// The suggested week is valid for the shared hours parser.
 	form := map[string][]string{}
 	for _, d := range days {
+		if d.Opens != "" || d.Closes != "" {
+			t.Fatalf("%s is pre-filled with %s–%s; setup must not invent hours", d.Name, d.Opens, d.Closes)
+		}
 		form["opens-"+itoa(d.Weekday)] = []string{d.Opens}
 		form["closes-"+itoa(d.Weekday)] = []string{d.Closes}
 	}
+	// Saving the untouched form is valid and sets no hours, so the store
+	// takes pickup orders at any time (#523).
 	hours, _, _, ok := parsePickupHours(form)
-	if !ok || len(hours) != 6 {
-		t.Fatalf("suggested week parsed to %d days, ok=%t", len(hours), ok)
+	if !ok || len(hours) != 0 {
+		t.Fatalf("untouched week parsed to %d days, ok=%t; want 0 days, ok", len(hours), ok)
 	}
 }
 

@@ -150,7 +150,7 @@ func TestPlatformAdminWithoutBusiness(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	staffPages := []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/businesses.csv", "/admin/billing",
+	staffPages := []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing",
 		"/admin/pricing-notice", "/admin/feedback", "/admin/prospects"}
 
 	// Staff with no business: every staff page opens.

@@ -47,7 +47,7 @@ const ReportDays = 30
 
 var fixedPaths = []string{
 	"home", "audiences", "sale-demo", "about", "help", "tool-profit-margin", "tool-business-plan",
-	"feature-orders", "feature-products", "feature-customers", "feature-staff",
+	"feature-orders", "feature-products", "feature-customers", "feature-staff", "connect",
 }
 
 // industrySlugs mirrors handlers.IndustrySlugs (kept here so this package
