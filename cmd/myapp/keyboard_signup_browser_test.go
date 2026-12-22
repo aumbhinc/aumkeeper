@@ -199,7 +199,12 @@ func TestKeyboardOnlySignupToFirstSale(t *testing.T) {
 	press("Enter on Continue", kb.Enter)
 	waitPath("onboarding", is("/onboarding"))
 
-	// 3. Set up the business.
+	// 3. Set up the business. New owners see one question (#1204); this
+	// journey takes the "add more details" link to the full form, which
+	// must work from the keyboard too. The quick path has its own test.
+	tabTo("onboarding", "add more details", active(`a[href="/onboarding?details=1"]`))
+	press("Enter opens the full form", kb.Enter)
+	run("full setup form", chromedp.WaitVisible(`#fullName`, chromedp.ByQuery))
 	tabTo("onboarding", "your name", active(`#fullName`))
 	typeKeys("type your name", "Kai Owner")
 	tabTo("onboarding", "business name", active(`#businessName`))

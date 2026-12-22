@@ -55,7 +55,7 @@ func TestSetupSalesTaxRate(t *testing.T) {
 	}
 
 	owner := signedIn("taxed-owner@example.test", strings.Repeat("t", 43))
-	if body := owner.page("/onboarding"); !strings.Contains(body, `id="salesTaxRate"`) || !strings.Contains(body, "never guesses") {
+	if body := owner.page("/onboarding?details=1"); !strings.Contains(body, `id="salesTaxRate"`) || !strings.Contains(body, "never guesses") {
 		t.Fatal("setup page does not offer the optional sales tax rate")
 	}
 	for _, bad := range []string{"31", "-1", "eight", "NaN"} {
