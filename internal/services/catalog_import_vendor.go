@@ -368,8 +368,10 @@ func squareTable(h *vendorHeader, records [][]string) importTable {
 }
 
 // squareStock adds up a row's Current quantity columns. A value that is
-// not a whole number is passed on unchanged, so the row shows the usual
-// opening stock error.
+// not a whole number, or a single cell beyond the opening stock limit, is
+// passed on unchanged, so the row shows the usual opening stock error. The
+// sum is checked before each addition, so it can never overflow and wrap
+// round to a plausible figure (#1285).
 func squareStock(rec []string, cols []int) string {
 	if len(cols) == 0 {
 		return ""
@@ -384,13 +386,18 @@ func squareStock(rec []string, cols []int) string {
 		if !ok {
 			return v
 		}
+		// Both total and n lie within ±MaxImportStock here, so neither
+		// the checks nor the sums below can overflow.
+		if n > 0 && total > MaxImportStock-n {
+			// The row shows the usual "too large" error.
+			return strconv.Itoa(total + n)
+		}
+		if n < 0 && total < -MaxImportStock-n {
+			// The row shows the usual "zero or more" error.
+			return strconv.Itoa(total + n)
+		}
 		total += n
 		found = true
-		if total > MaxImportStock {
-			// Stop before the sum can overflow; the row shows the usual
-			// "too large" error for this figure (#1285).
-			return strconv.Itoa(total)
-		}
 	}
 	if !found {
 		return ""
@@ -406,13 +413,20 @@ func vendorStock(v string) string {
 	return v
 }
 
+// wholeQuantity reads a whole-number quantity such as "12", "1,200" or
+// "12.00". A figure beyond ±MaxImportStock is refused, so callers never
+// add up numbers large enough to overflow (#1285); the caller passes the
+// original text on and the row shows the usual opening stock error.
 func wholeQuantity(v string) (int, bool) {
 	v = strings.ReplaceAll(strings.TrimSpace(v), ",", "")
 	if n, err := strconv.Atoi(v); err == nil {
+		if n > MaxImportStock || n < -MaxImportStock {
+			return 0, false
+		}
 		return n, true
 	}
 	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f != math.Trunc(f) || math.Abs(f) > 1e9 {
+	if err != nil || f != math.Trunc(f) || math.Abs(f) > MaxImportStock {
 		return 0, false
 	}
 	return int(f), true

@@ -42,6 +42,7 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Set or remove a product's age limit (18 or 21 and over; restricted products are sold in store only, #1166) | yes | yes | no | no | `api/handlers/product_detail.go` (`saveAge`, `canPrice`) |
 | Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174`. Adding a domain also needs the Intelligent or Specialist tier; Free gets none (`customDomainAllowed`, `domain_settings.go:90`; on `main` since #1071, `domain.CustomDomainAllowed` in `internal/domain/entitlement.go`) |
 | Purchasing, stock counts, pricing check, invoice management | yes | yes | no | no | `purchasing.go:85`, `stock_count.go:42`, `pricing_check.go:53`, `invoices.go:540`; purchase orders also check the role in `internal/repository/purchase_orders.go:177` |
+| Import products from a spreadsheet or a Shopify or Square export (preview, commit, sample file) | yes | yes | no | no | `CanManageTeam`, `api/handlers/import_products.go:34` (#1285) |
 | Work on any task | yes | yes | only tasks assigned to their own staff record | only their own tasks | `TaskService.MayWork`, `internal/services/task_edit.go:36-47` |
 | Park and record sales, confirm an Aum sale draft | yes | yes | yes | no | `api/handlers/parked_sales.go:41`, `assistant.go:184`; `internal/services/assistant_drafts.go:289` |
 | Read someone else's sale draft | yes | yes | only their own | no | `assistant_drafts.go:527` |
