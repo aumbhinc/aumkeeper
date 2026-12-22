@@ -34,6 +34,7 @@ func TestFirstSaleTourView(t *testing.T) {
 		{"sale rung, not yet looked at", repository.FirstSaleTour{Started: true, NewBusiness: true, HasProduct: true, HasSale: true}, false, "active", 2, 2},
 		{"report seen before any sale does not count", repository.FirstSaleTour{NewBusiness: true, HasProduct: true, ReportSeen: true}, false, "active", 1, 1},
 		{"all three", repository.FirstSaleTour{Started: true, NewBusiness: true, HasProduct: true, HasSale: true, ReportSeen: true}, false, "done", 3, 0},
+		{"finished and closed", repository.FirstSaleTour{Started: true, Skipped: true, NewBusiness: true, HasProduct: true, HasSale: true, ReportSeen: true}, true, "", 0, 0},
 		{"skipped keeps its place", repository.FirstSaleTour{Started: true, Skipped: true, HasProduct: true}, false, "skipped", 1, 1},
 		{"started older business shows", repository.FirstSaleTour{Started: true}, false, "active", 0, 0},
 	}
