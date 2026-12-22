@@ -180,3 +180,15 @@ Ordering risk: #870, #894 and #928 were checked against existing production stor
 | 018 / 018-A / 018-B (D08) | #1061, milestone 34 | #1053–#1057, #1062, #1066, #1068 merged and in production with `CUSTOM_DOMAINS_ENABLED` off; #1071 merged 05:16Z closed #1069; #1058 re-review of B1 passed | #1058 final sign-off; #1059 staging proof and first real domain; #1060 token and test domain; UNLOCK on #776 |
 | 019 | #776 (05:07Z), #1070, #1072 | Authority settled: Claude Pro session holds D08 until done, Fable the rest; one lock on #776 | Merge #1070 (footer) and #1072 (legal placeholders, $690); `main` still says "AumKeeper, Inc." in the footer and "Aumkeeper Inc. of Louisiana" in `docs/legal-review-draft.md` and `docs/commercial-policy-signoff.md` |
 | 020 "Aum Memory" (initiated by Duet, an agent; shipped work kept by the founder, 18 Dec 2026) | This reconciliation | $690/week per location in #1070, #1072, #979 and #639 | Fix the 6 issue bodies in 6.2; the milestone and duplicate fixes above |
+
+## Field discovery follow-up, 21 December 2026
+
+[#1186](https://github.com/aumbhinc/aumkeeper/issues/1186) records a report of an SMS link that would not open and uncertainty about which email to use. The original URL, device and cause remain unknown. This entry supplements the 18 December snapshot above.
+
+| Customer outcome | Evidence and next check |
+|---|---|
+| Open a public link without switching to desktop | At deployed `dc5e03a`, signed-out HTTPS GETs for `/connect`, `/for/smoke-shops` and `/demo` each returned 200 without redirects. Use the original link privately when available. Check link detection, TLS and every redirect in native and in-app browsers on iOS and Android, desktop and a slow connection. Record only sanitized paths and outcomes. |
+| Try a sale without registering (#1175–#1182) | From `/connect`, choose **Try a sample sale**, then **Record sample sale**. Two automated Chromium runs on production with only same-origin GETs allowed reached a $7.00 sample receipt with 10 bottles left. One 360 × 800 emulation took 3.50 seconds and one 1280 × 800 run took 2.71 seconds from navigation. Neither measures human time or SMS delivery. The demo is a generic market. Verify a relevant synthetic example with restricted-product safeguards and measure the 30-second goal with a person. |
+| Get help and resume later | Verify a challenged call or text and a desktop fallback under #1184. Check plain-language email guidance, optional enrollment and resume under #1185. Keep real contact details and credentials out of evidence. |
+
+Run `go test -count=1 -run '^TestConnectToSampleReceiptOnPhone$' -v ./cmd/myapp` with Chromium and the disposable test environment. A browser skip leaves the check open. Keep #1186 open until the field checks and remaining linked outcomes are verified.

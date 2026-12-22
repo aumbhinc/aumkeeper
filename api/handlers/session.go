@@ -104,7 +104,7 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 		}
 		c, err := r.Cookie(SessionCookie)
 		if err != nil {
-			homeWith(w, r, "signin")
+			sendToSignIn(w, r)
 			return
 		}
 		acct, err := svc.Account(r.Context(), c.Value)
@@ -114,7 +114,7 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 			return
 		}
 		if errors.Is(err, services.ErrNotSignedIn) {
-			homeWith(w, r, "signin")
+			sendToSignIn(w, r)
 			return
 		}
 		if err != nil {
