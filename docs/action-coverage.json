@@ -1962,6 +1962,21 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#age-gate",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Turns the store's 18+ or 21+ age check on or off (#1166). An owner's decision, never Aum's."
+    },
+    {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
       "surface": "form",
       "paths": [
@@ -2143,6 +2158,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "A shopper changes their own cart."
+    },
+    {
+      "key": "POST /shop/{}/age",
+      "surface": "form",
+      "route": "POST /shop/{slug}/age",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A visitor states they meet the store's age check (#1166); their own statement, not an ID check."
     },
     {
       "key": "POST /shop/{slug}/cart/checkout",

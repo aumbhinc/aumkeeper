@@ -188,6 +188,20 @@
         <div class="commerce-actions"><button class="commerce-button">Save details</button></div>
     </form>
     {{ if and .Slug (not .Error) }}
+    <form class="commerce-card commerce-stack" method="post" id="age-gate" aria-labelledby="age-gate-heading">
+        <h2 id="age-gate-heading">Age check at the door</h2>
+        <p class="commerce-muted">For stores that sell to adults only. Customers first confirm they are old enough before they see your store. This is their own statement, not an ID check, and it says so; you still check ID at pickup. Age-limited products stay off your online store.</p>
+        <input type="hidden" name="action" value="age-gate">
+        <label class="commerce-field">
+            <span>Ask customers to confirm they are</span>
+            <select name="age">
+                <option value=""{{ if eq .AgeGate 0 }} selected{{ end }}>No age check</option>
+                <option value="18"{{ if eq .AgeGate 18 }} selected{{ end }}>18 or older</option>
+                <option value="21"{{ if eq .AgeGate 21 }} selected{{ end }}>21 or older</option>
+            </select>
+        </label>
+        <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save age check</button></div>
+    </form>
     <section class="commerce-card commerce-stack" id="store-branding" aria-labelledby="store-branding-heading">
         <h2 id="store-branding-heading">Store logo and banner</h2>
         {{ with .BrandError }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
