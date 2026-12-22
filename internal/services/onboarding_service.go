@@ -56,10 +56,13 @@ const (
 	mailTimeout          = 8 * time.Second
 )
 
+// IndustryRestaurant is the setup choice that gets menu wording (#1296).
+const IndustryRestaurant = "Restaurant & food service"
+
 // Choices offered on the workspace setup form.
 var (
 	Industries = []string{
-		"Retail", "Restaurant & food service", "Wholesale & distribution",
+		"Retail", IndustryRestaurant, "Wholesale & distribution",
 		"Beauty & wellness", "Auto & repair", "Professional services",
 		"Construction & trades", "Healthcare", "Manufacturing", "Other",
 	}

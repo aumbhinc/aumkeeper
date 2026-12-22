@@ -154,7 +154,7 @@ addEventListener("pageshow", function () {
 {{ end }}
 {{ define "shop_products" }}
     <form class="commerce-stack" {{ if and .Ordering (not .Preview) }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
-        <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
+        <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Store.Restaurant }}Menu{{ else if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
         <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
             <article class="commerce-product">
