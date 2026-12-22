@@ -37,6 +37,24 @@ type GuestPickup struct {
 	// SlotStart is the pickup time the customer chose. Required when the
 	// store schedules pickup (#531), ignored otherwise.
 	SlotStart time.Time
+	// Note is the customer's optional note for the store (#1302), already
+	// checked to be one line of at most 200 characters.
+	Note string
+}
+
+// MaxCheckoutNote is the longest note a customer can leave at checkout.
+const MaxCheckoutNote = 200
+
+// ErrCheckoutNote refuses a checkout note longer than MaxCheckoutNote or
+// spread over several lines (#1302).
+var ErrCheckoutNote = errors.New("checkout note must be one line of at most 200 characters")
+
+// ValidCheckoutNote reports whether note can go on an order: one line, no
+// control characters, at most MaxCheckoutNote characters. The note goes
+// into the owner's plain-text email and the pickup task, where a line break
+// could pass for a line of its own.
+func ValidCheckoutNote(note string) bool {
+	return utf8.RuneCountInString(note) <= MaxCheckoutNote && strings.IndexFunc(note, unicode.IsControl) < 0
 }
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
@@ -63,6 +81,9 @@ var (
 )
 
 func (g GuestPickup) validate() error {
+	if !ValidCheckoutNote(g.Note) {
+		return ErrCheckoutNote
+	}
 	addr, err := mail.ParseAddress(g.Email)
 	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
@@ -190,6 +211,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	default:
 		return domain.Order{}, err
 	}
+	if g.Note != "" {
+		notes += "\nCustomer note: " + g.Note
+	}
 	now := time.Now().UTC()
 	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: notes}
 	for _, item := range g.Items {
@@ -238,6 +262,13 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
 			o.ID, g.WorkspaceID, "Pickup time "+PickupSlotLabel(*slot)); err != nil {
 			return domain.Order{}, fmt.Errorf("note pickup time on task: %w", err)
+		}
+	}
+	if g.Note != "" {
+		// First on the task, so whoever packs the order reads it (#1302).
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
+			o.ID, g.WorkspaceID, "Customer note: "+g.Note); err != nil {
+			return domain.Order{}, fmt.Errorf("note customer note on task: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

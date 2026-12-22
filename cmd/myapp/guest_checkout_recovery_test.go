@@ -98,7 +98,7 @@ func TestGuestCheckoutRecovery(t *testing.T) {
 	}
 
 	checkout := shopper.page(shop + "/cart/checkout")
-	for _, want := range []string{"Pay at the store when you pick up.", "Place pickup order · $5.00", "Total due at pickup", "5 Elm St", "All fields are required"} {
+	for _, want := range []string{"Pay at the store when you pick up.", "Place pickup order · $5.00", "Total due at pickup", "5 Elm St", "Name, email and phone are required"} {
 		if !strings.Contains(checkout, want) {
 			t.Errorf("checkout should say %q", want)
 		}
