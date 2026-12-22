@@ -14,12 +14,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	netmail "net/mail"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -243,7 +243,14 @@ func NewServiceInquiryHandlerWithAlerts(db repository.CommerceDB, key []byte, en
 		// Ids only: the customer's contact details stay out of logs.
 		log.Printf("service inquiry %d workspace=%d product=%d repeat=%t", inquiryID, store.WorkspaceID, product.ID, repeat)
 		if !repeat && mailer != nil {
-			go sendInquiryAlert(db, mailer, baseURL, store, product, view.Form, inquiryID)
+			go func(workspaceID int, inquiryID int64) {
+				ctx, cancel := context.WithTimeout(context.Background(), inquiryAlertTimeout)
+				defer cancel()
+				lookup := func(ctx context.Context, ws int) (string, error) {
+					return repository.InquiryAlertRecipient(ctx, db, ws)
+				}
+				sendInquiryAlert(ctx, lookup, mailer, baseURL, workspaceID, inquiryID)
+			}(store.WorkspaceID, inquiryID)
 		}
 		view.Sent, view.Repeat = true, repeat
 		status := http.StatusCreated
@@ -325,49 +332,41 @@ func NewServiceInquiriesHandler(db repository.CommerceDB, loc *time.Location) ht
 // already has their answer.
 const inquiryAlertTimeout = 20 * time.Second
 
-// sendInquiryAlert emails the store's contact address, else its owner, about
-// a new quote request. Replies go to the customer's email when they gave one.
-// Logs carry ids only, never the customer's details.
-func sendInquiryAlert(db repository.CommerceDB, mailer mail.Mailer, baseURL string, store repository.Storefront, product repository.InquiryProduct, f inquiryForm, inquiryID int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), inquiryAlertTimeout)
-	defer cancel()
-	to, err := repository.InquiryAlertRecipient(ctx, db, store.WorkspaceID)
-	if err != nil || to == "" {
-		log.Printf("service inquiry %d alert: no recipient (workspace=%d)", inquiryID, store.WorkspaceID)
-		return
+// inquiryAlertsSkipped counts alerts not sent because the workspace has no
+// owner with a verified sign-in email. Only this count is logged.
+var inquiryAlertsSkipped atomic.Int64
+
+// sendInquiryAlert emails the workspace owner's verified sign-in address,
+// and only that address, that a new quote request is waiting. It never
+// receives the customer's details, so neither the email nor the logs can
+// carry them; the owner reads the request after signing in. It reports
+// whether the email was sent. The request is already stored, so a failed or
+// skipped alert loses nothing: it stays in the inbox.
+func sendInquiryAlert(ctx context.Context, recipient func(context.Context, int) (string, error), mailer mail.Mailer, baseURL string, workspaceID int, inquiryID int64) bool {
+	to, err := recipient(ctx, workspaceID)
+	if err != nil {
+		log.Printf("❌ service inquiry %d alert: recipient lookup failed workspace=%d", inquiryID, workspaceID)
+		return false
 	}
-	if err := mailer.Send(ctx, composeInquiryAlert(to, baseURL, product, f)); err != nil {
-		log.Printf("❌ service inquiry %d alert failed workspace=%d", inquiryID, store.WorkspaceID)
-		return
+	if to == "" {
+		log.Printf("service inquiry alerts skipped (no verified owner email): %d", inquiryAlertsSkipped.Add(1))
+		return false
 	}
-	log.Printf("service inquiry %d alert sent workspace=%d", inquiryID, store.WorkspaceID)
+	if err := mailer.Send(ctx, composeInquiryAlert(to, baseURL)); err != nil {
+		log.Printf("❌ service inquiry %d alert failed workspace=%d", inquiryID, workspaceID)
+		return false
+	}
+	log.Printf("service inquiry %d alert sent workspace=%d", inquiryID, workspaceID)
+	return true
 }
 
-// composeInquiryAlert is the owner's email. The customer's name and email
-// were checked for line breaks and form by inquiryProblems.
-func composeInquiryAlert(to, baseURL string, product repository.InquiryProduct, f inquiryForm) mail.Message {
-	about := product.Name
-	if product.Variant != "" {
-		about += " (" + product.Variant + ")"
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s asked for a quote about %s.\n\n%s\n\n", f.Name, about, f.Message)
-	if f.Phone != "" {
-		fmt.Fprintf(&b, "Phone: %s\n", f.Phone)
-	}
-	if f.Email != "" {
-		fmt.Fprintf(&b, "Email: %s\n", f.Email)
-	}
-	fmt.Fprintf(&b, "\nNothing was ordered or charged. Reply to the customer, then mark the request answered:\n%s/online-store/inquiries\n", baseURL)
-	// The product name is the owner's own text; keep it on one line.
-	subject := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, "New quote request: "+about)
-	if r := []rune(subject); len(r) > 120 {
-		subject = string(r[:120])
-	}
-	return mail.Message{To: to, Subject: subject, ReplyTo: f.Email, Body: b.String()}
+// composeInquiryAlert is the owner's email: a fixed subject and a link to
+// the signed-in inbox, with no customer name, contact details, message or
+// Reply-To. The owner replies from the inbox, which shows how the customer
+// asked to be reached (phone-only requests included).
+func composeInquiryAlert(to, baseURL string) mail.Message {
+	body := "A customer sent a quote request through your online store.\n\n" +
+		"Sign in to read it and reply:\n" + baseURL + "/online-store/inquiries\n\n" +
+		"Nothing was ordered or charged.\n"
+	return mail.Message{To: to, Subject: "New quote request", Body: body}
 }

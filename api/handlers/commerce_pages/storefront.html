@@ -50,6 +50,7 @@
     <footer class="commerce-footer">
         {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
+        {{ if .OwnerEdit }}<p class="shop-owner-edit"><a class="commerce-button commerce-secondary" href="/online-store/design">Edit my website</a></p>{{ end }}
     </footer>
 </main>
 {{ template "stepper" }}
@@ -79,7 +80,7 @@ addEventListener("pageshow", function () {
     total();
 })();
 </script>
-<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
 </html>
 {{ define "shop_hero" }}
     {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}{{ end }}
@@ -155,7 +156,7 @@ addEventListener("pageshow", function () {
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
                 <div class="commerce-product-info">
-                    <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                    <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="commerce-link shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
                     {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
                     <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>

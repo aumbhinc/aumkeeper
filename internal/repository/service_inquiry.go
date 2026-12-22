@@ -161,14 +161,17 @@ func SetServiceInquiryStatus(ctx context.Context, db CommerceDB, workspaceID int
 	return err
 }
 
-// InquiryAlertRecipient is where new quote requests are emailed: the store's
-// public contact email, else the workspace owner's sign-in email, the same
-// rule as new pickup order alerts. "" when there is neither.
+// InquiryAlertRecipient is where new quote requests are emailed: the sign-in
+// email of the workspace's first owner whose email has been verified (they
+// signed in with it). Never the store's public contact address, which anyone
+// can type and nobody has proved they read (privacy hold on #1221). "" when
+// no owner has a verified email; the caller then sends nothing.
 func InquiryAlertRecipient(ctx context.Context, db CommerceDB, workspaceID int) (string, error) {
 	var to string
 	err := db.QueryRow(ctx, `
-		SELECT COALESCE(NULLIF((SELECT s.contact_email FROM storefronts s WHERE s.workspace_id = $1), ''),
-			(SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
-			 WHERE m.workspace_id = $1 AND m.role = 'owner' ORDER BY u.id LIMIT 1), '')`, workspaceID).Scan(&to)
+		SELECT COALESCE((SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
+			WHERE m.workspace_id = $1 AND m.role = 'owner'
+			  AND u.email_verified_at IS NOT NULL AND u.email <> ''
+			ORDER BY u.id LIMIT 1), '')`, workspaceID).Scan(&to)
 	return to, err
 }

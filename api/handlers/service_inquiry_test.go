@@ -2,13 +2,18 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"aumkeeper/internal/domain"
+	"aumkeeper/internal/mail"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 )
@@ -37,8 +42,18 @@ func TestInquiryTicket(t *testing.T) {
 			_, ok := verifyInquiryTicket(bytes.Repeat([]byte("x"), 32), ticket, 7, "glass", 3, now)
 			return ok
 		},
-		"tampered nonce": func() bool { _, ok := verifyInquiryTicket(inquiryKey, "Z"+ticket[1:], 7, "glass", 3, now); return ok },
-		"garbage":        func() bool { _, ok := verifyInquiryTicket(inquiryKey, "a.b", 7, "glass", 3, now); return ok },
+		"tampered nonce": func() bool {
+			// Change the first character to a different one. Always writing "Z"
+			// left the ticket unchanged whenever the random nonce already began
+			// with "Z" (1 run in 64), which made this test flaky.
+			swap := "Z"
+			if ticket[0] == 'Z' {
+				swap = "Y"
+			}
+			_, ok := verifyInquiryTicket(inquiryKey, swap+ticket[1:], 7, "glass", 3, now)
+			return ok
+		},
+		"garbage": func() bool { _, ok := verifyInquiryTicket(inquiryKey, "a.b", 7, "glass", 3, now); return ok },
 	} {
 		if check() {
 			t.Errorf("%s: ticket accepted", name)
@@ -174,23 +189,72 @@ func TestInquiryHandlerRefusesCrossSitePosts(t *testing.T) {
 	}
 }
 
+// recordingMailer keeps what it was asked to send; err makes every send fail.
+type recordingMailer struct {
+	sent []mail.Message
+	err  error
+}
+
+func (m *recordingMailer) Send(_ context.Context, msg mail.Message) error {
+	m.sent = append(m.sent, msg)
+	return m.err
+}
+
+// TestInquiryAlertEmail (privacy hold on #1221): the alert is a fixed
+// subject and a sign-in link to the inbox, with none of the customer's
+// details and no Reply-To, for email and phone-only requests alike.
 func TestInquiryAlertEmail(t *testing.T) {
-	m := composeInquiryAlert("owner@example.test", "https://aumkeeper.test",
-		repository.InquiryProduct{ID: 9, Name: "Window\nrepair", Variant: "Large"},
-		inquiryForm{Name: "Ana", Email: "ana@example.test", Phone: "555-010-0100", Message: "4x6 ft, cracked"})
-	if m.To != "owner@example.test" || m.ReplyTo != "ana@example.test" {
-		t.Fatalf("to %q reply-to %q", m.To, m.ReplyTo)
+	m := composeInquiryAlert("owner@example.test", "https://aumkeeper.test")
+	if m.To != "owner@example.test" || m.ReplyTo != "" || m.Subject != "New quote request" {
+		t.Fatalf("to %q reply-to %q subject %q", m.To, m.ReplyTo, m.Subject)
 	}
-	if strings.ContainsAny(m.Subject, "\r\n") || !strings.Contains(m.Subject, "New quote request: Window repair (Large)") {
-		t.Fatalf("subject %q", m.Subject)
-	}
-	for _, want := range []string{"Ana asked for a quote", "4x6 ft, cracked", "Phone: 555-010-0100", "Email: ana@example.test", "https://aumkeeper.test/online-store/inquiries", "Nothing was ordered or charged"} {
+	for _, want := range []string{"Sign in", "https://aumkeeper.test/online-store/inquiries", "Nothing was ordered or charged"} {
 		if !strings.Contains(m.Body, want) {
 			t.Errorf("alert missing %q", want)
 		}
 	}
-	// Phone only: no reply-to, so replies don't go to an empty address.
-	if m := composeInquiryAlert("o@example.test", "", repository.InquiryProduct{Name: "Repair"}, inquiryForm{Name: "Bo", Phone: "5550100100", Message: "x"}); m.ReplyTo != "" || strings.Contains(m.Body, "Email:") {
-		t.Fatalf("phone-only alert: %+v", m)
+}
+
+// TestInquiryAlertSend: the alert goes only to the address the recipient
+// lookup returns (the owner's verified sign-in email, tested against a
+// public contact in internal/repository); with no
+// verified owner email nothing is sent; a failed send is reported, and the
+// customer's details appear in neither the email nor the logs.
+func TestInquiryAlertSend(t *testing.T) {
+	customer := []string{"Ana Customer", "ana.customer@example.test", "555-010-0199", "cracked storefront window"}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+
+	owner := func(context.Context, int) (string, error) { return "owner@example.test", nil }
+	m := &recordingMailer{}
+	if !sendInquiryAlert(context.Background(), owner, m, "https://aumkeeper.test", 7, 41) {
+		t.Fatal("alert not sent to a verified owner")
+	}
+	if len(m.sent) != 1 || m.sent[0].To != "owner@example.test" || m.sent[0].ReplyTo != "" {
+		t.Fatalf("sent %+v", m.sent)
+	}
+	for _, msg := range m.sent {
+		for _, c := range customer {
+			if strings.Contains(msg.Subject+msg.Body+msg.ReplyTo, c) {
+				t.Errorf("alert carries customer detail %q", c)
+			}
+		}
+	}
+
+	none := func(context.Context, int) (string, error) { return "", nil }
+	m = &recordingMailer{}
+	if sendInquiryAlert(context.Background(), none, m, "", 7, 42) || len(m.sent) != 0 {
+		t.Fatalf("no verified owner email, but sent %+v", m.sent)
+	}
+
+	m = &recordingMailer{err: errors.New("smtp down")}
+	if sendInquiryAlert(context.Background(), owner, m, "", 7, 43) {
+		t.Fatal("failed send reported as sent")
+	}
+	for _, c := range append(customer, "owner@example.test") {
+		if strings.Contains(logs.String(), c) {
+			t.Errorf("logs carry %q", c)
+		}
 	}
 }

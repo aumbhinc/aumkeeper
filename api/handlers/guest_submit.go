@@ -174,6 +174,9 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.Is(err, repository.ErrEmailOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "Too many orders for this email", "This email address has placed several online orders in the last hour. No order was placed. Try again later.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.Is(err, repository.ErrAgeRestrictedOnline):
+			// The owner restricted an item after it went into the cart.
+			renderShopMessage(w, http.StatusConflict, "An item can't be ordered online", "One of the items in your cart is age-restricted and sold in store only. Remove it from your cart to continue. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
 			again(http.StatusBadRequest, []checkoutFieldError{{Field: "name", Message: "Check your name, email and phone number."}}, "")
 		default:

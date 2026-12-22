@@ -45,6 +45,10 @@
    background:var(--action,#1e3a8a);color:var(--on-action,#fff);border:3px solid var(--win,#ffc512);box-shadow:0 6px 20px rgba(15,23,42,.22);
    font-size:17px;letter-spacing:.02em;transition:transform var(--dur,200ms) var(--ease,ease)}
  #open:hover{transform:scale(1.05)}
+ /* Tucked (#1263): something the visitor can tap is under the button, so it
+    slides right until only a tab as wide as the 16px page gutter shows. Tapping the
+    tab still opens Aum. */
+ #open.tucked,#open.tucked:hover{transform:translateX(60px)}
  #open .dot{position:absolute;top:2px;right:2px;width:12px;height:12px;border-radius:50%;background:var(--brand,#b0262f);border:2px solid var(--bg,#fff)}
  #open.field::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--action,#1e3a8a);opacity:.35}
  dialog{width:min(420px,94vw);max-height:88dvh;overflow:auto;border:0;border-radius:var(--radius-lg,20px);padding:20px;background:var(--bg,#fff);color:inherit;box-shadow:0 20px 60px rgba(15,23,42,.28)}
@@ -157,13 +161,45 @@
     open.style.top = open.style.bottom = "";
     const el = document.activeElement;
     // Buttons count only when reached by keyboard, so tapping one doesn't make the button jump.
-    if (!el || el === host || modal.open || !el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return;
-    const f = el.getBoundingClientRect(), b = open.getBoundingClientRect();
-    if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
-      open.style.top = "12px";
-      open.style.bottom = "auto";
+    if (el && el !== host && !modal.open && el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) {
+      const f = el.getBoundingClientRect(), b = home();
+      if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
+        open.classList.remove("tucked");
+        open.style.top = "12px";
+        open.style.bottom = "auto";
+        return;
+      }
     }
+    open.classList.toggle("tucked", !modal.open && coversTappable());
   }
+
+  // Where the round button sits when it isn't tucked: its box less however
+  // far it has slid right now, read from the live transform so a slide still
+  // animating is measured correctly and measuring never untucks it.
+  function home() {
+    const b = open.getBoundingClientRect();
+    let dx = 0;
+    try { dx = new DOMMatrixReadOnly(getComputedStyle(open).transform).m41 || 0; } catch { dx = 0; }
+    return { top: b.top, bottom: b.bottom, left: b.left - dx, right: b.right - dx };
+  }
+  // Is a control the visitor can tap under the button's home spot (#1263)?
+  // On a phone that is usually a store tile's Add button. Samples the centre
+  // and four inset points; the guide itself is skipped.
+  const TAPPABLE = "a[href],button,input:not([type=hidden]),select,textarea,summary,label,[role=button],[contenteditable=true]";
+  function coversTappable() {
+    const b = home(), i = 10;
+    const pts = [[(b.left + b.right) / 2, (b.top + b.bottom) / 2], [b.left + i, b.top + i], [b.right - i, b.top + i], [b.left + i, b.bottom - i], [b.right - i, b.bottom - i]];
+    return pts.some(([x, y]) => {
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+      const under = document.elementsFromPoint(x, y).find((e) => e !== host && !host.contains(e));
+      return !!under?.closest?.(TAPPABLE);
+    });
+  }
+  addEventListener("resize", () => clear(), { passive: true });
+  // The first screen counts too: a store's first Add button can sit under
+  // the button before anyone scrolls. Again once images have moved things.
+  requestAnimationFrame(clear);
+  addEventListener("load", () => clear(), { once: true });
   document.addEventListener("focusout", () => setTimeout(clear));
   let clearing = false;
   addEventListener("scroll", () => {

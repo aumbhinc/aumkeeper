@@ -1946,6 +1946,20 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#go-online-form",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store/branding/banner",
       "surface": "form",
       "route": "POST /online-store/branding/{kind}",
@@ -2589,6 +2603,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counts an anonymous click; no tenant data."
+    },
+    {
+      "key": "POST /founder-direct",
+      "surface": "form",
+      "route": "POST /founder-direct",
+      "job": "public-site",
+      "service": "handlers.FounderDirect",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Show configured contact options only after server-side verification."
     },
     {
       "key": "POST /growth/event",
