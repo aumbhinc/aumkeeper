@@ -40,7 +40,7 @@ jobs:
       - name: Build the alert sender
         run: go build -o "$RUNNER_TEMP/deploycheck" ./cmd/deploycheck
       - name: Restore what was already reported (hashes only)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: store-watch-state.txt
           key: store-watch-${{ github.run_id }}
@@ -96,7 +96,7 @@ jobs:
           fi
       - name: Save what was reported
         if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: store-watch-state.txt
           key: store-watch-${{ github.run_id }}

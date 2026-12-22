@@ -24,6 +24,9 @@ a{color:inherit;text-decoration:none}
 .done .mark .ic{width:30px;height:30px}
 .done h1{font-size:24px;margin:0}
 .done p{margin:4px 0 0;color:var(--text-muted)}
+.sale-bell{text-align:center;margin:-8px 0 16px;color:var(--text-muted);font-size:14px}
+.sale-bell p{margin:0 0 6px}
+.sale-bell-btn{min-height:44px;padding:0 14px;margin:0 4px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}
 .first-sale{border-radius:16px;background:var(--surface);border:1px solid var(--line);padding:14px 16px;margin-bottom:16px}
 .first-sale h2{font-size:17px;margin:0 0 4px}
 .first-sale p{margin:4px 0 0;color:var(--text-muted);font-size:15px}
@@ -93,6 +96,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     <p><span class="num">{{ currency $o.Total }}</span> due · {{ $o.Customer }}</p>
     {{ end }}
   </div>
+  {{ if $rc.JustSold }}
+  <div class="sale-bell" id="sale-bell" data-order="{{ $o.ID }}" data-scope="{{ $.Account.Scope }}" hidden>
+    <p id="sale-bell-status" role="status"></p>
+    <button class="sale-bell-btn" id="sale-bell-play" type="button" hidden>Play sale sound</button>
+    <button class="sale-bell-btn" id="sale-bell-mute" type="button">Turn sale sound off</button>
+  </div>
+  {{ end }}
   {{ if $rc.FirstSale }}
   <section class="first-sale" aria-labelledby="first-sale-title">
     <h2 id="first-sale-title">Your first sale is recorded</h2>
@@ -128,6 +138,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ with $rc.Business }}<b>{{ . }}</b>{{ end }}
       <span>{{ $o.Code }} · {{ $rc.Placed }}</span>
       <span>{{ $o.Customer }}</span>
+      {{ with $o.ServiceLabel }}<span>{{ . }}</span>{{ end }}
     </header>
     {{ range $o.Items }}
     <div class="it">
@@ -231,6 +242,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   });
 })();
 </script>
+{{ if $rc.JustSold }}<script src="/static/js/sale-bell.js?v=1" defer></script>{{ end }}
 </body>
 </html>
 {{ end }}

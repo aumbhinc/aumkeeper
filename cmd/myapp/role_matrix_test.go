@@ -192,6 +192,7 @@ func TestRoleMatrix(t *testing.T) {
 		{"/admin/users", notFound, notFound, notFound},
 		{"/admin/growth", notFound, notFound, notFound},
 		{"/admin/ai-economics", notFound, notFound, notFound},
+		{"/admin/hq", notFound, notFound, notFound},
 		{"/admin/businesses.csv", notFound, notFound, notFound},
 		{"/admin/stores/live.json", notFound, notFound, notFound},
 		{"/admin/billing", notFound, notFound, notFound},
@@ -211,7 +212,7 @@ func TestRoleMatrix(t *testing.T) {
 	readAll("trial")
 
 	// Only AumKeeper staff reach the platform pages.
-	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing", "/admin/pricing-notice", "/admin/feedback", "/admin/clean-slate"} {
+	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/hq", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing", "/admin/pricing-notice", "/admin/feedback", "/admin/clean-slate"} {
 		check("platform admin", platformB, http.MethodGet, path, nil, ok)
 	}
 

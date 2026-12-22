@@ -48,9 +48,9 @@ func ParseOrderQuery(q string) domain.OrderSearch {
 }
 
 // Find returns the orders matching the search box and the optional status
-// and channel filters. An empty search with no filter returns nothing: a
+// channel and service filters. An empty search with no filter returns nothing: a
 // lookup needs something to look for.
-func (s *OrderTimelineService) Find(ctx context.Context, workspaceID int, query, status, channel string) ([]domain.Order, error) {
+func (s *OrderTimelineService) Find(ctx context.Context, workspaceID int, query, status, channel, service string) ([]domain.Order, error) {
 	if workspaceID <= 0 {
 		return nil, ErrNoWorkspace
 	}
@@ -62,7 +62,10 @@ func (s *OrderTimelineService) Find(ctx context.Context, workspaceID int, query,
 	if channel == domain.OrderChannelCounter || channel == domain.OrderChannelOnlinePickup {
 		search.Channel = channel
 	}
-	if search.Number == 0 && search.Date == "" && search.Text == "" && search.Status == "" && search.Channel == "" {
+	if service == domain.OrderServiceDineIn || service == domain.OrderServiceTakeaway {
+		search.Service = service
+	}
+	if search.Number == 0 && search.Date == "" && search.Text == "" && search.Status == "" && search.Channel == "" && search.Service == "" {
 		return nil, nil
 	}
 	return s.timeline.Search(ctx, workspaceID, search, OrderLookupLimit)

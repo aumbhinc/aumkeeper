@@ -23,16 +23,18 @@
 
     <section class="card">
         <h1>Your data</h1>
-        <p class="lead">Everything you put into AumKeeper belongs to {{ $v.Business }}. You can take a full copy with you at any time.</p>
+        <p class="lead">Everything you put into AumKeeper belongs to {{ $v.Business }}. You can take a copy of the records below with you at any time.</p>
         {{ if $v.Unavailable }}
         <p>Your data can't be reached right now. Please try again in a moment.</p>
         {{ else if $v.CanExport }}
         <ul class="facts">
             <li>Customers, products, orders and their items, invoices and payments</li>
+            <li>Quote requests from your online store, income and expenses, suppliers and purchase orders</li>
             <li>Staff, hours clocked, tasks, task issues and ratings</li>
             <li>One CSV file each, in a ZIP, ready for Excel, Google Sheets or another system. Staff Social Security numbers are left out.</li>
+            <li>Not included yet: payroll runs, accounting journals, stock counts and movements, work schedules, photos, store settings and Aum conversations.</li>
         </ul>
-        <a class="btn btn-primary" href="/data/export.zip" download>Download all data (ZIP)</a>
+        <a class="btn btn-primary" href="/data/export.zip" download>Download your records (ZIP)</a>
         {{ else }}
         <p>Ask an owner or admin of {{ $v.Business }} for a copy of the business's data.</p>
         {{ end }}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -69,38 +70,48 @@ type PickupMail struct {
 
 type pickupMailExec interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 // EnqueuePickupMail records emails for an online pickup order inside the
 // caller's transaction, so they exist only if the change commits. Repeats
-// are ignored. Customer emails go to the address typed at checkout; the
-// store alert goes to the store's contact email, or else its owner.
+// are ignored. Customer emails go to the address typed at checkout. The
+// new-order alert goes only to the workspace owner's verified sign-in email,
+// never the store's public contact address (#1281); with no verified owner
+// it is not recorded, and only a count is logged.
 func EnqueuePickupMail(ctx context.Context, tx pickupMailExec, orderID int, events ...string) (int64, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO pickup_notifications (workspace_id, order_id, event, recipient)
-		SELECT workspace_id, id, event, recipient FROM (
+	var queued, noOwner int64
+	err := tx.QueryRow(ctx, `
+		WITH wanted AS (
 			SELECT o.workspace_id, o.id, e.event,
-			       CASE WHEN e.event = 'store_received' THEN
-			           COALESCE(NULLIF(s.contact_email, ''),
-			               (SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
-			                WHERE m.workspace_id = o.workspace_id AND m.role = 'owner' ORDER BY u.id LIMIT 1), '')
+			       CASE WHEN e.event = 'store_received' THEN `+verifiedOwnerEmailSQL("o.workspace_id")+`
 			       ELSE COALESCE(p.checkout_email, '') END AS recipient
 			FROM orders o
 			CROSS JOIN unnest($2::text[]) AS e(event)
 			LEFT JOIN pickup_workflows p ON p.order_id = o.id
-			LEFT JOIN storefronts s ON s.workspace_id = o.workspace_id
 			WHERE o.id = $1 AND o.channel = $3
-		) wanted
-		WHERE recipient <> ''
-		ON CONFLICT DO NOTHING
-	`, orderID, events, domain.OrderChannelOnlinePickup)
+		), queued AS (
+			INSERT INTO pickup_notifications (workspace_id, order_id, event, recipient)
+			SELECT workspace_id, id, event, recipient FROM wanted
+			WHERE recipient <> ''
+			ON CONFLICT DO NOTHING
+			RETURNING 1
+		)
+		SELECT (SELECT count(*) FROM queued),
+		       (SELECT count(*) FROM wanted WHERE event = 'store_received' AND recipient = '')
+	`, orderID, events, domain.OrderChannelOnlinePickup).Scan(&queued, &noOwner)
 	if err != nil {
 		return 0, fmt.Errorf("record pickup email: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	if noOwner > 0 {
+		// Ids and counts only: no address or customer detail in logs.
+		total := pickupAlertsWithoutOwner.Add(noOwner)
+		log.Printf("pickup order %d: new-order alert not sent, no verified owner email (%d since start)", orderID, total)
+	}
+	return queued, nil
 }
 
 // suppressStalePickupMail drops queued customer emails a cancellation makes
@@ -176,10 +187,16 @@ func ClaimDuePickupMail(ctx context.Context, db pickupStatusDB, now time.Time, l
 	return out, nil
 }
 
+// loadPickupMail reads one email. A new-order alert's recipient is looked up
+// again at send time, so an alert queued for the store's public contact
+// before #1281, or resent later, still reaches only a verified owner (empty when
+// there is none, and the alert is then dropped).
 func loadPickupMail(ctx context.Context, db pickupStatusDB, id int) (PickupMail, error) {
 	var m PickupMail
 	err := db.QueryRow(ctx, `
-		SELECT n.id, n.workspace_id, n.order_id, n.attempts, n.event, n.recipient,
+		SELECT n.id, n.workspace_id, n.order_id, n.attempts, n.event,
+		       CASE WHEN n.event = 'store_received' THEN `+verifiedOwnerEmailSQL("n.workspace_id")+`
+		            ELSE n.recipient END,
 		       o.number, o.status, COALESCE(p.stage, 'new'),
 		       COALESCE(NULLIF(p.pickup_details->>'store_name', ''), NULLIF(s.display_name, ''), w.name),
 		       COALESCE(p.pickup_details->>'contact_email', s.contact_email, ''), COALESCE(s.slug, ''),

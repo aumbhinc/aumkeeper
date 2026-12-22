@@ -28,7 +28,7 @@ func TestHelpContent(t *testing.T) {
 	for _, f := range h.FAQs {
 		all += f.Answer + "\n"
 	}
-	for _, want := range []string{domain.OfferCopyBrief(), domain.OfferCopyNote(), "$69/month", "$690/week", "not available yet"} {
+	for _, want := range []string{domain.OfferCopyBrief(), domain.OfferCopyNote(), "$69/month", "$690/week per location", "not available yet"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("answers missing %q", want)
 		}

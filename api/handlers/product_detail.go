@@ -29,6 +29,7 @@ import (
 //	POST /products/{id}/tiers               set quantity prices
 //	POST /products/{id}/stock               record a stock change
 //	POST /products/{id}/online              publish to the online store
+//	POST /products/{id}/age                 set or clear the age restriction (#1166)
 //	GET  /products/lookup?code=             what a SKU or barcode belongs to (JSON)
 //
 // Owners and admins change prices, cost, status and pack sizes, and see
@@ -98,6 +99,8 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveTiers(w, r, id)
 	case action == "online" && r.Method == http.MethodPost && h.Online != nil:
 		h.saveOnline(w, r, id)
+	case action == "age" && r.Method == http.MethodPost && h.Online != nil:
+		h.saveAge(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
@@ -286,6 +289,14 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 				Slug: o.Slug, StoreEnabled: o.StoreEnabled, Active: p.Status == "active",
 			}
 		}
+		if age, err := repository.ProductMinAge(r.Context(), h.Online, ws, p.ID); err != nil {
+			log.Println("❌ ProductMinAge error:", err)
+		} else {
+			v.Age = ageView(age)
+			if v.Online != nil && v.Age.MinAge > 0 {
+				v.Online.MinAge = v.Age.MinAge
+			}
+		}
 	}
 
 	switch r.URL.Query().Get("msg") {
@@ -319,6 +330,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		}
 	case "online":
 		v.Notice = "Online store updated."
+	case "age":
+		v.Notice = "Age restriction saved."
 	}
 	v.Error, v.Section = msg, section
 	if acct, ok := AccountFrom(r.Context()); ok {
@@ -584,12 +597,74 @@ func (h *ProductsHandler) saveOnline(w http.ResponseWriter, r *http.Request, id 
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "Enter a price above zero to sell this online, or turn off pickup to take quote requests only.")
 		return
 	}
-	if err := repository.SaveOnlinePublishing(r.Context(), h.Online, ws, id, p); err != nil {
+	if err := repository.SaveOnlinePublishing(r.Context(), h.Online, ws, id, p); errors.Is(err, repository.ErrAgeRestrictedOnline) {
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "online", "This product is age-restricted, so it's sold in your store only and can't be shown online.")
+		return
+	} else if err != nil {
 		log.Println("❌ SaveOnlinePublishing error:", err)
 		h.detail(w, r, id, http.StatusInternalServerError, nil, "online", "That could not be saved. Please try again.")
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=online#online", id), http.StatusSeeOther)
+}
+
+// ageChoices are the minimum ages an owner can pick (#1166). The database
+// allows 18 to 21; these are the two that tobacco, vapor and alcohol use.
+var ageChoices = []int{18, 21}
+
+func ageView(minAge *int) *render.ProductAgeView {
+	v := &render.ProductAgeView{}
+	if minAge != nil {
+		v.MinAge = *minAge
+	}
+	v.Choices = append(v.Choices, render.Choice{Key: "", Label: "No age limit", Selected: v.MinAge == 0})
+	for _, a := range ageChoices {
+		v.Choices = append(v.Choices, render.Choice{Key: strconv.Itoa(a), Label: fmt.Sprintf("%d and over", a), Selected: v.MinAge == a})
+	}
+	return v
+}
+
+// saveAge sets or clears the product's age restriction (#1166). Owners and
+// admins only. Restricting a product takes it off the online store in the
+// same statement, and the change is written to the product's history.
+func (h *ProductsHandler) saveAge(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or admin can change the age restriction.", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form submission.", http.StatusBadRequest)
+		return
+	}
+	var minAge *int
+	summary := "Age restriction removed"
+	if raw := strings.TrimSpace(r.PostFormValue("minAge")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		ok := err == nil
+		if ok {
+			ok = false
+			for _, a := range ageChoices {
+				ok = ok || n == a
+			}
+		}
+		if !ok {
+			h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "age", "Choose no age limit, 18 and over, or 21 and over.")
+			return
+		}
+		minAge = &n
+		summary = fmt.Sprintf("Age restriction set to %d and over (sold in store only)", n)
+	}
+	err := repository.SetProductMinAgeLogged(r.Context(), h.Online, workspaceID(r), id, minAge, actor(r), summary)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, repository.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Println("❌ SetProductMinAge error:", err)
+		h.detail(w, r, id, http.StatusInternalServerError, nil, "age", "That could not be saved. Please try again.")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=age#age", id), http.StatusSeeOther)
 }
 
 func (h *ProductsHandler) adjustStock(w http.ResponseWriter, r *http.Request, id int) {

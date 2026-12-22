@@ -36,12 +36,14 @@ var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 func (r *orderTimelineRepository) Search(ctx context.Context, workspaceID int, s domain.OrderSearch, limit int) ([]domain.Order, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.number, COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.channel, o.total::float8
+		       o.order_date, o.status, o.channel, o.service, o.total::float8
 		FROM orders o
 		JOIN customers c ON c.id = o.customer_id AND c.workspace_id = o.workspace_id
 		WHERE o.workspace_id = $1
 		  AND ($2 = '' OR o.status = $2)
 		  AND ($3 = '' OR o.channel = $3)
+		  AND ($8 = '' OR o.service = $8
+		       OR ($8 = 'takeaway' AND o.channel = 'online_pickup' AND o.service = ''))
 		  AND (
 		        ($4 = 0 AND $5 = '' AND $6 = '')
 		     OR ($4 > 0 AND o.number = $4)
@@ -50,7 +52,7 @@ func (r *orderTimelineRepository) Search(ctx context.Context, workspaceID int, s
 		  )
 		ORDER BY o.order_date DESC, o.number DESC
 		LIMIT $7`,
-		workspaceID, s.Status, s.Channel, s.Number, s.Date, likeEscape.Replace(s.Text), limit)
+		workspaceID, s.Status, s.Channel, s.Number, s.Date, likeEscape.Replace(s.Text), limit, s.Service)
 	if err != nil {
 		return nil, fmt.Errorf("search orders: %w", err)
 	}
@@ -59,7 +61,7 @@ func (r *orderTimelineRepository) Search(ctx context.Context, workspaceID int, s
 	for rows.Next() {
 		var o domain.Order
 		o.WorkspaceID = workspaceID
-		if err := rows.Scan(&o.ID, &o.Number, &o.CustomerName, &o.OrderDate, &o.Status, &o.Channel, &o.Total); err != nil {
+		if err := rows.Scan(&o.ID, &o.Number, &o.CustomerName, &o.OrderDate, &o.Status, &o.Channel, &o.Service, &o.Total); err != nil {
 			return nil, fmt.Errorf("scan order: %w", err)
 		}
 		out = append(out, o)

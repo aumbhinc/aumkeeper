@@ -49,6 +49,17 @@ var exportQueries = []exportQuery{
 		"FROM invoices WHERE workspace_id = $1", "id"},
 	{"invoice_payments", []string{"id", "invoice_id", "paid_on", "amount", "method", "reference", "note", "recorded_by_email", "created_at"},
 		"FROM invoice_payments WHERE workspace_id = $1", "id"},
+	// Quote requests from the online store. The form token stays out.
+	{"quote_requests", []string{"id", "product_id", "product_name", "name", "email", "phone", "message", "status", "created_at", "updated_at"},
+		"FROM service_inquiries WHERE workspace_id = $1", "id"},
+	{"income_and_expenses", []string{"id", "entry_date", "kind", "category", "description", "amount", "created_at"},
+		"FROM ledger_entries WHERE workspace_id = $1", "id"},
+	{"suppliers", []string{"id", "name", "contact_name", "email", "phone", "terms", "lead_time_days", "notes", "archived_at", "created_at"},
+		"FROM suppliers WHERE workspace_id = $1", "id"},
+	{"purchase_orders", []string{"id", "number", "supplier_id", "status", "expected_on", "note", "approved_at", "sent_at", "cancelled_at", "created_at", "updated_at"},
+		"FROM purchase_orders WHERE workspace_id = $1", "id"},
+	{"purchase_order_items", []string{"id", "po_id", "product_id", "ordered_units", "unit_cost_cents", "received_units", "cancelled_units"},
+		"FROM purchase_order_lines WHERE workspace_id = $1", "po_id, id"},
 	{"staff", []string{"id", "employee_code", "first_name", "middle_name", "last_name", "job_role", "email", "phone_number", "street_address", "city", "state", "zip_code", "wage", "payment_frequency", "status", "notes", "created_at"},
 		"FROM staff WHERE workspace_id = $1", "id"},
 	{"time_entries", []string{"t.id", "t.staff_id", "t.clock_in", "t.clock_out"},
@@ -192,6 +203,10 @@ func deleteWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID int, deletedB
 	for _, q := range []string{
 		`DELETE FROM invoices WHERE workspace_id = $1`,
 		`DELETE FROM orders WHERE workspace_id = $1`,
+		// Purchasing points at products, suppliers and order lines without a
+		// cascade, so one purchase order used to block the delete (#1275).
+		`DELETE FROM stock_receipts WHERE workspace_id = $1`,
+		`DELETE FROM purchase_orders WHERE workspace_id = $1`,
 		// Settlement records point at journals without a cascade (#546).
 		`DELETE FROM bank_deposit_matches WHERE workspace_id = $1`,
 		`DELETE FROM processor_settlements WHERE workspace_id = $1`,

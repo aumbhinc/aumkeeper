@@ -142,7 +142,7 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
   </div>
 
   <nav class="jump" aria-label="On this page">
-    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
+    <a href="#details">Details</a><a href="#pricing">Pricing</a><a href="#packs">Pack sizes</a>{{ if $v.Age }}<a href="#age">Age limit</a>{{ end }}{{ if $v.Online }}<a href="#online">Online</a>{{ end }}{{ if $v.Locations }}<a href="#locations">Locations</a>{{ end }}<a href="#stock">Stock</a><a href="#sales">Sales</a><a href="#history">History</a>
   </nav>
 
   <!-- Details -->
@@ -340,6 +340,22 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ end }}
   </section>
 
+  {{ with $v.Age }}
+  <!-- Age restriction (issue 1166) -->
+  <section class="card" id="age" aria-labelledby="h-age">
+    <h2 id="h-age">Age limit</h2>
+    <p class="lead">For tobacco, vapor, alcohol and anything else customers must be old enough to buy. An age-limited product is sold in your store only: AumKeeper keeps it off your online store. Checking ID at the counter is up to you.</p>
+    {{ if and $v.Error (eq $v.Section "age") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
+    <form method="POST" action="/products/{{ $v.ID }}/age">
+      <div class="grid">
+        <div><label class="f" for="minAge">Who can buy it</label>
+          <select class="in" id="minAge" name="minAge">{{ range .Choices }}<option value="{{ .Key }}"{{ if .Selected }} selected{{ end }}>{{ .Label }}</option>{{ end }}</select></div>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Save</button></div>
+    </form>
+  </section>
+  {{ end }}
+
   {{ with $v.Online }}
   <!-- Online store -->
   <section class="card" id="online" aria-labelledby="h-online">
@@ -348,10 +364,11 @@ details.pack .body h3{font-size:15px;margin:14px 0 8px}
     {{ if and $v.Error (eq $v.Section "online") }}<div class="alert" role="alert">{{ $v.Error }}</div>{{ end }}
     {{ if not .StoreEnabled }}<p class="muted">Your store is not open yet. <a href="/online-store">{{ if .Slug }}Turn it on{{ else }}Set it up{{ end }}</a></p>{{ end }}
     {{ if not .Active }}<p class="muted">Customers only see active products.</p>{{ end }}
+    {{ if .MinAge }}<p class="muted">This product is for customers {{ .MinAge }} and over, so it's sold in your store only and can't be shown online.</p>{{ end }}
     <form method="POST" action="/products/{{ $v.ID }}/online" novalidate>
       <div class="grid">
         <div><label class="f" for="onlinePrice">Online price ($)</label><input class="in num" id="onlinePrice" name="onlinePrice" inputmode="decimal" value="{{ .Price }}"></div>
-        <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }} style="width:20px;height:20px"> Show in online store</label>
+        <label class="row full" style="min-height:44px"><input type="checkbox" name="published" value="1"{{ if .Published }} checked{{ end }}{{ if .MinAge }} disabled{{ end }} style="width:20px;height:20px"> Show in online store</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="pickup" value="1"{{ if .Pickup }} checked{{ end }} style="width:20px;height:20px"> Customers pick it up</label>
         <label class="row full" style="min-height:44px"><input type="checkbox" name="inquiry" value="1"{{ if .Inquiry }} checked{{ end }} style="width:20px;height:20px"> Customers can ask for a quote <span class="hint">(for services; no pickup needed, leave the price at 0 for “price on request”)</span></label>
       </div>

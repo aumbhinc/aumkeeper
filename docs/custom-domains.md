@@ -30,7 +30,7 @@ Only `active` domains route. Unknown or non-active hosts return 404. `X-Forwarde
 
 - Free: AumKeeper link only, no custom domain.
 - Intelligent ($69/month): one custom domain per storefront.
-- Specialist ($690/week): a custom domain plus managed setup help from us.
+- Specialist ($690/week per location): a custom domain plus managed setup help from us.
 - Buying and renewing the domain is the customer's cost, paid to their registrar.
 - SSL and connectivity are included in paid plans, subject to the costs below.
 

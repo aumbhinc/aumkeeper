@@ -11,9 +11,14 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read   # regression investigator: probe and deploy history
+      issues: write   # regression investigator: one deduplicated issue
     steps:
       - name: Check public endpoints
+        id: probe
         run: |
           failed=0
           for path in / /healthz /readyz; do
@@ -23,3 +28,35 @@ jobs:
             fi
           done
           exit "$failed"
+
+      # Operation Aum Regression: on failure, decide whether this is a
+      # regression (it passed before), find the release window and file or
+      # update one issue. Reads only; never deploys or rolls back.
+      - uses: actions/checkout@v7
+        if: failure() && steps.probe.outcome == 'failure'
+      - uses: actions/setup-go@v7
+        if: failure() && steps.probe.outcome == 'failure'
+        with:
+          go-version-file: go.mod
+      - name: Investigate regression
+        id: regress
+        if: failure() && steps.probe.outcome == 'failure'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: go run ./cmd/regresscheck probe -check-id uptime -workflow uptime.yml -current-failed -critical -run-url "$RUN_URL" | tee -a "$GITHUB_OUTPUT"
+      - name: Email the founder about a new critical regression
+        if: failure() && steps.regress.outputs.new == 'true' && steps.regress.outputs.critical == 'true'
+        continue-on-error: true
+        env:
+          ISSUE_URL: ${{ github.server_url }}/${{ github.repository }}/issues/${{ steps.regress.outputs.issue }}
+          ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+        run: |
+          printf 'Production uptime is failing and passed before, so it is being treated as a regression.\n\nEvidence, suspected change and recommended fix: %s\n\nAgents investigate under AGENTS.md. Nothing was rolled back automatically by this check.\n' "$ISSUE_URL" \
+            | go run ./cmd/deploycheck alert -subject "P0 regression: production uptime"
