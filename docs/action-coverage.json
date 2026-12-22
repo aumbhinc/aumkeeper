@@ -473,6 +473,42 @@
       "note": "First-run and lifecycle cards."
     },
     {
+      "key": "POST /dashboard/first-sale-tour/skip",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/skip",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Hides the first-sale tour for this person; progress is kept. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/resume",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/resume",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Brings a skipped first-sale tour back where it was. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/report",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/report",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Notes that the owner opened their sales after a sale, then goes to the orders list. (#1177)."
+    },
+    {
       "key": "POST /dashboard/lifecycle",
       "surface": "form",
       "route": "POST /dashboard/lifecycle",
@@ -1826,6 +1862,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /start/photo",
+      "surface": "form",
+      "route": "POST /start/photo",
+      "job": "signup-to-first-sale",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): saves the photo as a draft product; Aum drafts its details through product_photo."
+    },
+    {
+      "key": "POST /start/review",
+      "surface": "form",
+      "route": "POST /start/review",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): the owner's tap publishes the store and item; Aum never publishes."
+    },
+    {
       "key": "POST /setup/business",
       "surface": "form",
       "route": "POST /setup/business",
@@ -2603,6 +2663,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counts an anonymous click; no tenant data."
+    },
+    {
+      "key": "POST /founder-direct",
+      "surface": "form",
+      "route": "POST /founder-direct",
+      "job": "public-site",
+      "service": "handlers.FounderDirect",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Show configured contact options only after server-side verification."
     },
     {
       "key": "POST /growth/event",

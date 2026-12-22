@@ -21,7 +21,7 @@
 .step h2{font-size:20px;margin:0 0 8px}
 .step p,.step li{color:var(--muted)}
 .step p{margin:0 0 12px}
-.step ul{margin:0 0 12px;padding-inline-start:20px}
+.step ul,.step ol{margin:0 0 12px;padding-inline-start:20px}
 .step li+li{margin-top:6px}
 .step a{color:var(--tint);font-weight:600;text-decoration:none}
 .step a:hover{text-decoration:underline}
@@ -46,6 +46,7 @@
     <div class="actions">
       <a class="btn primary" href="/#start">{{ if earlyAccess }}Start my business workspace{{ else }}Start free{{ end }}</a>
       <a class="btn" href="/demo">Try a sample sale</a>
+      <a class="btn" href="#training">Practice with a guide</a>
     </div>
   </div>
 </section>
@@ -94,6 +95,7 @@
         <p>Common questions are answered on the Help page.{{ if publicAssistant }} You can also ask the Aum helper on any page of this site.{{ end }}</p>
         <ul>
           <li><a href="/help">Read the Help page →</a></li>
+          {{ if .FounderDirectAvailable }}<li><a href="/founder-direct">Call or text the founder →</a></li>{{ end }}
           {{ if $email }}<li><a href="mailto:{{ $email }}?subject=AumKeeper%20Connect">Email {{ $email }}</a>{{ if $reply }} (we reply within {{ $reply }}){{ end }}</li>{{ end }}
         </ul>
       </article>
@@ -110,6 +112,20 @@
         </ul>
         <p>We will never ask for your password.</p>
       </article>
+
+      <article class="step" id="training">
+        <span class="num">6 · Training</span>
+        <h2>Practice a cash sale</h2>
+        <p>Use the sample shop with JavaScript enabled. No money changes hands and your real stock stays untouched.</p>
+        <ol>
+          <li><a href="/demo">Open Corner Market</a> and leave Bottles to sell at 2.</li>
+          <li>Check that Cash total is $7.00. Choose <strong>Record sample sale</strong>.</li>
+          <li>Find $7.00 on the sample receipt and 10 bottles remaining. Choose <strong>Reset demo</strong> to try again.</li>
+        </ol>
+        <h2>Practice with someone</h2>
+        {{ if $email }}<p><a href="mailto:{{ $email }}?subject=AumKeeper%20live%20demo&amp;body=Device%3A%20%0D%0ATime%20zone%3A%20%0D%0ATwo%20times%20that%20work%20for%20me%3A%20">Request a live demo by email</a>. Include your device, time zone and two possible times. Wait for confirmation before joining.</p>{{ end }}
+        <p>On a call, open the sample shop on both devices and follow the steps together. If you share a screen, show only the demo tab. Stop sharing before opening email or signing in.</p>
+      </article>
     </div>
   </div>
 </section>
@@ -119,7 +135,7 @@
     <div class="soon" id="coming-soon">
       <h2>Not available yet</h2>
       <ul>
-        <li>Booking a live demo or setup call online.{{ if $email }} Until then, <a href="mailto:{{ $email }}?subject=AumKeeper%20live%20demo">email us</a> to arrange one.{{ end }}</li>
+        <li>Instant online booking for live demos or setup calls.</li>
         <li>Screen sharing inside AumKeeper.</li>
         <li>Step-by-step guided tours inside the app.</li>
       </ul>

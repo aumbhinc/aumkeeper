@@ -39,10 +39,15 @@ type ImportRow struct {
 // ImportPreview is what an import of a spreadsheet would do. Nothing is
 // saved until CommitImport runs.
 type ImportPreview struct {
-	Rows   []ImportRow
-	Create int
-	Skip   int
-	Errors int
+	// Source names a recognised vendor export file, such as "Shopify
+	// product export file"; empty for AumKeeper's own columns.
+	Source  string
+	Ignored []string // columns in the file that are not used
+	Notes   []string // how the file was read
+	Rows    []ImportRow
+	Create  int
+	Skip    int
+	Errors  int
 }
 
 // ImportResult counts what a commit did.
@@ -64,38 +69,71 @@ var importColumns = map[string]string{
 // ErrImportFile means the whole file cannot be imported; the message says why.
 var ErrImportFile = errors.New("import file")
 
+// importTable is an import file read into AumKeeper's own columns. A
+// vendor's export file (#1104) is converted into the same columns, so every
+// file goes through one preview and one de-duplication.
+type importTable struct {
+	body  [][]string
+	lines []int // spreadsheet row of each body row (the header is row 1)
+	cols  map[string]int
+	// source names a recognised vendor export file; empty for AumKeeper's
+	// own columns.
+	source  string
+	ignored []string // header names that are not used
+	notes   []string // how the file was read, in plain words
+}
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 // ParseImportFile reads a spreadsheet exported as CSV. The first row names
 // the columns; only name is required.
 func ParseImportFile(src []byte) ([][]string, map[string]int, error) {
-	if len(src) > MaxImportBytes {
-		return nil, nil, fmt.Errorf("%w: the file is larger than 1 MB", ErrImportFile)
+	t, err := parseImportTable(src)
+	if err != nil {
+		return nil, nil, err
 	}
+	return t.body, t.cols, nil
+}
+
+func parseImportTable(src []byte) (importTable, error) {
+	if len(src) > MaxImportBytes {
+		return importTable{}, fmt.Errorf("%w: the file is larger than 1 MB", ErrImportFile)
+	}
+	src = bytes.TrimPrefix(src, utf8BOM)
 	r := csv.NewReader(bytes.NewReader(src))
 	r.FieldsPerRecord = -1
 	r.TrimLeadingSpace = true
 	records, err := r.ReadAll()
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: it could not be read as CSV (%v)", ErrImportFile, err)
+		return importTable{}, fmt.Errorf("%w: it could not be read as CSV (%v)", ErrImportFile, err)
 	}
 	if len(records) == 0 {
-		return nil, nil, fmt.Errorf("%w: the file is empty", ErrImportFile)
+		return importTable{}, fmt.Errorf("%w: the file is empty", ErrImportFile)
 	}
-	cols := map[string]int{}
-	for i, h := range records[0] {
-		if field, ok := importColumns[strings.ToLower(strings.TrimSpace(h))]; ok {
-			if _, dup := cols[field]; !dup {
-				cols[field] = i
+	t, ok := vendorTable(records)
+	if !ok {
+		t = importTable{cols: map[string]int{}}
+		for i, h := range records[0] {
+			name := strings.TrimSpace(h)
+			field, known := importColumns[strings.ToLower(name)]
+			if _, dup := t.cols[field]; known && !dup {
+				t.cols[field] = i
+			} else if name != "" {
+				t.ignored = append(t.ignored, name)
 			}
 		}
+		if _, ok := t.cols["name"]; !ok {
+			return importTable{}, fmt.Errorf("%w: the first row needs a column named name or product name", ErrImportFile)
+		}
+		t.body = records[1:]
+		for i := range t.body {
+			t.lines = append(t.lines, i+2)
+		}
 	}
-	if _, ok := cols["name"]; !ok {
-		return nil, nil, fmt.Errorf("%w: the first row needs a column named name or product name", ErrImportFile)
+	if len(t.body) > MaxImportRows {
+		return importTable{}, fmt.Errorf("%w: import up to %d products at a time", ErrImportFile, MaxImportRows)
 	}
-	body := records[1:]
-	if len(body) > MaxImportRows {
-		return nil, nil, fmt.Errorf("%w: import up to %d products at a time", ErrImportFile, MaxImportRows)
-	}
-	return body, cols, nil
+	return t, nil
 }
 
 // PlanImport checks each row against validation and the workspace's current
@@ -104,10 +142,11 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	if workspaceID <= 0 {
 		return ImportPreview{}, ErrNoWorkspace
 	}
-	body, cols, err := ParseImportFile(src)
+	t, err := parseImportTable(src)
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	body, cols := t.body, t.cols
 	existing, err := s.ListProducts(ctx, workspaceID)
 	if err != nil {
 		return ImportPreview{}, err
@@ -130,9 +169,9 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	seenSKU := map[string]bool{}
 	seenCode := map[string]bool{}
 
-	var out ImportPreview
+	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
 	for i, rec := range body {
-		row := ImportRow{Line: i + 2}
+		row := ImportRow{Line: t.lines[i]}
 		cell := func(field string) string {
 			if c, ok := cols[field]; ok && c < len(rec) {
 				return strings.TrimSpace(rec[c])
@@ -140,9 +179,21 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			return ""
 		}
 		row.Name, row.SKU = cell("name"), cell("sku")
-		barcode := cell("barcode")
+		var codes []string
+		if b := cell("barcode"); b != "" {
+			codes = append(codes, b)
+		}
+		// A vendor file may give several barcodes, one per line.
+		for _, b := range strings.Split(cell("barcodes"), "\n") {
+			if b = strings.TrimSpace(b); b != "" {
+				codes = append(codes, b)
+			}
+		}
 		p := domain.Product{
 			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: cell("brand"), Category: cell("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
+		}
+		if st := cell("status"); st != "" {
+			p.Status = st
 		}
 		p.Family, p.Variant, p.Manufacturer, p.PartNumber = cell("family"), cell("variant"), cell("manufacturer"), cell("part")
 		if p.Variant != "" {
@@ -150,9 +201,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		attrs, attrErr := domain.ParseAttributes(cell("specifications"))
 		p.Attributes = attrs
-		if barcode != "" {
-			p.Barcodes = []string{barcode}
-		}
+		p.Barcodes = codes
 		var parseErr string
 		p.Price, parseErr = importMoney(cell("price"), "Price")
 		if parseErr == "" {
@@ -181,18 +230,28 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 				break
 			}
 			sku := strings.ToLower(row.product.SKU)
-			code := strings.ToLower(barcode)
+			var lower []string
+			for _, c := range codes {
+				lower = append(lower, strings.ToLower(c))
+			}
+			seenInFile, owner := false, ""
+			for _, c := range lower {
+				seenInFile = seenInFile || seenCode[c]
+				if owner == "" {
+					owner = codeOwner[c]
+				}
+			}
 			switch {
 			case row.product.Family != "" && variants[variantKey(row.product)]:
 				row.Outcome, row.Reason = ImportSkip, "This family already has that variant."
 			case sku != "" && seenSKU[sku]:
 				row.Outcome, row.Reason = ImportSkip, "Repeats an earlier row in this file."
-			case code != "" && seenCode[code]:
+			case seenInFile:
 				row.Outcome, row.Reason = ImportSkip, "Barcode repeats an earlier row in this file."
 			case sku != "" && skuOwner[sku] != "":
 				row.Outcome, row.Reason = ImportSkip, "SKU is already used by "+skuOwner[sku]+". Existing products are not changed."
-			case code != "" && codeOwner[code] != "":
-				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+codeOwner[code]+". Existing products are not changed."
+			case owner != "":
+				row.Outcome, row.Reason = ImportSkip, "Barcode is already used by "+owner+". Existing products are not changed."
 			default:
 				row.Outcome = ImportCreate
 				if row.product.Family != "" {
@@ -202,8 +261,8 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			if sku != "" {
 				seenSKU[sku] = true
 			}
-			if code != "" {
-				seenCode[code] = true
+			for _, c := range lower {
+				seenCode[c] = true
 			}
 		}
 		switch row.Outcome {
