@@ -23,6 +23,7 @@ type FirstSaleTour struct {
 	Skipped     bool
 	HasProduct  bool
 	HasSale     bool
+	HasOrder    bool // any order that isn't cancelled: the business already rings up sales
 	ReportSeen  bool
 	NewBusiness bool // the business was set up in the last 30 days
 }
@@ -49,9 +50,10 @@ func (r *FirstSaleTourRepository) Get(ctx context.Context, workspaceID, userID i
 			COALESCE((SELECT skipped_at IS NOT NULL FROM s), false),
 			EXISTS (SELECT 1 FROM products p WHERE p.workspace_id = $1),
 			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status = 'fulfilled'),
+			EXISTS (SELECT 1 FROM orders o WHERE o.workspace_id = $1 AND o.status <> 'cancelled'),
 			COALESCE((SELECT report_seen_at IS NOT NULL FROM s), false),
 			COALESCE((SELECT created_at > NOW() - interval '30 days' FROM workspaces WHERE id = $1), false)
-	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.HasSale, &t.ReportSeen, &t.NewBusiness)
+	`, workspaceID, userID).Scan(&t.Started, &t.Skipped, &t.HasProduct, &t.HasSale, &t.HasOrder, &t.ReportSeen, &t.NewBusiness)
 	if err != nil {
 		return FirstSaleTour{}, fmt.Errorf("first sale tour: %w", err)
 	}

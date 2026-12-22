@@ -68,8 +68,10 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 // firstSaleTourView turns saved progress into what the owner sees. It is nil
 // when the tour should not appear: an older business that never used it.
 func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
-	if !t.Started && (!t.NewBusiness || (t.HasProduct && t.HasSale)) {
-		// Never shown, and the business already sells: leave it alone.
+	if !t.Started && (!t.NewBusiness || (t.HasProduct && (t.HasSale || t.HasOrder))) {
+		// Never shown, and the business already rings up sales (an open
+		// order counts here, as on the rest of the dashboard): leave it
+		// alone. Step 2 itself still needs a completed sale.
 		return nil
 	}
 	steps := []render.SetupStep{
