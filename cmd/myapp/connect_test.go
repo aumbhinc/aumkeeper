@@ -48,6 +48,22 @@ func TestConnectPage(t *testing.T) {
 			t.Errorf("/connect missing %q", want)
 		}
 	}
+	// The guide works without a configured inbox and uses the public simulator.
+	guide := regexp.MustCompile(`(?s)<article class="step" id="training">.*?</article>`).FindString(body)
+	if !strings.Contains(body, `href="#training"`) || guide == "" {
+		t.Fatal("missing training link or destination")
+	}
+	_, demo := get("/demo")
+	for _, label := range []string{"Bottles to sell", "Cash total", "Record sample sale", "Reset demo"} {
+		if !strings.Contains(guide, label) || !strings.Contains(demo, label) {
+			t.Errorf("guide and demo must agree on %q", label)
+		}
+	}
+	for _, want := range []string{`href="/demo"`, "$7.00", "10 bottles remaining", "Stop sharing before opening email"} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("training missing %q", want)
+		}
+	}
 	if strings.Contains(body, "mailto:") {
 		t.Error("without a support inbox the page must not show an email link")
 	}
@@ -68,7 +84,8 @@ func TestConnectPage(t *testing.T) {
 	for _, want := range []string{
 		"mailto:help@aumkeeper.test?subject=AumKeeper%20Connect",
 		"(we reply within one business day)",
-		"mailto:help@aumkeeper.test?subject=AumKeeper%20live%20demo",
+		"mailto:help@aumkeeper.test?subject=AumKeeper%20live%20demo&amp;body=Device",
+		"Wait for confirmation before joining.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/connect with an inbox missing %q", want)

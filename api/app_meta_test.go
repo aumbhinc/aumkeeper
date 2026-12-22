@@ -8,7 +8,7 @@ import (
 )
 
 // Every page links the web app manifest and home-screen icon (#65), either
-// through the shared auth_head or by including app_meta itself.
+// through the shared auth_head or by including the shared metadata directly.
 func TestEveryPageHasAppMeta(t *testing.T) {
 	files, err := filepath.Glob("templates/*.html")
 	if err != nil {
@@ -23,7 +23,7 @@ func TestEveryPageHasAppMeta(t *testing.T) {
 		if !strings.Contains(s, "</head>") {
 			continue
 		}
-		if !strings.Contains(s, `template "app_meta"`) && !strings.Contains(s, `template "auth_head"`) {
+		if !strings.Contains(s, `template "app_meta"`) && !strings.Contains(s, `template "app_meta_static"`) && !strings.Contains(s, `template "auth_head"`) {
 			t.Errorf("%s: add {{ template \"app_meta\" . }} to its <head>", f)
 		}
 	}
