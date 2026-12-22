@@ -207,13 +207,15 @@ type IssueDraft struct {
 	Body  string
 }
 
-// Draft builds the issue for an incident. It names the business only by its
-// workspace id and includes only codes and counts.
-func Draft(workspaceID int64, code Code, evidence map[string]int, detected time.Time) IssueDraft {
+// Draft builds the issue for an incident, for a public repository. It names
+// neither the business nor its id: only the incident number, which the
+// founder looks up in the Action Required inbox (review of #1203), plus
+// codes and counts.
+func Draft(incidentID int64, code Code, evidence map[string]int, detected time.Time) IssueDraft {
 	r := RuleFor(code)
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Detected by Aum AI (#1201)** at %s for business #%d. Sanitized: no names, contact details or order contents.\n\n",
-		detected.UTC().Format(time.RFC3339), workspaceID)
+	fmt.Fprintf(&b, "**Detected by Aum AI (#1201)** at %s: incident %d in the Action Required inbox (/admin/success), which names the business. Sanitized: no business, names, contact details or order contents.\n\n",
+		detected.UTC().Format(time.RFC3339), incidentID)
 	fmt.Fprintf(&b, "**Problem:** %s.\n\n**Impact:** %s.\n\n**Evidence (counts from the business's records):**\n", r.Problem, r.Impact)
 	keys := make([]string, 0, len(evidence))
 	for k := range evidence {
@@ -230,7 +232,7 @@ func Draft(workspaceID int64, code Code, evidence map[string]int, detected time.
 	fmt.Fprintf(&b, "\n**Minimum action:** %s.\n\n**Done when (verified by Aum AI from the records):** %s.\n\n", r.Action, r.Clears)
 	b.WriteString("Governance: claim per AGENTS.md; independent review, green CI and the #776 LOCK apply. Close only after Aum AI shows the incident as verified cleared.\n")
 	return IssueDraft{
-		Title: fmt.Sprintf("[Aum AI] %s (business #%d)", r.Problem, workspaceID),
+		Title: fmt.Sprintf("[Aum AI] %s (incident %d)", r.Problem, incidentID),
 		Body:  b.String(),
 	}
 }

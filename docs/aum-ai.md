@@ -21,7 +21,7 @@ Customer Success Command Center (#1195). Code: `internal/aumai`.
 
 ## Privacy and limits
 
-- Incidents hold the workspace id, a code and counts. No names, emails, phone numbers or order contents in incidents, logs or issue drafts. The business name is joined in only on the founder's page.
+- Incidents hold the workspace id, a code and counts. No names, emails, phone numbers or order contents in incidents, logs or issue drafts. The business name is joined in only on the founder's page. An issue draft, meant for a public repository, names only the incident number, never the business or its id.
 - No AI model is called, nothing is sent to customers, nothing is posted to GitHub, and no billing, publishing or deploy action is taken.
 - One machine runs detection at a time (advisory lock 727201). `AUM_AI_DISABLED=true` turns it off.
 

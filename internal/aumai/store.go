@@ -158,7 +158,7 @@ type Incident struct {
 func (i Incident) Rule() Rule { return RuleFor(i.Code) }
 
 // Draft is the incident's sanitized issue draft.
-func (i Incident) Draft() IssueDraft { return Draft(i.WorkspaceID, i.Code, i.Evidence, i.DetectedAt) }
+func (i Incident) Draft() IssueDraft { return Draft(i.ID, i.Code, i.Evidence, i.DetectedAt) }
 
 // Metrics measure detection and resolution.
 type Metrics struct {

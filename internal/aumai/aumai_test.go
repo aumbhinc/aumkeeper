@@ -76,14 +76,15 @@ func TestDraftIsSanitized(t *testing.T) {
 	if len(fs) != 1 || fs[0].Code != NobodyCanOrder {
 		t.Fatalf("findings = %v", codes(fs))
 	}
-	d := Draft(fs[0].WorkspaceID, fs[0].Code, fs[0].Evidence, time.Now())
+	d := Draft(7, fs[0].Code, fs[0].Evidence, time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC))
 	all := d.Title + d.Body
-	for _, leak := range []string{"Secret Shop", "owner@example.com", "@"} {
+	// A public issue names neither the business nor its id (review of #1203).
+	for _, leak := range []string{"Secret Shop", "owner@example.com", "@", "42", "business #"} {
 		if strings.Contains(all, leak) {
 			t.Errorf("issue draft leaks %q:\n%s", leak, all)
 		}
 	}
-	for _, want := range []string{"business #42", "published: 3", "orderable: 0", "stage: Store live", "#776"} {
+	for _, want := range []string{"incident 7", "/admin/success", "published: 3", "orderable: 0", "stage: Store live", "#776"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("issue draft lacks %q:\n%s", want, all)
 		}
