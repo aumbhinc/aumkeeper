@@ -39,6 +39,7 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Grant or revoke an Aum Influencer's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
 | Set Aum's standing delegation policy | yes | no | no | no | `internal/services/delegation_service.go:41-42` |
 | Online store settings, publishing and Store Studio | yes | yes | no | no | `api/handlers/merchant_publishing.go:22`, `store_studio.go:107`, `store_studio_hero.go:40` |
+| Set or remove a product's age limit (18 or 21 and over; restricted products are sold in store only, #1166) | yes | yes | no | no | `api/handlers/product_detail.go` (`saveAge`, `canPrice`) |
 | Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174`. Adding a domain also needs the Intelligent or Specialist tier; Free gets none (`customDomainAllowed`, `domain_settings.go:90`; on `main` since #1071, `domain.CustomDomainAllowed` in `internal/domain/entitlement.go`) |
 | Purchasing, stock counts, pricing check, invoice management | yes | yes | no | no | `purchasing.go:85`, `stock_count.go:42`, `pricing_check.go:53`, `invoices.go:540`; purchase orders also check the role in `internal/repository/purchase_orders.go:177` |
 | Work on any task | yes | yes | only tasks assigned to their own staff record | only their own tasks | `TaskService.MayWork`, `internal/services/task_edit.go:36-47` |
