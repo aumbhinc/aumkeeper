@@ -97,7 +97,8 @@ type RenderData struct {
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
-	Help HelpView
+	Help                   HelpView
+	FounderDirectAvailable bool
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar

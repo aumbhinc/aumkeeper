@@ -108,6 +108,9 @@ func TestSignInLinksAndSessions(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid, expired or already used") {
 			t.Errorf("%s: got %d %q, want 400", what, rec.Code, rec.Header().Get("Location"))
 		}
+		if !strings.Contains(rec.Body.String(), "Get a new link") || strings.Contains(rec.Body.String(), "authenticator app") {
+			t.Errorf("%s: expected a fresh link option without a second-factor prompt", what)
+		}
 		if _, ok := b.cookies[handlers.SessionCookie]; ok {
 			t.Errorf("%s: a session cookie was set", what)
 		}
@@ -128,6 +131,9 @@ func TestSignInLinksAndSessions(t *testing.T) {
 	phone := device()
 	if rec := phone.do(http.MethodGet, "/auth/verify?token="+token, nil); rec.Code != http.StatusOK || count(unused, hash) != 1 {
 		t.Fatalf("opening the link: %d, unused %d", rec.Code, count(unused, hash))
+	} else if body := rec.Body.String(); !strings.Contains(body, "If you use two-factor sign-in") ||
+		!strings.Contains(body, "authenticator app") || !strings.Contains(body, "recovery code") {
+		t.Error("confirmation should explain the possible second step before the link is used")
 	}
 	phone.expect(http.MethodPost, "/auth/verify", url.Values{"token": {token}}, "/dashboard", "", "")
 	phone.page("/dashboard")
