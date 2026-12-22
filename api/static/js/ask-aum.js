@@ -348,7 +348,9 @@
     return p;
   }
   function say(text, who, keep = true) {
-    if (keep && text && text !== "…") remember({ t: String(text).slice(0, MAX_TEXT), c: who === "me" || who === "bad" ? who : "" });
+    // Problems (no connection, busy, signed out) belong to the moment they
+    // happened, so they are not carried to the next page.
+    if (keep && text && text !== "…" && who !== "bad") remember({ t: String(text).slice(0, MAX_TEXT), c: who === "me" ? "me" : "" });
     return show(text, who);
   }
   function safeLinks(list) {
@@ -382,7 +384,7 @@
     if (!field) {
       for (const i of memory) {
         if (Array.isArray(i.l)) links(i.l, false);
-        else show(i.t, i.c === "me" || i.c === "bad" ? i.c : "");
+        else show(i.t, i.c === "me" ? "me" : "");
       }
     }
     $("clear").hidden = !!field || !memory.length;

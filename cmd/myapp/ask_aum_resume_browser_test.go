@@ -37,6 +37,13 @@ func resumeStandIn(t *testing.T) *httptest.Server {
 			"links": []map[string]string{{"label": "Orders", "href": "/orders"}},
 		})
 	})
+	mux.HandleFunc("POST /fail", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"kind":"error","message":"Something went wrong on our side. Try again."}`)
+	})
+	mux.HandleFunc("GET /wsfail/{scope}", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<p>Workspace</p><script src="/static/js/ask-aum.js" data-mode="workspace" data-endpoint="/fail" data-scope="`+r.PathValue("scope")+`"></script>`)
+	})
 	// A signed-in page for one person in one business.
 	mux.HandleFunc("GET /ws/{scope}", func(w http.ResponseWriter, r *http.Request) {
 		page(w, `<p>Workspace</p><form method="post" action="/auth/logout"><button id="signout">Sign out</button></form>
@@ -122,6 +129,19 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 			if !strings.Contains(got, want) {
 				t.Fatalf("after a page change the conversation shows %q, want it to contain %q", got, want)
 			}
+		}
+	})
+
+	t.Run("a problem message is not carried to the next page", func(t *testing.T) {
+		visit(t, "/wsfail/w8u8")
+		run(t, chromedp.Evaluate(`(() => { const r = `+root+`; r.getElementById("open").click();
+			r.getElementById("q").value = "sold 2 rice"; r.getElementById("send").click(); return true; })()`, nil))
+		if err := waitTrue(bctx, root+`.querySelectorAll("#log p.bad").length > 0`, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		visit(t, "/ws/w8u8")
+		if got := logText(t); !strings.Contains(got, "sold 2 rice") || strings.Contains(got, "went wrong") {
+			t.Fatalf("after a page change the conversation shows %q; want the question and no problem message", got)
 		}
 	})
 
