@@ -115,6 +115,7 @@ func TestRestoreDrill(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		src.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, u.ID) // store alerts need it (#1281)
 		ws, err := accounts.CreateWorkspace(ctx, u.ID, "Owner", domain.Workspace{Name: "Drill " + tag})
 		if err != nil {
 			t.Fatal(err)

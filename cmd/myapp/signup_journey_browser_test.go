@@ -172,6 +172,8 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 		waitPath("/onboarding"),
 	)
 	step(phone, "Set up the business",
+		// The full form, one tap from the one-question page (#1204).
+		chromedp.Click(`a[href="/onboarding?details=1"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#fullName`, chromedp.ByQuery),
 		chromedp.SetValue(`#fullName`, "Nia Owner", chromedp.ByQuery),
 		chromedp.SetValue(`#businessName`, "Journey Grocery", chromedp.ByQuery),

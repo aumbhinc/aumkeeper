@@ -139,6 +139,9 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner .
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if serveAgeGate(w, r, store) {
+			return
+		}
 		after := 0
 		if raw := r.URL.Query().Get("after"); raw != "" {
 			after, err = strconv.Atoi(raw)

@@ -454,7 +454,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
                  products, Charge, payment. Opening this also shows Discount
                  on each line. -->
             <details class="more" id="more" hidden>
-              <summary>{{ icon "chevron" }}{{ if $v.CanDiscount }}Discount, tax, date or note{{ else }}Date or note{{ end }}</summary>
+              <summary>{{ icon "chevron" }}{{ if $v.CanDiscount }}Discount, tax, date, service or note{{ else }}Date, service or note{{ end }}</summary>
               <div class="srow" id="rOrderDisc"><span id="lOrderDisc">Order discount</span><span class="v num" id="sOrderDiscSet"></span><button type="button" class="btn-quiet act" id="editOrderDisc">Add discount</button></div>
               <div class="inline-edit" id="orderDiscEdit" hidden>
                 <label class="sr-only" for="orderDiscInput">Order discount</label>
@@ -674,7 +674,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     if (form.inert) return;
     try {
       if (!S.lines.length) { localStorage.removeItem(DRAFT); return; }
-      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, at: Date.now() }));
+      localStorage.setItem(DRAFT, JSON.stringify({ token: $("token").value, lines: S.lines, walkIn: S.walkIn, custId: S.custId, orderDisc: S.orderDisc, exempt: S.exempt, note: $("noteInput").value, date: $("dateInput").value, service: $("serviceInput").value, at: Date.now() }));
     } catch (e) {}
   };
   const loadDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || "null"); return d && Date.now() - d.at < 12 * 3600e3 ? d : null; } catch (e) { return null; } };
@@ -911,7 +911,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("rTaxSum").hidden = !S.rate && !canDiscount; $("sTaxSum").textContent = S.rate ? fmt(P.tax) : "Not set";
     $("lTaxSum").textContent = !S.rate ? "Sales tax" : S.exempt ? "Sales tax (removed)" : "Sales tax (" + S.rate + "%)";
     $("setTaxNow").hidden = !canDiscount || !!S.rate;
-    // The choices behind "Discount, tax, date or note" (owners and admins).
+    // The choices behind "Discount, tax, date, service or note" (owners and admins).
     $("rOrderDisc").hidden = !canDiscount;
     $("lOrderDisc").textContent = odLabel; $("sOrderDiscSet").textContent = P.disc ? "−" + fmt(P.disc) : "";
     $("editOrderDisc").hidden = !canDiscount; $("editOrderDisc").textContent = S.orderDisc ? "Change" : "Add discount";
@@ -988,7 +988,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("clearSale").addEventListener("click", () => {
     if (!clearArmed) { clearArmed = true; $("clearSale").textContent = "Tap again to clear"; clearTimer = setTimeout(disarmClear, 3000); return; }
     disarmClear();
-    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = "";
+    S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = ""; $("serviceInput").value = "";
     S.walkIn = true; S.custId = ""; showCust();
     $("token").value = newToken();
     render(); toast("Sale cleared"); prodSearch.focus();
@@ -1009,6 +1009,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Opening the options shows Discount on each line; closing hides it again.
   $("more").addEventListener("toggle", () => render());
   $("dateInput").addEventListener("change", saveDraft);
+  $("serviceInput").addEventListener("change", saveDraft);
 
   // ---------- Phones: the sale opens over the products ----------
   const sheetBackground = document.querySelectorAll(".catalog, .bar, .appnav-account, .fb-fab");
@@ -1271,13 +1272,15 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
       if (d.note) $("noteInput").value = d.note;
       if (d.date) $("dateInput").value = d.date;
+      // Only a choice the form offers comes back; anything else stays "Not stated".
+      if (d.service === "dine_in" || d.service === "takeaway") { $("serviceInput").value = d.service; $("more").open = true; }
       if (d.note || (d.date && d.date !== today)) $("more").open = true;
       if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
       if (S.lines.length) $("restored").hidden = false;
     }
   }
   const clearRecoveredCart = () => {
-    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = "";
+    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = ""; $("serviceInput").value = "";
     $("dateInput").value = today; $("token").value = newToken(); showCust(); render();
   };
 
@@ -1342,6 +1345,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const cart = {
       walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
       order_disc: S.orderDisc || "", exempt: !!S.exempt, note: $("noteInput").value || "",
+      service: $("serviceInput").value,
       lines: S.lines.map(l => ({ id: parseInt(l.id, 10), pack: l.pack || 0, qty: l.qty, disc: l.disc || "" })),
     };
     try {
@@ -1371,6 +1375,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     S.walkIn = !!c.walk_in || !c.customer_id; S.custId = S.walkIn ? "" : String(c.customer_id);
     S.orderDisc = canDiscount ? (c.order_disc || "") : ""; S.exempt = canDiscount && !!c.exempt;
     $("noteInput").value = c.note || ""; if (c.note) $("more").open = true;
+    // Always set it, so a sale parked without one can't inherit the last choice.
+    $("serviceInput").value = c.service === "dine_in" || c.service === "takeaway" ? c.service : "";
+    if ($("serviceInput").value) $("more").open = true;
     $("token").value = newToken(); $("restored").hidden = true;
     showCust(); render();
     parkNote(r.data.message, r.data.resumed.changes);

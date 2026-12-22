@@ -326,7 +326,8 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 
 	if charge {
 		log.Printf("✅ Sale completed: id=%d %s total=%.2f", created.ID, created.Code(), created.Total)
-		http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt", created.ID), http.StatusSeeOther)
+		setSaleSignal(w, r, workspaceID(r), acct.User.ID, created.ID, time.Now())
+		http.Redirect(w, r, saleReceiptPath(created.ID), http.StatusSeeOther)
 		return
 	}
 	log.Printf("✅ Order created: id=%d %s", created.ID, created.Code())
@@ -348,6 +349,15 @@ func paymentState(total, paid float64) (string, float64) {
 	default:
 		return "unpaid", domain.Dollars(t)
 	}
+}
+
+// justSold reports whether a receipt view is the moment a counter sale was
+// completed: the sale signal from checkout was on it (see sale_signal.go),
+// and the order is handed over and paid in full, not a repeat submit or a
+// refund or void view.
+func justSold(o domain.Order, state string, signalled, again, reversal bool) bool {
+	return signalled && o.Channel == domain.OrderChannelCounter && o.Status == domain.OrderStatusFulfilled &&
+		state == "paid" && !again && !reversal && len(o.Reversals) == 0
 }
 
 func (h *OrdersHandler) receipt(w http.ResponseWriter, r *http.Request) {
@@ -434,6 +444,11 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
+	signalled := false
+	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {
+		signalled = takeSaleSignal(w, r, workspaceID(r), acct.User.ID, o.ID, time.Now())
+	}
+	rc.JustSold = justSold(o, rc.PaymentState, signalled, rc.Again, rc.ReversalRecorded || quote != nil || reversalError != "")
 	for _, p := range o.Payments {
 		rc.Payments = append(rc.Payments, render.InvoicePaymentRow{
 			ID: p.ID, Date: p.PaidOn.Format("Jan 2, 2006"), Amount: p.Amount, Method: domain.PaymentMethodLabel(p.Method),
@@ -821,7 +836,7 @@ func orderRow(o domain.Order) render.OrderRow {
 		StatusLabel:  orderStatusLabel(o.Status),
 		Online:       o.Channel == domain.OrderChannelOnlinePickup,
 		Service:      o.Service,
-		ServiceLabel: domain.OrderServiceLabel(o.Service),
+		ServiceLabel: domain.OrderServiceDisplay(o.Channel, o.Service),
 		Total:        o.Total,
 		Notes:        o.Notes,
 		Open:         o.Status == domain.OrderStatusOpen,

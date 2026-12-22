@@ -39,6 +39,7 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Grant or revoke an Aum Influencer's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
 | Set Aum's standing delegation policy | yes | no | no | no | `internal/services/delegation_service.go:41-42` |
 | Online store settings, publishing and Store Studio | yes | yes | no | no | `api/handlers/merchant_publishing.go:22`, `store_studio.go:107`, `store_studio_hero.go:40` |
+| Set or remove a product's age limit (18 or 21 and over; restricted products are sold in store only, #1166) | yes | yes | no | no | `api/handlers/product_detail.go` (`saveAge`, `canPrice`) |
 | Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174`. Adding a domain also needs the Intelligent or Specialist tier; Free gets none (`customDomainAllowed`, `domain_settings.go:90`; on `main` since #1071, `domain.CustomDomainAllowed` in `internal/domain/entitlement.go`) |
 | Purchasing, stock counts, pricing check, invoice management | yes | yes | no | no | `purchasing.go:85`, `stock_count.go:42`, `pricing_check.go:53`, `invoices.go:540`; purchase orders also check the role in `internal/repository/purchase_orders.go:177` |
 | Work on any task | yes | yes | only tasks assigned to their own staff record | only their own tasks | `TaskService.MayWork`, `internal/services/task_edit.go:36-47` |
@@ -57,6 +58,7 @@ A signed-in user whose email is in `ADMIN_EMAILS` can open the platform pages. T
 - In-person order activation under `/admin/billing`: `api/handlers/billing.go:427`.
 - The feedback inbox at `/admin/feedback`: `api/handlers/feedback.go:40`.
 - The pricing notice at `/admin/pricing-notice`: `api/handlers/pricing_notice.go:80`.
+- Headquarters at `/admin/hq` (#1144): AumKeeper's own programs, milestones and issues with a status on each, read-only. Same email check as the overview (`AdminHandler.ServeHTTP`); the page is `api/handlers/admin_hq.go`. It makes no database query: the rows are `internal/hq/register.json`, a file built into the app, which does not update itself. It shows no business's records. An account that also belongs to a business is offered that one business; nobody is offered any other.
 - Customer stores at `/admin/prospects`: create a private, unclaimed business, preview it, edit it, email its owner a single-use claim link, revoke the link (`api/handlers/admin_prospects.go:49`). The owner takes it over at `/claim/{token}` (`api/handlers/owner_claim.go`).
 
 **No business needed (#889).** These routes sit behind `RequireWorkspaceOrPlatformAdmin` (`api/handlers/session.go:65`; `staffPages`, `cmd/myapp/main.go:626`). A platform admin who owns no business is let through to them, and lands on `/admin` after signing in (`nextStep`, `api/handlers/onboarding.go:478`). No other page opens for such an account: each one needs a business and sends it back to `/admin`. `/onboarding` still opens if asked for, with a notice that the form creates a real business. Someone with no business who is not a platform admin is sent to `/onboarding` from every page, as before.

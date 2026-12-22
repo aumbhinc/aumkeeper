@@ -125,6 +125,9 @@ type WorkspaceInput struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	// Quick is the one-question setup (#1204): the owner's name is
+	// optional and can be added later from the Later list.
+	Quick bool
 }
 
 // ParseSalesTaxRate reads a sales tax rate as an owner types it ("8.25",
@@ -357,7 +360,7 @@ func (s *OnboardingService) CreateWorkspace(ctx context.Context, userID int, in 
 
 	errs := ValidationErrors{}
 	switch n := utf8.RuneCountInString(in.FullName); {
-	case n == 0:
+	case n == 0 && !in.Quick:
 		errs["fullName"] = "Enter your name."
 	case n > 120:
 		errs["fullName"] = "Keep your name under 120 characters."

@@ -57,6 +57,9 @@ func NewPublicProductHandler(db repository.CommerceDB, ordering bool) http.Handl
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if serveAgeGate(w, r, store) {
+			return
+		}
 		p, err := repository.PublicProductByID(r.Context(), db, store, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.NotFound(w, r)

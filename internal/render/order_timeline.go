@@ -10,6 +10,8 @@ type OrderFindView struct {
 	Status  string
 	Channel string
 	Service string
+	// Notice is a gentle message: a filter value that was not applied.
+	Notice string
 	// Searched is set once a search has been made, so "no matches" can be
 	// told apart from an empty form.
 	Searched bool

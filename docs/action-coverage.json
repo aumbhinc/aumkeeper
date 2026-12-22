@@ -473,6 +473,42 @@
       "note": "First-run and lifecycle cards."
     },
     {
+      "key": "POST /dashboard/first-sale-tour/skip",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/skip",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Hides the first-sale tour for this person; progress is kept. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/resume",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/resume",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Brings a skipped first-sale tour back where it was. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/report",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/report",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Notes that the owner opened their sales after a sale, then goes to the orders list. (#1177)."
+    },
+    {
       "key": "POST /dashboard/lifecycle",
       "surface": "form",
       "route": "POST /dashboard/lifecycle",
@@ -1826,6 +1862,42 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /products/{}/age",
+      "surface": "form",
+      "route": "/products/",
+      "job": "storefront",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
+    },
+    {
+      "key": "POST /start/photo",
+      "surface": "form",
+      "route": "POST /start/photo",
+      "job": "signup-to-first-sale",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): saves the photo as a draft product; Aum drafts its details through product_photo."
+    },
+    {
+      "key": "POST /start/review",
+      "surface": "form",
+      "route": "POST /start/review",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): the owner's tap publishes the store and item; Aum never publishes."
+    },
+    {
       "key": "POST /setup/business",
       "surface": "form",
       "route": "POST /setup/business",
@@ -1888,6 +1960,21 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#age-gate",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Turns the store's 18+ or 21+ age check on or off (#1166). An owner's decision, never Aum's."
     },
     {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
@@ -2071,6 +2158,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "A shopper changes their own cart."
+    },
+    {
+      "key": "POST /shop/{}/age",
+      "surface": "form",
+      "route": "POST /shop/{slug}/age",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A visitor states they meet the store's age check (#1166); their own statement, not an ID check."
     },
     {
       "key": "POST /shop/{slug}/cart/checkout",
@@ -2627,6 +2726,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counts an anonymous demo or tool event by page; no tenant data, no visitor id (#409)."
+    },
+    {
+      "key": "POST /measure/start",
+      "surface": "route",
+      "route": "POST /measure/start",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Starts a consented task-timing session (#1224); a person gives consent, never Aum."
+    },
+    {
+      "key": "POST /measure/stop",
+      "surface": "route",
+      "route": "POST /measure/stop",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Ends the task-timing session (#1224)."
+    },
+    {
+      "key": "POST /measure/record",
+      "surface": "script",
+      "route": "POST /measure/record",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Stores one timed attempt during a consented session: participant code, task and numbers only; no tenant data (#1224)."
     },
     {
       "key": "POST <dynamic> api/static/industry-workflow.js#fetch(link.dataset.industryClick)",

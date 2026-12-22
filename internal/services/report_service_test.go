@@ -17,6 +17,31 @@ func (f *fakeReportRepo) Executive(_ context.Context, _ int, from, to, today, st
 	return domain.ExecutiveSummary{From: from, To: to}, nil
 }
 
+func (f *fakeReportRepo) Waste(_ context.Context, _ int, start, end time.Time) (domain.WasteReport, error) {
+	f.start, f.end = start, end
+	return domain.WasteReport{}, nil
+}
+
+// The waste report (#1117) covers the business's own days, like staff hours.
+func TestWasteUsesBusinessDays(t *testing.T) {
+	loc, _ := time.LoadLocation("America/Chicago")
+	repo := &fakeReportRepo{}
+	svc := NewReportService(repo, loc)
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	if _, err := svc.Waste(context.Background(), 1, from, to); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.start.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, loc)) || !repo.end.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, loc)) {
+		t.Fatalf("waste window: %v – %v", repo.start, repo.end)
+	}
+	if _, err := svc.Waste(context.Background(), 1, to, from); !errors.Is(err, ErrReportRange) {
+		t.Errorf("backwards: want ErrReportRange, got %v", err)
+	}
+	if _, err := svc.Waste(context.Background(), 0, from, to); !errors.Is(err, ErrNoWorkspace) {
+		t.Errorf("no workspace: %v", err)
+	}
+}
+
 func TestExecutiveRange(t *testing.T) {
 	loc, _ := time.LoadLocation("America/Chicago")
 	repo := &fakeReportRepo{}

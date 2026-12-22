@@ -1,0 +1,5 @@
+﻿Token,Item Name,Variation Name,Unit and Precision,SKU,Description,Category,Reporting Category,SEO Title,SEO Description,Permalink,Weight,Shipping Enabled,Delivery Enabled,Pickup Enabled,Price,Archived,Option Name 1,Option Value 1,Enabled Main Street,Current Quantity Main Street,New Quantity Main Street,Stock Alert Enabled Main Street,Stock Alert Count Main Street,Price Main Street,Enabled Airport,Current Quantity Airport,New Quantity Airport,Tax - Sales (7%),GTIN,Sellable,Stockable,Default Unit Cost,Default Vendor Name,Default Vendor Code
+QX7KJ2TQ4N3B5ZQ4VGJXK3RA,House Blend Coffee,12 oz,,COF-12,"<p>Medium roast, <em>whole bean</em>.</p>",Coffee,,,,,,,,Y,12.50,N,Size,12 oz,Y,10,,,,,Y,4,,Y,0123456789012,Y,Y,7.20,Sample Roasters,SR-12
+ZL3MC6E2R7WQ2HTG3XKD5PBU,House Blend Coffee,2 lb,,COF-32,"<p>Medium roast, <em>whole bean</em>.</p>",Coffee,,,,,,,,Y,$30.00,N,Size,2 lb,Y,3,,,,,Y,0,,Y,,Y,Y,16.00,,
+B4TQ2N7XG5KJ3WRM6ZP8CYDE,Ceramic Mug,Regular,,MUG-01,Glazed mug,Kitchen,Merch,,,,,,,Y,9.00,N,,,Y,5,,,,,Y,2,,Y,,Y,Y,3.50,,
+H9WQ3K2M5T7RX4ZN8BPC6JVA,Tea Sampler,Regular,,TEA-S,,Tea,,,,,,,,Y,15.00,Y,,,Y,1.00,,,,,Y,,,Y,,Y,Y,6.00,,

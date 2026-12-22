@@ -84,7 +84,8 @@ func TestOnboardingSavesTheBusinessTimeZone(t *testing.T) {
 	}
 
 	owner := signIn("phoenix-owner@example.test")
-	form := send(http.MethodGet, "/onboarding", nil, owner).Body.String()
+	// The full form lists zones (#1204: the quick page sends the device zone).
+	form := send(http.MethodGet, "/onboarding?details=1", nil, owner).Body.String()
 	if !strings.Contains(form, `name="timeZone"`) || !strings.Contains(form, `<option value="America/Phoenix">`) {
 		t.Fatal("setup form has no time zone choice")
 	}
