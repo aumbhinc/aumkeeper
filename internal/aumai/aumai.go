@@ -167,7 +167,8 @@ func Detect(list []success.Customer) []Finding {
 		if c.OrdersWaiting > 0 {
 			add(OrdersWaiting, map[string]int{"orders_waiting": c.OrdersWaiting})
 		}
-		if c.PublishedCount > 0 && c.OrderableCount == 0 {
+		// Quote items are a way to reach the business (#1195).
+		if c.PublishedCount > 0 && c.OrderableCount == 0 && c.InquiryCount == 0 {
 			add(NobodyCanOrder, map[string]int{"published": c.PublishedCount, "orderable": 0})
 		}
 		if c.PlanPastDue {

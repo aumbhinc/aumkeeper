@@ -83,10 +83,13 @@ func Sync(ctx context.Context, db Beginner, findings []Finding, scope []int64, n
 		UPDATE aum_incidents
 		SET checkpoints = checkpoints + 1, last_checkpoint_at = $1::timestamptz
 		WHERE status <> 'resolved' AND severity = 'critical'
+		  -- Only incidents this run examined and found again: a business left
+		  -- out of the scan is unknown, not confirmed still active.
+		  AND workspace_id = ANY($2::bigint[]) AND last_seen_at = $1::timestamptz
 		  AND (last_checkpoint_at IS NULL OR last_checkpoint_at <= $1::timestamptz -
 		       CASE WHEN $1::timestamptz - detected_at < interval '1 hour'
 		            THEN interval '2 minutes' ELSE interval '15 minutes' END)
-		RETURNING id`, now)
+		RETURNING id`, now, scope)
 	if err != nil {
 		return res, fmt.Errorf("aum ai sync: checkpoints: %w", err)
 	}
@@ -184,7 +187,8 @@ func LoadInbox(ctx context.Context, db Querier, now time.Time) (Inbox, error) {
 		FROM aum_incidents i LEFT JOIN workspaces w ON w.id = i.workspace_id
 		WHERE i.status <> 'resolved'
 		   OR i.resolved_at >= $1::timestamptz - interval '24 hours'
-		ORDER BY CASE i.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
+		ORDER BY i.status = 'resolved', -- unresolved first, so resolved ones never crowd out an action
+		         CASE i.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
 		         i.detected_at, i.id
 		LIMIT 500`, now)
 	if err != nil {
@@ -300,7 +304,9 @@ func (w *Worker) RunOnce(ctx context.Context) (SyncResult, error) {
 	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, lockID)
 
 	now := w.now()
-	list, _, err := success.Load(ctx, w.DB, now)
+	// Every business, not just the newest page: a business left out would
+	// never be checked (review of #1203).
+	list, err := success.LoadAll(ctx, w.DB, now)
 	if err != nil {
 		return res, err
 	}

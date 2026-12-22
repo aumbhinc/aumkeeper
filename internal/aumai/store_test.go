@@ -147,3 +147,77 @@ func TestIncidentLifecycle(t *testing.T) {
 		t.Errorf("closed stall = %s/%s", status, resolution)
 	}
 }
+
+// Review of #1203: resolved incidents never crowd an action out of the
+// inbox, and a business left out of a run gets no checkpoint, because the
+// run didn't confirm it is still active.
+func TestIncidentInboxOrderAndCheckpointScope(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := migrations.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM aum_incidents`); err != nil {
+		t.Fatal(err)
+	}
+	var a, b int64
+	for _, ws := range []*int64{&a, &b} {
+		if err := tx.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ('Aum AI scope test') RETURNING id`).Scan(ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+
+	// 500 critical incidents detected earlier and resolved recently (each
+	// in its own workspace), then one open critical.
+	if _, err := tx.Exec(ctx, `
+		WITH ws AS (INSERT INTO workspaces (name) SELECT 'Aum AI resolved ' || g FROM generate_series(1, 500) g RETURNING id)
+		INSERT INTO aum_incidents (workspace_id, code, severity, owner_kind, evidence, detected_at, last_seen_at, status, resolved_at, resolution)
+		SELECT id, 'orders_waiting', 'critical', 'customer', '{}', $1::timestamptz - interval '3 hours', $1::timestamptz - interval '2 hours',
+		       'resolved', $1::timestamptz - interval '1 hour', 'verified_cleared' FROM ws`, t0); err != nil {
+		t.Fatal(err)
+	}
+	waiting := aumai.Finding{WorkspaceID: a, Code: aumai.OrdersWaiting, Evidence: map[string]int{"orders_waiting": 1}}
+	if _, err := aumai.Sync(ctx, tx, []aumai.Finding{waiting}, []int64{a, b}, t0); err != nil {
+		t.Fatal(err)
+	}
+	in, err := aumai.LoadInbox(ctx, tx, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Action) != 1 || in.Action[0].WorkspaceID != a {
+		t.Fatalf("the open critical incident must be in the inbox; action rows %d, resolved %d", len(in.Action), len(in.Resolved))
+	}
+
+	// Three minutes later a run examines only workspace b. Workspace a's
+	// incident wasn't checked, so it gets no checkpoint.
+	stalled := aumai.Finding{WorkspaceID: b, Code: aumai.NoProgress, Evidence: map[string]int{"idle_hours": 80}}
+	res, err := aumai.Sync(ctx, tx, []aumai.Finding{stalled}, []int64{b}, t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Checkpoints) != 0 || res.Cleared != 0 {
+		t.Fatalf("a run that didn't examine workspace a checkpointed or cleared it: %+v", res)
+	}
+	// When a is examined and still has the problem, the checkpoint comes.
+	res, err = aumai.Sync(ctx, tx, []aumai.Finding{waiting, stalled}, []int64{a, b}, t0.Add(4*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Checkpoints) != 1 {
+		t.Fatalf("examined and still active: want one checkpoint, got %+v", res)
+	}
+}

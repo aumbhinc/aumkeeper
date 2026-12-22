@@ -95,3 +95,18 @@ func TestCheckpointBacksOff(t *testing.T) {
 		t.Error("checkpoints: every 2 minutes in the first hour, then every 15")
 	}
 }
+
+// A store whose online items are all quote requests can be reached, so
+// it is not "nobody can order" (#1195).
+func TestQuoteStoreIsNotNobodyCanOrder(t *testing.T) {
+	c := customer(43, func(s *success.Signals) {
+		n := time.Now()
+		s.FirstProductAt, s.FirstPublishedAt = &n, &n
+		s.PublishedCount, s.InquiryCount, s.StoreEnabled = 2, 2, true
+	})
+	for _, f := range Detect([]success.Customer{c}) {
+		if f.Code == NobodyCanOrder || f.Code == StoreEmpty {
+			t.Fatalf("quote store flagged %s", f.Code)
+		}
+	}
+}
