@@ -113,7 +113,9 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	step("workspace and time zone")
 
 	// 2b. Address and opening hours, the guided step after setup (#936).
-	page("business setup", owner, handlers.BusinessSetupPath, "Where and when are you open?", `name="opens-1" value="09:00"`)
+	// Setup suggests no hours (#1259): Monday's box starts empty, and the
+	// form says a store without hours takes orders at any time.
+	page("business setup", owner, handlers.BusinessSetupPath, "Where and when are you open?", `name="opens-1" value=""`, "takes pickup orders at any time")
 	// Open around the clock, so the pickup order later in this test is
 	// accepted whatever time CI runs.
 	hours := url.Values{"address": {"12 Main St, Phoenix, AZ 85004"}, "phone": {"602 555 0100"}}

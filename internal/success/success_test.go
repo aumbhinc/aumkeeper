@@ -96,9 +96,16 @@ func TestObstacles(t *testing.T) {
 	s := base()
 	s.FirstProductAt, s.FirstPublishedAt, s.PublishedCount, s.StoreEnabled = ago(time.Minute), ago(time.Minute), 2, true
 	c := Classify(s, now)
-	if !strings.Contains(c.Obstacle, "pickup, delivery or shipping") || !strings.Contains(c.Next, "WP06") {
+	if !strings.Contains(c.Obstacle, "nobody can order or ask") || !strings.Contains(c.Next, "quote requests") {
 		t.Fatalf("service business with nothing orderable: %q / %q", c.Obstacle, c.Next)
 	}
+
+	// A quote item is a way to reach the business: nothing is in the way.
+	s.InquiryCount = 1
+	if c = Classify(s, now); c.Obstacle != "" || !strings.Contains(c.Next, "Share the store link") {
+		t.Fatalf("store with a quote item: %q / %q", c.Obstacle, c.Next)
+	}
+	s.InquiryCount = 0
 
 	s.OrderableCount = 2
 	if c = Classify(s, now); c.Obstacle != "" || !strings.Contains(c.Next, "Share the store link") {
@@ -118,7 +125,7 @@ func TestObstacles(t *testing.T) {
 
 	e := base()
 	e.FirstProductAt, e.StoreEnabled = ago(time.Minute), true
-	if c = Classify(e, now); c.Obstacle != "Store is on but has nothing for sale" {
+	if c = Classify(e, now); c.Obstacle != "Store is on but shows nothing" {
 		t.Fatalf("empty store: %q", c.Obstacle)
 	}
 }
@@ -162,11 +169,33 @@ func TestAgo(t *testing.T) {
 	}
 }
 
+// Online pickups are handed over in the pickup queue; a first order that is
+// no longer open never asks anyone to fulfil it (review of #1195).
+func TestFirstOrderPointsToPickupQueue(t *testing.T) {
+	s := base()
+	s.FirstOnlineAt, s.OpenPickups = ago(time.Hour), 1
+	c := Classify(s, now)
+	if c.Stage != FirstOrder || !strings.Contains(c.Next, "pickup queue") || strings.Contains(c.Next, "fulfill") {
+		t.Fatalf("open first pickup: stage %v, %q", c.Stage, c.Next)
+	}
+	if _, body, ok := OwnerDraft(c); !ok || !strings.Contains(body, "Pickup queue") || strings.Contains(body, "fulfilled") {
+		t.Fatalf("open first pickup draft: %q", body)
+	}
+	s.OpenPickups = 0
+	c = Classify(s, now)
+	if strings.Contains(c.Next, "fulfill") || strings.Contains(c.Next, "hand it over") {
+		t.Fatalf("first order no longer open still asks to fulfil it: %q", c.Next)
+	}
+	if _, _, ok := OwnerDraft(c); ok {
+		t.Fatal("no owner draft should ask to hand over an order that isn't open")
+	}
+}
+
 func TestOwnerDraft(t *testing.T) {
 	s := base()
 	s.OrdersWaiting = 2
 	subject, body, ok := OwnerDraft(Classify(s, now))
-	if !ok || subject == "" || !strings.Contains(body, "2 online orders waiting") || !strings.Contains(body, "mark each one ready") {
+	if !ok || subject == "" || !strings.Contains(body, "2 online orders waiting") || !strings.Contains(body, "Pickup queue") {
 		t.Fatalf("waiting orders draft: %q", body)
 	}
 	svc := base()
