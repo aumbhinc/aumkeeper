@@ -124,6 +124,29 @@ func TestLoadReadsEachBusinessFromItsRecords(t *testing.T) {
 	}
 	exec(`INSERT INTO pickup_workflows (order_id, stage, ready_at) VALUES ($1, 'ready', $2)`, readyOrder, now.Add(-29*time.Hour))
 
+	// Two online orders placed 50 hours ago with a booked pickup time: one
+	// for two hours from now, which isn't late, and one whose slot was 26
+	// hours ago, which is (review of #1195).
+	booked := business("success-booked@example.test", "Success Booked")
+	exec(`INSERT INTO products (workspace_id, sku, name, price, online_price, stock_quantity, status, online_published, online_pickup)
+		VALUES ($1, 'PIE', 'Pie', 8, 8, 5, 'active', true, true)`, booked)
+	exec(`INSERT INTO storefronts (workspace_id, slug, display_name, enabled, pickup_address)
+		VALUES ($1, 'success-booked-test', 'Success Booked', true, '3 Side St')`, booked)
+	var diner int64
+	if err := tx.QueryRow(ctx, `INSERT INTO customers (workspace_id, first_name, email, status, price_level)
+		VALUES ($1, 'Guest', 'guest4@example.test', 'active', 'retail') RETURNING id`, booked).Scan(&diner); err != nil {
+		t.Fatal(err)
+	}
+	for i, slot := range []time.Duration{2 * time.Hour, -26 * time.Hour} {
+		var order int64
+		if err := tx.QueryRow(ctx, `INSERT INTO orders (workspace_id, number, customer_id, order_date, status, total, channel, created_at)
+			VALUES ($1, $2, $3, CURRENT_DATE, 'open', 8, 'online_pickup', $4) RETURNING id`, booked, i+1, diner, now.Add(-50*time.Hour)).Scan(&order); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO pickup_order_slots (order_id, workspace_id, slot_start, slot_end) VALUES ($1, $2, $3, $4)`,
+			order, booked, now.Add(slot), now.Add(slot+15*time.Minute))
+	}
+
 	// Signed up, nothing else.
 	empty := business("success-empty@example.test", "Success Empty")
 
@@ -146,6 +169,9 @@ func TestLoadReadsEachBusinessFromItsRecords(t *testing.T) {
 	s := got[service]
 	if s.Stage != success.Online || s.PublishedCount != 1 || s.OrderableCount != 0 {
 		t.Errorf("service business: %+v", s)
+	}
+	if b := got[booked]; b.OrdersWaiting != 1 || b.OpenPickups != 2 {
+		t.Errorf("booked pickups: waiting %d (want 1, the slot 26 hours ago), open %d", b.OrdersWaiting, b.OpenPickups)
 	}
 	if r := got[ready]; r.OrdersWaiting != 0 || r.OpenPickups != 1 || r.NeedsPerson {
 		t.Errorf("order marked ready, waiting for the customer: %+v", r.Signals)
