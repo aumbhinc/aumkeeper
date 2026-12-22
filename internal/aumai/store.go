@@ -31,6 +31,7 @@ type SyncResult struct {
 	Opened      int     // new incidents
 	Seen        int     // incidents still present
 	Cleared     int     // verified resolved: the records no longer show it
+	Held        int     // still present, but the founder closed it as an exception
 	Checkpoints []int64 // critical incidents that got a checkpoint
 }
 
@@ -51,6 +52,21 @@ func Sync(ctx context.Context, db Beginner, findings []Finding, scope []int64, n
 		ev, err := json.Marshal(f.Evidence)
 		if err != nil {
 			return res, fmt.Errorf("aum ai sync: %w", err)
+		}
+		// A problem the founder closed as an exception stays closed while it
+		// persists: the run only notes that it is still there. The exception
+		// is lifted once a run no longer finds the problem, so a later return
+		// is a true recurrence.
+		held, err := tx.Exec(ctx, `
+			UPDATE aum_incidents SET last_seen_at = $3, evidence = $4
+			WHERE workspace_id = $1 AND code = $2 AND exception_held`,
+			f.WorkspaceID, string(f.Code), now, ev)
+		if err != nil {
+			return res, fmt.Errorf("aum ai sync: held: %w", err)
+		}
+		if held.RowsAffected() > 0 {
+			res.Held++
+			continue
 		}
 		var inserted bool
 		if err := tx.QueryRow(ctx, `
@@ -78,6 +94,13 @@ func Sync(ctx context.Context, db Beginner, findings []Finding, scope []int64, n
 		return res, fmt.Errorf("aum ai sync: clear: %w", err)
 	}
 	res.Cleared = int(tag.RowsAffected())
+
+	// Lift exceptions whose problem this run examined and no longer found.
+	if _, err := tx.Exec(ctx, `
+		UPDATE aum_incidents SET exception_held = false
+		WHERE exception_held AND last_seen_at < $1::timestamptz AND workspace_id = ANY($2::bigint[])`, now, scope); err != nil {
+		return res, fmt.Errorf("aum ai sync: lift exceptions: %w", err)
+	}
 
 	rows, err := tx.Query(ctx, `
 		UPDATE aum_incidents
@@ -236,7 +259,8 @@ func LoadInbox(ctx context.Context, db Querier, now time.Time) (Inbox, error) {
 var ErrNoChange = errors.New("aum ai: incident is not in a state for that action")
 
 // Act applies a founder action: "acknowledge" (open → acknowledged) or
-// "close" (unresolved → resolved as a founder exception). Neither approves
+// "close" (unresolved → resolved as a founder exception, held while the
+// problem persists so the next run does not reopen it). Neither approves
 // or changes anything outside the incident.
 func Act(ctx context.Context, db Beginner, id int64, action string, userID int64, now time.Time) error {
 	tx, err := db.Begin(ctx)
@@ -250,7 +274,7 @@ func Act(ctx context.Context, db Beginner, id int64, action string, userID int64
 		sql = `UPDATE aum_incidents SET status = 'acknowledged', acknowledged_at = $2, acknowledged_by = $3
 		       WHERE id = $1 AND status = 'open'`
 	case "close":
-		sql = `UPDATE aum_incidents SET status = 'resolved', resolved_at = $2, resolution = 'founder_closed',
+		sql = `UPDATE aum_incidents SET status = 'resolved', resolved_at = $2, resolution = 'founder_closed', exception_held = true,
 		       acknowledged_at = COALESCE(acknowledged_at, $2), acknowledged_by = COALESCE(acknowledged_by, $3)
 		       WHERE id = $1 AND status <> 'resolved'`
 	default:

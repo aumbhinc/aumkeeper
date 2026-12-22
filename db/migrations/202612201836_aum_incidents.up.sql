@@ -23,11 +23,18 @@ CREATE TABLE aum_incidents (
     resolved_at        TIMESTAMPTZ,
     resolution         TEXT        CHECK (resolution IN ('verified_cleared', 'founder_closed')),
     issue_url          TEXT,
-    CHECK ((status = 'resolved') = (resolved_at IS NOT NULL))
+    -- A founder exception holds while the problem persists, so the next run
+    -- does not reopen it; it is lifted once a run no longer finds it.
+    exception_held     BOOLEAN     NOT NULL DEFAULT false,
+    CHECK ((status = 'resolved') = (resolved_at IS NOT NULL)),
+    CHECK (NOT exception_held OR resolution = 'founder_closed')
 );
 
 -- One unresolved incident per business and problem; a problem that comes
 -- back after it was resolved opens a new incident (counted as recurrence).
 CREATE UNIQUE INDEX aum_incidents_one_open
     ON aum_incidents (workspace_id, code) WHERE status <> 'resolved';
+-- At most one held exception per business and problem.
+CREATE UNIQUE INDEX aum_incidents_one_held
+    ON aum_incidents (workspace_id, code) WHERE exception_held;
 CREATE INDEX aum_incidents_inbox ON aum_incidents (status, severity, detected_at);

@@ -11,7 +11,7 @@ Customer Success Command Center (#1195). Code: `internal/aumai`.
 | **Deduplicate**: one open incident per business and problem | Done (partial unique index) |
 | **Who acts**: engineering, founder or business owner, with the exact minimum action, recommendation, risk and "resolved when" | Done (`rules` in `aumai.go`) |
 | **Critical checkpoints** every 2 minutes while active, every 15 after the first hour | Done. Recorded on the incident and logged with the incident id only |
-| **Action Required inbox** at `/admin/success`: founder decisions and critical incidents first; acknowledge or close as an exception | Done. Closing changes only the incident |
+| **Action Required inbox** at `/admin/success`: founder decisions and critical incidents first; acknowledge or close as an exception | Done. Closing changes only the incident, and the exception holds while the problem persists; it is lifted once a run no longer finds the problem, so a later return counts as a recurrence |
 | **Verify outcome**: an incident is resolved as `verified_cleared` only when the records no longer show it | Done. A truncated load never clears anything |
 | **Metrics**: open, critical, resolved in 7 days, mean time to resolve, recurrence in 7 days | Done (shown on the inbox) |
 | **Sanitized GitHub issue** for engineering incidents | Draft only, shown on the inbox. Filing needs the founder action below |

@@ -146,6 +146,37 @@ func TestIncidentLifecycle(t *testing.T) {
 	if status != "resolved" || resolution != "founder_closed" {
 		t.Errorf("closed stall = %s/%s", status, resolution)
 	}
+
+	// Review of #1203: the exception sticks while the stall persists. The
+	// next runs open nothing, the inbox is unchanged and no recurrence is
+	// counted.
+	for _, m := range []int{22, 23} {
+		if res = sync(t0.Add(time.Duration(m)*time.Minute), waiting, stalled); res.Opened != 0 || res.Held != 1 || res.Seen != 1 {
+			t.Fatalf("run after close at +%dm = %+v", m, res)
+		}
+	}
+	in, err = aumai.LoadInbox(ctx, tx, t0.Add(23*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Action)+len(in.Others) != 1 || in.Metrics.Open != 1 || in.Metrics.Recurred7d != 1 {
+		t.Fatalf("inbox after close = action %d others %d metrics %+v", len(in.Action), len(in.Others), in.Metrics)
+	}
+	// A run without the stall lifts the exception; when it returns, that is
+	// a new incident and a true recurrence.
+	if res = sync(t0.Add(24*time.Minute), waiting); res.Opened != 0 || res.Held != 0 {
+		t.Fatalf("stall gone = %+v", res)
+	}
+	if res = sync(t0.Add(25*time.Minute), waiting, stalled); res.Opened != 1 || res.Held != 0 {
+		t.Fatalf("stall back = %+v", res)
+	}
+	in, err = aumai.LoadInbox(ctx, tx, t0.Add(25*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Metrics.Open != 2 || in.Metrics.Recurred7d != 2 {
+		t.Errorf("after the stall returned: %+v", in.Metrics)
+	}
 }
 
 // Review of #1203: resolved incidents never crowd an action out of the
