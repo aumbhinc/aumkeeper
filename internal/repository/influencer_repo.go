@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -20,21 +21,63 @@ import (
 // live credentials allowed.
 var ErrTooManyCredentials = errors.New("too many credentials")
 
-// SaveInfluencer registers userID as an Aum Influencer or updates their
-// details. Saving again after withdrawing registers them again.
-func SaveInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int, in domain.InfluencerInput) error {
+var (
+	// ErrAlreadyRegistered: a registration form was sent for a person who
+	// is already registered and active (a repeated or old form).
+	ErrAlreadyRegistered = errors.New("already registered")
+	// ErrStaleSave: the details changed, or the registration was
+	// withdrawn, after the edit form was opened. Nothing was saved.
+	ErrStaleSave = errors.New("registration changed since the form was opened")
+	// ErrRegistrationWithdrawn: a credential can't be marked verified while
+	// its owner's registration is withdrawn. Revocation is still allowed.
+	ErrRegistrationWithdrawn = errors.New("registration withdrawn")
+)
+
+// RegisterInfluencer registers userID as an Aum Influencer, or registers
+// them again after they withdrew: a deliberate step, never a side effect of
+// an edit. ErrAlreadyRegistered when they are already registered.
+func RegisterInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int, in domain.InfluencerInput) error {
 	in, err := in.Normalize()
 	if err != nil {
 		return err
 	}
-	_, err = pool.Exec(ctx, `
+	tag, err := pool.Exec(ctx, `
 		INSERT INTO influencers (user_id, display_name, classification, summary)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id) DO UPDATE
 		SET display_name = EXCLUDED.display_name, classification = EXCLUDED.classification,
-		    summary = EXCLUDED.summary, updated_at = NOW(), withdrawn_at = NULL`,
+		    summary = EXCLUDED.summary, updated_at = NOW(), withdrawn_at = NULL
+		WHERE influencers.withdrawn_at IS NOT NULL`,
 		userID, in.DisplayName, string(in.Classification), in.Summary)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAlreadyRegistered
+	}
+	return nil
+}
+
+// UpdateInfluencer changes an active registration's details. seen is the
+// UpdatedAt the edit form was opened at; if the details changed or the
+// registration was withdrawn since, nothing is saved and ErrStaleSave says
+// so. It never reactivates a withdrawn registration.
+func UpdateInfluencer(ctx context.Context, pool *pgxpool.Pool, userID int, in domain.InfluencerInput, seen time.Time) error {
+	in, err := in.Normalize()
+	if err != nil {
+		return err
+	}
+	tag, err := pool.Exec(ctx, `
+		UPDATE influencers SET display_name = $2, classification = $3, summary = $4, updated_at = NOW()
+		WHERE user_id = $1 AND withdrawn_at IS NULL AND updated_at = $5`,
+		userID, in.DisplayName, string(in.Classification), in.Summary, seen)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrStaleSave
+	}
+	return nil
 }
 
 // WithdrawInfluencer withdraws userID's registration. Credentials and the
@@ -122,7 +165,10 @@ func ListInfluencersForAdmin(ctx context.Context, pool *pgxpool.Pool) ([]domain.
 }
 
 // RecordVerification adds a verification outcome for a live credential.
-// admin is the platform admin's email; method says how it was checked.
+// admin is the platform admin's email; method says how it was checked. It
+// takes the registration's lock, so it is ordered with a withdrawal: a
+// credential is never marked verified while its owner's registration is
+// withdrawn (ErrRegistrationWithdrawn). Rejecting or revoking is allowed.
 func RecordVerification(ctx context.Context, pool *pgxpool.Pool, admin string, credentialID int64, outcome, method string) error {
 	method = strings.TrimSpace(method)
 	admin = strings.TrimSpace(admin)
@@ -134,22 +180,35 @@ func RecordVerification(ctx context.Context, pool *pgxpool.Pool, admin string, c
 	if method == "" || len([]rune(method)) > 500 || admin == "" {
 		return domain.ErrInvalidInfluencer
 	}
-	tag, err := pool.Exec(ctx, `
-		INSERT INTO influencer_verifications (credential_id, outcome, method, recorded_by)
-		SELECT c.id, $2, $3, $4 FROM influencer_credentials c
-		WHERE c.id = $1 AND c.removed_at IS NULL`, credentialID, outcome, method, admin)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	var withdrawn bool
+	if err := tx.QueryRow(ctx, `
+		SELECT i.withdrawn_at IS NOT NULL FROM influencer_credentials c
+		JOIN influencers i ON i.user_id = c.user_id
+		WHERE c.id = $1 AND c.removed_at IS NULL
+		FOR UPDATE OF i`, credentialID).Scan(&withdrawn); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
+	} else if err != nil {
+		return err
 	}
-	return nil
+	if withdrawn && outcome == domain.VerificationVerified {
+		return ErrRegistrationWithdrawn
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO influencer_verifications (credential_id, outcome, method, recorded_by)
+		VALUES ($1, $2, $3, $4)`, credentialID, outcome, method, admin); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func listInfluencers(ctx context.Context, pool *pgxpool.Pool, where string, args ...any) ([]domain.Influencer, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT i.user_id, u.email, i.display_name, i.classification, i.summary, i.created_at, i.withdrawn_at
+		SELECT i.user_id, u.email, i.display_name, i.classification, i.summary, i.created_at, i.updated_at, i.withdrawn_at
 		FROM influencers i JOIN users u ON u.id = i.user_id `+where+`
 		ORDER BY i.created_at DESC, i.user_id DESC`, args...)
 	if err != nil {
@@ -160,7 +219,7 @@ func listInfluencers(ctx context.Context, pool *pgxpool.Pool, where string, args
 	for rows.Next() {
 		var i domain.Influencer
 		var class string
-		if err := rows.Scan(&i.UserID, &i.Email, &i.DisplayName, &class, &i.Summary, &i.CreatedAt, &i.WithdrawnAt); err != nil {
+		if err := rows.Scan(&i.UserID, &i.Email, &i.DisplayName, &class, &i.Summary, &i.CreatedAt, &i.UpdatedAt, &i.WithdrawnAt); err != nil {
 			rows.Close()
 			return nil, err
 		}

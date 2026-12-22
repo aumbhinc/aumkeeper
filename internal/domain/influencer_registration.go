@@ -114,6 +114,7 @@ type Influencer struct {
 	Classification Classification
 	Summary        string
 	CreatedAt      time.Time
+	UpdatedAt      time.Time // the version an edit form was opened at
 	WithdrawnAt    *time.Time
 	Credentials    []Credential
 }

@@ -5,7 +5,6 @@ import (
 	"html/template"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -15,6 +14,35 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// influencerNotices are the only messages the pages show after an action.
+// The redirect carries a key, never text, so a link can't make the page say
+// something the server didn't (review of #1222).
+var influencerNotices = map[string]string{
+	"registered":       "You're registered.",
+	"saved":            "Saved.",
+	"invalid":          "Check your name (up to 120 characters), choose a classification, and keep the summary under 2,000 characters. Nothing was saved.",
+	"stale":            "Your details changed, or your registration was withdrawn, after this page was opened. Nothing was saved; check the page and try again.",
+	"already":          "You're already registered. Nothing was changed.",
+	"error":            "Could not save just now. Nothing was changed.",
+	"withdrawn":        "Registration withdrawn. Your credentials and their history are kept; register again to return.",
+	"withdraw-error":   "Could not withdraw just now.",
+	"bad-date":         "Use a valid expiry date. Nothing was saved.",
+	"bad-credential":   "Choose a type and give the credential a name (up to 160 characters). Nothing was saved.",
+	"register-first":   "Register first, then add credentials.",
+	"too-many":         "You already have the most credentials allowed. Remove one first.",
+	"credential-added": "Credential added. It shows as unverified until AumKeeper checks it.",
+	"remove-error":     "Could not remove just now.",
+	"removed":          "Credential removed.",
+}
+
+var adminInfluencerNotices = map[string]string{
+	"recorded":  "Recorded.",
+	"invalid":   "Choose an outcome and say how it was checked (up to 500 characters). Nothing was recorded.",
+	"gone":      "That credential no longer exists. Nothing was recorded.",
+	"withdrawn": "That person's registration is withdrawn, so the credential can't be marked verified. Nothing was recorded.",
+	"error":     "Could not record just now.",
+}
+
 // NewInfluencerHandler is Aum Influencer registration (#1209, AI01-1) for
 // the signed-in person, whether or not they have a business. It reads and
 // writes only that person's own rows. Nothing here is public: there is no
@@ -22,7 +50,7 @@ import (
 // recorded a verification.
 //
 //	GET  /influencer                            registration and credentials
-//	POST /influencer                            register or update details
+//	POST /influencer                            register (again), or update details
 //	POST /influencer/withdraw                   withdraw the registration
 //	POST /influencer/credentials                declare a credential
 //	POST /influencer/credentials/{id}/remove    remove one of their own
@@ -45,7 +73,8 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 				return
 			}
 			prospectPage(w, influencerTmpl, map[string]any{
-				"Registered": registered, "Inf": inf, "Now": time.Now(), "Msg": r.URL.Query().Get("msg"),
+				"Registered": registered, "Inf": inf, "Now": time.Now(), "Msg": influencerNotices[r.URL.Query().Get("done")],
+				"Seen":    inf.UpdatedAt.UnixMicro(),
 				"Classes": domain.Classifications, "Kinds": domain.CredentialKinds,
 				"Max": domain.MaxCredentials, "Name": "Aum Influencer", "Tagline": "Influence through value creation.", // domain.InfluencerName/Tagline once #1200 lands
 			})
@@ -64,34 +93,51 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 			return
 		}
-		back := func(msg string) {
-			http.Redirect(w, r, "/influencer?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+		back := func(key string) {
+			http.Redirect(w, r, "/influencer?done="+key, http.StatusSeeOther)
 		}
 		ctx := r.Context()
 		switch {
 		case r.URL.Path == "/influencer":
-			err := repository.SaveInfluencer(ctx, pool, uid, domain.InfluencerInput{
+			in := domain.InfluencerInput{
 				DisplayName:    r.PostForm.Get("display_name"),
 				Classification: domain.Classification(r.PostForm.Get("classification")),
 				Summary:        r.PostForm.Get("summary"),
-			})
-			if errors.Is(err, domain.ErrInvalidInfluencer) {
-				back("Check your name (up to 120 characters), choose a classification, and keep the summary under 2,000 characters. Nothing was saved.")
-				return
 			}
-			if err != nil {
+			// Registering (again) is its own button; an edit form carries
+			// the version it was opened at and never re-registers.
+			var err error
+			done := "saved"
+			if r.PostForm.Get("intent") == "register" {
+				err, done = repository.RegisterInfluencer(ctx, pool, uid, in), "registered"
+			} else {
+				seen, perr := strconv.ParseInt(r.PostForm.Get("seen"), 10, 64)
+				if perr != nil {
+					back("stale")
+					return
+				}
+				err = repository.UpdateInfluencer(ctx, pool, uid, in, time.UnixMicro(seen))
+			}
+			switch {
+			case errors.Is(err, domain.ErrInvalidInfluencer):
+				back("invalid")
+			case errors.Is(err, repository.ErrStaleSave):
+				back("stale")
+			case errors.Is(err, repository.ErrAlreadyRegistered):
+				back("already")
+			case err != nil:
 				log.Println("❌ influencer save:", err)
-				back("Could not save just now. Nothing was changed.")
-				return
+				back("error")
+			default:
+				back(done)
 			}
-			back("Saved.")
 		case r.URL.Path == "/influencer/withdraw":
 			if err := repository.WithdrawInfluencer(ctx, pool, uid); err != nil && !errors.Is(err, repository.ErrNotFound) {
 				log.Println("❌ influencer withdraw:", err)
-				back("Could not withdraw just now.")
+				back("withdraw-error")
 				return
 			}
-			back("Registration withdrawn. Your credentials and their history are kept; save your details again to return.")
+			back("withdrawn")
 		case r.URL.Path == "/influencer/credentials":
 			in := domain.CredentialInput{
 				Kind: domain.CredentialKind(r.PostForm.Get("kind")), Title: r.PostForm.Get("title"),
@@ -100,7 +146,7 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 			if v := r.PostForm.Get("expires_on"); v != "" {
 				d, err := time.Parse("2006-01-02", v)
 				if err != nil {
-					back("Use a valid expiry date. Nothing was saved.")
+					back("bad-date")
 					return
 				}
 				in.ExpiresOn = &d
@@ -108,16 +154,16 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 			_, err := repository.AddCredential(ctx, pool, uid, in)
 			switch {
 			case errors.Is(err, domain.ErrInvalidInfluencer):
-				back("Choose a type and give the credential a name (up to 160 characters). Nothing was saved.")
+				back("bad-credential")
 			case errors.Is(err, repository.ErrNotFound):
-				back("Register first, then add credentials.")
+				back("register-first")
 			case errors.Is(err, repository.ErrTooManyCredentials):
-				back("You already have the most credentials allowed. Remove one first.")
+				back("too-many")
 			case err != nil:
 				log.Println("❌ influencer credential add:", err)
-				back("Could not save just now. Nothing was changed.")
+				back("error")
 			default:
-				back("Credential added. It shows as unverified until AumKeeper checks it.")
+				back("credential-added")
 			}
 		case r.PathValue("id") != "":
 			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -131,10 +177,10 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 					return
 				}
 				log.Println("❌ influencer credential remove:", err)
-				back("Could not remove just now.")
+				back("remove-error")
 				return
 			}
-			back("Credential removed.")
+			back("removed")
 		default:
 			http.NotFound(w, r)
 		}
@@ -173,7 +219,7 @@ func NewAdminInfluencersHandler(pool *pgxpool.Pool, isAdmin func(email string) b
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			prospectPage(w, adminInfluencersTmpl, map[string]any{"Rows": list, "Now": time.Now(), "Msg": r.URL.Query().Get("msg")})
+			prospectPage(w, adminInfluencersTmpl, map[string]any{"Rows": list, "Now": time.Now(), "Msg": adminInfluencerNotices[r.URL.Query().Get("done")]})
 			return
 		}
 		if r.Method != http.MethodPost || r.PathValue("id") == "" {
@@ -194,18 +240,20 @@ func NewAdminInfluencersHandler(pool *pgxpool.Pool, isAdmin func(email string) b
 			http.NotFound(w, r)
 			return
 		}
-		msg := "Recorded."
+		done := "recorded"
 		err = repository.RecordVerification(r.Context(), pool, acct.User.Email, id, r.PostForm.Get("outcome"), r.PostForm.Get("method"))
 		switch {
 		case errors.Is(err, domain.ErrInvalidInfluencer):
-			msg = "Choose an outcome and say how it was checked (up to 500 characters). Nothing was recorded."
+			done = "invalid"
 		case errors.Is(err, repository.ErrNotFound):
-			msg = "That credential no longer exists. Nothing was recorded."
+			done = "gone"
+		case errors.Is(err, repository.ErrRegistrationWithdrawn):
+			done = "withdrawn"
 		case err != nil:
 			log.Println("❌ admin influencer verify:", err)
-			msg = "Could not record just now."
+			done = "error"
 		}
-		http.Redirect(w, r, "/admin/influencers?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/influencers?done="+done, http.StatusSeeOther)
 	})}
 }
 
@@ -219,12 +267,13 @@ var influencerFuncs = template.FuncMap{
 var influencerTmpl = template.Must(template.New("i").Funcs(influencerFuncs).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{.Name}}</title>` + prospectStyle + `
 <h1>{{.Name}}</h1><p class="note">{{.Tagline}} Influence here is earned by the value you create for businesses, never by followers or popularity.</p>
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
-{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Save your details to register again.</p>{{else}}<p>Register to offer your professional skills to AumKeeper businesses. Your registration is private: there is no public listing yet, and businesses choose who to work with.</p>{{end}}
+{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Register again below to return.</p>{{else}}<p>Register to offer your professional skills to AumKeeper businesses. Your registration is private: there is no public listing yet, and businesses choose who to work with.</p>{{end}}
 <h2>Your details</h2><form method="post" action="/influencer">
+{{if and .Registered .Inf.Active}}<input type="hidden" name="seen" value="{{.Seen}}">{{else}}<input type="hidden" name="intent" value="register">{{end}}
 <label>Name shown to businesses<input name="display_name" required maxlength="120" value="{{.Inf.DisplayName}}"></label>
 <label>Classification<select name="classification" required>{{$cur := .Inf.Classification}}{{range .Classes}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 <label>What you help businesses with<textarea name="summary" maxlength="2000" rows="4" style="width:100%;font:inherit">{{.Inf.Summary}}</textarea></label>
-<button>{{if .Registered}}Save{{else}}Register{{end}}</button></form>
+<button>{{if and .Registered .Inf.Active}}Save{{else if .Registered}}Register again{{else}}Register{{end}}</button></form>
 {{if and .Registered .Inf.Active}}
 <h2>Credentials</h2>
 <p class="note">Credentials you add show as unverified until AumKeeper records how each was checked. Do not enter licence numbers, Social Security numbers or ID numbers.</p>
