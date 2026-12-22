@@ -68,7 +68,7 @@
   <section aria-labelledby="steps-title">
     <h2 id="steps-title">Bring in your catalog</h2>
     <ol>
-      <li>Download the <a class="sample" href="/products/import/sample.csv">sample CSV</a>. The first row names the columns. Only <strong>name</strong> is required.</li>
+      <li>Download the <a class="sample" href="/products/import/sample.csv">{{ if $v.Menu }}sample menu{{ else }}sample CSV{{ end }}</a>. The first row names the columns. Only <strong>name</strong> is required.</li>
       <li>Columns we recognise: name, sku, barcode, price, cost, opening stock, family, variant, brand, category, unit, manufacturer, part number, specifications and description. Other columns are ignored.</li>
       <li>Moving from Shopify or Square? Upload the export file as it is: the product export file from Shopify, or the item library export file from Square (choose CSV when you export). We recognise it from its first row and show you how each column is read.</li>
       <li>Use family and variant together. In the specifications cell, put one attribute per line, such as “Color: Blue”.</li>

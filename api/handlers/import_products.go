@@ -26,6 +26,21 @@ const importSampleCSV = "name,sku,barcode,price,cost,opening stock,family,varian
 	"House blend coffee 12 oz,COF-012,0123456789012,12.50,7.20,24,House blend,12 oz,Sample Roasters,Coffee,bag,,,Roast: Medium,Whole bean coffee\r\n" +
 	"Ceramic mug,MUG-01,,9.00,3.50,12,,,Sample Ceramics,Kitchen,each,,,Color: Blue,Glazed mug\r\n"
 
+// importMenuSampleCSV is the same columns as a short made-up menu, for
+// restaurants (#1298). Opening stock is portions, because stock is counted
+// for every item until made-to-order lands (#1158).
+const importMenuSampleCSV = "name,sku,barcode,price,cost,opening stock,family,variant,brand,category,unit,manufacturer,part number,specifications,description\r\n" +
+	"Chicken curry plate,CURRY-01,,13.50,4.10,30,,,,Mains,plate,,,Spice: Medium,Chicken curry with rice\r\n" +
+	"Garlic naan,NAAN-01,,3.00,0.60,40,,,,Sides,piece,,,,Baked to order\r\n" +
+	"Mango lassi 16 oz,LASSI-16,,4.50,1.20,20,,,,Drinks,cup,,,,Mango and yogurt\r\n"
+
+// importsMenu reports whether this business picked restaurant at setup, so
+// the import offers a sample menu in place of retail products.
+func importsMenu(r *http.Request) bool {
+	acct, ok := AccountFrom(r.Context())
+	return ok && acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant
+}
+
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// An import sets prices, costs and status, which only owners and
@@ -38,10 +53,15 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	switch {
 	case r.URL.Path == "/products/import/sample.csv" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		if importsMenu(r) {
+			w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-menu-sample.csv"`)
+			io.WriteString(w, importMenuSampleCSV)
+			break
+		}
 		w.Header().Set("Content-Disposition", `attachment; filename="aumkeeper-products-sample.csv"`)
 		io.WriteString(w, importSampleCSV)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodGet:
-		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form"})
+		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r)})
 	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.preview(w, r)
 	case r.URL.Path == "/products/import/commit" && r.Method == http.MethodPost:

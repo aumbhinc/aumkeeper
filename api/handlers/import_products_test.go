@@ -327,3 +327,59 @@ func TestImportCommitTakesALargeFileAsMultipart(t *testing.T) {
 		t.Fatalf("saved %d products, %v", n, err)
 	}
 }
+
+// #1298: a restaurant downloads a sample menu, a shop the retail sample; the
+// import page names it, and both samples preview with no errors or skips.
+func TestImportSampleMenuForRestaurants(t *testing.T) {
+	h := NewImportProductsHandler(featureRenderer(t), nil)
+	get := func(path, industry string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		acct := domain.Account{User: domain.User{ID: 7}, Workspace: &domain.Workspace{ID: 1, Industry: industry}, Role: domain.RoleOwner}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req.WithContext(WithAccount(req.Context(), acct)))
+		return rec
+	}
+	menu := get("/products/import/sample.csv", services.IndustryRestaurant)
+	if body := menu.Body.String(); !strings.HasPrefix(body, "name,sku,barcode,price,cost,opening stock") || !strings.Contains(body, "Chicken curry plate") || strings.Contains(body, "Ceramic mug") {
+		t.Errorf("restaurant sample: %q", body)
+	}
+	if cd := menu.Header().Get("Content-Disposition"); !strings.Contains(cd, "aumkeeper-menu-sample.csv") {
+		t.Errorf("restaurant file name: %q", cd)
+	}
+	retail := get("/products/import/sample.csv", "Retail")
+	if retail.Body.String() != importSampleCSV || !strings.Contains(retail.Header().Get("Content-Disposition"), "aumkeeper-products-sample.csv") {
+		t.Errorf("retail sample changed: %q", retail.Header().Get("Content-Disposition"))
+	}
+	if body := get("/products/import", services.IndustryRestaurant).Body.String(); !strings.Contains(body, ">sample menu</a>") {
+		t.Error("restaurant import page should offer the sample menu")
+	}
+	if body := get("/products/import", "Retail").Body.String(); !strings.Contains(body, ">sample CSV</a>") {
+		t.Error("retail import page should offer the sample CSV")
+	}
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	svc := services.NewProductService(repository.NewProductRepository(repository.New(pool)))
+	var ws int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, fmt.Sprintf("Import 1298 %d", time.Now().UnixNano())).Scan(&ws); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws) })
+	for name, sample := range map[string]string{"menu": importMenuSampleCSV, "retail": importSampleCSV} {
+		plan, err := svc.PlanImport(ctx, ws, []byte(sample))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if plan.Errors != 0 || plan.Skip != 0 || plan.Create != strings.Count(sample, "\r\n")-1 {
+			t.Errorf("%s sample preview: %+v", name, plan)
+		}
+	}
+}
