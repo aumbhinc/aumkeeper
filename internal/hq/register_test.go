@@ -107,6 +107,8 @@ func TestParseRefuses(t *testing.T) {
 		"no date":                   `{"source":"test","root":{"level":"portfolio","title":"All","status":"unknown"}}`,
 		"no source":                 `{"asOf":"2026-12-18T22:30:00Z","root":{"level":"portfolio","title":"All","status":"unknown"}}`,
 		"not JSON":                  `register`,
+		"second object after it":    ok + ` {"asOf":"2026-12-18T22:30:00Z"}`,
+		"stray closing bracket":     ok + `]`,
 	}
 	for name, doc := range refused {
 		if _, err := Parse([]byte(doc)); err == nil {

@@ -172,6 +172,11 @@ const (
 // not shown at all, so a page never presents a guess as a fact.
 func Parse(data []byte) (Register, error) {
 	var r Register
+	// One JSON value and nothing after it: the decoder alone would stop
+	// after the first object and ignore a second one or a stray bracket.
+	if !json.Valid(data) {
+		return Register{}, fmt.Errorf("hq register: not a single valid JSON document")
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
