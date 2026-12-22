@@ -28,11 +28,13 @@ const importSampleCSV = "name,sku,barcode,price,cost,opening stock,family,varian
 
 // importMenuSampleCSV is the same columns as a short made-up menu, for
 // restaurants (#1298). Opening stock is portions, because stock is counted
-// for every item until made-to-order lands (#1158).
+// for every item until made-to-order lands (#1158). Every row carries the
+// brand "Sample Kitchen", as the retail rows carry "Sample Roasters", so a
+// sample imported as is stays recognisable as sample data.
 const importMenuSampleCSV = "name,sku,barcode,price,cost,opening stock,family,variant,brand,category,unit,manufacturer,part number,specifications,description\r\n" +
-	"Chicken curry plate,CURRY-01,,13.50,4.10,30,,,,Mains,plate,,,Spice: Medium,Chicken curry with rice\r\n" +
-	"Garlic naan,NAAN-01,,3.00,0.60,40,,,,Sides,piece,,,,Baked to order\r\n" +
-	"Mango lassi 16 oz,LASSI-16,,4.50,1.20,20,,,,Drinks,cup,,,,Mango and yogurt\r\n"
+	"Chicken curry plate,CURRY-01,,13.50,4.10,30,,,Sample Kitchen,Mains,plate,,,Spice: Medium,Chicken curry with rice\r\n" +
+	"Garlic naan,NAAN-01,,3.00,0.60,40,,,Sample Kitchen,Sides,piece,,,,Baked to order\r\n" +
+	"Mango lassi 16 oz,LASSI-16,,4.50,1.20,20,,,Sample Kitchen,Drinks,cup,,,,Mango and yogurt\r\n"
 
 // importsMenu reports whether this business picked restaurant at setup, so
 // the import offers a sample menu in place of retail products.

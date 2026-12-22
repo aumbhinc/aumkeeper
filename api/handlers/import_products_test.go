@@ -343,6 +343,24 @@ func TestImportSampleMenuForRestaurants(t *testing.T) {
 	if body := menu.Body.String(); !strings.HasPrefix(body, "name,sku,barcode,price,cost,opening stock") || !strings.Contains(body, "Chicken curry plate") || strings.Contains(body, "Ceramic mug") {
 		t.Errorf("restaurant sample: %q", body)
 	}
+	// Every sample menu row is labelled as sample data, like the retail
+	// sample's "Sample Roasters" brand.
+	rows := strings.Split(strings.TrimSuffix(importMenuSampleCSV, "\r\n"), "\r\n")
+	header := strings.Split(rows[0], ",")
+	brand := -1
+	for i, col := range header {
+		if col == "brand" {
+			brand = i
+		}
+	}
+	if brand < 0 || len(rows) < 2 {
+		t.Fatalf("menu sample header %q, %d rows", rows[0], len(rows))
+	}
+	for _, row := range rows[1:] {
+		if f := strings.Split(row, ","); len(f) != len(header) || f[brand] != "Sample Kitchen" {
+			t.Errorf("menu sample row not labelled Sample Kitchen: %q", row)
+		}
+	}
 	if cd := menu.Header().Get("Content-Disposition"); !strings.Contains(cd, "aumkeeper-menu-sample.csv") {
 		t.Errorf("restaurant file name: %q", cd)
 	}
