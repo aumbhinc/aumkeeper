@@ -162,9 +162,9 @@ func TestAskAumBusyHoldsSendInBrowser(t *testing.T) {
 		if err := waitTrue(bctx, send+`.disabled`, 5*time.Second); err != nil {
 			t.Fatal(err)
 		}
-		if n := atomic.LoadInt64(asked); n != 2 {
-			t.Fatalf("questions after the wait = %d, want 2", n)
-		}
+		// Send turns off on the click, before the request reaches the
+		// stand-in, so wait for the question to arrive (#1278).
+		waitAsked(t, asked, 2, 5*time.Second)
 	})
 
 	t.Run("floating Aum, public", func(t *testing.T) {
@@ -229,12 +229,23 @@ func TestAskAumBusyHoldsSendInBrowser(t *testing.T) {
 		})()`, nil)); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for atomic.LoadInt64(asked) != 2 {
-			if time.Now().After(deadline) {
-				t.Fatalf("questions after the wait = %d, want 2", atomic.LoadInt64(asked))
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		waitAsked(t, asked, 2, 5*time.Second)
 	})
+}
+
+// waitAsked waits until the stand-in has received want questions, then
+// checks that no more arrive shortly after, so a duplicate send still fails.
+func waitAsked(t *testing.T, asked *int64, want int64, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for atomic.LoadInt64(asked) < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("questions after the wait = %d, want %d", atomic.LoadInt64(asked), want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := atomic.LoadInt64(asked); n != want {
+		t.Fatalf("questions after the wait = %d, want %d", n, want)
+	}
 }
