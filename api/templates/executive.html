@@ -159,6 +159,34 @@ details.days .num{text-align:right}
         {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
       </div>
     </section>
+    {{ if $v.WasteShown }}
+    <section class="waste" aria-labelledby="waste-title">
+      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div><a href="/products">Products</a></div>
+      <div class="card">
+        {{ if $v.Waste }}
+        <ul class="list plain facts">
+          <li class="row-i"><span class="body">Cost of stock taken out{{ if $v.WasteUnknown }} (where a cost is known){{ end }}</span><strong class="num waste-total">{{ currency $v.WasteCost }}</strong></li>
+          <li class="row-i"><span class="body">Units taken out</span><strong class="num">{{ $v.WasteUnits }}</strong></li>
+        </ul>
+        <table>
+          <caption class="sr-only">Damaged, expired or lost stock by product</caption>
+          <thead><tr><th scope="col">Product</th><th class="num" scope="col">Units</th><th class="num" scope="col">Cost</th></tr></thead>
+          <tbody>
+            {{ range $v.Waste }}
+            <tr>
+              <td>{{ .Name }}{{ with .SKU }} <span class="muted">{{ . }}</span>{{ end }}</td>
+              <td class="num">{{ .Units }}{{ with .Unit }} {{ . }}{{ end }}</td>
+              <td class="num">{{ if .CostKnown }}{{ currency .Cost }}{{ else }}Unavailable<br><span class="muted">{{ .Reason }}</span>{{ end }}</td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+        {{ if $v.WasteUnknown }}<p class="hint">{{ $v.WasteUnknown }} product{{ if ne $v.WasteUnknown 1 }}s have{{ else }} has{{ end }} no cost we can show, so {{ if ne $v.WasteUnknown 1 }}they are{{ else }}it is{{ end }} left out of the total.</p>{{ end }}
+        <p class="hint waste-books">This cost is not in gross profit or net profit yet: AumKeeper doesn't record stock write-offs in the books so far. Compare it with your own records.</p>
+        {{ else }}<div class="empty">No stock was marked damaged, expired or lost in this period.</div>{{ end }}
+      </div>
+    </section>
+    {{ end }}
     <section>
       <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
       <div class="card">

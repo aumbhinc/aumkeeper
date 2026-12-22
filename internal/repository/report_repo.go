@@ -16,6 +16,9 @@ type ReportRepository interface {
 	// begins and ends in the workspace's time zone (for staff hours);
 	// today is the current date (for overdue invoices).
 	Executive(ctx context.Context, workspaceID int, from, to, today, start, end time.Time) (domain.ExecutiveSummary, error)
+	// Waste totals stock taken out as damaged, expired or lost between the
+	// instants start (inclusive) and end (exclusive), by product (#1117).
+	Waste(ctx context.Context, workspaceID int, start, end time.Time) (domain.WasteReport, error)
 }
 
 type reportRepository struct {
