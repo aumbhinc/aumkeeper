@@ -73,6 +73,10 @@ func TestPickupMailQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Store alerts go only to a verified owner email (#1281).
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
 	ws, err := accounts.CreateWorkspace(ctx, owner.ID, "Owner", domain.Workspace{Name: "Queue shop"})
 	if err != nil {
 		t.Fatal(err)

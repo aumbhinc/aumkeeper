@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"aumkeeper/api/handlers"
 )
 
 const storefrontStylesheet = "/static/css/commerce.css"
@@ -154,8 +156,7 @@ func serveStorefrontHost(w http.ResponseWriter, r *http.Request, shops http.Hand
 }
 
 func storefrontNotFound(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	http.NotFound(w, r)
+	handlers.StorefrontNotFound(w, r)
 }
 
 func requestHostname(authority string) string {

@@ -75,7 +75,7 @@ func NewPickupStatusHandler(db repository.CommerceDB, loc *time.Location) http.H
 		}
 		store, err := repository.TrackingStorefront(r.Context(), db, r.PathValue("slug"))
 		if err != nil {
-			storefrontUnavailable(w, err)
+			storefrontUnavailable(w, r, err)
 			return
 		}
 		token := r.URL.Query().Get("t")
@@ -188,10 +188,9 @@ func renderPickupRecover(w http.ResponseWriter, status int, v pickupRecoverView)
 	}
 }
 
-func storefrontUnavailable(w http.ResponseWriter, err error) {
+func storefrontUnavailable(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		http.Error(w, "404 page not found", http.StatusNotFound)
+		StorefrontNotFound(w, r)
 		return
 	}
 	http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
@@ -221,7 +220,7 @@ func NewPickupRecoverHandler(db repository.CommerceDB, mailer mail.Mailer, baseU
 		}
 		store, err := repository.TrackingStorefront(r.Context(), db, r.PathValue("slug"))
 		if err != nil {
-			storefrontUnavailable(w, err)
+			storefrontUnavailable(w, r, err)
 			return
 		}
 		email := strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))

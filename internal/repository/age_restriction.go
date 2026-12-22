@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"aumkeeper/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -103,4 +105,55 @@ func ageRestrictedViolation(err error) error {
 		return ErrAgeRestrictedOnline
 	}
 	return err
+}
+
+// SetProductMinAgeLogged is SetProductMinAge for the product page (#1166):
+// in the same statement it writes summary to the product's history, naming
+// by. pgx.ErrNoRows when the product isn't in the workspace.
+func SetProductMinAgeLogged(ctx context.Context, db CommerceDB, workspaceID, productID int, minAge *int, by domain.User, summary string) error {
+	if workspaceID <= 0 || productID <= 0 {
+		return ErrNotFound
+	}
+	var age any
+	if minAge != nil {
+		if !ValidMinAge(*minAge) {
+			return ErrInvalidMinAge
+		}
+		age = int16(*minAge)
+	}
+	var id int
+	err := db.QueryRow(ctx, `
+		WITH changed AS (
+			UPDATE products SET min_age = $3::smallint,
+			online_published = online_published AND $3::smallint IS NULL,
+			updated_at = now()
+			WHERE workspace_id = $1 AND id = $2
+			RETURNING id
+		), logged AS (
+			INSERT INTO product_events (workspace_id, product_id, summary, user_id, user_email)
+			SELECT $1, id, $4, NULLIF($5::bigint, 0), $6 FROM changed
+		)
+		SELECT id FROM changed`,
+		workspaceID, productID, age, summary, by.ID, by.Email).Scan(&id)
+	return err
+}
+
+// RestrictedProductAges returns the minimum age of every age-restricted
+// product in the workspace, by product id, for the products list badge.
+func RestrictedProductAges(ctx context.Context, db CommerceDB, workspaceID int) (map[int]int, error) {
+	rows, err := db.Query(ctx, `SELECT id, min_age FROM products WHERE workspace_id = $1 AND min_age IS NOT NULL`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]int{}
+	for rows.Next() {
+		var id int
+		var age int16
+		if err := rows.Scan(&id, &age); err != nil {
+			return nil, err
+		}
+		out[id] = int(age)
+	}
+	return out, rows.Err()
 }

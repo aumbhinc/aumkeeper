@@ -2,7 +2,7 @@
 
 One inventory. One business. Every sales channel.
 
-**Shopify:** AumKeeper does not integrate with Shopify. It has its own online ordering: a store's catalog sells from its AumKeeper storefront, and orders go to the owner to process (founder decision, December 2026). No code in this repository talks to Shopify. Migration `202612112145_shopify_connections` created two tables, `shopify_connections` and `shopify_product_snapshots`, that no Go code reads or writes (checked 18 Dec 2026).
+**Shopify:** AumKeeper does not integrate with Shopify. It has its own online ordering: a store's catalog sells from its AumKeeper storefront, and orders go to the owner to process (founder decision, December 2026). No code in this repository talks to Shopify. Migration `202612112145_shopify_connections` created two tables, `shopify_connections` and `shopify_product_snapshots`, that no Go code reads or writes (checked 18 Dec 2026). The product import (`/products/import`) reads a product export file that an owner downloads from Shopify or Square and uploads (#1104); it is a file upload that reaches no Shopify or Square account and keeps nothing in sync.
 
 ## Current main inspection
 

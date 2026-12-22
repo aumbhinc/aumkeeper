@@ -13,7 +13,7 @@
         <div class="card-icon">{{ icon "unlock" }}</div>
 
         <h1>Continue to AumKeeper</h1>
-        <p class="lead">One tap signs you in on this device, and you'll stay signed in.</p>
+        <p class="lead">Only continue on a device you trust. If you use two-factor sign-in, the next screen will ask for a code from your authenticator app or a recovery code.</p>
 
         <form method="POST" action="/auth/verify">
             <input type="hidden" name="token" value="{{ .Auth.Token }}">

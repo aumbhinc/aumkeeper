@@ -47,6 +47,10 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	}
 	owner := newAccount(t, ctx, pool, "pickup-owner@example.test")
 	ws := owner.Workspace.ID
+	// Store alerts go only to a verified owner email (#1281).
+	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE id = $1`, owner.User.ID); err != nil {
+		t.Fatal(err)
+	}
 	p, err := repository.NewProductRepository(repository.New(pool)).Create(ctx,
 		domain.Product{WorkspaceID: ws, Name: "Coffee", SKU: "COF", Price: 12, StockQuantity: 5, Status: "active"}, owner.User)
 	if err != nil {
@@ -55,7 +59,7 @@ func TestPickupOrderConfirmation(t *testing.T) {
 	if err := repository.SaveOnlinePublishing(ctx, pool, ws, p.ID, repository.OnlinePublishing{Published: true, PriceCents: 1000, Pickup: true}); err != nil {
 		t.Fatal(err)
 	}
-	// No contact email, so the store alert goes to the owner.
+	// The store alert goes to the owner's verified sign-in email.
 	if err := repository.SaveStorefront(ctx, pool, ws, repository.Storefront{WorkspaceID: ws, Slug: "coffee-shop", DisplayName: "Coffee Shop", PickupAddress: "12 Old Main St", ArrivalInstructions: "Use the east door", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}

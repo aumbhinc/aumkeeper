@@ -57,7 +57,7 @@ func PublicPlanPrice(p PlanOption) string {
 }
 
 // PublicPlanIncludes is what a pricing card lists for a plan. The remote
-// specialist line is left out: there is no request step in the product
+// professional support line is left out: there is no request step in the product
 // yet, so a public page must not offer it (#731).
 func PublicPlanIncludes(p PlanOption) []string {
 	out := make([]string, 0, len(p.Includes))

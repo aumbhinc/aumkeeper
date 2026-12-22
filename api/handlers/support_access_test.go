@@ -59,6 +59,8 @@ func (d *delegEnv) grant(t *testing.T, scopes ...string) {
 	t.Helper()
 	if w := d.support(d.owner, "POST", "/support-access/grant", url.Values{"scope": scopes, "days": {"7"}, "confirm": {"yes"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("grant: %d %s", w.Code, w.Body.String())
+	} else if location := w.Header().Get("Location"); location != "/support-access" {
+		t.Fatalf("grant redirect = %q, want /support-access", location)
 	}
 }
 
@@ -124,7 +126,11 @@ func TestSupportAccessScopesRevokeExpiry(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("delegated audit rows = %d, want 2", n)
 	}
-	page := d.support(d.owner, "GET", "/support-access", nil)
+	// A bookmarked or shared URL must not override the current access state.
+	page := d.support(d.owner, "GET", "/support-access?msg=untrusted-revocation", nil)
+	if strings.Contains(page.Body.String(), "untrusted-revocation") || !strings.Contains(page.Body.String(), "Access is on") {
+		t.Fatal("owner page must show the active grant and ignore the message in the URL")
+	}
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), prospectAdmin) || !strings.Contains(page.Body.String(), "edit_item") {
 		t.Fatalf("owner page: %d", page.Code)
 	}
@@ -145,6 +151,13 @@ func TestSupportAccessScopesRevokeExpiry(t *testing.T) {
 	}
 	if w := d.support(d.owner, "POST", "/support-access/revoke", url.Values{}); w.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", w.Code)
+	} else if location := w.Header().Get("Location"); location != "/support-access" {
+		t.Fatalf("revoke redirect = %q, want /support-access", location)
+	}
+	page = d.support(d.owner, "GET", "/support-access?msg=untrusted-grant", nil)
+	body := page.Body.String()
+	if page.Code != http.StatusOK || !strings.Contains(body, "Access is off") || strings.Contains(body, "untrusted-grant") || strings.Contains(body, "/support-access/revoke") {
+		t.Fatalf("owner page after revoke: expected access off and no revoke control or URL message, got HTTP %d", page.Code)
 	}
 	for _, c := range [][2]string{{"GET", "/edit"}, {"POST", "/info"}, {"POST", item + "/edit"}, {"POST", item + "/remove"}} {
 		if code := d.admin(c[0], c[1]); code != http.StatusNotFound {
@@ -216,5 +229,16 @@ func TestSupportAccessOnlyOwnerAndOnlyOwnWorkspace(t *testing.T) {
 	}
 	if code := d.admin("GET", "/edit"); code != http.StatusNotFound {
 		t.Errorf("another workspace's delegation opened edit page: %d", code)
+	}
+}
+
+func TestSupportHistoryUnavailable(t *testing.T) {
+	for _, unavailable := range []bool{true, false} {
+		w := httptest.NewRecorder()
+		prospectPage(w, supportAccessTmpl, map[string]any{"D": &repository.Delegation{}, "HistoryUnavailable": unavailable})
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, "Revoke access now") || strings.Contains(body, "Nothing yet.") == unavailable || strings.Contains(body, "Support history is unavailable") != unavailable {
+			t.Errorf("incorrect access controls or history when unavailable=%t", unavailable)
+		}
 	}
 }
