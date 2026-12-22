@@ -42,8 +42,8 @@ func NewSupportAccessHandler(pool *pgxpool.Pool) http.Handler {
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			acts, _ := repository.DelegatedActions(r.Context(), pool, ws, 50)
-			prospectPage(w, supportAccessTmpl, map[string]any{"D": d, "Acts": acts, "Msg": r.URL.Query().Get("msg"), "Name": acct.Workspace.Name})
+			acts, historyErr := repository.DelegatedActions(r.Context(), pool, ws, 50)
+			prospectPage(w, supportAccessTmpl, map[string]any{"D": d, "Acts": acts, "HistoryUnavailable": historyErr != nil, "Name": acct.Workspace.Name})
 		case r.Method == http.MethodPost && r.URL.Path == "/support-access/grant":
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			if err := r.ParseForm(); err != nil {
@@ -56,16 +56,16 @@ func NewSupportAccessHandler(pool *pgxpool.Pool) http.Handler {
 				return
 			}
 			err := repository.GrantDelegation(r.Context(), pool, acct.User.ID, acct.User.Email, ws, r.PostForm["scope"], days, now)
-			supportDone(w, r, err, "granted")
+			supportDone(w, r, err)
 		case r.Method == http.MethodPost && r.URL.Path == "/support-access/revoke":
-			supportDone(w, r, repository.RevokeDelegation(r.Context(), pool, acct.User.ID, acct.User.Email, ws, now), "revoked")
+			supportDone(w, r, repository.RevokeDelegation(r.Context(), pool, acct.User.ID, acct.User.Email, ws, now))
 		default:
 			http.NotFound(w, r)
 		}
 	})
 }
 
-func supportDone(w http.ResponseWriter, r *http.Request, err error, msg string) {
+func supportDone(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, repository.ErrDelegationInvalid):
 		http.Error(w, "Choose what to share and for how long (7 or 30 days)", http.StatusBadRequest)
@@ -75,20 +75,22 @@ func supportDone(w http.ResponseWriter, r *http.Request, err error, msg string) 
 		log.Println("❌ support access:", err)
 		http.Error(w, "Could not save", http.StatusServiceUnavailable)
 	default:
-		http.Redirect(w, r, "/support-access?msg="+msg, http.StatusSeeOther)
+		http.Redirect(w, r, "/support-access", http.StatusSeeOther)
 	}
 }
 
 var supportAccessTmpl = mustProspectTemplate(`<p class="note"><a href="/dashboard">Back to dashboard</a></p>
-<h1>AumKeeper support access</h1>{{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
+<h1>AumKeeper support access</h1>
 <p>You can let AumKeeper staff help set up {{.Name}} for a limited time. They can never publish your store, change selling prices, turn on ordering or create orders. You can stop it at any time.</p>
-{{if .D}}<p><strong>Access is on</strong> for {{range .D.Scopes}}{{.}} {{end}}until {{.D.ExpiresAt.Format "2006-01-02 15:04"}} UTC.</p>
+{{if .D}}<p role="status"><strong>Access is on</strong> for {{range .D.Scopes}}{{.}} {{end}}until {{.D.ExpiresAt.Format "2006-01-02 15:04"}} UTC.</p>
 <form method="post" action="/support-access/revoke"><button>Revoke access now</button></form>
-{{else}}<p>Access is off.</p>{{end}}
+{{else}}<p role="status">Access is off.</p>{{end}}
 <h2>Give access</h2><form method="post" action="/support-access/grant">
 <label><input type="checkbox" name="scope" value="info" style="width:auto;min-height:24px"> Business info and opening hours</label>
 <label><input type="checkbox" name="scope" value="catalog" style="width:auto;min-height:24px"> Menu items (names, descriptions, reference prices)</label>
 <label>For how long<select name="days" style="font:inherit;min-height:44px"><option value="7">7 days</option><option value="30">30 days</option></select></label>
 <label><input type="checkbox" name="confirm" value="yes" required style="width:auto;min-height:24px"> I understand AumKeeper staff can edit these parts of my business until access ends</label>
 <button>Give access</button></form>
-<h2>What staff did</h2><ul>{{range .Acts}}<li>{{.When.Format "2006-01-02 15:04"}} UTC · {{.Admin}} · {{.Action}} <span class="note">{{.Detail}}</span></li>{{else}}<li>Nothing yet.</li>{{end}}</ul>`)
+<h2>Recent support activity</h2>
+{{if .HistoryUnavailable}}<p role="alert">Support history is unavailable. Reload to try again.</p>
+{{else}}<p class="note">Up to 50 recent actions, newest first.</p><ul>{{range .Acts}}<li>{{.When.Format "2006-01-02 15:04"}} UTC · {{.Admin}} · {{.Action}} <span class="note">{{.Detail}}</span></li>{{else}}<li>Nothing yet.</li>{{end}}</ul>{{end}}`)

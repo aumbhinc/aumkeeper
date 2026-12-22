@@ -97,7 +97,8 @@ type RenderData struct {
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
-	Help HelpView
+	Help                   HelpView
+	FounderDirectAvailable bool
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar
@@ -1626,7 +1627,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=6" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
 			mode, aumDrafts(data.Account), endpoint)
 		body = body[i:]
 	}

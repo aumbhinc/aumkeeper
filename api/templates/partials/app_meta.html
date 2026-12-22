@@ -1,7 +1,13 @@
 {{ define "app_meta" }}
+{{ template "app_meta_static" . }}
+<script defer src="/static/js/inline-review.js?v=1"></script>
+<script>if("serviceWorker" in navigator){addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})})}</script>
+{{ end }}
+
+{{/* Public verification responses must not load shared scripts. */}}
+{{ define "app_meta_static" }}
 <link rel="stylesheet" href="/static/css/tokens.css?v=514f2e1f">
 <link rel="stylesheet" href="/static/css/inline-review.css?v=1">
-<script defer src="/static/js/inline-review.js?v=1"></script>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -18,5 +24,4 @@
   outline-offset:3px;
 }
 </style>
-<script>if("serviceWorker" in navigator){addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})})}</script>
 {{ end }}

@@ -2605,6 +2605,18 @@
       "note": "Counts an anonymous click; no tenant data."
     },
     {
+      "key": "POST /founder-direct",
+      "surface": "form",
+      "route": "POST /founder-direct",
+      "job": "public-site",
+      "service": "handlers.FounderDirect",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Show configured contact options only after server-side verification."
+    },
+    {
       "key": "POST /growth/event",
       "surface": "script",
       "route": "POST /growth/event",
