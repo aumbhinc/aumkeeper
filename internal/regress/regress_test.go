@@ -105,7 +105,7 @@ func TestFingerprintStableAndDistinct(t *testing.T) {
 
 func TestPRNumber(t *testing.T) {
 	for title, want := range map[string]int{
-		"Store web address: accept a pasted full link (#1188, Kramers Glass) (#1190)": 1190,
+		"Store web address: accept a pasted full link (#1188, Example Shop) (#1190)": 1190,
 		"Fix thing (#12)": 12,
 		"No PR":           0,
 		"Odd (#12a)":      0,

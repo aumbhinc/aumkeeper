@@ -115,6 +115,26 @@ type Changes struct {
 	Templates    []string
 	Tests        []string
 	Docs         []string
+	// Incomplete says why the evidence may be missing files, such as a
+	// comparison GitHub cut off. Empty means every file was seen. No
+	// rollback is offered while it is set: a missing file may be a migration.
+	Incomplete string
+}
+
+// AddMigrations records migration files found outside the net comparison,
+// for example one a commit added and a later commit removed: it still ran
+// if a release in between was deployed. Files already listed are skipped.
+func (c *Changes) AddMigrations(files []string) {
+	seen := make(map[string]bool, len(c.Migrations))
+	for _, f := range c.Migrations {
+		seen[f] = true
+	}
+	for _, f := range Categorize(files).Migrations {
+		if !seen[f] {
+			seen[f] = true
+			c.Migrations = append(c.Migrations, f)
+		}
+	}
 }
 
 // Total is the number of files in all groups.
@@ -186,9 +206,16 @@ func Recommend(good, bad Deploy, sameRelease bool, c Changes) Recommendation {
 	case len(c.Migrations) > 0:
 		return Recommendation{
 			Action: fmt.Sprintf("Fix forward with the smallest revert or patch PR for the suspect commit, plus a regression test. "+
-				"Rolling back to %s is NOT automatic: %d migration file(s) ran since then, and older code may not work with the new schema. "+
+				"Rolling back to %s is NOT automatic: %d migration file(s) are in the window, and older code may not work with the new schema. "+
 				"A person with merge authority decides using docs/migrations.md, \"Rolling back\".", short(good.SHA), len(c.Migrations)),
 			Reason: "migrations in the window",
+		}
+	case c.Incomplete != "":
+		return Recommendation{
+			Action: fmt.Sprintf("Fix forward with the smallest revert or patch PR for the suspect commit, plus a regression test. "+
+				"Rolling back to %s is not offered, because it is unknown whether migrations ran since then: %s. "+
+				"Compare db/migrations/ between the two releases by hand before anyone considers a rollback (docs/migrations.md, \"Rolling back\").", short(good.SHA), c.Incomplete),
+			Reason: "change evidence is incomplete",
 		}
 	default:
 		return Recommendation{
@@ -274,6 +301,9 @@ func (r Report) Markdown() string {
 				continue
 			}
 			w("- **%s** (%d): %s\n", g.name, len(g.files), list(g.files, 8))
+		}
+		if r.Changes.Incomplete != "" {
+			w("- **This list may be incomplete:** %s.\n", r.Changes.Incomplete)
 		}
 		w("- Tests and docs: %d file(s), not suspects on their own.\n\n", len(r.Changes.Tests)+len(r.Changes.Docs))
 		if s := Suspects(r.Commits, 5); len(s) > 0 {

@@ -24,7 +24,7 @@ Never assume a regression without evidence: a customer report of something "not 
 | 2. What changed | `regresscheck`: GitHub compare between the two commits, grouped into migrations, dependencies, configuration and workflows, feature flags (`internal/domain/early_access.go` and files named `*flag*`), code and templates. When the same release was live before and after, it says so: the cause is infrastructure, data, secrets or an outside service, and no commit is blamed |
 | 3. Before and after | The issue states both commits and times; the agent compares behaviour on each (staging, tests, or the deploy smoke check) |
 | 4. Reproduce and isolate | The claiming agent. Bisect inside the window if no suspect is obvious. Suspects are ranked by how many non-test files they touched |
-| 5. Smallest safe fix or rollback | `regresscheck` recommends: revert the suspect commit in a PR. A redeploy of the last good image is named as a **candidate** only when no migration ran in the window; with migrations, a person decides by `migrations.md` |
+| 5. Smallest safe fix or rollback | `regresscheck` recommends: revert the suspect commit in a PR. A redeploy of the last good image is named as a **candidate** only when every changed file was seen and none is a migration, in the comparison or in any single commit. When GitHub cuts a list off (300 files), a commit can't be read or more than 30 commits are in the window, it says the evidence is incomplete and offers no rollback; with migrations, a person decides by `migrations.md` |
 | 6. Regression test | The claiming agent, in the same PR as the fix: fails before, passes after |
 | 7. Review, deploy, verify | Under `AGENTS.md`: independent review at the exact head, green CI, LOCK on #776, smoke check, then the same probe passing on the new release, logged on the issue |
 
@@ -62,14 +62,15 @@ go run ./cmd/regresscheck investigate -good <last-working-sha> -bad <failing-sha
 2. A synthetic customer-workflow probe (store page, product link, guest order form) against a staging store, so storefront regressions are caught before customers see them.
 3. Aum AI incidents (#1203): a customer-reported incident whose workflow has a recorded success gets `investigate` run with that window; one without becomes a `no-baseline` incident.
 
-## Case record
+## Example: a new store's page answers 404
 
-### Case 1: Jared's storefront 404 (Kramers Glass, #1192, #1198), 20 Dec 2026
+The business is fictional; the pattern is the one to recognise.
+
+**Report:** the owner of Example Bakery says "my store link stopped working".
 
 **Verdict: not a regression** (`no-baseline`: a defect that was always there, plus unfinished setup).
 
-Evidence:
-- His store never had a working version. `/shop/{slug}` serves only a saved storefront with `enabled = true` (`repository.PublicStorefront`, unchanged since the storefront foundation, `54c7c27`, 8 Dec). His store details were never saved, so every link returned 404.
-- Why they were never saved: the web address box had a browser `pattern` that refused a pasted link such as `www.aumkeeper.com/kramersglass`. The same pattern is in every version of `merchant_store.html` from `e99caa2` (9 Dec) up to `3e74394`'s parent; no commit introduced it during his session.
-- Fixed forward in #1190 (`3e74394`, deployed 20 Dec 18:30Z) with a test (`api/handlers/store_slug_test.go`). No rollback was appropriate: there was no earlier working release to return to.
-- At 18:59Z both `/shop/kramerglass` and `/shop/kramersglass` still return a client error and `/healthz` is ok: the remaining step is the owner saving the address and switching the store on (#1198), or the one-tap Go Online in #1206.
+- The store never had a working version. `/shop/{slug}` serves only a saved storefront that is switched on, and this one was never saved, so every link answered 404.
+- It was never saved because the web address box refused a pasted full link. That rule was in every earlier version of the page, so no release introduced it.
+- The right fix is forward, with a test. A rollback would not help: there is no earlier working release to return to.
+- After the fix is live the owner still has to save the address and put the store online. Until then a 404 is correct.

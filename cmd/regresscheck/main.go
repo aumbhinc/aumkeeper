@@ -144,35 +144,76 @@ type ghCommit struct {
 			Name string `json:"name"`
 		} `json:"author"`
 	} `json:"commit"`
-	Files []struct {
-		Filename string `json:"filename"`
-	} `json:"files"`
+	Files []ghFile `json:"files"`
 }
 
-// maxCommitLookups caps the per-commit requests used to rank suspects.
-const maxCommitLookups = 30
+type ghFile struct {
+	Filename string `json:"filename"`
+	Previous string `json:"previous_filename"` // set when renamed
+}
 
+// names lists every path the files touch, old names of renames included.
+func names(fs []ghFile) []string {
+	out := make([]string, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, f.Filename)
+		if f.Previous != "" {
+			out = append(out, f.Previous)
+		}
+	}
+	return out
+}
+
+const (
+	// maxCommitLookups caps the per-commit requests.
+	maxCommitLookups = 30
+	// maxFiles is where GitHub cuts off the file list of a comparison or a
+	// commit. A list this long may be missing files.
+	maxFiles = 300
+)
+
+// window reads what changed between two releases. Both the comparison and
+// the single commits count as evidence of a migration. Anything that could
+// hide one (a cut-off list, a commit not read, releases not in one line)
+// sets Changes.Incomplete, which rules out rollback advice.
 func (g gh) window(good, bad string) ([]regress.Commit, regress.Changes, error) {
 	var cmp struct {
+		Status  string     `json:"status"`
+		Total   int        `json:"total_commits"`
 		Commits []ghCommit `json:"commits"`
-		Files   []struct {
-			Filename string `json:"filename"`
-		} `json:"files"`
+		Files   []ghFile   `json:"files"`
 	}
 	if err := g.do("GET", fmt.Sprintf("/repos/%s/compare/%s...%s", g.repo, good, bad), nil, &cmp); err != nil {
 		return nil, regress.Changes{}, err
+	}
+	var gaps []string
+	if cmp.Status != "ahead" {
+		gaps = append(gaps, "the failing release does not directly follow the good one")
+	}
+	if len(cmp.Files) >= maxFiles {
+		gaps = append(gaps, fmt.Sprintf("GitHub lists at most %d changed files", maxFiles))
+	}
+	if cmp.Total != len(cmp.Commits) {
+		gaps = append(gaps, fmt.Sprintf("GitHub returned %d of %d commits", len(cmp.Commits), cmp.Total))
 	}
 	files := make([]string, 0, len(cmp.Files))
 	for _, f := range cmp.Files {
 		files = append(files, f.Filename)
 	}
+	changes := regress.Categorize(files)
+	changes.AddMigrations(names(cmp.Files))
+
 	commits := make([]regress.Commit, 0, len(cmp.Commits))
+	unread := 0
 	for i, c := range cmp.Commits {
 		title, _, _ := strings.Cut(c.Commit.Message, "\n")
 		rc := regress.Commit{SHA: c.SHA, Title: title, Author: c.Commit.Author.Name, PR: regress.PRNumber(title)}
+		read := false
 		if len(cmp.Commits)-i <= maxCommitLookups { // newest ones
 			var full ghCommit
 			if err := g.do("GET", fmt.Sprintf("/repos/%s/commits/%s", g.repo, c.SHA), nil, &full); err == nil {
+				read = len(full.Files) < maxFiles
+				changes.AddMigrations(names(full.Files))
 				for _, f := range full.Files {
 					ch := regress.Categorize([]string{f.Filename})
 					if len(ch.Tests)+len(ch.Docs) == 0 {
@@ -181,9 +222,16 @@ func (g gh) window(good, bad string) ([]regress.Commit, regress.Changes, error) 
 				}
 			}
 		}
+		if !read {
+			unread++
+		}
 		commits = append(commits, rc)
 	}
-	return commits, regress.Categorize(files), nil
+	if unread > 0 {
+		gaps = append(gaps, fmt.Sprintf("the files of %d commit(s) could not be read in full", unread))
+	}
+	changes.Incomplete = strings.Join(gaps, "; ")
+	return commits, changes, nil
 }
 
 type issue struct {

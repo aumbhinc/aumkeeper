@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,16 @@ type fakeGitHub struct {
 	open     []map[string]any
 	created  []map[string]any
 	comments []string
+	compare  map[string]any            // overrides fields of the comparison
+	commit   func(sha string) []string // files of one commit; nil files answer 500
+}
+
+func fileList(names ...string) []map[string]any {
+	out := make([]map[string]any, 0, len(names))
+	for _, n := range names {
+		out = append(out, map[string]any{"filename": n})
+	}
+	return out
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -40,12 +52,24 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			if !strings.HasSuffix(p, "/compare/good1111...bad22222") {
 				t.Errorf("compare path %s", p)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			cmp := map[string]any{
+				"status": "ahead", "total_commits": 1,
 				"commits": []map[string]any{{"sha": "c1c1c1c1c1", "commit": map[string]any{"message": "Change pickup (#77)\n\nbody", "author": map[string]any{"name": "agent"}}}},
 				"files":   []map[string]any{{"filename": "api/handlers/pickup.go"}, {"filename": "api/handlers/pickup_test.go"}},
-			})
+			}
+			for k, v := range f.compare {
+				cmp[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(cmp)
 		case strings.Contains(p, "/commits/"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]any{{"filename": "api/handlers/pickup.go"}}})
+			files := []string{"api/handlers/pickup.go"}
+			if f.commit != nil {
+				if files = f.commit(path.Base(p)); files == nil {
+					http.Error(w, "down", http.StatusInternalServerError)
+					return
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": fileList(files...)})
 		case p == "/repos/aumbhinc/aumkeeper/issues" && r.Method == "GET":
 			if r.URL.Query().Get("creator") != "github-actions[bot]" {
 				t.Errorf("creator filter %q", r.URL.RawQuery)
@@ -177,6 +201,56 @@ func TestProbeWithoutDeployHistoryNamesNoReleaseAndNoRollback(t *testing.T) {
 		if strings.Contains(errs, bad) {
 			t.Errorf("report contains %q:\n%s", bad, errs)
 		}
+	}
+}
+
+// Second review of #1220: GitHub cuts a comparison off at 300 files, so a
+// migration can be missing from it. A migration seen in any commit counts,
+// and no rollback is offered when the evidence has a gap.
+func TestProbeOffersNoRollbackUnlessEveryFileWasSeen(t *testing.T) {
+	many := make([]string, 300)
+	for i := range many {
+		many[i] = fmt.Sprintf("api/handlers/file%03d.go", i)
+	}
+	code := []string{"api/handlers/pickup.go"}
+	commits := make([]map[string]any, 31)
+	for i := range commits {
+		commits[i] = map[string]any{"sha": fmt.Sprintf("c%09d", i), "commit": map[string]any{"message": "Change"}}
+	}
+	const migration, unknown = "NOT automatic", "unknown whether migrations ran"
+	for name, tc := range map[string]struct {
+		compare map[string]any
+		commit  func(string) []string
+		want    string
+	}{
+		"capped comparison, migration in a commit": {
+			map[string]any{"files": fileList(many...)},
+			func(string) []string { return []string{"db/migrations/202612200101_x.up.sql"} }, migration},
+		"migration added and removed inside the window": {
+			nil, func(string) []string { return []string{"db/migrations/202612200101_x.up.sql"} }, migration},
+		"migration renamed away": {
+			map[string]any{"files": []map[string]any{{"filename": "docs/old.sql", "previous_filename": "db/migrations/202612200101_x.up.sql"}}},
+			nil, migration},
+		"capped comparison":        {map[string]any{"files": fileList(many...)}, nil, unknown},
+		"capped commit":            {nil, func(string) []string { return many }, unknown},
+		"commit not readable":      {nil, func(string) []string { return nil }, unknown},
+		"commits missing":          {map[string]any{"total_commits": 251}, nil, unknown},
+		"more commits than read":   {map[string]any{"total_commits": 31, "commits": commits}, func(string) []string { return code }, unknown},
+		"releases not in one line": {map[string]any{"status": "diverged"}, nil, unknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, run := setup(t)
+			f.compare, f.commit = tc.compare, tc.commit
+			code, _, errs := run("probe", "-current-failed", "-dry-run")
+			if code != 0 || !strings.Contains(errs, tc.want) {
+				t.Errorf("code %d, report lacks %q:\n%s", code, tc.want, errs)
+			}
+			for _, bad := range []string{"candidate rollback", "no migrations ran"} {
+				if strings.Contains(errs, bad) {
+					t.Errorf("report contains %q:\n%s", bad, errs)
+				}
+			}
+		})
 	}
 }
 
