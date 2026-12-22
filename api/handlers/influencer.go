@@ -24,7 +24,7 @@ var influencerNotices = map[string]string{
 	"stale":            "Your details changed, or your registration was withdrawn, after this page was opened. Nothing was saved; check the page and try again.",
 	"already":          "You're already registered. Nothing was changed.",
 	"error":            "Could not save just now. Nothing was changed.",
-	"withdrawn":        "Registration withdrawn. Your credentials and their history are kept; register again to return.",
+	"withdrawn":        "Registration withdrawn. It is hidden, not deleted: AumKeeper keeps your details, credentials and their verification history. Register again to return, or email support@aumkeeper.com to ask for deletion.",
 	"withdraw-error":   "Could not withdraw just now.",
 	"bad-date":         "Use a valid expiry date. Nothing was saved.",
 	"bad-credential":   "Choose a type and give the credential a name (up to 160 characters). Nothing was saved.",
@@ -32,7 +32,8 @@ var influencerNotices = map[string]string{
 	"too-many":         "You already have the most credentials allowed. Remove one first.",
 	"credential-added": "Credential added. It shows as unverified until AumKeeper checks it.",
 	"remove-error":     "Could not remove just now.",
-	"removed":          "Credential removed.",
+	"removed":          "Credential hidden. AumKeeper keeps it and its verification history; to ask for deletion, email support@aumkeeper.com.",
+	"slow-down":        "Too many tries in a short time. Nothing was saved; wait a while and try again.",
 }
 
 var adminInfluencerNotices = map[string]string{
@@ -55,6 +56,20 @@ var adminInfluencerNotices = map[string]string{
 //	POST /influencer/credentials                declare a credential
 //	POST /influencer/credentials/{id}/remove    remove one of their own
 func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
+	return newInfluencerHandler(pool, NewRateLimiter(influencerRegisterPerAccount, time.Hour), NewRateLimiter(influencerRegisterPerIP, time.Hour))
+}
+
+// The registration POST (POST /influencer: register, register again, save
+// details) is limited per signed-in account and per client IP, counted in
+// this machine's memory (RateLimiter in ratelimit.go, as owner_claim.go
+// does) so no client IP is stored. The limits are far above what a person
+// editing their own details needs.
+const (
+	influencerRegisterPerAccount = 30
+	influencerRegisterPerIP      = 120
+)
+
+func newInfluencerHandler(pool *pgxpool.Pool, perAccount, perIP *RateLimiter) http.Handler {
 	return InfluencerHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -99,6 +114,14 @@ func NewInfluencerHandler(pool *pgxpool.Pool) http.Handler {
 		ctx := r.Context()
 		switch {
 		case r.URL.Path == "/influencer":
+			// Both limiters count every attempt, so one can't be drained
+			// while the other refuses.
+			okAccount := perAccount.Allow("u" + strconv.Itoa(uid))
+			okIP := perIP.Allow(clientIP(r))
+			if !okAccount || !okIP {
+				http.Redirect(w, r, "/influencer?done=slow-down", http.StatusSeeOther)
+				return
+			}
 			in := domain.InfluencerInput{
 				DisplayName:    r.PostForm.Get("display_name"),
 				Classification: domain.Classification(r.PostForm.Get("classification")),
@@ -267,16 +290,16 @@ var influencerFuncs = template.FuncMap{
 var influencerTmpl = template.Must(template.New("i").Funcs(influencerFuncs).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{{.Name}}</title>` + prospectStyle + `
 <h1>{{.Name}}</h1><p class="note">{{.Tagline}} Influence here is earned by the value you create for businesses, never by followers or popularity.</p>
 {{if .Msg}}<p role="status">{{.Msg}}</p>{{end}}
-{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Register again below to return.</p>{{else}}<p>Register to offer your professional skills to AumKeeper businesses. Your registration is private: there is no public listing yet, and businesses choose who to work with.</p>{{end}}
+{{if and .Registered .Inf.Active}}<p>You are registered as <strong>{{.Inf.Classification.Label}}</strong>.</p>{{else if .Registered}}<p>Your registration is withdrawn. Register again below to return.</p>{{else}}<p>Register your professional skills with AumKeeper. AumKeeper may contact you about them. Your registration is private: nothing is shown to businesses yet, and there is no public listing.</p>{{end}}
 <h2>Your details</h2><form method="post" action="/influencer">
 {{if and .Registered .Inf.Active}}<input type="hidden" name="seen" value="{{.Seen}}">{{else}}<input type="hidden" name="intent" value="register">{{end}}
-<label>Name shown to businesses<input name="display_name" required maxlength="120" value="{{.Inf.DisplayName}}"></label>
+<label>Your name<input name="display_name" required maxlength="120" value="{{.Inf.DisplayName}}"></label>
 <label>Classification<select name="classification" required>{{$cur := .Inf.Classification}}{{range .Classes}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 <label>What you help businesses with<textarea name="summary" maxlength="2000" rows="4" style="width:100%;font:inherit">{{.Inf.Summary}}</textarea></label>
 <button>{{if and .Registered .Inf.Active}}Save{{else if .Registered}}Register again{{else}}Register{{end}}</button></form>
 {{if and .Registered .Inf.Active}}
 <h2>Credentials</h2>
-<p class="note">Credentials you add show as unverified until AumKeeper records how each was checked. Do not enter licence numbers, Social Security numbers or ID numbers.</p>
+<p class="note">Credentials you add show as unverified until AumKeeper records how each was checked. Do not enter licence numbers, Social Security numbers or ID numbers. Removing a credential hides it; AumKeeper keeps it and its verification history.</p>
 <ul>{{range .Inf.Credentials}}<li><strong>{{.Title}}</strong> · {{.Kind.Label}}{{if .Issuer}} · {{.Issuer}}{{end}}{{if .Region}} · {{.Region}}{{end}}{{if .ExpiresOn}} · expires {{.ExpiresOn.Format "2006-01-02"}}{{end}}
 — <em>{{status . $.Now}}</em>
 <form method="post" action="/influencer/credentials/{{.ID}}/remove"><button>Remove</button></form></li>{{else}}<li>None yet.</li>{{end}}</ul>
@@ -287,7 +310,7 @@ var influencerTmpl = template.Must(template.New("i").Funcs(influencerFuncs).Pars
 <label>State or region<input name="region" maxlength="80"></label>
 <label>Expires (optional)<input type="date" name="expires_on"></label>
 <button>Add credential</button></form>{{end}}
-<h2>Withdraw</h2><form method="post" action="/influencer/withdraw"><button>Withdraw my registration</button></form>
+<h2>Withdraw</h2><p class="note">Withdrawing hides your registration; it does not delete it. AumKeeper keeps your details, credentials and their verification history. To ask for deletion, email support@aumkeeper.com.</p><form method="post" action="/influencer/withdraw"><button>Withdraw my registration</button></form>
 {{end}}
 <p><a href="/">Back</a></p></body></html>`))
 

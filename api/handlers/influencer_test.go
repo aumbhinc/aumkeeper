@@ -282,3 +282,72 @@ func TestInfluencerVerificationWaitsForWithdrawal(t *testing.T) {
 		t.Fatalf("verification after a concurrent withdrawal: %v, want ErrRegistrationWithdrawn", err)
 	}
 }
+
+// Review of #1222: the page promises only what exists today (no business
+// sees anything yet), and hiding is not called removal: the person is told
+// what is kept and how to ask for deletion.
+func TestInfluencerPageSaysWhatExistsAndWhatIsKept(t *testing.T) {
+	mux := influencerMux(t)
+	_, ctx := prospectPool(t)
+	dee := newInfluencerUser(t, ctx, "dee")
+	page := influencerDo(mux, dee, "GET", "/influencer", nil, "same-origin").Body.String()
+	for _, want := range []string{"Register your professional skills with AumKeeper", "AumKeeper may contact you", "nothing is shown to businesses yet", "Your name<input"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("unregistered page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"Name shown to businesses", "businesses choose", "offer your professional skills"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("unregistered page still promises %q", bad)
+		}
+	}
+	for _, key := range []string{"removed", "withdrawn"} {
+		msg := influencerNotices[key]
+		if strings.Contains(msg, "removed") || !strings.Contains(msg, "keeps") || !strings.Contains(msg, "support@aumkeeper.com") {
+			t.Errorf("notice %q = %q: must say it is kept and how to ask for deletion", key, msg)
+		}
+	}
+	influencerDo(mux, dee, "POST", "/influencer", url.Values{"intent": {"register"}, "display_name": {"Dee"}, "classification": {"mentor"}}, "same-origin")
+	page = influencerDo(mux, dee, "GET", "/influencer", nil, "same-origin").Body.String()
+	if !strings.Contains(page, "Withdrawing hides your registration; it does not delete it.") || !strings.Contains(page, "Removing a credential hides it") {
+		t.Error("registered page should say withdrawing and removing hide and keep data")
+	}
+}
+
+// The registration POST is limited per account and per client IP; a refusal
+// saves nothing, and other actions are not limited by it.
+func TestInfluencerRegistrationRateLimit(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	mux := http.NewServeMux()
+	h := newInfluencerHandler(pool, NewRateLimiter(2, time.Hour), NewRateLimiter(3, time.Hour))
+	mux.Handle("POST /influencer", h)
+	mux.Handle("POST /influencer/withdraw", h)
+	reg := func(a domain.Account, name string) string {
+		w := influencerDo(mux, a, "POST", "/influencer", url.Values{"intent": {"register"}, "display_name": {name}, "classification": {"mentor"}}, "same-origin")
+		return w.Header().Get("Location")
+	}
+	eve := newInfluencerUser(t, ctx, "eve")
+	if loc := reg(eve, "Eve"); !strings.Contains(loc, "done=registered") {
+		t.Fatalf("first: %q", loc)
+	}
+	if loc := reg(eve, "Eve 2"); !strings.Contains(loc, "done=already") {
+		t.Fatalf("second: %q", loc)
+	}
+	// Third from the same account: refused before anything is saved.
+	influencerDo(mux, eve, "POST", "/influencer/withdraw", nil, "same-origin")
+	if loc := reg(eve, "Eve 3"); !strings.Contains(loc, "done=slow-down") {
+		t.Fatalf("over the per-account limit: %q", loc)
+	}
+	if inf, err := repository.GetInfluencer(ctx, pool, eve.User.ID); err != nil || inf.Active() || inf.DisplayName != "Eve" {
+		t.Fatalf("a refused registration saved: %+v %v", inf, err)
+	}
+	// The three tries above used up this IP's limit, so another account
+	// from the same IP is refused too.
+	fay := newInfluencerUser(t, ctx, "fay")
+	if loc := reg(fay, "Fay"); !strings.Contains(loc, "done=slow-down") {
+		t.Fatalf("over the per-IP limit: %q", loc)
+	}
+	if _, err := repository.GetInfluencer(ctx, pool, fay.User.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("a refused registration saved: %v", err)
+	}
+}

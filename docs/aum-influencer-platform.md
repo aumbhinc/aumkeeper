@@ -24,7 +24,9 @@ What a person can do:
 
 - **Register** at `/influencer` once signed in, with or without a business of their own (`handlers.RequireSignedIn`). They give a display name, one classification and an optional summary. The classifications are accountant, developer, consultant, engineer, creator, mentor, connector, legal professional and other.
 - **Declare credentials** (licence, certification, degree, membership, other), with issuer, region and an optional expiry, up to `domain.MaxCredentials` (20). They can remove a credential but not edit it, so a verification always refers to what was checked.
-- **Withdraw** the registration. Credentials and their verification history are kept, and saving details again re-registers.
+- **Withdraw** the registration. It is hidden, not deleted: details, credentials and their verification history are kept. Saving the edit form never re-registers (`repository.UpdateInfluencer` only changes an active registration, and an edit form opened before the withdrawal gets "Nothing was saved"); the person registers again with the separate **Register again** button (`repository.RegisterInfluencer`), which reactivates the same registration with the details they submit. A second registration while already active changes nothing ("You're already registered").
+- **Remove** a credential: it is hidden from their page and kept with its verification history. The page says so and gives support@aumkeeper.com for deletion requests.
+- The registration POST (`POST /influencer`) is rate-limited per account (30 an hour) and per client IP (120 an hour), in memory, with the shared `RateLimiter` (`api/handlers/ratelimit.go`). The page is behind sign-in (`handlers.RequireSignedIn`), so it is not open to anonymous visitors.
 
 What AumKeeper staff can do (`ADMIN_EMAILS` only; everyone else gets 404):
 
@@ -32,6 +34,7 @@ What AumKeeper staff can do (`ADMIN_EMAILS` only; everyone else gets 404):
 
 Rules enforced in code:
 
+- The page promises only what exists: AumKeeper may contact a registered person, and nothing is shown to businesses yet (owner discovery is #1211).
 - A credential is shown as verified only while its latest recorded outcome is `verified` and it has not expired (`domain.Credential.Status`). Everything a person declares starts as "Unverified (self-declared)".
 - Each person reads and writes only their own rows. Removing another person's credential returns 404.
 - POSTs must be same-origin. Store PIN sessions get 404.
