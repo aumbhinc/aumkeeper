@@ -99,6 +99,27 @@ func TestAumEndpoints(t *testing.T) {
 	}
 }
 
+// Ask Aum keeps its conversation in the tab under the page's storage scope
+// (#904): one person in one business, empty on public pages, and escaped.
+func TestAumScope(t *testing.T) {
+	r := featureRenderer(t)
+	for _, tc := range []struct {
+		name    string
+		account render.AccountBar
+		want    string
+	}{
+		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: "w12u34"}, `data-scope="w12u34"`},
+		{"public", render.AccountBar{}, `data-scope=""`},
+		{"escaped", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: `"><b`}, `data-scope="&#34;&gt;&lt;b"`},
+	} {
+		rec := httptest.NewRecorder()
+		r.OK(rec, "home", &render.RenderData{Account: tc.account})
+		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
+			t.Errorf("%s: want %s", tc.name, tc.want)
+		}
+	}
+}
+
 func guideAsk(h http.HandlerFunc, wsID int) int {
 	req := httptest.NewRequest("POST", "/assistant/guide", strings.NewReader(`{"question":"test"}`))
 	req.Header.Set("Content-Type", "application/json")

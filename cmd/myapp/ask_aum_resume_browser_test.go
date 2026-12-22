@@ -1,0 +1,198 @@
+package main
+
+// Browser test for #904 (D02-06): Ask Aum keeps the conversation when the
+// person moves to another page, never shows it to another account on the
+// same device, forgets it on sign-out or Clear, and hands a public-page
+// conversation into the signed-in one only after a sign-in started from
+// that browser. It drives the real ask-aum.js against stand-in pages, so it
+// needs Chrome but no database or model.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+)
+
+func resumeStandIn(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("../../api/static"))))
+	page := func(w http.ResponseWriter, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><html><head><meta charset=utf-8><title>resume</title></head><body><main>%s</main></body></html>", body)
+	}
+	mux.HandleFunc("POST /answer", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Text string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"kind": "answer", "message": "Answer to: " + in.Text,
+			"links": []map[string]string{{"label": "Orders", "href": "/orders"}},
+		})
+	})
+	// A signed-in page for one person in one business.
+	mux.HandleFunc("GET /ws/{scope}", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<p>Workspace</p><form method="post" action="/auth/logout"><button id="signout">Sign out</button></form>
+<script src="/static/js/ask-aum.js" data-mode="workspace" data-endpoint="/answer" data-scope="`+r.PathValue("scope")+`"></script>`)
+	})
+	// A public page with the sign-in form.
+	mux.HandleFunc("GET /pub", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<p>Public</p><form method="post" action="/auth/start"><input name="email" value="a@example.test"><button id="signin">Send link</button></form>
+<script src="/static/js/ask-aum.js" data-mode="public" data-endpoint="/answer"></script>`)
+	})
+	mux.HandleFunc("POST /auth/start", func(w http.ResponseWriter, r *http.Request) { page(w, "<h1>Check your email</h1>") })
+	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) { page(w, "<h1>Signed out</h1>") })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAskAumResumesConversationInBrowser(t *testing.T) {
+	chrome := needChrome(t)
+	srv := resumeStandIn(t)
+	allocCtx, cancelAlloc := chromeAllocator(context.Background(), chrome)
+	defer cancelAlloc()
+	bctx, cancel := newChrome(t, allocCtx)
+	defer cancel()
+	bctx, cancelT := context.WithTimeout(bctx, 120*time.Second)
+	defer cancelT()
+
+	const root = `document.querySelector("aum-guide").shadowRoot`
+	run := func(t *testing.T, actions ...chromedp.Action) {
+		t.Helper()
+		if err := chromedp.Run(bctx, actions...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visit := func(t *testing.T, path string) {
+		t.Helper()
+		run(t, chromedp.Navigate(srv.URL+path))
+		if err := waitTrue(bctx, `!!document.querySelector("aum-guide")?.shadowRoot?.getElementById("open")`, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// logText opens Aum and returns what its conversation shows.
+	logText := func(t *testing.T) string {
+		t.Helper()
+		var got string
+		run(t, chromedp.Evaluate(`(() => { const r = `+root+`; r.getElementById("open").click(); return r.getElementById("log").textContent; })()`, &got))
+		return got
+	}
+	ask := func(t *testing.T, text string) {
+		t.Helper()
+		run(t, chromedp.Evaluate(fmt.Sprintf(`(() => { const r = %s; if (!r.querySelector("dialog").open) r.getElementById("open").click();
+			r.getElementById("q").value = %q; r.getElementById("send").click(); return true; })()`, root, text), nil))
+		if err := waitTrue(bctx, fmt.Sprintf(`%s.getElementById("log").textContent.includes(%q)`, root, "Answer to: "+text), 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storedKeys := func(t *testing.T) string {
+		t.Helper()
+		var got string
+		run(t, chromedp.Evaluate(`[...Object.keys(sessionStorage), ...Object.keys(localStorage)].filter(k => k.startsWith("aum.chat.")).sort().join(",")`, &got))
+		return got
+	}
+	submit := func(t *testing.T, id, wait string) {
+		t.Helper()
+		run(t, chromedp.Evaluate(`document.getElementById("`+id+`").closest("form").requestSubmit(); true`, nil))
+		if err := waitTrue(bctx, `document.querySelector("h1")?.textContent === "`+wait+`"`, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset := func(t *testing.T) {
+		t.Helper()
+		visit(t, "/pub")
+		run(t, chromedp.Evaluate(`sessionStorage.clear(); localStorage.clear(); true`, nil))
+	}
+
+	t.Run("follows the person to the next page", func(t *testing.T) {
+		reset(t)
+		visit(t, "/ws/w1u1")
+		ask(t, "how many orders today")
+		visit(t, "/ws/w1u1")
+		got := logText(t)
+		for _, want := range []string{"how many orders today", "Answer to: how many orders today", "Orders"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("after a page change the conversation shows %q, want it to contain %q", got, want)
+			}
+		}
+	})
+
+	t.Run("another account on this device never sees it", func(t *testing.T) {
+		visit(t, "/ws/w1u2")
+		if got := logText(t); got != "" {
+			t.Fatalf("another person's page shows %q", got)
+		}
+		if got := storedKeys(t); strings.Contains(got, "w1u1") {
+			t.Fatalf("the first person's conversation is still stored: %s", got)
+		}
+	})
+
+	t.Run("Clear forgets it", func(t *testing.T) {
+		visit(t, "/ws/w1u2")
+		ask(t, "stock of rice")
+		run(t, chromedp.Evaluate(root+`.getElementById("clear").click(); true`, nil))
+		visit(t, "/ws/w1u2")
+		if got := logText(t); got != "" {
+			t.Fatalf("after Clear the conversation shows %q", got)
+		}
+	})
+
+	t.Run("sign-out forgets it", func(t *testing.T) {
+		visit(t, "/ws/w5u5")
+		ask(t, "profit this week")
+		submit(t, "signout", "Signed out")
+		if got := storedKeys(t); got != "" {
+			t.Fatalf("after sign-out these are still stored: %s", got)
+		}
+	})
+
+	t.Run("public conversation follows a sign-in started here, once", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "what does it cost")
+		submit(t, "signin", "Check your email")
+		visit(t, "/ws/w2u9")
+		got := logText(t)
+		if !strings.Contains(got, "what does it cost") || !strings.Contains(got, "signed in now") {
+			t.Fatalf("after signing in the conversation shows %q", got)
+		}
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("the handoff copy must be used once and removed: %s", keys)
+		}
+		// Another account later in this browser gets nothing.
+		visit(t, "/ws/w3u3")
+		if got := logText(t); got != "" {
+			t.Fatalf("a later account sees %q", got)
+		}
+	})
+
+	t.Run("no handoff without a sign-in started here", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "do you do payroll")
+		visit(t, "/ws/w4u4")
+		if got := logText(t); got != "" {
+			t.Fatalf("a public conversation reached a signed-in page without a sign-in: %q", got)
+		}
+	})
+
+	t.Run("an old handoff is not used", func(t *testing.T) {
+		reset(t)
+		run(t, chromedp.Evaluate(`localStorage.setItem("aum.chat.handoff", JSON.stringify({at: Date.now() - 31*60*1000, items: [{t: "old question", c: "me"}]})); true`, nil))
+		visit(t, "/ws/w6u6")
+		if got := logText(t); got != "" {
+			t.Fatalf("a handoff older than 30 minutes was used: %q", got)
+		}
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("an expired handoff must be removed: %s", keys)
+		}
+	})
+}
