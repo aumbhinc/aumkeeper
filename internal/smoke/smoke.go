@@ -55,12 +55,19 @@ var Public = []Check{
 
 // Storefront is the check for one live store, named by the repository
 // variable SMOKE_STORE_SLUG (#1198). A signed-out customer must get the
-// store's page: its search form posts to the store's own address, which the
-// not-found page never shows. A release that breaks public stores (a query
-// error, a template error) fails it and is rolled back. A 404 doesn't: see
-// OwnerCanHide.
+// store's page, marked by StoreMarker on its main element. The marker
+// renders whatever sections the owner hides in Store Studio (the search form
+// can be hidden, so it is no proof), and the not-found page never shows it.
+// A release that breaks public stores (a query error, a template error)
+// fails it and is rolled back. A 404 doesn't: see OwnerCanHide.
 func Storefront(slug string) Check {
-	return Check{Name: "live store page", Path: "/shop/" + slug, Want: `action="/shop/` + slug + `"`, OwnerCanHide: true}
+	return Check{Name: "live store page", Path: "/shop/" + slug, Want: StoreMarker(slug), OwnerCanHide: true}
+}
+
+// StoreMarker is the attribute storefront.html puts on a store page's main
+// element.
+func StoreMarker(slug string) string {
+	return `data-aum-store="` + slug + `"`
 }
 
 // SignedIn are the read-only pages opened with the smoke account's session,

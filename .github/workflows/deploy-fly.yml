@@ -161,7 +161,7 @@ jobs:
           if SMOKE_STORE_SLUG="$STORE_SLUG_SETTING" "$RUNNER_TEMP/deploycheck" smoke -base "$BASE_URL" -only store; then
             echo "use=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::The smoke store does not load on the live release (made private, renamed or removed?). The live store check is UNVERIFIED for this deploy, not passed. Update the SMOKE_STORE_SLUG variable (docs/deploy-smoke.md)."
+            echo "::warning::The smoke store did not pass its check on the live release, before this deploy; the step log \"Check the smoke store on the live release\" shows what it answered. The live store check is UNVERIFIED for this deploy, not passed (docs/deploy-smoke.md)."
             echo "use=false" >> "$GITHUB_OUTPUT"
           fi
 

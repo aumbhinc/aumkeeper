@@ -45,18 +45,24 @@ func site(t *testing.T, ready bool) string {
 			w.Write([]byte(`<h1>Unclaimed businesses</h1>`))
 		}
 	})
-	// One live store; every other shop address is the not-found page,
-	// which never shows the store's own address (#1198).
+	// Live stores; every other shop address is the not-found page, which
+	// never carries a store's marker (#1198). "quiet-store" has its search
+	// form hidden in Store Studio. "not-a-store" answers 200 with a page
+	// that is not a store page, as a release that serves the wrong page
+	// would.
 	mux.HandleFunc("GET /shop/{slug}", func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("slug") == "broken-store" {
+		switch slug := r.PathValue("slug"); slug {
+		case "broken-store":
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if r.PathValue("slug") != "harbor-glass" {
+		case "harbor-glass":
+			w.Write([]byte(`<main class="commerce-page" data-aum-store="harbor-glass"><form class="shop-search" method="get" action="/shop/harbor-glass">`))
+		case "quiet-store":
+			w.Write([]byte(`<main class="commerce-page" data-aum-store="quiet-store"><h2 id="products-heading">Products</h2>`))
+		case "not-a-store":
+			w.Write([]byte(`<h1>AumKeeper</h1><p>Run your shop.</p><form class="shop-search" method="get" action="/shop/not-a-store">`))
+		default:
 			http.Error(w, "We couldn't find this store", http.StatusNotFound)
-			return
 		}
-		w.Write([]byte(`<form class="shop-search" method="get" action="/shop/harbor-glass">`))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -186,16 +192,17 @@ func TestAlertNeedsConfiguration(t *testing.T) {
 }
 
 // TestStoreSmoke (#1198): a live store that breaks fails the smoke check, so
-// the deploy is rolled back. One that answers 404 may have been hidden by
-// its owner between the precheck and this check, so it is reported as
-// unverified and never rolls back. A bad SMOKE_STORE_SLUG is refused rather
+// the deploy is rolled back, and so does a 200 page that is not a store page.
+// A store whose owner hid its search form in Store Studio still passes. One
+// that answers 404 may have been hidden by its owner between the precheck
+// and this check, so it is reported as unverified and never rolls back. A bad SMOKE_STORE_SLUG is refused rather
 // than silently checking nothing.
 func TestStoreSmoke(t *testing.T) {
 	healthy := site(t, true)
 	for _, c := range []struct {
 		slug string
 		want int
-	}{{"harbor-glass", exitOK}, {"broken-store", exitFailed}, {"hidden-store", exitOK}, {"Bad Slug/../x", exitUsage}} {
+	}{{"harbor-glass", exitOK}, {"quiet-store", exitOK}, {"broken-store", exitFailed}, {"not-a-store", exitFailed}, {"hidden-store", exitOK}, {"Bad Slug/../x", exitUsage}} {
 		var out, errOut strings.Builder
 		got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
 		if got != c.want {
@@ -232,7 +239,7 @@ func TestStoreOnlyPrecheck(t *testing.T) {
 	for _, c := range []struct {
 		slug string
 		want int
-	}{{"harbor-glass", exitOK}, {"made-private", exitFailed}, {"", exitUsage}} {
+	}{{"harbor-glass", exitOK}, {"quiet-store", exitOK}, {"not-a-store", exitFailed}, {"made-private", exitFailed}, {"", exitUsage}} {
 		var out, errOut strings.Builder
 		got := run([]string{"smoke", "-base", healthy, "-attempts", "1", "-only", "store"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
 		if got != c.want {
