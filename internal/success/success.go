@@ -92,7 +92,7 @@ type Signals struct {
 	PlanPaidAt       *time.Time // first activated plan order, or card subscription start
 	PlanPastDue      bool
 	PlanActive       bool
-	OrdersWaiting    int // open online orders older than OrderWaitLimit
+	OrdersWaiting    int // open online orders waiting longer than OrderWaitLimit, from their booked pickup time if any
 	OpenPickups      int // open online orders of any age (cancelled and finished ones excluded)
 	SalesLast30      int // fulfilled orders in the last 30 days
 	LastActivityAt   *time.Time
@@ -388,7 +388,11 @@ func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list 
 		       COALESCE(`+status+` = 'past_due', false),
 		       COALESCE(`+status+` = 'active', false),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
-		           AND o.status = 'open' AND o.created_at < $2::timestamptz - $3::interval
+		           AND o.status = 'open'
+		           -- The wait starts at the pickup time the customer booked, if
+		           -- any: an order for Saturday isn't late on Thursday.
+		           AND COALESCE((SELECT ps.slot_start FROM pickup_order_slots ps WHERE ps.order_id = o.id), o.created_at)
+		               < $2::timestamptz - $3::interval
 		           -- Marked ready: it waits for the customer, not the owner.
 		           AND NOT EXISTS (SELECT 1 FROM pickup_workflows pw WHERE pw.order_id = o.id AND pw.stage = 'ready')),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
