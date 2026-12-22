@@ -1,8 +1,8 @@
 // Sale bell (#1192 WP05): a short cash-register ring when a counter sale has
-// just been committed and paid. The server marks the receipt (JustSold) only
-// for that moment; this script rings at most once per order in this browser,
-// so a reload, a second tab or the back button stays quiet. It is a different
-// sound from the online-order bell (pickup-alert.js).
+// just been committed and paid. The server marks the receipt (JustSold) once,
+// for the sign-in that made the sale; this script rings at most once per order
+// in this browser, so the back button or a second tab stays quiet. It is a
+// different sound from the online-order bell (pickup-alert.js).
 //
 // Browsers only play sound after the person has used the page. When this
 // receipt opens straight after the sale, some browsers (most phones) still
@@ -18,9 +18,15 @@
     const scope = panel.dataset.scope || "";
     const pref = "aumkeeper.saleSound." + scope;
     const rung = "aumkeeper.saleRung." + scope + "." + panel.dataset.order;
-    const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-    const set = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
-    if (!Ctx) return;
+    const kept = new Map(); // used when browser storage is unavailable
+    const get = (k) => { try { return localStorage.getItem(k) ?? kept.get(k) ?? null; } catch { return kept.get(k) ?? null; } };
+    const set = (k, v) => { kept.set(k, v); try { localStorage.setItem(k, v); } catch { /* this page only */ } };
+    if (!Ctx) {
+        panel.hidden = false;
+        status.textContent = "This browser can't play the sale sound.";
+        mute.hidden = true;
+        return;
+    }
 
     function kaching(audio) {
         const t = audio.currentTime + 0.02;
@@ -51,14 +57,10 @@
         }
     }
 
-    let audio;
-    async function ring() {
-        audio = audio || new Ctx();
-        try { await audio.resume(); } catch { /* reported below */ }
-        if (audio.state !== "running") return false;
-        kaching(audio);
-        return true;
-    }
+    // Each try to ring gets a number. A newer try, or muting, makes an
+    // older one that is still waiting for the browser do nothing.
+    let audio, attempt = 0;
+    const muted = () => get(pref) === "off";
 
     function show(message, offerPlay) {
         panel.hidden = false;
@@ -66,26 +68,43 @@
         play.hidden = !offerPlay;
     }
 
+    // The order counts as heard only after its sound has been scheduled.
+    async function ring(tapped) {
+        const mine = ++attempt;
+        const blocked = tapped ? "This browser did not allow sound." :
+            "This browser blocked the sale sound. Tap Play sale sound, or keep sound on and tap the page once each time.";
+        // Offer the button before waiting: a browser that blocks sound can
+        // leave resume() pending until the person taps.
+        show("If you don't hear the sale sound, tap Play sale sound.", true);
+        try {
+            audio = audio || new Ctx();
+            await audio.resume();
+            if (mine !== attempt || muted()) return;
+            if (!tapped && get(rung)) { show("Sale sound played.", false); return; } // another tab rang it
+            if (audio.state !== "running") { show(blocked, true); return; }
+            kaching(audio);
+        } catch {
+            if (mine === attempt) show(blocked, true);
+            return;
+        }
+        set(rung, String(Date.now()));
+        show(tapped ? "Sale sound played. Tap the sale page once after opening it so this browser allows sound." : "Sale sound played.", false);
+    }
+
     mute.addEventListener("click", () => {
-        const off = get(pref) !== "off";
+        const off = !muted();
+        attempt++;
         set(pref, off ? "off" : "on");
         mute.textContent = off ? "Turn sale sound on" : "Turn sale sound off";
-        show(off ? "Sale sound is off on this device." : "Sale sound is on for this device.", false);
+        show(off ? "Sale sound is off on this device." : "Sale sound is on for this device.", !off && !get(rung));
     });
-    play.addEventListener("click", async () => {
-        if (await ring()) show("Sale sound played. Tap the sale page once after opening it so this browser allows sound.", false);
-        else show("This browser did not allow sound.", true);
-    });
+    play.addEventListener("click", () => ring(true));
 
-    if (get(pref) === "off") {
+    if (muted()) {
         mute.textContent = "Turn sale sound on";
         show("Sale sound is off on this device.", false);
         return;
     }
     if (get(rung)) return; // already rang for this sale in this browser
-    set(rung, String(Date.now()));
-    ring().then((played) => {
-        if (played) show("Sale sound played.", false);
-        else show("This browser blocked the sale sound. Tap Play sale sound, or keep sound on and tap the page once each time.", true);
-    });
+    ring(false);
 })();
