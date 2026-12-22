@@ -295,6 +295,7 @@ func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: h.secureCookies(), SameSite: http.SameSiteLaxMode,
 	})
 	forgetReturn(w)
+	ClearTaskTimingCookie(w) // a task-timing session ends with its sign-in (#1224)
 	http.Redirect(w, r, "/?msg=signedout", http.StatusSeeOther)
 }
 
