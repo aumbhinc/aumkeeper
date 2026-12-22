@@ -344,3 +344,104 @@ func TestPrepareProspectClaimed(t *testing.T) {
 		t.Fatalf("prepare claimed: %v", err)
 	}
 }
+
+// A business first typed in by hand is found when its draft is prepared,
+// with the same identity rules, instead of a second workspace being made.
+func TestPrepareProspectFindsHandTyped(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	d, _ := syntheticDraft(t, "10 Hand Way")
+	cleanProspects(t, pool, ctx, d)
+	// Typed with other case, spacing and punctuation.
+	id, err := repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{
+		Name: "  example corner MARKET", Address: strings.ToUpper(strings.ReplaceAll(d.Address, ",", " "))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != id || !p.Resumed || p.Created != len(d.Menu) {
+		t.Fatalf("prepare after hand-typed: %+v, want workspace %d", p, id)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces WHERE id=$1 AND prospect_key=$2`, id, d.Identity()); n != 1 {
+		t.Fatal("hand-typed business did not take the draft's identity")
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces w JOIN storefronts s ON s.workspace_id=w.id WHERE w.unclaimed AND upper(s.pickup_address)=upper($1) OR w.prospect_key=$2`, strings.ReplaceAll(d.Address, ",", " "), d.Identity()); n != 1 {
+		t.Fatalf("%d workspaces for one business", n)
+	}
+}
+
+// Two hand-typed businesses with the draft's identity: nothing is made, and
+// the admin is told to pick one.
+func TestPrepareProspectAmbiguous(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	mux := prospectMux(pool)
+	d, raw := syntheticDraft(t, "11 Twin Way")
+	cleanProspects(t, pool, ctx, d)
+	for range 2 {
+		if _, err := repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d); err != repository.ErrAmbiguousProspect {
+		t.Fatalf("ambiguous prepare: %v", err)
+	}
+	if w := prospectDo(mux, prospectAdmin, "POST", "/admin/prospects/prepare", url.Values{"draft_json": {string(raw)}}); w.Code != http.StatusConflict {
+		t.Fatalf("ambiguous prepare by form: %d", w.Code)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces WHERE prospect_key=$1`, d.Identity()); n != 0 {
+		t.Fatal("an ambiguous prepare picked a workspace")
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM products p JOIN storefronts s ON s.workspace_id=p.workspace_id WHERE s.pickup_address=$1`, d.Address); n != 0 {
+		t.Fatal("an ambiguous prepare loaded items")
+	}
+}
+
+// An owner's business with the draft's name and address is never prepared.
+func TestPrepareProspectHandTypedClaimed(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	d, _ := syntheticDraft(t, "12 Owned Way")
+	cleanProspects(t, pool, ctx, d)
+	id, err := repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM workspaces WHERE id=$1`, id) })
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET unclaimed=false WHERE id=$1`, id); err != nil {
+		t.Skipf("cannot mark claimed directly here: %v", err)
+	}
+	if _, err := repository.PrepareProspect(ctx, pool, prospectAdmin, d); err != repository.ErrProspectClaimed {
+		t.Fatalf("prepare over an owned business: %v", err)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM products WHERE workspace_id=$1`, id); n != 0 {
+		t.Fatal("prepare loaded items into an owned business")
+	}
+}
+
+// Typing a business in by hand while its draft is prepared ends with the
+// draft's items in exactly one keyed workspace.
+func TestPrepareProspectWhileTypedByHand(t *testing.T) {
+	pool, ctx := prospectPool(t)
+	d, _ := syntheticDraft(t, "13 Race Way")
+	cleanProspects(t, pool, ctx, d)
+	var wg sync.WaitGroup
+	var perr, cerr error
+	var p repository.Prepared
+	wg.Add(2)
+	go func() { defer wg.Done(); p, perr = repository.PrepareProspect(ctx, pool, prospectAdmin, d) }()
+	go func() {
+		defer wg.Done()
+		_, cerr = repository.CreateProspect(ctx, pool, prospectAdmin, repository.ProspectInput{Name: d.Name, Address: d.Address})
+	}()
+	wg.Wait()
+	if perr != nil || cerr != nil {
+		t.Fatalf("prepare %v, create %v", perr, cerr)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM workspaces WHERE prospect_key=$1`, d.Identity()); n != 1 {
+		t.Fatalf("%d keyed workspaces", n)
+	}
+	if n := countRows(t, pool, ctx, `SELECT count(*) FROM products WHERE workspace_id=$1`, p.ID); n != len(d.Menu) {
+		t.Fatalf("%d products, want %d", n, len(d.Menu))
+	}
+}

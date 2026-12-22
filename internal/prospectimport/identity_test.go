@@ -36,6 +36,9 @@ func TestParseRefusesBadDrafts(t *testing.T) {
 		"not json":      "{",
 		"unknown field": `{"Name":"a","Address":"b","Menu":[],"Prices":1}`,
 		"two drafts":    `{"Name":"a","Address":"b"}{"Name":"c","Address":"d"}`,
+		"stray brace":   `{"Name":"a","Address":"b"}}`,
+		"stray bracket": `{"Name":"a","Address":"b"}]`,
+		"trailing text": `{"Name":"a","Address":"b"} x`,
 		"no address":    `{"Name":"a"}`,
 		"bad source":    `{"Name":"a","Address":"b","Menu":[{"Name":"x","Category":"y","Source":"http://example.com"}]}`,
 		"too big":       `{"Name":"` + strings.Repeat("a", MaxDraftBytes) + `","Address":"b"}`,
@@ -59,5 +62,15 @@ func TestIdentity(t *testing.T) {
 	}
 	if IdentityOf("ab", "c") == IdentityOf("a", "bc") {
 		t.Error("name and address must not run together")
+	}
+}
+
+func TestNameToken(t *testing.T) {
+	for name, want := range map[string]string{
+		"Example Corner Market": "example", "Dash-In #2": "dash", "Café 12345": "12345", "…": "",
+	} {
+		if got := NameToken(name); got != want {
+			t.Errorf("%q: %q want %q", name, got, want)
+		}
 	}
 }

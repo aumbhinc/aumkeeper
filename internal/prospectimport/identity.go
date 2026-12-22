@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 )
@@ -33,8 +34,9 @@ func Parse(raw []byte) (Draft, error) {
 	if err := dec.Decode(&d); err != nil {
 		return Draft{}, fmt.Errorf("draft is not valid JSON: %w", err)
 	}
-	if dec.More() {
-		return Draft{}, errors.New("draft holds more than one business")
+	// Anything after the one object, even a stray brace, is refused.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Draft{}, errors.New("draft must be exactly one business, with nothing after it")
 	}
 	return d, d.Validate()
 }
@@ -52,6 +54,29 @@ func (d Draft) Identity() string {
 func IdentityOf(name, address string) string {
 	h := sha256.Sum256([]byte(identityPart(name) + "\x00" + identityPart(address)))
 	return hex.EncodeToString(h[:16])
+}
+
+// NameToken is the longest run of ASCII letters and digits in the lowercased
+// name, or "" when there is none. Every name with the same identity contains
+// it, so a database can use it to narrow candidates before IdentityOf
+// decides.
+func NameToken(name string) string {
+	best, cur := "", strings.Builder{}
+	flush := func() {
+		if cur.Len() > len(best) {
+			best = cur.String()
+		}
+		cur.Reset()
+	}
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return best
 }
 
 func identityPart(s string) string {

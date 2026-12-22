@@ -62,6 +62,11 @@ func CreateProspect(ctx context.Context, pool *pgxpool.Pool, admin string, in Pr
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	// Same lock as preparing from a draft, so a business typed in by hand
+	// and the same business prepared at that moment never become two.
+	if err := lockProspectIdentity(ctx, tx, prospectimport.IdentityOf(in.Name, in.Address)); err != nil {
+		return 0, err
+	}
 	id, err := createProspectTx(ctx, tx, admin, in, "")
 	if err != nil {
 		return 0, err
@@ -182,6 +187,43 @@ func importDraftTx(ctx context.Context, tx pgx.Tx, admin string, ws int, d prosp
 // since been claimed by its owner, so it is not prepared again.
 var ErrProspectClaimed = errors.New("this business has been claimed by its owner")
 
+// ErrAmbiguousProspect means more than one business already matches the
+// draft's name and address, so an admin must load it into the right one.
+var ErrAmbiguousProspect = errors.New("more than one business matches this name and address")
+
+func lockProspectIdentity(ctx context.Context, tx pgx.Tx, key string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('prospect:' || $1, 0))`, key)
+	return err
+}
+
+// unkeyedMatches returns the workspaces without a stored identity (typed in
+// by hand, or owned businesses) whose current name and address have this
+// identity, locked, with whether each is still unclaimed.
+func unkeyedMatches(ctx context.Context, tx pgx.Tx, d prospectimport.Draft) (ids []int, unclaimed []bool, err error) {
+	key := d.Identity()
+	rows, err := tx.Query(ctx, `
+		SELECT w.id, w.unclaimed, w.name, COALESCE(s.pickup_address,'')
+		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
+		WHERE w.prospect_key IS NULL AND position($1 in lower(w.name)) > 0
+		ORDER BY w.id FOR UPDATE OF w`, prospectimport.NameToken(d.Name))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var open bool
+		var name, address string
+		if err := rows.Scan(&id, &open, &name, &address); err != nil {
+			return nil, nil, err
+		}
+		if prospectimport.IdentityOf(name, address) == key {
+			ids, unclaimed = append(ids, id), append(unclaimed, open)
+		}
+	}
+	return ids, unclaimed, rows.Err()
+}
+
 // ErrDraftMismatch means a draft describes another business or location
 // than the workspace it was loaded into.
 var ErrDraftMismatch = errors.New("the draft describes another business or location")
@@ -213,9 +255,10 @@ func PrepareProspect(ctx context.Context, pool *pgxpool.Pool, admin string, d pr
 		return Prepared{}, err
 	}
 	defer tx.Rollback(ctx)
-	// Two admins preparing the same business wait for each other here; the
-	// second then finds the first one's workspace.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('prospect:' || $1, 0))`, key); err != nil {
+	// Two admins preparing the same business, or one typing it in by hand,
+	// wait for each other here; the second then finds the first one's
+	// workspace.
+	if err := lockProspectIdentity(ctx, tx, key); err != nil {
 		return Prepared{}, err
 	}
 	var out Prepared
@@ -227,9 +270,27 @@ func PrepareProspect(ctx context.Context, pool *pgxpool.Pool, admin string, d pr
 	case err == nil:
 		out.Resumed = true
 	case errors.Is(err, pgx.ErrNoRows):
-		if out.ID, err = createProspectTx(ctx, tx, admin, ProspectInput{
-			Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category}, key); err != nil {
+		// Not prepared from a draft before; it may still have been typed in
+		// by hand, or be an owner's business already.
+		ids, open, err := unkeyedMatches(ctx, tx, d)
+		if err != nil {
 			return Prepared{}, err
+		}
+		switch {
+		case len(ids) > 1:
+			return Prepared{}, ErrAmbiguousProspect
+		case len(ids) == 1 && !open[0]:
+			return Prepared{}, ErrProspectClaimed
+		case len(ids) == 1:
+			out.ID, out.Resumed = ids[0], true
+			if _, err := tx.Exec(ctx, `UPDATE workspaces SET prospect_key=$2 WHERE id=$1`, out.ID, key); err != nil {
+				return Prepared{}, err
+			}
+		default:
+			if out.ID, err = createProspectTx(ctx, tx, admin, ProspectInput{
+				Name: d.Name, Address: d.Address, Phone: d.Phone, TimeZone: d.TimeZone, Category: d.Category}, key); err != nil {
+				return Prepared{}, err
+			}
 		}
 	default:
 		return Prepared{}, err
@@ -255,7 +316,7 @@ func ImportMatchingDraft(ctx context.Context, pool *pgxpool.Pool, admin string, 
 		return 0, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('prospect:' || $1, 0))`, key); err != nil {
+	if err := lockProspectIdentity(ctx, tx, key); err != nil {
 		return 0, 0, err
 	}
 	var unclaimed bool

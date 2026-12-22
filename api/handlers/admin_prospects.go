@@ -96,6 +96,8 @@ func NewAdminProspectsHandlerWithClaims(pool *pgxpool.Pool, isAdmin func(email s
 			switch {
 			case errors.Is(err, repository.ErrProspectClaimed):
 				http.Error(w, "This business has been claimed by its owner, so it is not prepared again", http.StatusConflict)
+			case errors.Is(err, repository.ErrAmbiguousProspect):
+				http.Error(w, "More than one business already has this name and address. Nothing was saved. Load the draft into the right one with its own Load button.", http.StatusConflict)
 			case err != nil:
 				log.Println("❌ prospect prepare:", err)
 				http.Error(w, "Could not prepare the business. Nothing was saved; try again.", http.StatusServiceUnavailable)
