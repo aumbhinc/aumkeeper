@@ -194,6 +194,25 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		}
 	})
 
+	t.Run("a later sign-in on a shared device doesn't take an earlier person's conversation", func(t *testing.T) {
+		reset(t)
+		visit(t, "/pub")
+		ask(t, "do you sell gift cards")
+		submit(t, "signin", "Check your email") // person A starts a sign-in and walks away
+		// Person B, in a new tab (empty tab storage), starts their own.
+		visit(t, "/pub")
+		run(t, chromedp.Evaluate(`sessionStorage.clear(); true`, nil))
+		visit(t, "/pub")
+		submit(t, "signin", "Check your email")
+		if keys := storedKeys(t); strings.Contains(keys, "handoff") {
+			t.Fatalf("B's sign-in left A's handoff in place: %s", keys)
+		}
+		visit(t, "/ws/w9u9")
+		if got := logText(t); got != "" {
+			t.Fatalf("B's account shows A's conversation: %q", got)
+		}
+	})
+
 	t.Run("no handoff without a sign-in started here", func(t *testing.T) {
 		reset(t)
 		visit(t, "/pub")

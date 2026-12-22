@@ -208,9 +208,12 @@
     (e) => {
       const action = e.target?.getAttribute?.("action") || "";
       if (/\/(auth\/logout|store\/signout)$/.test(action)) forgetAll();
-      else if (/\/auth\/start$/.test(action) && mode === "public" && memory.length) {
+      else if (/\/auth\/start$/.test(action) && mode === "public") {
+        // The newest sign-in started in this browser owns the handoff: one
+        // started with no conversation removes an earlier person's copy.
         try {
-          disk?.setItem(HANDOFF, JSON.stringify({ at: Date.now(), items: memory }));
+          if (memory.length) disk?.setItem(HANDOFF, JSON.stringify({ at: Date.now(), items: memory }));
+          else disk?.removeItem(HANDOFF);
         } catch {}
       }
     },
@@ -355,7 +358,8 @@
   }
   function safeLinks(list) {
     return (list || [])
-      .filter((l) => typeof l?.href === "string" && l.href[0] === "/" && l.href[1] !== "/" && typeof l.label === "string")
+      // Same-site paths only: "//" and "/\\" both lead to another site.
+      .filter((l) => typeof l?.href === "string" && l.href[0] === "/" && l.href[1] !== "/" && l.href[1] !== "\\" && typeof l.label === "string")
       .map((l) => ({ label: l.label.slice(0, 80), href: l.href.slice(0, 300) }))
       .slice(0, 6);
   }
