@@ -388,6 +388,24 @@ type ExecutiveView struct {
 
 	StaffHours  string // e.g. "312.5"
 	ActiveStaff int
+
+	// Waste is stock taken out as damaged, expired or lost in the range,
+	// at its cost when taken out (#1117). WasteShown is false when the
+	// figure could not be read.
+	WasteShown   bool
+	Waste        []WasteRow
+	WasteUnits   int
+	WasteCost    float64 // known lines only
+	WasteUnknown int     // products whose cost is unavailable
+}
+
+// WasteRow is one product's damaged, expired or lost stock.
+type WasteRow struct {
+	Name, SKU, Unit string
+	Units           int
+	Cost            float64
+	CostKnown       bool
+	Reason          string
 }
 
 // ReportPreset is a quick date-range link, e.g. "Last month".
