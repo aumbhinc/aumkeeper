@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -26,6 +27,7 @@ import (
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
+//	GET /admin/stores/live.json live stores' addresses and last change (#1198)
 //
 // Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminHandler struct {
@@ -43,6 +45,9 @@ type AdminHandler struct {
 	// PricedModel reports whether a model has its own price in AI_PRICES
 	// rather than the fallback (#1093). Optional.
 	PricedModel func(model string) bool
+	// LiveStores lists published stores for the automatic store check
+	// (#1198): address and last change only, no owner details. Optional.
+	LiveStores func(context.Context) ([]repository.LiveStore, error)
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -69,6 +74,8 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.users(w, r, acct)
 	case "/admin/ai-economics":
 		h.aiEconomics(w, r)
+	case "/admin/stores/live.json":
+		h.liveStores(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -496,4 +503,32 @@ func journeyTable(rows []growth.PathRow) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	return b.String()
+}
+
+// liveStores answers GET /admin/stores/live.json (#1198): every published
+// store's address and last change, for staff tooling that verifies new
+// customer stores. No owner, contact or business details.
+func (h *AdminHandler) liveStores(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex")
+	if h.LiveStores == nil {
+		http.Error(w, "Live stores unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	stores, err := h.LiveStores(r.Context())
+	if err != nil {
+		log.Print("admin live stores unavailable")
+		http.Error(w, "Live stores unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	type row struct {
+		Slug    string `json:"slug"`
+		Updated string `json:"updated_at"`
+	}
+	out := make([]row, 0, len(stores))
+	for _, s := range stores {
+		out = append(out, row{Slug: s.Slug, Updated: s.Updated.UTC().Format(time.RFC3339)})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }

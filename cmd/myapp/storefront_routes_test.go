@@ -155,8 +155,13 @@ func TestStorefrontHostRouting(t *testing.T) {
 		{"unlisted shop path", shopA, "/shop/shop-a/brandingx/logo", http.StatusNotFound, "", ""},
 		// Quote requests (#1192 WP06): the form is a shop path, and a
 		// pickup-only product doesn't take requests.
-		{"quote form for a pickup-only product", shopA, "/shop/shop-a/ask?product=" + strconv.Itoa(productA), http.StatusNotFound, "isn't taking requests", "Store B"},
-		{"mismatched quote form", shopB, "/shop/shop-a/ask?product=" + strconv.Itoa(productA), http.StatusNotFound, "", "isn't taking requests"},
+		{"quote form for a pickup-only product", shopA, "/shop/shop-a/ask?product=" + strconv.Itoa(productA), http.StatusNotFound, "taking requests", "Store B"},
+		{"mismatched quote form", shopB, "/shop/shop-a/ask?product=" + strconv.Itoa(productA), http.StatusNotFound, "", "taking requests"},
+		// Product pages (#1192 WP03): the shared link works on the shop's own
+		// host and nowhere else.
+		{"product page on its shop host", shopA, "/shop/shop-a/p/" + strconv.Itoa(productA), http.StatusOK, "Apples", "Store B"},
+		{"product page on another shop host", shopB, "/shop/shop-a/p/" + strconv.Itoa(productA), http.StatusNotFound, "", "Apples"},
+		{"another store's product on this host", shopB, "/shop/shop-b/p/" + strconv.Itoa(productA), http.StatusNotFound, "", "Apples"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.path, nil)

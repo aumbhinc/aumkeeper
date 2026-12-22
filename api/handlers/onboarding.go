@@ -281,7 +281,7 @@ func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("🔑 user id=%d signed in", acct.User.ID)
-	http.Redirect(w, r, afterSignIn(r, nextStep(acct), acct.Role), http.StatusSeeOther)
+	http.Redirect(w, r, signedInDestination(w, r, afterSignIn(r, nextStep(acct), acct.Role)), http.StatusSeeOther)
 }
 
 func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +294,7 @@ func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: h.secureCookies(), SameSite: http.SameSiteLaxMode,
 	})
+	forgetReturn(w)
 	http.Redirect(w, r, "/?msg=signedout", http.StatusSeeOther)
 }
 
