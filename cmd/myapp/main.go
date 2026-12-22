@@ -677,6 +677,12 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		dashboard.Decisions = repository.NewOwnerDecisionRepository(repository.New(pool))
 		dashboard.PickupAlerts = true
 		dashboard.Storefront = pool
+		tours := repository.NewFirstSaleTourRepository(pool)
+		dashboard.Tours = tours
+		tourHandler := protect(&handlers.FirstSaleTourHandler{Tours: tours})
+		for _, p := range []string{handlers.TourSkipPath, handlers.TourResumePath, handlers.TourReportPath} {
+			mux.Handle("POST "+p, tourHandler)
+		}
 		mux.Handle("GET /dashboard/pickup-alert", protect(handlers.NewPickupAlertHandler(pool)))
 	}
 	dashboardHandler := protect(dashboard)
