@@ -331,6 +331,41 @@ type DB interface {
 // Load reads every business's signals (up to Limit, newest first) and
 // classifies them at now. truncated is true when there were more.
 func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated bool, err error) {
+	list, truncated, err = loadPage(ctx, db, now, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	Sort(list)
+	return list, truncated, nil
+}
+
+// LoadAll reads every business, Limit at a time, for background checks that
+// must not stop at the newest Limit businesses. The list is not sorted.
+func LoadAll(ctx context.Context, db DB, now time.Time) ([]Customer, error) {
+	var all []Customer
+	var after *Customer
+	for {
+		page, more, err := loadPage(ctx, db, now, after)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if !more || len(page) == 0 {
+			return all, nil
+		}
+		after = &page[len(page)-1]
+	}
+}
+
+// loadPage reads up to Limit businesses, newest first, that come after
+// after in that order (nil for the first page). more is true when there are
+// further businesses.
+func loadPage(ctx context.Context, db DB, now time.Time, after *Customer) (list []Customer, more bool, err error) {
+	var afterCreated *time.Time
+	var afterID int64
+	if after != nil {
+		afterCreated, afterID = &after.CreatedAt, after.WorkspaceID
+	}
 	status := repository.EffectiveStatusSQL("s", "$2::timestamptz")
 	// The same rule the public store uses to show a product: quote items
 	// with no price count, age-restricted ones don't (#1164).
@@ -353,7 +388,9 @@ func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated
 		       COALESCE(`+status+` = 'past_due', false),
 		       COALESCE(`+status+` = 'active', false),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
-		           AND o.status = 'open' AND o.created_at < $2::timestamptz - $3::interval),
+		           AND o.status = 'open' AND o.created_at < $2::timestamptz - $3::interval
+		           -- Marked ready: it waits for the customer, not the owner.
+		           AND NOT EXISTS (SELECT 1 FROM pickup_workflows pw WHERE pw.order_id = o.id AND pw.stage = 'ready')),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
 		           AND o.status = 'open'),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.status = 'fulfilled'
@@ -365,8 +402,9 @@ func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated
 		LEFT JOIN users u ON u.id = w.created_by
 		LEFT JOIN storefronts sf ON sf.workspace_id = w.id
 		LEFT JOIN subscriptions s ON s.workspace_id = w.id
+		WHERE $4::timestamptz IS NULL OR (w.created_at, w.id) < ($4::timestamptz, $5::bigint)
 		ORDER BY w.created_at DESC, w.id DESC
-		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())))
+		LIMIT $1`, Limit+1, now, fmt.Sprintf("%d seconds", int(OrderWaitLimit.Seconds())), afterCreated, afterID)
 	if err != nil {
 		return nil, false, fmt.Errorf("success: load: %w", err)
 	}
@@ -385,8 +423,7 @@ func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated
 		return nil, false, fmt.Errorf("success: load: %w", err)
 	}
 	if len(list) > Limit {
-		list, truncated = list[:Limit], true
+		list, more = list[:Limit], true
 	}
-	Sort(list)
-	return list, truncated, nil
+	return list, more, nil
 }
