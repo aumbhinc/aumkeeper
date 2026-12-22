@@ -1,0 +1,10 @@
+Handle,Title,Body (HTML),Vendor,Product Category,Type,Tags,Published,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Option3 Name,Option3 Value,Variant SKU,Variant Grams,Variant Inventory Tracker,Variant Inventory Qty,Variant Inventory Policy,Variant Fulfillment Service,Variant Price,Variant Compare-at Price,Variant Requires Shipping,Variant Taxable,Variant Barcode,Image Src,Image Position,Image Alt Text,Gift Card,SEO Title,SEO Description,Variant Image,Variant Weight Unit,Cost per item,Status
+cold-brew-kit,Cold Brew Kit,"<h2>What's inside</h2>
+<p>A 1&nbsp;L jar,
+ a filter &amp; a scoop.</p>
+<!-- internal note -->
+<script>track()</script>",Sample Roasters,Home & Garden > Kitchen & Dining > Kitchen Tools & Utensils,,,TRUE,Size,1 L,,,,,CBK-1L,,shopify,6,,,$34.00,,,,0712345678911,https://cdn.example.test/cbk.jpg,1,,,,,,,15.00,active
+cold-brew-kit,,,,,,,,,2 L,,,,,CBK-2L,,,3,,,44.00,,,,,,,,,,,,,19.00,
+cold-brew-kit,,,,,,,,,,,,,,,,,,,,,,,,,https://cdn.example.test/cbk-2.jpg,2,,,,,,,,
+cold-brew-kit,,,,,,,,,,,,,,,,,,,,,,,,,https://cdn.example.test/cbk-3.jpg,3,,,,,,,,
+filter-papers,Filter Papers,,Sample Roasters,,Accessories,,,Title,Default Title,,,,,FILTER-100,,,,,,free,,,,,,,,,,,,,,active
