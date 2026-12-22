@@ -25,6 +25,9 @@ type catalogCheck struct {
 	// an online order is taken today. A published product without it
 	// cannot be ordered.
 	Pickup bool
+	// Inquiry is whether customers can ask for a quote (#1192 WP06). Such
+	// an item needs no pickup and may have no price ("price on request").
+	Inquiry bool
 	// SameName counts other active products in the workspace with the same
 	// name (ignoring case). Duplicate SKUs and barcodes cannot happen: the
 	// database refuses them.
@@ -35,16 +38,16 @@ type catalogCheck struct {
 func catalogIssues(c catalogCheck) []catalogIssue {
 	product := fmt.Sprintf("/products/%d", c.ID)
 	var blocking, warn []catalogIssue
-	if c.PriceCents <= 0 {
+	if c.PriceCents <= 0 && !c.Inquiry {
 		blocking = append(blocking, catalogIssue{true, "No online price. Customers can't order it.", fmt.Sprintf("#price-%d", c.ID), "Set a price"})
 	}
-	if c.Published && !c.Pickup {
+	if c.Published && !c.Pickup && !c.Inquiry {
 		blocking = append(blocking, catalogIssue{true, "Not offered for pickup. Customers can see it but can't order it.", fmt.Sprintf("#product-%d", c.ID), "Save it for pickup"})
 	}
 	if c.SameName > 0 {
 		warn = append(warn, catalogIssue{false, fmt.Sprintf("%d other product%s share this name, so customers may not tell them apart.", c.SameName, pluralS(c.SameName)), product, "Rename it"})
 	}
-	if c.Stock <= 0 {
+	if c.Stock <= 0 && !(c.Inquiry && !c.Pickup) {
 		warn = append(warn, catalogIssue{false, "Out of stock. Customers can see it but can't have it.", product, "Update stock"})
 	}
 	if !c.HasPhoto {
