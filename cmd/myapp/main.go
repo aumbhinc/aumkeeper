@@ -605,6 +605,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
 		// A product's own page, the link owners share (#1192 WP03).
 		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
+		// The age check at a store's door (#1166): the visitor's own answer.
+		shopMux.Handle("POST /shop/{slug}/age", write(handlers.NewStoreAgeConfirmHandler(pool)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
