@@ -151,7 +151,7 @@ func NewServiceInquiryHandler(db repository.CommerceDB, key []byte, enabled bool
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
