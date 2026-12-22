@@ -50,7 +50,7 @@
     {{ with $v.Ignored }}<p class="hint ignored-columns">Columns ignored ({{ len . }}): {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
     {{ if $v.Errors }}<p class="hint">Rows with errors are not added. Fix them in your file and preview again.</p>{{ end }}
     <div class="actions">
-      <form method="post" action="/products/import/commit">
+      <form method="post" action="/products/import/commit" enctype="multipart/form-data">
         <input type="hidden" name="csv" value="{{ $v.CSV }}">
         <button class="btn primary" type="submit"{{ if not $v.Create }} disabled{{ end }}>Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}</button>
       </form>

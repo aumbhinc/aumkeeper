@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,10 @@ import (
 const (
 	MaxImportBytes = 1 << 20
 	MaxImportRows  = 500
+	// MaxImportAmount is the largest price or cost the database keeps
+	// (NUMERIC(12,2)); MaxImportStock the largest opening stock (#1285).
+	MaxImportAmount = 9999999999.99
+	MaxImportStock  = 1000000000
 )
 
 // Outcomes of one spreadsheet row.
@@ -210,8 +215,12 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		if parseErr == "" {
 			if v := cell("stock"); v != "" {
 				n, err := strconv.Atoi(strings.ReplaceAll(v, ",", ""))
-				if err != nil || n < 0 {
+				switch {
+				case err != nil || n < 0:
 					parseErr = "Opening stock must be a whole number, zero or more."
+				case n > MaxImportStock:
+					// Stock is a 32-bit column; a larger figure is a typo (#1285).
+					parseErr = "Opening stock is too large. Check the number."
 				}
 				p.StockQuantity = n
 			}
@@ -314,8 +323,13 @@ func importMoney(v, label string) (float64, string) {
 		return 0, ""
 	}
 	f, err := strconv.ParseFloat(strings.NewReplacer("$", "", ",", "").Replace(v), 64)
-	if err != nil || f < 0 {
+	// ParseFloat also reads "NaN" and "Inf"; neither is an amount (#1285).
+	// Prices and costs are NUMERIC(12,2), so anything larger can't be saved.
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 		return 0, label + " must be an amount such as 12.50."
+	}
+	if f > MaxImportAmount {
+		return 0, label + " is too large. Check the amount."
 	}
 	return f, ""
 }
