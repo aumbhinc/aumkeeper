@@ -75,8 +75,8 @@ func (r fakeTourRow) Scan(dest ...any) error {
 }
 
 func (f *fakeTourDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	// started, skipped, product, sale, report seen, new business
-	return fakeTourRow{[]bool{true, false, true, f.hasSale, false, true}}
+	// started, skipped, product, sale, order, report seen, new business
+	return fakeTourRow{[]bool{true, false, true, f.hasSale, f.hasSale, false, true}}
 }
 
 func (f *fakeTourDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
