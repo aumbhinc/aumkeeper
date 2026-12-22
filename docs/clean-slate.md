@@ -27,7 +27,7 @@ How to connect: [database-recovery.md](database-recovery.md), step 2 of the rest
 
 The script prints two result sets:
 
-- One row per business: id, name, created date, whether it is an unclaimed prospect, and counts of members, store staff, products, customers, orders (and online pickup orders), invoices, invoice payments (count and total), plan orders (and activated ones), subscription status, plan and payment method, whether a card subscription exists, journal entries (and posted ones), payroll runs (and paid ones), time entries, whether a storefront exists and is published, Aum executions and Aum objectives.
+- One row per business: id, name, created date, whether it is an unclaimed prospect, and counts of members, store staff, products, customers, quote requests, orders (and online pickup orders), invoices, invoice payments (count and total), plan orders (and activated ones), subscription status, plan and payment method, whether a card subscription exists, journal entries (and posted ones), payroll runs (and paid ones), time entries, whether a storefront exists and is published, Aum executions and Aum objectives.
 - One summary row: total businesses, and how many have an invoice payment, a plan payment, or either. These are the businesses that need the founder's "records that must be kept" decision.
 
 There is no plan payments table in this repository. A plan paid in person is a `plan_orders` row with status `activated`; a card plan has a Stripe subscription id. The script reports both and the summary counts either as a plan payment.
@@ -65,14 +65,15 @@ Only `ADMIN_EMAILS` reach it; everyone else gets 404.
 - `GET /admin/clean-slate`: the Step 1 inventory as a page, counts only. Totals of users, businesses, extra locations and storefronts, then one row per business with a *suggested* class: Protected, Legitimate (money records or notified), Demonstration (unclaimed prospect), Development (suggested by name) or Unverified. Only the founder classifies. It changes nothing.
 - `GET /admin/clean-slate/preview?ws=<id>`: dry run for one business. It shows what would go, what stays and every blocker. Each look is recorded.
 - `POST /admin/clean-slate/remove`: removes one business with the same steps as `DeleteWorkspace` (`deleteWorkspaceTx`), only when all of these hold:
-  1. The business id is in `CLEAN_SLATE_APPROVED_IDS`, the founder's confirmed list (comma-separated). **Unset by default: deploying this removes nothing.** If the value can't be read in full, removal stays off.
+  1. The business is in `CLEAN_SLATE_APPROVED_IDS`, the founder's confirmed list: comma-separated `id:code`, where `code` is the review code the dry run showed. **Unset by default: deploying this removes nothing.** If the value can't be read in full (an id without a code included), removal stays off.
   2. The business is not protected: any name containing "Picayune" (Founder Executive Order 021), or ids in `CLEAN_SLATE_PROTECTED_IDS`.
-  3. No money records: no invoice payments, no plan orders, no card subscription, no active or past-due plan, no posted journals and no paid payroll.
+  3. No money records: no invoice payments, no plan orders, no card subscription, no active or past-due plan, no posted journals and no paid payroll. No custom domain that has not been removed: this route does not delete Fly certificates.
   4. It has not been sent the pricing notice. A notified business counts as legitimate, and no business is removed to avoid notifying it.
   5. The admin types the exact business name and `REMOVE`.
 
-  The business row is locked and conditions 1 to 5 are checked again inside the removing transaction. `workspace_deletions.deleted_by` reads `platform-admin:<admin email>`.
-- Audit: `admin_removal_audit` (migration `202612182040`) records every preview, refusal (with every reason) and removal. Each row holds the business id and name, the admin and the counts at that moment. It has no foreign key, so it outlives the business, and it is append-only (a trigger refuses UPDATE and DELETE).
+  The business row is locked and conditions 1 to 5, the review code among them, are checked again inside the removing transaction. `workspace_deletions.deleted_by` reads `platform-admin:<admin email>`.
+- Review code: it covers every table whose rows would go with the business, read from the database's `ON DELETE CASCADE` foreign keys (and `accounting_lines`), so later tables are covered too. Only sign-in sessions are left out. Any row added, removed or changed after the review, such as a customer's quote request or an accepted owner claim, gives a new code and the old approval no longer applies; the founder reviews and approves again. A migration that rewrites rows does the same. The dry run lists the row count of each of those tables.
+- Audit: `admin_removal_audit` (migration `202612182040`) records every preview, refusal (with every reason, including removal being off or `REMOVE` not typed) and removal. Each row holds the business id and name, the admin, the counts (quote requests and rows by table included) and the review code at that moment. It has no foreign key, so it outlives the business, and it is append-only (a trigger refuses UPDATE and DELETE).
 - Tested by `cmd/myapp/clean_slate_admin_test.go`.
 
 Setting `CLEAN_SLATE_APPROVED_IDS` in production is the founder's authorization step. It is set only after the six safety-line conditions are recorded on #1048, and is unset again when the removals are done.

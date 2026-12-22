@@ -861,10 +861,21 @@ type CleanSlateRow struct {
 	Journals, JournalsPosted, PayrollRuns, PayrollRunsPaid, TimeEntries       int
 	Storefront                                                                string
 	StorefrontPublished, Approved, PricingNoticeSent                          bool
+	ServiceInquiries, CustomDomains                                           int
+
+	// ReviewCode and Tables are set on the dry run.
+	ReviewCode string
+	Tables     []CleanSlateTable
 
 	// Blockers are every reason it can't be removed now; none means the
 	// removal form is shown.
 	Blockers []string
+}
+
+// CleanSlateTable is how many rows one table would lose.
+type CleanSlateTable struct {
+	Name string
+	Rows int
 }
 
 // PricingNoticeRow is one business on the pricing notice page.

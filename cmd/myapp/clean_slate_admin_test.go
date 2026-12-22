@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -66,8 +70,11 @@ func TestCleanSlateAdminRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	approved := map[int]bool{dev.Workspace.ID: true, picayune.Workspace.ID: true, paid.Workspace.ID: true}
 	store := repository.NewCleanSlateStore(repos)
+	approved := map[int]string{}
+	for _, a := range []domain.Account{dev, picayune, paid} {
+		approved[a.Workspace.ID] = reviewCode(t, ctx, store, a.Workspace.ID)
+	}
 	h := handlers.NewCleanSlateHandler(r, store, isAdmin, repository.RemovalPolicy{Approved: approved})
 	off := handlers.NewCleanSlateHandler(r, store, isAdmin, repository.RemovalPolicy{})
 	routes := func(h http.Handler) *http.ServeMux {
@@ -167,6 +174,18 @@ func TestCleanSlateAdminRemoval(t *testing.T) {
 
 	// Removal is off without the founder's list.
 	wantErr(do(offMux, staff, http.MethodPost, "/admin/clean-slate/remove", removeForm(dev, "Dev Test Store", "REMOVE")), "off")
+	lastRefusal := func(a domain.Account) string {
+		t.Helper()
+		var reasons string
+		if err := pool.QueryRow(ctx, `SELECT array_to_string(reasons, ' ') FROM admin_removal_audit WHERE workspace_id = $1 AND action = 'refused' ORDER BY id DESC LIMIT 1`,
+			a.Workspace.ID).Scan(&reasons); err != nil {
+			t.Fatal(err)
+		}
+		return reasons
+	}
+	if got := lastRefusal(dev); !strings.Contains(got, "Removal is off") {
+		t.Errorf("a refusal while removal is off is recorded as %q", got)
+	}
 
 	// Refused even when typed correctly: protected, money records, not approved.
 	for _, c := range []struct {
@@ -187,14 +206,26 @@ func TestCleanSlateAdminRemoval(t *testing.T) {
 	// Wrong name, or no REMOVE: nothing happens.
 	wantErr(do(on, staff, http.MethodPost, "/admin/clean-slate/remove", removeForm(dev, "Dev Store", "REMOVE")), "name")
 	wantErr(do(on, staff, http.MethodPost, "/admin/clean-slate/remove", removeForm(dev, "Dev Test Store", "remove it")), "confirm")
+	if got := lastRefusal(dev); !strings.Contains(got, "REMOVE was not typed") || audits(dev, "refused") != 3 {
+		t.Errorf("wrong confirmation: last reasons %q, %d refusals recorded, want 3", got, audits(dev, "refused"))
+	}
 	if !exists(dev) {
 		t.Fatal("removed without the right name and REMOVE")
 	}
 
 	// The real removal.
 	rec := do(on, staff, http.MethodPost, "/admin/clean-slate/remove", removeForm(dev, "Dev Test Store", "REMOVE"))
-	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "removed=") {
-		t.Fatalf("removal: %d to %q", rec.Code, rec.Header().Get("Location"))
+	if want := "/admin/clean-slate?removed=" + id(dev); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		t.Fatalf("removal: %d to %q, want %q (no business name in the address)", rec.Code, rec.Header().Get("Location"), want)
+	}
+	if page := do(on, staff, http.MethodGet, "/admin/clean-slate?removed="+id(dev), nil); !strings.Contains(page.Body.String(), "Removed Dev Test Store.") {
+		t.Error("the page does not confirm a removal that is on the record")
+	}
+	// The address alone proves nothing.
+	for _, forged := range []string{id(other), "999999", "Other+Shop"} {
+		if page := do(on, staff, http.MethodGet, "/admin/clean-slate?removed="+forged, nil); strings.Contains(page.Body.String(), "Removed ") {
+			t.Errorf("removed=%s shows a removal that never happened", forged)
+		}
 	}
 	if exists(dev) {
 		t.Fatal("the approved business is still there")
@@ -222,6 +253,207 @@ func TestCleanSlateAdminRemoval(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM admin_removal_audit`); err == nil {
 		t.Error("the audit could be deleted")
+	}
+}
+
+func reviewCode(t *testing.T, ctx context.Context, store *repository.CleanSlateStore, id int) string {
+	t.Helper()
+	b, err := store.Business(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.ReviewCode) != repository.ReviewCodeLength {
+		t.Fatalf("review code %q", b.ReviewCode)
+	}
+	return b.ReviewCode
+}
+
+// An approval covers what the founder saw (#1116). A customer's quote
+// request, any other new or changed record, or an accepted owner claim ends
+// it, also when it arrives while the removal is already waiting.
+func TestCleanSlateApprovalGoesStale(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_clean_slate_stale")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := repository.NewCleanSlateStore(repository.New(pool))
+	const admin = "staff@aumkeeper.test"
+
+	prospect := func(name string) int {
+		t.Helper()
+		var id int
+		if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, unclaimed) VALUES ($1, true) RETURNING id`, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	approve := func(id int) repository.RemovalPolicy {
+		t.Helper()
+		p := repository.RemovalPolicy{Approved: map[int]string{id: reviewCode(t, ctx, store, id)}}
+		b, err := store.Business(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Blockers(b); len(got) != 0 {
+			t.Fatalf("just approved, but blocked: %v", got)
+		}
+		return p
+	}
+	stale := func(what string, p repository.RemovalPolicy, id int) {
+		t.Helper()
+		b, err := store.Business(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(p.Blockers(b), " "); !strings.Contains(got, "Changed since the founder reviewed it") {
+			t.Errorf("%s: blockers %q, want the approval to be stale", what, got)
+		}
+		var blocked *repository.RemovalBlockedError
+		if _, err := store.Remove(ctx, id, p, b.Name, "REMOVE", 0, admin); !errors.As(err, &blocked) {
+			t.Fatalf("%s: removal returned %v, want a refusal", what, err)
+		}
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const inquiry = `INSERT INTO service_inquiries (workspace_id, name, email, message, token)
+		VALUES ($1, 'Pat Example', 'pat@example.com', 'How much for a repair?', $2)`
+
+	// A quote request.
+	shop := prospect("Invented Repair Co")
+	p := approve(shop)
+	exec(inquiry, shop, "token-000000000001")
+	stale("new quote request", p, shop)
+	var audited string
+	if err := pool.QueryRow(ctx, `SELECT counts->>'service_inquiries' || '/' || (counts->'rows'->>'service_inquiries')
+		FROM admin_removal_audit WHERE workspace_id = $1 ORDER BY id DESC LIMIT 1`, shop).Scan(&audited); err != nil || audited != "1/1" {
+		t.Errorf("audited quote requests %q, %v", audited, err)
+	}
+	// Seen and approved again, then changed in place, then added to elsewhere.
+	p = approve(shop)
+	exec(`UPDATE service_inquiries SET status = 'answered' WHERE workspace_id = $1`, shop)
+	stale("answered quote request", p, shop)
+	p = approve(shop)
+	exec(`INSERT INTO customers (workspace_id, first_name, last_name) VALUES ($1, 'Sam', 'Example')`, shop)
+	stale("new customer", p, shop)
+
+	// A claim keeps the id and the name, and ends the approval.
+	claimed := prospect("Invented Noodle Bar")
+	now := time.Now()
+	hash := sha256.Sum256([]byte("clean slate claim"))
+	if _, err := repository.CreateOwnerClaim(ctx, pool, admin, claimed, "claimant@example.com", hash[:], now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p = approve(claimed)
+	if _, err := repository.AcceptOwnerClaim(ctx, pool, hash[:], now); err != nil {
+		t.Fatal(err)
+	}
+	b, err := store.Business(ctx, claimed)
+	if err != nil || b.Name != "Invented Noodle Bar" || b.Unclaimed {
+		t.Fatalf("after the claim: %+v, %v", b, err)
+	}
+	stale("accepted claim", p, claimed)
+
+	// A request that is still being saved when the removal starts: the
+	// removal waits for the row lock, then sees it.
+	late := prospect("Invented Key Cutting")
+	p = approve(late)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, inquiry, late, "token-000000000002"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.Remove(ctx, late, p, "Invented Key Cutting", "REMOVE", 0, admin)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the removal did not wait for the quote request: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var blocked *repository.RemovalBlockedError
+	if err := <-done; !errors.As(err, &blocked) {
+		t.Fatalf("removal returned %v, want a refusal", err)
+	}
+
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM service_inquiries WHERE workspace_id IN ($1, $2)`, shop, late).Scan(&left); err != nil || left != 2 {
+		t.Fatalf("quote requests left: %d, %v", left, err)
+	}
+}
+
+// The real router: an administrator with no business of their own reaches
+// the page and removes an approved business (#889, #1116).
+func TestCleanSlateRouteForAdminWithoutBusiness(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "e2e_clean_slate_route")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var shop int
+	if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name, unclaimed) VALUES ('Invented Florist', true) RETURNING id`).Scan(&shop); err != nil {
+		t.Fatal(err)
+	}
+	code := reviewCode(t, ctx, repository.NewCleanSlateStore(repository.New(pool)), shop)
+	t.Setenv("ADMIN_EMAILS", "staff@platform.test")
+	t.Setenv("BASE_URL", "https://app.test")
+	t.Setenv("CLEAN_SLATE_APPROVED_IDS", strconv.Itoa(shop)+":"+code)
+	t.Setenv("CLEAN_SLATE_PROTECTED_IDS", "")
+	app := secureHandler(buildRoutesWithMailer(render.NewRenderer(loadTemplates(t), false), pool, &captureMailer{}), false)
+
+	accounts := repository.NewAccountRepository(repository.New(pool))
+	staff, err := accounts.UpsertUser(ctx, "staff@platform.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := sha256.Sum256([]byte("clean slate staff session"))
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	hash := sha256.Sum256([]byte(token))
+	if err := accounts.CreateSession(ctx, staff.ID, hash[:], time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	b := &browser{t: t, app: app, cookies: map[string]string{handlers.SessionCookie: token}}
+
+	for _, path := range []string{"/admin/clean-slate", "/admin/clean-slate/preview?ws=" + strconv.Itoa(shop)} {
+		rec := b.do(http.MethodGet, path, nil)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Invented Florist") {
+			t.Fatalf("%s: %d to %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	rec := staffPost(b, "/admin/clean-slate/remove", url.Values{"ws": {strconv.Itoa(shop)}, "name": {"Invented Florist"}, "confirm": {"REMOVE"}})
+	if want := "/admin/clean-slate?removed=" + strconv.Itoa(shop); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		t.Fatalf("remove: %d to %q, want %q", rec.Code, rec.Header().Get("Location"), want)
+	}
+}
+
+// ParseApprovals wants an id and the review code the dry run showed.
+func TestParseApprovals(t *testing.T) {
+	approved, bad := handlers.ParseApprovals(" 3:0123456789abcdef, 7:ABCDEF0123456789,,9,10:abc,11:zzzzzzzzzzzzzzzz,3:0123456789abcdef")
+	if len(approved) != 2 || approved[3] != "0123456789abcdef" || approved[7] != "abcdef0123456789" {
+		t.Errorf("approved %v", approved)
+	}
+	if strings.Join(bad, ",") != "9,10:abc,11:zzzzzzzzzzzzzzzz,3:0123456789abcdef" {
+		t.Errorf("bad %v", bad)
 	}
 }
 

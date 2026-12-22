@@ -32,8 +32,12 @@
             <li>Orders: {{ .Orders }} (online pickup: {{ .OnlineOrders }}). Invoices: {{ .Invoices }}.</li>
             <li>Invoice payments: {{ .InvoicePayments }}, total {{ .InvoicePaymentsTotal }}. Plan orders: {{ .PlanOrders }} (activated: {{ .PlanOrdersActivated }}).</li>
             <li>Journal entries: {{ .Journals }} (posted: {{ .JournalsPosted }}). Payroll runs: {{ .PayrollRuns }} (paid: {{ .PayrollRunsPaid }}).</li>
+            <li>Customers' quote requests: {{ .ServiceInquiries }}. Own domains: {{ .CustomDomains }}.</li>
             <li>Storefront: {{ if .Storefront }}{{ .Storefront }}{{ if .StorefrontPublished }} (published){{ end }}{{ else }}none{{ end }}. Plan: {{ .Plan }}{{ if .CardSubscription }}, card subscription{{ end }}.</li>
         </ul>
+        <h2>Every record that would go</h2>
+        <ul class="pn-list">{{ range .Tables }}<li>{{ .Name }}: {{ .Rows }}</li>{{ end }}</ul>
+        <p class="pn-note">Review code: <code>{{ .ReviewCode }}</code>. The founder approves this state by adding <code>{{ .ID }}:{{ .ReviewCode }}</code> to the approved list. Any later change to these records makes a new code and ends the approval.</p>
         <h2>Would stay</h2>
         <ul class="pn-list">
             <li>People's sign-ins (only their membership in this business goes).</li>
@@ -88,7 +92,7 @@
                 <td>{{ .ID }}</td>
                 <td><strong>{{ .Name }}</strong><div class="muted">Created {{ .Created }}{{ if .Unclaimed }}, unclaimed{{ end }}{{ if .Approved }}, on the approved list{{ end }}</div></td>
                 <td>{{ .Class }}</td>
-                <td>{{ .Members }} members, {{ .StoreStaff }} staff, {{ .Products }} products, {{ .Customers }} customers, {{ .Orders }} orders, {{ .Invoices }} invoices</td>
+                <td>{{ .Members }} members, {{ .StoreStaff }} staff, {{ .Products }} products, {{ .Customers }} customers, {{ .Orders }} orders, {{ .Invoices }} invoices, {{ .ServiceInquiries }} quote requests</td>
                 <td>{{ .InvoicePayments }} payments ({{ .InvoicePaymentsTotal }}), {{ .PlanOrders }} plan orders, plan {{ .Plan }}{{ if .JournalsPosted }}, {{ .JournalsPosted }} posted journals{{ end }}{{ if .PayrollRunsPaid }}, {{ .PayrollRunsPaid }} paid payroll{{ end }}</td>
                 <td>{{ if .Storefront }}{{ .Storefront }}{{ if .StorefrontPublished }} (published){{ end }}{{ else }}<span class="muted">none</span>{{ end }}</td>
                 <td><a href="/admin/clean-slate/preview?ws={{ .ID }}">Preview</a></td>

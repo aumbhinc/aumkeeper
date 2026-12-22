@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,12 +26,13 @@ import (
 //
 // Removal is off unless the founder's approved list is set
 // (CLEAN_SLATE_APPROVED_IDS). Even then a business is removed only when it
-// is on that list, is not protected (Picayune G Mart, CLEAN_SLATE_PROTECTED_IDS),
-// has no money records, has not been sent the pricing notice, and the admin
+// is on that list with the review code of its present state, is not
+// protected (Picayune G Mart, CLEAN_SLATE_PROTECTED_IDS), has no money
+// records or own domain, has not been sent the pricing notice, and the admin
 // types its name and REMOVE. The store checks all of it again inside the
 // removing transaction. Every preview, refusal and removal is audited.
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it like the other staff pages (RequireWorkspaceOrPlatformAdmin).
 type CleanSlateHandler struct {
 	Renderer *render.Renderer
 	Store    *repository.CleanSlateStore
@@ -63,6 +66,29 @@ func ParseIDList(s string) (map[int]bool, []string) {
 		ids[n] = true
 	}
 	return ids, bad
+}
+
+// ParseApprovals reads CLEAN_SLATE_APPROVED_IDS: comma-separated id:code,
+// the code being the one the dry run showed. An id without a code, a code of
+// the wrong shape or an id listed twice is reported and left out.
+func ParseApprovals(s string) (map[int]string, []string) {
+	approved := map[int]string{}
+	var bad []string
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, code, _ := strings.Cut(part, ":")
+		n, err := strconv.Atoi(id)
+		_, hexErr := hex.DecodeString(code)
+		if _, twice := approved[n]; err != nil || n <= 0 || twice || hexErr != nil || len(code) != repository.ReviewCodeLength {
+			bad = append(bad, part)
+			continue
+		}
+		approved[n] = strings.ToLower(code)
+	}
+	return approved, bad
 }
 
 func (h *CleanSlateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +136,15 @@ func (h *CleanSlateHandler) row(b repository.CleanSlateBusiness) render.CleanSla
 	if plan == "" {
 		plan = "none"
 	}
+	_, approved := h.Policy.Approved[b.ID]
+	tables := make([]render.CleanSlateTable, 0, len(b.Tables))
+	for name, n := range b.Tables {
+		tables = append(tables, render.CleanSlateTable{Name: name, Rows: n})
+	}
+	sort.Slice(tables, func(i, j int) bool { return tables[i].Name < tables[j].Name })
 	return render.CleanSlateRow{
+		ServiceInquiries: b.ServiceInquiries, CustomDomains: b.CustomDomains,
+		ReviewCode: b.ReviewCode, Tables: tables,
 		ID: b.ID, Name: b.Name, Created: b.CreatedAt.In(h.loc()).Format("Jan 2, 2006"),
 		Class: h.Policy.Class(b), Unclaimed: b.Unclaimed,
 		Members: b.Members, StoreStaff: b.StoreStaff, Locations: b.Locations, Products: b.Products,
@@ -120,21 +154,17 @@ func (h *CleanSlateHandler) row(b repository.CleanSlateBusiness) render.CleanSla
 		CardSubscription: b.CardSubscription, Journals: b.Journals, JournalsPosted: b.JournalsPosted,
 		PayrollRuns: b.PayrollRuns, PayrollRunsPaid: b.PayrollRunsPaid, TimeEntries: b.TimeEntries,
 		Storefront: b.Storefront, StorefrontPublished: b.StorefrontPublished,
-		Approved: h.Policy.Approved[b.ID], PricingNoticeSent: b.PricingNoticeSent,
+		Approved: approved, PricingNoticeSent: b.PricingNoticeSent,
 		Blockers: h.Policy.Blockers(b),
 	}
 }
 
 func (h *CleanSlateHandler) view(q url.Values) render.CleanSlateView {
-	v := render.CleanSlateView{
+	return render.CleanSlateView{
 		RemovalEnabled: h.Policy.Enabled(),
 		ApprovedCount:  len(h.Policy.Approved),
 		Error:          cleanSlateErrors[q.Get("err")],
 	}
-	if name := q.Get("removed"); name != "" {
-		v.Notice = "Removed " + name + ". Run the checks in docs/clean-slate.md, Step 3, and record them on #1048."
-	}
-	return v
 }
 
 func (h *CleanSlateHandler) render(w http.ResponseWriter, acct domain.Account, v render.CleanSlateView) {
@@ -150,9 +180,30 @@ func (h *CleanSlateHandler) inventory(w http.ResponseWriter, r *http.Request, ac
 		log.Println("❌ clean slate inventory:", err)
 		v.Error = "The inventory can't be loaded right now."
 	}
+	// The address only says which business to look up; the audit says
+	// whether this admin really removed it.
+	if id, _ := strconv.Atoi(r.URL.Query().Get("removed")); id > 0 {
+		name, removed, err := h.Store.RemovedBy(r.Context(), id, acct.User.ID)
+		if err != nil {
+			log.Println("❌ clean slate removal record:", err)
+		}
+		if removed {
+			v.Notice = "Removed " + name + ". Run the checks in docs/clean-slate.md, Step 3, and record them on #1048."
+		}
+	}
 	v.Users, v.Businesses, v.ExtraLocations = totals.Users, totals.Businesses, totals.ExtraLocations
 	v.Storefronts, v.StorefrontsPublished = totals.Storefronts, totals.StorefrontsPublished
 	for _, b := range businesses {
+		if _, ok := h.Policy.Approved[b.ID]; ok {
+			// Its blockers depend on its review code.
+			full, err := h.Store.Business(r.Context(), b.ID)
+			if err != nil {
+				log.Println("❌ clean slate inventory:", err)
+				v.Error = "The inventory can't be loaded completely right now."
+			} else {
+				b = full
+			}
+		}
 		v.Rows = append(v.Rows, h.row(b))
 	}
 	h.render(w, acct, v)
@@ -205,22 +256,20 @@ func (h *CleanSlateHandler) remove(w http.ResponseWriter, r *http.Request, acct 
 		http.Redirect(w, r, cleanSlatePath+"?err=nobiz", http.StatusSeeOther)
 		return
 	}
-	if !h.Policy.Enabled() {
-		http.Redirect(w, r, h.previewURL(id, "off"), http.StatusSeeOther)
-		return
-	}
-	if strings.TrimSpace(r.PostForm.Get("confirm")) != "REMOVE" {
-		http.Redirect(w, r, h.previewURL(id, "confirm"), http.StatusSeeOther)
-		return
-	}
-	b, err := h.Store.Remove(r.Context(), id, h.Policy, r.PostForm.Get("name"), acct.User.ID, acct.User.Email)
+	// The store makes every check, so every refusal is audited.
+	b, err := h.Store.Remove(r.Context(), id, h.Policy, r.PostForm.Get("name"), r.PostForm.Get("confirm"), acct.User.ID, acct.User.Email)
 	var blocked *repository.RemovalBlockedError
 	switch {
 	case err == nil:
 		log.Printf("🧹 clean slate: business %d removed by platform admin %d", b.ID, acct.User.ID)
-		http.Redirect(w, r, cleanSlatePath+"?"+url.Values{"removed": {b.Name}}.Encode(), http.StatusSeeOther)
+		// The id only: a business name does not belong in an address.
+		http.Redirect(w, r, cleanSlatePath+"?removed="+strconv.Itoa(b.ID), http.StatusSeeOther)
 	case errors.Is(err, repository.ErrNotFound):
 		http.Redirect(w, r, cleanSlatePath+"?err=nobiz", http.StatusSeeOther)
+	case errors.Is(err, repository.ErrRemovalDisabled):
+		http.Redirect(w, r, h.previewURL(id, "off"), http.StatusSeeOther)
+	case errors.Is(err, repository.ErrRemovalNotConfirmed):
+		http.Redirect(w, r, h.previewURL(id, "confirm"), http.StatusSeeOther)
 	case errors.Is(err, repository.ErrRemovalNameMismatch):
 		http.Redirect(w, r, h.previewURL(id, "name"), http.StatusSeeOther)
 	case errors.As(err, &blocked):

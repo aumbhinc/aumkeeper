@@ -1211,17 +1211,17 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// read-only inventory and dry run are always there; removal stays off
 	// until the founder's approved list (CLEAN_SLATE_APPROVED_IDS) is set.
 	if pool != nil {
-		approved, badApproved := handlers.ParseIDList(os.Getenv("CLEAN_SLATE_APPROVED_IDS"))
+		approved, badApproved := handlers.ParseApprovals(os.Getenv("CLEAN_SLATE_APPROVED_IDS"))
 		protected, badProtected := handlers.ParseIDList(os.Getenv("CLEAN_SLATE_PROTECTED_IDS"))
 		if len(badApproved) > 0 || len(badProtected) > 0 {
 			// A list that can't be read in full is not the founder's list.
-			log.Printf("⚠️ clean slate: unreadable ids (approved %v, protected %v); removal stays off", badApproved, badProtected)
+			log.Printf("⚠️ clean slate: unreadable entries (approved %v, protected %v); removal stays off", badApproved, badProtected)
 			approved = nil
 		}
 		cleanSlate := handlers.NewCleanSlateHandler(renderer, repository.NewCleanSlateStore(repository.New(pool)), billingService.IsAdmin,
 			repository.RemovalPolicy{Approved: approved, Protected: protected})
 		cleanSlate.Loc = config.Location()
-		cleanSlatePage := pages(cleanSlate)
+		cleanSlatePage := staffPages(cleanSlate)
 		mux.Handle("GET /admin/clean-slate", cleanSlatePage)
 		mux.Handle("GET /admin/clean-slate/preview", cleanSlatePage)
 		mux.Handle("POST /admin/clean-slate/remove", cleanSlatePage)

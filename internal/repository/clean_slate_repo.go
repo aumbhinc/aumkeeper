@@ -56,6 +56,15 @@ type CleanSlateBusiness struct {
 	Storefront          string `json:"storefront"`
 	StorefrontPublished bool   `json:"storefront_published"`
 	PricingNoticeSent   bool   `json:"pricing_notice_sent"`
+	// ServiceInquiries are customers' quote requests to this business.
+	ServiceInquiries int `json:"service_inquiries"`
+	// CustomDomains are the business's own domains not yet removed.
+	CustomDomains int `json:"custom_domains"`
+
+	// ReviewCode and Tables are filled by Business and Remove, not by
+	// Inventory: what the founder approves, and rows that would go by table.
+	ReviewCode string         `json:"review_code,omitempty"`
+	Tables     map[string]int `json:"rows,omitempty"`
 }
 
 // MoneyRecords reports whether the business holds any record of money that
@@ -94,7 +103,9 @@ func cleanSlateSelect(where string) string {
 		  (SELECT count(*) FROM payroll_runs pr WHERE pr.workspace_id = w.id AND pr.status = 'paid'),
 		  (SELECT count(*) FROM time_entries te JOIN staff s ON s.id = te.staff_id WHERE s.workspace_id = w.id),
 		  COALESCE(sf.slug, ''), COALESCE(sf.enabled, false),
-		  EXISTS (SELECT 1 FROM pricing_notices pn WHERE pn.workspace_id = w.id)
+		  EXISTS (SELECT 1 FROM pricing_notices pn WHERE pn.workspace_id = w.id),
+		  (SELECT count(*) FROM service_inquiries si WHERE si.workspace_id = w.id),
+		  (SELECT count(*) FROM storefront_domains sd WHERE sd.workspace_id = w.id AND sd.status <> 'removed')
 		FROM workspaces w
 		LEFT JOIN subscriptions sub ON sub.workspace_id = w.id
 		LEFT JOIN storefronts sf ON sf.workspace_id = w.id
@@ -108,7 +119,7 @@ func scanCleanSlate(row pgx.Row) (CleanSlateBusiness, error) {
 		&b.Invoices, &b.InvoicePayments, &b.InvoicePaymentsTotal, &b.PlanOrders, &b.PlanOrdersActivated,
 		&b.SubscriptionStatus, &b.CardSubscription, &b.Journals, &b.JournalsPosted,
 		&b.PayrollRuns, &b.PayrollRunsPaid, &b.TimeEntries, &b.Storefront, &b.StorefrontPublished,
-		&b.PricingNoticeSent)
+		&b.PricingNoticeSent, &b.ServiceInquiries, &b.CustomDomains)
 	return b, err
 }
 
@@ -142,23 +153,36 @@ func (s *CleanSlateStore) Inventory(ctx context.Context) ([]CleanSlateBusiness, 
 	return out, t, nil
 }
 
-// Business reads one business's counts, or ErrNotFound.
+// Business reads one business's counts and review code from one snapshot,
+// or ErrNotFound.
 func (s *CleanSlateStore) Business(ctx context.Context, id int) (CleanSlateBusiness, error) {
-	b, err := scanCleanSlate(s.repos.DB.QueryRow(ctx, cleanSlateSelect("WHERE w.id = $1"), id))
+	tx, err := s.repos.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return CleanSlateBusiness{}, fmt.Errorf("clean slate business: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	b, err := scanCleanSlate(tx.QueryRow(ctx, cleanSlateSelect("WHERE w.id = $1"), id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ErrNotFound
 	}
 	if err != nil {
 		return b, fmt.Errorf("clean slate business: %w", err)
 	}
+	if err := review(ctx, tx, &b); err != nil {
+		return b, err
+	}
 	return b, nil
 }
 
-// RemovalPolicy is what the founder decided. Approved holds the ids he
-// confirmed for removal in his own words; with none, nothing can be removed.
-// Protected holds ids that are never removed, in addition to Picayune G Mart.
+// ReviewCodeLength is the number of hex characters in a review code.
+const ReviewCodeLength = 16
+
+// RemovalPolicy is what the founder decided. Approved holds, for each id he
+// confirmed for removal in his own words, the review code of what he saw;
+// with none, nothing can be removed. Protected holds ids that are never
+// removed, in addition to Picayune G Mart.
 type RemovalPolicy struct {
-	Approved  map[int]bool
+	Approved  map[int]string
 	Protected map[int]bool
 }
 
@@ -178,8 +202,13 @@ func (p RemovalPolicy) Blockers(b CleanSlateBusiness) []string {
 	if p.IsProtected(b) {
 		out = append(out, "Protected business (Picayune G Mart or on the protected list).")
 	}
-	if !p.Approved[b.ID] {
+	if code, ok := p.Approved[b.ID]; !ok {
 		out = append(out, "Not on the founder's approved removal list.")
+	} else if code == "" || code != b.ReviewCode {
+		out = append(out, "Changed since the founder reviewed it: the approval no longer applies. Review it again.")
+	}
+	if b.CustomDomains > 0 {
+		out = append(out, "Has its own domain. Remove the domain first, so its certificate is not left behind.")
 	}
 	if b.InvoicePayments > 0 {
 		out = append(out, "Has invoice payments.")
@@ -231,8 +260,21 @@ func (e *RemovalBlockedError) Error() string {
 	return "removal refused: " + strings.Join(e.Reasons, " ")
 }
 
-// ErrRemovalNameMismatch: the typed name is not the business's name.
-var ErrRemovalNameMismatch = errors.New("the typed name does not match the business")
+// Why a removal that has no other blocker was refused.
+var (
+	ErrRemovalDisabled     = errors.New("removal is off: no approved list")
+	ErrRemovalNotConfirmed = errors.New("REMOVE was not typed")
+	ErrRemovalNameMismatch = errors.New("the typed name does not match the business")
+)
+
+// RemovalConfirmWord is what the admin types to confirm.
+const RemovalConfirmWord = "REMOVE"
+
+const (
+	reasonDisabled     = "Removal is off: the approved list is not set."
+	reasonNotConfirmed = "REMOVE was not typed."
+	reasonName         = "Typed name does not match."
+)
 
 type execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -261,12 +303,15 @@ func (s *CleanSlateStore) RecordPreview(ctx context.Context, b CleanSlateBusines
 	return auditRemoval(ctx, s.repos.DB, "preview", b, reasons, adminUserID, adminEmail)
 }
 
-// Remove removes one business when the policy allows it and confirmName is
-// its exact name. The business row is locked and every check is made again
-// inside the removing transaction, so nothing that arrives after the
-// preview slips through. A refusal is recorded, and so is a removal, in the
-// same transaction as the removal.
-func (s *CleanSlateStore) Remove(ctx context.Context, id int, p RemovalPolicy, confirmName string, adminUserID int, adminEmail string) (CleanSlateBusiness, error) {
+// Remove removes one business when the policy allows it, confirmWord is
+// REMOVE and confirmName is its exact name. The business row is locked and
+// every check is made again inside the removing transaction, so a change
+// that arrives after the preview, a claim or a quote request included, stops
+// it. A refusal is recorded, and so is a removal, in the same transaction as
+// the removal.
+func (s *CleanSlateStore) Remove(ctx context.Context, id int, p RemovalPolicy, confirmName, confirmWord string, adminUserID int, adminEmail string) (CleanSlateBusiness, error) {
+	// Read committed: each read after the lock sees what was committed
+	// before it, and the lock holds back new rows that point at the business.
 	tx, err := s.repos.DB.Begin(ctx)
 	if err != nil {
 		return CleanSlateBusiness{}, fmt.Errorf("clean slate remove: %w", err)
@@ -285,20 +330,36 @@ func (s *CleanSlateStore) Remove(ctx context.Context, id int, p RemovalPolicy, c
 	if err != nil {
 		return b, fmt.Errorf("clean slate remove: %w", err)
 	}
-
-	reasons := p.Blockers(b)
-	if strings.TrimSpace(confirmName) != b.Name {
-		reasons = append(reasons, "Typed name does not match.")
+	if err := review(ctx, tx, &b); err != nil {
+		return b, err
 	}
+
+	var reasons []string
+	var refusal error
+	if !p.Enabled() {
+		reasons, refusal = append(reasons, reasonDisabled), ErrRemovalDisabled
+	}
+	if strings.TrimSpace(confirmWord) != RemovalConfirmWord {
+		reasons, refusal = append(reasons, reasonNotConfirmed), ErrRemovalNotConfirmed
+	}
+	if strings.TrimSpace(confirmName) != b.Name {
+		reasons, refusal = append(reasons, reasonName), ErrRemovalNameMismatch
+	}
+	blockers := p.Blockers(b)
+	reasons = append(reasons, blockers...)
 	if len(reasons) > 0 {
 		_ = tx.Rollback(ctx)
 		if err := auditRemoval(ctx, s.repos.DB, "refused", b, reasons, adminUserID, adminEmail); err != nil {
 			return b, err
 		}
-		if len(reasons) == 1 && reasons[0] == "Typed name does not match." {
-			return b, ErrRemovalNameMismatch
+		switch {
+		case !p.Enabled():
+			return b, ErrRemovalDisabled
+		case len(blockers) == 0:
+			return b, refusal
+		default:
+			return b, &RemovalBlockedError{Reasons: reasons}
 		}
-		return b, &RemovalBlockedError{Reasons: reasons}
 	}
 
 	if err := deleteWorkspaceTx(ctx, tx, id, "platform-admin:"+adminEmail); err != nil {
@@ -311,4 +372,20 @@ func (s *CleanSlateStore) Remove(ctx context.Context, id int, p RemovalPolicy, c
 		return b, fmt.Errorf("clean slate remove: %w", err)
 	}
 	return b, nil
+}
+
+// RemovedBy returns the name of business id when this admin removed it in the
+// last ten minutes, from the audit: the only proof the page accepts.
+func (s *CleanSlateStore) RemovedBy(ctx context.Context, id, adminUserID int) (string, bool, error) {
+	var name string
+	err := s.repos.DB.QueryRow(ctx, `SELECT business_name FROM admin_removal_audit
+		WHERE workspace_id = $1 AND admin_user_id = $2 AND action = 'removed' AND at > NOW() - INTERVAL '10 minutes'
+		ORDER BY id DESC LIMIT 1`, id, adminUserID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("removal record: %w", err)
+	}
+	return name, true, nil
 }
