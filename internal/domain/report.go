@@ -16,6 +16,10 @@ type ExecutiveSummary struct {
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
+	// MissingCostProducts names the products behind MissingSalesCosts, most
+	// sale lines first, at most MissingCostLimit of them (#1294).
+	MissingCostProducts []MissingCostProduct
+	MissingCostMore     bool // more products than listed
 
 	// Invoices issued in the range (not void) and net payments received in it.
 	Invoiced  float64
@@ -33,6 +37,21 @@ type ExecutiveSummary struct {
 	// Staff hours worked in the range (open shifts count up to now).
 	StaffHours  float64
 	ActiveStaff int
+}
+
+// MissingCostLimit caps how many products the executive report names as
+// missing a cost.
+const MissingCostLimit = 10
+
+// MissingCostProduct is a product whose fulfilled sale lines in a range
+// have no recorded cost, so gross profit can't be given (#1294). Costs are
+// captured on each line when the sale is made and never filled in later, so
+// adding a cost now counts toward new sales only.
+type MissingCostProduct struct {
+	ProductID int    // 0 for lines not tied to a catalog product
+	Name      string // the catalog name; empty when ProductID is 0
+	Lines     int64  // sale lines in the range without a cost
+	CostNow   bool   // the product has a cost on file today
 }
 
 // DailyAmount is one day's total.

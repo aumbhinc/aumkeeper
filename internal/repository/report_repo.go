@@ -78,6 +78,11 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
 	s.MissingSalesCosts, s.MissingReturnCosts = profit.MissingOrders, profit.MissingReversals
+	if !known && profit.MissingOrders > 0 {
+		if s.MissingCostProducts, s.MissingCostMore, err = readMissingCostProducts(ctx, db, ws, from, to); err != nil {
+			return s, err
+		}
+	}
 
 	if err := db.QueryRow(ctx, `
 		SELECT
