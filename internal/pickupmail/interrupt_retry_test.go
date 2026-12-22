@@ -173,6 +173,7 @@ func TestInterruptedSaleAndMailRetry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		exec(fmt.Sprintf(`UPDATE users SET email_verified_at = NOW() WHERE id = %d`, owner.ID)) // store alerts need it (#1281)
 		w, err := accounts.CreateWorkspace(ctx, owner.ID, "Owner", domain.Workspace{Name: "Interrupt " + tag})
 		if err != nil {
 			t.Fatal(err)

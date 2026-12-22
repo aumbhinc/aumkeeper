@@ -18,8 +18,8 @@ import (
 // needs a new grant, and so a fresh decision by the owner.
 const MaxGrant = 30 * 24 * time.Hour
 
-// Grant is an owner's consent for a human specialist, who is not a member
-// of the business, to run named Aum tools there for a limited time (#643).
+// Grant is an owner's consent for an Aum Influencer (stored as specialist,
+// #1196), not a member, to run named Aum tools for a limited time (#643).
 type Grant struct {
 	ID           int64      `json:"id"`
 	WorkspaceID  int        `json:"workspace_id"`
@@ -66,7 +66,7 @@ func (e *Executor) GrantAccess(ctx context.Context, owner Actor, g Grant) (Grant
 	for _, name := range tools {
 		t, ok := e.Tools.Lookup(name)
 		if !ok || !t.Specialists {
-			return Grant{}, fmt.Errorf("%w: %q cannot be granted to a specialist", ErrBadGrant, name)
+			return Grant{}, fmt.Errorf("%w: %q cannot be granted to an Aum Influencer", ErrBadGrant, name)
 		}
 	}
 	consent := strings.TrimSpace(g.Consent)

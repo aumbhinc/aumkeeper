@@ -15,7 +15,30 @@ const (
 	// Where an order came from. Counter covers sales rung up in store.
 	OrderChannelCounter      = "counter"
 	OrderChannelOnlinePickup = "online_pickup"
+
+	// How a counter order is served (#1154). "" means not stated: retail
+	// sales and every order placed before this existed.
+	OrderServiceDineIn   = "dine_in"
+	OrderServiceTakeaway = "takeaway"
 )
+
+// ValidOrderService reports whether s is a service an order may carry:
+// dine-in, takeaway, or "" for not stated.
+func ValidOrderService(s string) bool {
+	return s == "" || s == OrderServiceDineIn || s == OrderServiceTakeaway
+}
+
+// OrderServiceLabel is a service in words for staff and receipts, "" when
+// the service was not stated.
+func OrderServiceLabel(s string) string {
+	switch s {
+	case OrderServiceDineIn:
+		return "Dine-in"
+	case OrderServiceTakeaway:
+		return "Takeaway"
+	}
+	return ""
+}
 
 // Order is a customer's order for one or more products.
 type Order struct {
@@ -30,6 +53,7 @@ type Order struct {
 	Status        string
 	Notes         string
 	Channel       string         // OrderChannelCounter or OrderChannelOnlinePickup
+	Service       string         // OrderServiceDineIn, OrderServiceTakeaway or "" (not stated)
 	PickupDetails *PickupDetails // public details agreed at checkout
 	PickupSlot    *PickupSlot    // the pickup time the customer chose, if the store schedules pickup (#531)
 

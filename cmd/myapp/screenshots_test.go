@@ -284,7 +284,8 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea", Widths: publicWidths},
 
 		// First run: signed in, no business yet.
-		{Name: "onboarding", Group: "onboarding", As: "fresh", Path: "/onboarding", Heading: "Set up your business"},
+		{Name: "onboarding", Group: "onboarding", As: "fresh", Path: "/onboarding", Heading: "What's your business called?"},
+		{Name: "onboarding-details", Group: "onboarding", As: "fresh", Path: "/onboarding?details=1", Heading: "Set up your business"},
 
 		// Owner, with data.
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},

@@ -11,15 +11,15 @@ What the code enforces on 18 Dec 2026, read from `internal/domain/account.go`, t
 | Member | `domain.RoleMember` (`account.go:37`) | Invited by an owner or admin. A store-device PIN session also runs as a member (`internal/repository/store_repo.go:283`) |
 | Store PIN session | `Account.StoreStaffID` is set; `IsStore()` is true (`account.go:81`) | A staff member signed in with a PIN on a shared store device. It has a name but no user ID |
 | Platform admin | An email listed in `ADMIN_EMAILS` (`internal/services/billing_service.go:140`, `feedback_service.go:59`) | AumKeeper staff. Not a workspace role: it is checked by email, apart from any role, and the account needs no business (see [Platform admin](#platform-admin)) |
-| Specialist (Aum grant) | `aum.RoleSpecialist` (`internal/aum/registry.go:73`) | A human outside the business who runs named Aum tools under an owner's grant (see below). Not a member |
+| Aum Influencer (Aum grant) | `aum.RoleSpecialist` (`internal/aum/registry.go:73`); the stored value stays `specialist` | A professional outside the business (an accountant, developer, consultant and so on) who runs named Aum tools under an owner's grant (see below). Not a member. Called "specialist" in code and in records before 20 Dec 2026 ([aum-influencer.md](aum-influencer.md)) |
 
-`Specialist` is also the name of a paid plan tier (`domain.TierSpecialist`). The plan tier decides which features a business has (`internal/domain/entitlement.go:37-39`); it grants no role.
+`Specialist` remains the name of a paid plan tier (`domain.TierSpecialist`, $690/week per location); the Aum Influencer rename (#1196) does not change it. The plan tier decides which features a business has (`internal/domain/entitlement.go:37-39`); it grants no role.
 
 The account type has six permission methods: `CanManageTeam` (`account.go:88`), `CanManagePay` (`:94`) and `CanGiveDiscounts` (`:85`) are all true for an owner or admin with a workspace and false for everyone else; `NeedsTwoFactorSetup` (`:69`) applies to owners and admins; `AllowsAum` (`:76`) is true only when the business's plan includes Aum, and fails closed; `IsStore` (`:81`) marks a PIN sign-in on a store device. Most "manager" checks in handlers are `CanManageTeam`.
 
 ## Role by capability
 
-"Yes" means the code allows it; "no" means the code refuses it. Platform admin and specialist are described after the table.
+"Yes" means the code allows it; "no" means the code refuses it. Platform admin and Aum Influencer are described after the table.
 
 | Capability | Owner | Admin | Member | Store PIN | Enforced in |
 |---|---|---|---|---|---|
@@ -36,7 +36,7 @@ The account type has six permission methods: `CanManageTeam` (`account.go:88`), 
 | Make owner decisions (approve or reject recommendations) | yes | no | no | no | `api/handlers/owner_decision.go:24` |
 | Open the support access page | yes | no | no | no | `api/handlers/support_access.go:29` |
 | Turn the two-factor requirement on or off | yes | no | no | no | `internal/services/two_factor_service.go:275` |
-| Grant or revoke a specialist's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
+| Grant or revoke an Aum Influencer's Aum access | yes | no | no | no | `internal/aum/grants.go:52,94,106` |
 | Set Aum's standing delegation policy | yes | no | no | no | `internal/services/delegation_service.go:41-42` |
 | Online store settings, publishing and Store Studio | yes | yes | no | no | `api/handlers/merchant_publishing.go:22`, `store_studio.go:107`, `store_studio_hero.go:40` |
 | Custom domain settings | yes | yes | no | no | `api/handlers/domain_settings.go:174`. Adding a domain also needs the Intelligent or Specialist tier; Free gets none (`customDomainAllowed`, `domain_settings.go:90`; on `main` since #1071, `domain.CustomDomainAllowed` in `internal/domain/entitlement.go`) |
@@ -94,10 +94,10 @@ If the list is ever emptied or mistyped, nobody is a platform admin until it is 
 Every Aum tool run goes through `Executor.dispatch` (`internal/aum/executor.go:314-340`), which reads the person's role from the database each time, never from the session or the model:
 
 1. **Membership.** A member's role comes from `workspace_members`. A non-member needs a live, unexpired owner grant that names the tool.
-2. **Role.** A member's role must pass the tool's `Authorize` function. A specialist may run only tools marked `Specialists: true`.
+2. **Role.** A member's role must pass the tool's `Authorize` function. An Aum Influencer may run only tools marked `Specialists: true`.
 3. **Plan.** The business's plan must include Aum now; with no plan check configured the run is refused (`executor.go:343-350`).
 
-| Tool | Tier | Owner | Admin | Member | Specialist with grant | Defined in |
+| Tool | Tier | Owner | Admin | Member | Aum Influencer with grant | Defined in |
 |---|---|---|---|---|---|---|
 | `recall_business_context` | read | yes | yes | yes | no | `internal/aum/context_tools.go:63,120` |
 | `propose_memory` | draft | yes | yes | yes | no | `context_tools.go:145` |
@@ -108,11 +108,11 @@ Every Aum tool run goes through `Executor.dispatch` (`internal/aum/executor.go:3
 
 Other Aum rules:
 
-- A specialist grant names 1 to 32 tools, lasts at most 30 days (`MaxGrant`, `internal/aum/grants.go:19`), cannot be given to the owner who grants it, and can only name tools that accept specialists (`grants.go:55-69`).
-- A specialist sees only their own requests; a member sees their own; an owner or admin sees any in the workspace (`executor.go:296-305`).
+- An Aum Influencer's grant names 1 to 32 tools, lasts at most 30 days (`MaxGrant`, `internal/aum/grants.go:19`), cannot be given to the owner who grants it, and can only name tools that accept them (`Specialists: true`, `grants.go:55-69`).
+- An Aum Influencer sees only their own requests; a member sees their own; an owner or admin sees any in the workspace (`executor.go:296-305`).
 - `ActionPolicy.Authorize` (`internal/assistant/delegation.go:37`) decides whether Aum may act without asking. High-authority kinds always go to the owner for approval. Otherwise the owner's standing policy must cover the action. Aum cannot create or widen that policy: only an owner account can (`delegation_service.go:41-42`).
 
 ## Not established from the repository
 
-- Which email addresses are platform admins in production, and which businesses have specialist grants. That is production data. The count of platform admin addresses is on `/admin`; the addresses are in the Fly secret only.
+- Which email addresses are platform admins in production, and which businesses have Aum Influencer grants. That is production data. The count of platform admin addresses is on `/admin`; the addresses are in the Fly secret only.
 - The full list of every handler check. This page covers the methods on `Account`, the role constants and the role checks found by searching `internal/`, `api/` and `cmd/` for them on 18 Dec 2026; a handler that authorizes some other way would be missed. The tenant matrix test (`TestRoleMatrix`, `cmd/myapp/role_matrix_test.go`) is the executable record.

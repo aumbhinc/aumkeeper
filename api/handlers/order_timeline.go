@@ -43,7 +43,7 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 	v := &data.OrderFind
 	q := r.URL.Query()
 	v.Query = strings.TrimSpace(q.Get("q"))
-	v.Status, v.Channel = q.Get("status"), q.Get("channel")
+	v.Status, v.Channel, v.Service = q.Get("status"), q.Get("channel"), q.Get("service")
 	if h.Service == nil {
 		v.Unavailable = true
 		h.Renderer.OK(w, "order_find", data)
@@ -55,12 +55,12 @@ func (h *OrderTimelineHandler) find(w http.ResponseWriter, r *http.Request) {
 		h.Renderer.OK(w, "order_find", data)
 		return
 	}
-	v.Searched = v.Query != "" || v.Status != "" || v.Channel != ""
+	v.Searched = v.Query != "" || v.Status != "" || v.Channel != "" || v.Service != ""
 	if !v.Searched {
 		h.Renderer.OK(w, "order_find", data)
 		return
 	}
-	orders, err := h.Service.Find(r.Context(), acct.Workspace.ID, v.Query, v.Status, v.Channel)
+	orders, err := h.Service.Find(r.Context(), acct.Workspace.ID, v.Query, v.Status, v.Channel, v.Service)
 	if err != nil {
 		log.Println("❌ find orders:", err)
 		v.Error = "The search didn't work. Please try again."
@@ -111,6 +111,7 @@ func (h *OrderTimelineHandler) timeline(w http.ResponseWriter, r *http.Request) 
 	v.PickupDetails = o.PickupDetails
 	v.Customer, v.Date = o.CustomerName, o.OrderDate.Format("Jan 2, 2006")
 	v.Status, v.Channel, v.Total = o.Status, o.Channel, render.USD(o.Total)
+	v.Service = domain.OrderServiceLabel(o.Service)
 	for _, e := range events {
 		row := render.OrderEventRow{Timed: e.Timed, Kind: e.Kind, Title: e.Title, Detail: e.Detail, Actor: e.Actor, When: "Time not recorded"}
 		if e.Timed {
@@ -129,6 +130,7 @@ func orderFindRow(o domain.Order, loc *time.Location) render.OrderFindRow {
 		Date:     o.OrderDate.In(loc).Format("Jan 2, 2006"),
 		Status:   o.Status,
 		Channel:  o.Channel,
+		Service:  domain.OrderServiceLabel(o.Service),
 		Total:    render.USD(o.Total),
 	}
 }

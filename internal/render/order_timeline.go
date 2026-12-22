@@ -9,6 +9,7 @@ type OrderFindView struct {
 	Query   string
 	Status  string
 	Channel string
+	Service string
 	// Searched is set once a search has been made, so "no matches" can be
 	// told apart from an empty form.
 	Searched bool
@@ -24,6 +25,7 @@ type OrderFindRow struct {
 	Date     string
 	Status   string
 	Channel  string
+	Service  string // "Dine-in", "Takeaway" or ""
 	Total    string
 }
 
@@ -38,6 +40,7 @@ type OrderTimelineView struct {
 	Date          string
 	Status        string
 	Channel       string
+	Service       string // "Dine-in", "Takeaway" or ""
 	Total         string
 	Events        []OrderEventRow
 }

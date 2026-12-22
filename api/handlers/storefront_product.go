@@ -50,7 +50,7 @@ func NewPublicProductHandler(db repository.CommerceDB, ordering bool) http.Handl
 		}
 		store, err := repository.PublicStorefront(r.Context(), db, r.PathValue("slug"))
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
