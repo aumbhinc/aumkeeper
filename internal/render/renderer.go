@@ -903,6 +903,10 @@ type OrdersView struct {
 
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
+	// JustSold: this receipt is the landing page of a counter sale that was
+	// committed and fully paid moments ago, not a repeat submit, a reversal
+	// or a later visit. The page rings the sale sound once for it (#1192 WP05).
+	JustSold bool
 	Order    OrderRow
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
