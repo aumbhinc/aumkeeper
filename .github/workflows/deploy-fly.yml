@@ -76,8 +76,10 @@ jobs:
       # A live store the smoke check loads signed out (#1198). A repository
       # variable, not a secret: store addresses are public. Each environment
       # names its own store, so a production store never fails a staging
-      # deploy. Used after the deploy only if it passes on the live release.
-      STORE_SLUG_SETTING: ${{ inputs.environment == 'production' && vars.SMOKE_STORE_SLUG || vars.STAGING_SMOKE_STORE_SLUG }}
+      # deploy. The name is chosen first, then read: an unset production
+      # variable stays empty and never falls back to the staging store.
+      # Used after the deploy only if it passes on the live release.
+      STORE_SLUG_SETTING: ${{ vars[inputs.environment == 'production' && 'SMOKE_STORE_SLUG' || 'STAGING_SMOKE_STORE_SLUG'] }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

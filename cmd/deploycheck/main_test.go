@@ -48,6 +48,10 @@ func site(t *testing.T, ready bool) string {
 	// One live store; every other shop address is the not-found page,
 	// which never shows the store's own address (#1198).
 	mux.HandleFunc("GET /shop/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("slug") == "broken-store" {
+			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		if r.PathValue("slug") != "harbor-glass" {
 			http.Error(w, "We couldn't find this store", http.StatusNotFound)
 			return
@@ -181,20 +185,41 @@ func TestAlertNeedsConfiguration(t *testing.T) {
 	}
 }
 
-// TestStoreSmoke (#1198): a live store that stops loading fails the smoke
-// check, so the deploy is rolled back; a bad SMOKE_STORE_SLUG is refused
-// rather than silently checking nothing.
+// TestStoreSmoke (#1198): a live store that breaks fails the smoke check, so
+// the deploy is rolled back. One that answers 404 may have been hidden by
+// its owner between the precheck and this check, so it is reported as
+// unverified and never rolls back. A bad SMOKE_STORE_SLUG is refused rather
+// than silently checking nothing.
 func TestStoreSmoke(t *testing.T) {
 	healthy := site(t, true)
 	for _, c := range []struct {
 		slug string
 		want int
-	}{{"harbor-glass", exitOK}, {"gone-store", exitFailed}, {"Bad Slug/../x", exitUsage}} {
+	}{{"harbor-glass", exitOK}, {"broken-store", exitFailed}, {"hidden-store", exitOK}, {"Bad Slug/../x", exitUsage}} {
 		var out, errOut strings.Builder
 		got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
 		if got != c.want {
 			t.Errorf("SMOKE_STORE_SLUG=%q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
 		}
+		if c.slug == "hidden-store" && (!strings.Contains(out.String(), "UNVERIFIED live store page (GET /shop/hidden-store): 404") ||
+			!strings.Contains(out.String(), "live store page (404, check by hand)") || strings.Contains(out.String(), "PASS live store page")) {
+			t.Errorf("a hidden store must be reported as unverified, never passed:\n%s", out.String())
+		}
+	}
+}
+
+// The workflow must pick the variable's name by environment and then read it.
+// "production && vars.A || vars.B" reads staging's store when A is empty.
+func TestWorkflowNeverFallsBackToTheStagingStore(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/deploy-fly.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "STORE_SLUG_SETTING: ${{ vars[inputs.environment == 'production' && 'SMOKE_STORE_SLUG' || 'STAGING_SMOKE_STORE_SLUG'] }}") {
+		t.Error("STORE_SLUG_SETTING must choose the variable name first")
+	}
+	if strings.Contains(string(b), "vars.SMOKE_STORE_SLUG ||") {
+		t.Error("an unset production store must not fall back to staging's")
 	}
 }
 

@@ -160,9 +160,17 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintln(stderr, err)
 		return exitFailed
 	}
+	if *only != "store" { // the precheck itself must fail on a hidden store
+		var hidden []smoke.Result
+		results, hidden = smoke.SplitHidden(results)
+		for _, res := range hidden {
+			fmt.Fprintf(stdout, "UNVERIFIED %s (GET %s): 404. It loaded before this deploy, so its owner hid it or this release lost it. No rollback for that alone; open the store and check\n", res.Check.Name, res.Check.Path)
+			unverified = append(unverified, res.Check.Name+" (404, check by hand)")
+		}
+	}
 	smoke.Report(stdout, results)
 	if len(unverified) > 0 {
-		fmt.Fprintf(stdout, "NOT VERIFIED: %d check(s) did not run: %s\n", len(unverified), strings.Join(unverified, "; "))
+		fmt.Fprintf(stdout, "NOT VERIFIED: %d check(s) proved nothing: %s\n", len(unverified), strings.Join(unverified, "; "))
 	}
 	if *drill {
 		fmt.Fprintln(stdout, "FAIL rollback drill: failing on purpose")
