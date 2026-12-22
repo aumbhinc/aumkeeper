@@ -151,7 +151,7 @@ func TestPlatformAdminWithoutBusiness(t *testing.T) {
 		return rec.Body.String()
 	}
 	staffPages := []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing",
-		"/admin/pricing-notice", "/admin/feedback", "/admin/prospects"}
+		"/admin/pricing-notice", "/admin/feedback", "/admin/prospects", "/admin/success"}
 
 	// Staff with no business: every staff page opens.
 	for _, path := range staffPages {

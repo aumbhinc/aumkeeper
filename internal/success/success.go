@@ -81,9 +81,10 @@ type Signals struct {
 	CreatedAt   time.Time
 
 	FirstProductAt   *time.Time
-	FirstPublishedAt *time.Time // earliest active product now online (its creation time)
-	PublishedCount   int        // active, priced products online now
-	OrderableCount   int        // of those, ones with pickup, delivery or shipping
+	FirstPublishedAt *time.Time // earliest product customers can see now (its creation time)
+	PublishedCount   int        // products customers can see in the store now, quote items included
+	OrderableCount   int        // of those, priced ones with pickup, delivery or shipping
+	InquiryCount     int        // of those, ones customers can ask a quote for
 	StoreEnabled     bool
 	StoreUpdatedAt   *time.Time
 	FirstOnlineAt    *time.Time
@@ -92,6 +93,7 @@ type Signals struct {
 	PlanPastDue      bool
 	PlanActive       bool
 	OrdersWaiting    int // open online orders older than OrderWaitLimit
+	OpenPickups      int // open online orders of any age (cancelled and finished ones excluded)
 	SalesLast30      int // fulfilled orders in the last 30 days
 	LastActivityAt   *time.Time
 }
@@ -177,10 +179,10 @@ func obstacle(c Customer) (string, string) {
 	case c.Stage == Prepared:
 		return "", "Demonstrate the prepared store and invite the owner to claim it"
 	case s.StoreEnabled && s.PublishedCount == 0:
-		return "Store is on but has nothing for sale", "Put one priced product online"
-	case s.PublishedCount > 0 && s.OrderableCount == 0:
-		return "No online product offers pickup, delivery or shipping, so nobody can order",
-			"Turn on pickup for a product, or set up the service inquiry path (#1192 WP06)"
+		return "Store is on but shows nothing", "Put one product online"
+	case s.PublishedCount > 0 && s.OrderableCount == 0 && s.InquiryCount == 0:
+		return "No online product offers pickup, delivery, shipping or a quote request, so nobody can order or ask",
+			"Turn on pickup for a priced product, or quote requests for a service"
 	}
 	switch c.Stage {
 	case Registered:
@@ -192,7 +194,14 @@ func obstacle(c Customer) (string, string) {
 	case Live:
 		return "", "Share the store link with the owner's first customers"
 	case FirstOrder:
-		return "First order not completed as a paid sale", "Help the owner fulfill and record the first sale"
+		if s.OpenPickups > 0 {
+			// Online pickups are handed over in the pickup queue; the
+			// general order fulfilment action doesn't apply to them.
+			return "First online order is waiting in the pickup queue",
+				"Help the owner hand it over from the pickup queue (Orders, then Pickup queue)"
+		}
+		return "First online order finished without a recorded paid sale",
+			"Check with the owner how the first online order was paid"
 	case FirstSale:
 		return "", "Check the first results with the owner; plan ordering opens when early access ends"
 	case Paying:
@@ -213,12 +222,12 @@ func OwnerDraft(c Customer) (subject, body string, ok bool) {
 	case s.PlanPastDue:
 		problem, step = "your AumKeeper plan payment is overdue", "let me know a good time to settle it, or if anything about the plan isn't working for you"
 	case s.OrdersWaiting > 0:
-		problem, step = "you have "+plural(s.OrdersWaiting, "online order")+" waiting for more than a day", "open Orders in AumKeeper and mark each one ready, or cancel it, so your customers know where they stand"
+		problem, step = "you have "+plural(s.OrdersWaiting, "online order")+" waiting for more than a day", "open Orders in AumKeeper, then Pickup queue, and mark each order ready or hand it over, or cancel it, so your customers know where they stand"
 	case c.Stage == Prepared:
 		return "", "", false
 	case s.StoreEnabled && s.PublishedCount == 0:
-		problem, step = "your online store is on but has nothing for sale yet", "open a product, set its online price and tick Show in online store"
-	case s.PublishedCount > 0 && s.OrderableCount == 0:
+		problem, step = "your online store is on but shows nothing yet", "open a product and tick Show in online store"
+	case s.PublishedCount > 0 && s.OrderableCount == 0 && s.InquiryCount == 0:
 		problem, step = "customers can see your items online but can't order or ask about them yet", "open a product and turn on pickup, or tick Customers can ask for a quote if it's a service"
 	case c.Stage == Registered:
 		problem, step = "your business is set up but has no products yet", "add your first product or service with a price; it takes about a minute"
@@ -228,8 +237,8 @@ func OwnerDraft(c Customer) (subject, body string, ok bool) {
 		problem, step = "your online store is still switched off", "open Online store, choose your web address and turn the store on"
 	case c.Stage == Live:
 		problem, step = "your store is live and ready for its first customer", "share your store link with a few regular customers"
-	case c.Stage == FirstOrder:
-		problem, step = "you have your first online order", "when the customer collects and pays, mark it fulfilled so it counts as a sale"
+	case c.Stage == FirstOrder && s.OpenPickups > 0:
+		problem, step = "you have your first online order", "when the customer collects it, open Orders, then Pickup queue, and hand it over with the payment so it counts as a sale"
 	default:
 		return "", "", false
 	}
@@ -323,18 +332,20 @@ type DB interface {
 // classifies them at now. truncated is true when there were more.
 func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated bool, err error) {
 	status := repository.EffectiveStatusSQL("s", "$2::timestamptz")
+	// The same rule the public store uses to show a product: quote items
+	// with no price count, age-restricted ones don't (#1164).
+	const visible = `p.online_published AND p.status = 'active' AND p.online_price IS NOT NULL AND p.min_age IS NULL`
 	rows, err := db.Query(ctx, `
 		SELECT w.id, w.name, COALESCE(w.industry, ''), COALESCE(u.email, ''), COALESCE(w.unclaimed, false), w.created_at,
 		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id),
-		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id
-		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0),
-		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id
-		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0),
-		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id
-		           AND p.online_published AND p.status = 'active' AND COALESCE(p.online_price, p.price) > 0
-		           AND (p.online_pickup OR p.online_delivery OR p.online_shipping)),
+		       (SELECT min(p.created_at) FROM products p WHERE p.workspace_id = w.id AND `+visible+`),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND `+visible+`),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND `+visible+`
+		           AND p.online_price > 0 AND (p.online_pickup OR p.online_delivery OR p.online_shipping)),
+		       (SELECT count(*) FROM products p WHERE p.workspace_id = w.id AND `+visible+` AND p.online_inquiry),
 		       COALESCE(sf.enabled, false), sf.updated_at,
-		       (SELECT min(o.created_at) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'),
+		       (SELECT min(o.created_at) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
+		           AND o.status <> 'cancelled'),
 		       (SELECT min(g.occurred_at) FROM growth_conversion_events g
 		           WHERE g.workspace_id = w.id AND g.event_type = 'first_paid_sale'),
 		       LEAST((SELECT min(po.activated_at) FROM plan_orders po WHERE po.workspace_id = w.id),
@@ -343,6 +354,8 @@ func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated
 		       COALESCE(`+status+` = 'active', false),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
 		           AND o.status = 'open' AND o.created_at < $2::timestamptz - $3::interval),
+		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.channel <> 'counter'
+		           AND o.status = 'open'),
 		       (SELECT count(*) FROM orders o WHERE o.workspace_id = w.id AND o.status = 'fulfilled'
 		           AND o.updated_at >= $2::timestamptz - interval '30 days'),
 		       GREATEST((SELECT max(o.updated_at) FROM orders o WHERE o.workspace_id = w.id),
@@ -361,9 +374,9 @@ func Load(ctx context.Context, db DB, now time.Time) (list []Customer, truncated
 	for rows.Next() {
 		var s Signals
 		if err := rows.Scan(&s.WorkspaceID, &s.Name, &s.Industry, &s.OwnerEmail, &s.Unclaimed, &s.CreatedAt,
-			&s.FirstProductAt, &s.FirstPublishedAt, &s.PublishedCount, &s.OrderableCount,
+			&s.FirstProductAt, &s.FirstPublishedAt, &s.PublishedCount, &s.OrderableCount, &s.InquiryCount,
 			&s.StoreEnabled, &s.StoreUpdatedAt, &s.FirstOnlineAt, &s.FirstPaidSaleAt, &s.PlanPaidAt,
-			&s.PlanPastDue, &s.PlanActive, &s.OrdersWaiting, &s.SalesLast30, &s.LastActivityAt); err != nil {
+			&s.PlanPastDue, &s.PlanActive, &s.OrdersWaiting, &s.OpenPickups, &s.SalesLast30, &s.LastActivityAt); err != nil {
 			return nil, false, fmt.Errorf("success: load: %w", err)
 		}
 		list = append(list, Classify(s, now))
