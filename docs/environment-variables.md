@@ -52,6 +52,7 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | `ASSISTANT_TIMEOUT` | `internal/config/assistant.go:64` | Per-call timeout, 2s to 60s | `20s`; an invalid or out-of-range value is replaced by it with a warning | no |
 | `PUBLIC_ASSISTANT` | `api/templates.go:29` | `off` turns the public website helper off | On, when `ANTHROPIC_API_KEY` is set | no |
 | `AUM_GUIDE` | `internal/render/renderer.go:2149` | `off` turns the field guide off | On, when `ANTHROPIC_API_KEY` is set | no |
+| `AUM_DIRECT` | `cmd/myapp/main.go` (`handlers.DirectEdit`) | `on` offers Edit Mode on the owner's own storefront (Operation Aum Direct, #1225). Keep off in production until Edit Mode can change something (#1226) | Off | no |
 | `AI_SPEND_KILL` | `internal/aispend/aispend.go:158` | `1` stops every model call at once | Calls allowed within the caps | no |
 | `AI_PRICES` | `internal/aispend/aispend.go:196` | Model prices in cents per million tokens, `model=in:out,prefix*=in:out` | A high built-in fallback price ([assistant.md](assistant.md), AI spending caps). A malformed value stops start-up | no |
 | `AI_PLATFORM_DAILY_CAP_CENTS` | `internal/aispend/aispend.go:179` | Whole-platform spend cap per UTC day, in cents | `5000` | no |
