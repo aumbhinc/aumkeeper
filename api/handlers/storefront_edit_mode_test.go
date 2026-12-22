@@ -8,11 +8,28 @@ package handlers
 import (
 	"bytes"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"aumkeeper/internal/repository"
 )
+
+// AUM_DIRECT defaults off: unset, empty or any value but "on" keeps Edit
+// Mode off (#1225).
+func TestDirectEditDefaultsOff(t *testing.T) {
+	t.Setenv("AUM_DIRECT", "")
+	os.Unsetenv("AUM_DIRECT")
+	if DirectEditEnabled() {
+		t.Fatal("AUM_DIRECT unset must leave Edit Mode off")
+	}
+	for v, want := range map[string]bool{"": false, "off": false, "ON": false, "1": false, "true": false, " on": false, "on": true} {
+		t.Setenv("AUM_DIRECT", v)
+		if got := DirectEditEnabled(); got != want {
+			t.Errorf("AUM_DIRECT=%q: enabled=%v, want %v", v, got, want)
+		}
+	}
+}
 
 func TestDirectEditState(t *testing.T) {
 	defer func(v bool) { DirectEdit = v }(DirectEdit)

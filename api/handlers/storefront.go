@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,11 @@ func (v storefrontView) CartItems() bool {
 // AUM_DIRECT=on). It stays off in production until Edit Mode can change
 // something (#1226), so owners never see a mode that does nothing.
 var DirectEdit bool
+
+// DirectEditEnabled reads AUM_DIRECT for DirectEdit at start-up. Only the
+// exact value "on" turns Edit Mode on: unset, empty or anything else keeps
+// it off, so production is off unless someone switches it on on purpose.
+func DirectEditEnabled() bool { return os.Getenv("AUM_DIRECT") == "on" }
 
 // directEditState decides Edit Mode for one storefront request: it is
 // offered only to the store's own owner with DirectEdit on, and open only
