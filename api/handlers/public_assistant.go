@@ -124,7 +124,9 @@ func PublicFacts(supportEmail string) string {
 			if p.Tier == domain.TierSpecialist {
 				continue
 			}
-			line("%s plan: %s %s", p.Name, p.Summary, strings.Join(p.Includes, "; "))
+			// As the public pricing cards list it: without the remote support
+			// line, which public pages must not offer (#731, #1292).
+			line("%s plan: %s %s", p.Name, p.Summary, strings.Join(domain.PublicPlanIncludes(p), "; "))
 		}
 	}
 	line("")
