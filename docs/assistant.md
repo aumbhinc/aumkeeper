@@ -158,6 +158,10 @@ Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. 
 
 When a business reaches its cap, the command bar says so and does not offer a retry. The website helper falls back to its no-AI answers. Everything done by hand keeps working.
 
+### Platform view: AI spending against plan revenue (#1093)
+
+`/admin/ai-economics` (AumKeeper staff only, read-only) shows the current UTC month from `ai_spend_events`: AI cost per business next to its plan revenue (normalized to a month, as `/admin` prices it), the share of revenue that AI took, and a flag when a paying business reaches 20% (`domain.AICostAlertBasisPoints`, a little under the default $15 Intelligent cap on $69). It also lists cost per workflow (`feature`), cost per call, calls repeated within a minute for the same business and workflow (a sign of the same work being processed again), and cost per model. A model with no price in `AI_PRICES` is named at the top, because its cost is at the fallback price and overstated. Costs count the way the caps count them: settled cost, or a reservation from the last 15 minutes.
+
 ## Saved conversations (#903)
 
 `internal/aum/conversation` stores a person's Ask Aum conversations in `aum_conversations` and `aum_conversation_messages`. It is storage only: the Ask Aum handlers do not call it yet. `cmd/myapp/main.go:190` starts only the retention worker, and no handler imports the package.

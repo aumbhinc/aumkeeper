@@ -412,7 +412,7 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 //	GET  /admin/billing                        orders, open first
 //	POST /admin/billing/orders/{id}/activate   activate paid billing periods
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminBillingHandler struct {
 	Renderer *render.Renderer
 	Service  *services.BillingService

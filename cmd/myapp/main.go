@@ -212,7 +212,9 @@ func main() {
 				Mail:    mail.FromEnv(),
 				BaseURL: os.Getenv("BASE_URL"),
 				ReplyTo: api.SupportEmail(),
-				Loc:     config.Location(),
+				// Offer a card only when card checkout is set up (#1151).
+				CardPayments: cardCheckoutConfigured(),
+				Loc:          config.Location(),
 			}
 			if !domain.EarlyAccess { // no trial ends during early access
 				go trials.Run(ctx, time.Minute, time.Hour)
@@ -399,6 +401,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		)
 		twoFactorService = services.NewTwoFactorService(repository.NewTwoFactorRepository(repos))
 		billingService = newBillingService(repos).WithMailer(mailer)
+		// One list (ADMIN_EMAILS) decides who is AumKeeper staff, on the
+		// account and on every staff page.
+		onboardingService.WithPlatformAdmins(billingService.IsAdmin)
 		adminService = services.NewAdminService(repository.NewAdminRepository(repos), config.Location())
 		feedbackInbox := os.Getenv("FEEDBACK_EMAIL")
 		if feedbackInbox == "" {
@@ -521,6 +526,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	})
 	mux.Handle("GET /demo/store", handlers.NewSampleStorefrontHandler())
 	mux.Handle("GET /help", handlers.NewHelpHandler(renderer))
+	mux.HandleFunc("GET /connect", func(w http.ResponseWriter, r *http.Request) {
+		renderer.OK(w, "connect", &render.RenderData{
+			Title:       "AumKeeper Connect",
+			Description: "Try AumKeeper, set up your business on any device and get help from anywhere.",
+			Page:        "connect",
+		})
+	})
 	mux.Handle("GET /about", handlers.NewAboutHandler(renderer))
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -533,6 +545,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
   <url><loc>https://aumkeeper.com/</loc></url>
   <url><loc>https://aumkeeper.com/for</loc></url>
   <url><loc>https://aumkeeper.com/demo</loc></url>
+  <url><loc>https://aumkeeper.com/connect</loc></url>
   <url><loc>https://aumkeeper.com/about</loc></url>
   <url><loc>https://aumkeeper.com/features/orders</loc></url>
   <url><loc>https://aumkeeper.com/features/products</loc></url>
@@ -572,7 +585,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		shopWrite := handlers.NewRateLimiter(30, time.Minute).WithStore(rateStore, "shop-write")
 		browse := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopBrowse, time.Minute, h) }
 		write := func(h http.Handler) http.Handler { return httpsec.RateLimit(shopWrite, time.Minute, h) }
-		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled)))
+		// The store's own signed-in owner also sees "Edit my website" (#1223).
+		var ownerCheck handlers.StoreOwnerCheck
+		if onboardingService != nil {
+			ownerCheck = storeOwnerCheck(onboardingService)
+		}
+		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
+		// A product's own page, the link owners share (#1192 WP03).
+		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
 		// One catalog page asks for up to 100 pictures, so they have their
 		// own, larger allowance.
 		shopPhotos := handlers.NewRateLimiter(600, time.Minute).WithStore(rateStore, "shop-photos")
@@ -585,6 +605,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		// so the mux answers 405 as it did before orders existed.
 		if ordersEnabled {
 			shopMux.Handle("POST /shop/{slug}/cart/checkout", write(handlers.NewGuestSubmitHandler(pool, checkoutKey, ordersEnabled, mailer, baseURL)))
+		}
+		// Quote requests for services (#1192 WP06): no cart or pickup. The
+		// form is shown read-only when orders are off; POST needs them on.
+		inquiry := handlers.NewServiceInquiryHandler(pool, checkoutKey, ordersEnabled)
+		shopMux.Handle("GET /shop/{slug}/ask", browse(inquiry))
+		if ordersEnabled {
+			shopMux.Handle("POST /shop/{slug}/ask", write(inquiry))
 		}
 		// A guest's private order status page and link recovery (#526).
 		// Recovery sends email, so it also has a per-address allowance.
@@ -616,6 +643,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	pages := func(h http.Handler) http.Handler {
 		return handlers.RequireWorkspace(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
 	}
+	// staffPages is pages for AumKeeper's own staff pages (/admin and
+	// below): a platform admin with no business of their own gets in too,
+	// so an administrator account needs no business (#889). Each handler
+	// still checks ADMIN_EMAILS itself and answers 404 to everyone else.
+	staffPages := func(h http.Handler) http.Handler {
+		return handlers.RequireWorkspaceOrPlatformAdmin(onboardingService, handlers.WithEntitlement(pageEnts, render.AumDrafting, h))
+	}
 	// The command assistant (#565, #570) is on when a Claude API key is set
 	// (#901: a key of only spaces counts as unset).
 	aumCfg, aumWarnings := config.AssistantFromEnv(os.Getenv)
@@ -644,7 +678,16 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		limit := handlers.NewRateLimiter(5, time.Minute).WithStore(rateStore, "guide-minute")
 		budget := handlers.NewRateLimiter(500, 24*time.Hour).WithStore(rateStore, "guide-day")
 		perBusiness := handlers.NewRateLimiter(handlers.GuideBusinessDailyLimit, 24*time.Hour).WithStore(rateStore, "guide-day-ws")
-		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandler(newGuideModel(), budget, perBusiness))
+		// Signed-in questions are answered from the business's own memory,
+		// products and (owners and admins) recent sales, with sources (#902).
+		grounder := &handlers.GuideGrounder{Memory: aummemory.NewStore(pool)}
+		if productService != nil {
+			grounder.Products = productService
+		}
+		if p, ok := repository.NewDashboardRepository(repository.New(pool)).(assistant.ProfitReader); ok {
+			grounder.Profits = p
+		}
+		guide := httpsec.RateLimit(limit, time.Minute, handlers.GuideHandlerWithGrounding(newGuideModel(), budget, perBusiness, grounder))
 		mux.Handle("POST /assistant/guide", protectAPI(handlers.RequireFeature(guideEnts, domain.FeatureAum, guide)))
 	}
 	practice := http.HandlerFunc(handlers.AskPractice)
@@ -680,6 +723,9 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /online-store/branding/{kind}", branding)
 		mux.Handle("GET /online-store/products", publishing)
 		mux.Handle("POST /online-store/products", publishing)
+		inquiries := protect(handlers.NewServiceInquiriesHandler(pool, config.Location()))
+		mux.Handle("GET /online-store/inquiries", inquiries)
+		mux.Handle("POST /online-store/inquiries", inquiries)
 		// Your domain (#1057). Off, the page shows the coming-soon notice.
 		domainSettings := protect(handlers.NewDomainSettingsHandler(handlers.DomainSettings{
 			Enabled:      customDomainsEnabled(),
@@ -1101,7 +1147,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// stay reachable after a trial ends, so nobody is locked in.
 	var workspaceData handlers.WorkspaceData
 	if pool != nil {
-		workspaceData = repository.NewWorkspaceDataStore(repository.New(pool))
+		workspaceData = withCertCleanup(repository.NewWorkspaceDataStore(repository.New(pool)), pool)
 	}
 	dataHandler := pages(handlers.NewDataHandler(renderer, workspaceData, config.Location()))
 	mux.Handle("/data", dataHandler)
@@ -1112,8 +1158,10 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	mux.Handle("/data/audit", pages(handlers.NewAuditHandler(renderer, auditStore, config.Location())))
 	// Two-factor sign-in settings (#468). Open when saving is paused, so
-	// nobody is kept from securing their account.
-	twoFactorSettings := pages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
+	// nobody is kept from securing their account. Mounted with staffPages
+	// so a platform admin with no business can protect that account too
+	// (#1118); anyone else with no business is still sent to setup.
+	twoFactorSettings := staffPages(&handlers.TwoFactorHandler{Renderer: renderer, Service: twoFactorService, Sessions: onboardingService, SecureOff: devMode})
 	mux.Handle(handlers.TwoFactorSettingsPath, twoFactorSettings)
 	mux.Handle(handlers.TwoFactorSettingsPath+"/", twoFactorSettings)
 	mux.Handle("/team", protect(teamHandler))
@@ -1137,14 +1185,14 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	// inbox (ADMIN_EMAILS only).
 	feedback := handlers.NewFeedbackHandler(renderer, feedbackService)
 	feedback.Limit.WithStore(rateStore, "feedback")
-	feedbackHandler := pages(feedback)
-	mux.Handle("POST /feedback", feedbackHandler)
-	mux.Handle("/admin/feedback", feedbackHandler)
-	mux.Handle("/admin/feedback/", feedbackHandler)
+	mux.Handle("POST /feedback", pages(feedback))
+	staffFeedback := staffPages(feedback)
+	mux.Handle("/admin/feedback", staffFeedback)
+	mux.Handle("/admin/feedback/", staffFeedback)
 	mux.Handle("/billing/", pages(billingHandler))
 	mux.Handle("/stripe/webhook", withDeadline(stripeBudget, handlers.NewStripeWebhookHandler(billingService)))
 	// AumKeeper staff activate "pay in person" orders (ADMIN_EMAILS).
-	adminBilling := pages(handlers.NewAdminBillingHandler(renderer, billingService))
+	adminBilling := staffPages(handlers.NewAdminBillingHandler(renderer, billingService))
 	mux.Handle("/admin/billing", adminBilling)
 	mux.Handle("/admin/billing/", adminBilling)
 	// The pricing notice to existing businesses, platform admins only (#145).
@@ -1153,7 +1201,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		notices := handlers.NewPricingNoticeHandler(renderer, repository.NewPricingNoticeStore(repository.New(pool)), billingService, mailer)
 		notices.Support = api.SupportEmail()
 		notices.Loc = config.Location()
-		noticePage := pages(notices)
+		noticePage := staffPages(notices)
 		mux.Handle("GET /admin/pricing-notice", noticePage)
 		mux.Handle("POST /admin/pricing-notice/send", noticePage)
 		mux.Handle("POST /admin/pricing-notice/test", noticePage)
@@ -1180,7 +1228,7 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	}
 	// Private unclaimed business workspaces, staff only (#868).
 	if pool != nil {
-		prospects := pages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
+		prospects := staffPages(handlers.NewAdminProspectsHandlerWithClaims(pool, billingService.IsAdmin, ownerClaims, baseURL))
 		claimHandler := handlers.NewOwnerClaimHandler(ownerClaims, baseURL, devMode)
 		mux.Handle("GET /claim/{token}", claimHandler)
 		mux.Handle("POST /claim/{token}", claimHandler)
@@ -1213,10 +1261,21 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			return growth.FunnelReport(ctx, pool, time.Now())
 		}
 	}
-	adminOverview := pages(adminHandler)
+	if aiSpend != nil {
+		adminHandler.PricedModel = aiSpend.Config.Prices.Has
+	}
+	if pool != nil {
+		// Live stores for the staff-only store check (#1198), never public.
+		adminHandler.LiveStores = func(ctx context.Context) ([]repository.LiveStore, error) {
+			return repository.LiveStores(ctx, pool, 5000)
+		}
+	}
+	adminOverview := staffPages(adminHandler)
 	mux.Handle("GET /admin/growth", adminOverview)
+	mux.Handle("GET /admin/ai-economics", adminOverview)
 	mux.Handle("GET /admin", adminOverview)
 	mux.Handle("GET /admin/businesses.csv", adminOverview)
+	mux.Handle("GET /admin/stores/live.json", adminOverview)
 	mux.Handle("GET /admin/users", adminOverview)
 	mux.Handle("/auth/", onboardingHandler)
 	mux.Handle("/onboarding", onboardingHandler)
@@ -1245,29 +1304,20 @@ func newInvoiceMailer(pool *pgxpool.Pool, invoices *services.InvoiceService) *in
 	}
 }
 
+// cardCheckoutConfigured reports whether card checkout is set up, by the
+// same rule the billing page uses (BillingService.Enabled), without the
+// mailer or the startup warnings. Emails use it so they never offer a
+// card while Stripe is off (#1151).
+func cardCheckoutConfigured() bool {
+	return services.NewBillingService(nil, stripeClient(), stripeConfig()).Enabled()
+}
+
 // newBillingService sets up Stripe billing from STRIPE_SECRET_KEY,
 // STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET. With no secret key the
 // billing page still shows the plan, but checkout is disabled.
 func newBillingService(repos *repository.Repositories) *services.BillingService {
-	cfg := services.BillingConfig{
-		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
-		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
-		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
-		BaseURL:           os.Getenv("BASE_URL"),
-		SalesEmail:        os.Getenv("SALES_EMAIL"),
-		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
-	}
-	var api services.StripeAPI
-	key := os.Getenv("STRIPE_SECRET_KEY")
-	if config.Staging() {
-		var err error
-		if key, err = config.StagingStripeKey(key); err != nil {
-			log.Printf("⚠️ %v", err)
-		}
-	}
-	if key != "" {
-		api = billing.NewClient(key)
-	}
+	cfg := stripeConfig()
+	api := stripeClient()
 	svc := services.NewBillingService(repository.NewSubscriptionRepository(repos), api, cfg)
 	switch {
 	case api == nil:
@@ -1372,4 +1422,32 @@ func industrySitemap() string {
 		b.WriteString("  <url><loc>https://aumkeeper.com/for/" + slug + "</loc></url>\n")
 	}
 	return b.String()
+}
+
+// stripeConfig is the billing configuration read from the environment.
+func stripeConfig() services.BillingConfig {
+	return services.BillingConfig{
+		PriceID:           os.Getenv("STRIPE_PRICE_ID"),
+		SpecialistPriceID: os.Getenv("STRIPE_SPECIALIST_PRICE_ID"),
+		WebhookSecret:     os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		BaseURL:           os.Getenv("BASE_URL"),
+		SalesEmail:        os.Getenv("SALES_EMAIL"),
+		AdminEmails:       strings.Split(os.Getenv("ADMIN_EMAILS"), ","),
+	}
+}
+
+// stripeClient is the Stripe client from STRIPE_SECRET_KEY, or nil when
+// the key is unset (card checkout off).
+func stripeClient() services.StripeAPI {
+	key := os.Getenv("STRIPE_SECRET_KEY")
+	if config.Staging() {
+		var err error
+		if key, err = config.StagingStripeKey(key); err != nil {
+			log.Printf("⚠️ %v", err)
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	return billing.NewClient(key)
 }

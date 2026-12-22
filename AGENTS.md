@@ -9,6 +9,16 @@ Claude owns all engineering on AumKeeper (owner decision, 14 Dec 2026). Several 
 3. If you stop without finishing, comment `Released by <agent>` with what is done and what is left.
 4. One agent per issue. To help on a claimed issue, comment there instead of opening a parallel PR.
 
+## Atomic claims and the LOCK (Operation Zero Waste, 20 Dec 2026)
+
+The founder is not the coordination mechanism. Comments alone race: two sessions can post the same claim a minute apart. So:
+
+1. **Check before building.** Run `scripts/aumclaim status`, then search open issues, open PRs and the latest #776 comments for the problem. If someone owns it, review or assist there; never build a second implementation.
+2. **Claim atomically.** `export AUM_SESSION="<your session name>"`, then `scripts/aumclaim claim <issue> "<what>"`. GitHub refuses a label that already exists, so only one session gets the `claim:<issue>` label; the loser is told who owns it. Then post the usual `Claimed by` comment. `scripts/aumclaim release <issue>` when done or released.
+3. **One owner per customer problem.** One implementation owner; other sessions review, test or assist under that owner.
+4. **The LOCK is the `lock:deploy` label.** `scripts/aumclaim lock "<PRs and heads>"` before merging, and post `LOCK` on #776 as before. A LOCK covers the PRs named when it was taken plus their production check; anything else waits for the next LOCK. While holding it, `scripts/aumclaim renew "<state>"` at least every 20 minutes with a #776 checkpoint (merged, deploying, verifying). `scripts/aumclaim unlock` right after the production check, then post `UNLOCK`.
+5. **Stale LOCK recovery.** A LOCK not renewed for 30 minutes is stale. Ask its holder on #776 and wait 10 minutes. Then `scripts/aumclaim take-stale "<reason>"` takes it, but only if no CI or deploy run on `main` is in progress, so an active deployment is never interrupted. Post the holder's unfinished production check (or that it is still owed), what you took over and why.
+
 ## Default ownership
 
 Claude is the default owner of every engineering area, including the tenant isolation audit (#140) and the commerce epic (#107, #109–#122), which ChatGPT owned before. ChatGPT's earlier claims were released on 14 Dec 2026. Its `chatgpt/*` branches stay as they are: review one before reusing it, and never push to it.
@@ -17,7 +27,17 @@ The owner (aumbhinc) can reassign anything. Owner-action issues are decided by t
 
 ## Merge authority
 
-Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and the usual merge executor.
+Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander. Since the Merge Authority Amendment below (18 Dec 2026), Fable keeps overall command and coordination but no longer has exclusive merge authority.
+
+- **Merge Authority Amendment** (founder, 18 Dec 2026, 14:33 CT, recorded on #776; effective on the founder's communication). Fable, Claude Pro, Opus and Duet are each authorized to merge qualified pull requests, on these conditions:
+  - Only one session holds the merge-and-deploy LOCK at any given time.
+  - All required CI checks must pass.
+  - Independent review is mandatory: a session other than the PR's author reviews it at its exact head.
+  - Production health is verified after the deploy.
+  - The LOCK is released immediately after that verification.
+  - Financial, destructive and commercially sensitive changes stay subject to the existing founder approval requirements.
+
+  "Merge executor" below means whichever of these sessions holds the LOCK.
 
 - The merge executor merges an eligible PR without asking the founder. A PR is eligible once required CI passes, along with any security, financial integrity or other review gates that apply to it. Failing checks are fixed, never bypassed; branch protection stays on.
 - After each merge, the merge executor checks that the production deploy succeeded (smoke check, #613) and rolls back if it failed.
@@ -25,7 +45,7 @@ Owner decision, 16 Dec 2026 (#690, #776): Fable is the engineering commander and
 - The founder's own session may also merge and deploy its work when all required gates pass (16 Dec 2026).
 - **Custom domains (D08, Operation Aum Domain)** (Founder Executive Orders 018 and 019, 17 Dec 2026): the Claude Pro session holds independent engineering, integration and deployment authority for the custom domain work only (epic #1061), under the same gates, until that work is finished, blocked or handed back on #776. Fable commands everything else. Neither changes the other's work or starts a conflicting deploy.
 - **One lock** (Founder Executive Order 019, recorded on #776, 05:07Z 18 Dec 2026). Only one session integrates and deploys at a time. Post `LOCK` on #776 before a merge to `main` and `UNLOCK` when the production check is logged.
-- Every other session opens PRs and leaves the merge to the merge executor.
+- Any other session opens PRs and leaves the merge to a session with merge authority.
 - Log each merge, CI result and production check on #776.
 
 ## Sessions and usage (Claude Pro)
@@ -47,7 +67,7 @@ Official plans (#690): Free $0, Intelligent $69/month from the first paid period
 - Branch names: `claude/<issue>-<slug>` or `chatgpt/<issue>-<slug>`.
 - Keep PRs small: one issue, or one tightly related bundle. Put `Closes #N` in the description.
 - Before pushing, merge or rebase the latest `main`. Never force-push a branch another agent pushed to.
-- Never push to `main` directly. Merging to `main` deploys to production; only the merge executor merges (see Merge authority).
+- Never push to `main` directly. Merging to `main` deploys to production; only a session with merge authority that holds the LOCK merges (see Merge authority).
 - Do not edit files another open PR is changing unless the change is needed; if it is, say so in both PRs.
 
 ## Checks before every push
@@ -64,6 +84,17 @@ CI runs the same checks plus all migrations. A red `main` blocks everyone: whoev
 
 - Name the files `YYYYMMDDHHMM_name` with the current 12-digit UTC timestamp (see `docs/migrations.md`). If two open PRs pick the same timestamp, the one merged second renames before merging.
 - Always add the matching `.down.sql`. See `docs/migrations.md`.
+
+## Customer-facing work (lessons from Operation Jared, #1198)
+
+Each rule below comes from a mistake made on 20 Dec 2026. The full record, including what was delivered and the limits met, is the founding entry of [docs/big-cat-history.md](docs/big-cat-history.md); start there.
+
+- **Tell a customer only what is deployed.** Instructions, emails and page text describe the production code as it is now, never an open PR. Check the page they will see first. For a store, run `scripts/storefront-acceptance.sh` ([docs/deploy-smoke.md](docs/deploy-smoke.md), "Checking a customer's store"). *Why:* a checkpoint told the first user to add a pickup address and tick Pickup, and two open PRs made that wrong within 30 minutes.
+- **One voice per customer.** One session owns each customer's status comment (first user: #1198). Founder and customer instructions come only from it. If you find a better path, post it there; don't post a parallel set of steps. *Why:* three sessions posted different steps for the first user within an hour.
+- **Don't hard-code a name that is changing.** Before customer text names a button, label or step, check whether an open PR renames it. If one does, word the text so it reads right either way. *Why:* the branded 404 page (#1208) told owners to tap *Put my store live*, a button #1207 renames to *Go online*.
+- **One merge executor per train.** When several sessions are delivering one customer outcome, name one LOCK holder for the whole train on #776. The others review. Before taking the LOCK, re-read the last #776 comments. *Why:* three sessions tried to merge #1202 within six minutes.
+- **Delivered means verified by a customer-eye check,** not merged or deployed: the public page signed out, the action a customer takes, and what the owner receives. Report SKIPs and limits plainly.
+- **Trial-merge before reviewing a stacked or parallel PR.** Merge it onto current `main` locally and read the semantic conflicts, not only the textual ones. *Why:* #1207 and #1202 both changed the catalog query; a naive resolution scans NULL prices into an int and breaks the whole store page.
 
 ## Repo docs
 

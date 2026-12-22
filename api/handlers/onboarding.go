@@ -276,7 +276,7 @@ func (h *OnboardingHandler) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("🔑 user id=%d signed in", acct.User.ID)
-	http.Redirect(w, r, afterSignIn(r, nextStep(acct), acct.Role), http.StatusSeeOther)
+	http.Redirect(w, r, signedInDestination(w, r, afterSignIn(r, nextStep(acct), acct.Role)), http.StatusSeeOther)
 }
 
 func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +289,7 @@ func (h *OnboardingHandler) logout(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: h.secureCookies(), SameSite: http.SameSiteLaxMode,
 	})
+	forgetReturn(w)
 	http.Redirect(w, r, "/?msg=signedout", http.StatusSeeOther)
 }
 
@@ -371,14 +372,15 @@ func (h *OnboardingHandler) renderSetup(w http.ResponseWriter, status int, acct 
 		Page:   "onboarding",
 		Errors: errs,
 		Auth: render.AuthView{
-			Error:      msg,
-			Notice:     strings.Join(notice, " "),
-			UserEmail:  acct.User.Email,
-			Workspace:  form,
-			Industries: services.Industries,
-			TeamSizes:  services.TeamSizes,
-			States:     services.USStates,
-			TimeZones:  setupTimeZones(form.TimeZone),
+			Error:         msg,
+			Notice:        strings.Join(notice, " "),
+			UserEmail:     acct.User.Email,
+			PlatformAdmin: acct.PlatformAdmin,
+			Workspace:     form,
+			Industries:    services.Industries,
+			TeamSizes:     services.TeamSizes,
+			States:        services.USStates,
+			TimeZones:     setupTimeZones(form.TimeZone),
 		},
 	})
 }
@@ -466,10 +468,20 @@ func setSessionCookie(w http.ResponseWriter, value string, secure bool) {
 	})
 }
 
-// nextStep is where a freshly signed-in user goes.
+// PlatformAdminPath is where AumKeeper staff start: the overview of every
+// business, with links to the other staff pages.
+const PlatformAdminPath = "/admin"
+
+// nextStep is where a freshly signed-in user goes: their business, or
+// workspace setup when they have none. AumKeeper staff with no business of
+// their own go to the staff pages instead of being asked to set one up
+// (#889); /onboarding still opens for them if they ask for it.
 func nextStep(acct domain.Account) string {
-	if acct.Workspace == nil {
-		return "/onboarding"
+	switch {
+	case acct.Workspace != nil:
+		return "/dashboard"
+	case acct.PlatformAdmin:
+		return PlatformAdminPath
 	}
-	return "/dashboard"
+	return "/onboarding"
 }
