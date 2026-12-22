@@ -1120,6 +1120,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MinAge is the product's age restriction, 0 when none (#1166).
+	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
 	// level (or 100 when reordering is not tracked and stock remains).
 	StockPercent  int
@@ -1818,6 +1820,9 @@ type ProductDetailView struct {
 
 	// Online is nil when the viewer can't manage the online store.
 	Online *ProductOnlineView
+	// Age is the product's age restriction (#1166); nil when the viewer
+	// can't change it.
+	Age *ProductAgeView
 
 	Notice string
 	Error  string
@@ -1848,7 +1853,17 @@ type ReceiptView struct {
 }
 
 // ProductOnlineView is the product page's online store section.
+// ProductAgeView is the age restriction section of a product page
+// (#1166). MinAge is 0 when the product is unrestricted.
+type ProductAgeView struct {
+	MinAge  int
+	Choices []Choice
+}
+
 type ProductOnlineView struct {
+	// MinAge is set when the product is age-restricted: it can't be put
+	// online (#1164), so the section says so instead of offering it.
+	MinAge            int
 	Published, Pickup bool
 	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string

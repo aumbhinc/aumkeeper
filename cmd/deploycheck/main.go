@@ -33,6 +33,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -47,6 +48,9 @@ const (
 	exitUsage           = 2
 	exitSessionRejected = 3
 )
+
+// storeSlugPattern is a store web address, as in handlers.storeSlugPattern.
+var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -75,7 +79,7 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	fs := flag.NewFlagSet("smoke", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	base := fs.String("base", "", "origin to check, e.g. https://aumkeeper.com")
-	only := fs.String("only", "", `"signed-in" runs only the signed-in checks`)
+	only := fs.String("only", "", `"signed-in" runs only the signed-in checks, "store" only the live store check`)
 	drill := fs.Bool("drill", false, "fail on purpose to rehearse a rollback")
 	attempts := fs.Int("attempts", 3, "tries per check")
 	delay := fs.Duration("delay", 5*time.Second, "wait between tries")
@@ -115,10 +119,21 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		}
 		return smoke.AdminSignedIn
 	}
+	storeSlug := strings.TrimSpace(getenv("SMOKE_STORE_SLUG"))
+	if storeSlug != "" && !storeSlugPattern.MatchString(storeSlug) {
+		fmt.Fprintf(stderr, "SMOKE_STORE_SLUG %q is not a store address (docs/deploy-smoke.md)\n", storeSlug)
+		return exitUsage
+	}
 	var checks []smoke.Check
 	switch *only {
 	case "":
 		checks = append(checks, smoke.Public...)
+		if storeSlug == "" {
+			fmt.Fprintln(stdout, "UNVERIFIED live store page (GET /shop/<SMOKE_STORE_SLUG>): SMOKE_STORE_SLUG is not set, so no live store was checked")
+			unverified = append(unverified, "live store page")
+		} else {
+			checks = append(checks, smoke.Storefront(storeSlug))
+		}
 		checks = append(checks, signedIn()...)
 		checks = append(checks, adminChecks()...)
 	case "signed-in":
@@ -126,8 +141,17 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		if session == "" {
 			return exitSessionRejected
 		}
+	case "store":
+		// Run before a deploy, on the live release: a store its owner has
+		// made private, or that is missing, must not roll back a good
+		// deploy, so the workflow only uses the store check if this passes.
+		if storeSlug == "" {
+			fmt.Fprintln(stderr, "-only store needs SMOKE_STORE_SLUG")
+			return exitUsage
+		}
+		checks = append(checks, smoke.Storefront(storeSlug))
 	default:
-		fmt.Fprintf(stderr, "-only %q: want signed-in\n", *only)
+		fmt.Fprintf(stderr, "-only %q: want signed-in or store\n", *only)
 		return exitUsage
 	}
 	r := &smoke.Runner{BaseURL: *base, Session: session, AdminSession: adminSession, Attempts: *attempts, Delay: *delay}
@@ -136,9 +160,17 @@ func runSmoke(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintln(stderr, err)
 		return exitFailed
 	}
+	if *only != "store" { // the precheck itself must fail on a hidden store
+		var hidden []smoke.Result
+		results, hidden = smoke.SplitHidden(results)
+		for _, res := range hidden {
+			fmt.Fprintf(stdout, "UNVERIFIED %s (GET %s): 404. It loaded before this deploy, so its owner hid it or this release lost it. No rollback for that alone; open the store and check\n", res.Check.Name, res.Check.Path)
+			unverified = append(unverified, res.Check.Name+" (404, check by hand)")
+		}
+	}
 	smoke.Report(stdout, results)
 	if len(unverified) > 0 {
-		fmt.Fprintf(stdout, "NOT VERIFIED: %d signed-in check(s) did not run: %s\n", len(unverified), strings.Join(unverified, "; "))
+		fmt.Fprintf(stdout, "NOT VERIFIED: %d check(s) proved nothing: %s\n", len(unverified), strings.Join(unverified, "; "))
 	}
 	if *drill {
 		fmt.Fprintln(stdout, "FAIL rollback drill: failing on purpose")

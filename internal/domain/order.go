@@ -40,6 +40,17 @@ func OrderServiceLabel(s string) string {
 	return ""
 }
 
+// OrderServiceDisplay is how an order's service reads to staff and on
+// receipts. An online pickup order keeps service "" in the database (no
+// backfill) but is takeaway by nature, so it shows as "Takeaway (online
+// pickup)". Display only: nothing here changes tax or pricing.
+func OrderServiceDisplay(channel, service string) string {
+	if service == "" && channel == OrderChannelOnlinePickup {
+		return "Takeaway (online pickup)"
+	}
+	return OrderServiceLabel(service)
+}
+
 // Order is a customer's order for one or more products.
 type Order struct {
 	ID          int
