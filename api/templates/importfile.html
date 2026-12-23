@@ -56,7 +56,7 @@
     {{ with $v.Source }}<p>Read as a <strong>{{ . }}</strong>. Each variant becomes its own product.</p>{{ end }}
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
     <p class="hint">Nothing has been added yet. {{ if $v.Update }}Online store prices are set separately and do not change.{{ else }}Products you already have are not changed, and nothing goes on your online store.{{ end }}</p>
-    {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} price{{ if ne $v.BigChanges 1 }}s{{ end }} or cost{{ if ne $v.BigChanges 1 }}s{{ end }} change by more than half.</strong> Check the list below before you continue.</p>{{ end }}
+    {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} price{{ if ne $v.BigChanges 1 }}s{{ end }} or cost{{ if ne $v.BigChanges 1 }}s{{ end }} {{ if eq $v.BigChanges 1 }}changes{{ else }}change{{ end }} by more than half.</strong> Check the list below before you continue.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
       <input type="hidden" name="seen" value="{{ $v.Digest }}">
