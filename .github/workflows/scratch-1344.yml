@@ -42,3 +42,10 @@ jobs:
           done
           sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"
           exit $bad
+      - name: Both checks fail on a deliberate violation
+        run: |
+          printf 'package services\n\nimport "fmt"\n\nfunc deliberateTotal(v float64) string { return fmt.Sprintf("Total $%%.2f", v) }\n' > internal/services/deliberate.go
+          if go test -count=1 ./internal/dollarguard; then echo "guard MISSED it"; exit 1; else echo "=====guard failed as it should"; fi
+          rm internal/services/deliberate.go
+          sed -i 's/"\$%s\.%02d"/"Rs %s.%02d"/' internal/render/money.go; git diff --stat internal/render
+          if go test -count=1 -run '^TestUSBaseline$' ./cmd/myapp > /tmp/o 2>&1; then echo "baseline MISSED it"; exit 1; else echo "=====baseline failed as it should"; grep -A8 'sees something different' /tmp/o | head -60; fi

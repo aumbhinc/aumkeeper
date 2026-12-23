@@ -83,6 +83,8 @@ func TestUSBaseline(t *testing.T) {
 	acct := newAccount(t, ctx, pool, "owner@baseline.example")
 	ws := acct.Workspace.ID
 	exec(`UPDATE workspaces SET name = 'Baseline Goods', sales_tax_rate = 8.25 WHERE id = $1`, ws)
+	// New-order alerts go only to an owner whose email is confirmed.
+	exec(`UPDATE users SET email_verified_at = now() WHERE id = $1`, acct.User.ID)
 	products := repository.NewProductRepository(repos)
 	ids := map[string]string{}
 	for _, p := range []domain.Product{
@@ -240,8 +242,8 @@ func TestUSBaseline(t *testing.T) {
 	exec(`INSERT INTO time_entries (staff_id, clock_in, clock_out) VALUES ($1, $2, $3)`, staff, in, in.Add(7*time.Hour+30*time.Minute))
 	page("payroll", owner, post("/payroll", url.Values{"start": {week.Format(time.DateOnly)}, "weeks": {"1"}}, "/payroll?id="))
 
-	// Emails the app sends by hand and on its own. The invoice becomes two
-	// days overdue for the last two.
+	// Invoice emails sent by hand, then the two the app sends on its own once
+	// the invoice is two days overdue.
 	noon := day.Add(12 * time.Hour)
 	box := &captureMailer{}
 	sentMail := func(name string) {

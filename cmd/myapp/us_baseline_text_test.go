@@ -57,7 +57,7 @@ func pageMoney(page string) string {
 		for _, a := range baselineAttr.FindAllStringSubmatch(attrs, -1) {
 			key, value := a[1], html.UnescapeString(a[2])
 			switch {
-			case key == "class", key == "style", key == "href", key == "src", key == "action", key == "id", key == "data-example",
+			case key == "class", key == "style", key == "href", key == "src", key == "action", key == "id", key == "min", key == "step", key == "data-example",
 				key == "value" && hidden, len(value) > 300, !baselineMoney.MatchString(value):
 				continue
 			}
@@ -79,11 +79,17 @@ func pageMoney(page string) string {
 			continue // not text someone reads as a label
 		case !baselineMoney.MatchString(line):
 		case !baselineLetter.MatchString(line) && label != "":
+			if n := len(out); n > 0 && out[n-1] == label {
+				out = out[:n-1] // the label has an amount too: "2 × $10.00"
+			}
 			out = append(out, label+" | "+line)
+			continue // the next amount alone has the same label
 		default:
 			out = append(out, line)
 		}
-		label = line
+		if baselineLetter.MatchString(line) {
+			label = line
+		}
 	}
 	return strings.Join(out, "\n")
 }
@@ -193,10 +199,10 @@ func TestPageMoney(t *testing.T) {
 		<div class="kpi"><div class="label">Net sales</div><div class="value">$1,234.50</div><div class="sub">2 orders</div></div>
 		<div class="row"><span>Rent</span><span class="num">−$20.00</span></div>
 		<table><tr><th>Tea</th><td>2</td><td>$20.00</td></tr></table>
-		<dl><div><dt>Sales tax</dt><dd>$1.65</dd></div></dl>
+		<p>Tea · 2 × $10.00</p><p>$20.00</p><dl><div><dt>Sales tax</dt><dd>$1.65</dd></div></dl>
 		<input type="hidden" value="9.99"><input name="price" value="10.00"><button aria-label="Charge $5.00">Charge</button>
 		<script>var x = "$3.00";</script><p>Cost ($)</p><p>Nothing here</p>`
-	const want = "Net sales | $1,234.50\nRent −$20.00\nTea | 2 | $20.00\nSales tax | $1.65\n@value: 10.00\n@aria-label: Charge $5.00\nCost ($)"
+	const want = "Net sales | $1,234.50\nRent −$20.00\nTea | 2 | $20.00\nTea · 2 × $10.00 | $20.00\nSales tax | $1.65\n@value: 10.00\n@aria-label: Charge $5.00\nCost ($)"
 	if got := pageMoney(page); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
