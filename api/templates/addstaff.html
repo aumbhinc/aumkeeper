@@ -8,6 +8,12 @@
 <title>{{ .Title }} · AumKeeper</title>
 
 {{ template "record_form_styles" }}
+<style>
+/* The browser's own wrapper inside <details> doesn't pass on the page's
+   box-sizing, so fields would run past the card's edge. */
+.record-form details > * { box-sizing: border-box; }
+.record-form .form-actions .btn { white-space: nowrap; }
+</style>
 {{ template "app_meta" . }}
 </head>
 
