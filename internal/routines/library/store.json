@@ -181,7 +181,7 @@
       "Wipe the machine and drip trays",
       "Put it back together and test"
     ],
-    "confirm": "Follow each machine's own cleaning instructions."
+    "confirm": "If one person works nights, move some cleaning to a shift with two. Follow each machine's own cleaning instructions."
   },
   {
     "key": "ice-machine",
@@ -351,7 +351,7 @@
   },
   {
     "key": "vendor-delivery",
-    "title": "Receive a delivery",
+    "title": "Receive a dry or drinks delivery",
     "category": "inventory",
     "department": "store",
     "role": "Shift lead",
@@ -362,10 +362,37 @@
     "steps": [
       "Check the driver's invoice against your order before signing",
       "Count cases and look for damage",
-      "Probe cold food: refuse it above 41°F, or if frozen food has thawed",
-      "Put cold and frozen food away first",
       "Write shortages on the invoice",
       "Receive it in AumKeeper so stock and cost are right"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Signed invoice"
+      },
+      {
+        "kind": "note",
+        "label": "Shortages or refusals, or none"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "cold-delivery",
+    "title": "Receive a cold or frozen delivery",
+    "category": "inventory",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Receiving",
+    "priority": "critical",
+    "cadence": "on cold_delivery",
+    "due_minutes": 30,
+    "steps": [
+      "Probe cold food before signing: refuse it above 41°F, or if frozen food has thawed",
+      "Check the invoice against your order and count cases",
+      "Put cold and frozen food away first",
+      "Write shortages and refusals on the invoice",
+      "Receive it in AumKeeper"
     ],
     "proof": [
       {
@@ -383,7 +410,7 @@
       }
     ],
     "approval": true,
-    "source": "FDA Food Code 3-202.11: receive cold food at 41°F or below",
+    "source": "FDA Food Code 3-202.11",
     "confirm": "Some foods, such as milk and eggs, may have a different receiving limit in your state."
   },
   {

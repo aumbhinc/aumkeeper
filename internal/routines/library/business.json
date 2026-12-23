@@ -226,7 +226,7 @@
     "cadence": "quarterly on day 10 at 13:00",
     "due_minutes": 20160,
     "steps": [
-      "Cover robbery and emergency steps, emergency shut-offs, age checks and food safety",
+      "Cover robbery, fire and gas steps, emergency shut-offs, extinguishers, age checks and food safety",
       "Have each person show, not only say, the steps",
       "Record who attended"
     ],
@@ -248,7 +248,8 @@
     "priority": "high",
     "cadence": "every 4 hours 20:00-06:00",
     "steps": [
-      "Check the back door, office, safe and storage are locked",
+      "Back door, office, safe and storage are locked from the outside",
+      "Every exit still opens from the inside without a key and nothing blocks it",
       "Check outside lights and look over the lot from inside",
       "Do not go out alone if something feels wrong"
     ]
@@ -281,11 +282,12 @@
     "cadence": "on incident",
     "due_minutes": 60,
     "steps": [
-      "Get safe first and never chase or fight",
-      "Call 911 if anyone is hurt or in danger",
+      "Robbery: do what they ask, give the money, and never resist or follow",
+      "When they leave, lock the door and call 911",
+      "Help anyone hurt",
+      "For any threat, fight or injury, call 911 and keep people away",
       "Call the manager",
-      "Lock the area and do not touch anything",
-      "Save the camera video",
+      "Leave the area untouched and save the camera video",
       "Write down only what you saw and heard"
     ],
     "proof": [
@@ -295,7 +297,7 @@
       }
     ],
     "approval": true,
-    "confirm": "Do not name a suspect as guilty. Share the record only with police, your insurer and your lawyer."
+    "confirm": "Do not name a suspect as guilty. Keep the record private: police, your insurer, your lawyer and any agency you must report to. Owner: a work-related death must reach OSHA within 8 hours, and a hospital admission, amputation or loss of an eye within 24."
   },
   {
     "key": "power-outage",
@@ -308,12 +310,12 @@
     "cadence": "on power_outage",
     "due_minutes": 240,
     "steps": [
-      "Check everyone is safe and stop any sale that is no longer safe, fuel first",
+      "Help customers out safely and stop fuel sales",
+      "Fryers and other cooking off at once: the hood has stopped",
       "Keep cooler and freezer doors shut and note the time",
-      "Stop cooking and turn equipment off",
-      "Lock the doors if you cannot sell safely",
-      "Probe cold and hot food before selling when power is back",
-      "Throw out food that was out of temperature too long"
+      "Lock the doors to new customers, but keep every exit opening from inside",
+      "Probe food before selling when power is back",
+      "Throw out cold food that was above 41°F for more than 4 hours, or if you do not know how long"
     ],
     "proof": [
       {
@@ -330,6 +332,84 @@
     "confirm": "Ask your health department what you may keep after an outage."
   },
   {
+    "key": "fire",
+    "title": "Fire",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on fire",
+    "due_minutes": 60,
+    "steps": [
+      "Get everyone out and call 911 from outside",
+      "Kitchen: pull the hood fire system on your way out if you can reach it safely",
+      "Never put water on a grease or fuel fire",
+      "Use an extinguisher only if you are trained, the fire is small and your way out is clear: Class K for cooking oil",
+      "Fuel: hit the emergency stop if it is safe",
+      "Do not go back in until the fire service says so",
+      "Call the manager"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What burned, who was called, anyone hurt"
+      }
+    ],
+    "approval": true,
+    "confirm": "Agree a meeting place outside. Do not reopen until the fire service and health department allow it."
+  },
+  {
+    "key": "gas-smell",
+    "title": "Smell of gas",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on gas_smell",
+    "due_minutes": 60,
+    "steps": [
+      "Touch no switches, phones or flames inside",
+      "Get everyone out and away",
+      "Call 911 and the gas company from outside",
+      "Keep people and cars back",
+      "Go in again only when they say it is safe",
+      "Call the manager"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Where, when, and who was called"
+      }
+    ],
+    "approval": true,
+    "confirm": "Add your gas company's emergency number."
+  },
+  {
+    "key": "staff-signoff",
+    "title": "New employees are ready to work alone",
+    "category": "staff",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on wed at 14:00",
+    "steps": [
+      "List anyone who started in the last 30 days",
+      "Each one shows you: the emergency fuel stop, robbery and fire steps, extinguishers, age checks and handwashing",
+      "Tank emergency training is on record before they work alone",
+      "Nobody works alone until you have signed them off"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Who was signed off, or nobody new"
+      }
+    ],
+    "confirm": "Tank rules call this Class C operator training."
+  },
+  {
     "key": "equipment-failure",
     "title": "Equipment problem: make it safe and report it",
     "category": "maintenance",
@@ -340,7 +420,9 @@
     "cadence": "on equipment_failure",
     "due_minutes": 30,
     "steps": [
-      "Stop using it and switch it off if that is safe",
+      "Gas smell, fire or heavy smoke: touch no switches, get everyone out and call 911 from outside",
+      "Do not touch wet or sparking equipment",
+      "Otherwise stop using it and switch it off if that is safe",
       "Put an out-of-order sign on it",
       "Move food if a cooler or warmer failed",
       "Say what is broken and what it was doing",
@@ -429,7 +511,7 @@
     ],
     "approval": true,
     "source": "OSHA 29 CFR 1910.157(e)",
-    "confirm": "Match the month to the date on your tags."
+    "confirm": "Set this to start 30 days before your last date runs out. Match the month to the date on your tags."
   },
   {
     "key": "hvac-refrigeration",
@@ -442,7 +524,8 @@
     "cadence": "quarterly on day 5 at 10:00",
     "due_minutes": 20160,
     "steps": [
-      "Turn the unit off first",
+      "Unplug it or lock off its breaker first",
+      "No roof work alone",
       "Clean condenser coils and fans",
       "Change air filters",
       "Check door gaskets and drains",

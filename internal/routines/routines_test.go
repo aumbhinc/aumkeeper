@@ -3,6 +3,7 @@ package routines
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,7 +242,7 @@ func TestPackages(t *testing.T) {
 				t.Errorf("%s has no %s routine", p.Key, u)
 			}
 		}
-		for _, e := range []string{"equipment_failure", "customer_complaint", "incident"} {
+		for _, e := range []string{"equipment_failure", "customer_complaint", "incident", "fire", "gas_smell"} {
 			if !events[e] {
 				t.Errorf("%s has nothing for %s", p.Key, e)
 			}
@@ -267,6 +268,13 @@ func TestPackages(t *testing.T) {
 		}
 		if p := byKey["cooler-temps"].Proof[0]; !p.OutOfRange(41.1) || p.OutOfRange(41) {
 			t.Error("cold holding limit is not 41°F")
+		}
+	}
+	// Every event a person can report starts something somewhere.
+	_, full, _ := Load("gas-station-kitchen-24h")
+	for _, e := range Events {
+		if !slices.ContainsFunc(full, func(x Template) bool { return x.Cadence == "on "+e }) {
+			t.Errorf("nothing starts on %s", e)
 		}
 	}
 	if _, _, err := Load("nope"); err != ErrNoPackage {
