@@ -26,6 +26,9 @@ const (
 	// copies a product's description onto every variant row, so without a
 	// cap a 1 MB file could write hundreds of megabytes.
 	MaxImportDescription = 2000
+	// maxImportShort is more than any one-line product field may hold, so a
+	// cell cut to it is still refused as too long.
+	maxImportShort = 300
 )
 
 // Outcomes of one spreadsheet row.
@@ -181,6 +184,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
 	cutDescriptions := 0
+	shortened := map[string]string{} // over-long cells, by what the file said
 	for i, rec := range body {
 		row := ImportRow{Line: t.lines[i]}
 		cell := func(field string) string {
@@ -189,7 +193,21 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			}
 			return ""
 		}
-		row.Name, row.SKU = cell("name"), cell("sku")
+		// short is a cell that must fit in a short field. A longer one is
+		// refused below, so only its start is kept: every variant row of a
+		// vendor file repeats its product's title (#1388).
+		short := func(field string) string {
+			v := cell(field)
+			if len(v) <= maxImportShort {
+				return v
+			}
+			if _, ok := shortened[v]; !ok {
+				cut, _ := cutRunes(strings.Join(strings.Fields(v), " "), maxImportShort)
+				shortened[v] = strings.Clone(cut)
+			}
+			return shortened[v]
+		}
+		row.Name, row.SKU = short("name"), short("sku")
 		var codes []string
 		if b := cell("barcode"); b != "" {
 			codes = append(codes, b)
@@ -201,7 +219,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 			}
 		}
 		p := domain.Product{
-			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: cell("brand"), Category: cell("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
+			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: short("brand"), Category: short("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
 		}
 		if cut, ok := cutRunes(p.Description, MaxImportDescription); ok {
 			p.Description = strings.TrimSpace(cut)
@@ -210,7 +228,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		if st := cell("status"); st != "" {
 			p.Status = st
 		}
-		p.Family, p.Variant, p.Manufacturer, p.PartNumber = cell("family"), cell("variant"), cell("manufacturer"), cell("part")
+		p.Family, p.Variant, p.Manufacturer, p.PartNumber = short("family"), short("variant"), short("manufacturer"), short("part")
 		if p.Variant != "" {
 			row.Name += " · " + p.Variant
 		}
