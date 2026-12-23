@@ -7,7 +7,9 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -32,6 +34,9 @@ type parkedReply struct {
 	Sale    *services.ParkedSummary  `json:"sale,omitempty"`
 	Resumed *services.ResumedSale    `json:"resumed,omitempty"`
 	Gone    bool                     `json:"gone,omitempty"`
+	// Today is the business's calendar day, sent with a resumed sale: the
+	// till's page may have been open since an earlier day.
+	Today string `json:"today,omitempty"`
 }
 
 func (h *ParkedSalesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +106,8 @@ func (h *ParkedSalesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(res.Changes) > 0 {
 			msg = "Sale picked up. Some things changed since it was parked; check them before taking payment."
 		}
-		writeJSON(w, http.StatusOK, parkedReply{Message: msg, Resumed: &res})
+		today := time.Now().In(config.BusinessLocation(ctx, config.Location())).Format(time.DateOnly)
+		writeJSON(w, http.StatusOK, parkedReply{Message: msg, Resumed: &res, Today: today})
 	case "discard":
 		if err := h.Sales.Discard(ctx, ws, id, acct.User); err != nil {
 			h.fail(w, ws, err)

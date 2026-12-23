@@ -57,6 +57,9 @@ type ParkedCart struct {
 	// Currency is the code the sale was parked in, set by the server.
 	// Carts parked before it existed read as "" (US dollars).
 	Currency string `json:"currency,omitempty"`
+	// Date is the order date (YYYY-MM-DD) the cashier chose, or "" for
+	// today, whichever day the sale is resumed (#1308).
+	Date string `json:"date,omitempty"`
 }
 
 // ParkedLine is one cart line. Unit is filled in by the server: the unit
@@ -170,6 +173,13 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	}
 	if !domain.ValidOrderService(cart.Service) {
 		return ParkedSummary{}, &ParkError{Message: "Choose dine-in, takeaway or Not stated, then park the sale."}
+	}
+	// The same check as placing an order: any date that reads. Charging
+	// still refuses any day but today.
+	if cart.Date = strings.TrimSpace(cart.Date); cart.Date != "" {
+		if _, err := time.Parse(time.DateOnly, cart.Date); err != nil {
+			return ParkedSummary{}, &ParkError{Message: "Enter a date such as 2026-12-06, then park the sale."}
+		}
 	}
 	switch cart.Level {
 	case "":
