@@ -72,14 +72,34 @@ func TestReadRefusesWorkbookBombs(t *testing.T) {
 			"xl/sharedStrings.xml":     "<sst>" + strings.Repeat("<si><t>"+long+"</t></si>", 40) + "</sst>",
 			"xl/worksheets/sheet1.xml": "<worksheet/>",
 		},
-		"deep nesting":  {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat("<a>", 1000)},
-		"one long tag":  {"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a="" `, 60_000) + "/></sheetData></worksheet>"},
-		"long comment":  {"xl/worksheets/sheet1.xml": "<worksheet><!--" + strings.Repeat("<>", 1000) + "--></worksheet>"},
+		"deep nesting":      {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat("<a>", 1000)},
+		"one long tag":      {"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a="" `, 60_000) + "/></sheetData></worksheet>"},
+		"long comment":      {"xl/worksheets/sheet1.xml": "<worksheet><!--" + strings.Repeat("<>", 1000) + "--></worksheet>"},
+		"cell of many runs": {"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row><c t="inlineStr"><is>` + strings.Repeat("<t>"+strings.Repeat("a", 1000)+"</t>", 200) + "</is></c></row></sheetData></worksheet>"},
+		"unreadable list of sheets": {
+			"xl/workbook.xml":            "<workbook><!-- x --></workbook>",
+			"xl/_rels/workbook.xml.rels": "<Relationships/>",
+			"xl/worksheets/sheet1.xml":   "<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>",
+		},
 		"document type": {"xl/worksheets/sheet1.xml": "<!DOCTYPE a [<!ENTITY b 'c'>]><worksheet/>"},
 		"too many rows": {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, MaxRows+1) + "</sheetData></worksheet>"},
 	} {
 		if _, err := Read(workbook(t, parts)); !errors.Is(err, ErrUnreadable) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// An empty cell keeps its place, whatever separates the cells.
+func TestReadKeepsEmptyCells(t *testing.T) {
+	for _, sep := range []string{",", ";", "\t"} {
+		src := strings.ReplaceAll("name|cost|price|stock\nTea||5.00|12\n|| |7\nMug|\"1\"||\n", "|", sep)
+		rows, err := Read([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := show(rows), `1:["name" "cost" "price" "stock"] 2:["Tea" "" "5.00" "12"] 3:["" "" "" "7"] 4:["Mug" "1"]`; got != want {
+			t.Errorf("%q:\ngot  %s\nwant %s", sep, got, want)
 		}
 	}
 }
@@ -115,16 +135,16 @@ func TestReadHostileFilesStaySmall(t *testing.T) {
 // too few lets a hostile file through, too many refuses an ordinary one.
 func TestTooWideFollowsTheParser(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
-	const letters = "a\",\n \r\u00a0"
-	runes := []rune(letters)
-	for range 200_000 {
+	for n := range 300_000 {
+		comma := []rune{',', ';', '\t'}[n%3]
+		runes := []rune("a\"\n \r\u00a0" + strings.Repeat(string(comma), 2))
 		b := make([]rune, rnd.IntN(14))
 		for i := range b {
 			b[i] = runes[rnd.IntN(len(runes))]
 		}
 		text := string(b)
 		r := csv.NewReader(strings.NewReader(text))
-		r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = -1, true, true
+		r.Comma, r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = comma, -1, true, comma != '\t'
 		most := 0
 		recs, err := r.ReadAll()
 		if err != nil {
@@ -133,7 +153,7 @@ func TestTooWideFollowsTheParser(t *testing.T) {
 		for _, rec := range recs {
 			most = max(most, len(rec)-1)
 		}
-		if _, got := countFields(text, ',', maxFields); got != most {
+		if _, got := countFields(text, comma, maxFields); got != most {
 			t.Fatalf("%q: counted %d separators in a record, the parser finds %d", text, got, most)
 		}
 	}

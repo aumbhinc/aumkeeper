@@ -41,7 +41,7 @@ func TestReadRegisterWorkbook(t *testing.T) {
 	if !ok {
 		t.Fatalf("no product name found: %+v", r.mapping)
 	}
-	want := map[string]string{"name": "Cola 20 oz", "sku": "1001", "barcode": "012000001291", "category": "Drinks", "price": "2.29", "cost": "1.1", "stock": "48", "specifications": "Supplier: River Bottling"}
+	want := map[string]string{"name": "Cola 20 oz", "sku": "1001", "barcode": "012000001291", "category": "Drinks", "price": "2.2900", "cost": "1.1000", "stock": "48", "specifications": "Supplier: River Bottling"}
 	for f, v := range want {
 		if got := r.cell(0, f); got != v {
 			t.Errorf("%s = %q, want %q", f, got, v)
@@ -122,7 +122,8 @@ func TestImportFiguresAreRightOrRefused(t *testing.T) {
 		{"cost", "#REF!|#N/A|#VALUE!", []float64{refused, refused, refused}},
 		{"stock", "12,00|1,5|2,50", []float64{12, refused, refused}},
 		{"stock", "1,200|1.000|12.0|#REF!|-4", []float64{1200, 1, 12, refused, 0}},
-		{"stock", "12,00|1.000", []float64{12, 1000}},
+		{"stock", "12,00|1.000", []float64{12, refused}},
+		{"stock", "12,00|7,00|1.000", []float64{12, 7, 1000}},
 		{"cost", "0,125|0,333|0.5", []float64{.13, .33, .5}},
 		{"stock", "0,500|1e3|0x1p4|0x10", []float64{refused, refused, refused, refused}},
 		{"price", "1e3|0x10|1E+5", []float64{refused, refused, refused}},
@@ -168,7 +169,7 @@ func TestImportExcelNumbersAreNotGuessed(t *testing.T) {
 		{Line: 3, Cells: []string{"Mug", "3,50", "1.125", "2"}},
 	}
 	r, ok := readImport(rows, ImportMapping{})
-	if !ok || r.cell(0, "price") != "2.99" || r.cell(0, "cost") != "1.125" || r.cell(0, "stock") != "1000" || r.cell(1, "cost") != "1125" {
+	if !ok || r.cell(0, "price") != "2.99" || r.cell(0, "cost") != "1.1250" || r.cell(0, "stock") != "1000" || r.cell(1, "cost") != "1125" {
 		t.Errorf("%q", r.table.body)
 	}
 	// The mark survives being stored between the upload and the check.
@@ -181,12 +182,30 @@ func TestImportExcelNumbersAreNotGuessed(t *testing.T) {
 	}
 }
 
+// A Shopify file that was opened and saved again: figures typed as text are
+// read like anyone's, and stock is not turned into a number too early.
+func TestImportVendorFiguresFollowTheFile(t *testing.T) {
+	const head = "Handle\tTitle\tVariant Price\tVariant Inventory Qty\n"
+	r, ok := reading(t, head+"tea\tTea\t2,99\t1.000\nmug\tMug\t3,50\t12\n", ImportMapping{})
+	if !ok || r.table.source != SourceShopify || r.cell(0, "stock") != "1000" || r.cell(0, "price") != "2.99" {
+		t.Errorf("%q %q", r.table.source, r.table.body)
+	}
+	rows := []sheetimport.Row{
+		{Line: 1, Cells: strings.Split(strings.TrimSpace(head), "\t")},
+		{Line: 2, Cells: []string{"tea", "Tea", "USD 5.00", "4"}, Numbers: []bool{false, false, false, true}},
+	}
+	if r, _ = readImport(rows, ImportMapping{}); r.cell(0, "price") != "5.00" || r.cell(0, "stock") != "4" || !strings.Contains(strings.Join(r.table.notes, "|"), "marked USD") {
+		t.Errorf("%q %q", r.table.body, r.table.notes)
+	}
+}
+
 func TestImportHeadings(t *testing.T) {
 	for head, want := range map[string]map[string]int{
 		"Name,Cost (Case),Unit Cost":                      {"cost": 2},
 		"Name,Cost [case of 24],Price (Case),Qty (cases)": {},
-		"Name,Cost (24pcs),Cost (sleeve),Cost (12pk),Cost (dozen),Cost (24 ct),Cost (per_case),Cost (12pack)": {},
+		"Name,Cost (24pcs),Cost (sleeve),Cost (roll),Cost (bag of 10),Cost (per 12),Cost (12 units),Cost (6 ea),Cost (pkg),Cost (12x),Cost (12pk),Cost (dozen),Cost (24 ct),Cost (per_case),Cost (12pack)": {},
 		"Name,Price (Wholesale),Price (Retail)":                             {"price": 2},
+		"Name,Cost (1 pc),Price (1 ct)":                                     {"cost": 1, "price": 2},
 		"Name,Pack Price,Box Qty":                                           {},
 		"Type,SKU,Name,In stock?,Stock,Sale price,Regular price,Categories": {"sku": 1, "stock": 4, "price": 6, "category": 7},
 	} {
@@ -277,7 +296,7 @@ func importTestDB(t *testing.T) (ctx context.Context, pool *pgxpool.Pool, ws, ot
 
 func startImport(t *testing.T, ctx context.Context, s *ProductImports, ws int, src string) domain.ProductImport {
 	t.Helper()
-	id, err := s.Upload(ctx, ws, domain.User{Email: "o@example.com"}, "list.csv", []byte(src))
+	id, err := s.Upload(ctx, ws, domain.User{Email: "o@example.com"}, "list.csv", strings.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +416,7 @@ func TestProductImportApprovesWhatWasShown(t *testing.T) {
 	ctx, pool, ws, _ := importTestDB(t)
 	repos := repository.New(pool)
 	s := NewProductImports(repository.NewProductImportRepository(repos), NewProductService(repository.NewProductRepository(repos)))
-	id, err := s.Upload(ctx, ws, domain.User{}, "a.csv", []byte("name,price\nTea,1\n"))
+	id, err := s.Upload(ctx, ws, domain.User{}, "a.csv", strings.NewReader("name,price\nTea,1\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +430,7 @@ func TestProductImportApprovesWhatWasShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One at a time in a business.
-	second, _ := s.Upload(ctx, ws, domain.User{}, "b.csv", []byte("name\nMug\n"))
+	second, _ := s.Upload(ctx, ws, domain.User{}, "b.csv", strings.NewReader("name\nMug\n"))
 	if err := s.Start(ctx, ws, second, 1); !errors.Is(err, repository.ErrImportBusy) {
 		t.Fatalf("two at once: %v", err)
 	}
@@ -560,7 +579,7 @@ func TestProductImportLargeCatalog(t *testing.T) {
 		fmt.Fprintf(&b, "I%d,%d,Convenience product number %d,Dept %d,2.99,1.20,12,Vendor %d\n", n, 400000000000+n, n, n%40, n%25)
 	}
 	t0 := time.Now()
-	id, err := s.Upload(ctx, ws, domain.User{}, "big.csv", []byte(b.String()))
+	id, err := s.Upload(ctx, ws, domain.User{}, "big.csv", strings.NewReader(b.String()))
 	if err != nil {
 		t.Fatal(err)
 	}

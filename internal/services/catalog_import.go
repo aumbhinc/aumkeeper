@@ -102,10 +102,6 @@ type importTable struct {
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
 	byName bool
-	// exact is true for a cell, by body row and column, that an Excel file
-	// stores as a number: its dot is always the decimal mark. nil when the
-	// file has none.
-	exact func(row, col int) bool
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}

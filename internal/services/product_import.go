@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"runtime/debug"
 	"strconv"
@@ -35,9 +36,10 @@ const (
 	importStall = time.Minute
 )
 
-// readingFiles limits how many files this machine reads at once: a large
-// workbook takes seconds and tens of megabytes.
-var readingFiles = make(chan struct{}, 2)
+// readingFiles lets this machine read one file at a time. An ordinary file
+// takes a fraction of a second; the largest that are accepted take seconds
+// and up to 200 MB of the 1 GB it has.
+var readingFiles = make(chan struct{}, 1)
 
 // ProductImports takes a product file from upload, through the owner's
 // check, to products added in the background (#627).
@@ -73,31 +75,41 @@ func readSlot(ctx context.Context) (func(), error) {
 
 // Upload reads a file and keeps its rows for the owner to check. Errors the
 // owner can act on wrap ErrImportFile.
-func (s *ProductImports) Upload(ctx context.Context, workspaceID int, by domain.User, fileName string, src []byte) (int64, error) {
+func (s *ProductImports) Upload(ctx context.Context, workspaceID int, by domain.User, fileName string, file io.Reader) (int64, error) {
 	if workspaceID <= 0 {
 		return 0, ErrNoWorkspace
 	}
-	if len(src) > MaxUploadBytes {
-		return 0, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
-	}
-	done, err := readSlot(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer done()
-	rows, err := sheetimport.Read(src)
-	if errors.Is(err, sheetimport.ErrUnreadable) {
-		return 0, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
-	}
-	if err != nil {
-		return 0, err
-	}
-	stored, err := packRows(rows)
+	stored, err := readUploaded(ctx, file)
 	if err != nil {
 		return 0, err
 	}
 	fileName, _ = cutRunes(strings.ToValidUTF8(strings.Join(strings.Fields(fileName), " "), ""), 200)
 	return s.repo.Add(ctx, domain.ProductImport{WorkspaceID: workspaceID, User: by, FileName: fileName, File: stored})
+}
+
+// readUploaded turns a file into rows to store. The file is only taken into
+// memory once it is its turn.
+func readUploaded(ctx context.Context, file io.Reader) ([]byte, error) {
+	done, err := readSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	src, err := io.ReadAll(io.LimitReader(file, MaxUploadBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read upload: %w", err)
+	}
+	if len(src) > MaxUploadBytes {
+		return nil, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
+	}
+	rows, err := sheetimport.Read(src)
+	if errors.Is(err, sheetimport.ErrUnreadable) {
+		return nil, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return packRows(rows)
 }
 
 func packRows(rows []sheetimport.Row) ([]byte, error) {

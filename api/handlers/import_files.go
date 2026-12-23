@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -52,12 +51,7 @@ func (h *ImportProductsHandler) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
-	if err != nil {
-		h.refuse(w, r, http.StatusBadRequest, "The file did not arrive in full. Upload it again.")
-		return
-	}
-	id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), filepath.Base(head.Filename), data)
+	id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), filepath.Base(head.Filename), f)
 	switch {
 	case errors.Is(err, services.ErrImportFile):
 		h.refuse(w, r, http.StatusBadRequest, importProblem(err))

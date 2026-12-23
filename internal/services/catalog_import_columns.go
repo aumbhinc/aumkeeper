@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -78,7 +79,28 @@ type importHeading struct {
 }
 
 // perCase marks a heading about a case or pack, not one unit.
-var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|\d*\s*packs?|\d*\s*pk|\d+\s*(?:ct|count|pcs?|pieces)|sleeves?|trays?|crates?|bundles?|dozen|dz|box|boxes|pallets?)\b`)
+var (
+	perCase   = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|packs?|packages?|pkg|pk|sleeves?|trays?|crates?|bundles?|rolls?|bags?|dozen|dz|box|boxes|pallets?)\b`)
+	bracketed = regexp.MustCompile(`[(\[][^)\]]*`)
+	anyNumber = regexp.MustCompile(`\d+`)
+)
+
+// aboutMany reports whether a heading is about several units: it names a
+// pack, or has a number other than 1 in brackets, as in "Cost (per 12)".
+func aboutMany(h string) bool {
+	h = strings.ReplaceAll(h, "_", " ")
+	if perCase.MatchString(h) {
+		return true
+	}
+	for _, in := range bracketed.FindAllString(h, -1) {
+		for _, n := range anyNumber.FindAllString(in, -1) {
+			if strings.TrimLeft(n, "0") != "1" {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // headingOf is what a heading names, or "" when it isn't recognised. "In
 // stock?" is a yes or no, not a count.
@@ -86,7 +108,7 @@ func headingOf(h string) importHeading {
 	x := importHeadings[sheetimport.NormalizeHeader(h)]
 	switch x.field {
 	case "price", "cost", "stock", "barcode":
-		if perCase.MatchString(strings.ReplaceAll(h, "_", " ")) || x.field == "price" && strings.Contains(strings.ToLower(h), "wholesale") || strings.HasSuffix(strings.TrimSpace(h), "?") {
+		if aboutMany(h) || x.field == "price" && strings.Contains(strings.ToLower(h), "wholesale") || strings.HasSuffix(strings.TrimSpace(h), "?") {
 			return importHeading{}
 		}
 	}
@@ -139,16 +161,15 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	if !m.Custom && header >= 0 {
 		records := make([][]string, 0, len(body)+1)
 		for _, r := range rows[header:] {
-			records = append(records, r.Cells)
+			rec := slices.Clone(r.Cells)
+			for c := range rec {
+				rec[c] = exactNumber(r, c)
+			}
+			records = append(records, rec)
 		}
 		if t, vendor := vendorTable(records); vendor {
 			for i, l := range t.lines {
 				t.lines[i] = rows[header+l-1].Line
-			}
-			// A converted row's cells no longer say where they came from. If
-			// any were numbers, none of the file's is guessed at.
-			if slices.ContainsFunc(body, func(r sheetimport.Row) bool { return r.Numbers != nil }) {
-				t.exact = func(int, int) bool { return true }
 			}
 			t.tidyValues()
 			out.table, out.mapping = t, m
@@ -180,6 +201,9 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		for i, f := range ImportFields {
 			if c, mapped := cols[f.Key]; mapped && c < len(r.Cells) {
 				rec[i] = r.Cells[c]
+				if f.Key == "price" || f.Key == "cost" || f.Key == "stock" {
+					rec[i] = exactNumber(r, c)
+				}
 			}
 		}
 		t.body = append(t.body, rec)
@@ -190,16 +214,23 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			t.ignored = append(t.ignored, c.Name)
 		}
 	}
-	t.exact = func(row, col int) bool {
-		if col >= len(ImportFields) {
-			return false
-		}
-		c, mapped := cols[ImportFields[col].Key]
-		return mapped && c < len(body[row].Numbers) && body[row].Numbers[c]
-	}
 	t.tidyValues()
 	out.table = t
 	return out, true
+}
+
+// exactNumber is a cell for reading as a figure. A fraction that Excel stores
+// as a number gets four decimals or more, which nothing takes for a dot
+// between thousands or for a sign of how the owner types decimals.
+func exactNumber(r sheetimport.Row, c int) string {
+	v := r.Cells[c]
+	if c >= len(r.Numbers) || !r.Numbers[c] {
+		return v
+	}
+	if i := strings.IndexByte(v, '.'); i >= 0 {
+		v += strings.Repeat("0", max(0, 4-(len(v)-i-1)))
+	}
+	return v
 }
 
 // headerRow finds the row of headings: the one of the first ten with the
@@ -326,7 +357,7 @@ var (
 	// or dot that groups thousands is always followed by three digits.
 	decimalComma = regexp.MustCompile(`^(?:\d+,\d{1,2}|0,\d{1,4})$`)
 	dotGrouped   = regexp.MustCompile(`^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d{1,4})?$`)
-	plainDecimal = regexp.MustCompile(`^\d*\.\d{1,2}$`) // can't be anything else
+	plainDecimal = regexp.MustCompile(`^\d*\.(?:\d{1,2}|\d{4,})$`) // can't be anything else
 	decimalDot   = regexp.MustCompile(`\.\d{1,2}$`)
 	sheetError   = regexp.MustCompile(`^#(?:REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)$`)
 	// shortenedCode is a long number as Excel writes it in a narrow CSV column.
@@ -370,21 +401,16 @@ func (t *importTable) tidyValues() {
 	// Which mark the file uses for decimals is decided over all its figures:
 	// a column of whole stock counts can't show it alone.
 	commas, dots := 0, 0
-	guessed := func(field string, f func(string) string) {
-		c, ok := t.cols[field]
-		if !ok {
-			return
-		}
-		for n, rec := range t.body {
-			if rec[c] != "" && (t.exact == nil || !t.exact(n, c) || strings.Contains(rec[c], ",")) {
-				rec[c] = f(rec[c])
-			}
-		}
-	}
+	marks := map[string]bool{} // currencies other than $
 	figures := []string{"price", "cost", "stock"}
 	for _, f := range figures {
-		guessed(f, func(v string) string {
-			v = currencyMark.ReplaceAllString(strings.TrimSpace(v), "$1")
+		edit(f, func(v string) string {
+			if bare := currencyMark.ReplaceAllString(v, "$1"); bare != v {
+				if m := strings.TrimSpace(strings.TrimSuffix(v, bare)); m != "$" {
+					marks[m] = true
+				}
+				v = bare
+			}
 			switch {
 			case decimalComma.MatchString(v) || dotGrouped.MatchString(v) && strings.Contains(v, ","):
 				commas++
@@ -397,18 +423,21 @@ func (t *importTable) tidyValues() {
 	// Each becomes a plain "1250.00", or stays as it is when it could only
 	// be guessed at, which refuses the row.
 	for _, f := range figures {
-		guessed(f, func(v string) string {
+		edit(f, func(v string) string {
 			plain := strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
 			switch {
 			case blankCell[strings.ToLower(v)]:
 				return ""
-			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (strings.Contains(v, ",") || commas > 0 && dots == 0):
+			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (strings.Contains(v, ",") || commas > 1 && dots == 0):
 				return plain
 			case commas > dots && strings.ContainsAny(v, ",.") && !plainDecimal.MatchString(v):
 				return v + " (unclear)" // "1,250" or "1.250" among "2,99" and "2.5"
 			}
 			return ungroup(v)
 		})
+	}
+	if len(marks) > 0 {
+		t.notes = append(t.notes, "Some amounts are marked "+strings.Join(slices.Sorted(maps.Keys(marks)), ", ")+". They are added as the same figures in your business's currency. Nothing is converted.")
 	}
 	count := func(field string, is func(string) bool) (n int) {
 		c, ok := t.cols[field]

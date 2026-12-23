@@ -34,7 +34,10 @@ func readXLSX(src []byte) ([]Row, error) {
 	for _, f := range zr.File {
 		book.files[strings.TrimPrefix(f.Name, "/")] = f
 	}
-	sheets := book.sheetPaths()
+	sheets, err := book.sheetPaths()
+	if err != nil {
+		return nil, err
+	}
 	if len(sheets) == 0 {
 		return nil, unreadable("the Excel file has no worksheet")
 	}
@@ -111,6 +114,9 @@ func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
 			}
 		case xml.CharData:
 			if inValue {
+				if text.Len()+len(t) > maxCell {
+					return nil, errTooLarge
+				}
 				text.Write(t)
 			}
 		case xml.EndElement:
@@ -162,8 +168,9 @@ func cellText(typ, v string, shared []string) string {
 }
 
 // sheetPaths lists the workbook's worksheets in tab order, hidden ones
-// last, falling back to the usual name.
-func (w *workbookFile) sheetPaths() []string {
+// last. Without a list of them it is the usual name; a list that can't be
+// read is an error, because the usual name could be the wrong tab.
+func (w *workbookFile) sheetPaths() ([]string, error) {
 	files := w.files
 	var book struct {
 		Sheets []struct {
@@ -178,7 +185,11 @@ func (w *workbookFile) sheetPaths() []string {
 		} `xml:"Relationship"`
 	}
 	var shown, hidden []string
-	if w.decode("xl/workbook.xml", &book) == nil && w.decode("xl/_rels/workbook.xml.rels", &rel) == nil {
+	const list, links = "xl/workbook.xml", "xl/_rels/workbook.xml.rels"
+	if files[list] != nil && files[links] != nil {
+		if err := errors.Join(w.decode(list, &book), w.decode(links, &rel)); err != nil {
+			return nil, unreadable("the Excel file's list of sheets could not be read. Open it in Excel, save it again and upload the new file")
+		}
 		target := map[string]string{}
 		for _, r := range rel.Items {
 			if strings.HasPrefix(r.Target, "/") {
@@ -198,12 +209,12 @@ func (w *workbookFile) sheetPaths() []string {
 		}
 	}
 	if out := append(shown, hidden...); len(out) > 0 {
-		return out
+		return out, nil
 	}
 	if files["xl/worksheets/sheet1.xml"] != nil {
-		return []string{"xl/worksheets/sheet1.xml"}
+		return []string{"xl/worksheets/sheet1.xml"}, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // sharedStrings reads the workbook's text table, joining the runs of
@@ -244,6 +255,9 @@ func (w *workbookFile) sharedStrings() ([]string, error) {
 			}
 		case xml.CharData:
 			if inText {
+				if b.Len()+len(t) > maxCell {
+					return nil, errTooLarge
+				}
 				b.Write(t)
 			}
 		case xml.EndElement:

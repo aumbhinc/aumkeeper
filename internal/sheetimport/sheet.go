@@ -33,6 +33,7 @@ const (
 	MaxRows    = 10_050
 	maxColumns = 200
 	maxText    = 16 << 20 // bytes of text in all cells together
+	maxCell    = 100_000  // bytes of text in one cell of a workbook
 	maxFields  = 5000     // separators in one record of a CSV file
 )
 
@@ -42,8 +43,8 @@ type Row struct {
 	Line  int
 	Cells []string
 	// Numbers marks, by column, the cells an Excel file stores as numbers.
-	// Those are written with a dot for decimals, whatever the owner's
-	// country. nil when there are none.
+	// Those have a dot for decimals, whatever the owner's country. nil when
+	// there are none.
 	Numbers []bool `json:",omitempty"`
 }
 
@@ -106,7 +107,9 @@ func readCSV(text string) ([]Row, error) {
 	r.Comma = comma
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
-	r.TrimLeadingSpace = true
+	// A tab is a space too: trimming would swallow the empty cells of a
+	// tab-separated file and move the rest of the row to the left.
+	r.TrimLeadingSpace = comma != '\t'
 	var out []Row
 	size := 0
 	for {
@@ -179,7 +182,7 @@ func countFields(text string, comma rune, limit int) (over, most int) {
 			fields, start = 0, true
 		case start && c == '"':
 			quoted, start = true, false
-		case !stdunicode.IsSpace(c):
+		case comma == '\t' || !stdunicode.IsSpace(c): // as TrimLeadingSpace
 			start = false
 		}
 	}
