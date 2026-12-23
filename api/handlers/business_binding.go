@@ -46,7 +46,13 @@ func otherBusiness(w http.ResponseWriter, r *http.Request, workspaceID int) (oth
 			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
 				status = http.StatusRequestEntityTooLarge
 			}
-			http.Error(w, "That form couldn't be read. Reload the page and try again.", status)
+			// No body and no field values: they are the customer's data.
+			log.Printf("form unreadable: %s %s status=%d", r.Method, r.URL.Path, status)
+			text := "The form didn't arrive in full, often because the connection dropped. Nothing was saved. Open the page again, then fill it in and save."
+			if status == http.StatusRequestEntityTooLarge {
+				text = "The form or its picture is too large. Nothing was saved. Open the page again and choose a smaller picture."
+			}
+			formProblem(w, r, status, "That didn't go through", text)
 			return false, false
 		}
 		named = r.PostFormValue(render.BusinessField)
@@ -55,7 +61,8 @@ func otherBusiness(w http.ResponseWriter, r *http.Request, workspaceID int) (oth
 		return false, true
 	}
 	log.Printf("⛔ business binding: %s %s named business %q, session is %d; nothing saved", r.Method, r.URL.Path, named, workspaceID)
-	http.Error(w, "This page was opened for a different business than the one you're signed in to now. Nothing was saved. Reload the page to continue.", http.StatusConflict)
+	formProblem(w, r, http.StatusConflict, "You're signed in to another business",
+		"This page was opened for a different business than the one you're signed in to now. Nothing was saved. Open the page again to continue.")
 	return true, true
 }
 

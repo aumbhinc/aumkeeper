@@ -139,7 +139,8 @@ func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next 
 				http.Redirect(w, r, TwoFactorSettingsPath, http.StatusSeeOther)
 				return
 			}
-			http.Error(w, "Your business requires two-factor sign-in. Set it up at "+TwoFactorSettingsPath+" first. Nothing was saved.", http.StatusForbidden)
+			formProblem(w, r, http.StatusForbidden, "Set up two-factor sign-in first",
+				"Your business requires two-factor sign-in. Set it up at "+TwoFactorSettingsPath+" first. Nothing was saved.")
 			return
 		}
 		// Keep regularly used sessions alive (writes about once a month).

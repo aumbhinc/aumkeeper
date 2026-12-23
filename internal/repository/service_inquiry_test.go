@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -130,10 +131,13 @@ func TestServiceInquiries(t *testing.T) {
 	}
 }
 
-// TestInquiryAlertRecipient (privacy hold on #1221): quote request alerts go
-// to the owner's verified sign-in email, never the store's public contact
-// address, and to nobody when no owner has a verified email.
-func TestInquiryAlertRecipient(t *testing.T) {
+// TestQuoteAlertRecipient (privacy hold on #1221, queue from #1311): a new
+// quote request queues its owner alert with the request, addressed to the
+// owner's verified sign-in email (verifiedOwnerEmailSQL), never the store's
+// public contact address, and queues nothing when no owner is verified. A
+// resent form queues no second alert, and the recipient is looked up again
+// when the alert is claimed.
+func TestQuoteAlertRecipient(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -156,20 +160,59 @@ func TestInquiryAlertRecipient(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT contact_email FROM storefronts WHERE workspace_id = $1`, ws.ID).Scan(&contact); err != nil || contact != "store-contact@example.test" {
 		t.Fatalf("public contact not stored: %q, %v", contact, err)
 	}
+	ask := func(workspaceID int, token string) int64 {
+		t.Helper()
+		id, repeat, err := CreateServiceInquiry(ctx, pool, NewInquiry{WorkspaceID: workspaceID, Name: "A customer",
+			Email: "asker@example.test", Message: "Please quote", Token: token}, InquiryCaps{})
+		if err != nil || repeat {
+			t.Fatalf("create inquiry: repeat=%t, %v", repeat, err)
+		}
+		return id
+	}
+	alerts := func(inquiryID int64) (n int, to string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(recipient), '') FROM pickup_notifications
+			WHERE inquiry_id = $1 AND event = 'quote_received'`, inquiryID).Scan(&n, &to); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 
-	// Not yet verified: no recipient, even with a public contact on file.
+	// Not yet verified: nothing queued, even with a public contact on file.
 	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	if to, err := InquiryAlertRecipient(ctx, pool, ws.ID); err != nil || to != "" {
-		t.Fatalf("no verified owner: got %q, %v", to, err)
+	before := QuoteAlertsWithoutOwner()
+	if n, to := alerts(ask(ws.ID, "unverified-owner-0001")); n != 0 {
+		t.Fatalf("no verified owner: queued %d alert(s) to %q", n, to)
+	}
+	if QuoteAlertsWithoutOwner() != before+1 {
+		t.Fatal("skipped alert not counted")
 	}
 
 	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NOW() WHERE email = 'alert-owner@example.test'`); err != nil {
 		t.Fatal(err)
 	}
-	if to, err := InquiryAlertRecipient(ctx, pool, ws.ID); err != nil || to != "alert-owner@example.test" {
-		t.Fatalf("verified owner: got %q, %v", to, err)
+	id := ask(ws.ID, "verified-owner-00001")
+	if n, to := alerts(id); n != 1 || to != "alert-owner@example.test" {
+		t.Fatalf("verified owner: %d alert(s) to %q", n, to)
+	}
+	// The same form again stores nothing and queues nothing.
+	if again, repeat, err := CreateServiceInquiry(ctx, pool, NewInquiry{WorkspaceID: ws.ID, Name: "A customer",
+		Email: "asker@example.test", Message: "Please quote", Token: "verified-owner-00001"}, InquiryCaps{}); err != nil || !repeat || again != id {
+		t.Fatalf("resend: id=%d repeat=%t, %v", again, repeat, err)
+	}
+	if n, _ := alerts(id); n != 1 {
+		t.Fatalf("resend queued %d alerts", n)
+	}
+
+	// The recipient is looked up again at claim time.
+	m, err := ClaimQuoteAlert(ctx, pool, ws.ID, id, time.Now())
+	if err != nil || m.Recipient != "alert-owner@example.test" || m.InquiryID != id || m.OrderID != 0 || m.Event != PickupEventQuoteReceived {
+		t.Fatalf("claim: %+v, %v", m, err)
+	}
+	if _, err := ClaimQuoteAlert(ctx, pool, ws.ID, id, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second claim: %v", err)
 	}
 
 	// Another business's verified owner is never chosen.
@@ -177,7 +220,7 @@ func TestInquiryAlertRecipient(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE email = 'alert-other@example.test'`); err != nil {
 		t.Fatal(err)
 	}
-	if to, err := InquiryAlertRecipient(ctx, pool, other.ID); err != nil || to != "" {
-		t.Fatalf("other workspace: got %q, %v", to, err)
+	if n, to := alerts(ask(other.ID, "other-workspace-0001")); n != 0 {
+		t.Fatalf("other workspace: %d alert(s) to %q", n, to)
 	}
 }

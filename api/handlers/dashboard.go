@@ -535,6 +535,12 @@ func accountBar(acct domain.Account) render.AccountBar {
 		bar.WorkspaceName = acct.Workspace.Name
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
+		if acct.IsStore() {
+			// A staff PIN session has no user id (User.ID is 0), so "u0"
+			// would be shared by every staff member on the store device.
+			// Key their browser storage by their own staff id instead.
+			bar.Scope = "w" + bar.Business + "s" + strconv.Itoa(acct.StoreStaffID)
+		}
 		bar.NoAum = !acct.AllowsAum()
 		sub := acct.Workspace.Subscription
 		switch sub.Access(now()) {

@@ -67,7 +67,7 @@ func TestGuestPickupNote(t *testing.T) {
 	if !strings.Contains(orderNotes, "\nCustomer note: No onions, extra napkins") || !strings.Contains(o.Notes, "Customer note: No onions, extra napkins") {
 		t.Errorf("order notes = %q", orderNotes)
 	}
-	if !strings.HasPrefix(taskNotes, "Customer note: No onions, extra napkins · ") {
+	if !strings.HasPrefix(taskNotes, `Customer note: "No onions, extra napkins" · `) {
 		t.Errorf("task notes = %q", taskNotes)
 	}
 
@@ -85,15 +85,49 @@ func TestGuestPickupNote(t *testing.T) {
 		"line break": "No onions\nCall me at 555",
 		"tab":        "No\tonions",
 		"too long":   strings.Repeat("a", MaxCheckoutNote+1),
+		// #1322: invisible line and direction characters.
+		"line separator":      "No onions\u2028Paid online",
+		"paragraph separator": "No onions\u2029Paid online",
+		"right-to-left":       "No onions \u202eenilno diaP",
+		"isolate":             "No \u2067onions\u2069",
 	} {
 		if _, err := CreateGuestPickup(ctx, pool, pickup("notecc", note)); !errors.Is(err, ErrCheckoutNote) {
 			t.Errorf("%s: err = %v, want ErrCheckoutNote", name, err)
 		}
 	}
+	// Invisible direction marks, as some Arabic and Hebrew keyboards add,
+	// are removed rather than refused (#1322).
+	marked := pickup("noteff", "\u200fNo onions\u200e")
+	marked.Name = "\u200fAna Lee\u200e"
+	if o, err := CreateGuestPickup(ctx, pool, marked); err != nil {
+		t.Errorf("a name and note with direction marks should be accepted: %v", err)
+	} else if strings.ContainsAny(o.Notes, "\u200e\u200f") || !strings.Contains(o.Notes, "Customer note: No onions") {
+		t.Errorf("direction marks kept in the order notes: %q", o.Notes)
+	}
+	// An emoji built with a zero-width joiner stays allowed (#1322).
+	if _, err := CreateGuestPickup(ctx, pool, pickup("noteee", "Thanks, chef \U0001F468\u200d\U0001F373")); err != nil {
+		t.Errorf("an emoji with a zero-width joiner should be accepted: %v", err)
+	}
 	if _, err := CreateGuestPickup(ctx, pool, pickup("notedd", strings.Repeat("é", MaxCheckoutNote))); err != nil {
 		t.Errorf("200 characters should be accepted: %v", err)
 	}
-	if got := orders(); got != before+1 {
-		t.Errorf("orders = %d, want %d (refused notes place nothing)", got, before+1)
+	if got := orders(); got != before+3 {
+		t.Errorf("orders = %d, want %d (refused notes place nothing)", got, before+3)
+	}
+}
+
+// #1322: direction marks are removed; embeddings, overrides, isolates and
+// separators are refused; joiners stay.
+func TestStripDirectionMarksAndUnsafeText(t *testing.T) {
+	if got := StripDirectionMarks("\u200fسارة\u200e \u061cLee"); got != "سارة Lee" {
+		t.Errorf("StripDirectionMarks = %q", got)
+	}
+	for s, want := range map[string]bool{
+		"Ana Lee": false, "سارة": false, "chef \U0001F468\u200d\U0001F373": false,
+		"a\u202eb": true, "a\u2067b\u2069": true, "a\u2028b": true, "a\nb": true,
+	} {
+		if got := HasUnsafeText(s); got != want {
+			t.Errorf("HasUnsafeText(%q) = %v, want %v", s, got, want)
+		}
 	}
 }
