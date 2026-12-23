@@ -98,7 +98,11 @@ func OrderBills(ctx context.Context, q poReader, ws int, poID int64) ([]OrderBil
 	if len(out) == 0 {
 		return out, nil
 	}
-	open, err := accounting.OpenBills(ctx, q, int64(ws), time.Now().UTC())
+	asOf, err := openBillsAsOf(ctx, q, ws)
+	if err != nil {
+		return nil, err
+	}
+	open, err := accounting.OpenBills(ctx, q, int64(ws), asOf)
 	if err != nil {
 		return nil, fmt.Errorf("read open bills: %w", err)
 	}
@@ -161,8 +165,10 @@ type SupplierPayInput struct {
 	BillID    int64
 	Cents     int64
 	AccountID int64
-	On        time.Time // zero means today
+	On        time.Time // the business date; zero means the business's today
 	Key       string
+	// Now is the clock used when On is zero; zero means time.Now().
+	Now time.Time
 }
 
 // SupplierPayResult is what a payment did.
@@ -214,7 +220,9 @@ func PaySupplierBill(ctx context.Context, pool *pgxpool.Pool, ws int, poID int64
 	}
 	day := in.On
 	if day.IsZero() {
-		day = time.Now().UTC()
+		if day, err = businessDay(ctx, pool, ws, in.Now); err != nil {
+			return SupplierPayResult{}, err
+		}
 	}
 	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	posted, err := accounting.PayBills(ctx, pool, accounting.VendorPayment{
