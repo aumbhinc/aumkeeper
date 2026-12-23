@@ -119,6 +119,9 @@ func readUploaded(ctx context.Context, file io.Reader) ([]byte, error) {
 	}
 	var f importFile
 	f.Sheet, f.Others = chooseSheet(sheets)
+	if read, _ := readImport(f.Sheet.Rows, ImportMapping{}); read.broken != "" {
+		return nil, fmt.Errorf("%w: %s", ErrImportFile, read.broken)
+	}
 	return f.pack()
 }
 

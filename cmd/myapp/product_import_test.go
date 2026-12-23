@@ -69,6 +69,22 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	if rec := upload(owner, "old.xls", []byte("\xD0\xCF\x11\xE0")); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "older Excel file") {
 		t.Fatalf("an old Excel file: %d", rec.Code)
 	}
+	// A malformed CSV file is refused whole: the owner sees which lines, and
+	// nothing is kept or added.
+	for src, want := range map[string]string{
+		"name,price,stock\nTea,2.99,7\nTV,$1,250.00,5\n":    "line 3 doesn&#39;t have the same number of values as the headings",
+		"name,price,stock\n\"Tea,2.99,7\nMug 12\",3.50,1\n": "look joined into one, starting at line 2",
+		"name,price\n\"Old Time\" Soda,3\n":                 "is not closed properly",
+	} {
+		rec := upload(owner, "list.csv", []byte(src))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%q: %d, %.0s want %q", src, rec.Code, rec.Body.String(), want)
+		}
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM product_imports) + (SELECT count(*) FROM products)`).Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("refused files left %d records, %v", kept, err)
+	}
 	book, err := os.ReadFile("../../internal/services/testdata/import/register_items.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +96,11 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	}
 	page := owner.page(at)
 	wants(page, "5 products to add", "1 skipped", "1 to fix", "Cola 20 oz", "012000001291", "items &lt;b&gt;.xlsx", "Case Cost", "Nothing has been added yet", "worth $")
+	const compare = "with your own list"
+	if strings.Contains(page, compare) {
+		t.Error("cells can't move in a workbook")
+	}
+	wants(owner.page(upload(owner, "list.csv", []byte("name,price,stock\nTea,2,5\nMug,3,4\n")).Header().Get("Location")), "2 products to add", compare)
 	if n := len(owner.page("/products")); n == 0 || strings.Contains(owner.page("/products"), "Cola 20 oz") {
 		t.Error("products were added before the owner approved")
 	}
