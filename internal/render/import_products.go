@@ -62,7 +62,7 @@ type ImportFileView struct {
 	// The check.
 	Source                 string // a recognised export file
 	NeedsName              bool
-	Sheet                  string   // the worksheet that is read
+	Sheet                  string   // the worksheet that is read; empty for a CSV file
 	OtherSheets            []string // those that aren't
 	NoHeader               bool
 	Fields, MoreFields     []ImportFieldChoice

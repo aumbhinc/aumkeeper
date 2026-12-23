@@ -279,7 +279,7 @@ var (
 	leadingTotal             = regexp.MustCompile(`(?i)^(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?$`)
 	vendorAmount             = regexp.MustCompile(`(?i)price|cost`)
 	withCents                = regexp.MustCompile(`[.,]\d{2}$`)
-	wholeAmount, threeDigits = regexp.MustCompile(`^\$?\s?\d{1,3}$`), regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
+	wholeAmount, threeDigits = regexp.MustCompile(`^\d{1,3}$`), regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
 )
 
 func filledCells(r sheetimport.Row) (n int) {
@@ -318,10 +318,15 @@ func brokenLines(rows []sheetimport.Row, header int) string {
 		declared = rows[header].Width
 	}
 	usual := usualWidth(body, declared)
-	width, trailing := usual, false
+	width, trailing, named := usual, false, usual
 	if header >= 0 {
 		head := rows[header]
 		width = head.Width
+		if len(head.Cells) < width {
+			named = len(head.Cells) // the last headings are empty
+		} else {
+			named = width
+		}
 		// Only the headings, or only the rows, may end with a separator.
 		// Then the rows still have to be like each other.
 		trailing = usual == width+1
@@ -337,7 +342,7 @@ func brokenLines(rows []sheetimport.Row, header int) string {
 		case r.Width == 0, short: // a section's title or a total is often printed short
 		case width > 1 && r.Joined >= width-1:
 			joined = append(joined, line)
-		case r.Width != width, trailing && len(r.Cells) == width:
+		case r.Width != width, trailing && len(r.Cells) == width, named < width && len(r.Cells) > named:
 			uneven = append(uneven, line)
 		}
 	}
@@ -385,7 +390,7 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 		for _, r := range body {
 			if c < len(r.Cells) && r.Cells[c] != "" {
 				filled++
-				if withCents.MatchString(r.Cells[c]) {
+				if withCents.MatchString(bareAmount(r.Cells[c])) {
 					cents++
 				}
 			}
@@ -397,10 +402,10 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 	for _, c := range slices.Compact(columns) {
 		cents, next := mostlyCents(c), mostlyCents(c+1)
 		for _, r := range body {
-			if r.Width == 0 || c+1 >= len(r.Cells) || !wholeAmount.MatchString(r.Cells[c]) || !threeDigits.MatchString(r.Cells[c+1]) {
+			if r.Width == 0 || c+1 >= len(r.Cells) || !wholeAmount.MatchString(bareAmount(r.Cells[c])) || !threeDigits.MatchString(bareAmount(r.Cells[c+1])) {
 				continue
 			}
-			if line := strconv.Itoa(r.Line); (cents || !next && withCents.MatchString(r.Cells[c+1])) && !slices.Contains(lines, line) {
+			if line := strconv.Itoa(r.Line); (cents || !next && withCents.MatchString(bareAmount(r.Cells[c+1]))) && !slices.Contains(lines, line) {
 				lines = append(lines, line)
 			}
 		}
@@ -409,6 +414,11 @@ func splitAmounts(columns []int, body []sheetimport.Row) []string {
 		return nil
 	}
 	return []string{"Check " + lineList(lines) + ": a whole amount next to a three-digit number. If your list says something like 1,250.00 there, the comma cut it in two."}
+}
+
+// bareAmount is an amount without its currency.
+func bareAmount(v string) string {
+	return strings.TrimRight(currencyMark.ReplaceAllString(strings.TrimSpace(v), "$1"), " $€£₹")
 }
 
 // exactNumber is a cell for reading as a figure. A fraction that Excel stores

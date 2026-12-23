@@ -247,6 +247,9 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 		"name,price,stock,\n\"Big Mug,3,5\nPlate 12\",4,9\nTea,1,1\nPan,4,2\n": "starting at line 2",
 		"name,price,stock\nTea,2,7,\nTV,1,250.00,5\nMug,3,1,\nPan,4,2\n":       "lines 3, 5 don't",
 		"name,price,stock\nTea,2,1\n\"Mug,,3,4\"\nPan,4,2\n":                   "line 3 doesn't",
+		// Every row cut in two, under headings with a spare empty one.
+		"name,price,stock,\nTea,2,99,5\nMug,3,50,1\n":    "lines 2, 3 don't",
+		"name,price,stock,,\nTea,2,99,5,\nMug,3,50,1,\n": "lines 2, 3 don't",
 		many: "lines 22, 23, 24, 25, 26 and 4 more don't",
 	} {
 		r, ok := reading(t, src, ImportMapping{})
@@ -286,6 +289,8 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 	for src, want := range map[string]bool{
 		"name,price,stock,notes\nTV,1,250.00,5\nTea,20,7,a\nMug,35,1,b\n":                                     true,
 		"Handle,Title,Variant Price,Variant Inventory Qty,Status\ntv,TV,$1,250.00,5\ntea,Tea,2.99,7,active\n": true,
+		"name,price,stock,notes\nTV,USD 1,250.00,5\nTea,USD 2.99,7,a\nMug,USD 3.50,1,b\n":                     true,
+		"name,price,stock,notes\nTV,€1,250.00 €,5\nTea,€2.99,7,a\nMug,€3.50,1,b\n":                            true,
 		"name,price,stock\nTea,20,100\nMug,35,250\n":                                                          false,
 		"name,cost,price\nTea,90,120.00\nMug,35,250.00\nPan,7,9.50\n":                                         false,
 	} {
