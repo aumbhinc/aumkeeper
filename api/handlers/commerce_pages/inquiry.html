@@ -23,7 +23,7 @@
     <header class="commerce-heading">
         <div>
             <h1>Request a quote</h1>
-            <p>{{ .Product.Name }}{{ with .Product.Variant }} · {{ . }}{{ end }} from {{ .Store.DisplayName }}{{ if .Product.PriceCents }} · listed at {{ money .Product.PriceCents }}{{ end }}</p>
+            <p>{{ .Product.Name }}{{ with .Product.Variant }} · {{ . }}{{ end }} from {{ .Store.DisplayName }}{{ if .Product.PriceCents }} · listed at {{ money .Store.Currency .Product.PriceCents }}{{ end }}</p>
         </div>
     </header>
 

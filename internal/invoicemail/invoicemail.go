@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 )
@@ -303,9 +304,10 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 	if f := oneLine(inv.Customer.FirstName, 40); f != "" {
 		greeting = "Hi " + f
 	}
+	money := currency.For(inv.Currency).Format
 	code := inv.Code()
 	due := inv.DueDate.Format("January 2, 2006")
-	balance := usd(inv.Balance())
+	balance := money(inv.Balance())
 
 	var subject string
 	var b strings.Builder
@@ -318,11 +320,11 @@ func Compose(inv domain.Invoice, kind, business, note, replyTo string, today tim
 		subject = fmt.Sprintf("Invoice %s from %s", code, sender)
 		switch {
 		case inv.Status == domain.InvoiceStatusPaid:
-			fmt.Fprintf(&b, "Attached is invoice %s for %s. It's paid in full. Thank you!\n", code, usd(inv.Amount))
+			fmt.Fprintf(&b, "Attached is invoice %s for %s. It's paid in full. Thank you!\n", code, money(inv.Amount))
 		case inv.PartlyPaid():
-			fmt.Fprintf(&b, "Attached is invoice %s for %s. %s has been paid, leaving %s due by %s.\n", code, usd(inv.Amount), usd(inv.AmountPaid), balance, due)
+			fmt.Fprintf(&b, "Attached is invoice %s for %s. %s has been paid, leaving %s due by %s.\n", code, money(inv.Amount), money(inv.AmountPaid), balance, due)
 		default:
-			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, usd(inv.Amount), due)
+			fmt.Fprintf(&b, "Attached is invoice %s for %s, due by %s.\n", code, money(inv.Amount), due)
 		}
 	default: // reminders
 		if inv.Overdue(today) {
@@ -381,22 +383,4 @@ func oneLine(s string, n int) string {
 		s = string([]rune(s)[:n])
 	}
 	return s
-}
-
-// usd formats dollars as $1,234.56.
-func usd(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole, frac := cents/100, cents%100
-	s := fmt.Sprintf("%d", whole)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	if neg {
-		return fmt.Sprintf("-$%s.%02d", s, frac)
-	}
-	return fmt.Sprintf("$%s.%02d", s, frac)
 }

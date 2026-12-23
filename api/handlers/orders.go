@@ -16,6 +16,7 @@ import (
 
 	"aumkeeper/internal/accounting"
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -566,13 +567,14 @@ func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
 }
 
 // changeFromNote reads the change given from a cash payment's note
-// ("Cash handed over $40.00, change $7.32"), or 0.
+// ("Cash handed over $40.00, change $7.32", in the business's currency), or 0.
 func changeFromNote(note string) float64 {
-	_, after, ok := strings.Cut(note, "change $")
-	if !ok {
-		return 0
+	for _, cur := range currency.All() {
+		if _, after, ok := strings.Cut(note, "change "+cur.Symbol); ok {
+			return services.ParseAmount(after)
+		}
 	}
-	return services.ParseAmount(after)
+	return 0
 }
 
 // setTaxRate saves the workspace's sales tax rate (POST /addorder/tax),

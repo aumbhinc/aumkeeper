@@ -429,24 +429,6 @@ func fit(pdf *fpdf.Fpdf, s string, w float64) string {
 	return string(r) + "..."
 }
 
-func money(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole, frac := cents/100, cents%100
-	s := fmt.Sprintf("%d", whole)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	out := fmt.Sprintf("$%s.%02d", s, frac)
-	if neg {
-		out = "-" + out
-	}
-	return out
-}
-
 // oneLine collapses whitespace (line breaks included) and caps the length.
 func oneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
