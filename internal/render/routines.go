@@ -12,7 +12,7 @@ type RoutinesView struct {
 	RequiredCount           int
 	HasSite                 bool
 	Places, Features        []RoutineChoice
-	Ask                     []string
+	Ask, Gaps               []string
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
@@ -54,6 +54,7 @@ type LoadRow struct {
 	People, Rounds, Required, Load int
 	Hours                          string
 	NoCrew                         bool
+	Passed                         int
 	Conflicts                      []LoadConflict
 }
 
@@ -97,7 +98,7 @@ type RoutineForm struct {
 	ID                                                        int
 	Title, Role, StaffID, Location, Priority, HowOften, Steps string
 	DueMinutes                                                string
-	Approval                                                  bool
+	Approval, Required                                        bool
 	Error                                                     string
 }
 

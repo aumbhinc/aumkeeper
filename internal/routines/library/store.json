@@ -82,7 +82,7 @@
       }
     ],
     "source": "FDA Food Code 3-501.16: hold cold food at 41°F or below",
-    "confirm": "Food must stay frozen in the freezer. 10°F is a starting alarm level; use your equipment's setting.",
+    "confirm": "Food must stay frozen in the freezer. 10°F is a starting alarm level; use your equipment's setting. The limit is the rule. How often to check is our advice.",
     "basis": "standard",
     "minutes": 6,
     "needs": [
@@ -114,7 +114,7 @@
     ],
     "off": true,
     "source": "FDA Food Code 3-501.16",
-    "confirm": "Turn this on if you sell hot food outside the chicken kitchen, such as a roller grill.",
+    "confirm": "Turn this on if you sell hot food outside the chicken kitchen, such as a roller grill. The limit is the rule. How often to check is our advice.",
     "basis": "standard",
     "minutes": 4
   },
@@ -322,11 +322,11 @@
       "Check the register's age prompt works"
     ],
     "source": "FDA tobacco retailer rules (21 CFR 1140)",
-    "confirm": "Add your state's alcohol, lottery and vape rules.",
+    "confirm": "Add your state's alcohol, lottery and vape rules. The limit is the rule. How often to check is our advice.",
     "basis": "law",
     "minutes": 3,
     "needs": [
-      "tobacco"
+      "alcohol|tobacco"
     ]
   },
   {

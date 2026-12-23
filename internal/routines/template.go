@@ -96,6 +96,7 @@ type Template struct {
 	// People is how many it takes; 0 means one.
 	People int `json:"people,omitempty"`
 	// Needs are site features (see Features) without which it is pointless.
+	// "alcohol|tobacco" means either.
 	Needs []string `json:"needs,omitempty"`
 	// Qualified is the training someone must have first, in plain words.
 	Qualified string `json:"qualified,omitempty"`
@@ -194,8 +195,10 @@ func (t Template) Validate() error {
 		add("the estimate of time or people is out of range")
 	}
 	for _, n := range t.Needs {
-		if _, ok := Features[n]; !ok {
-			add("site feature %q is not one of the list", n)
+		for _, f := range strings.Split(n, "|") { // any of them will do
+			if _, ok := Features[f]; !ok {
+				add("site feature %q is not one of the list", f)
+			}
 		}
 	}
 	if len(t.Proof) > ProofMax {

@@ -37,7 +37,7 @@ const ShiftEndLead = time.Hour
 
 // Events are the things a person can report that start a routine.
 var Events = []string{
-	"fire", "gas_smell", "incident", "fuel_spill", "hazard", "equipment_failure", "power_outage", "no_water", "illness",
+	"fire", "gas_smell", "incident", "fuel_spill", "hazard", "severe_weather", "equipment_failure", "power_outage", "no_water", "illness",
 	"delivery", "cold_delivery", "fuel_delivery", "low_stock", "customer_complaint", "inspection_visit",
 }
 

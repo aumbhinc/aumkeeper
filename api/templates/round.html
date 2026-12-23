@@ -59,6 +59,6 @@
 {{ end }}
 
 {{ define "proof_why" }}
-<details class="rd-why"{{ if .Why }} open{{ end }}><summary>Not possible right now</summary>
-  <label>Why?<input type="text" name="why{{ .Index }}" value="{{ .Why }}" maxlength="300" placeholder="e.g. Nothing cooked yet"></label></details>
+<details class="rd-why"{{ if .Why }} open{{ end }}><summary>Not possible right now<span class="sr-only">: {{ .Label }}</span></summary>
+  <label>Why?<span class="sr-only"> {{ .Label }}</span><input type="text" name="why{{ .Index }}" value="{{ .Why }}" maxlength="300" placeholder="e.g. Nothing cooked yet"></label></details>
 {{ end }}

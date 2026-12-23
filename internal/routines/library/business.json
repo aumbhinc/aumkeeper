@@ -320,6 +320,34 @@
     "basis": "safety"
   },
   {
+    "key": "severe-weather",
+    "title": "Storm, tornado or flood warning",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "priority": "critical",
+    "cadence": "on severe_weather",
+    "due_minutes": 240,
+    "steps": [
+      "Tornado warning: bring everyone inside now, to a small inside room away from windows. Stay off the forecourt and out from under the canopy",
+      "If officials say leave, everyone leaves. Nobody stays to protect the store",
+      "Never walk or drive through flood water",
+      "Stop fuel sales and turn cooking off, if there is time to do it safely",
+      "Stay away from downed power lines and call 911",
+      "Follow local emergency alerts until the warning ends",
+      "Afterwards, keep people away from damage and do not restart pumps until the manager says so. Flood water can get into tanks",
+      "Call the manager"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What happened, and what was damaged"
+      }
+    ],
+    "confirm": "Choose the shelter spot and show it to everyone. Agree now who decides to close before a hurricane.",
+    "basis": "safety"
+  },
+  {
     "key": "power-outage",
     "title": "Power outage",
     "category": "security",
@@ -434,9 +462,7 @@
         "label": "Who was signed off, or nobody new"
       }
     ],
-    "confirm": "Tank rules call this Class C operator training.",
-    "basis": "law",
-    "source": "40 CFR 280 Subpart J: tank emergency training before working alone",
+    "confirm": "Stores with tanks: federal rules (40 CFR 280 Subpart J) ask for this emergency training before anyone works alone.",
     "minutes": 20
   },
   {

@@ -1,6 +1,8 @@
 package routines
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -161,7 +163,7 @@ func TestWorkload(t *testing.T) {
 	}
 	run := func(list []Template, night map[string]int) []ShiftLoad {
 		t.Helper()
-		out, err := Workload(list, set, crews(night), local(t, "2026-12-21 00:00"), 7, chicago, Assumptions{FreeShare: 0.5})
+		out, err := Workload(t.Context(), list, set, crews(night), local(t, "2026-12-21 00:00"), 7, chicago, Assumptions{FreeShare: 0.5})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,14 +207,114 @@ func TestWorkload(t *testing.T) {
 
 	// Suggest moves what may move, and leaves what a rule asks for.
 	law := r("rule", "daily at 02:00", AnyoneOnShift, 20, func(x *Template) { x.Away, x.Basis, x.Source = true, BasisLaw, "a rule" })
-	list, moves, err := Suggest(append(slices.Clone(mop), law), set, crews(map[string]int{"Cashier": 1}), local(t, "2026-12-21 00:00"), chicago, Assumptions{FreeShare: 0.5})
+	list, moves, err := Suggest(t.Context(), append(slices.Clone(mop), law), set, crews(map[string]int{"Cashier": 1}), local(t, "2026-12-21 00:00"), chicago, Assumptions{FreeShare: 0.5})
 	if err != nil || len(moves) != 1 || moves[0].Key != "mop" || find(t, list, "rule").Cadence != "daily at 02:00" {
 		t.Fatalf("moves %+v %v", moves, err)
 	}
 	if got := why(run(list[:1], map[string]int{"Cashier": 1})[2]); got != "" {
 		t.Errorf("the suggested time does not work: %q", got)
 	}
-	if _, err := Workload(mop, Settings{}, nil, time.Now(), 1, chicago, Assumptions{FreeShare: 0.5}); err != ErrNoShifts {
+	if _, err := Workload(t.Context(), mop, Settings{}, nil, time.Now(), 1, chicago, Assumptions{FreeShare: 0.5}); err != ErrNoShifts {
 		t.Errorf("no shifts: %v", err)
+	}
+}
+
+// Defects the second independent review proved in the planner and the rules.
+func TestPlannerReview(t *testing.T) {
+	set := Settings{ShiftStarts: []int{6 * 60, 14 * 60, 22 * 60}}
+	one := func(at, due string, mins int, away bool) Template {
+		d, err := time.ParseDuration(due)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Template{Key: at + due, Title: at, Category: "store", Department: "management", Role: AnyoneOnShift, Priority: "medium",
+			Cadence: at, DueMinutes: int(d.Minutes()), Steps: []string{"x"}, Minutes: mins, Away: away}
+	}
+	crew := func(night int) (out []Crew) {
+		for i := range 3 {
+			n := 1
+			if i == 2 {
+				n = night
+			}
+			out = append(out, Crew{Shift: i, Jobs: map[string]int{"Cashier": n}})
+		}
+		return out
+	}
+	conflicts := func(crews []Crew, list ...Template) (n int) {
+		out, err := Workload(t.Context(), list, set, crews, local(t, "2026-12-21 00:00"), 3, chicago, Assumptions{FreeShare: 0.5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range out {
+			n += len(l.Conflicts)
+		}
+		return n
+	}
+	if conflicts(crew(1), one("daily at 06:00", "24h", 20*60, false)) == 0 {
+		t.Error("a 20-hour job fits nobody's shift, and nothing was said")
+	}
+	if n := conflicts(crew(1), one("daily at 13:20", "20m", 20, false), one("daily at 06:00", "8h", 30, false)); n != 0 {
+		t.Errorf("%d conflicts, with the whole morning free", n)
+	}
+	two := crew(1)
+	two[1].Jobs["Cashier"] = 2
+	if n := conflicts(two, one("daily at 07:00", "24h", 30, true)); n != 0 {
+		t.Errorf("%d conflicts, though the next shift has two people", n)
+	}
+
+	// A plan of many rows stops when time is up, with what it has.
+	var many []Template
+	for i := range 300 {
+		x := one(fmt.Sprintf("daily at %02d:%02d", i%24, i%60), "1h", 30, true)
+		x.Key = fmt.Sprint(i)
+		many = append(many, x)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	from := time.Now()
+	if _, _, err := Suggest(ctx, many, set, crew(1), local(t, "2026-12-21 00:00"), chicago, Assumptions{FreeShare: 0.5}); err != nil || time.Since(from) > 5*time.Second {
+		t.Errorf("%v after %s", err, time.Since(from))
+	}
+
+	keys := func(has ...string) map[string]Template {
+		p, err := ForSite("gas-station-kitchen-24h", Site{Jurisdictions: []string{"us-la", "us-la-bossier-city"}, Has: has})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]Template{}
+		for _, x := range p.Routines {
+			out[x.Key] = x
+		}
+		return out
+	}
+	beer := keys("fuel", "alcohol")
+	for _, k := range []string{"age-check", "la-server-permits", "alcohol-hours"} {
+		if _, ok := beer[k]; !ok {
+			t.Errorf("a store with beer and no tobacco lacks %s", k)
+		}
+	}
+	for k, x := range beer {
+		if x.Department == "kitchen" && !strings.HasPrefix(x.Cadence, "on ") {
+			t.Errorf("a store with no kitchen has %s", k)
+		}
+	}
+	if _, ok := keys("kitchen")["chicken-cook"]; !ok {
+		t.Error("a kitchen with no fryer has no cooking check")
+	}
+	if x := beer["alcohol-hours"]; x.Cadence != "daily at 01:45" || x.Due() != 15*time.Minute {
+		t.Errorf("alcohol is locked up by %s + %s, sales stop at 2:00", x.Cadence, x.Due())
+	}
+	if s := strings.Join(beer["fuel-spill"].Steps, " "); !strings.Contains(s, "within one hour") {
+		t.Error("the Louisiana spill step is missing")
+	}
+
+	base := Template{Key: "k", Title: "T", Category: "store", Department: "store", Role: AnyoneOnShift, Priority: "high", Cadence: "every 2 hours", Steps: []string{"a", "b"}, Basis: BasisLaw, Source: "s"}
+	for _, c := range []RuleChange{{Cadence: "every 2 hours kitchen"}, {Basis: BasisAdvice}, {Cadence: "on low_stock"}, {DueMinutes: 5000}} {
+		if _, err := c.apply(base); err == nil {
+			t.Errorf("a place loosened a rule: %+v", c)
+		}
+	}
+	if _, err := (RuleChange{Cadence: "every hour", AddSteps: []string{"c"}}).apply(base); err != nil {
+		t.Errorf("a place could not tighten: %v", err)
 	}
 }

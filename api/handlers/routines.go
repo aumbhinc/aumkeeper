@@ -204,7 +204,7 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 		v.Missing = append(v.Missing, sentence(m.Error()))
 	}
 	now := h.Service.Now(r.Context())
-	v.Ask = setup.Ask
+	v.Ask, v.Gaps = setup.Ask, setup.Gaps
 	if places, err := routines.Places(); err != nil {
 		log.Println("❌ routine places:", err)
 	} else {
@@ -303,7 +303,7 @@ func routineRow(x domain.Routine, set routines.Settings, now time.Time) render.R
 func basisLabel(b string) string {
 	switch b {
 	case routines.BasisLaw:
-		return "Required by law"
+		return "Law applies"
 	case routines.BasisStandard:
 		return "Safety standard"
 	case routines.BasisSafety:
@@ -349,6 +349,8 @@ func eventName(e string) string {
 	switch e {
 	case "incident":
 		return "robbery, theft, injury or threat"
+	case "severe_weather":
+		return "storm, tornado or flood warning"
 	case "hazard":
 		return "something unsafe"
 	case "gas_smell":
@@ -411,14 +413,14 @@ func (h *RoutinesHandler) edit(w http.ResponseWriter, r *http.Request, acct doma
 		h.fail(w, r, acct, err, render.RoutinesView{})
 		return
 	}
-	form := render.RoutineForm{ID: id, Title: x.Title, Role: x.Role, Location: x.Location, Priority: x.Priority, HowOften: x.Cadence,
+	form := render.RoutineForm{ID: id, Required: x.Required(), Title: x.Title, Role: x.Role, Location: x.Location, Priority: x.Priority, HowOften: x.Cadence,
 		Steps: strings.Join(x.Steps, "\n"), DueMinutes: strconv.Itoa(x.DueMinutes), Approval: x.Approval}
 	if x.StaffID != 0 {
 		form.StaffID = strconv.Itoa(x.StaffID)
 	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
-		form = render.RoutineForm{ID: id, Title: r.PostFormValue("title"), Role: r.PostFormValue("role"), StaffID: r.PostFormValue("staff"),
+		form = render.RoutineForm{ID: id, Required: x.Required(), Title: r.PostFormValue("title"), Role: r.PostFormValue("role"), StaffID: r.PostFormValue("staff"),
 			Location: r.PostFormValue("location"), Priority: r.PostFormValue("priority"), HowOften: r.PostFormValue("how_often"),
 			Steps: r.PostFormValue("steps"), DueMinutes: r.PostFormValue("due_minutes"), Approval: r.PostFormValue("approval") != ""}
 		x.Title, x.Role = strings.Join(strings.Fields(form.Title), " "), strings.Join(strings.Fields(form.Role), " ")
@@ -440,7 +442,7 @@ func (h *RoutinesHandler) edit(w http.ResponseWriter, r *http.Request, acct doma
 		case badDue != nil || x.DueMinutes < 1:
 			err = services.RoutineError("Enter the minutes allowed as a whole number.")
 		default:
-			err = h.Service.Update(r.Context(), acct, x)
+			err = h.Service.Update(r.Context(), acct, x, r.PostFormValue("sure") == "1")
 		}
 		if err == nil {
 			http.Redirect(w, r, "/routines?msg=edited#routine-"+strconv.Itoa(id), http.StatusSeeOther)
@@ -789,7 +791,7 @@ func (h *RoutinesHandler) workload(w http.ResponseWriter, r *http.Request, acct 
 		}
 		for i, l := range loads {
 			row := render.LoadRow{Name: v.Crews[i].Name, People: l.People, Rounds: l.Rounds, Hours: fmt.Sprintf("%.1f", float64(l.Minutes)/60),
-				Required: int(math.Round(l.RequiredShare * 100)), Load: int(math.Round(l.Load() * 100)), NoCrew: l.People == 0}
+				Required: int(math.Round(l.RequiredShare * 100)), Load: int(math.Round(l.Load() * 100)), NoCrew: l.People == 0, Passed: l.Passed}
 			for _, c := range l.Conflicts {
 				row.Conflicts = append(row.Conflicts, render.LoadConflict{At: c.At.Format("Mon 3:04 PM"), Title: c.Title, Why: c.Why, Required: c.Required})
 			}

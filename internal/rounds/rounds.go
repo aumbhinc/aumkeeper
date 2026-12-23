@@ -35,6 +35,8 @@ type Worker struct {
 	BaseURL string
 	Loc     *time.Location // for a business with no time zone of its own
 	Now     func() time.Time
+
+	retries map[int]retry // summaries to send again, by workspace
 }
 
 func (w *Worker) now() time.Time {

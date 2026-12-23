@@ -16,10 +16,10 @@
       "role": "Shift lead",
       "location": "Counter",
       "priority": "critical",
-      "cadence": "weekly on sun at 00:00",
+      "cadence": "weekly on sat at 23:45",
       "due_minutes": 15,
       "steps": [
-        "Lock or cover the spirits for all of Sunday",
+        "By midnight, lock or cover the spirits. They stay locked all of Sunday",
         "Set the register to refuse them",
         "If a customer argues, say it is a parish rule and call the manager"
       ],

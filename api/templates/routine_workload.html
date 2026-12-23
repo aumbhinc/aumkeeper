@@ -39,6 +39,7 @@
     {{ if .NoCrew }}<p class="wl-over">Nobody works this shift in your numbers.</p>{{ else }}
     <p{{ if gt .Load 100 }} class="wl-over"{{ end }}>{{ .Rounds }} rounds, {{ .Hours }} hours of work. That is {{ .Load }}% of the time {{ .People }} {{ if eq .People 1 }}person has{{ else }}people have{{ end }}.</p>
     <p class="rd-meta">{{ .Required }}% of it is for a rule or for safety.</p>{{ end }}
+    {{ if .Passed }}<p class="rd-meta">{{ .Passed }} left for the next shift, still in time.</p>{{ end }}
     {{ if .Conflicts }}<details class="rd-more" open><summary>Does not fit ({{ len .Conflicts }})</summary>
     <ul class="rd-list">{{ range .Conflicts }}<li class="rd-row"><span class="rd-main"><b>{{ .Title }}</b><span class="rd-meta">{{ .At }}: {{ .Why }}</span></span>{{ if .Required }}<span class="rd-tag bad">Needed</span>{{ end }}</li>{{ end }}</ul></details>{{ else if not .NoCrew }}<p class="rd-meta">Everything fits.</p>{{ end }}
   </section>

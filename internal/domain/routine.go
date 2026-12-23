@@ -59,6 +59,7 @@ type Round struct {
 	Approval                          bool
 	Report                            string
 	Basis, Qualified                  string
+	ReportedBy                        int // user who reported the event
 	Status                            string
 	Readings                          []Reading
 	OutOfRange                        bool

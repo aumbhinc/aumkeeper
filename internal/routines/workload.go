@@ -2,6 +2,7 @@ package routines
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,6 +42,7 @@ type ShiftLoad struct {
 	RequiredShare float64        // of Minutes, work a rule or standard asks for
 	ByRole        map[string]int // minutes
 	Capacity      int            // People × shift length × FreeShare
+	Passed        int            // rounds left for the next shift, still in time
 	Conflicts     []Conflict
 }
 
@@ -61,12 +63,11 @@ type Conflict struct {
 }
 
 type job struct {
-	t         Template
-	at, due   time.Time
-	mins      int
-	people    int
-	role      string
-	remaining int
+	t       Template
+	at, due time.Time
+	mins    int
+	people  int
+	role    string
 }
 
 // Workload walks days of a plan and reports each shift's worst day. Rounds
@@ -75,8 +76,22 @@ type job struct {
 // It is a planning estimate. It places each round with someone who may do
 // it, earliest deadline first, in five-minute steps, and never has one
 // person in two places. Work that takes a clerk away from the counter
-// cannot be placed when nobody else is there.
-func Workload(list []Template, set Settings, crews []Crew, from time.Time, days int, loc *time.Location, as Assumptions) ([]ShiftLoad, error) {
+// cannot be placed when nobody else is there. What a shift cannot do and
+// is not due yet passes to the next one.
+func Workload(ctx context.Context, list []Template, set Settings, crews []Crew, from time.Time, days int, loc *time.Location, as Assumptions) ([]ShiftLoad, error) {
+	return walk(ctx, list, set, crews, from, days, loc, as, times{})
+}
+
+// times remembers when each cadence comes round in a shift. Trying another
+// time for one routine then does not work out all the others again.
+type times map[timesKey][]time.Time
+
+type timesKey struct {
+	cadence string
+	from    int64
+}
+
+func walk(ctx context.Context, list []Template, set Settings, crews []Crew, from time.Time, days int, loc *time.Location, as Assumptions, seen times) ([]ShiftLoad, error) {
 	if len(set.ShiftStarts) == 0 {
 		return nil, ErrNoShifts
 	}
@@ -85,9 +100,13 @@ func Workload(list []Template, set Settings, crews []Crew, from time.Time, days 
 	}
 	worst := make([]*ShiftLoad, len(set.ShiftStarts))
 	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	var passed []job
 	for d := range days {
 		day := start.AddDate(0, 0, d)
 		for i, m := range set.ShiftStarts {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			at := func(d time.Time, min int) time.Time {
 				return time.Date(d.Year(), d.Month(), d.Day(), min/60, min%60, 0, 0, loc)
 			}
@@ -95,7 +114,7 @@ func Workload(list []Template, set Settings, crews []Crew, from time.Time, days 
 			if i+1 < len(set.ShiftStarts) {
 				end = at(day, set.ShiftStarts[i+1])
 			}
-			jobs, err := due(list, set, begin, end, loc)
+			jobs, err := due(list, set, begin, end, loc, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -105,7 +124,8 @@ func Workload(list []Template, set Settings, crews []Crew, from time.Time, days 
 					crew = c
 				}
 			}
-			l := place(jobs, crew, begin, end, as)
+			var l ShiftLoad
+			l, passed = place(append(passed, jobs...), crew, begin, end, as)
 			l.Shift = i
 			if w := worst[i]; w == nil || len(l.Conflicts) > len(w.Conflicts) || len(l.Conflicts) == len(w.Conflicts) && l.Minutes > w.Minutes {
 				worst[i] = &l
@@ -122,7 +142,7 @@ func Workload(list []Template, set Settings, crews []Crew, from time.Time, days 
 }
 
 // due lists the rounds that appear during [from, to).
-func due(list []Template, set Settings, from, to time.Time, loc *time.Location) ([]job, error) {
+func due(list []Template, set Settings, from, to time.Time, loc *time.Location, seen times) ([]job, error) {
 	var out []job
 	for _, t := range list {
 		c, err := ParseCadence(t.Cadence)
@@ -135,18 +155,23 @@ func due(list []Template, set Settings, from, to time.Time, loc *time.Location) 
 		if err := c.Missing(set); err != nil {
 			return nil, err
 		}
-		for at := from.Add(-time.Second); ; {
-			next := c.Next(at, 1, loc, set)
-			if len(next) == 0 || !next[0].Before(to) {
-				break
+		key := timesKey{t.Cadence, from.Unix()}
+		starts, ok := seen[key]
+		if !ok {
+			for at := from.Add(-time.Second); ; {
+				next := c.Next(at, 1, loc, set)
+				if len(next) == 0 || !next[0].Before(to) {
+					break
+				}
+				at = next[0]
+				starts = append(starts, at)
 			}
-			at = next[0]
-			out = append(out, job{t: t, at: at, due: at.Add(t.Due()), mins: max(t.Minutes, 1), people: max(t.People, 1), role: t.Role, remaining: max(t.Minutes, 1)})
+			seen[key] = starts
+		}
+		for _, at := range starts {
+			out = append(out, job{t: t, at: at, due: at.Add(t.Due()), mins: max(t.Minutes, 1), people: max(t.People, 1), role: t.Role})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b job) int {
-		return cmp.Or(a.due.Compare(b.due), cmp.Compare(rank(b.t), rank(a.t)))
-	})
 	return out, nil
 }
 
@@ -160,12 +185,30 @@ func rank(t Template) int {
 
 const step = 5 * time.Minute
 
-func place(jobs []job, crew Crew, begin, end time.Time, as Assumptions) ShiftLoad {
+// span is time a person is booked for.
+type span struct {
+	from, to time.Time
+	away     bool
+}
+
+func clash(list []span, from, to time.Time, awayOnly bool) bool {
+	return slices.ContainsFunc(list, func(s span) bool {
+		return (s.away || !awayOnly) && s.from.Before(to) && from.Before(s.to)
+	})
+}
+
+// place books one shift. It returns the shift and what passes to the next.
+func place(jobs []job, crew Crew, begin, end time.Time, as Assumptions) (ShiftLoad, []job) {
 	l := ShiftLoad{People: crew.People(), ByRole: map[string]int{}}
-	length := end.Sub(begin)
-	l.Capacity = int(float64(l.People) * length.Minutes() * as.FreeShare)
+	l.Capacity = int(float64(l.People) * end.Sub(begin).Minutes() * as.FreeShare)
+	slices.SortStableFunc(jobs, func(a, b job) int {
+		return cmp.Or(a.due.Compare(b.due), cmp.Compare(rank(b.t), rank(a.t)))
+	})
 	required := 0
 	for _, j := range jobs {
+		if j.at.Before(begin) {
+			continue // counted in the shift it came up in
+		}
 		l.Rounds++
 		m := j.mins * j.people
 		l.Minutes += m
@@ -178,7 +221,6 @@ func place(jobs []job, crew Crew, begin, end time.Time, as Assumptions) ShiftLoa
 		l.RequiredShare = float64(required) / float64(l.Minutes)
 	}
 
-	// Everyone starts free. A person's time is booked in steps.
 	var roles []string
 	for role, n := range crew.Jobs {
 		for range n {
@@ -186,98 +228,95 @@ func place(jobs []job, crew Crew, begin, end time.Time, as Assumptions) ShiftLoa
 		}
 	}
 	slices.Sort(roles)
-	busy := make([]time.Time, len(roles)) // free again at
-	away := make([]time.Time, len(roles)) // back at the counter at
-	conflict := func(j job, why string) {
-		l.Conflicts = append(l.Conflicts, Conflict{Key: j.t.Key, Title: j.t.Title, At: j.at, Why: why, Required: j.t.Required()})
-	}
+	booked := make([][]span, len(roles))
+	var passed []job
 	for _, j := range jobs {
-		var may []int
-		for i, r := range roles {
-			if can(r, j.role, roles) {
-				may = append(may, i)
-			}
-		}
-		if len(roles) < j.people {
-			conflict(j, fmt.Sprintf("needs %d people and %d work this shift", j.people, len(roles)))
-			continue
-		}
-		if len(may) == 0 {
-			conflict(j, "nobody on this shift has the job "+j.role)
-			continue
-		}
-		if j.t.Away && len(roles) == 1 {
-			conflict(j, "takes the only person away from the counter")
-			continue
-		}
-		// A helper need not hold the job, so any second person will do.
-		pool := may
-		if j.people > 1 {
-			pool = nil
-			for i := range roles {
-				pool = append(pool, i)
-			}
-		}
-		need := time.Duration(j.mins) * time.Minute
-		if !j.t.focused() {
-			need = time.Duration(float64(j.mins)/as.FreeShare) * time.Minute
-		}
-		// Work that may wait for the next shift is judged against its own
-		// deadline, and staff leave when the shift ends.
-		last := j.due
-		if last.After(end) {
-			last = end
-		}
-		placed := false
-		for at := j.at; !at.Add(need).After(last); at = at.Add(step) {
-			var free []int
-			for _, i := range pool {
-				if !busy[i].After(at) {
-					free = append(free, i)
-				}
-			}
-			if len(free) < j.people || !slices.ContainsFunc(free, func(i int) bool { return slices.Contains(may, i) }) {
-				continue
-			}
-			slices.SortFunc(free, func(a, b int) int { // someone with the job first
-				return cmp.Or(cmp.Compare(btoi(!slices.Contains(may, a)), btoi(!slices.Contains(may, b))), busy[a].Compare(busy[b]))
-			})
-			free = free[:j.people]
-			if j.t.Away {
-				here := 0
-				for i := range roles {
-					if !slices.Contains(free, i) && !away[i].After(at) {
-						here++
-					}
-				}
-				if here == 0 {
-					continue // somebody stays with the customers
-				}
-			}
-			for _, i := range free {
-				busy[i] = at.Add(need)
-				if j.t.Away {
-					away[i] = busy[i]
-				}
-			}
-			placed = true
-			break
-		}
-		if !placed {
-			if j.due.After(end) {
-				continue // the next shift still has time for it
-			}
-			conflict(j, "no one free before it is due")
+		why := book(j, roles, booked, begin, end, as)
+		switch {
+		case why == "":
+		case j.due.After(end):
+			passed = append(passed, j)
+		default:
+			l.Conflicts = append(l.Conflicts, Conflict{Key: j.t.Key, Title: j.t.Title, At: j.at, Why: why, Required: j.t.Required()})
 		}
 	}
+	l.Passed = len(passed)
 	slices.SortStableFunc(l.Conflicts, func(a, b Conflict) int { return a.At.Compare(b.At) })
-	return l
+	return l, passed
+}
+
+// book finds people and a time for one round, or says why there is none.
+func book(j job, roles []string, booked [][]span, begin, end time.Time, as Assumptions) string {
+	var may, pool []int
+	for i, r := range roles {
+		if can(r, j.role, roles) {
+			may = append(may, i)
+		}
+	}
+	switch {
+	case len(roles) < j.people:
+		return fmt.Sprintf("needs %d people and %d work this shift", j.people, len(roles))
+	case len(may) == 0:
+		return "nobody on this shift has the job " + j.role
+	case j.t.Away && len(roles) == 1:
+		return "takes the only person away from the counter"
+	}
+	// Someone with the job first. A helper need not hold it.
+	pool = may
+	if j.people > 1 {
+		for i := range roles {
+			if !slices.Contains(may, i) {
+				pool = append(slices.Clone(pool), i)
+			}
+		}
+	}
+	need := time.Duration(j.mins) * time.Minute
+	if !j.t.focused() {
+		need = time.Duration(float64(j.mins)/as.FreeShare) * time.Minute
+	}
+	from, last := j.at, j.due
+	if from.Before(begin) {
+		from = begin
+	}
+	if last.After(end) {
+		last = end
+	}
+	for at := from; !at.Add(need).After(last); at = at.Add(step) {
+		to := at.Add(need)
+		var free []int
+		for _, i := range pool {
+			if len(free) < j.people && !clash(booked[i], at, to, false) {
+				free = append(free, i)
+			}
+		}
+		if len(free) < j.people || !slices.Contains(may, free[0]) {
+			continue
+		}
+		if j.t.Away && !slices.ContainsFunc(indexes(len(roles)), func(i int) bool {
+			return !slices.Contains(free, i) && !clash(booked[i], at, to, true)
+		}) {
+			continue // somebody stays with the customers
+		}
+		for _, i := range free {
+			booked[i] = append(booked[i], span{at, to, j.t.Away})
+		}
+		return ""
+	}
+	return "no one free before it is due"
+}
+
+func indexes(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
 }
 
 // focused is work with no customers in between: away from the counter, in
-// the office, or before the kitchen opens and after it closes.
+// the office, counting cash, or before the kitchen opens and after it closes.
 func (t Template) focused() bool {
-	return t.Away || t.Department == "management" || strings.Contains(t.Cadence, "at kitchen")
+	return t.Away || t.Category == "cash" || t.Department == "management" || strings.Contains(t.Cadence, "at kitchen")
 }
 
 func btoi(b bool) int {
@@ -320,12 +359,14 @@ type Move struct {
 // Suggest finds quieter times for daily, weekly and monthly routines that
 // cannot be done when planned. It never moves what a rule or standard asks
 // for, and never makes anything rarer. It changes nothing: the owner does.
-func Suggest(list []Template, set Settings, crews []Crew, from time.Time, loc *time.Location, as Assumptions) ([]Template, []Move, error) {
+// When ctx ends it returns what it found so far.
+func Suggest(ctx context.Context, list []Template, set Settings, crews []Crew, from time.Time, loc *time.Location, as Assumptions) ([]Template, []Move, error) {
 	list = slices.Clone(list)
+	seen := times{}
 	// score is the number of conflicts, what is in conflict, and how loaded
 	// each shift is.
 	score := func() (int, map[string]bool, []ShiftLoad, error) {
-		loads, err := Workload(list, set, crews, from, 7, loc, as)
+		loads, err := walk(ctx, list, set, crews, from, 7, loc, as, seen)
 		n, bad := 0, map[string]bool{}
 		for _, l := range loads {
 			for _, c := range l.Conflicts {
@@ -336,6 +377,9 @@ func Suggest(list []Template, set Settings, crews []Crew, from time.Time, loc *t
 		return n, bad, loads, err
 	}
 	best, bad, _, err := score()
+	if err != nil && ctx.Err() != nil {
+		return list, nil, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -354,6 +398,10 @@ func Suggest(list []Template, set Settings, crews []Crew, from time.Time, loc *t
 			c.At = h * 60
 			list[i].Cadence = c.String()
 			n, now, loads, err := score()
+			if err != nil && ctx.Err() != nil {
+				list[i].Cadence = was
+				return list, moves, nil
+			}
 			if err != nil {
 				return nil, nil, err
 			}
@@ -369,9 +417,14 @@ func Suggest(list []Template, set Settings, crews []Crew, from time.Time, loc *t
 		}
 		list[i].Cadence = pick
 		moves = append(moves, Move{Key: t.Key, Title: t.Title, From: was, To: pick})
-		if _, bad, _, err = score(); err != nil {
+		_, now, _, err := score()
+		if err != nil && ctx.Err() != nil {
+			return list, moves, nil
+		}
+		if err != nil {
 			return nil, nil, err
 		}
+		bad = now
 	}
 	return list, moves, nil
 }

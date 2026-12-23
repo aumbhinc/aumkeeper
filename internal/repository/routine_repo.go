@@ -90,14 +90,9 @@ func (r *RoutineRepository) ClaimSummary(ctx context.Context, ws int, day time.T
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
-// ReleaseSummary puts back a claim whose email reached nobody.
-func (r *RoutineRepository) ReleaseSummary(ctx context.Context, ws int, day time.Time) error {
-	_, err := r.repos.DB.Exec(ctx, `UPDATE routine_settings SET last_summary_on = $2::date - 1 WHERE workspace_id = $1 AND last_summary_on = $2::date`, ws, day.Format(time.DateOnly))
-	return err
-}
-
 // Stage adds templates as drafts and says how many were new. One the
-// business already has, in any state but removed, is left as it is.
+// business already has keeps its timing, steps and state; only why it
+// exists and what it takes follow the library.
 func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []routines.Template) (int, error) {
 	added := 0
 	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
@@ -106,18 +101,23 @@ func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []ro
 			if err != nil {
 				return err
 			}
-			tag, err := tx.Exec(ctx, `
+			var isNew bool
+			err = tx.QueryRow(ctx, `
 				INSERT INTO routines (workspace_id, key, title, category, department, role, location, priority, cadence,
 				    due_minutes, steps, proof, approval, source, confirm, starts_paused, created_by, basis, minutes, away, people, qualified)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO NOTHING`,
+				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO UPDATE SET basis = EXCLUDED.basis, source = EXCLUDED.source,
+				    confirm = EXCLUDED.confirm, minutes = EXCLUDED.minutes, away = EXCLUDED.away, people = EXCLUDED.people, qualified = EXCLUDED.qualified
+				RETURNING xmax = 0`,
 				ws, t.Key, t.Title, t.Category, t.Department, t.Role, t.Location, t.Priority, t.Cadence,
 				int(t.Due().Minutes()), steps, proof, t.Approval, t.Source, t.Confirm, t.Off, nullIfZero(userID),
-				cmp.Or(t.Basis, routines.BasisAdvice), t.Minutes, t.Away, max(t.People, 1), t.Qualified)
+				cmp.Or(t.Basis, routines.BasisAdvice), t.Minutes, t.Away, max(t.People, 1), t.Qualified).Scan(&isNew)
 			if err != nil {
 				return fmt.Errorf("stage %s: %w", t.Key, err)
 			}
-			added += int(tag.RowsAffected())
+			if isNew {
+				added++
+			}
 		}
 		return nil
 	})
@@ -258,12 +258,15 @@ type RoutineBusiness struct {
 	ID       int
 	Name     string
 	TimeZone string
+	// SummaryOn is the last day a summary was sent, or zero.
+	SummaryOn time.Time
 }
 
 // Businesses lists workspaces with a running routine.
 func (r *RoutineRepository) Businesses(ctx context.Context) ([]RoutineBusiness, error) {
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT w.id, w.name, w.time_zone FROM workspaces w
+		SELECT w.id, w.name, w.time_zone, COALESCE(rs.last_summary_on, 'epoch')::timestamptz
+		FROM workspaces w LEFT JOIN routine_settings rs ON rs.workspace_id = w.id
 		WHERE EXISTS (SELECT 1 FROM routines r WHERE r.workspace_id = w.id AND r.status = 'active') ORDER BY w.id`)
 	if err != nil {
 		return nil, fmt.Errorf("routine businesses: %w", err)
@@ -319,9 +322,10 @@ func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time
 }
 
 // Report starts the running routines that wait for event. The token makes
-// a repeated submit harmless: it returns ErrAlreadyDone. ErrNotFound when
+// a repeated submit harmless: it returns the first round and
+// ErrAlreadyDone. ErrNotFound when
 // no running routine waits for it. fix, if set, opens a repair with it.
-func (r *RoutineRepository) Report(ctx context.Context, ws int, event, report, token string, at time.Time, fix *Finish) ([]int, error) {
+func (r *RoutineRepository) Report(ctx context.Context, ws int, userID int, event, report, token string, at time.Time, fix *Finish) ([]int, error) {
 	var ids []int
 	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ws, token)
@@ -329,6 +333,11 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, event, report, t
 			return err
 		}
 		if tag.RowsAffected() == 0 {
+			var id int
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(round_id, 0) FROM routine_reports WHERE workspace_id = $1 AND token = $2`, ws, token).Scan(&id); err != nil {
+				return err
+			}
+			ids = []int{id}
 			return ErrAlreadyDone
 		}
 		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id`, ws, event)
@@ -349,6 +358,12 @@ func (r *RoutineRepository) Report(ctx context.Context, ws int, event, report, t
 			}
 			ids = append(ids, round)
 		}
+		if _, err := tx.Exec(ctx, `UPDATE routine_rounds SET reported_by = $3 WHERE workspace_id = $1 AND id = ANY($2)`, ws, ids, nullIfZero(userID)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE routine_reports SET round_id = $3 WHERE workspace_id = $1 AND token = $2`, ws, token, ids[0]); err != nil {
+			return err
+		}
 		if fix != nil {
 			return repair(ctx, tx, ws, ids[0], routineIDs[0], *fix)
 		}
@@ -361,7 +376,7 @@ const roundColumns = `d.id, d.workspace_id, d.routine_id, d.occurs_at, d.due_at,
 	COALESCE(d.staff_id, 0), COALESCE(trim(s.first_name || ' ' || s.last_name), ''), d.location, d.priority, d.steps, d.proof,
 	d.approval, d.report, d.status, d.readings, d.out_of_range, d.note, COALESCE(d.done_by_staff, 0), COALESCE(d.done_by_user, 0), d.done_by_name, d.done_at,
 	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id),
-	d.basis, d.qualified`
+	d.basis, d.qualified, COALESCE(d.reported_by, 0)`
 
 const roundFrom = ` FROM routine_rounds d LEFT JOIN staff s ON s.id = d.staff_id `
 
@@ -370,7 +385,7 @@ func scanRound(row pgx.Row) (domain.Round, error) {
 	var steps, proof, readings []byte
 	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.RoutineID, &x.OccursAt, &x.DueAt, &x.Title, &x.Category, &x.Department, &x.Role,
 		&x.StaffID, &x.StaffName, &x.Location, &x.Priority, &steps, &proof, &x.Approval, &x.Report, &x.Status, &readings,
-		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified); err != nil {
+		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByUser, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto, &x.Basis, &x.Qualified, &x.ReportedBy); err != nil {
 		return x, err
 	}
 	return x, errors.Join(json.Unmarshal(steps, &x.Steps), json.Unmarshal(proof, &x.Proof), json.Unmarshal(readings, &x.Readings))
@@ -400,6 +415,12 @@ func (r *RoutineRepository) Waiting(ctx context.Context, ws int) ([]domain.Round
 func (r *RoutineRepository) Between(ctx context.Context, ws int, from, to time.Time) ([]domain.Round, error) {
 	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+`
 		WHERE d.workspace_id = $1 AND d.occurs_at >= $2 AND d.occurs_at < $3 ORDER BY d.occurs_at, d.id`, ws, from, to))
+}
+
+// DueOrDone lists rounds that fell due, or were done, in [from, to).
+func (r *RoutineRepository) DueOrDone(ctx context.Context, ws int, from, to time.Time) ([]domain.Round, error) {
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+`
+		WHERE d.workspace_id = $1 AND (d.due_at >= $2 AND d.due_at < $3 OR d.done_at >= $2 AND d.done_at < $3) ORDER BY d.due_at, d.id`, ws, from, to))
 }
 
 // Round returns one round; ErrNotFound if it is not theirs.

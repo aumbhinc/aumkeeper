@@ -49,6 +49,8 @@
       </div>
       <label>Steps, one per line<textarea name="steps" rows="7" required>{{ .Steps }}</textarea></label>
       <label class="rd-check"><input type="checkbox" name="approval" value="1"{{ if .Approval }} checked{{ end }}> A manager checks it when it's done</label>
+      {{ if .Required }}<p class="rd-hint">A rule or people's safety asks for this one. You can make it stricter freely. To make it weaker, the owner must tick this.</p>
+      <label class="rd-check"><input type="checkbox" name="sure" value="1"> I'm sure this can be weaker at my store</label>{{ end }}
       <button class="btn btn-primary" type="submit">Save</button>
     </form>
   </section>
@@ -87,6 +89,10 @@
     {{ if and .HasSite .Ask }}<details class="rd-more"><summary>Rules to confirm for your place ({{ len .Ask }})</summary><ul>{{ range .Ask }}<li>{{ . }}</li>{{ end }}</ul></details>{{ end }}
   </section>
 
+  {{ if .Gaps }}
+  <section class="card rd-sec"><h2>Check these ({{ len .Gaps }})</h2><p>A rule or people's safety asks for them at a store like yours.</p>
+    <ul>{{ range .Gaps }}<li>{{ . }}</li>{{ end }}</ul><p class="rd-hint">Missing ones come back when you prepare the set again. Change the others yourself.</p></section>
+  {{ end }}
   {{ if .Drafts }}
   <section class="card rd-sec" id="review">
     <h2>Waiting for the owner: {{ .DraftCount }} routines</h2>
@@ -156,9 +162,9 @@
     {{ with .Next }}<p class="rd-meta">Next: {{ . }}</p>{{ end }}
     <div class="rt-acts">
       <a class="btn" href="/routines/{{ .ID }}/edit" aria-label="Edit {{ .Title }}">Edit</a>
-      {{ if .CanStop }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="paused">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> It does not apply to my store</label>{{ end }}<button class="btn" type="submit" aria-label="Pause {{ .Title }}">Pause</button></form>{{ end }}
+      {{ if .CanStop }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="paused">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> I'm sure, even though a rule or safety asks for it</label>{{ end }}<button class="btn" type="submit" aria-label="Pause {{ .Title }}">Pause</button></form>{{ end }}
       {{ if .CanResume }}<form method="POST" action="/routines/{{ .ID }}/status"><input type="hidden" name="status" value="active"><button class="btn" type="submit" aria-label="Turn on {{ .Title }}">Turn on</button></form>{{ end }}
-      <form method="POST" action="/routines/{{ .ID }}/status" onsubmit="return confirm('Remove this routine? Its past rounds are kept.')"><input type="hidden" name="status" value="removed">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> It does not apply to my store</label>{{ end }}<button class="btn" type="submit" aria-label="Remove {{ .Title }}">Remove</button></form>
+      <form method="POST" action="/routines/{{ .ID }}/status" onsubmit="return confirm('Remove this routine? Its past rounds are kept.')"><input type="hidden" name="status" value="removed">{{ if .Required }}<label class="rd-check"><input type="checkbox" name="sure" value="1" required> I'm sure, even though a rule or safety asks for it</label>{{ end }}<button class="btn" type="submit" aria-label="Remove {{ .Title }}">Remove</button></form>
     </div>
   </details>
   {{ end }}

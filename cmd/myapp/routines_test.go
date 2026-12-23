@@ -497,7 +497,7 @@ func TestReportingAnEvent(t *testing.T) {
 		t.Fatal("no way to report on My Day")
 	}
 	form := url.Values{"event": {"equipment_failure"}, "what": {"Walk-in cooler is warm"}, "token": {token[1]}}
-	for _, want := range []string{"/rounds/", "/myday?msg=reported#rounds"} { // a double tap
+	for _, want := range []string{"/rounds/1", "/rounds/1"} { // a double tap leads to the same steps
 		if rec := s.post(s.cashier, "/rounds/report", form); !strings.HasPrefix(rec.Header().Get("Location"), want) {
 			t.Fatalf("report: %s, want %s", rec.Header().Get("Location"), want)
 		}
@@ -758,7 +758,7 @@ func TestRoutineSafety(t *testing.T) {
 
 	// The set follows the place, and says what is law and what is advice.
 	page = s.get(s.owner, "/routines")
-	for _, want := range []string{"LAC 51:XXIII.1307", "Required by law", "Recommended", "Alcohol and tobacco seller permits", "Bossier City's alcohol rules were read from another website"} {
+	for _, want := range []string{"LAC 51:XXIII.1307", "Law applies", "Recommended", "Alcohol and tobacco seller permits", "Bossier City's alcohol rules were read from another website"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("routines page lacks %q", want)
 		}
@@ -772,5 +772,101 @@ func TestRoutineSafety(t *testing.T) {
 	}
 	if body := s.get(s.cook, "/routines/workload"); strings.Contains(body, "Can your crew") {
 		t.Error("staff can see planning")
+	}
+}
+
+// Every defect the second independent review proved (#1405).
+func TestRoutineReviewTwo(t *testing.T) {
+	s := newStation(t, "e2e_routines_review2")
+	s.open()
+	tok := func(c string) string { return strings.Repeat(c, 33) }
+
+	// Nobody clocked in, and work that belongs to another job: whoever
+	// reports it still gets the steps. Someone else does not.
+	for i, ev := range []string{"gas_smell", "power_outage", "severe_weather"} {
+		rec := s.post(s.cashier, "/rounds/report", url.Values{"event": {ev}, "what": {"x"}, "token": {tok(string(rune('a' + i)))}})
+		if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/rounds/") || !strings.Contains(s.get(s.cashier, loc), "rd-steps") {
+			t.Errorf("%s: the reporter was sent to %s without steps", ev, loc)
+		}
+	}
+	if !strings.Contains(s.get(s.cashier, "/myday"), "leave the building first") {
+		t.Error("the buttons do not say to leave first")
+	}
+	s.exec(`DELETE FROM routine_rounds`)
+
+	// An admin cannot hollow out a required check; an owner must be sure.
+	rid := s.count(`SELECT id FROM routines WHERE key = 'cooler-temps'`)
+	edit := func(acct domain.Account, how, priority, sure string) int {
+		var steps string
+		if err := s.pool.QueryRow(s.ctx, `SELECT string_agg(v, E'\n' ORDER BY o) FROM routines, jsonb_array_elements_text(steps) WITH ORDINALITY x(v, o) WHERE id = $1`, rid).Scan(&steps); err != nil {
+			t.Fatal(err)
+		}
+		return s.post(acct, fmt.Sprintf("/routines/%d/edit", rid), url.Values{"title": {"Coolers"}, "role": {"Shift lead"}, "location": {"Coolers"},
+			"priority": {priority}, "how_often": {how}, "due_minutes": {"30"}, "steps": {steps}, "sure": {sure}}).Code
+	}
+	if edit(s.admin, "on inspection_visit", "critical", "1") != 422 || edit(s.admin, "every 12 hours", "critical", "1") != 422 ||
+		edit(s.admin, "every 4 hours", "low", "1") != 422 || edit(s.owner, "every 12 hours", "critical", "") != 422 {
+		t.Error("a required check was weakened too easily")
+	}
+	if c := edit(s.admin, "every 2 hours", "critical", ""); c != http.StatusSeeOther {
+		t.Errorf("an admin may make it stricter: %d", c)
+	}
+	if c := edit(s.owner, "every 12 hours", "critical", "1"); c != http.StatusSeeOther {
+		t.Errorf("an owner who is sure: %d", c)
+	}
+	if !strings.Contains(s.get(s.owner, "/routines"), "yours comes less often") {
+		t.Error("the page does not say the check was made weaker")
+	}
+	if rec := s.post(s.admin, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"10:00"}, "close": {"10:15"}}); rec.Code != 422 {
+		t.Errorf("an admin cut the kitchen checks by its hours: %d", rec.Code)
+	}
+
+	// Preparing again fills in why a routine exists and leaves the rest.
+	s.exec(`UPDATE routines SET basis = 'advice', source = '', title = 'Mine' WHERE key = 'ust-30-day'`)
+	s.post(s.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
+	if s.count(`SELECT count(*) FROM routines WHERE key = 'ust-30-day' AND basis = 'law' AND source <> '' AND title = 'Mine'`) != 1 {
+		t.Error("an older routine was not given its reason")
+	}
+	s.exec(`UPDATE routines SET status = 'removed' WHERE key = 'door-lock-check'`)
+	s.post(s.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
+	s.post(s.admin, "/routines/discard", nil)
+	if s.count(`SELECT count(*) FROM routines WHERE status = 'draft'`) != 1 {
+		t.Error("an admin threw out a required draft")
+	}
+
+	// The summary: only what fell due, with its date, and a failed email is
+	// tried again for that person alone.
+	s.exec(`UPDATE routines SET status = 'paused' WHERE status = 'active' AND key <> 'fuel-annual-tests'`)
+	s.exec(`INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, priority, steps, proof, approval, basis)
+		SELECT workspace_id, id, '2026-12-23 15:00Z', '2027-01-06 15:00Z', title, category, department, role, priority, steps, proof, approval, basis FROM routines WHERE key = 'fuel-annual-tests'`)
+	due := func() int {
+		n := 0
+		for _, m := range s.mail.sent {
+			if strings.Contains(m.Body, "Not done, and needed") {
+				n++
+			}
+		}
+		return n
+	}
+	s.mail.sent = nil
+	s.at("2026-12-24 08:00")
+	s.tick()
+	if due() != 0 {
+		t.Error("work due next month was called not done")
+	}
+	s.mail.sent, s.mail.fail = nil, true
+	s.at("2027-01-07 08:00")
+	s.tick()
+	s.tick()
+	tried := due()
+	s.mail.fail = false
+	s.at("2027-01-07 08:16")
+	s.tick()
+	s.tick()
+	if got := due(); got != tried+2 {
+		t.Errorf("after the failure %d summaries, %d tried before", got, tried)
+	}
+	if last := s.mail.sent[len(s.mail.sent)-1].Body; !strings.Contains(last, "due 9:00 AM") {
+		t.Errorf("no due time: %s", last)
 	}
 }

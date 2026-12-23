@@ -11,3 +11,11 @@ ALTER TABLE routine_settings ADD COLUMN jurisdictions TEXT[] NOT NULL DEFAULT '{
 ALTER TABLE routine_settings ADD COLUMN features TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(features) <= 40);
 -- The business day the owner's daily summary last went out.
 ALTER TABLE routine_settings ADD COLUMN last_summary_on DATE;
+-- Whoever reports an emergency may always open its steps, on shift or not.
+ALTER TABLE routine_rounds ADD COLUMN reported_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX idx_routine_rounds_reported ON routine_rounds(reported_by) WHERE reported_by IS NOT NULL;
+-- A second tap leads to the same round.
+ALTER TABLE routine_reports ADD COLUMN round_id BIGINT REFERENCES routine_rounds(id) ON DELETE CASCADE;
+CREATE INDEX idx_routine_reports_round ON routine_reports(round_id) WHERE round_id IS NOT NULL;
+-- The daily summary counts what fell due yesterday, done or not.
+CREATE INDEX idx_routine_rounds_due ON routine_rounds(workspace_id, due_at);

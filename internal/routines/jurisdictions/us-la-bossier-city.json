@@ -23,7 +23,7 @@
       "role": "Shift lead",
       "location": "Coolers",
       "priority": "critical",
-      "cadence": "daily at 01:55",
+      "cadence": "daily at 01:45",
       "due_minutes": 15,
       "steps": [
         "Lock or cover the alcohol. No sales from 2:00 to 7:00 in the morning",

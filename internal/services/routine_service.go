@@ -87,6 +87,9 @@ type Setup struct {
 	// could not settle for that place.
 	Site routines.Site
 	Ask  []string
+	// Gaps are what a rule or safety asks for here that this business lacks
+	// or has made weaker.
+	Gaps []string
 	// Missing are the facts the owner must give before approving.
 	Missing []error
 }
@@ -106,8 +109,13 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 	}
 	if plan, err := routines.ForSite(routines.Packages[0].Key, out.Site); err == nil {
 		out.Ask = plan.Ask
-	}
-	if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
+		if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
+			return out, err
+		}
+		if len(out.Routines) > 0 {
+			out.Gaps = gaps(plan.Routines, out.Routines)
+		}
+	} else {
 		return out, err
 	}
 	titles, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
@@ -130,6 +138,31 @@ func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup,
 		}
 	}
 	return out, nil
+}
+
+// gaps compares what the place asks for with what the business has.
+func gaps(want []routines.Template, have []domain.Routine) []string {
+	var out []string
+	for _, t := range want {
+		if !t.Required() || t.Off {
+			continue
+		}
+		i := slices.IndexFunc(have, func(r domain.Routine) bool { return r.Key == t.Key })
+		switch {
+		case i < 0:
+			out = append(out, t.Title+": not in your set")
+		case have[i].Status == domain.RoutinePaused:
+			out = append(out, t.Title+": paused")
+		default:
+			if c, err := routines.ParseCadence(t.Cadence); err == nil {
+				t.Cadence = c.String()
+			}
+			if why := routines.Loosens(t, have[i].Template); why != "" {
+				out = append(out, t.Title+": yours "+why)
+			}
+		}
+	}
+	return out
 }
 
 // management roles are shown to owners and admins, wherever they are.
@@ -185,6 +218,10 @@ func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, 
 		c, err := routines.ParseCadence(r.Cadence)
 		if err != nil {
 			return err
+		}
+		// Shorter kitchen hours or fewer shifts mean fewer required checks.
+		if r.Status == domain.RoutineActive && r.Required() && acct.Role != domain.RoleOwner && c.PerDay(set) < c.PerDay(setup.Settings)-1e-9 {
+			return RoutineError("Only the owner can save these times: they mean fewer checks that a rule or people's safety asks for.")
 		}
 		if m := c.Missing(set); m != nil && r.Status == domain.RoutineActive {
 			return RoutineError("Routines that are running need this, so it can't be empty: " + m.Error() + ". Pause them first.")
@@ -442,6 +479,15 @@ func (s *RoutineService) DiscardDrafts(ctx context.Context, acct domain.Account)
 	if err := manager(acct); err != nil {
 		return err
 	}
+	if acct.Role != domain.RoleOwner {
+		list, err := s.repo.List(ctx, acct.Workspace.ID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(list, func(r domain.Routine) bool { return r.Status == domain.RoutineDraft && r.Required() }) {
+			return ErrOwnerDrops
+		}
+	}
 	return s.repo.DiscardDrafts(ctx, acct.Workspace.ID)
 }
 
@@ -479,7 +525,10 @@ func (s *RoutineService) SaveSite(ctx context.Context, acct domain.Account, plac
 
 // ErrRequired stops someone dropping what a rule or safety asks for by
 // accident. An owner who is sure can still do it: their store, their call.
-var ErrRequired = RoutineError("A rule or people's safety depends on this one. If it really does not apply to your store, tick that you are sure.")
+var ErrRequired = RoutineError("A rule or people's safety depends on this one. To go on anyway, tick that you are sure.")
+
+// ErrOwnerDrops keeps such a routine from an admin.
+var ErrOwnerDrops = RoutineError("Only the owner can turn off or weaken what a rule or people's safety asks for.")
 
 // SetStatus pauses, resumes or removes one routine.
 func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id int, status string, sure bool) error {
@@ -495,7 +544,7 @@ func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id 
 	}
 	if status != domain.RoutineActive && r.Required() {
 		if acct.Role != domain.RoleOwner {
-			return RoutineError("Only the owner can turn off what a rule or people's safety asks for.")
+			return ErrOwnerDrops
 		}
 		if !sure {
 			return ErrRequired
@@ -531,9 +580,11 @@ func (s *RoutineService) Routine(ctx context.Context, acct domain.Account, id in
 	return r, routineMissing(err)
 }
 
-// Update saves an owner's or admin's changes to one routine.
-func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r domain.Routine) error {
-	if err := manager(acct); err != nil {
+// Update saves an owner's or admin's changes to one routine. Making a
+// required one weaker takes an owner who is sure.
+func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r domain.Routine, sure bool) error {
+	was, err := s.Routine(ctx, acct, r.ID)
+	if err != nil {
 		return err
 	}
 	r.WorkspaceID = acct.Workspace.ID
@@ -547,6 +598,14 @@ func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r doma
 	}
 	if err := r.Validate(); err != nil {
 		return RoutineError(sentenceOf(err))
+	}
+	if why := routines.Loosens(was.Template, r.Template); was.Required() && why != "" {
+		if acct.Role != domain.RoleOwner {
+			return ErrOwnerDrops
+		}
+		if !sure {
+			return RoutineError("With this change it " + why + ". A rule or people's safety depends on it. To save anyway, tick that you are sure.")
+		}
 	}
 	if r.Status == domain.RoutineActive {
 		set, err := s.repo.Settings(ctx, r.WorkspaceID)
@@ -568,6 +627,7 @@ func sentenceOf(err error) string {
 
 // viewer decides which open rounds a person sees and may finish.
 type viewer struct {
+	userID           int
 	manages, onShift bool
 	staffID          int
 	titles           map[int]string // active staff
@@ -576,8 +636,8 @@ type viewer struct {
 
 func (v viewer) may(r domain.Round) bool {
 	switch {
-	case v.manages:
-		return true
+	case v.manages, r.ReportedBy != 0 && r.ReportedBy == v.userID:
+		return true // whoever reports a fire must see what to do
 	case v.staffID == 0:
 		return false
 	case v.active(r.StaffID):
@@ -598,7 +658,7 @@ func (v viewer) may(r domain.Round) bool {
 func (v viewer) active(id int) bool { _, ok := v.titles[id]; return id != 0 && ok }
 
 func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewer, error) {
-	v := viewer{manages: acct.CanManageTeam()}
+	v := viewer{userID: acct.User.ID, manages: acct.CanManageTeam()}
 	if acct.Workspace == nil {
 		return v, ErrNoWorkspace
 	}
@@ -797,7 +857,7 @@ func (s *RoutineService) CanRecord(r domain.Round) bool {
 }
 
 // Emergencies can be reported with one tap and no typing.
-var Emergencies = []string{"fire", "gas_smell", "incident", "fuel_spill", "hazard"}
+var Emergencies = []string{"fire", "gas_smell", "incident", "fuel_spill", "hazard", "severe_weather"}
 
 // Report starts the routines for something that just happened. A broken
 // piece of equipment also opens its repair at once, so it waits for nobody.
@@ -821,10 +881,10 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 		fix = &repository.Finish{Repair: repairTask(what, "Reported by "+actorName(acct), "critical", now.In(config.BusinessLocation(ctx, s.loc))),
 			UserID: acct.User.ID, Name: actorName(acct)}
 	}
-	ids, err := s.repo.Report(ctx, acct.Workspace.ID, event, what, token, s.now(), fix)
+	ids, err := s.repo.Report(ctx, acct.Workspace.ID, acct.User.ID, event, what, token, s.now(), fix)
 	switch {
 	case errors.Is(err, repository.ErrAlreadyDone):
-		return 0, nil // the same tap twice
+		return ids[0], nil // the same tap twice leads to the same steps
 	case errors.Is(err, repository.ErrNotFound):
 		return 0, ErrNoEventRoutine
 	case err != nil:
@@ -992,13 +1052,16 @@ func (s *RoutineService) PlanWorkload(ctx context.Context, acct domain.Account, 
 		}
 	}
 	loc, as := config.BusinessLocation(ctx, s.loc), routines.Assumptions{FreeShare: free}
-	loads, err := routines.Workload(list, setup.Settings, crews, s.Now(ctx), 28, loc, as)
+	// One plan must not tie up a machine: suggestions stop when time is up.
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	loads, err := routines.Workload(ctx, list, setup.Settings, crews, s.Now(ctx), 28, loc, as)
 	if errors.Is(err, routines.ErrNoShifts) {
 		return nil, nil, RoutineError("Before planning: " + err.Error() + ".")
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	_, moves, err := routines.Suggest(list, setup.Settings, crews, s.Now(ctx), loc, as)
+	_, moves, err := routines.Suggest(ctx, list, setup.Settings, crews, s.Now(ctx), loc, as)
 	return loads, moves, err
 }

@@ -134,7 +134,7 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 	}
 	fits := func(t Template) bool {
 		for _, n := range t.Needs {
-			if !slices.Contains(site.Has, n) {
+			if !slices.ContainsFunc(strings.Split(n, "|"), func(f string) bool { return slices.Contains(site.Has, f) }) {
 				p.Skipped = append(p.Skipped, t.Title)
 				return false
 			}
@@ -182,25 +182,11 @@ func ForSite(packageKey string, site Site) (Plan, error) {
 // apply refuses to make a routine rarer or slower: a local rule may ask for
 // more than the library, never excuse less.
 func (c RuleChange) apply(t Template) (Template, error) {
+	was := t
 	if c.Cadence != "" {
-		was, err := ParseCadence(t.Cadence)
-		if err != nil {
-			return t, err
-		}
-		now, err := ParseCadence(c.Cadence)
-		if err != nil {
-			return t, err
-		}
-		full := Settings{ShiftStarts: []int{0, 8 * 60, 16 * 60}, Kitchen: &Window{From: 0, To: 0}}
-		if now.PerDay(full) < was.PerDay(full) {
-			return t, fmt.Errorf("%q is rarer than %q", c.Cadence, t.Cadence)
-		}
 		t.Cadence = c.Cadence
 	}
 	if c.DueMinutes != 0 {
-		if old := t.Due(); time.Duration(c.DueMinutes)*time.Minute > old {
-			return t, fmt.Errorf("%d minutes is slower than %s", c.DueMinutes, old)
-		}
 		t.DueMinutes = c.DueMinutes
 	}
 	if c.Basis != "" {
@@ -213,5 +199,63 @@ func (c RuleChange) apply(t Template) (Template, error) {
 		t.Confirm = c.Confirm
 	}
 	t.Steps = append(slices.Clone(t.Steps), c.AddSteps...)
-	return t, t.Validate()
+	if err := t.Validate(); err != nil {
+		return t, err
+	}
+	if why := Loosens(was, t); why != "" {
+		return t, fmt.Errorf("it %s", why)
+	}
+	return t, nil
+}
+
+// strength orders the reasons a routine exists.
+var strength = map[string]int{BasisAdvice: 0, "": 0, BasisStandard: 1, BasisSafety: 1, BasisLaw: 2}
+
+// Loosens says how now asks for less than was, or "" when it does not. It
+// guards what a rule or people's safety asks for against quiet edits.
+func Loosens(was, now Template) string {
+	a, errA := ParseCadence(was.Cadence)
+	b, errB := ParseCadence(now.Cadence)
+	if errA != nil || errB != nil {
+		return "has a timing that can't be read"
+	}
+	if (a.Unit == OnEvent || b.Unit == OnEvent) && was.Cadence != now.Cadence {
+		return "starts from something else"
+	}
+	// Two sample days: a kitchen that never closes, and one that does.
+	for _, k := range []Window{{0, 0}, {10 * 60, 22 * 60}} {
+		set := Settings{ShiftStarts: []int{0, 8 * 60, 16 * 60}, Kitchen: &k}
+		if b.PerDay(set) < a.PerDay(set)-1e-9 {
+			return "comes less often"
+		}
+	}
+	switch {
+	case now.Due() > was.Due():
+		return "allows more time"
+	case slices.Index(Priorities, now.Priority) < slices.Index(Priorities, was.Priority):
+		return "has a lower priority"
+	case strength[now.Basis] < strength[was.Basis]:
+		return "has a weaker reason"
+	case was.Approval && !now.Approval:
+		return "is no longer checked by a manager"
+	}
+	for _, s := range was.Steps {
+		if !slices.Contains(now.Steps, s) {
+			return "drops or rewords a step"
+		}
+	}
+	for _, p := range was.Proof {
+		if !slices.ContainsFunc(now.Proof, func(q Proof) bool {
+			return q.Kind == p.Kind && q.Label == p.Label && tighter(p.Min, q.Min, 1) && tighter(p.Max, q.Max, -1)
+		}) {
+			return "drops or loosens something to record"
+		}
+	}
+	return ""
+}
+
+// tighter reports whether limit b is at least as strict as a. dir is 1 for
+// a lowest value and -1 for a highest.
+func tighter(a, b *float64, dir float64) bool {
+	return a == nil || b != nil && *b*dir >= *a*dir
 }

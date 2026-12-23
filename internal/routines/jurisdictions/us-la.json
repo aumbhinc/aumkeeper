@@ -38,8 +38,11 @@
     },
     {
       "key": "fuel-spill",
-      "source": "LAC 33:XI.707",
-      "confirm": "Louisiana: an emergency is reported at once, and a suspected leak within 24 hours, to the Department of Environmental Quality. The State Police hazardous materials line is 225-925-6595. Check both numbers and post them by the phone."
+      "source": "LAC 33:XI.713",
+      "confirm": "Louisiana: motor fuel over 25 gallons, a sheen on water, or an emergency is reported within one hour to the State Police hazardous materials line, 225-925-6595, with a written report in 7 days. A smaller spill is cleaned up at once; if that takes over 24 hours, report it too. Check the number and post it by the phone.",
+      "add_steps": [
+        "Over 25 gallons, a sheen on water, or an emergency: once people are safe, the manager calls the State Police hazmat line, 225-925-6595, within one hour"
+      ]
     },
     {
       "key": "chicken-cook",
@@ -116,7 +119,7 @@
       "basis": "law",
       "minutes": 15,
       "needs": [
-        "tobacco"
+        "alcohol|tobacco"
       ],
       "source": "R.S. 26:934; Louisiana Alcohol and Tobacco Control: permit within 45 days, valid 4 years",
       "confirm": "Your city or parish may also want its own employee card before the first day."

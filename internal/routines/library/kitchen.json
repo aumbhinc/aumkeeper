@@ -85,7 +85,10 @@
     ],
     "confirm": "Use your chicken program's own opening checklist where it differs.",
     "basis": "safety",
-    "minutes": 25
+    "minutes": 25,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "chicken-cook",
@@ -113,11 +116,11 @@
       }
     ],
     "source": "FDA Food Code 3-401.11: poultry to 165°F",
-    "confirm": "Use your chicken program's temperature if it is higher, and its hold times: none are set here.",
+    "confirm": "Use your chicken program's temperature if it is higher, and its hold times: none are set here. The limit is the rule. How often to check is our advice.",
     "basis": "standard",
     "minutes": 5,
     "needs": [
-      "fryer"
+      "kitchen"
     ],
     "qualified": "Food safety training"
   },
@@ -153,7 +156,11 @@
     ],
     "source": "FDA Food Code 3-501.16: hot food at 135°F or above, cold food at 41°F or below",
     "basis": "standard",
+    "confirm": "The limit is the rule. How often to check is our advice.",
     "minutes": 7,
+    "needs": [
+      "kitchen"
+    ],
     "qualified": "Food safety training"
   },
   {
@@ -165,7 +172,7 @@
     "location": "Kitchen",
     "priority": "critical",
     "cadence": "daily at kitchen close",
-    "due_minutes": 180,
+    "due_minutes": 120,
     "steps": [
       "Keep cooked food only if your manual allows it and someone trained will be here for both checks. If not, throw it out",
       "Split into shallow pans and write the time cooling started",
@@ -189,6 +196,9 @@
     "confirm": "Turn both cooling checks on only if you keep cooked food. They fall 2 and 6 hours after closing, so someone trained must be there.",
     "basis": "standard",
     "minutes": 10,
+    "needs": [
+      "kitchen"
+    ],
     "qualified": "Food safety training"
   },
   {
@@ -223,6 +233,9 @@
     "confirm": "If the kitchen is closed, someone on the night shift must know how to do this.",
     "basis": "standard",
     "minutes": 8,
+    "needs": [
+      "kitchen"
+    ],
     "qualified": "Food safety training"
   },
   {
@@ -271,7 +284,7 @@
     "steps": [
       "Fryers and gas off first",
       "For the oil, follow the fryer oil task",
-      "Label, date and store food. Throw out the rest and record waste",
+      "Throw out cooked food unless your cooling checks are on. Label, date and store the rest, and record waste",
       "Wash, rinse, sanitize and air dry equipment",
       "Clean the breading station, warmer and counters",
       "Mop only when the oil is cool. Keep water away from it",
@@ -286,7 +299,10 @@
       }
     ],
     "approval": true,
-    "minutes": 50
+    "minutes": 50,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "breading-station",
@@ -315,7 +331,10 @@
     "source": "FDA Food Code 4-602.11: clean surfaces used with raw chicken at least every 4 hours",
     "confirm": "Use the strength on your sanitizer's label and your chicken program's breading times.",
     "basis": "standard",
-    "minutes": 8
+    "minutes": 8,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "kitchen-prep",
@@ -339,7 +358,10 @@
         "label": "Cases pulled and items short"
       }
     ],
-    "minutes": 25
+    "minutes": 25,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "hood-filters",
@@ -366,6 +388,7 @@
     "confirm": "Clean more often if grease builds up.",
     "minutes": 45,
     "needs": [
+      "kitchen",
       "hood"
     ]
   },
@@ -392,7 +415,10 @@
         "label": "Cleaned area"
       }
     ],
-    "minutes": 60
+    "minutes": 60,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "hood-pro-clean",
@@ -509,7 +535,10 @@
       }
     ],
     "confirm": "Your state or county sets who needs a certificate.",
-    "minutes": 20
+    "minutes": 20,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "kitchen-profit",
@@ -537,7 +566,10 @@
         "label": "Change to the cooking plan"
       }
     ],
-    "minutes": 25
+    "minutes": 25,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "brand-audit",
@@ -561,7 +593,10 @@
       }
     ],
     "confirm": "Needs your program's current manual. Turn off if you run your own menu.",
-    "minutes": 45
+    "minutes": 45,
+    "needs": [
+      "kitchen"
+    ]
   },
   {
     "key": "allergens",
@@ -584,6 +619,9 @@
         "label": "What changed, or nothing"
       }
     ],
-    "minutes": 15
+    "minutes": 15,
+    "needs": [
+      "kitchen"
+    ]
   }
 ]
