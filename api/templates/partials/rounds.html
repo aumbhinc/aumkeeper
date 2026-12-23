@@ -1,0 +1,67 @@
+{{/* Routine rounds (#1405): the My Day section, and the shared styles. */}}
+{{ define "round_styles" }}
+<style>
+.rd-list{list-style:none;margin:0;padding:0}
+.rd-list>li{border-top:1px solid var(--line)}
+.rd-list>li:first-child{border-top:0}
+.rd-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 0;color:inherit;text-decoration:none}
+.rd-row b{display:block;font-weight:600;overflow-wrap:anywhere}
+.rd-main{flex:1;min-width:0}
+.rd-meta{display:block;font-size:14px;color:var(--text-muted)}
+.rd-late{color:var(--problem);font-weight:600}
+.rd-tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--fill);white-space:nowrap}
+.rd-tag.bad{background:var(--problem-soft);color:var(--problem)}
+.rd-go{color:var(--action);font-weight:600}
+.rd-form{display:grid;gap:12px;margin-top:12px}
+.rd-form label{font-weight:600;font-size:15px;display:grid;gap:6px}
+.rd-form label.rd-check{display:flex;align-items:center;gap:10px;min-height:44px}
+.rd-form label.rd-check input{width:22px;height:22px}
+.rd-form input:not([type=checkbox]):not([type=hidden]),.rd-form select,.rd-form textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;font-weight:400;min-height:48px;padding:12px;border:1px solid var(--field-border);border-radius:12px;background:var(--surface);color:inherit}
+.rd-form .btn{min-height:48px}
+.rd-hint{font-size:14px;font-weight:400;color:var(--text-muted);margin:0}
+.rd-steps{margin:12px 0;padding-left:22px;display:grid;gap:8px;line-height:1.45}
+.rd-more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.rd-sec{margin-top:16px}
+.rd-sec h2{font-size:18px;margin:0 0 8px}
+</style>
+{{ end }}
+
+{{ define "rounds_now" }}
+{{ if or .Rounds .Events }}
+<section class="card md-section" id="rounds" aria-labelledby="h-rounds">
+  <h2 id="h-rounds">Due now{{ with .Rounds }} ({{ len . }}){{ end }}</h2>
+  {{ if .Rounds }}{{ template "round_rows" .Rounds }}{{ else }}<p class="empty">Nothing due right now.</p>{{ end }}
+  {{ if .Events }}
+  <details class="rd-more"{{ if not .Rounds }} open{{ end }}>
+    <summary>Report something that just happened</summary>
+    <form class="rd-form" method="POST" action="/rounds/report">
+      <input type="hidden" name="token" value="{{ .ReportToken }}">
+      <p class="rd-hint">In an emergency, get safe and call 911 first.</p>
+      <label>What is it?
+        <select name="event" required><option value="">Choose one</option>{{ range .Events }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select>
+      </label>
+      <label>What happened, and where?<textarea name="what" rows="2" maxlength="1000" required></textarea></label>
+      <button class="btn btn-primary" type="submit">Report</button>
+    </form>
+  </details>
+  {{ end }}
+</section>
+{{ end }}
+{{ end }}
+
+{{ define "round_rows" }}
+<ul class="rd-list">{{ range . }}{{ template "round_row" . }}{{ end }}</ul>
+{{ end }}
+
+{{ define "round_row" }}
+  <li><a class="rd-row" href="/rounds/{{ .ID }}">
+    <span class="rd-main"><b>{{ .Title }}</b>
+      <span class="rd-meta"><span{{ if .Late }} class="rd-late"{{ end }}>{{ .Due }}</span>{{ with .Location }} · {{ . }}{{ end }} · {{ .Who }}</span>
+      {{ with .CheckNote }}<span class="rd-meta rd-late">Sent back: {{ . }}</span>{{ end }}
+      {{ range .Readings }}<span class="rd-meta{{ if .Out }} rd-late{{ end }}">{{ .Label }}: {{ .Value }}{{ if .Out }}, outside its limit{{ end }}</span>{{ end }}
+      {{ if .Repair }}<span class="rd-meta">A repair is open in Tasks</span>{{ end }}
+    </span>
+    {{ if .Critical }}<span class="rd-tag bad">Critical</span>{{ end }}
+    <span class="rd-go" aria-hidden="true">&rsaquo;</span>
+  </a></li>
+{{ end }}

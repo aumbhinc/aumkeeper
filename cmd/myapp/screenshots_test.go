@@ -39,6 +39,8 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
+	"aumkeeper/internal/rounds"
+	"aumkeeper/internal/services"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
@@ -288,6 +290,9 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		{Name: "onboarding-details", Group: "onboarding", As: "fresh", Path: "/onboarding?details=1", Heading: "Set up your business"},
 
 		// Owner, with data.
+		{Name: "owner-routines", Group: "owner", As: "owner", Path: "/routines", Heading: "Routines", Note: "A new set waiting for the owner, above the ones running."},
+		{Name: "owner-routine-report", Group: "owner", As: "owner", Path: "/routines/report?range=day", Heading: "Daily summary"},
+		{Name: "staff-round", Group: "staff", As: "member", Path: "/rounds/9001", Heading: "Chicken cooked"},
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},
 		{Name: "owner-orders", Group: "owner", As: "owner", Path: "/orders", Heading: "orders"},
@@ -321,7 +326,7 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 			Note:  "saved with no price or stock: both errors in the first card, typed name kept"},
 
 		// Staff member.
-		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "My day"},
+		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "Hi, Alex"},
 		{Name: "staff-timeclock", Group: "staff", As: "member", Path: "/timeclock", Heading: "Timeclock"},
 
 		// Online store, as a customer, through pickup checkout.
@@ -438,6 +443,7 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, member.ID)
+	seedRoutines(t, ctx, pool, owner, member.ID)
 	signIn("owner", owner.User)
 	signIn("member", member)
 
@@ -451,6 +457,52 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 	}
 	signIn("fresh", fresh)
 	return sessions
+}
+
+// seedRoutines runs a kitchen store for a few hours: one round done with a
+// low reading, some missed, the rest due now, and one new set to review.
+func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner domain.Account, member int) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner.Role = domain.RoleOwner
+	now := time.Now().Truncate(time.Hour).Add(-3 * time.Hour)
+	clock := func() time.Time { return now }
+	repos := repository.New(pool)
+	repo := repository.NewRoutineRepository(repos)
+	svc := services.NewRoutineService(repo, services.NewTaskService(repository.NewTaskRepository(repos)), nil).WithClock(clock)
+	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00"))
+	_, err := svc.StagePackage(ctx, owner, "restaurant")
+	must(err)
+	_, err = svc.Approve(ctx, owner)
+	must(err)
+	_, err = pool.Exec(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, email, job_role, status, user_id)
+		VALUES ($1, 'Alex', 'Example', 'alex@corner-shop.example', 'Kitchen', 'active', $2)`, owner.Workspace.ID, member)
+	must(err)
+	_, err = pool.Exec(ctx, `INSERT INTO time_entries (staff_id, clock_in) SELECT id, $2 FROM staff WHERE workspace_id = $1`, owner.Workspace.ID, now)
+	must(err)
+	w := &rounds.Worker{Repo: repo, Loc: time.UTC, Now: clock}
+	for i := range 3 {
+		now = now.Add(time.Hour)
+		_, err = w.RunOnce(ctx)
+		must(err)
+		if i != 1 {
+			continue
+		}
+		var id int
+		must(pool.QueryRow(ctx, `SELECT id FROM routine_rounds WHERE title LIKE 'Chicken cooked%' AND status = 'open'`).Scan(&id))
+		_, err = svc.Finish(ctx, owner, id, services.RoundInput{Values: []string{"158.5"}, Broken: "Left fryer is slow to heat"})
+		must(err)
+	}
+	// A fixed address for the picture of one round.
+	_, err = pool.Exec(ctx, `UPDATE routine_rounds SET id = 9001 WHERE title LIKE 'Chicken cooked%' AND status = 'open'`)
+	must(err)
+	_, err = svc.StagePackage(ctx, owner, "gas-station-24h")
+	must(err)
 }
 
 func randomHex(t *testing.T, n int) string {

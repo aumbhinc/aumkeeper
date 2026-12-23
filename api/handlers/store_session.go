@@ -35,6 +35,8 @@ var storeRoutes = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/tasks/\d+/issues(/\d+/(status|delete))?$`)},
 	{http.MethodPost, regexp.MustCompile(`^/tasks/\d+/comments$`)},
 	{http.MethodGet, regexp.MustCompile(`^/tasks/\d+/media/[^/]+$`)},
+	{http.MethodGet, regexp.MustCompile(`^/rounds/\d+(/photo)?$`)},
+	{http.MethodPost, regexp.MustCompile(`^/rounds/(\d+/done|report)$`)},
 	{http.MethodGet, regexp.MustCompile(`^/store(/pin)?$`)},
 	{http.MethodPost, regexp.MustCompile(`^/store/(signin|signout|pin)$`)},
 }

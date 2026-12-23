@@ -3171,6 +3171,116 @@
       "tool": "",
       "autonomy": "none",
       "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
+    },
+    {
+      "key": "POST /routines/settings",
+      "surface": "form",
+      "route": "POST /routines/settings",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/stage",
+      "surface": "form",
+      "route": "POST /routines/stage",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/import",
+      "surface": "form",
+      "route": "POST /routines/import",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/approve",
+      "surface": "form",
+      "route": "POST /routines/approve",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/discard",
+      "surface": "form",
+      "route": "POST /routines/discard",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/{}/edit",
+      "surface": "form",
+      "route": "POST /routines/{id}/edit",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /routines/{}/status",
+      "surface": "form",
+      "route": "POST /routines/{id}/status",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/done",
+      "surface": "form",
+      "route": "POST /rounds/{id}/done",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/{}/check",
+      "surface": "form",
+      "route": "POST /rounds/{id}/check",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /rounds/report",
+      "surface": "form",
+      "route": "POST /rounds/report",
+      "job": "team-operations",
+      "service": "services.RoutineService",
+      "permission": "member",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
     }
   ]
 }

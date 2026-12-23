@@ -1,0 +1,811 @@
+package services
+
+import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aumkeeper/internal/config"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/routines"
+)
+
+// Routine errors, shown to the person as a sentence each.
+var (
+	ErrRoutineMissing   = errors.New("that routine no longer exists")
+	ErrRoundMissing     = errors.New("that round no longer exists")
+	ErrRoundClosed      = errors.New("someone already finished that round, or the next one has started")
+	ErrRoundNotYours    = errors.New("that round belongs to another role or shift")
+	ErrOwnerApproves    = errors.New("only the owner can turn on a set of routines")
+	ErrNothingToApprove = errors.New("there is nothing waiting for approval")
+	ErrNoEventRoutine   = errors.New("nothing is set up for that yet; tell a manager")
+	ErrReportText       = errors.New("say what happened, in up to 1,000 characters")
+)
+
+// RoutineError is a problem with what someone typed, worded for them.
+type RoutineError string
+
+func (e RoutineError) Error() string { return string(e) }
+
+// MaxRoutines is how many routines one business can keep.
+const MaxRoutines = 400
+
+// RoutineService stages, approves and runs a business's routines (#1405).
+type RoutineService struct {
+	repo  *repository.RoutineRepository
+	tasks *TaskService // finds the signed-in person's staff record
+	loc   *time.Location
+	now   func() time.Time
+}
+
+func NewRoutineService(repo *repository.RoutineRepository, tasks *TaskService, loc *time.Location) *RoutineService {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return &RoutineService{repo: repo, tasks: tasks, loc: loc, now: time.Now}
+}
+
+// WithClock sets the clock, for tests.
+func (s *RoutineService) WithClock(now func() time.Time) *RoutineService { s.now = now; return s }
+
+// Now is the current time in the business's time zone.
+func (s *RoutineService) Now(ctx context.Context) time.Time {
+	return s.now().In(config.BusinessLocation(ctx, s.loc))
+}
+
+func manager(acct domain.Account) error {
+	if acct.Workspace == nil {
+		return ErrNoWorkspace
+	}
+	if !acct.CanManageTeam() {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// Setup is everything the Routines page shows.
+type Setup struct {
+	Settings routines.Settings
+	Routines []domain.Routine
+	// Roles nobody on the staff list holds: their rounds go to everyone on
+	// shift until someone does.
+	OpenRoles []string
+	// PerDay is the rounds an average day will have once drafts are on.
+	PerDay float64
+	// Missing are the facts the owner must give before approving.
+	Missing []error
+}
+
+// Setup loads the page for an owner or admin.
+func (s *RoutineService) Setup(ctx context.Context, acct domain.Account) (Setup, error) {
+	var out Setup
+	if err := manager(acct); err != nil {
+		return out, err
+	}
+	var err error
+	if out.Settings, err = s.repo.Settings(ctx, acct.Workspace.ID); err != nil {
+		return out, err
+	}
+	if out.Routines, err = s.repo.List(ctx, acct.Workspace.ID); err != nil {
+		return out, err
+	}
+	titles, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, r := range out.Routines {
+		c, err := routines.ParseCadence(r.Cadence)
+		if err != nil {
+			return out, fmt.Errorf("routine %d: %w", r.ID, err)
+		}
+		if r.Status == domain.RoutineActive || r.Status == domain.RoutineDraft && !r.StartsPaused {
+			out.PerDay += c.PerDay(out.Settings)
+			if m := c.Missing(out.Settings); m != nil && !slices.Contains(out.Missing, m) {
+				out.Missing = append(out.Missing, m)
+			}
+		}
+		if r.StaffID == 0 && !management(r.Role) && r.Role != routines.AnyoneOnShift && !held(titles, r.Role) && !slices.Contains(out.OpenRoles, r.Role) {
+			out.OpenRoles = append(out.OpenRoles, r.Role)
+		}
+	}
+	return out, nil
+}
+
+// management roles are shown to owners and admins, wherever they are.
+func management(role string) bool {
+	return strings.EqualFold(role, "Manager") || strings.EqualFold(role, "Owner")
+}
+
+// holds reports whether a job title covers a role: "Night cashier" and
+// "Kitchen staff" cover Cashier and Kitchen.
+func holds(title, role string) bool {
+	return title != "" && strings.Contains(strings.ToLower(title), strings.ToLower(role))
+}
+
+func held(titles map[int]string, role string) bool {
+	for _, t := range titles {
+		if holds(t, role) {
+			return true
+		}
+	}
+	return false
+}
+
+// SaveSettings keeps the shift times ("06:00, 14:00, 22:00") and kitchen
+// hours ("10:00" to "22:00", both blank for no kitchen).
+func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, shifts, open, close string) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	var set routines.Settings
+	if strings.TrimSpace(shifts) != "" {
+		starts, err := routines.ParseShiftStarts(shifts)
+		if err != nil {
+			return RoutineError("Shift start times: " + err.Error() + ".")
+		}
+		set.ShiftStarts = starts
+	}
+	open, close = strings.TrimSpace(open), strings.TrimSpace(close)
+	if open != "" || close != "" {
+		w, err := routines.ParseWindow(open + "-" + close)
+		if err != nil {
+			return RoutineError("Kitchen hours: give both times, like 10:00 and 22:00.")
+		}
+		set.Kitchen = &w
+	}
+	return s.repo.SaveSettings(ctx, acct.Workspace.ID, set, s.now())
+}
+
+// StagePackage adds a library package as drafts. Nothing runs yet.
+func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, key string) (int, error) {
+	if err := manager(acct); err != nil {
+		return 0, err
+	}
+	_, list, err := routines.Load(key)
+	if err != nil {
+		return 0, err
+	}
+	return s.stage(ctx, acct, list)
+}
+
+func (s *RoutineService) stage(ctx context.Context, acct domain.Account, list []routines.Template) (int, error) {
+	have, err := s.repo.List(ctx, acct.Workspace.ID)
+	if err != nil {
+		return 0, err
+	}
+	keys := map[string]bool{}
+	for _, r := range have {
+		keys[r.Key] = true
+	}
+	total := len(have)
+	list = slices.Clone(list)
+	for i, t := range list {
+		if err := t.Validate(); err != nil {
+			return 0, err
+		}
+		c, err := routines.ParseCadence(t.Cadence)
+		if err != nil {
+			return 0, err
+		}
+		list[i].Cadence = c.String() // events are matched on this form
+		if !keys[t.Key] {
+			total++
+		}
+	}
+	if total > MaxRoutines {
+		return 0, RoutineError(fmt.Sprintf("A business can keep up to %d routines. Remove some first.", MaxRoutines))
+	}
+	return s.repo.Stage(ctx, acct.Workspace.ID, acct.User.ID, list)
+}
+
+// CSVColumns are the columns an import reads, in any order. Steps are
+// separated by |. Proof is a list like "photo:Clean sink | temperature:Walk-in:-:41".
+var CSVColumns = []string{"title", "category", "department", "role", "location", "priority", "how_often", "due_minutes", "steps", "proof", "approval"}
+
+// ImportCSV stages the rows of a spreadsheet as drafts. A bad row stops
+// the whole import, and every bad row is named.
+func (s *RoutineService) ImportCSV(ctx context.Context, acct domain.Account, in io.Reader) (int, error) {
+	if err := manager(acct); err != nil {
+		return 0, err
+	}
+	list, err := parseRoutineCSV(in)
+	if err != nil {
+		return 0, err
+	}
+	return s.stage(ctx, acct, list)
+}
+
+func parseRoutineCSV(in io.Reader) ([]routines.Template, error) {
+	r := csv.NewReader(in)
+	r.FieldsPerRecord, r.TrimLeadingSpace = -1, true
+	head, err := r.Read()
+	if err != nil {
+		return nil, RoutineError("That file could not be read. Save the sheet as CSV with a header row.")
+	}
+	col := map[string]int{}
+	for i, h := range head {
+		h = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff")))
+		col[strings.ReplaceAll(h, " ", "_")] = i
+	}
+	for _, need := range []string{"title", "how_often", "steps"} {
+		if _, ok := col[need]; !ok {
+			return nil, RoutineError("The file needs the columns title, how_often and steps.")
+		}
+	}
+	var out []routines.Template
+	var bad []string
+	seen := map[string]int{}
+	for row := 2; ; row++ {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, RoutineError(fmt.Sprintf("Row %d could not be read. Check its quotation marks.", row))
+		}
+		if row > MaxRoutines+1 {
+			return nil, RoutineError(fmt.Sprintf("Import up to %d rows at a time.", MaxRoutines))
+		}
+		get := func(name, def string) string {
+			if i, ok := col[name]; ok && i < len(rec) {
+				if v := strings.Join(strings.Fields(rec[i]), " "); v != "" {
+					return v
+				}
+			}
+			return def
+		}
+		if strings.TrimSpace(strings.Join(rec, "")) == "" {
+			continue
+		}
+		t := routines.Template{
+			Title: get("title", ""), Category: categoryKey(get("category", "store")), Department: strings.ToLower(get("department", "store")),
+			Role: get("role", routines.AnyoneOnShift), Location: get("location", ""), Priority: strings.ToLower(get("priority", "medium")),
+			Cadence: get("how_often", ""), Approval: yes(get("approval", "")),
+		}
+		t.Key = importKey(t.Title)
+		for _, st := range strings.Split(get("steps", ""), "|") {
+			if st = strings.TrimSpace(st); st != "" {
+				t.Steps = append(t.Steps, st)
+			}
+		}
+		var errs []error
+		if d := get("due_minutes", ""); d != "" {
+			if t.DueMinutes, err = strconv.Atoi(d); err != nil || t.DueMinutes < 1 {
+				errs = append(errs, errors.New("due_minutes must be a whole number"))
+			}
+		}
+		if t.Proof, err = parseProof(get("proof", "")); err != nil {
+			errs = append(errs, err)
+		}
+		if first, dup := seen[t.Key]; dup {
+			errs = append(errs, fmt.Errorf("same title as row %d", first))
+		}
+		seen[t.Key] = row
+		if err := errors.Join(append(errs, t.Validate())...); err != nil {
+			bad = append(bad, fmt.Sprintf("Row %d: %s.", row, strings.ReplaceAll(err.Error(), "\n", "; ")))
+		}
+		out = append(out, t)
+	}
+	if len(bad) > 0 {
+		more := ""
+		if len(bad) > 10 {
+			more = fmt.Sprintf(" And %d more rows.", len(bad)-10)
+			bad = bad[:10]
+		}
+		return nil, RoutineError("Nothing was imported. " + strings.Join(bad, " ") + more)
+	}
+	if len(out) == 0 {
+		return nil, RoutineError("The file has no rows under its header.")
+	}
+	return out, nil
+}
+
+func yes(s string) bool {
+	return slices.Contains([]string{"yes", "y", "true", "1"}, strings.ToLower(s))
+}
+
+func categoryKey(s string) string {
+	for _, c := range routines.Categories {
+		if strings.EqualFold(c.Name, s) {
+			return c.Key
+		}
+	}
+	return strings.ReplaceAll(strings.ToLower(s), " ", "_")
+}
+
+// importKey keeps an imported row apart from the library and lets the same
+// sheet be imported twice without doubling anything.
+func importKey(title string) string {
+	k := []rune("own:" + strings.ToLower(title))
+	return string(k[:min(len(k), 60)])
+}
+
+// parseProof reads "kind:label" or "kind:label:lowest:highest", | between.
+func parseProof(s string) ([]routines.Proof, error) {
+	var out []routines.Proof
+	for _, part := range strings.Split(s, "|") {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		f := strings.Split(part, ":")
+		if len(f) != 2 && len(f) != 4 {
+			return nil, fmt.Errorf("proof %q should look like photo:Clean sink or temperature:Walk-in:-:41", strings.TrimSpace(part))
+		}
+		p := routines.Proof{Kind: strings.ToLower(strings.TrimSpace(f[0])), Label: strings.TrimSpace(f[1])}
+		if len(f) == 4 {
+			for i, dst := range []**float64{&p.Min, &p.Max} {
+				v := strings.TrimSpace(f[i+2])
+				if v == "" || v == "-" {
+					continue
+				}
+				n, err := strconv.ParseFloat(v, 64)
+				if err != nil {
+					return nil, fmt.Errorf("%q is not a number", v)
+				}
+				*dst = &n
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Approve turns the drafts on. Only the owner can, and only once the facts
+// the drafts depend on are known.
+func (s *RoutineService) Approve(ctx context.Context, acct domain.Account) (int, error) {
+	if acct.Workspace == nil {
+		return 0, ErrNoWorkspace
+	}
+	if acct.Role != domain.RoleOwner || acct.IsStore() {
+		return 0, ErrOwnerApproves
+	}
+	setup, err := s.Setup(ctx, acct)
+	if err != nil {
+		return 0, err
+	}
+	if len(setup.Missing) > 0 {
+		return 0, RoutineError("Before you turn these on: " + errors.Join(setup.Missing...).Error() + ".")
+	}
+	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, s.now())
+	if err == nil && n == 0 {
+		err = ErrNothingToApprove
+	}
+	return n, err
+}
+
+// DiscardDrafts drops what is waiting for approval.
+func (s *RoutineService) DiscardDrafts(ctx context.Context, acct domain.Account) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	return s.repo.DiscardDrafts(ctx, acct.Workspace.ID)
+}
+
+// SetStatus pauses, resumes or removes one routine.
+func (s *RoutineService) SetStatus(ctx context.Context, acct domain.Account, id int, status string) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	if !slices.Contains([]string{domain.RoutineActive, domain.RoutinePaused, domain.RoutineRemoved}, status) {
+		return ErrInvalidInput
+	}
+	if status == domain.RoutineActive {
+		r, err := s.Routine(ctx, acct, id)
+		if err != nil {
+			return err
+		}
+		set, err := s.repo.Settings(ctx, acct.Workspace.ID)
+		if err != nil {
+			return err
+		}
+		if c, err := routines.ParseCadence(r.Cadence); err != nil {
+			return err
+		} else if m := c.Missing(set); m != nil {
+			return RoutineError("Before you turn this on: " + m.Error() + ".")
+		}
+	}
+	return routineMissing(s.repo.SetStatus(ctx, acct.Workspace.ID, id, status, s.now()))
+}
+
+func routineMissing(err error) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrRoutineMissing
+	}
+	return err
+}
+
+// Routine returns one routine for editing.
+func (s *RoutineService) Routine(ctx context.Context, acct domain.Account, id int) (domain.Routine, error) {
+	if err := manager(acct); err != nil {
+		return domain.Routine{}, err
+	}
+	r, err := s.repo.Get(ctx, acct.Workspace.ID, id)
+	return r, routineMissing(err)
+}
+
+// Update saves an owner's or admin's changes to one routine.
+func (s *RoutineService) Update(ctx context.Context, acct domain.Account, r domain.Routine) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	r.WorkspaceID = acct.Workspace.ID
+	c, err := routines.ParseCadence(r.Cadence)
+	if err != nil {
+		return RoutineError(sentenceOf(err))
+	}
+	r.Cadence = c.String()
+	if r.DueMinutes == 0 {
+		r.DueMinutes = int(c.DefaultDue().Minutes())
+	}
+	if err := r.Validate(); err != nil {
+		return RoutineError(sentenceOf(err))
+	}
+	if r.Status == domain.RoutineActive {
+		set, err := s.repo.Settings(ctx, r.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if m := c.Missing(set); m != nil {
+			return RoutineError("Before you save this timing: " + m.Error() + ".")
+		}
+	}
+	return routineMissing(s.repo.Update(ctx, r, s.now()))
+}
+
+func sentenceOf(err error) string {
+	m := strings.ReplaceAll(err.Error(), "\n", "; ")
+	r, n := utf8.DecodeRuneInString(m)
+	return strings.ToUpper(string(r)) + m[n:] + "."
+}
+
+// viewer decides which open rounds a person sees and may finish.
+type viewer struct {
+	manages, onShift bool
+	staffID          int
+	titles           map[int]string
+}
+
+func (v viewer) may(r domain.Round) bool {
+	switch {
+	case v.manages:
+		return true
+	case v.staffID == 0:
+		return false
+	case r.StaffID != 0:
+		return r.StaffID == v.staffID
+	case holds(v.titles[v.staffID], r.Role):
+		return v.onShift
+	case management(r.Role):
+		return false
+	case r.Role == routines.AnyoneOnShift || !held(v.titles, r.Role):
+		return v.onShift
+	}
+	return false
+}
+
+func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewer, error) {
+	v := viewer{manages: acct.CanManageTeam()}
+	if acct.Workspace == nil {
+		return v, ErrNoWorkspace
+	}
+	var err error
+	if v.staffID, err = s.tasks.MyStaffID(ctx, acct); err != nil || v.manages {
+		return v, err
+	}
+	on, err := s.repo.OnShift(ctx, acct.Workspace.ID, s.now())
+	if err != nil {
+		return v, err
+	}
+	v.onShift = on[v.staffID]
+	v.titles, err = s.repo.JobTitles(ctx, acct.Workspace.ID)
+	return v, err
+}
+
+// Mine lists the open rounds this person should see now.
+func (s *RoutineService) Mine(ctx context.Context, acct domain.Account) ([]domain.Round, error) {
+	v, err := s.viewer(ctx, acct)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.repo.Open(ctx, acct.Workspace.ID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(r domain.Round) bool { return !v.may(r) }), nil
+}
+
+// Waiting lists rounds an owner or admin has to check.
+func (s *RoutineService) Waiting(ctx context.Context, acct domain.Account) ([]domain.Round, error) {
+	if err := manager(acct); err != nil {
+		return nil, err
+	}
+	return s.repo.Waiting(ctx, acct.Workspace.ID)
+}
+
+// Round returns one round to someone who may see it.
+func (s *RoutineService) Round(ctx context.Context, acct domain.Account, id int) (domain.Round, error) {
+	v, err := s.viewer(ctx, acct)
+	if err != nil {
+		return domain.Round{}, err
+	}
+	r, err := s.repo.Round(ctx, acct.Workspace.ID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return r, ErrRoundMissing
+	}
+	if err != nil {
+		return r, err
+	}
+	if !v.may(r) && (r.DoneByStaff == 0 || r.DoneByStaff != v.staffID) {
+		return domain.Round{}, ErrRoundNotYours
+	}
+	return r, nil
+}
+
+// Photo returns a round's photo to someone who may see the round.
+func (s *RoutineService) Photo(ctx context.Context, acct domain.Account, id int) (string, []byte, time.Time, error) {
+	if _, err := s.Round(ctx, acct, id); err != nil {
+		return "", nil, time.Time{}, err
+	}
+	ct, data, at, err := s.repo.Photo(ctx, acct.Workspace.ID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		err = ErrRoundMissing
+	}
+	return ct, data, at, err
+}
+
+// RoundInput is what a person typed on a round. Values line up with the
+// round's proof; a photo's value is ignored.
+type RoundInput struct {
+	Values []string
+	Photo  []byte
+	Note   string
+	// Broken, if set, says what needs repair and opens a repair task.
+	Broken string
+}
+
+// Finish records a round. Every piece of proof is required: without it the
+// round stays open. A reading outside its limits is saved and flagged.
+func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int, in RoundInput) (domain.Round, error) {
+	r, err := s.Round(ctx, acct, id)
+	if err != nil {
+		return r, err
+	}
+	f := repository.Finish{At: s.now(), UserID: acct.User.ID, Name: actorName(acct), Note: strings.TrimSpace(in.Note)}
+	if f.StaffID, err = s.tasks.MyStaffID(ctx, acct); err != nil {
+		return r, err
+	}
+	in.Broken = strings.Join(strings.Fields(in.Broken), " ")
+	if utf8.RuneCountInString(f.Note) > 1000 || utf8.RuneCountInString(in.Broken) > 1000 {
+		return r, RoutineError("Keep each note under 1,000 characters.")
+	}
+	for i, p := range r.Proof {
+		v := ""
+		if i < len(in.Values) {
+			v = strings.TrimSpace(in.Values[i])
+		}
+		rd := domain.Reading{Label: p.Label, Kind: p.Kind}
+		switch p.Kind {
+		case routines.ProofPhoto:
+			if len(in.Photo) == 0 {
+				if r.HasPhoto { // sent back: the earlier photo still counts
+					continue
+				}
+				return r, RoutineError("Add a photo: " + p.Label + ".")
+			}
+			m, err := CheckUpload(in.Photo)
+			var me *MediaError
+			if errors.As(err, &me) {
+				return r, RoutineError(me.Msg)
+			}
+			if err != nil {
+				return r, err
+			}
+			if m.Kind != domain.MediaPhoto {
+				return r, RoutineError("Add a photo, not a video: " + p.Label + ".")
+			}
+			f.Photo, f.PhotoType = m.Data, m.ContentType
+			continue
+		case routines.ProofNote:
+			if v == "" || utf8.RuneCountInString(v) > 1000 {
+				return r, RoutineError("Write a note: " + p.Label + ".")
+			}
+			rd.Text = v
+		default:
+			n, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimPrefix(v, "$"), ",", ""), 64)
+			if err != nil || math.IsNaN(n) || math.Abs(n) > 1e9 {
+				return r, RoutineError("Enter a number: " + p.Label + ".")
+			}
+			rd.Value, rd.Out = &n, p.OutOfRange(n)
+			f.OutOfRange = f.OutOfRange || rd.Out
+		}
+		f.Readings = append(f.Readings, rd)
+	}
+	if in.Broken != "" {
+		f.Repair = repairTask(r, in.Broken, config.BusinessLocation(ctx, s.loc))
+	}
+	switch err := s.repo.Done(ctx, acct.Workspace.ID, id, f); {
+	case errors.Is(err, repository.ErrAlreadyDone):
+		return r, ErrRoundClosed
+	case errors.Is(err, repository.ErrNotFound):
+		return r, ErrRoundMissing
+	case err != nil:
+		return r, err
+	}
+	return s.repo.Round(ctx, acct.Workspace.ID, id)
+}
+
+func repairTask(r domain.Round, what string, loc *time.Location) *domain.Task {
+	where := r.Location
+	if where == "" {
+		where = "the business"
+	}
+	title := []rune("Repair: " + r.Title)
+	return &domain.Task{
+		Title:    string(title[:min(len(title), TaskTitleMax)]),
+		Notes:    what + "\n\nWhere: " + where + ". Found on the round due " + r.OccursAt.In(loc).Format("Jan 2, 3:04 PM") + ".",
+		Priority: r.Priority,
+	}
+}
+
+// Report starts the routines for something that just happened. A broken
+// piece of equipment also opens its repair at once, so it waits for nobody.
+func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event, what, token string) (int, error) {
+	if acct.Workspace == nil {
+		return 0, ErrNoWorkspace
+	}
+	what = strings.TrimSpace(what)
+	if what == "" || utf8.RuneCountInString(what) > 1000 {
+		return 0, ErrReportText
+	}
+	if !slices.Contains(routines.Events, event) || len(token) < 16 || len(token) > 64 {
+		return 0, ErrInvalidInput
+	}
+	ids, err := s.repo.Report(ctx, acct.Workspace.ID, event, what, token, s.now())
+	switch {
+	case errors.Is(err, repository.ErrAlreadyDone):
+		return 0, nil // the same tap twice
+	case errors.Is(err, repository.ErrNotFound):
+		return 0, ErrNoEventRoutine
+	case err != nil:
+		return 0, err
+	}
+	if event == "equipment_failure" {
+		r, err := s.repo.Round(ctx, acct.Workspace.ID, ids[0])
+		if err != nil {
+			return 0, err
+		}
+		if err := s.repo.OpenRepair(ctx, r, *repairTask(r, what, config.BusinessLocation(ctx, s.loc)), acct.User.ID, actorName(acct)); err != nil {
+			return 0, err
+		}
+	}
+	return ids[0], nil
+}
+
+// Check approves a submitted round, or sends it back saying what to fix.
+func (s *RoutineService) Check(ctx context.Context, acct domain.Account, id int, ok bool, note string) error {
+	if err := manager(acct); err != nil {
+		return err
+	}
+	note = strings.TrimSpace(note)
+	if !ok && note == "" || utf8.RuneCountInString(note) > 500 {
+		return RoutineError("Say what needs fixing, in up to 500 characters.")
+	}
+	err := s.repo.Check(ctx, acct.Workspace.ID, id, ok, note, actorName(acct), s.now())
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrRoundMissing
+	}
+	return err
+}
+
+// RoutineRanges are the periods a report covers.
+var RoutineRanges = []string{"shift", "day", "week", "month"}
+
+// RoutineReport is one period: a shift handover or an owner's summary.
+type RoutineReport struct {
+	Range    string
+	From, To time.Time
+	// Every round that came due falls in exactly one of these.
+	Done, Late, Waiting, Missed, Open int
+	Attention                         []domain.Round // out of range, critical and missed, or with a repair
+	StillOpen                         []domain.Round // carried into the next shift, from any time
+	People                            []domain.RoundPerson
+}
+
+// Total is how many rounds came due.
+func (r RoutineReport) Total() int { return r.Done + r.Late + r.Waiting + r.Missed + r.Open }
+
+// Summary reports the current shift, or the last day, week or month up to
+// now, in business time.
+func (s *RoutineService) Summary(ctx context.Context, acct domain.Account, rng string) (RoutineReport, error) {
+	rep := RoutineReport{Range: rng}
+	if err := manager(acct); err != nil {
+		return rep, err
+	}
+	loc := config.BusinessLocation(ctx, s.loc)
+	now := s.now()
+	rep.To = now
+	switch rng {
+	case "week":
+		rep.From = config.BusinessDayStart(config.BusinessDate(now, loc).AddDate(0, 0, -6), loc)
+	case "month":
+		rep.From = config.BusinessDayStart(config.BusinessDate(now, loc).AddDate(0, -1, 1), loc)
+	case "day":
+		rep.From = now.Add(-24 * time.Hour)
+	default:
+		rep.Range, rep.From = "shift", now.Add(-8*time.Hour)
+		set, err := s.repo.Settings(ctx, acct.Workspace.ID)
+		if err != nil {
+			return rep, err
+		}
+		if t, ok := (routines.Cadence{Unit: routines.ShiftStart, Every: 1}).Latest(now.AddDate(0, 0, -2), now, loc, set); ok {
+			rep.From = t
+		}
+	}
+	list, err := s.repo.Between(ctx, acct.Workspace.ID, rep.From, now.Add(time.Second))
+	if err != nil {
+		return rep, err
+	}
+	hours, err := s.repo.HoursBetween(ctx, acct.Workspace.ID, rep.From, now)
+	if err != nil {
+		return rep, err
+	}
+	type who struct {
+		staff int
+		name  string
+	}
+	people := map[who]*domain.RoundPerson{}
+	for _, r := range list {
+		switch {
+		case r.Status == domain.RoundMissed:
+			rep.Missed++
+		case r.Status == domain.RoundOpen:
+			rep.Open++
+		case r.Status == domain.RoundSubmitted:
+			rep.Waiting++
+		case r.Late(now):
+			rep.Late++
+		default:
+			rep.Done++
+		}
+		if r.OutOfRange || r.TaskID != 0 || r.Status == domain.RoundMissed && r.Priority == "critical" {
+			rep.Attention = append(rep.Attention, r)
+		}
+		if r.DoneAt == nil {
+			continue
+		}
+		k := who{r.DoneByStaff, ""}
+		if r.DoneByStaff == 0 {
+			k.name = r.DoneByName
+		}
+		if people[k] == nil {
+			people[k] = &domain.RoundPerson{Name: r.DoneByName, Hours: hours[r.DoneByStaff]}
+		}
+		people[k].Done++
+		if r.Late(now) {
+			people[k].Late++
+		}
+	}
+	for _, p := range people {
+		rep.People = append(rep.People, *p)
+	}
+	slices.SortFunc(rep.People, func(a, b domain.RoundPerson) int { return strings.Compare(a.Name, b.Name) })
+	rep.StillOpen, err = s.repo.Open(ctx, acct.Workspace.ID)
+	return rep, err
+}
+
+// Events lists what this business has a running routine for.
+func (s *RoutineService) Events(ctx context.Context, acct domain.Account) ([]string, error) {
+	if acct.Workspace == nil {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.Events(ctx, acct.Workspace.ID)
+}

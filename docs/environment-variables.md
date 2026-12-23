@@ -72,6 +72,7 @@ The deployment files set only `BASE_URL` (`fly.toml`) and `APP_ENV` and `BASE_UR
 | `STORE_PIN_KEY` | `cmd/myapp/main.go:1324` | HMAC key for store-device staff PINs; 32 or more characters | PINs are off (a fixed built-in key is used in development only) | yes |
 | `PICKUP_UNATTENDED_MINUTES` | `internal/domain/pickup_unattended.go:32` | Minutes a new pickup order may wait before it counts as unattended, 1 to 1440 | `10`; an invalid value also gives `10` | no |
 | `PICKUP_EXPIRY_DISABLED` | `internal/pickupexpiry/pickupexpiry.go:26` | `true` turns off automatic cancelling of unaccepted pickup orders; restart to apply ([production-configuration.md](production-configuration.md)) | Worker runs | no |
+| `ROUTINES_DISABLED` | `cmd/myapp/main.go` | `true` stops the worker that makes routine rounds and emails late critical ones; restart to apply ([routines.md](routines.md)) | Worker runs | no |
 
 ## Billing
 

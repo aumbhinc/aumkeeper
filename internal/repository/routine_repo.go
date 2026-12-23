@@ -1,0 +1,602 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/routines"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// RoutineRepository stores routines and their rounds (#1405). Every
+// method that takes a workspace sees only that workspace's rows.
+type RoutineRepository struct{ repos *Repositories }
+
+func NewRoutineRepository(r *Repositories) *RoutineRepository { return &RoutineRepository{repos: r} }
+
+// Settings returns the business's shift times and kitchen hours.
+func (r *RoutineRepository) Settings(ctx context.Context, ws int) (routines.Settings, error) {
+	var s routines.Settings
+	var from, to *int
+	err := r.repos.DB.QueryRow(ctx, `SELECT shift_starts, kitchen_from, kitchen_to FROM routine_settings WHERE workspace_id = $1`, ws).
+		Scan(&s.ShiftStarts, &from, &to)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, nil
+	}
+	if err != nil {
+		return s, fmt.Errorf("routine settings: %w", err)
+	}
+	if from != nil && to != nil {
+		s.Kitchen = &routines.Window{From: *from, To: *to}
+	}
+	return s, nil
+}
+
+// SaveSettings replaces them. Every running routine starts again from now,
+// so new shift times never make rounds for hours already past.
+func (r *RoutineRepository) SaveSettings(ctx context.Context, ws int, s routines.Settings, now time.Time) error {
+	var from, to any
+	if s.Kitchen != nil {
+		from, to = s.Kitchen.From, s.Kitchen.To
+	}
+	starts := s.ShiftStarts
+	if starts == nil {
+		starts = []int{}
+	}
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO routine_settings (workspace_id, shift_starts, kitchen_from, kitchen_to) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (workspace_id) DO UPDATE SET shift_starts = EXCLUDED.shift_starts,
+			    kitchen_from = EXCLUDED.kitchen_from, kitchen_to = EXCLUDED.kitchen_to, updated_at = NOW()`,
+			ws, starts, from, to); err != nil {
+			return fmt.Errorf("save routine settings: %w", err)
+		}
+		_, err := tx.Exec(ctx, `UPDATE routines SET made_until = $2 WHERE workspace_id = $1 AND status = 'active'`, ws, now)
+		return err
+	})
+}
+
+// Stage adds templates as drafts and says how many were new. One the
+// business already has, in any state but removed, is left as it is.
+func (r *RoutineRepository) Stage(ctx context.Context, ws, userID int, list []routines.Template) (int, error) {
+	added := 0
+	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		for _, t := range list {
+			steps, proof, err := encode(t)
+			if err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `
+				INSERT INTO routines (workspace_id, key, title, category, department, role, location, priority, cadence,
+				    due_minutes, steps, proof, approval, source, confirm, starts_paused, created_by)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+				ON CONFLICT (workspace_id, key) WHERE status <> 'removed' DO NOTHING`,
+				ws, t.Key, t.Title, t.Category, t.Department, t.Role, t.Location, t.Priority, t.Cadence,
+				int(t.Due().Minutes()), steps, proof, t.Approval, t.Source, t.Confirm, t.Off, nullIfZero(userID))
+			if err != nil {
+				return fmt.Errorf("stage %s: %w", t.Key, err)
+			}
+			added += int(tag.RowsAffected())
+		}
+		return nil
+	})
+	return added, err
+}
+
+func encode(t routines.Template) (steps, proof []byte, err error) {
+	if steps, err = json.Marshal(t.Steps); err != nil {
+		return nil, nil, err
+	}
+	p := t.Proof
+	if p == nil {
+		p = []routines.Proof{}
+	}
+	proof, err = json.Marshal(p)
+	return steps, proof, err
+}
+
+const routineColumns = `r.id, r.workspace_id, r.key, r.title, r.category, r.department, r.role, COALESCE(r.staff_id, 0),
+	COALESCE(trim(s.first_name || ' ' || s.last_name), ''), r.location, r.priority, r.cadence, r.due_minutes, r.steps, r.proof,
+	r.approval, r.source, r.confirm, r.status, r.starts_paused, COALESCE(r.made_until, 'epoch')`
+
+func scanRoutine(row pgx.Row) (domain.Routine, error) {
+	var x domain.Routine
+	var steps, proof []byte
+	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.Key, &x.Title, &x.Category, &x.Department, &x.Role, &x.StaffID, &x.StaffName,
+		&x.Location, &x.Priority, &x.Cadence, &x.DueMinutes, &steps, &proof, &x.Approval, &x.Source, &x.Confirm,
+		&x.Status, &x.StartsPaused, &x.MadeUntil); err != nil {
+		return x, err
+	}
+	if err := json.Unmarshal(steps, &x.Steps); err != nil {
+		return x, err
+	}
+	return x, json.Unmarshal(proof, &x.Proof)
+}
+
+// List returns every routine that is not removed.
+func (r *RoutineRepository) List(ctx context.Context, ws int) ([]domain.Routine, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT `+routineColumns+` FROM routines r LEFT JOIN staff s ON s.id = r.staff_id
+		WHERE r.workspace_id = $1 AND r.status <> 'removed' ORDER BY r.id`, ws)
+	if err != nil {
+		return nil, fmt.Errorf("list routines: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Routine, error) { return scanRoutine(row) })
+}
+
+// Get returns one routine; ErrNotFound if it is removed or not theirs.
+func (r *RoutineRepository) Get(ctx context.Context, ws, id int) (domain.Routine, error) {
+	x, err := scanRoutine(r.repos.DB.QueryRow(ctx, `
+		SELECT `+routineColumns+` FROM routines r LEFT JOIN staff s ON s.id = r.staff_id
+		WHERE r.workspace_id = $1 AND r.id = $2 AND r.status <> 'removed'`, ws, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return x, ErrNotFound
+	}
+	return x, err
+}
+
+// Update saves an owner's changes. New timing starts from now.
+func (r *RoutineRepository) Update(ctx context.Context, x domain.Routine, now time.Time) error {
+	steps, proof, err := encode(x.Template)
+	if err != nil {
+		return err
+	}
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE routines SET title = $3, role = $4, staff_id = $5, location = $6, priority = $7, due_minutes = $9,
+		    steps = $10, proof = $11, approval = $12, updated_at = NOW(),
+		    made_until = CASE WHEN cadence <> $8 AND made_until IS NOT NULL THEN $13 ELSE made_until END,
+		    cadence = $8
+		WHERE workspace_id = $1 AND id = $2 AND status <> 'removed'
+		  AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM staff WHERE id = $5 AND workspace_id = $1 AND status = 'active'))`,
+		x.WorkspaceID, x.ID, x.Title, x.Role, nullIfZero(x.StaffID), x.Location, x.Priority, x.Cadence, x.DueMinutes,
+		steps, proof, x.Approval, now)
+	if err != nil {
+		return fmt.Errorf("update routine: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Approve turns every draft on, or to paused when it was offered that way.
+func (r *RoutineRepository) Approve(ctx context.Context, ws, userID int, now time.Time) (int, error) {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE routines SET status = CASE WHEN starts_paused THEN 'paused' ELSE 'active' END,
+		    approved_by = $2, approved_at = $3, made_until = $3, updated_at = NOW()
+		WHERE workspace_id = $1 AND status = 'draft'`, ws, nullIfZero(userID), now)
+	if err != nil {
+		return 0, fmt.Errorf("approve routines: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// DiscardDrafts deletes what was staged and never approved.
+func (r *RoutineRepository) DiscardDrafts(ctx context.Context, ws int) error {
+	_, err := r.repos.DB.Exec(ctx, `DELETE FROM routines WHERE workspace_id = $1 AND status = 'draft'`, ws)
+	return err
+}
+
+// SetStatus pauses, resumes or removes a routine. A draft can only be
+// removed or kept off: running it takes Approve. Pausing or removing
+// closes its open rounds; resuming starts from now.
+func (r *RoutineRepository) SetStatus(ctx context.Context, ws, id int, status string, now time.Time) error {
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE routines SET status = $3, made_until = $4, updated_at = NOW()
+			WHERE workspace_id = $1 AND id = $2 AND status <> 'removed'
+			  AND ($3 = 'removed' OR approved_at IS NOT NULL)`, ws, id, status, now)
+		if err != nil {
+			return fmt.Errorf("set routine status: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if status == domain.RoutineActive {
+			return nil
+		}
+		// Not done and not missed: the owner called it off.
+		_, err = tx.Exec(ctx, `DELETE FROM routine_rounds WHERE workspace_id = $1 AND routine_id = $2 AND status = 'open' AND due_at > $3`, ws, id, now)
+		return err
+	})
+}
+
+// RoutineBusiness is a workspace with routines running.
+type RoutineBusiness struct {
+	ID       int
+	Name     string
+	TimeZone string
+}
+
+// Businesses lists workspaces with a running routine.
+func (r *RoutineRepository) Businesses(ctx context.Context) ([]RoutineBusiness, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT w.id, w.name, w.time_zone FROM workspaces w
+		WHERE EXISTS (SELECT 1 FROM routines r WHERE r.workspace_id = w.id AND r.status = 'active') ORDER BY w.id`)
+	if err != nil {
+		return nil, fmt.Errorf("routine businesses: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[RoutineBusiness])
+}
+
+// PassOver records that a round came and went unseen, for example while
+// the app was down. Nothing is made up for it.
+func (r *RoutineRepository) PassOver(ctx context.Context, routineID int, at time.Time) error {
+	_, err := r.repos.DB.Exec(ctx, `UPDATE routines SET made_until = $2 WHERE id = $1 AND status = 'active' AND made_until < $2`, routineID, at)
+	return err
+}
+
+// Make creates the round of x that came due at at and marks that
+// routine's older open rounds missed. It returns false, and changes
+// nothing, when another machine already made it, or the routine was
+// paused, edited or moved on since x was read.
+func (r *RoutineRepository) Make(ctx context.Context, x domain.Routine, at time.Time) (bool, error) {
+	made := false
+	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE routines SET made_until = $2
+			WHERE id = $1 AND status = 'active' AND cadence = $3 AND made_until = $4 AND made_until < $2`,
+			x.ID, at, x.Cadence, x.MadeUntil)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if _, err = insertRound(ctx, tx, x.WorkspaceID, x.ID, at, ""); err != nil {
+			return err
+		}
+		made = true
+		_, err = tx.Exec(ctx, `UPDATE routine_rounds SET status = 'missed' WHERE routine_id = $1 AND status = 'open' AND occurs_at < $2`, x.ID, at)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("make round: %w", err)
+	}
+	return made, nil
+}
+
+func insertRound(ctx context.Context, tx pgx.Tx, ws, routineID int, at time.Time, report string) (int, error) {
+	var id int
+	err := tx.QueryRow(ctx, `
+		INSERT INTO routine_rounds (workspace_id, routine_id, occurs_at, due_at, title, category, department, role, staff_id,
+		    location, priority, steps, proof, approval, report)
+		SELECT workspace_id, id, $3::timestamptz, $3::timestamptz + make_interval(mins => due_minutes), title, category, department, role, staff_id,
+		    location, priority, steps, proof, approval, $4
+		FROM routines WHERE workspace_id = $1 AND id = $2
+		ON CONFLICT (routine_id, occurs_at) DO UPDATE SET routine_id = EXCLUDED.routine_id
+		RETURNING id`, ws, routineID, at, report).Scan(&id)
+	return id, err
+}
+
+// Report starts the running routines that wait for event. The token makes
+// a repeated submit harmless: it returns ErrAlreadyDone. ErrNotFound when
+// no running routine waits for it.
+func (r *RoutineRepository) Report(ctx context.Context, ws int, event, report, token string, at time.Time) ([]int, error) {
+	var ids []int
+	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO routine_reports (workspace_id, token) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ws, token)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrAlreadyDone
+		}
+		rows, err := tx.Query(ctx, `SELECT id FROM routines WHERE workspace_id = $1 AND status = 'active' AND cadence = 'on ' || $2::text ORDER BY id`, ws, event)
+		if err != nil {
+			return err
+		}
+		routineIDs, err := pgx.CollectRows(rows, pgx.RowTo[int])
+		if err != nil {
+			return err
+		}
+		if len(routineIDs) == 0 {
+			return ErrNotFound
+		}
+		for _, id := range routineIDs {
+			round, err := insertRound(ctx, tx, ws, id, at, report)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, round)
+		}
+		return nil
+	})
+	return ids, err
+}
+
+const roundColumns = `d.id, d.workspace_id, d.routine_id, d.occurs_at, d.due_at, d.title, d.category, d.department, d.role,
+	COALESCE(d.staff_id, 0), COALESCE(trim(s.first_name || ' ' || s.last_name), ''), d.location, d.priority, d.steps, d.proof,
+	d.approval, d.report, d.status, d.readings, d.out_of_range, d.note, COALESCE(d.done_by_staff, 0), d.done_by_name, d.done_at,
+	d.checked_by_name, d.check_note, COALESCE(d.task_id, 0), EXISTS (SELECT 1 FROM routine_photos p WHERE p.round_id = d.id)`
+
+const roundFrom = ` FROM routine_rounds d LEFT JOIN staff s ON s.id = d.staff_id `
+
+func scanRound(row pgx.Row) (domain.Round, error) {
+	var x domain.Round
+	var steps, proof, readings []byte
+	if err := row.Scan(&x.ID, &x.WorkspaceID, &x.RoutineID, &x.OccursAt, &x.DueAt, &x.Title, &x.Category, &x.Department, &x.Role,
+		&x.StaffID, &x.StaffName, &x.Location, &x.Priority, &steps, &proof, &x.Approval, &x.Report, &x.Status, &readings,
+		&x.OutOfRange, &x.Note, &x.DoneByStaff, &x.DoneByName, &x.DoneAt, &x.CheckedByName, &x.CheckNote, &x.TaskID, &x.HasPhoto); err != nil {
+		return x, err
+	}
+	return x, errors.Join(json.Unmarshal(steps, &x.Steps), json.Unmarshal(proof, &x.Proof), json.Unmarshal(readings, &x.Readings))
+}
+
+func collectRounds(rows pgx.Rows, err error) ([]domain.Round, error) {
+	if err != nil {
+		return nil, fmt.Errorf("list rounds: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Round, error) { return scanRound(row) })
+}
+
+// Open lists rounds still to do, most urgent first.
+func (r *RoutineRepository) Open(ctx context.Context, ws int) ([]domain.Round, error) {
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+`
+		WHERE d.workspace_id = $1 AND d.status = 'open'
+		ORDER BY d.due_at, array_position(ARRAY['critical','high','medium','low'], d.priority), d.id`, ws))
+}
+
+// Waiting lists rounds an owner or admin has to check.
+func (r *RoutineRepository) Waiting(ctx context.Context, ws int) ([]domain.Round, error) {
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+`
+		WHERE d.workspace_id = $1 AND d.status = 'submitted' ORDER BY d.done_at, d.id LIMIT 100`, ws))
+}
+
+// Between lists rounds that came due in [from, to), oldest first.
+func (r *RoutineRepository) Between(ctx context.Context, ws int, from, to time.Time) ([]domain.Round, error) {
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+`
+		WHERE d.workspace_id = $1 AND d.occurs_at >= $2 AND d.occurs_at < $3 ORDER BY d.occurs_at, d.id`, ws, from, to))
+}
+
+// Round returns one round; ErrNotFound if it is not theirs.
+func (r *RoutineRepository) Round(ctx context.Context, ws, id int) (domain.Round, error) {
+	x, err := scanRound(r.repos.DB.QueryRow(ctx, `SELECT `+roundColumns+roundFrom+` WHERE d.workspace_id = $1 AND d.id = $2`, ws, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return x, ErrNotFound
+	}
+	return x, err
+}
+
+// Photo returns a round's photo; ErrNotFound if it has none.
+func (r *RoutineRepository) Photo(ctx context.Context, ws, id int) (contentType string, data []byte, at time.Time, err error) {
+	err = r.repos.DB.QueryRow(ctx, `SELECT content_type, data, created_at FROM routine_photos WHERE workspace_id = $1 AND round_id = $2`, ws, id).
+		Scan(&contentType, &data, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return contentType, data, at, err
+}
+
+// Finish is what a person recorded for a round.
+type Finish struct {
+	Readings        []domain.Reading
+	OutOfRange      bool
+	Note            string
+	PhotoType       string
+	Photo           []byte
+	StaffID, UserID int
+	Name            string
+	At              time.Time
+	// Repair, if set, becomes a task for the maintenance department.
+	Repair *domain.Task
+}
+
+// Done records a finished round. A missed one is accepted while it is
+// less than an hour past due, so work done on time but sent late is not
+// lost; it stays marked late. ErrAlreadyDone when it is already finished.
+func (r *RoutineRepository) Done(ctx context.Context, ws, id int, f Finish) error {
+	readings, err := json.Marshal(append([]domain.Reading{}, f.Readings...))
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		var routineID int
+		err := tx.QueryRow(ctx, `
+			UPDATE routine_rounds SET status = CASE WHEN approval THEN 'submitted' ELSE 'done' END, readings = $3, out_of_range = $4,
+			    note = $5, done_by_staff = $6, done_by_user = $7, done_by_name = $8, done_at = $9
+			WHERE workspace_id = $1 AND id = $2 AND (status = 'open' OR status = 'missed' AND due_at > $9::timestamptz - interval '1 hour')
+			RETURNING routine_id`,
+			ws, id, readings, f.OutOfRange, f.Note, nullIfZero(f.StaffID), nullIfZero(f.UserID), f.Name, f.At).Scan(&routineID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM routine_rounds WHERE workspace_id = $1 AND id = $2)`, ws, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return ErrAlreadyDone
+			}
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("finish round: %w", err)
+		}
+		if len(f.Photo) > 0 {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO routine_photos (round_id, workspace_id, content_type, data) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (round_id) DO UPDATE SET content_type = EXCLUDED.content_type, data = EXCLUDED.data, created_at = NOW()`,
+				id, ws, f.PhotoType, f.Photo); err != nil {
+				return fmt.Errorf("save round photo: %w", err)
+			}
+		}
+		if f.Repair == nil {
+			return nil
+		}
+		return repair(ctx, tx, ws, id, routineID, f)
+	})
+}
+
+// repair links the round to a repair task. A problem reported again while
+// its repair is open is added there as a comment, not as a second repair.
+func repair(ctx context.Context, tx pgx.Tx, ws, roundID, routineID int, f Finish) error {
+	// One at a time per routine, so two people cannot both open one.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM routines WHERE id = $1 FOR UPDATE`, routineID); err != nil {
+		return err
+	}
+	var task int
+	err := tx.QueryRow(ctx, `
+		SELECT t.id FROM routine_rounds d JOIN tasks t ON t.id = d.task_id
+		WHERE d.workspace_id = $1 AND d.routine_id = $2 AND t.title = $3 AND t.status IN ('todo', 'in_progress', 'submitted')
+		ORDER BY t.id DESC LIMIT 1`, ws, routineID, f.Repair.Title).Scan(&task)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO tasks (workspace_id, title, notes, priority, status, created_by, needs_check)
+			VALUES ($1, $2, $3, $4, 'todo', $5, TRUE) RETURNING id`,
+			ws, f.Repair.Title, f.Repair.Notes, f.Repair.Priority, nullIfZero(f.UserID)).Scan(&task); err != nil {
+			return fmt.Errorf("open repair: %w", err)
+		}
+	case err != nil:
+		return fmt.Errorf("find repair: %w", err)
+	default:
+		body := []rune("Reported again: " + f.Repair.Notes)
+		if _, err := tx.Exec(ctx, `INSERT INTO task_comments (task_id, user_id, author, body) VALUES ($1, $2, $3, $4)`,
+			task, nullIfZero(f.UserID), f.Name, string(body[:min(len(body), 1000)])); err != nil {
+			return fmt.Errorf("add to repair: %w", err)
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE routine_rounds SET task_id = $2 WHERE id = $1`, roundID, task)
+	return err
+}
+
+// Check approves a submitted round or opens it again with a note.
+func (r *RoutineRepository) Check(ctx context.Context, ws, id int, ok bool, note, by string, at time.Time) error {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE routine_rounds SET status = CASE WHEN $3 THEN 'done' ELSE 'open' END,
+		    done_at = CASE WHEN $3 THEN done_at END, check_note = $4, checked_by_name = $5, checked_at = $6
+		WHERE workspace_id = $1 AND id = $2 AND status = 'submitted'`, ws, id, ok, note, by, at)
+	if err != nil {
+		return fmt.Errorf("check round: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// OnShift lists staff who are clocked in, or on a published shift, at at.
+func (r *RoutineRepository) OnShift(ctx context.Context, ws int, at time.Time) (map[int]bool, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT s.id FROM staff s WHERE s.workspace_id = $1 AND s.status = 'active' AND (
+		    EXISTS (SELECT 1 FROM time_entries t WHERE t.staff_id = s.id AND t.clock_out IS NULL)
+		 OR EXISTS (SELECT 1 FROM shifts h WHERE h.staff_id = s.id AND h.workspace_id = $1 AND h.published_at IS NOT NULL
+		            AND h.starts_at <= $2 AND h.ends_at > $2))`, ws, at)
+	if err != nil {
+		return nil, fmt.Errorf("staff on shift: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	out := map[int]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+// JobTitles returns each active staff member's job title.
+func (r *RoutineRepository) JobTitles(ctx context.Context, ws int) (map[int]string, error) {
+	rows, err := r.repos.DB.Query(ctx, `SELECT id, job_role FROM staff WHERE workspace_id = $1 AND status = 'active'`, ws)
+	if err != nil {
+		return nil, fmt.Errorf("job titles: %w", err)
+	}
+	defer rows.Close()
+	out := map[int]string{}
+	for rows.Next() {
+		var id int
+		var role string
+		if err := rows.Scan(&id, &role); err != nil {
+			return nil, err
+		}
+		out[id] = role
+	}
+	return out, rows.Err()
+}
+
+// HoursBetween is how long each person was clocked in during [from, to).
+func (r *RoutineRepository) HoursBetween(ctx context.Context, ws int, from, to time.Time) (map[int]float64, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT t.staff_id, sum(extract(epoch FROM LEAST(COALESCE(t.clock_out, $3), $3) - GREATEST(t.clock_in, $2)))::float8 / 3600
+		FROM time_entries t JOIN staff s ON s.id = t.staff_id
+		WHERE s.workspace_id = $1 AND t.clock_in < $3 AND COALESCE(t.clock_out, $3) > $2 GROUP BY t.staff_id`, ws, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("hours: %w", err)
+	}
+	defer rows.Close()
+	out := map[int]float64{}
+	for rows.Next() {
+		var id int
+		var h float64
+		if err := rows.Scan(&id, &h); err != nil {
+			return nil, err
+		}
+		out[id] = h
+	}
+	return out, rows.Err()
+}
+
+// ClaimAlerts takes the critical rounds that are late or were out of range
+// and have not been emailed. A business gets at most one email per gap.
+func (r *RoutineRepository) ClaimAlerts(ctx context.Context, ws int, now time.Time, gap time.Duration) ([]domain.Round, error) {
+	var ids []int
+	err := pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id FROM routine_rounds
+			WHERE workspace_id = $1 AND priority = 'critical' AND alerted_at IS NULL AND occurs_at > $2::timestamptz - interval '90 days'
+			  AND (status IN ('open', 'missed') AND due_at < $2 AND due_at > $2::timestamptz - interval '12 hours'
+			       OR out_of_range AND done_at > $2::timestamptz - interval '12 hours')
+			ORDER BY due_at LIMIT 100 FOR UPDATE SKIP LOCKED`, ws, now)
+		if err != nil {
+			return err
+		}
+		if ids, err = pgx.CollectRows(rows, pgx.RowTo[int]); err != nil || len(ids) == 0 {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO routine_settings (workspace_id, last_alert_at) VALUES ($1, $2)
+			ON CONFLICT (workspace_id) DO UPDATE SET last_alert_at = EXCLUDED.last_alert_at
+			WHERE routine_settings.last_alert_at IS NULL OR routine_settings.last_alert_at <= $3`, ws, now, now.Add(-gap))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			ids = nil
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE routine_rounds SET alerted_at = $2 WHERE id = ANY($1::bigint[])`, ids, now)
+		return err
+	})
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return collectRounds(r.repos.DB.Query(ctx, `SELECT `+roundColumns+roundFrom+` WHERE d.id = ANY($1::bigint[]) ORDER BY d.due_at, d.id`, ids))
+}
+
+// ReleaseAlerts puts back a claim whose email reached nobody.
+func (r *RoutineRepository) ReleaseAlerts(ctx context.Context, ws int, ids []int) error {
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE routine_rounds SET alerted_at = NULL WHERE workspace_id = $1 AND id = ANY($2::bigint[])`, ws, ids); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE routine_settings SET last_alert_at = NULL WHERE workspace_id = $1`, ws)
+		return err
+	})
+}
+
+// OpenRepair opens, or adds to, the repair for a round that is still open.
+func (r *RoutineRepository) OpenRepair(ctx context.Context, d domain.Round, t domain.Task, userID int, name string) error {
+	return pgx.BeginFunc(ctx, r.repos.DB, func(tx pgx.Tx) error {
+		return repair(ctx, tx, d.WorkspaceID, d.ID, d.RoutineID, Finish{Repair: &t, UserID: userID, Name: name})
+	})
+}
+
+// Events lists the events a running routine waits for.
+func (r *RoutineRepository) Events(ctx context.Context, ws int) ([]string, error) {
+	rows, err := r.repos.DB.Query(ctx, `
+		SELECT DISTINCT substr(cadence, 4) FROM routines
+		WHERE workspace_id = $1 AND status = 'active' AND cadence LIKE 'on %' ORDER BY 1`, ws)
+	if err != nil {
+		return nil, fmt.Errorf("routine events: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
