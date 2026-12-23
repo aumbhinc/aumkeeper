@@ -1,6 +1,9 @@
 package services
 
 import (
+	"context"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -41,5 +44,75 @@ func TestSquareStockSumStopsAtTheLimit(t *testing.T) {
 	}
 	if got := squareStock([]string{"5", "", "7"}, []int{0, 1, 2}); got != "12" {
 		t.Fatalf("ordinary sum = %q", got)
+	}
+}
+
+// #1285 (reopened): the running total was checked only after each
+// addition and a single whole-number cell was not capped, so cells such as
+// 1e9, MaxInt64, MaxInt64 overflowed and wrapped to 999,999,998, which was
+// saved silently. Each cell is now checked before it is added.
+func TestSquareStockNeverWraps(t *testing.T) {
+	maxInt := strconv.Itoa(math.MaxInt64)
+	cases := []struct {
+		name  string
+		cells []string
+	}{
+		{"wraps round", []string{"1000000000", maxInt, maxInt}},
+		{"one huge cell", []string{maxInt}},
+		{"one cell just over", []string{"1000000001"}},
+		{"huge cell after small", []string{"5", maxInt}},
+		{"huge negative cells", []string{strconv.Itoa(math.MinInt64), strconv.Itoa(math.MinInt64)}},
+	}
+	for _, tc := range cases {
+		cols := make([]int, len(tc.cells))
+		for i := range cols {
+			cols[i] = i
+		}
+		got := squareStock(tc.cells, cols)
+		n, err := strconv.Atoi(got)
+		if err == nil && n >= 0 && n <= MaxImportStock {
+			t.Errorf("%s: squareStock = %q, a figure that would be saved", tc.name, got)
+		}
+	}
+	if got := squareStock([]string{"1000000000", "0", ""}, []int{0, 1, 2}); got != "1000000000" {
+		t.Errorf("total at the limit = %q", got)
+	}
+	if got := squareStock([]string{"10", "-3", "1,200"}, []int{0, 1, 2}); got != "1207" {
+		t.Errorf("ordinary total = %q", got)
+	}
+}
+
+// The whole import refuses those rows with the opening stock error and
+// still imports ordinary Square totals.
+func TestSquareImportRejectsOverflowingStock(t *testing.T) {
+	maxInt := strconv.Itoa(math.MaxInt64)
+	src := "Item Name,Variation Name,SKU,Price,Current Quantity [A],Current Quantity [B],Current Quantity [C]\n" +
+		"Wrap,Regular,W1,1.00,1000000000," + maxInt + "," + maxInt + "\n" +
+		"Huge,Regular,W2,1.00," + maxInt + ",,\n" +
+		"Over,Regular,W3,1.00,1000000001,,\n" +
+		"Sum over,Regular,W4,1.00,600000000,600000000,\n" +
+		"Normal,Regular,W5,1.00,12,3,\n" +
+		"At limit,Regular,W6,1.00,999999999,1,0\n"
+	plan, err := NewProductService(&fakeProductRepo{}).PlanImport(context.Background(), 1, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{ImportError, ImportError, ImportError, ImportError, ImportCreate, ImportCreate}
+	if got := outcomes(plan); strings.Join(got, ",") != strings.Join(want, ",") {
+		for i, r := range plan.Rows {
+			t.Logf("row %d %s: %s %s (stock %d)", i, r.Name, r.Outcome, r.Reason, r.product.StockQuantity)
+		}
+		t.Fatalf("outcomes %v, want %v", got, want)
+	}
+	for _, r := range plan.Rows[:4] {
+		if !strings.Contains(r.Reason, "too large") {
+			t.Errorf("%s: reason %q, want the too large error", r.Name, r.Reason)
+		}
+	}
+	if s := plan.Rows[4].product.StockQuantity; s != 15 {
+		t.Errorf("normal stock = %d, want 15", s)
+	}
+	if s := plan.Rows[5].product.StockQuantity; s != MaxImportStock {
+		t.Errorf("stock at the limit = %d", s)
 	}
 }
