@@ -116,11 +116,12 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	data.StaffNotice = map[string]string{
-		"added":     "Staff member added.",
-		"updated":   "Changes saved.",
-		"deleted":   "Staff member deleted.",
-		"clock_in":  "Clocked in.",
-		"clock_out": "Clocked out.",
+		"added":      "Staff member added.",
+		"updated":    "Changes saved.",
+		"list_added": "Your staff list was added.",
+		"deleted":    "Staff member deleted.",
+		"clock_in":   "Clocked in.",
+		"clock_out":  "Clocked out.",
 	}[q.Get("msg")]
 	if n, ok := TaskNotices[q.Get("msg")]; ok {
 		data.StaffNotice = n

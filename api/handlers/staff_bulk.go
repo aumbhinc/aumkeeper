@@ -1,0 +1,142 @@
+package handlers
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/services"
+)
+
+// StaffBulkHandler adds many staff at once (/staffs/import): paste names or
+// choose a CSV, check the list, then add it. It sends no invitations.
+type StaffBulkHandler struct {
+	Renderer *render.Renderer
+	Service  *services.StaffService
+}
+
+func NewStaffBulkHandler(r *render.Renderer, s *services.StaffService) *StaffBulkHandler {
+	return &StaffBulkHandler{Renderer: r, Service: s}
+}
+
+func (h *StaffBulkHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if acct, ok := AccountFrom(r.Context()); !ok || !acct.CanManageTeam() {
+		http.Error(w, "Only an owner or administrator can add a staff list.", http.StatusForbidden)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet || r.Method == http.MethodHead:
+		h.show(w, r, http.StatusOK, render.StaffBulkView{})
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/commit"):
+		h.commit(w, r)
+	case r.Method == http.MethodPost:
+		h.check(w, r)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *StaffBulkHandler) show(w http.ResponseWriter, r *http.Request, status int, v render.StaffBulkView) {
+	h.Renderer.RenderStatus(w, status, "staffbulk", &render.RenderData{
+		Title: "Add several staff", Page: "staffs", Account: accountFor(r), StaffBulk: v,
+	})
+}
+
+// staffList reads the chosen file, or the pasted text when there is none.
+func staffList(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	const limit = services.MaxStaffListBytes
+	r.Body = http.MaxBytesReader(w, r.Body, 4*limit)
+	if err := r.ParseMultipartForm(4 * limit); err != nil {
+		return nil, err
+	}
+	if f, _, err := r.FormFile("file"); err == nil {
+		defer f.Close()
+		if data, err := io.ReadAll(io.LimitReader(f, limit+1)); err != nil || len(data) > 0 {
+			return data, err
+		}
+	}
+	return []byte(r.PostFormValue("list")), nil
+}
+
+func (h *StaffBulkHandler) check(w http.ResponseWriter, r *http.Request) {
+	list, err := staffList(w, r)
+	if err != nil {
+		h.show(w, r, http.StatusBadRequest, render.StaffBulkView{Problem: "The list could not be read. Add up to 200 people at a time."})
+		return
+	}
+	plan, err := h.Service.PlanStaffList(r.Context(), workspaceID(r), list)
+	if err != nil {
+		h.fail(w, r, list, err)
+		return
+	}
+	v := render.StaffBulkView{
+		Checking: true, List: string(list), FormKey: newFormToken(),
+		Add: plan.Add, Skip: plan.Skip, Fix: plan.Fix, Rows: staffBulkRows(plan.Lines),
+	}
+	h.show(w, r, http.StatusOK, v)
+}
+
+func (h *StaffBulkHandler) commit(w http.ResponseWriter, r *http.Request) {
+	list, err := staffList(w, r)
+	if err != nil {
+		h.show(w, r, http.StatusBadRequest, render.StaffBulkView{Problem: "The list could not be read. Check it again."})
+		return
+	}
+	res, err := h.Service.AddStaffList(r.Context(), workspaceID(r), list, staffFormKey(r))
+	if err != nil {
+		h.fail(w, r, list, err)
+		return
+	}
+	log.Printf("✅ Staff list: %d added, %d refused", res.Added, len(res.Failed))
+	if len(res.Failed) > 0 {
+		h.show(w, r, http.StatusUnprocessableEntity, render.StaffBulkView{
+			Checking: true, Problem: "Some lines could not be saved.", Added: res.Added,
+			Fix: len(res.Failed), Rows: staffBulkRows(res.Failed),
+		})
+		return
+	}
+	http.Redirect(w, r, "/staffs?msg=list_added", http.StatusSeeOther)
+}
+
+// fail shows the list again, so nothing typed is lost.
+func (h *StaffBulkHandler) fail(w http.ResponseWriter, r *http.Request, list []byte, err error) {
+	if errors.Is(err, services.ErrStaffList) {
+		v := render.StaffBulkView{Problem: err.Error()}
+		if len(list) <= services.MaxStaffListBytes {
+			v.List = strings.ToValidUTF8(string(list), "")
+		}
+		h.show(w, r, http.StatusUnprocessableEntity, v)
+		return
+	}
+	log.Println("❌ staff list error:", err)
+	h.show(w, r, http.StatusInternalServerError, render.StaffBulkView{
+		Problem: "Something went wrong, and some people may not have been added. Check the list again: anyone already added is skipped.",
+		List:    string(list),
+	})
+}
+
+func staffBulkRows(lines []services.StaffLine) []render.StaffBulkRow {
+	label := map[string]string{
+		services.StaffLineAdd: "Will add", services.StaffLineSkip: "Skipped", services.StaffLineFix: "Fix this line",
+	}
+	out := make([]render.StaffBulkRow, 0, len(lines))
+	for _, l := range lines {
+		var details []string
+		for _, d := range []string{l.Staff.Role, l.Staff.PhoneNumber, l.Staff.Email} {
+			if d != "" {
+				details = append(details, d)
+			}
+		}
+		out = append(out, render.StaffBulkRow{
+			Line: l.Line, Name: strings.TrimSpace(fmt.Sprintf("%s %s", l.Staff.FirstName, l.Staff.LastName)),
+			Details: strings.Join(details, " · "), Label: label[l.Outcome], Reason: l.Reason,
+		})
+	}
+	return out
+}

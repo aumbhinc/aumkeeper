@@ -37,7 +37,8 @@
             {{ else }}
             <h1>Add staff</h1>
             <p>
-                A name is enough. Add the rest when you have it.
+                A name is enough. Add the rest when you have it.{{ if .StaffForm.CanPay }}
+                <a href="/staffs/import">Add several people at once</a>{{ end }}
             </p>
             {{ end }}
         </div>
