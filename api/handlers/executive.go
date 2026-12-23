@@ -145,6 +145,16 @@ func fillExecutive(v *render.ExecutiveView, s domain.ExecutiveSummary) {
 	v.Orders, v.Sales = s.Orders, s.Sales
 	v.SalesTax, v.GrossProfit, v.GrossProfitKnown = s.SalesTax, s.GrossProfit, s.GrossProfitKnown
 	v.MissingSalesCosts, v.MissingReturnCosts = s.MissingSalesCosts, s.MissingReturnCosts
+	if !s.GrossProfitKnown {
+		for _, m := range s.MissingCostProducts {
+			row := render.MissingCostRow{Name: m.Name, Lines: m.Lines, CostNow: m.CostNow}
+			if m.ProductID > 0 {
+				row.URL = "/products/" + strconv.Itoa(m.ProductID) + "#cost"
+			}
+			v.MissingCost = append(v.MissingCost, row)
+		}
+		v.MissingCostMore = s.MissingCostMore
+	}
 	v.Invoiced, v.Collected = s.Invoiced, s.Collected
 	v.Outstanding, v.Overdue, v.OverdueCount = s.Outstanding, s.Overdue, s.OverdueCount
 	v.StaffHours = strconv.FormatFloat(math.Round(s.StaffHours*10)/10, 'f', 1, 64)

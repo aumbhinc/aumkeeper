@@ -352,6 +352,15 @@ type LedgerForm struct {
 }
 
 // ExecutiveView is everything the executive report renders.
+// MissingCostRow is one product on the executive report whose sales in the
+// range have no recorded cost. URL is empty for lines with no catalog product.
+type MissingCostRow struct {
+	Name    string
+	URL     string
+	Lines   int64
+	CostNow bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
@@ -370,12 +379,16 @@ type ExecutiveView struct {
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
-	HasNegativeDays    bool
-	Invoiced           float64
-	Collected          float64
-	Outstanding        float64
-	Overdue            float64
-	OverdueCount       int
+	// MissingCost names the products whose sales lack a cost, when gross
+	// profit is unavailable (#1294).
+	MissingCost     []MissingCostRow
+	MissingCostMore bool
+	HasNegativeDays bool
+	Invoiced        float64
+	Collected       float64
+	Outstanding     float64
+	Overdue         float64
+	OverdueCount    int
 
 	Days []DayBar
 	// AxisStart / AxisEnd label the chart's first and last day.
@@ -651,6 +664,8 @@ type FirstSaleTourView struct {
 	Next    int
 	Done    int
 	Percent int
+	// Menu is set for restaurants: steps and notes use menu words (#1296).
+	Menu bool
 
 	SkipPath, ResumePath, PracticePath, ReportPath string
 }

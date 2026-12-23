@@ -202,4 +202,14 @@ func TestFirstSaleTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	lacks("older business", view(carol), title, "Skip for now")
+
+	// #1296: a restaurant's new owner sees the same steps in menu words, and
+	// Bob's retail business keeps the retail words.
+	dina := newAccount(t, ctx, pool, "dina@example.com")
+	dina.Role = domain.RoleOwner
+	dina.Workspace.Industry = services.IndustryRestaurant
+	body = view(dina)
+	has("restaurant owner", body, title, "0 of 3", "Add your first menu item", "how many you can make today", "Ring up an order", `href="/addproduct?next=order"`)
+	lacks("restaurant owner", body, "Add your first product")
+	has("retail owner", view(bob), "Add your first product")
 }
