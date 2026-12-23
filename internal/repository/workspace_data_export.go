@@ -11,9 +11,6 @@ import (
 // exportOmitted with the reason; TestEveryBusinessTableIsExportedOrOmitted
 // fails on one that is in neither. This file has no database code.
 
-// ExportTable is one CSV file in a business's data export (#62).
-type ExportTable = export.Table
-
 // exportQuery reads one CSV file for one workspace ($1). Every column is
 // cast to text so the CSV shows exactly what's stored; "expression AS name"
 // names a computed column. The first table after FROM is the one the file
@@ -220,8 +217,6 @@ var exportQueries = []exportQuery{
 		"FROM product_codes WHERE workspace_id = $1", "product_codes.id", anyone, nil},
 	{"product_history", []string{"id", "product_id", "summary", "user_email", "created_at"},
 		"FROM product_events WHERE workspace_id = $1", "product_events.id", anyone, nil},
-	{"menu_price_sources", []string{"product_id", "item_key", "historical_price_cents", "source"},
-		"FROM prospect_menu_items WHERE workspace_id = $1", "product_id", anyone, nil},
 	{"stock_locations", []string{"id", "name"},
 		"FROM stock_locations WHERE workspace_id = $1", "stock_locations.id", anyone, nil},
 	{"location_stock", []string{"location_id", "product_id", "quantity"},
@@ -254,7 +249,9 @@ var exportQueries = []exportQuery{
 		"FROM pickup_order_slots WHERE workspace_id = $1", "order_id", anyone, nil},
 	{"pickup_steps", []string{"id", "order_id", "action", "from_stage", "to_stage", "reason", "estimate_at", "unpaid_cents", "actor_label", "recorded_at"},
 		"FROM pickup_events WHERE workspace_id = $1", "pickup_events.id", anyone, nil},
-	{"pickup_messages", []string{"id", "order_id", "event", "channel", "recipient", "status", "attempts", "accepted_at", "resent_at", "created_at"},
+	// A message is about an order or, for a quote alert, a quote request
+	// (inquiry_id is quote_requests.id).
+	{"pickup_messages", []string{"id", "order_id", "inquiry_id", "event", "channel", "recipient", "status", "attempts", "accepted_at", "resent_at", "created_at"},
 		"FROM pickup_notifications WHERE workspace_id = $1", "pickup_notifications.id", anyone, nil},
 
 	// The online store and its settings.
@@ -319,6 +316,8 @@ var exportQueries = []exportQuery{
 		"FROM bank_deposit_matches WHERE workspace_id = $1", "bank_deposit_matches.id", anyone, nil},
 
 	// Records whose pages only the owner may open.
+	{"menu_price_sources", []string{"product_id", "historical_price_cents", "source"},
+		"FROM prospect_menu_items WHERE workspace_id = $1", "product_id", ownerOnly, nil},
 	{"books_closed_through", []string{"closed_through", "updated_at"},
 		"FROM accounting_period_locks WHERE workspace_id = $1", "closed_through", ownerOnly, nil},
 	{"books_close_history", []string{"id", "action", "previous_through", "new_through", "reason", "created_at"},

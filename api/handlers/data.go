@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 // WorkspaceData exports and deletes a whole business
 // (repository.WorkspaceDataStore).
 type WorkspaceData interface {
-	Export(ctx context.Context, workspaceID int, access export.Access) ([]export.Table, error)
+	Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error
 	Delete(ctx context.Context, workspaceID int, deletedBy string) error
 	SetTimeZone(ctx context.Context, workspaceID, userID int, name string) error
 }
@@ -34,13 +33,24 @@ type DataHandler struct {
 	Renderer *render.Renderer
 	Data     WorkspaceData // nil without a database
 	Loc      *time.Location
+
+	exports chan struct{} // one slot per export running on this machine
 }
+
+const (
+	// exportStall is how long the person's connection may take no data
+	// before the download is given up.
+	exportStall = 30 * time.Second
+	// maxExports running at once on one machine. Each holds one of the
+	// pool's connections (db.DefaultMaxConns) while it sends.
+	maxExports = 3
+)
 
 func NewDataHandler(r *render.Renderer, data WorkspaceData, loc *time.Location) *DataHandler {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &DataHandler{Renderer: r, Data: data, Loc: loc}
+	return &DataHandler{Renderer: r, Data: data, Loc: loc, exports: make(chan struct{}, maxExports)}
 }
 
 func (h *DataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +97,8 @@ func (h *DataHandler) page(w http.ResponseWriter, r *http.Request, acct domain.A
 	h.Renderer.RenderStatus(w, status, "data", data)
 }
 
-// export sends the business's records as CSV files in one ZIP.
+// export sends the business's records as CSV files in one ZIP, streamed as
+// they are read, so a large business doesn't fill the machine's memory.
 func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	if !acct.CanManageTeam() {
 		http.Error(w, "Only owners and admins can export the business's data.", http.StatusForbidden)
@@ -97,33 +108,71 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 		http.Error(w, "Your data is unavailable right now. Please try again shortly.", http.StatusServiceUnavailable)
 		return
 	}
+	select {
+	case h.exports <- struct{}{}:
+		defer func() { <-h.exports }()
+	default:
+		http.Error(w, "Several downloads are being made right now. Please try again in a few minutes.", http.StatusTooManyRequests)
+		return
+	}
 	// Payroll follows the payroll page's rule; owner-only pages stay owner-only.
 	access := export.Access{Payroll: acct.CanManagePay(), Owner: acct.Role == domain.RoleOwner}
-	tables, err := h.Data.Export(r.Context(), acct.Workspace.ID, access)
-	if err != nil {
-		log.Println("❌ export:", err)
-		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)
-		return
-	}
 	now := time.Now().In(config.BusinessLocation(r.Context(), h.Loc))
-	zipped, err := export.Zip(tables, acct.Workspace.Name, now)
-	if err != nil {
-		log.Println("❌ export zip:", err)
-		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)
-		return
-	}
 	name := "aumkeeper"
 	if slug := export.Slug(acct.Workspace.Name); slug != "" {
 		name += "-" + slug
 	}
 	name += "-" + now.Format("2006-01-02") + ".zip"
-	hdr := w.Header()
-	hdr.Set("Content-Type", "application/zip")
-	hdr.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
-	hdr.Set("Content-Length", strconv.Itoa(len(zipped)))
-	hdr.Set("Cache-Control", "private, no-store")
-	log.Printf("📦 workspace %d exported by %s", acct.Workspace.ID, acct.User.Email)
-	w.Write(zipped)
+
+	out := &exportStream{w: w, name: name}
+	zw := export.NewWriter(out, acct.Workspace.Name, now)
+	err := h.Data.Export(r.Context(), acct.Workspace.ID, access, zw)
+	if err == nil {
+		err = zw.Close()
+	}
+	switch {
+	case err == nil:
+		log.Printf("📦 workspace %d exported by %s", acct.Workspace.ID, acct.User.Email)
+	case out.started:
+		// Part of the ZIP is already sent, so no error page can follow.
+		// Drop the connection: the browser reports a failed download, and
+		// what arrived has no ZIP directory, so it can't pass as complete.
+		log.Printf("❌ export: workspace %d stopped partway, download incomplete: %v", acct.Workspace.ID, err)
+		panic(http.ErrAbortHandler)
+	case errors.Is(err, repository.ErrExportRunning):
+		out.extend()
+		http.Error(w, "A download of this business's records is already running. Wait for it to finish, then try again.", http.StatusConflict)
+	default:
+		log.Printf("❌ export: workspace %d: %v", acct.Workspace.ID, err)
+		out.extend()
+		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)
+	}
+}
+
+// exportStream is the response of an export. It sends the download's headers
+// with the first bytes, so a failure before then still gets an error page,
+// and each write gets exportStall in place of the server's WriteTimeout.
+type exportStream struct {
+	w       http.ResponseWriter
+	name    string
+	started bool
+}
+
+func (s *exportStream) Write(p []byte) (int, error) {
+	if !s.started {
+		s.started = true
+		hdr := s.w.Header()
+		hdr.Set("Content-Type", "application/zip")
+		hdr.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", s.name))
+		hdr.Set("Cache-Control", "private, no-store")
+	}
+	s.extend()
+	return s.w.Write(p)
+}
+
+func (s *exportStream) extend() {
+	// Writers that don't support deadlines (tests) keep the default.
+	_ = http.NewResponseController(s.w).SetWriteDeadline(time.Now().Add(exportStall))
 }
 
 // delete removes the business once the owner types its name.

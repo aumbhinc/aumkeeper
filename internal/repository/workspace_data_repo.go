@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"aumkeeper/internal/config"
 	"aumkeeper/internal/export"
@@ -12,55 +13,93 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ExportWorkspace reads, for one workspace, every file in exportQueries
-// that access allows.
-func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, access export.Access) ([]ExportTable, error) {
+// ErrExportRunning: this business already has an export running, on this
+// machine or another.
+var ErrExportRunning = errors.New("an export of this business is already running")
+
+// ExportTimeLimit is the longest one export may take, reader included. The
+// snapshot holds a database connection until the last row is sent.
+const ExportTimeLimit = 5 * time.Minute
+
+// ExportWorkspace sends, for one workspace, every file in exportQueries that
+// access allows to sink, row by row as they come from the database, so
+// memory use doesn't grow with the business. After an error the sink has
+// only part of the records.
+func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int, access export.Access, sink export.Sink) error {
+	ctx, cancel := context.WithTimeout(ctx, ExportTimeLimit)
+	defer cancel()
 	// Read parent and child records from the same snapshot while staff keep working.
 	tx, err := r.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, fmt.Errorf("start workspace export: %w", err)
+		return fmt.Errorf("start workspace export: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var out []ExportTable
+	// Rows are read only as fast as the person's connection takes them, so
+	// the pool's ordinary limits (db.PoolConfig) would cut a slow download
+	// off. ExportTimeLimit replaces them, for this transaction only.
+	limit := strconv.FormatInt(ExportTimeLimit.Milliseconds(), 10)
+	if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $1, true)`, limit); err != nil {
+		return fmt.Errorf("start workspace export: %w", err)
+	}
+	// One export per business at a time, across machines. The lock ends with
+	// the transaction.
+	var free bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('workspace_export:' || $1::bigint::text, 0))`,
+		workspaceID).Scan(&free); err != nil {
+		return fmt.Errorf("start workspace export: %w", err)
+	}
+	if !free {
+		return ErrExportRunning
+	}
+
 	for _, q := range exportQueries {
 		sql, header, ok := q.statement(access)
 		if !ok {
 			continue
 		}
+		if err := sink.File(q.name, header); err != nil {
+			return fmt.Errorf("export %s: %w", q.name, err)
+		}
 		rows, err := tx.Query(ctx, sql, workspaceID)
 		if err != nil {
-			return nil, fmt.Errorf("export %s: %w", q.name, err)
+			return fmt.Errorf("export %s: %w", q.name, err)
 		}
-		t := ExportTable{Name: q.name, Header: header}
-		for rows.Next() {
-			vals := make([]*string, len(header))
-			ptrs := make([]any, len(header))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("export %s: %w", q.name, err)
-			}
-			row := make([]string, len(vals))
-			for i, v := range vals {
-				if v != nil {
-					row[i] = *v
-				}
-			}
-			t.Rows = append(t.Rows, row)
+		if err := sendRows(rows, len(header), sink); err != nil {
+			cancel() // or closing would first read every row that's left
+			rows.Close()
+			return fmt.Errorf("export %s: %w", q.name, err)
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("export %s: %w", q.name, err)
-		}
-		out = append(out, t)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("finish workspace export: %w", err)
+		return fmt.Errorf("finish workspace export: %w", err)
 	}
-	return out, nil
+	return nil
+}
+
+// sendRows passes each row to sink as text, with NULL as an empty cell.
+func sendRows(rows pgx.Rows, columns int, sink export.Sink) error {
+	vals := make([]*string, columns)
+	ptrs := make([]any, columns)
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	cells := make([]string, columns)
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		for i, v := range vals {
+			cells[i] = ""
+			if v != nil {
+				cells[i] = *v
+			}
+		}
+		if err := sink.Row(cells); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // ErrPlanActive: a business with a running paid plan can't be deleted
@@ -138,8 +177,8 @@ type WorkspaceDataStore struct{ repos *Repositories }
 
 func NewWorkspaceDataStore(r *Repositories) *WorkspaceDataStore { return &WorkspaceDataStore{repos: r} }
 
-func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access export.Access) ([]ExportTable, error) {
-	return ExportWorkspace(ctx, s.repos, workspaceID, access)
+func (s *WorkspaceDataStore) Export(ctx context.Context, workspaceID int, access export.Access, sink export.Sink) error {
+	return ExportWorkspace(ctx, s.repos, workspaceID, access, sink)
 }
 
 func (s *WorkspaceDataStore) Delete(ctx context.Context, workspaceID int, deletedBy string) error {

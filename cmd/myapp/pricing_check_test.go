@@ -298,11 +298,7 @@ func TestPricingChecks(t *testing.T) {
 	})
 
 	t.Run("the workspace export includes this workspace's checks only", func(t *testing.T) {
-		tables, err := repository.ExportWorkspace(ctx, repository.New(pool), ws, export.Access{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tb := range tables {
+		for _, tb := range exportedTables(t, ctx, repository.New(pool), ws, export.Access{}) {
 			if tb.Name != "pricing_checks" {
 				continue
 			}
