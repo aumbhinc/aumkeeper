@@ -1,0 +1,44 @@
+name: Scratch 1344
+on:
+  push:
+    branches: [claude/1344-us-baseline-scratch]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./cmd/myapp ./internal/dollarguard && go test -c -o /tmp/app.test ./cmd/myapp
+      - name: Baseline now
+        working-directory: cmd/myapp
+        run: |
+          UPDATE_US_BASELINE=1 /tmp/app.test -test.run '^TestUSBaseline$|^TestPageMoney$' -test.v 2>&1 | tail -60
+          for f in testdata/us_baseline/*.txt; do echo "=====FILE $(basename $f)"; cat "$f"; done; echo "=====END"
+      - name: Baseline on other days
+        working-directory: cmd/myapp
+        run: |
+          sudo systemctl stop systemd-timesyncd chrony chronyd 2>/dev/null || true
+          real=$(date +%s); up=$(cut -d. -f1 /proc/uptime); bad=0
+          for d in "2027-01-01 07:30" "2027-01-31 23:20" "2027-03-01 05:30" "2027-03-14 09:00" "2027-02-28 18:00" "2027-06-07 03:00" "2028-02-29 15:00"; do
+            sudo date -u -s "$d" >/dev/null
+            if /tmp/app.test -test.run '^TestUSBaseline$' > /tmp/o 2>&1; then echo "ok   $(date -u) "; else echo "FAIL $(date -u)"; head -c 6000 /tmp/o; bad=1; fi
+          done
+          sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"
+          exit $bad
