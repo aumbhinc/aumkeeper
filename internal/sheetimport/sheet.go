@@ -272,6 +272,10 @@ func tidy(rec []string) ([]string, bool) {
 	last := -1
 	for i, c := range rec {
 		c = strings.TrimSpace(cellCleaner.Replace(c))
+		// ="0123" is how some systems make a spreadsheet keep the zeros.
+		if v, ok := strings.CutPrefix(c, `="`); ok && strings.HasSuffix(v, `"`) {
+			c = strings.TrimSuffix(v, `"`)
+		}
 		out[i] = c
 		if c != "" {
 			last = i

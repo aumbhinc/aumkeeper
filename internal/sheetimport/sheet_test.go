@@ -195,6 +195,7 @@ func TestReadCSVQuotes(t *testing.T) {
 		"name,price\rTea,1\rMug,2\r":                                  `1:["name" "price"] 2:["Tea" "1"] 3:["Mug" "2"]`,
 		"name,price\rTea,1\r\n":                                       `1:["name" "price"] 2:["Tea" "1"]`,
 		"name,price\n\"Mug\" ,1\n":                                    `1:["name" "price"] 2:["Mug" "1"]`,
+		"name,upc\nTea,=\"0123\"\nMug,\"=\"\"0456\"\"\"\n":            `1:["name" "upc"] 2:["Tea" "0123"] 3:["Mug" "0456"]`,
 		"name,price\r\nTea,1\r\n":                                     `1:["name" "price"] 2:["Tea" "1"]`,
 	} {
 		rows, err := one([]byte(src))

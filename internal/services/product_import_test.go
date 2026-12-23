@@ -236,12 +236,17 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 		"name,price,stock,notes\nTV,1,250.00,5,\nTea,2.99,7,good\nMug,3,1,new\n":                                           "line 2 doesn't",
 		"name,brand,cost,price,stock\nMug,,1,3,5\nCup, big,,1,3,\nPan,,1,4,5\n":                                            "line 3 doesn't",
 		"name,price,stock\nTea,2\nMug,3,4\nCup,5,6\n":                                                                      "line 2 doesn't",
-		"name,price,stock\n\"Big Mug,3,5\nTea,2,1\nPlate 12\",4,9\nEnd,1,1\n":                                              "joins several rows into one, starting at line 2",
+		"name,price,stock\n\"Big Mug,3,5\nTea,2,1\nPlate 12\",4,9\nEnd,1,1\n":                                              "look joined into one, starting at line 2",
 		"name,category,price,stock\nTea,\"Drinks,2,1\nBowl,Dish 12\",5,6\nEnd,x,1,1\n":                                     "starting at line 2",
 		"name,category,a,b,price,stock\nTea,\"D,,,2,1\nBowl,12\",,,5,6\nEnd,x,,,1,1\n":                                     "starting at line 2",
 		"name,description\n\"Tea,1\nMug 12\",b\n":                                                                          "starting at line 2",
 		shop + "tee,Tee,Size,S,101,250,9.99,active\ncup,\"Cup,,,102,250,9.99,active\nmug,Mug 12\",,,103,260,9.99,active\n": "starting at line 3",
 		"Handle,Title,Variant Price\ntea,Tea, green,2\n":                                                                   "line 2 doesn't",
+		// Headings, or rows, that end with a separator are no way round it.
+		"name,price,stock,\nTea,2,7\nTV,$1,250.00,5\nMug,3,1\nPan,4,2\n":       "line 3 doesn't",
+		"name,price,stock,\n\"Big Mug,3,5\nPlate 12\",4,9\nTea,1,1\nPan,4,2\n": "starting at line 2",
+		"name,price,stock\nTea,2,7,\nTV,1,250.00,5\nMug,3,1,\nPan,4,2\n":       "lines 3, 5 don't",
+		"name,price,stock\nTea,2,1\n\"Mug,,3,4\"\nPan,4,2\n":                   "line 3 doesn't",
 		many: "lines 22, 23, 24, 25, 26 and 4 more don't",
 	} {
 		r, ok := reading(t, src, ImportMapping{})
@@ -277,6 +282,24 @@ func TestImportRefusesMalformedCSV(t *testing.T) {
 	r, _ := reading(t, "name,price,stock,notes\nTV,1,250.00,5\nTea,2.99,7,good\nMug,3.50,1,new\nPan,4.25,120,x\n", ImportMapping{})
 	if notes := strings.Join(r.table.notes, "|"); !strings.Contains(notes, "Check line 2: a whole amount") {
 		t.Errorf("notes: %q", notes)
+	}
+	for src, want := range map[string]bool{
+		"name,price,stock,notes\nTV,1,250.00,5\nTea,20,7,a\nMug,35,1,b\n":                                     true,
+		"Handle,Title,Variant Price,Variant Inventory Qty,Status\ntv,TV,$1,250.00,5\ntea,Tea,2.99,7,active\n": true,
+		"name,price,stock\nTea,20,100\nMug,35,250\n":                                                          false,
+		"name,cost,price\nTea,90,120.00\nMug,35,250.00\nPan,7,9.50\n":                                         false,
+	} {
+		r, ok := reading(t, src, ImportMapping{})
+		if got := strings.Contains(strings.Join(r.table.notes, "|"), "a whole amount next to"); !ok || got != want {
+			t.Errorf("%q: pointed out %v, want %v (%q)", src, got, want, r.broken)
+		}
+	}
+	// A title with two cells above headings nobody knows.
+	if r, _ := reading(t, "Report,2026\nArtikel,Preis,Bestand\nTee,2,1\nTasse,3,4\n", ImportMapping{}); r.broken != "" || r.columns[0].Name != "Artikel" {
+		t.Errorf("%q %+v", r.broken, r.columns)
+	}
+	if got := planned(t, "Name,UPC,Price\nTotal,111222333,2\nTea,2,1\n"); got[0] != "Total 2 0" {
+		t.Errorf("a product called Total with a barcode: %q", got)
 	}
 }
 
