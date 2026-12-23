@@ -76,7 +76,9 @@ func (h *OrdersHandler) repeatOrder(r *http.Request, form render.OrderForm) (ren
 			}
 			units = pack.Units
 		}
-		if need := qty * units; need > p.SellableStock() {
+		if p.MadeToOrder && p.SoldOut {
+			notes = append(notes, p.Name+" is marked sold out. Put it back on sale from its product page, or remove it.")
+		} else if need := qty * units; need > p.SellableStock() {
 			notes = append(notes, fmt.Sprintf("Only %d of %s in stock; lower the quantity before confirming.", p.StockQuantity, p.Name))
 		}
 		lines = append(lines, render.OrderLine{ProductID: p.ID, PackID: it.PackID, Quantity: strconv.Itoa(qty)})

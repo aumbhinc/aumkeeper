@@ -575,6 +575,9 @@ func (s *SaleDrafts) preview(ctx context.Context, row repository.AssistantDraft)
 			PriceNote: note, StockBefore: p.StockQuantity, StockAfter: p.StockQuantity - l.Quantity}
 		if p.MadeToOrder {
 			pl.StockAfter = p.StockQuantity
+			if p.SoldOut && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
+				pv.Missing = append(pv.Missing, p.Name+" is marked sold out.")
+			}
 		}
 		if pl.StockAfter < 0 && (row.Status == repository.DraftPending || row.Status == repository.DraftPosting) {
 			pv.Missing = append(pv.Missing, fmt.Sprintf("Not enough stock: only %d of %s left.", p.StockQuantity, p.Name))

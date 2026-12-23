@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
@@ -104,6 +105,25 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, dish).Scan(&stock); err != nil || stock != 0 {
 		t.Fatalf("stock after a refused change: %d, err %v", stock, err)
+	}
+
+	// Just gone online, a kitchen with nothing but dishes is sent to its first
+	// sale, never to a stock count it can't make.
+	var first *httptest.ResponseRecorder
+	if _, err := pool.Exec(ctx, `UPDATE products SET track_stock = false WHERE workspace_id = $1`, owner.Workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	live := buildRoutes(renderer, pool)
+	token := strings.Repeat("w", 43)
+	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, owner.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "https://app.test/start/live", nil)
+	req.AddCookie(&http.Cookie{Name: "aumkeeper_session", Value: token})
+	first = httptest.NewRecorder()
+	live.ServeHTTP(first, req)
+	if body := first.Body.String(); first.Code != http.StatusOK || strings.Contains(body, "Add stock for") || !strings.Contains(body, "Record your first sale") {
+		t.Errorf("after going online: %d; a dish must not need stock", first.Code)
 	}
 
 	// The storefront shows it as available, takes it in the cart and at

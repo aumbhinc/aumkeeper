@@ -420,7 +420,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
 			if remaining := item.Quantity - item.Reversed; remaining > 0 {
-				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining})
+				rc.ReturnItems = append(rc.ReturnItems, render.ReceiptReturnItem{ID: item.ID, Name: item.Name, Sold: item.Quantity, Returned: item.Reversed, Available: remaining, MadeToOrder: item.MadeToOrder})
 			}
 		}
 		if len(rc.ReturnItems) != 0 {

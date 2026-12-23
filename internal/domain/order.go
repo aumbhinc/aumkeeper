@@ -125,6 +125,10 @@ type OrderItem struct {
 	PackUnits int
 	PackName  string
 	PriceNote string
+
+	// MadeToOrder: the line took no stock when it was sold (#1158). Only
+	// set on an order read by itself.
+	MadeToOrder bool
 }
 
 // StockUnits is how many single units the line takes out of stock.

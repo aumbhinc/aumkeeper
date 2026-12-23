@@ -165,6 +165,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		if selection.Quantity <= 0 || selection.Quantity > item.quantity-item.reversed {
 			return domain.SaleReversal{}, ErrInvalidReversal
 		}
+		if !item.tracked && selection.Restock {
+			// There is no stock for a dish to go back to, and the receipt
+			// must not say so.
+			selection.Restock = false
+			request.Items[item.id] = selection
+		}
 		selected++
 		netShare := allocatedCents(net, totalLineNet, subtotal) - allocatedCents(net, previous, subtotal)
 		taxShare := allocatedCents(tax, totalLineNet, subtotal) - allocatedCents(tax, previous, subtotal)
@@ -223,7 +229,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		// books give none back. Its estimate comes back only when the sale is
 		// voided: the food of a refunded dish was still used.
 		var cost *int64
-		if selection.Restock && (item.tracked || request.Kind == domain.SaleVoid) {
+		if selection.Restock || !item.tracked && request.Kind == domain.SaleVoid {
 			units := item.pack * selection.Quantity
 			if item.tracked {
 				restocks[item.product] += units

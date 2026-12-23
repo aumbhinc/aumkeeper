@@ -978,11 +978,12 @@ type OrderReceipt struct {
 }
 
 type ReceiptReturnItem struct {
-	ID        int
-	Name      string
-	Sold      int // quantity sold on the original sale
-	Returned  int // already returned in earlier reversals
-	Available int // still returnable
+	MadeToOrder bool // nothing goes back to stock
+	ID          int
+	Name        string
+	Sold        int // quantity sold on the original sale
+	Returned    int // already returned in earlier reversals
+	Available   int // still returnable
 }
 
 // ReturnLine is one item in a return being reviewed, before it is recorded.
