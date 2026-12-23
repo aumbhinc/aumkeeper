@@ -1,0 +1,17 @@
+To: owner@baseline.example
+From name:
+Reply to:
+Subject: Baseline Goods: 1 product to restock and 1 overdue invoice
+
+Good morning. Here's what needs attention at Baseline Goods today, <day>, <date>.
+
+Running low (1)
+- Honey (1 left · reorder at 5)
+See products to restock: https://app.test/products?show=restock
+
+Overdue invoices (1) · $1,454.14 overdue
+- INV-0003 · Carl Client ($1,454.14 · 2 days late)
+See invoices: https://app.test/invoices
+
+You get this email because you're an owner or admin at Baseline Goods.
+Choose what it includes, or turn it off: https://app.test/notifications

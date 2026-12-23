@@ -1,0 +1,17 @@
+1 order · $1,358.00
+Client Cafe | $1,486.62
+1 order · $22.72
+Total sales $1,358.00 not counting cancelled
+Unpaid $0.00 0 invoices
+ORD-0004 <date> · Open | $1,358.00
+Total sales $2,486.62 not counting cancelled
+Unpaid $1,486.62 2 invoices
+Collect $32.48 on invoice INV-0002
+Payment (check) on INV-0003 <date> | $1,000.00
+ORD-0003 <date> · Open | $2,454.14
+Invoice INV-0003 · Unpaid · $1,000.00 paid, $1,454.14 due
+ORD-0002 <date> · Open | $32.48
+Total sales $22.72 not counting cancelled
+Unpaid $0.00 0 invoices
+Payment (cash) on INV-0001 <date> | $22.72
+ORD-0001 <date> · Fulfilled | $22.72
