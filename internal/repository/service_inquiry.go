@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -57,6 +58,10 @@ var ErrInquiryLimit = errors.New("too many quote requests")
 
 // CreateServiceInquiry stores a request. repeat is true when this form was
 // already sent (a double tap or a resend); nothing new is stored then.
+// The owner's alert email is queued in the same statement (#1311), so it
+// exists exactly when the request does and survives a restart; it goes only
+// to the owner's verified sign-in email (#1221, verifiedOwnerEmailSQL), and
+// with no verified owner nothing is queued and only a count is logged.
 func CreateServiceInquiry(ctx context.Context, db CommerceDB, in NewInquiry, caps InquiryCaps) (id int64, repeat bool, err error) {
 	if in.WorkspaceID <= 0 || in.Token == "" {
 		return 0, false, errors.New("invalid inquiry")
@@ -84,17 +89,35 @@ func CreateServiceInquiry(ctx context.Context, db CommerceDB, in NewInquiry, cap
 		product = int64(in.ProductID)
 	}
 	// The item must belong to this workspace; its name is copied in case
-	// it is deleted later. ON CONFLICT covers two sends racing.
+	// it is deleted later. ON CONFLICT covers two sends racing. The alert's
+	// first attempt is made at once by the caller; the background sender
+	// takes it only if that attempt never happened (a restart) or is retried.
+	var noOwner bool
 	err = db.QueryRow(ctx, `
-		INSERT INTO service_inquiries (workspace_id, product_id, product_name, name, email, phone, message, token)
-		SELECT $1, p.id, COALESCE(left(p.name, 200), ''), $3, $4, $5, $6, $7
-		FROM (SELECT 1) one
-		LEFT JOIN products p ON p.workspace_id = $1 AND p.id = $2::bigint
-		ON CONFLICT ON CONSTRAINT service_inquiries_once DO NOTHING
-		RETURNING id`, in.WorkspaceID, product, in.Name, in.Email, in.Phone, in.Message, in.Token).Scan(&id)
+		WITH ins AS (
+			INSERT INTO service_inquiries (workspace_id, product_id, product_name, name, email, phone, message, token)
+			SELECT $1, p.id, COALESCE(left(p.name, 200), ''), $3, $4, $5, $6, $7
+			FROM (SELECT 1) one
+			LEFT JOIN products p ON p.workspace_id = $1 AND p.id = $2::bigint
+			ON CONFLICT ON CONSTRAINT service_inquiries_once DO NOTHING
+			RETURNING id, workspace_id
+		), wanted AS (
+			SELECT ins.id, ins.workspace_id, `+verifiedOwnerEmailSQL("ins.workspace_id")+` AS recipient FROM ins
+		), alert AS (
+			INSERT INTO pickup_notifications (workspace_id, inquiry_id, event, recipient, next_attempt_at)
+			SELECT workspace_id, id, $8, recipient, NOW() + interval '1 minute' FROM wanted
+			WHERE recipient <> ''
+			ON CONFLICT DO NOTHING
+		)
+		SELECT id, recipient = '' FROM wanted`, in.WorkspaceID, product, in.Name, in.Email, in.Phone, in.Message, in.Token,
+		PickupEventQuoteReceived).Scan(&id, &noOwner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = db.QueryRow(ctx, `SELECT id FROM service_inquiries WHERE workspace_id = $1 AND token = $2`, in.WorkspaceID, in.Token).Scan(&id)
 		return id, err == nil, err
+	}
+	if err == nil && noOwner {
+		// Ids and counts only: no address or customer detail in logs.
+		log.Printf("quote request %d: owner alert not sent, no verified owner email (%d since start)", id, quoteAlertsWithoutOwner.Add(1))
 	}
 	return id, false, err
 }
@@ -159,19 +182,4 @@ func SetServiceInquiryStatus(ctx context.Context, db CommerceDB, workspaceID int
 		return pgx.ErrNoRows
 	}
 	return err
-}
-
-// InquiryAlertRecipient is where new quote requests are emailed: the sign-in
-// email of the workspace's first owner whose email has been verified (they
-// signed in with it). Never the store's public contact address, which anyone
-// can type and nobody has proved they read (privacy hold on #1221). "" when
-// no owner has a verified email; the caller then sends nothing.
-func InquiryAlertRecipient(ctx context.Context, db CommerceDB, workspaceID int) (string, error) {
-	var to string
-	err := db.QueryRow(ctx, `
-		SELECT COALESCE((SELECT u.email FROM workspace_members m JOIN users u ON u.id = m.user_id
-			WHERE m.workspace_id = $1 AND m.role = 'owner'
-			  AND u.email_verified_at IS NOT NULL AND u.email <> ''
-			ORDER BY u.id LIMIT 1), '')`, workspaceID).Scan(&to)
-	return to, err
 }
