@@ -19,7 +19,10 @@ var (
 )
 
 // TaxSettingsInput is the tax settings form as typed.
-type TaxSettingsInput struct{ Name, Number, Rate string }
+type TaxSettingsInput struct {
+	Name, Number, Rate string
+	Inclusive          bool // prices already include the tax
+}
 
 // SaveTaxSettings checks and saves how a business in country charges and
 // prints its tax (#1339). Only an owner can: anyone else gets
@@ -42,6 +45,7 @@ func (s *OrderService) SaveTaxSettings(ctx context.Context, workspaceID, userID 
 	if out.Number != "" && !taxNumberPattern.MatchString(out.Number) {
 		errs["number"] = "Use up to 40 letters, digits, spaces, dots, dashes or slashes."
 	}
+	out.Inclusive = in.Inclusive
 	rate, _, err := ParseSalesTaxRate(in.Rate)
 	if err != nil {
 		errs["rate"] = fmt.Sprintf("Enter a rate from 0 to %d, or leave it blank for no tax.", domain.MaxSalesTaxRate)

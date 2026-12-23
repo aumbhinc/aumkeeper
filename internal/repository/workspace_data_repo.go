@@ -96,6 +96,29 @@ var exportQueries = []exportQuery{
 		"FROM task_reviews WHERE workspace_id = $1", "id"},
 }
 
+// exportExtras is one more last column for a file, left out while every row
+// holds its usual value, so the file of a business that doesn't use it stays
+// as it was. orders.tax_inclusive: the tax is inside the total, not added.
+var exportExtras = map[string]struct{ column, usual string }{
+	"orders":   {"tax_inclusive", "false"},
+	"invoices": {"seller_tax_number", ""},
+}
+
+// dropUsualColumn removes the last column when all its values are usual.
+func dropUsualColumn(t ExportTable, usual string) ExportTable {
+	last := len(t.Header) - 1
+	for _, row := range t.Rows {
+		if row[last] != usual {
+			return t
+		}
+	}
+	t.Header = t.Header[:last]
+	for i := range t.Rows {
+		t.Rows[i] = t.Rows[i][:last]
+	}
+	return t
+}
+
 // ExportWorkspace reads every table in exportQueries for one workspace.
 func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]ExportTable, error) {
 	// Read parent and child records from the same snapshot while staff keep working.
@@ -107,6 +130,10 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 
 	var out []ExportTable
 	for _, q := range exportQueries {
+		extra, hasExtra := exportExtras[q.name]
+		if hasExtra {
+			q.columns = append(q.columns[:len(q.columns):len(q.columns)], extra.column)
+		}
 		cols := make([]string, len(q.columns))
 		header := make([]string, len(q.columns))
 		for i, c := range q.columns {
@@ -140,6 +167,9 @@ func ExportWorkspace(ctx context.Context, r *Repositories, workspaceID int) ([]E
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return nil, fmt.Errorf("export %s: %w", q.name, err)
+		}
+		if hasExtra {
+			t = dropUsualColumn(t, extra.usual)
 		}
 		out = append(out, t)
 	}
