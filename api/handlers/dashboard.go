@@ -126,6 +126,9 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Dashboard.Assistant = h.Assistant && signedIn && !acct.IsStore()
+	// A menu is a kitchen's quickest first products (#1103).
+	data.Dashboard.MenuImport = data.Dashboard.Assistant && data.Dashboard.CanManage && acct.AllowsAum() &&
+		strings.HasPrefix(data.Dashboard.FirstSaleHref, "/addproduct")
 	h.Renderer.OK(w, "dashboard", data)
 }
 

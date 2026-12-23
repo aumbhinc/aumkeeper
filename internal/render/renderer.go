@@ -650,6 +650,7 @@ type DashboardView struct {
 	// yet (#398). It sends a product-less workspace through the product form
 	// and back to the sale.
 	FirstSaleShow                 bool
+	MenuImport                    bool // Aum can read a menu into the first products (#1103)
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
 

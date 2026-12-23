@@ -181,7 +181,7 @@
     <p class="big">{{ $v.Created }} product{{ if ne $v.Created 1 }}s{{ end }} added</p>
     <p>{{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
     {{ if and $v.IsMenu $v.Created }}<p>Those with a checked price can be sold now. The rest are drafts: open one on the Products page, set its price and make it active when it's ready to sell.</p>{{ end }}
-    <div class="actions"><a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
+    <div class="actions">{{ if and $v.IsMenu $v.Created }}<a class="btn btn-primary" href="/addorder">Start a sale</a><a href="/products">View products</a>{{ else }}<a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a>{{ end }}</div>
     {{ end }}
   </section>
   {{ if $v.NotAdding }}
