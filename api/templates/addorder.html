@@ -119,6 +119,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 .tile.in{box-shadow:inset 0 0 0 2px var(--action)}
 .stock-link{display:flex;align-items:center;justify-content:center;min-height:44px;margin:0 12px 10px;border:1px solid var(--line);border-radius:10px;color:var(--action);font-size:14px;font-weight:600}
 .none{padding:24px 8px;text-align:center;color:var(--text-muted)}
+/* Large catalogs: a page of products at a time. */
+.tiles.loading{opacity:.5}
+.more-tiles{text-align:center;padding:12px 8px;color:var(--text-muted);font-size:14px}
+.more-tiles p{margin:0 0 10px}
+.more-tiles button{padding:0 20px}
+.find .alert{margin:8px 0 0}
 .keys{margin-top:14px;font-size:13px;color:var(--text-muted);display:none;gap:14px;flex-wrap:wrap}
 @media (min-width:1024px) and (pointer:fine){ .keys{display:flex} }
 
@@ -385,27 +391,21 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
             {{ range $v.Categories }}<button type="button" data-cat="{{ . }}" aria-pressed="false">{{ . }}</button>{{ end }}
           </div>
           {{ end }}
+          {{ if $v.Paged }}<div class="alert" id="prodError" role="alert" hidden><span></span> <button type="button" class="btn-quiet">Try again</button></div>{{ end }}
         </div>
-        <div class="tiles" id="tiles">
+        <div class="tiles" id="tiles"{{ if $v.Paged }} data-found="{{ $v.ProductsFound }}" data-next="{{ $v.ProductsNext }}"{{ end }}>
           {{ range $v.Products }}
-          <div class="product-card">
-          <button type="button" class="tile{{ if le .Stock 0 }} out{{ end }}" data-id="{{ .ID }}"{{ if eq .ID $v.NewProductID }} data-just-added="true"{{ end }} data-name="{{ .Name }}" data-sku="{{ .Sub }}" data-price="{{ .Price }}" data-stock="{{ .Stock }}" data-cat="{{ .Category }}" data-search="{{ .Search }}" data-sell="{{ .Sell }}" aria-label="{{ if le .Stock 0 }}{{ .Name }}, out of stock{{ else }}Add {{ .Name }}, {{ currency .Price }}{{ end }}"{{ if le .Stock 0 }} aria-disabled="true"{{ end }}>
-            <span class="pic" aria-hidden="true">{{ if .Thumb }}<img src="{{ .Thumb }}" alt="" loading="lazy" width="160" height="100">{{ else }}{{ icon "box" }}{{ end }}</span>
-            <span class="info">
-              <span class="t">{{ .Name }}</span>
-              {{ with .Sub }}<span class="sku">{{ . }}</span>{{ end }}
-              {{ with .Packs }}<span class="sku packs">Also {{ . }}</span>{{ end }}
-              <span class="row"><span class="p num">{{ currency .Price }}</span>
-                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}Out of stock{{ else }}{{ .Stock }} in stock{{ end }}</span></span>
-              {{ if gt .Stock 0 }}<span class="add-label" aria-hidden="true">{{ icon "plus" }}Add</span>{{ end }}
-              <span class="badge num" aria-hidden="true"></span>
-            </span>
-          </button>
-          {{ if le .Stock 0 }}<a class="stock-link" href="/products/{{ .ID }}#stock" aria-label="Manage stock for {{ .Name }}">Manage stock</a>{{ end }}
-          </div>
+          {{ template "sale_tile" (dict "Product" . "New" $v.NewProductID) }}
           {{ end }}
         </div>
         <p class="none" id="prodNone" hidden>No product matches “<span id="prodNoneQ"></span>”.</p>
+        {{ if $v.Paged }}
+        <div class="more-tiles">
+          <p id="tilesCount" role="status">Showing {{ len $v.Products }} of {{ $v.ProductsFound }} products</p>
+          <button type="button" class="secondary" id="tilesMore"{{ if not $v.ProductsNext }} hidden{{ end }}>Show more</button>
+        </div>
+        <template id="lineTiles">{{ range $v.LineProducts }}{{ template "sale_tile" (dict "Product" . "New" 0) }}{{ end }}</template>
+        {{ end }}
         <div class="keys" aria-hidden="true"><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> add</span><span><kbd>+</kbd> <kbd>−</kbd> last item</span><span><kbd>F9</kbd> charge</span><span><kbd>Esc</kbd> back</span></div>
       </section>
 
@@ -552,11 +552,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
         </select>
       </div>
       <div class="card" id="classicLines">
+        {{ if $v.Paged }}<noscript><p>Showing {{ len $v.Products }} of {{ $v.ProductsFound }} products. Turn on JavaScript to search them all.</p></noscript>{{ end }}
         {{ range $form.Lines }}{{ $line := . }}
         <div class="pair line-row">
           <select name="product" aria-label="Product">
             <option value="">Choose a product</option>
-            {{ range $v.Products }}<option value="{{ .ID }}" data-price="{{ .Price }}"{{ if eq .ID $line.ProductID }} selected{{ end }}>{{ .Label }} · {{ currency .Price }}</option>{{ end }}
+            {{ if and $v.Paged $line.ProductID }}{{ with index $v.LineProducts $line.ProductID }}<option value="{{ .ID }}" data-price="{{ .Price }}"{{ if eq .ID $line.ProductID }} selected{{ end }}>{{ .Label }} · {{ currency .Price }}</option>{{ end }}{{ else }}{{ range $v.Products }}<option value="{{ .ID }}" data-price="{{ .Price }}"{{ if eq .ID $line.ProductID }} selected{{ end }}>{{ .Label }} · {{ currency .Price }}</option>{{ end }}{{ end }}
           </select>
           <input type="text" name="quantity" inputmode="numeric" value="{{ $line.Quantity }}" placeholder="Qty" aria-label="Quantity">
           <input type="hidden" name="discount" value="{{ $line.Discount }}">
@@ -610,8 +611,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const parseMoney = s => { const v = parseFloat(String(s || "").replace(/[$, ]/g, "")); return isFinite(v) && v > 0 ? cents(v) : 0; };
 
   // ---------- State ----------
-  const tiles = [...document.querySelectorAll(".tile")];
-  const byId = new Map(tiles.map(t => [t.dataset.id, t]));
+  // A large catalog is not all on the page (issue 1391): the grid holds what
+  // the server found, and byId every product seen, on the grid or not.
+  const grid = $("tiles"), paged = grid.dataset.found !== undefined;
+  let tiles = [];
+  const byId = new Map();
   const S = {
     lines: [],            // [{id, qty, disc}] in the order added
     walkIn: true, custId: "", orderDisc: form.dataset.orderDiscount || "", exempt: form.dataset.taxExempt === "1",
@@ -621,18 +625,27 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   };
   // How each product sells: single units, packs (sharing one stock count
   // in single units), wholesale and quantity prices. Prices in cents.
-  const sellOf = new Map(tiles.map(t => { let v = {}; try { v = JSON.parse(t.dataset.sell || "{}"); } catch (e) {} return [t.dataset.id, v]; }));
+  const sellOf = new Map();
   const product = id => { const t = byId.get(id); if (!t) return null; const sl = sellOf.get(id) || {};
     return { id, name: t.dataset.name, sku: t.dataset.sku, price: sl.p != null ? sl.p : cents(parseFloat(t.dataset.price)), w: sl.w, t: sl.t || [], packs: sl.k || [], stock: parseInt(t.dataset.stock, 10) || 0 }; };
   const packOf = (p, pack) => pack ? p.packs.find(k => k.id === pack) : null;
   // A scanned code means a product, or a pack of it.
   const codeMap = new Map();
-  for (const t of tiles) {
-    const id = t.dataset.id, sl = sellOf.get(id) || {};
+  // learn makes a tile's product sellable. A product already in the sale
+  // keeps the tile it was added from, so its line can't change by itself.
+  const learn = t => {
+    const id = t.dataset.id, known = byId.get(id);
+    if (known && (known === t || S.lines.some(l => l.id === id))) return known;
+    let sl = {}; try { sl = JSON.parse(t.dataset.sell || "{}"); } catch (e) {}
+    byId.set(id, t); sellOf.set(id, sl);
+    t.addEventListener("click", () => add(id, 1));
     if (t.dataset.sku) codeMap.set(t.dataset.sku.toUpperCase(), { id, pack: 0 });
     for (const c of sl.c || []) codeMap.set(c.toUpperCase(), { id, pack: 0 });
     for (const k of sl.k || []) { for (const c of k.c || []) codeMap.set(c.toUpperCase(), { id, pack: k.id }); if (k.s) codeMap.set(k.s.toUpperCase(), { id, pack: k.id }); }
-  }
+    return t;
+  };
+  if (paged) $("lineTiles").content.querySelectorAll(".tile").forEach(learn);
+  tiles = [...document.querySelectorAll(".tile")].map(learn);
   // The same rule as domain.SellPrice: retail, or wholesale for wholesale
   // customers when set, or the lowest quantity price reached if lower.
   const sellPrice = (retail, wholesale, tiers, level, qty) => {
@@ -693,12 +706,22 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const visibleTiles = () => tiles.filter(t => !t.parentElement.hidden);
   const filterTiles = () => {
     const q = prodSearch.value.trim().toLowerCase();
+    if (paged) {
+      prodSearch.parentElement.querySelector(".clear").hidden = !q;
+      prodSearch.parentElement.querySelector(".hint").hidden = !!q;
+      reloadGrid(); return;
+    }
     let shown = 0;
     tiles.forEach(t => { const ok = (!q || t.dataset.search.includes(q)) && (!cat || t.dataset.cat === cat); t.parentElement.hidden = !ok; if (ok) shown++; });
     $("prodNone").hidden = shown > 0; $("prodNoneQ").textContent = prodSearch.value.trim();
     prodSearch.parentElement.querySelector(".clear").hidden = !q;
     prodSearch.parentElement.querySelector(".hint").hidden = !!q;
   };
+  const markTiles = () => tiles.forEach(t => {
+    const q = S.lines.reduce((n, x) => x.id === t.dataset.id ? n + x.qty : n, 0);
+    t.classList.toggle("in", q > 0);
+    t.querySelector(".badge").textContent = q ? q + " in cart" : "";
+  });
   // Stock is shared by every way a product is sold, so a line can only
   // grow while the product's single units last.
   const stockLeft = (p, line) => p.stock - usedUnits(p.id, line);
@@ -739,6 +762,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     if (!q) return;
     const code = codeMap.get(prodSearch.value.trim().toUpperCase());
     if (code) { add(code.id, 1, code.pack); prodSearch.value = ""; filterTiles(); prodSearch.focus(); return; }
+    if (paged) { find(prodSearch.value.trim()); return; }
     const exact = tiles.find(t => t.dataset.name.toLowerCase() === q);
     const vis = visibleTiles();
     const pick = exact || (vis.length === 1 ? vis[0] : null);
@@ -747,6 +771,111 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     toast(vis.length + " products match. Pick one.");
     vis[0].focus();
   };
+
+  // ---------- Large catalogs: the server searches ----------
+  const fetchTiles = async (query, ctl = new AbortController()) => {
+    const limit = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch("/addorder/products?" + new URLSearchParams(query), { credentials: "same-origin", signal: ctl.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const t = document.createElement("template"); t.innerHTML = await res.text();
+      const page = t.content.querySelector("[data-tiles]");
+      if (!page) throw new Error("Not a product list"); // the sign-in page, for one
+      return { tiles: [...page.querySelectorAll(".tile")].map(learn), found: Number(page.dataset.found), next: Number(page.dataset.next) };
+    } finally { clearTimeout(limit); }
+  };
+  // ensure loads the products of lines that aren't on the page, or throws.
+  const ensure = async ids => {
+    if (!paged) return;
+    const missing = [...new Set((ids || []).map(String))].filter(id => !byId.has(id));
+    for (let i = 0; i < missing.length; i += 100) await fetchTiles({ ids: missing.slice(i, i + 100).join(",") });
+  };
+  // What the grid shows, and the request that will change it.
+  let shownFor = "\n", gridNext = Number(grid.dataset.next), gridTimer, gridCall, gridFailed = false;
+  const missed = []; // scans that couldn't be looked up, so were not added
+  const gridKey = () => prodSearch.value.trim().toLowerCase() + "\n" + cat;
+  const showError = () => {
+    const el = $("prodError");
+    el.hidden = !gridFailed && !missed.length;
+    el.querySelector("span").textContent = (missed.length ? "Not added, because the connection failed: " + missed.join(", ") + ". " : "") + (gridFailed ? "The products could not be loaded. Check your connection." : "");
+  };
+  const showTiles = (r, key, more) => {
+    if (!more) { grid.textContent = ""; tiles = []; }
+    const on = new Set(tiles.map(t => t.dataset.id)), fresh = r.tiles.filter(t => !on.has(t.dataset.id));
+    fresh.forEach(t => grid.appendChild(t.closest(".product-card")));
+    tiles = tiles.concat(fresh); shownFor = key; gridNext = r.next; gridFailed = false;
+    grid.classList.remove("loading"); markTiles(); showError();
+    $("prodNone").hidden = tiles.length > 0; $("prodNoneQ").textContent = prodSearch.value.trim();
+    $("tilesCount").textContent = tiles.length ? "Showing " + tiles.length + " of " + Math.max(tiles.length, r.found) + " products" : "";
+    $("tilesMore").hidden = !gridNext;
+    return fresh;
+  };
+  const stopGrid = () => { clearTimeout(gridTimer); if (gridCall) gridCall.abort(); gridCall = null; $("tilesMore").disabled = false; };
+  const loadGrid = async more => {
+    stopGrid();
+    const ctl = gridCall = new AbortController(), key = gridKey();
+    $("tilesMore").disabled = true;
+    try {
+      const r = await fetchTiles({ q: prodSearch.value.trim(), category: cat, offset: more ? gridNext : 0 }, ctl);
+      if (gridCall !== ctl) return;
+      const fresh = showTiles(r, key, more);
+      if (more && fresh.length) fresh[0].focus({ preventScroll: true });
+    } catch (e) {
+      if (gridCall !== ctl) return;
+      gridFailed = true; grid.classList.remove("loading");
+      // Products that don't answer the search must not look as if they do.
+      if (!more) { grid.textContent = ""; tiles = []; shownFor = ""; $("prodNone").hidden = true; $("tilesCount").textContent = ""; $("tilesMore").hidden = true; }
+      showError();
+    } finally { if (gridCall === ctl) { gridCall = null; $("tilesMore").disabled = false; } }
+  };
+  const reloadGrid = () => {
+    stopGrid();
+    if (gridKey() === shownFor) { grid.classList.remove("loading"); return; }
+    grid.classList.add("loading"); gridTimer = setTimeout(() => loadGrid(false), 250);
+  };
+  // Enter on something the page doesn't know: the server looks it up. A
+  // scanner may type the next code before the answer, so the text is left
+  // selected for the next code to replace, and lookups are done in order.
+  let looking = 0, lookups = Promise.resolve(), lastFind = "", typedSince = true;
+  const find = text => {
+    if (!typedSince && text === lastFind && looking) return; // Enter pressed twice
+    lastFind = text; typedSince = false; stopGrid();
+    if (prodSearch.value.trim() === text) prodSearch.select();
+    looking++; refresh();
+    lookups = lookups.then(() => lookUp(text)).finally(() => { looking--; refresh(); });
+  };
+  const lookUp = async text => {
+    // mine: the box still holds this text and nothing was typed since.
+    const mine = () => !typedSince && prodSearch.value.trim() === text;
+    const done = () => { if (mine()) { prodSearch.value = ""; prodSearch.focus(); } filterTiles(); };
+    try {
+      let r = await fetchTiles({ q: text });
+      const code = codeMap.get(text.toUpperCase());
+      if (code) { add(code.id, 1, code.pack); done(); return; }
+      const exact = r.tiles.find(t => t.dataset.name.toLowerCase() === text.toLowerCase());
+      if (!exact && cat) r = await fetchTiles({ q: text, category: cat });
+      const pick = exact || (r.found === 1 ? r.tiles[0] : null);
+      if (pick) { add(pick.dataset.id, 1); done(); return; }
+      if (mine()) showTiles(r, gridKey(), false); else filterTiles();
+      if (!r.found) { toast("Nothing matches “" + text + "”", true); if (mine()) prodSearch.select(); return; }
+      toast(r.found + " products match" + (mine() ? ". Pick one." : " “" + text + "”, so none was added."), !mine());
+      if (mine()) tiles[0].focus();
+    } catch (e) {
+      missed.push(text); showError(); toast("“" + text + "” was not added. Check your connection.", true);
+      done();
+    }
+  };
+  if (paged) {
+    prodSearch.addEventListener("input", () => { typedSince = true; });
+    $("tilesMore").addEventListener("click", () => loadGrid(true));
+    $("prodError").querySelector("button").addEventListener("click", () => {
+      const again = missed.splice(0), reload = gridFailed;
+      gridFailed = false; showError();
+      again.forEach(text => { typedSince = true; find(text); });
+      if (reload) loadGrid(tiles.length > 0);
+    });
+  }
+
   prodSearch.addEventListener("input", filterTiles);
   prodSearch.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); addFromSearch(); }
@@ -759,7 +888,6 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     document.querySelectorAll(".cats button").forEach(c => c.setAttribute("aria-pressed", String(c === b)));
     filterTiles();
   }));
-  tiles.forEach(t => t.addEventListener("click", () => add(t.dataset.id, 1)));
 
   // ---------- Customer ----------
   const custs = [...document.querySelectorAll(".opt.cust")];
@@ -928,17 +1056,14 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("barTotal").textContent = fmt(P.total);
     $("barCount").textContent = P.count ? P.count + (P.count === 1 ? " item" : " items") + " in cart" : "Cart is empty";
 
-    tiles.forEach(t => {
-      const q = S.lines.reduce((n, x) => x.id === t.dataset.id ? n + x.qty : n, 0);
-      t.classList.toggle("in", q > 0);
-      t.querySelector(".badge").textContent = q ? q + " in cart" : "";
-    });
+    markTiles();
     if (S.view === "pay") renderPay();
     refresh(); saveDraft();
   };
 
   // What still stops the sale, in the order a cashier would fix it.
   const blocker = () => {
+    if (looking) return "Still looking up a product";
     if (!S.lines.length) return "Add a product to start";
     if (P.lines.some(x => x.short)) return "Not enough stock for an item";
     if (P.lineErr || P.odErr) return "Fix the discount";
@@ -1265,23 +1390,27 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   const cv = $("customer").value;
   S.walkIn = cv === "walkin" || !cv; S.custId = S.walkIn ? "" : cv;
-  let recoveryToken = "";
+  let recoveryToken = "", keptDraft = null;
+  const restoreDraft = d => {
+    S.lines = d.lines.filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
+    // A customer chosen on the way here (?customer=) wins over the draft's.
+    if (S.walkIn) { S.walkIn = d.walkIn; S.custId = d.custId || ""; }
+    S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
+    if (d.note) $("noteInput").value = d.note;
+    if (d.date) setDate(d.date);
+    // Only a choice the form offers comes back; anything else stays "Not stated".
+    if (d.service === "dine_in" || d.service === "takeaway") { $("serviceInput").value = d.service; $("more").open = true; }
+    if (d.note || dateChosen) $("more").open = true;
+    if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
+    if (S.lines.length) $("restored").hidden = false;
+  };
   if (serverLines.length) {
     S.lines = serverLines;
   } else {
     const d = loadDraft();
     if (d && d.lines && d.lines.length) {
-      S.lines = d.lines.filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
-      // A customer chosen on the way here (?customer=) wins over the draft's.
-      if (S.walkIn) { S.walkIn = d.walkIn; S.custId = d.custId || ""; }
-      S.orderDisc = d.orderDisc || ""; S.exempt = !!d.exempt;
-      if (d.note) $("noteInput").value = d.note;
-      if (d.date) setDate(d.date);
-      // Only a choice the form offers comes back; anything else stays "Not stated".
-      if (d.service === "dine_in" || d.service === "takeaway") { $("serviceInput").value = d.service; $("more").open = true; }
-      if (d.note || dateChosen) $("more").open = true;
-      if (d.token) { $("token").value = d.token; recoveryToken = d.token; }
-      if (S.lines.length) $("restored").hidden = false;
+      // Products that aren't on the page are loaded first (issue 1391).
+      if (paged && d.lines.some(l => !byId.has(l.id))) keptDraft = d; else restoreDraft(d);
     }
   }
   const clearRecoveredCart = () => {
@@ -1325,7 +1454,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       info.append(name, meta);
       const resume = document.createElement("button"); resume.type = "button"; resume.className = "btn-quiet"; resume.textContent = "Resume";
       resume.setAttribute("aria-label", "Resume " + name.textContent);
-      resume.addEventListener("click", () => resumeParked(p.id, resume));
+      resume.addEventListener("click", () => resumeParked(p.id, resume, p.products));
       const drop = document.createElement("button"); drop.type = "button"; drop.className = "btn-quiet danger"; drop.textContent = "Discard";
       drop.setAttribute("aria-label", "Discard " + name.textContent);
       drop.addEventListener("click", () => discardParked(p.id, drop));
@@ -1346,6 +1475,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   $("parkGo").addEventListener("click", async () => {
     if (!S.lines.length || S.sending) return;
+    if (looking) { toast(blocker(), true); return; }
     const go = $("parkGo"); go.disabled = true;
     const cart = {
       walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
@@ -1366,11 +1496,12 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       go.disabled = false;
     }
   });
-  const resumeParked = async (id, btn) => {
+  const resumeParked = async (id, btn, products) => {
     if (S.lines.length) { parkNote("Park or finish the sale in progress first, then resume this one."); return; }
     btn.disabled = true;
     let r;
-    try { r = await parkedCall("POST", "/addorder/parked/" + id + "/resume", {}); } catch (e) { r = null; }
+    // Its products come first: once resumed, the sale is off the server's list.
+    try { await ensure(products); r = await parkedCall("POST", "/addorder/parked/" + id + "/resume", {}); } catch (e) { r = null; }
     btn.disabled = false;
     if (!r) { parkNote("That didn't go through. Check your connection and try again."); return; }
     if (!r.ok || !r.data.resumed) { parkNote(r.data.message || "That parked sale is not available."); loadParked(); return; }
@@ -1440,23 +1571,62 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       clearTimeout(timer);
     }
   };
-  $("verifyDraft").addEventListener("click", checkRecovery);
+  // openKept restores a kept sale whose products had to be loaded. Until
+  // then the form is inert, so nothing can overwrite the kept sale.
+  const openKept = async () => {
+    const notice = $("restored"), status = notice.querySelector("[role=status]");
+    const check = $("verifyDraft"), discard = $("discardDraft");
+    notice.hidden = false; form.inert = true; check.hidden = true; discard.hidden = true;
+    status.textContent = "Opening the sale that was in progress…";
+    try { await ensure(keptDraft.lines.map(l => l.id)); } catch (e) {
+      status.textContent = "We couldn’t open the sale that was in progress. It is still saved; check your connection.";
+      check.hidden = false; return;
+    }
+    const d = keptDraft; keptDraft = null;
+    notice.hidden = true; form.inert = false; discard.hidden = false; status.textContent = "We kept the sale that was in progress.";
+    restoreDraft(d); dropDiscounts(); showCust();
+    if (recoveryToken) checkRecovery();
+    render(); focusStart();
+  };
+  $("verifyDraft").addEventListener("click", () => keptDraft ? openKept() : checkRecovery());
   window.addEventListener("pageshow", event => {
     if (event.persisted && S.sending) window.location.reload();
   });
-  if (!canDiscount) { S.orderDisc = ""; S.exempt = false; S.lines.forEach(l => { l.disc = ""; }); }
-
-  showCust(); filterTiles();
-  if (recoveryToken) checkRecovery();
-  render(); loadParked();
-  if (form.dataset.payError && S.lines.length) openPay();
-  else {
+  const dropDiscounts = () => { if (!canDiscount) { S.orderDisc = ""; S.exempt = false; S.lines.forEach(l => { l.disc = ""; }); } };
+  const focusStart = () => {
     const justAdded = tiles.find(t => t.hasAttribute("data-just-added"));
     if (justAdded) justAdded.focus();
     else if (!phone.matches) prodSearch.focus({ preventScroll: true });
-  }
+  };
+  dropDiscounts();
+
+  showCust(); filterTiles();
+  if (keptDraft) openKept(); else if (recoveryToken) checkRecovery();
+  render(); loadParked();
+  if (form.dataset.payError && S.lines.length) openPay();
+  else focusStart();
 })();
 </script>
 </body>
 </html>
 {{ end }}
+
+{{/* One product to sell; .New is the id of a product just added. */}}
+{{ define "sale_tile" }}{{ $new := .New }}{{ with .Product }}<div class="product-card">
+          <button type="button" class="tile{{ if le .Stock 0 }} out{{ end }}" data-id="{{ .ID }}"{{ if eq .ID $new }} data-just-added="true"{{ end }} data-name="{{ .Name }}" data-sku="{{ .Sub }}" data-price="{{ .Price }}" data-stock="{{ .Stock }}" data-cat="{{ .Category }}" data-search="{{ .Search }}" data-sell="{{ .Sell }}" aria-label="{{ if le .Stock 0 }}{{ .Name }}, out of stock{{ else }}Add {{ .Name }}, {{ currency .Price }}{{ end }}"{{ if le .Stock 0 }} aria-disabled="true"{{ end }}>
+            <span class="pic" aria-hidden="true">{{ if .Thumb }}<img src="{{ .Thumb }}" alt="" loading="lazy" width="160" height="100">{{ else }}{{ icon "box" }}{{ end }}</span>
+            <span class="info">
+              <span class="t">{{ .Name }}</span>
+              {{ with .Sub }}<span class="sku">{{ . }}</span>{{ end }}
+              {{ with .Packs }}<span class="sku packs">Also {{ . }}</span>{{ end }}
+              <span class="row"><span class="p num">{{ currency .Price }}</span>
+                <span class="s{{ if le .Stock 0 }} out{{ else if le .Stock 5 }} low{{ end }}">{{ if le .Stock 0 }}Out of stock{{ else }}{{ .Stock }} in stock{{ end }}</span></span>
+              {{ if gt .Stock 0 }}<span class="add-label" aria-hidden="true">{{ icon "plus" }}Add</span>{{ end }}
+              <span class="badge num" aria-hidden="true"></span>
+            </span>
+          </button>
+          {{ if le .Stock 0 }}<a class="stock-link" href="/products/{{ .ID }}#stock" aria-label="Manage stock for {{ .Name }}">Manage stock</a>{{ end }}
+          </div>{{ end }}{{ end }}
+
+{{/* GET /addorder/products: tiles of a large catalog (issue 1391). */}}
+{{ define "sale_tiles" }}{{ with .Orders }}<div data-tiles data-found="{{ .ProductsFound }}" data-next="{{ .ProductsNext }}">{{ range .Products }}{{ template "sale_tile" (dict "Product" . "New" 0) }}{{ end }}</div>{{ end }}{{ end }}

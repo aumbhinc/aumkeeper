@@ -221,6 +221,50 @@ func (s *ProductService) ListProducts(ctx context.Context, workspaceID int) ([]d
 	return s.repo.List(ctx, workspaceID)
 }
 
+// A catalog of up to SmallCatalog products is sent whole, as the products
+// and New sale pages always did. A larger one is sent a page of ProductPage
+// at a time, and the server searches it (#1391).
+const (
+	SmallCatalog = 300
+	ProductPage  = 100
+)
+
+// SearchProducts returns one page of a workspace's catalog and how many
+// products match in all. A page is at most SmallCatalog products.
+func (s *ProductService) SearchProducts(ctx context.Context, workspaceID int, q repository.ProductQuery) ([]domain.Product, int, error) {
+	if workspaceID <= 0 {
+		return nil, 0, ErrNoWorkspace
+	}
+	if q.Limit <= 0 || q.Limit > SmallCatalog {
+		q.Limit = ProductPage
+	}
+	if q.IDs != nil {
+		q.Limit = len(q.IDs)
+	}
+	q.Offset = max(q.Offset, 0)
+	// Postgres refuses text it can't store; nothing could match it.
+	clean := func(s string) string { return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD") }
+	q.Text, q.Category, q.Family = clean(q.Text), clean(q.Category), clean(q.Family)
+	return s.repo.Search(ctx, workspaceID, q)
+}
+
+// ProductTotals counts and values a workspace's whole catalog.
+func (s *ProductService) ProductTotals(ctx context.Context, workspaceID int) (repository.ProductTotals, error) {
+	if workspaceID <= 0 {
+		return repository.ProductTotals{}, ErrNoWorkspace
+	}
+	return s.repo.Totals(ctx, workspaceID)
+}
+
+// ProductCategories lists a workspace's product categories in order; with
+// forSale, those of active products.
+func (s *ProductService) ProductCategories(ctx context.Context, workspaceID int, forSale bool) ([]string, error) {
+	if workspaceID <= 0 {
+		return nil, ErrNoWorkspace
+	}
+	return s.repo.Categories(ctx, workspaceID, forSale)
+}
+
 // GetProduct returns one product with its barcodes, packs and tiers.
 func (s *ProductService) GetProduct(ctx context.Context, workspaceID, id int) (domain.Product, error) {
 	if workspaceID <= 0 {
