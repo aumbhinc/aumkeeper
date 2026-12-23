@@ -383,6 +383,13 @@ func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent dom
 		return ""
 	}
 	if state, _ := paymentState(placed.Total, placed.Paid()); state != "paid" {
+		taken := int64(0)
+		for _, p := range sale.Payments {
+			taken += domain.Cents(p.Amount)
+		}
+		if taken != domain.Cents(placed.Total) {
+			return sentAmount // it was priced differently: a discount, say
+		}
 		return sentUnpaid
 	}
 	cents := map[string]int64{}
@@ -487,6 +494,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		}
 		rc.Reversals = append(rc.Reversals, row)
 	}
+	sameDay := o.OrderDate.Format(time.DateOnly) == time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
 	if acct, ok := AccountFrom(r.Context()); ok && acct.CanManageTeam() && o.Status == domain.OrderStatusFulfilled &&
 		o.InvoiceID != 0 && domain.Cents(rc.Paid) == domain.Cents(o.Total) {
 		for _, item := range o.Items {
@@ -496,7 +504,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		}
 		if len(rc.ReturnItems) != 0 {
 			rc.ReturnToken = newFormToken()
-			rc.CanVoid = len(o.Reversals) == 0 && o.OrderDate.Format(time.DateOnly) == time.Now().In(config.BusinessLocation(r.Context(), h.Location)).Format(time.DateOnly)
+			rc.CanVoid = len(o.Reversals) == 0 && sameDay
 		}
 	}
 	if quote != nil {
@@ -515,8 +523,11 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
-	if account, ok := AccountFrom(r.Context()); quote == nil {
-		rc.Warn = receiptWarning(o, r.URL.Query().Get("again"), !ok || account.CanManageTeam(), rc.ReturnToken != "")
+	account, signedIn := AccountFrom(r.Context())
+	if rc.Warn = receiptWarning(o, r.URL.Query().Get("again"), receiptViewer{
+		Manager: !signedIn || account.CanManageTeam(), RefundForm: rc.ReturnToken != "", SameDay: sameDay,
+	}); rc.Warn != nil {
+		rc.Differs = r.URL.Query().Get("again") // stays through the refund's review
 	}
 	signalled := false
 	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {
@@ -609,7 +620,11 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 	case request.Quote && result.ID == 0:
 		h.receiptWithReversal(w, r, &result, "")
 	default:
-		http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?reversed=1", id), http.StatusSeeOther)
+		to := fmt.Sprintf("/orders/%d/receipt?reversed=1", id)
+		if again := r.URL.Query().Get("again"); again == sentTender || again == sentAmount {
+			to += "&again=" + again // the sale is still to be rung up again
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
 }
 

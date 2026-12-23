@@ -983,7 +983,9 @@ type OrderReceipt struct {
 	Again bool
 	// Warn is set with Again when what was sent again is not what was
 	// recorded, for example because another tab recorded the sale first.
-	Warn          *ReceiptWarning
+	Warn *ReceiptWarning
+	// Differs is the ?again= that Warn is about, "" without one.
+	Differs       string
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem

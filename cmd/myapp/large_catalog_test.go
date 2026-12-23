@@ -1601,7 +1601,7 @@ func TestReceiptWarnsOfWhatDiffers(t *testing.T) {
 	one, two := map[int]string{s.zinnia: "1"}, map[int]string{s.zinnia: "1", s.zebra: "1"} // $20.00 and $32.50
 	other := map[int]string{s.zebra: "1"}
 	cash, card, split := []pay{{"cash", "20.00"}}, []pay{{"card", "20.00"}}, []pay{{"cash", "5.00"}, {"card", "15.00"}}
-	const ringUp, refund = "Ring up what is missing", "Refund or void"
+	const ringUp, refund = "Ring up what is missing", "refund what they are not taking below with “Put returned items back in stock” ticked"
 	for i, c := range []struct {
 		name          string
 		first, second sent
@@ -1614,19 +1614,19 @@ func TestReceiptWarnsOfWhatDiffers(t *testing.T) {
 		{"one method in two parts", sent{"charge", one, card, ""}, sent{"charge", one, []pay{{"card", "12.00"}, {"card", "8.00"}}, ""}, nil, nil},
 		{"saved twice", sent{"save", one, nil, ""}, sent{"save", one, nil, ""}, nil, nil},
 		{"saved, then charged", sent{"save", one, nil, ""}, sent{"charge", one, cash, ""},
-			[]string{"Already on ORD-", "not paid", "Don’t ring it up again", "$0.00 of $20.00", "create its invoice and record the payment"}, []string{ringUp, refund}},
+			[]string{"Already on ORD-", "not paid", "Don’t ring it up again", "$0.00 of $20.00", "create its invoice and record the balance"}, []string{ringUp, refund}},
 		{"another method", sent{"charge", one, card, ""}, sent{"charge", one, cash, ""},
-			[]string{"paid differently", "Recorded as Card, $20.00", "paid twice", "use Refund or void below, then ring it up again"}, []string{ringUp, "invoice"}},
+			[]string{"paid differently", "Recorded as Card, $20.00", "paid twice", "void it below, then ring it up again"}, []string{ringUp, "invoice"}},
 		{"another split", sent{"charge", one, split, ""}, sent{"charge", one, card, ""},
 			[]string{"Recorded as Cash, $5.00 and Card, $15.00", "paid twice"}, []string{ringUp}},
 		{"items added", sent{"charge", one, card, ""}, sent{"charge", two, []pay{{"card", "32.50"}}, ""},
 			[]string{"was not recorded", ringUp, "Recorded as Card, $20.00", "Check the amount you took"}, []string{refund}},
 		{"items left out", sent{"charge", two, []pay{{"card", "32.50"}}, ""}, sent{"charge", one, card, ""},
-			[]string{"has more on it than you just rang up", "Recorded as Card, $32.50", "with Refund or void below"}, []string{ringUp}},
+			[]string{"has more on it than you just rang up", "Recorded as Card, $32.50", refund}, []string{ringUp}},
 		{"other items", sent{"charge", one, card, ""}, sent{"charge", other, []pay{{"card", "12.50"}}, ""},
 			[]string{"is not the same", ringUp, refund}, nil},
 		{"saved, then charged with more", sent{"save", one, nil, ""}, sent{"charge", two, []pay{{"card", "32.50"}}, ""},
-			[]string{ringUp, "$0.00 of $20.00", "record the payment"}, []string{refund, "Don’t"}},
+			[]string{ringUp, "$0.00 of $20.00", "record the balance"}, []string{refund, "Don’t"}},
 	} {
 		key := fmt.Sprintf("warn-%d", i)
 		send(s.owner, key, c.first)

@@ -198,7 +198,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
     </ul>
     <div class="r g"><span>Refund total</span><span class="num">{{ currency $rc.QuoteTotal }}</span></div>
     {{ end }}
-    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+    <form method="post" action="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">
       <input type="hidden" name="token" value="{{ .Token }}">
       <input type="hidden" name="kind" value="{{ .Kind }}">
       <input type="hidden" name="reason" value="{{ .Reason }}">
@@ -212,13 +212,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       <label class="check"><input type="checkbox" required> I returned the payment.</label>
       {{ end }}
       <button class="secondary" type="submit">{{ if eq .Kind "void" }}Record void{{ else }}Record refund{{ end }}</button>
-      <a class="secondary" href="/orders/{{ $o.ID }}/receipt">Cancel</a>
+      <a class="secondary" href="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">Cancel</a>
     </form>
   </section>
   {{ else }}{{ if $rc.ReturnToken }}
   <details class="paper reverse">
     <summary>Refund or void</summary>
-    <form method="post" action="/orders/{{ $o.ID }}/receipt">
+    <form method="post" action="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">
       <input type="hidden" name="token" value="{{ $rc.ReturnToken }}">
       {{ range $rc.ReturnItems }}
       <fieldset>

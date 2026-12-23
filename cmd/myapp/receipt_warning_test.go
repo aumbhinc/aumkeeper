@@ -4,342 +4,590 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The receipt's warning about a sale sent again names only things the person
-// reading it can do from there (#1413). For every state a recorded sale can be
-// in, every way the second one can differ and both kinds of viewer, this reads
-// the warning and does what each of its sentences says; a sentence it doesn't
-// know, a missing form or link, or a refusal by the server fails.
+// Prices that split and tax (10%) to whole cents: a $20, b $12.50, c $10.
+var warnPrices = map[string]float64{"a": 20, "b": 12.50, "c": 10}
+
+// warnShop is a business that takes sales with products a, b and c.
+type warnShop struct {
+	t             *testing.T
+	pool          *pgxpool.Pool
+	ws            int
+	owner, member shopClient
+	ids           map[string]int
+	n             *int
+}
+
+func newWarnShop(t *testing.T, ctx context.Context, pool *pgxpool.Pool, app http.Handler, name string) warnShop {
+	t.Helper()
+	repos := repository.New(pool)
+	accounts := repository.NewAccountRepository(repos)
+	acct := newAccount(t, ctx, pool, name+"@warn.example")
+	clerk, err := accounts.UpsertUser(ctx, name+"-clerk@warn.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := warnShop{t: t, pool: pool, ws: acct.Workspace.ID, ids: map[string]int{}, n: new(int)}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, s.ws, clerk.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, user := range []int{acct.User.ID, clerk.ID} {
+		token := strings.Repeat(string(name[0])+strconv.Itoa(i), 22)[:43]
+		if err := accounts.CreateSession(ctx, user, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		c := shopClient{t: t, app: app, token: token}
+		if i == 0 {
+			s.owner = c
+		} else {
+			s.member = c
+		}
+	}
+	if err := repository.NewOrderRepository(repos).SetTaxRate(ctx, s.ws, 10); err != nil {
+		t.Fatal(err)
+	}
+	for sku, price := range warnPrices {
+		p, err := repository.NewProductRepository(repos).Create(ctx, domain.Product{WorkspaceID: s.ws, SKU: sku, Name: sku, Unit: "each",
+			Price: price, Cost: price - 4.11, StockQuantity: 100000, Status: domain.ProductStatusActive}, acct.User)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.ids[sku] = p.ID
+	}
+	return s
+}
+
+func (s warnShop) key() string { *s.n++; return fmt.Sprintf("receipt-warning-%06d", *s.n) }
+
+// basket is what is sold ("ab"), the sale discount and how it is paid: cents
+// by method, or all of it by one method when method is set.
+type basket struct {
+	items, disc, method string
+	split               map[string]int64
+}
+
+func (b basket) total() int64 {
+	var cents int64
+	for _, sku := range b.items {
+		cents += domain.Cents(warnPrices[string(sku)])
+	}
+	if b.disc != "" {
+		d, _ := strconv.ParseFloat(b.disc, 64)
+		cents -= domain.Cents(d)
+	}
+	return cents * 11 / 10
+}
+
+func (s warnShop) post(c shopClient, path string, form url.Values, want string) string {
+	s.t.Helper()
+	rec := c.do(http.MethodPost, path, form)
+	to := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.Contains(to, want) {
+		s.t.Errorf("POST %s: status %d to %q, want %q", path, rec.Code, to, want)
+	}
+	return to
+}
+
+func (s warnShop) sell(c shopClient, key, action string, b basket) string {
+	s.t.Helper()
+	form := url.Values{"customer": {"walkin"}, "token": {key}, "action": {action}, "orderDiscount": {b.disc}}
+	for _, sku := range b.items {
+		form.Add("product", strconv.Itoa(s.ids[string(sku)]))
+		form.Add("quantity", "1")
+	}
+	split := b.split
+	if split == nil && b.method != "" {
+		split = map[string]int64{b.method: b.total()}
+	}
+	for method, cents := range split {
+		form.Add("payMethod", method)
+		form.Add("payAmount", domain.DecimalString(cents))
+	}
+	return s.post(c, "/addorder", form, "/")
+}
+
+func (s warnShop) id(sql string, arg any) string {
+	s.t.Helper()
+	var id int
+	if err := s.pool.QueryRow(context.Background(), sql, s.ws, arg).Scan(&id); err != nil {
+		s.t.Fatalf("%s: %v", sql, err)
+	}
+	return strconv.Itoa(id)
+}
+
+func (s warnShop) order(key string) string {
+	s.t.Helper()
+	return s.id(`SELECT id FROM orders WHERE workspace_id = $1 AND client_token = $2`, key)
+}
+
+func (s warnShop) invoice(order string) string {
+	s.t.Helper()
+	return s.id(`SELECT id FROM invoices WHERE workspace_id = $1 AND order_id = $2::text::bigint`, order)
+}
+
+func (s warnShop) status(c shopClient, order, status string) {
+	s.t.Helper()
+	s.post(c, "/orders/"+order+"/status", url.Values{"status": {status}}, "done="+status)
+}
+
+func (s warnShop) bill(c shopClient, order string) string {
+	s.t.Helper()
+	s.post(c, "/invoices", url.Values{"order": {order}}, "done=created")
+	return s.invoice(order)
+}
+
+func (s warnShop) pay(c shopClient, invoice, method string, cents int64) {
+	s.t.Helper()
+	s.post(c, "/invoices/"+invoice+"/payments", url.Values{"amount": {domain.DecimalString(cents)}, "method": {method}, "requestKey": {s.key()}}, "done=payment")
+}
+
+// giveBack fills in Refund or void on a receipt page: a void, or a refund of
+// the items named, putting them back in stock only when tick is set.
+func (s warnShop) giveBack(c shopClient, at, order, kind, items string, tick bool) {
+	s.t.Helper()
+	page := c.page(at)
+	token := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(page)
+	if token == nil || !strings.Contains(page, "<summary>Refund or void</summary>") || !strings.Contains(page, `value="`+kind+`"`) {
+		s.t.Errorf("%s doesn't offer a %s", at, kind)
+		return
+	}
+	form := url.Values{"token": {token[1]}, "kind": {kind}, "reason": {"Test"}}
+	if kind == "refund" {
+		found := 0
+		for _, m := range regexp.MustCompile(`(?s)<legend>(.)</legend>.*?name="quantity-(\d+)"`).FindAllStringSubmatch(page, -1) {
+			if strings.Contains(items, m[1]) {
+				found++
+				form.Set("quantity-"+m[2], "1")
+				if tick {
+					form.Set("restock-"+m[2], "1")
+				}
+			}
+		}
+		if found != len(items) {
+			s.t.Errorf("%s offers %d of the items %q to refund", at, found, items)
+		}
+	}
+	path := regexp.MustCompile(`(?s)<form method="post" action="([^"]+)"`).FindStringSubmatch(page[strings.Index(page, "<summary>Refund or void"):])[1]
+	review := c.do(http.MethodPost, html.UnescapeString(path), form).Body.String()
+	confirm := regexp.MustCompile(`name="confirmation" value="([a-f0-9]{64})"`).FindStringSubmatch(review)
+	if confirm == nil {
+		s.t.Errorf("the %s can't be reviewed", kind)
+		return
+	}
+	if strings.Contains(page, `id="not-recorded"`) != strings.Contains(review, `id="not-recorded"`) {
+		s.t.Errorf("the warning doesn't stay through the review of a %s", kind)
+	}
+	form.Set("confirmation", confirm[1])
+	s.post(c, html.UnescapeString(path), form, "reversed=1")
+}
+
+// sums are what the sales so far did: net revenue, tax, cost of goods and what
+// is owed, from the books; net sales and tax as reported; money by tender; and
+// stock, inventory and sales left unfulfilled.
+func (s warnShop) sums() map[string]int64 {
+	s.t.Helper()
+	out := map[string]int64{}
+	for _, sql := range []string{
+		`SELECT CASE WHEN a.code LIKE '4%' THEN 'revenue' WHEN a.code LIKE '5%' THEN 'cost of goods' WHEN a.code = '2130' THEN 'tax payable'
+			WHEN a.code = '1160' THEN 'inventory' WHEN a.code = '1150' THEN 'owed by customers' ELSE 'other, net' END,
+			SUM(l.debit_cents - l.credit_cents)::bigint
+			FROM accounting_lines l JOIN accounting_accounts a ON a.id = l.account_id AND a.workspace_id = l.workspace_id
+			JOIN accounting_journals j ON j.id = l.journal_id AND j.workspace_id = l.workspace_id AND j.posted
+			WHERE l.workspace_id = $1 GROUP BY 1`,
+		`SELECT 'reported sales', COALESCE(SUM(net_cents), 0)::bigint FROM financial_sales_events WHERE workspace_id = $1`,
+		`SELECT 'reported tax', COALESCE(SUM(tax_cents), 0)::bigint FROM financial_sales_events WHERE workspace_id = $1`,
+		`SELECT 'money by ' || method, SUM(cents)::bigint FROM financial_tender_events WHERE workspace_id = $1 GROUP BY 1`,
+		`SELECT 'stock of ' || sku, stock_quantity::bigint FROM products WHERE workspace_id = $1`,
+		`SELECT 'still open', count(*) FROM orders WHERE workspace_id = $1 AND status = 'open'`,
+	} {
+		rows, err := s.pool.Query(context.Background(), sql, s.ws)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		for rows.Next() {
+			var k string
+			var v int64
+			if err := rows.Scan(&k, &v); err != nil {
+				s.t.Fatal(err)
+			}
+			out[k] = v
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func since(before, after map[string]int64) map[string]int64 {
+	out := map[string]int64{}
+	for k, v := range after {
+		if v != before[k] {
+			out[k] = v - before[k]
+		}
+	}
+	return out
+}
+
+func without(items, less string) string {
+	for _, sku := range less {
+		items = strings.Replace(items, string(sku), "", 1)
+	}
+	return items
+}
+
+// The things a warning can say to do, in the order they are met in a sentence.
+var warnActions = regexp.MustCompile(`mark the order fulfilled|cancel the order|void its invoice|remove the payments on its invoice|create its invoice|` +
+	`record the balance on it(?:s invoice)?|correct the payment on its invoice|void it (?:below|on its receipt)|` +
+	`refund (?:all of it|the rest|what they are not taking) (?:below|on its receipt)(?: with “Put returned items back in stock” ticked)?|` +
+	`ring up what is missing from ORD-\d+ as a new sale|ring up what the customer is taking as it was really paid|ring it up (?:again as it was really paid|as a new sale)`)
+
+// What it says besides: facts, and things to look at.
+var warnFacts = regexp.MustCompile(`^(Recorded as .*|\$[\d.]+ of \$[\d.]+ is recorded as paid\.|Don’t ring it up again\.|Check the amount you took against .*|If the customer paid twice, give the second payment back\.)$`)
+
+// follow does what the sentences say, to the letter, as viewer c who reads
+// them on the receipt at. recorded is what the order still holds, taking what
+// the customer leaves with and how they pay. It returns what was done.
+func (s warnShop) follow(c shopClient, order, at, href string, text []string, recorded string, taking basket) (done []string) {
+	s.t.Helper()
+	for _, line := range text {
+		acts := warnActions.FindAllString(strings.ToLower(line[:1])+line[1:], -1)
+		if len(acts) == 0 {
+			if !warnFacts.MatchString(line) {
+				s.t.Errorf("not a sentence this test knows: %q", line)
+			}
+			continue
+		}
+		who := c
+		if strings.Contains(line, "sk an owner or admin") {
+			if c.token != s.member.token {
+				s.t.Errorf("an owner is told %q", line)
+			}
+			who = s.owner
+		}
+		started := false // whether the page the button opens was used
+		offered := func(page, what string) {
+			s.t.Helper()
+			if body := who.page(page); !strings.Contains(body, what) {
+				s.t.Errorf("%s doesn't offer %s", page, what)
+			}
+			if who.token == c.token && !started && href != page {
+				s.t.Errorf("%q starts on %s, but the button opens %q", line, page, href)
+			}
+			started = true
+		}
+		orderPage := "/orders?id=" + order
+		receipt := "/orders/" + order + "/receipt"
+		for _, act := range acts {
+			done = append(done, regexp.MustCompile(`ORD-\d+`).ReplaceAllString(act, "ORD-x"))
+			where := receipt
+			if strings.Contains(act, " below") {
+				where = at
+			}
+			switch {
+			case act == "mark the order fulfilled":
+				offered(orderPage, `value="fulfilled"`)
+				s.status(who, order, "fulfilled")
+			case act == "cancel the order":
+				offered(orderPage, `value="cancelled"`)
+				s.status(who, order, "cancelled")
+				recorded = ""
+			case act == "create its invoice":
+				offered(orderPage, "Create invoice")
+				s.bill(who, order)
+			case strings.HasSuffix(act, "on its invoice"), act == "void its invoice", act == "record the balance on it":
+				inv := s.invoice(order)
+				page := "/invoices?id=" + inv
+				switch act {
+				case "void its invoice":
+					offered(page, "Void invoice")
+					s.post(who, "/invoices/"+inv+"/status", url.Values{"status": {"void"}}, "done=void")
+				case "record the balance on its invoice", "record the balance on it":
+					offered(page, `action="/invoices/`+inv+`/payments"`)
+					var due int64
+					if err := s.pool.QueryRow(context.Background(), `SELECT ((amount - amount_paid) * 100)::bigint FROM invoices WHERE id = $1`, inv).Scan(&due); err != nil {
+						s.t.Fatal(err)
+					}
+					s.pay(who, inv, taking.method, due)
+				default: // remove or correct
+					offered(page, "/delete")
+					for _, m := range regexp.MustCompile(`action="(/invoices/`+inv+`/payments/\d+/delete)"`).FindAllStringSubmatch(who.page(page), -1) {
+						s.post(who, m[1], nil, "done=payment_removed")
+					}
+					if act == "correct the payment on its invoice" {
+						s.pay(who, inv, taking.method, taking.total())
+					}
+				}
+			case strings.HasPrefix(act, "void it "):
+				s.giveBack(who, where, order, "void", "", false)
+				recorded = ""
+			case strings.HasPrefix(act, "refund "):
+				back := recorded
+				if strings.Contains(act, "not taking") {
+					back = without(recorded, taking.items)
+				}
+				s.giveBack(who, where, order, "refund", back, strings.HasSuffix(act, "ticked"))
+				recorded = without(recorded, back)
+			case strings.HasPrefix(act, "ring up what is missing"):
+				s.sell(c, s.key(), "charge", basket{items: without(taking.items, recorded), method: taking.method})
+			case strings.HasPrefix(act, "ring"):
+				s.sell(c, s.key(), "charge", taking)
+			}
+		}
+	}
+	return done
+}
+
+var warnBox = regexp.MustCompile(`(?s)id="not-recorded"[^>]*>(.*?)</div>`)
+
+// readWarning is the warning on a receipt page: its title, sentences and link.
+func readWarning(page string) (title string, text []string, href string) {
+	m := warnBox.FindStringSubmatch(page)
+	if m == nil {
+		return "", nil, ""
+	}
+	title = html.UnescapeString(regexp.MustCompile(`<strong>(.*?)</strong>`).FindStringSubmatch(m[1])[1])
+	for _, p := range regexp.MustCompile(`<p>(.*?)</p>`).FindAllStringSubmatch(m[1], -1) {
+		text = append(text, html.UnescapeString(p[1]))
+	}
+	if h := regexp.MustCompile(`href="([^"]*)"`).FindStringSubmatch(m[1]); h != nil {
+		href = html.UnescapeString(h[1])
+	}
+	return title, text, href
+}
+
+// A sale is recorded and something becomes of it; then another tab sends it
+// again, different, with the same key. Whoever follows the receipt's warning
+// to the letter ends up with the books, taxes, stock, cost of goods and money
+// by tender of one sale of what the customer takes and pays, as a control
+// business makes it (#1413). Every state, difference and kind of viewer.
 // RECEIPT_WARNINGS=file writes the wording out as a table.
 func TestReceiptWarningActions(t *testing.T) {
 	ctx := context.Background()
-	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "receipt_actions", 5)
-	if _, err := s.pool.Exec(ctx, `UPDATE products SET stock_quantity = 100000`); err != nil {
+	pool := isolatedPool(t, ctx, largeCatalogDB(t), "receipt_actions")
+	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	var third int // $9.99
-	if err := s.pool.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND sku = 'S-1'`, s.ws).Scan(&third); err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	key := func() string { n++; return fmt.Sprintf("receipt-action-%06d", n) }
-	post := func(c shopClient, path string, form url.Values) string {
-		t.Helper()
-		rec := c.do(http.MethodPost, path, form)
-		if rec.Code != http.StatusSeeOther {
-			t.Errorf("POST %s: status %d", path, rec.Code)
-		}
-		return rec.Header().Get("Location")
-	}
-	sell := func(c shopClient, key, action, disc, method, amount string, items ...int) string {
-		t.Helper()
-		form := url.Values{"customer": {"walkin"}, "token": {key}, "action": {action}, "orderDiscount": {disc}, "payMethod": {method}, "payAmount": {amount}}
-		for _, id := range items {
-			form.Add("product", strconv.Itoa(id))
-			form.Add("quantity", "1")
-		}
-		return post(c, "/addorder", form)
-	}
-	orderID := func(key string) string {
-		t.Helper()
-		var id int
-		if err := s.pool.QueryRow(ctx, `SELECT id FROM orders WHERE workspace_id = $1 AND client_token = $2`, s.ws, key).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return strconv.Itoa(id)
-	}
-	invoiceID := func(order string) string {
-		t.Helper()
-		var id int
-		if err := s.pool.QueryRow(ctx, `SELECT id FROM invoices WHERE order_id = $1`, order).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return strconv.Itoa(id)
-	}
-	want := func(what, got, part string) {
-		t.Helper()
-		if !strings.Contains(got, part) {
-			t.Errorf("%s: %q lacks %q", what, got, part)
-		}
-	}
-	setStatus := func(c shopClient, order, status string) {
-		t.Helper()
-		want("order to "+status, post(c, "/orders/"+order+"/status", url.Values{"status": {status}}), "done="+status)
-	}
-	invoice := func(c shopClient, order string) string {
-		t.Helper()
-		want("create invoice", post(c, "/invoices", url.Values{"order": {order}}), "done=created")
-		return invoiceID(order)
-	}
-	pay := func(c shopClient, invoice, method, amount string) {
-		t.Helper()
-		want("record payment", post(c, "/invoices/"+invoice+"/payments", url.Values{"amount": {amount}, "method": {method}, "requestKey": {key()}}), "done=payment")
-	}
-	// refund gives items back with the form on a receipt page: the first that
-	// can be returned, or all of them.
-	quantity := regexp.MustCompile(`name="quantity-(\d+)" type="number"`)
-	refund := func(c shopClient, page, order string, all bool) {
-		t.Helper()
-		token := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(page)
-		items := quantity.FindAllStringSubmatch(page, -1)
-		if token == nil || len(items) == 0 || !strings.Contains(page, "<summary>Refund or void</summary>") {
-			t.Error("Refund or void is not on the page")
-			return
-		}
-		form := url.Values{"token": {token[1]}, "kind": {"refund"}, "reason": {"Test"}}
-		for i, it := range items {
-			if all || i == 0 {
-				form.Set("quantity-"+it[1], "1")
-			}
-		}
-		path := "/orders/" + order + "/receipt"
-		quote := c.do(http.MethodPost, path, form).Body.String()
-		confirm := regexp.MustCompile(`name="confirmation" value="([a-f0-9]{64})"`).FindStringSubmatch(quote)
-		if confirm == nil {
-			t.Error("the refund can't be reviewed")
-			return
-		}
-		form.Set("confirmation", confirm[1])
-		want("refund", post(c, path, form), "reversed=1")
-	}
+	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), true)
+	shop, control := newWarnShop(t, ctx, pool, app, "shop"), newWarnShop(t, ctx, pool, app, "control")
 
-	// Every sale starts with two items at $32.50, paid by card if at all.
-	save := func(k string) string { sell(s.owner, k, "save", "", "", "", s.zinnia, s.zebra); return orderID(k) }
-	charge := func(k string) string {
-		sell(s.owner, k, "charge", "", "card", "32.50", s.zinnia, s.zebra)
-		return orderID(k)
-	}
-	billed := func(k string) (order, inv string) { order = save(k); return order, invoice(s.owner, order) }
-	receipt := func(order string) string { return s.owner.page("/orders/" + order + "/receipt") }
+	first := basket{items: "ab", method: "card"} // $35.75 with tax
+	save := func(s warnShop, k string) string { s.sell(s.owner, k, "save", basket{items: "ab"}); return s.order(k) }
+	charge := func(s warnShop, k string) string { s.sell(s.owner, k, "charge", first); return s.order(k) }
+	billed := func(s warnShop, k string) (o, inv string) { o = save(s, k); return o, s.bill(s.owner, o) }
+	receipt := func(o string) string { return "/orders/" + o + "/receipt" }
 	states := []struct {
 		name string
-		make func(key string)
+		make func(s warnShop, k string)
+		left string // what the order holds by then
+		paid int64  // cents already paid by card on an order still owing
 	}{
-		{"cancelled", func(k string) { setStatus(s.owner, save(k), "cancelled") }},
-		{"voided", func(k string) {
-			o := charge(k)
-			token := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(receipt(o))[1]
-			form := url.Values{"token": {token}, "kind": {"void"}, "reason": {"Test"}}
-			quote := s.owner.do(http.MethodPost, "/orders/"+o+"/receipt", form).Body.String()
-			form.Set("confirmation", regexp.MustCompile(`name="confirmation" value="([a-f0-9]{64})"`).FindStringSubmatch(quote)[1])
-			want("void", post(s.owner, "/orders/"+o+"/receipt", form), "reversed=1")
-		}},
-		{"refunded in full", func(k string) { o := charge(k); refund(s.owner, receipt(o), o, true) }},
-		{"not paid, no invoice", func(k string) { save(k) }},
-		{"not paid, with an invoice", func(k string) { billed(k) }},
-		{"partly paid", func(k string) { _, i := billed(k); pay(s.owner, i, "card", "5.00") }},
-		{"not paid, invoice voided", func(k string) {
-			_, i := billed(k)
-			post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}})
-		}},
-		{"not paid, invoice voided, fulfilled", func(k string) {
-			o, i := billed(k)
-			post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}})
-			setStatus(s.owner, o, "fulfilled")
-		}},
-		{"charged", func(k string) { charge(k) }},
-		{"charged, partly refunded", func(k string) { o := charge(k); refund(s.owner, receipt(o), o, false) }},
-		{"paid on its invoice, open", func(k string) { _, i := billed(k); pay(s.owner, i, "card", "32.50") }},
-		{"paid on its invoice, fulfilled", func(k string) {
-			o, i := billed(k)
-			pay(s.owner, i, "card", "32.50")
-			setStatus(s.owner, o, "fulfilled")
-		}},
-		{"paid on its invoice, partly refunded", func(k string) {
-			o, i := billed(k)
-			pay(s.owner, i, "card", "32.50")
-			setStatus(s.owner, o, "fulfilled")
-			refund(s.owner, receipt(o), o, false)
-		}},
+		{"cancelled", func(s warnShop, k string) { s.status(s.owner, save(s, k), "cancelled") }, "", 0},
+		{"voided", func(s warnShop, k string) {
+			o := charge(s, k)
+			s.giveBack(s.owner, receipt(o), o, "void", "", false)
+		}, "", 0},
+		{"refunded in full", func(s warnShop, k string) {
+			o := charge(s, k)
+			s.giveBack(s.owner, receipt(o), o, "refund", "ab", true)
+		}, "", 0},
+		{"not paid, no invoice", func(s warnShop, k string) { save(s, k) }, "ab", 0},
+		{"not paid, with an invoice", func(s warnShop, k string) { billed(s, k) }, "ab", 0},
+		{"partly paid", func(s warnShop, k string) { _, i := billed(s, k); s.pay(s.owner, i, "card", 500) }, "ab", 500},
+		{"fulfilled, not paid, no invoice", func(s warnShop, k string) { s.status(s.owner, save(s, k), "fulfilled") }, "ab", 0},
+		{"fulfilled, not paid, with an invoice", func(s warnShop, k string) { o, _ := billed(s, k); s.status(s.owner, o, "fulfilled") }, "ab", 0},
+		{"fulfilled, partly paid", func(s warnShop, k string) {
+			o, i := billed(s, k)
+			s.pay(s.owner, i, "card", 500)
+			s.status(s.owner, o, "fulfilled")
+		}, "ab", 500},
+		{"invoice voided", func(s warnShop, k string) {
+			_, i := billed(s, k)
+			s.post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}}, "done=void")
+		}, "ab", 0},
+		{"fulfilled, invoice voided", func(s warnShop, k string) {
+			o, i := billed(s, k)
+			s.post(s.owner, "/invoices/"+i+"/status", url.Values{"status": {"void"}}, "done=void")
+			s.status(s.owner, o, "fulfilled")
+		}, "ab", 0},
+		{"charged", func(s warnShop, k string) { charge(s, k) }, "ab", 0},
+		{"charged the day before", func(s warnShop, k string) {
+			if _, err := pool.Exec(ctx, `UPDATE orders SET order_date = order_date - 1 WHERE id = $1`, charge(s, k)); err != nil {
+				t.Fatal(err)
+			}
+		}, "ab", 0},
+		{"charged, partly refunded", func(s warnShop, k string) {
+			o := charge(s, k)
+			s.giveBack(s.owner, receipt(o), o, "refund", "b", true)
+		}, "a", 0},
+		{"paid on its invoice, open", func(s warnShop, k string) { _, i := billed(s, k); s.pay(s.owner, i, "card", 3575) }, "ab", 0},
+		{"paid on its invoice, fulfilled", func(s warnShop, k string) {
+			o, i := billed(s, k)
+			s.pay(s.owner, i, "card", 3575)
+			s.status(s.owner, o, "fulfilled")
+		}, "ab", 0},
+		{"paid on its invoice, partly refunded", func(s warnShop, k string) {
+			o, i := billed(s, k)
+			s.pay(s.owner, i, "card", 3575)
+			s.status(s.owner, o, "fulfilled")
+			s.giveBack(s.owner, receipt(o), o, "refund", "b", true)
+		}, "a", 0},
 	}
-	// What the other tab sends, charged with the same key.
+	// What the customer really takes and pays, as the other tab sends it.
 	differs := []struct {
-		name string
-		send func(c shopClient, key string) string
+		name  string
+		truth basket
 	}{
-		{"more items", func(c shopClient, k string) string {
-			return sell(c, k, "charge", "", "card", "42.49", s.zinnia, s.zebra, third)
-		}},
-		{"fewer items", func(c shopClient, k string) string { return sell(c, k, "charge", "", "card", "20.00", s.zinnia) }},
-		{"other items", func(c shopClient, k string) string { return sell(c, k, "charge", "", "card", "29.99", s.zinnia, third) }},
-		{"paid another way", func(c shopClient, k string) string {
-			return sell(c, k, "charge", "", "cash", "32.50", s.zinnia, s.zebra)
-		}},
-		{"a discount added", func(c shopClient, k string) string {
-			return sell(c, k, "charge", "2.00", "card", "30.50", s.zinnia, s.zebra)
-		}},
-		{"not compared", func(_ shopClient, k string) string { return "/orders/" + orderID(k) + "/receipt?again=check" }},
+		{"more items", basket{items: "abc", method: "card"}},
+		{"fewer items", basket{items: "a", method: "card"}},
+		{"other items", basket{items: "ac", method: "card"}},
+		{"paid another way", basket{items: "ab", method: "cash"}},
+		{"a discount added", basket{items: "ab", disc: "2.00", method: "card"}},
+		{"not compared", basket{items: "ab", method: "card"}},
 	}
 
-	warning := regexp.MustCompile(`(?s)id="not-recorded"[^>]*>(.*?)</div>`)
-	type read struct {
-		title string
-		text  []string
-		href  string
-	}
-	parse := func(page string) (w read) {
-		m := warning.FindStringSubmatch(page)
-		if m == nil {
-			return w
-		}
-		w.title = html.UnescapeString(regexp.MustCompile(`<strong>(.*?)</strong>`).FindStringSubmatch(m[1])[1])
-		for _, p := range regexp.MustCompile(`<p>(.*?)</p>`).FindAllStringSubmatch(m[1], -1) {
-			w.text = append(w.text, html.UnescapeString(p[1]))
-		}
-		if h := regexp.MustCompile(`href="([^"]*)"`).FindStringSubmatch(m[1]); h != nil {
-			w.href = html.UnescapeString(h[1])
-		}
-		return w
-	}
-
-	// Sentences that only state something, or ask for a look or for money to
-	// change hands.
-	states0 := regexp.MustCompile(`^(Recorded as .*|Recorded with nothing to pay\.|\$[\d.]+ of \$[\d.]+ is recorded as paid\.|Don’t ring it up again\.|Its invoice was voided, so no payment can be recorded on it\.|Check .*|If the customer paid twice, give the second payment back\.)$`)
-	done := map[string]int{} // how often each kind of action was done
-	var do func(t *testing.T, c shopClient, order, at string, w read)
-	do = func(t *testing.T, c shopClient, order, at string, w read) {
+	// judge compares what one round did in the shop with the same true sale
+	// in the control. An order still open is handed over first.
+	judge := func(t *testing.T, before map[string]int64, order string, truth basket) (wrong []string) {
 		t.Helper()
-		ringUp := func() {
-			t.Helper()
-			want("new sale", sell(c, key(), "charge", "", "card", "20.00", s.zinnia), "/receipt")
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, order).Scan(&status); err != nil {
+			t.Fatal(err)
 		}
-		linked := func(to, offers string) {
-			t.Helper()
-			if w.href != to {
-				t.Errorf("the link goes to %q, want %q", w.href, to)
-			}
-			if page := c.page(to); !strings.Contains(page, offers) {
-				t.Errorf("%s doesn't offer %s", to, offers)
-			}
+		if status == "open" {
+			shop.status(shop.owner, order, "fulfilled")
 		}
-		orderPage := "/orders?id=" + order
-		for _, line := range w.text {
-			has := func(part string) bool { return strings.Contains(line, part) }
-			var did string
-			switch {
-			case has("sk an owner or admin"): // Ask or ask: an owner is really offered it
-				did = "ask an owner or admin"
-				if c.token != s.member.token {
-					t.Errorf("an owner is told %q", line)
-					continue
-				}
-				theirs := parse(s.owner.page(at))
-				do(t, s.owner, order, at, theirs)
-				if has("ring") {
-					ringUp()
-				}
-			case has("Cancel the order, then ring it up as a new sale"):
-				did = "cancel the order"
-				linked(orderPage, `value="cancelled"`)
-				setStatus(c, order, "cancelled")
-				ringUp()
-			case has("mark the order fulfilled, then use Refund or void on its receipt"):
-				did = "fulfil, then refund"
-				linked(orderPage, `value="fulfilled"`)
-				setStatus(c, order, "fulfilled")
-				refund(c, c.page("/orders/"+order+"/receipt"), order, false)
-			case has("mark the order fulfilled, use Refund or void on its receipt, then ring it up again"):
-				did = "fulfil, refund all, ring up again"
-				linked(orderPage, `value="fulfilled"`)
-				setStatus(c, order, "fulfilled")
-				refund(c, c.page("/orders/"+order+"/receipt"), order, true)
-				ringUp()
-			case has("Refund what they are not taking with Refund or void below"):
-				did = "refund an item"
-				refund(c, c.page(at), order, false)
-			case has("Refund or void below, then ring"):
-				did = "refund all, ring up again"
-				refund(c, c.page(at), order, true)
-				ringUp()
-			case has("open the order, create its invoice and record the payment there"):
-				did = "invoice, then payment"
-				linked(orderPage, "Create invoice")
-				pay(c, invoice(c, order), "cash", "32.50")
-			case has("record the payment on its invoice"):
-				did = "record payment"
-				i := invoiceID(order)
-				linked("/invoices?id="+i, `action="/invoices/`+i+`/payments"`)
-				pay(c, i, "cash", "5.00")
-			case has("correct the payment on its invoice"):
-				did = "correct payment"
-				i := invoiceID(order)
-				linked("/invoices?id="+i, `/payments/`)
-				del := regexp.MustCompile(`action="(/invoices/` + i + `/payments/\d+/delete)"`).FindStringSubmatch(c.page("/invoices?id=" + i))
-				if del == nil {
-					t.Fatal("the payment can't be removed on its invoice")
-				}
-				want("remove payment", post(c, del[1], nil), "done=payment_removed")
-				pay(c, i, "cash", "32.50")
-			case has("as a new sale"):
-				did = "ring up"
-				ringUp()
-			case states0.MatchString(line):
-				did = ""
-			default:
-				t.Errorf("not a sentence this test knows: %q", line)
-			}
-			if did != "" {
-				done[did]++
+		start := control.sums()
+		control.sell(control.owner, control.key(), "charge", truth)
+		want, got := since(start, control.sums()), since(before, shop.sums())
+		if maps.Equal(want, got) {
+			return nil
+		}
+		for k := range maps.All(want) {
+			if got[k] != want[k] {
+				wrong = append(wrong, fmt.Sprintf("%s changed by %d, want %d", k, got[k], want[k]))
 			}
 		}
+		for k, v := range got {
+			if _, ok := want[k]; !ok {
+				wrong = append(wrong, fmt.Sprintf("%s changed by %d, want 0", k, v))
+			}
+		}
+		return wrong
 	}
 
 	var table strings.Builder
 	table.WriteString("| Recorded sale | Sent again with | Viewer | Title | Text | Button |\n|---|---|---|---|---|---|\n")
+	tried := map[string]int{}
+	code := regexp.MustCompile(`ORD-\d+`)
 	for _, state := range states {
 		for _, diff := range differs {
-			for _, viewer := range []struct {
-				name string
-				c    shopClient
-			}{{"owner", s.owner}, {"member", s.member}} {
-				name := state.name + "/" + diff.name + "/" + viewer.name
-				if diff.name == "a discount added" && viewer.name == "member" {
+			for _, viewer := range []string{"owner", "member"} {
+				c := shop.owner
+				if viewer == "member" {
+					c = shop.member
+				}
+				if viewer == "member" && diff.truth.disc != "" {
 					continue // members can't give discounts: the form is refused
 				}
-				t.Run(name, func(t *testing.T) {
-					k := key()
-					state.make(k)
-					order := orderID(k)
-					at := diff.send(viewer.c, k)
-					w := parse(viewer.c.page(at))
-					if w.title == "" {
+				t.Run(state.name+"/"+diff.name+"/"+viewer, func(t *testing.T) {
+					shop, control := shop, control
+					shop.t, control.t = t, t
+					before, k := shop.sums(), shop.key()
+					state.make(shop, k)
+					order := shop.order(k)
+					at := receipt(order) + "?again=check"
+					if diff.name != "not compared" {
+						at = shop.sell(c, k, "charge", diff.truth)
+					}
+					title, text, href := readWarning(c.page(at))
+					if title == "" {
 						t.Fatalf("no warning at %s", at)
 					}
-					code := regexp.MustCompile(`ORD-\d+`)
-					fmt.Fprintf(&table, "| %s | %s | %s | %s | %s | %s |\n", state.name, diff.name, viewer.name, code.ReplaceAllString(w.title, "ORD-x"),
-						code.ReplaceAllString(strings.Join(w.text, " "), "ORD-x"), regexp.MustCompile(`\?id=\d+`).ReplaceAllString(w.href, ""))
-					all := strings.Join(w.text, " ")
-					switch state.name {
-					case "cancelled", "voided", "refunded in full":
-						if all != "If the customer is taking it, ring it up as a new sale." {
-							t.Errorf("a sale that is gone says %q", all)
+					fmt.Fprintf(&table, "| %s | %s | %s | %s | %s | %s |\n", state.name, diff.name, viewer, code.ReplaceAllString(title, "ORD-x"),
+						code.ReplaceAllString(strings.Join(text, " "), "ORD-x"), regexp.MustCompile(`\?id=\d+`).ReplaceAllString(href, ""))
+					if state.name == "fulfilled, invoice voided" {
+						// The app has no way to put this right, and says so.
+						if all := strings.Join(text, " "); !strings.Contains(all, "Send feedback") || warnActions.MatchString(all) {
+							t.Errorf("says %q", all)
 						}
+						return
 					}
-					if strings.Contains(all, "what is missing") != (diff.name == "more items" || diff.name == "other items") && state.name[0] != 'c' && !strings.Contains(w.title, "can’t be paid") &&
-						!slices.Contains([]string{"voided", "refunded in full"}, state.name) {
-						t.Errorf("%s: %q", diff.name, all)
+					truth := diff.truth
+					switch {
+					case diff.name == "not compared" && strings.Contains(state.name, "partly refunded"):
+						truth.items = "a" // nothing differs: the refund stands
+					case diff.name == "paid another way" && state.paid > 0:
+						// What was paid before was really paid, by card.
+						truth.split = map[string]int64{"card": state.paid, truth.method: truth.total() - state.paid}
 					}
-					do(t, viewer.c, order, at, w)
+					for _, act := range shop.follow(c, order, at, href, text, state.left, truth) {
+						tried[act]++
+					}
+					if t.Failed() {
+						t.Logf("%s %q", title, text)
+						return
+					}
+					for _, w := range judge(t, before, order, truth) {
+						t.Errorf("%s\nafter %q", w, text)
+					}
 				})
 			}
 		}
 	}
-	for _, what := range []string{"ask an owner or admin", "cancel the order", "fulfil, then refund", "fulfil, refund all, ring up again", "refund an item", "refund all, ring up again",
-		"invoice, then payment", "record payment", "correct payment", "ring up"} {
-		if done[what] == 0 {
-			t.Errorf("nothing said to %s, so it was not tried", what)
+	for _, act := range []string{"mark the order fulfilled", "cancel the order", "void its invoice", "remove the payments on its invoice", "create its invoice",
+		"record the balance on it", "record the balance on its invoice", "correct the payment on its invoice", "void it below", "void it on its receipt",
+		"refund all of it below with “Put returned items back in stock” ticked", "refund the rest below with “Put returned items back in stock” ticked",
+		"refund what they are not taking below with “Put returned items back in stock” ticked",
+		"refund what they are not taking on its receipt with “Put returned items back in stock” ticked",
+		"ring up what is missing from ORD-x as a new sale", "ring it up as a new sale", "ring it up again as it was really paid",
+		"ring up what the customer is taking as it was really paid"} {
+		if tried[act] == 0 {
+			t.Errorf("nothing said to %s, so it was not tried", act)
 		}
 	}
-	t.Logf("done: %v", done)
+
+	// The judge itself: advice that is wrong, though the app accepts it.
+	for _, bad := range []struct {
+		name  string
+		make  func(s warnShop, k string)
+		text  string
+		truth basket
+		wrong string // the sum that must give it away
+	}{
+		{"a new sale for an unpaid order", func(s warnShop, k string) { save(s, k) }, "Ring it up as a new sale.", first, "stock of a"},
+		{"again without giving the charge back", func(s warnShop, k string) { charge(s, k) }, "Ring it up again as it was really paid.", basket{items: "ab", method: "cash"}, "money by card"},
+		{"a refund without the tick", func(s warnShop, k string) { charge(s, k) }, "Refund all of it below, then ring it up again as it was really paid.", basket{items: "ab", method: "cash"}, "stock of a"},
+		{"items refunded without the tick", func(s warnShop, k string) { charge(s, k) }, "Refund what they are not taking below.", basket{items: "a", method: "card"}, "stock of b"},
+	} {
+		t.Run("wrong advice/"+bad.name, func(t *testing.T) {
+			before, k := shop.sums(), shop.key()
+			bad.make(shop, k)
+			order := shop.order(k)
+			shop.follow(shop.owner, order, receipt(order), "", []string{bad.text}, "ab", bad.truth)
+			if wrong := strings.Join(judge(t, before, order, bad.truth), "; "); !strings.Contains(wrong, bad.wrong) {
+				t.Errorf("following %q passes the books: %q", bad.text, wrong)
+			}
+		})
+	}
 	if f := os.Getenv("RECEIPT_WARNINGS"); f != "" {
 		if err := os.WriteFile(f, []byte(table.String()), 0o644); err != nil {
 			t.Fatal(err)
