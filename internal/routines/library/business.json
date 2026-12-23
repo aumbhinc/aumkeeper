@@ -1,0 +1,737 @@
+[
+  {
+    "key": "drawer-start",
+    "title": "Count the drawer in",
+    "category": "cash",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Counter",
+    "priority": "high",
+    "cadence": "shift start",
+    "due_minutes": 30,
+    "steps": [
+      "Count the drawer with the person leaving if you can",
+      "Enter the opening amount in AumKeeper",
+      "Tell the shift lead if it is wrong before the first sale"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Opening cash in dollars",
+        "min": 0
+      }
+    ]
+  },
+  {
+    "key": "drawer-end",
+    "title": "Count the drawer out and settle the shift",
+    "category": "cash",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Counter",
+    "priority": "critical",
+    "cadence": "shift end",
+    "due_minutes": 90,
+    "steps": [
+      "Count cash out of customers' sight",
+      "Match cash, card and other payments with the register report",
+      "Enter the count as it is, even when it is short or over",
+      "Drop the money in the safe with a witness"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Over or short in dollars",
+        "min": -5,
+        "max": 5
+      },
+      {
+        "kind": "photo",
+        "label": "Shift report"
+      }
+    ],
+    "approval": true,
+    "confirm": "Choose the difference you accept. It starts at $5."
+  },
+  {
+    "key": "safe-drop",
+    "title": "Drop extra cash in the safe",
+    "category": "security",
+    "department": "store",
+    "role": "Cashier",
+    "location": "Counter",
+    "priority": "high",
+    "cadence": "every 2 hours",
+    "steps": [
+      "If the drawer is over the limit, take out the extra",
+      "Drop it in the safe and record it",
+      "Never count cash in front of customers"
+    ],
+    "confirm": "Set your drawer limit."
+  },
+  {
+    "key": "bank-deposit",
+    "title": "Prepare the bank deposit",
+    "category": "cash",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "daily at 10:00",
+    "steps": [
+      "Count the safe with a second person",
+      "Match the total with yesterday's shift reports",
+      "Fill in the deposit slip",
+      "Change the time and route of the bank trip",
+      "File the receipt"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Deposit in dollars",
+        "min": 0
+      },
+      {
+        "kind": "photo",
+        "label": "Deposit slip, account number covered"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "daily-books",
+    "title": "Review yesterday's sales, cash and waste",
+    "category": "finance",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "daily at 11:00",
+    "due_minutes": 360,
+    "steps": [
+      "Open yesterday's report in AumKeeper",
+      "Check sales by department against a normal day",
+      "Look into voids, refunds, discounts and no-sales",
+      "Check cash differences and waste",
+      "Write one thing to act on today"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "One thing to act on"
+      }
+    ]
+  },
+  {
+    "key": "handover",
+    "title": "Hand over to the next shift",
+    "category": "staff",
+    "department": "management",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "shift end",
+    "due_minutes": 75,
+    "steps": [
+      "Open the shift report in AumKeeper",
+      "Walk every area with the next lead",
+      "Go through missed checks, open repairs and customer issues",
+      "Pass on keys and phones",
+      "Both leads agree it is complete"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What the next shift needs to know"
+      }
+    ]
+  },
+  {
+    "key": "shift-ready",
+    "title": "Shift is staffed and ready",
+    "category": "staff",
+    "department": "management",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "shift start",
+    "due_minutes": 30,
+    "steps": [
+      "Check everyone scheduled has clocked in",
+      "Cover any gap or call the manager",
+      "Read the last shift's handover",
+      "Give each person their area",
+      "Check uniforms, name tags and that nobody is working sick"
+    ]
+  },
+  {
+    "key": "schedule-publish",
+    "title": "Publish next week's schedule",
+    "category": "staff",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on wed at 12:00",
+    "steps": [
+      "Check time off and availability",
+      "Cover every shift, with two people overnight if that is your rule",
+      "Compare planned hours with expected sales",
+      "Publish it so staff see it in My Day"
+    ],
+    "confirm": "Confirm your minimum staffing for each shift."
+  },
+  {
+    "key": "timesheet-review",
+    "title": "Fix and approve timesheets",
+    "category": "staff",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on mon at 10:00",
+    "steps": [
+      "Look at missed clock-outs and long shifts",
+      "Ask the employee before correcting a punch",
+      "Check breaks and overtime",
+      "Approve the week"
+    ]
+  },
+  {
+    "key": "staff-one-to-one",
+    "title": "Talk with each team member",
+    "category": "staff",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "medium",
+    "cadence": "monthly on day 20 at 13:00",
+    "due_minutes": 14400,
+    "steps": [
+      "Look at their finished work and the shifts they worked, not only a score",
+      "Ask what gets in their way",
+      "Thank them for one specific thing",
+      "Agree one thing to learn",
+      "Follow up on training"
+    ]
+  },
+  {
+    "key": "training-refresh",
+    "title": "Refresh safety and age-check training",
+    "category": "staff",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "quarterly on day 10 at 13:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Cover robbery and emergency steps, emergency shut-offs, age checks and food safety",
+      "Have each person show, not only say, the steps",
+      "Record who attended"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Who attended and what was covered"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "door-lock-check",
+    "title": "Doors, safe and back areas are secure",
+    "category": "security",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "every 4 hours 20:00-06:00",
+    "steps": [
+      "Check the back door, office, safe and storage are locked",
+      "Check outside lights and look over the lot from inside",
+      "Do not go out alone if something feels wrong"
+    ]
+  },
+  {
+    "key": "camera-check",
+    "title": "Cameras and alarm are working",
+    "category": "security",
+    "department": "management",
+    "role": "Shift lead",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "daily at 18:00",
+    "due_minutes": 180,
+    "steps": [
+      "Check every camera shows a clear picture and the right time",
+      "Check it is recording",
+      "Check the panic button light and alarm panel",
+      "Report a fault"
+    ]
+  },
+  {
+    "key": "incident",
+    "title": "Incident: robbery, theft, injury or threat",
+    "category": "security",
+    "department": "store",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on incident",
+    "due_minutes": 60,
+    "steps": [
+      "Get safe first and never chase or fight",
+      "Call 911 if anyone is hurt or in danger",
+      "Call the manager",
+      "Lock the area and do not touch anything",
+      "Save the camera video",
+      "Write down only what you saw and heard"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Time, place, what happened, who was called, police report number"
+      }
+    ],
+    "approval": true,
+    "confirm": "Do not name a suspect as guilty. Share the record only with police, your insurer and your lawyer."
+  },
+  {
+    "key": "power-outage",
+    "title": "Power outage",
+    "category": "security",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on power_outage",
+    "due_minutes": 240,
+    "steps": [
+      "Check everyone is safe and stop any sale that is no longer safe, fuel first",
+      "Keep cooler and freezer doors shut and note the time",
+      "Stop cooking and turn equipment off",
+      "Lock the doors if you cannot sell safely",
+      "Probe cold and hot food before selling when power is back",
+      "Throw out food that was out of temperature too long"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Time power went off and came back"
+      },
+      {
+        "kind": "temperature",
+        "label": "Warmest cold food when power returned",
+        "max": 41
+      }
+    ],
+    "approval": true,
+    "confirm": "Ask your health department what you may keep after an outage."
+  },
+  {
+    "key": "equipment-failure",
+    "title": "Equipment problem: make it safe and report it",
+    "category": "maintenance",
+    "department": "maintenance",
+    "role": "anyone on shift",
+    "location": "Store",
+    "priority": "critical",
+    "cadence": "on equipment_failure",
+    "due_minutes": 30,
+    "steps": [
+      "Stop using it and switch it off if that is safe",
+      "Put an out-of-order sign on it",
+      "Move food if a cooler or warmer failed",
+      "Say what is broken and what it was doing",
+      "The manager calls the repair company"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "The equipment"
+      },
+      {
+        "kind": "note",
+        "label": "What is broken and since when"
+      }
+    ]
+  },
+  {
+    "key": "safety-walk",
+    "title": "Weekly safety walk",
+    "category": "maintenance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "weekly on fri at 10:00",
+    "steps": [
+      "Exits clear and exit signs lit",
+      "Wires, outlets and panels safe with nothing stored in front",
+      "Floors, steps and mats safe",
+      "Ladder, hand truck and chemicals stored right",
+      "First aid kit full",
+      "Report every problem as a repair"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Problems found, or none"
+      }
+    ]
+  },
+  {
+    "key": "extinguisher-monthly",
+    "title": "Look over every fire extinguisher",
+    "category": "compliance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "monthly on day 3 at 10:00",
+    "steps": [
+      "In place, easy to see and not blocked",
+      "Gauge in the green",
+      "Pin and seal in place, no damage",
+      "Initial and date the tag"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Extinguishers checked",
+        "min": 1
+      }
+    ],
+    "source": "OSHA 29 CFR 1910.157(e): monthly look, yearly service",
+    "confirm": "Your fire marshal may ask for more."
+  },
+  {
+    "key": "extinguisher-annual",
+    "title": "Yearly fire extinguisher service",
+    "category": "compliance",
+    "department": "maintenance",
+    "role": "Owner",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "annually in apr on day 1 at 09:00",
+    "due_minutes": 43200,
+    "steps": [
+      "Book a licensed company",
+      "Check every extinguisher has a new tag",
+      "File the report"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Service report"
+      }
+    ],
+    "approval": true,
+    "source": "OSHA 29 CFR 1910.157(e)",
+    "confirm": "Match the month to the date on your tags."
+  },
+  {
+    "key": "hvac-refrigeration",
+    "title": "Clean coils and change filters",
+    "category": "maintenance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "medium",
+    "cadence": "quarterly on day 5 at 10:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Turn the unit off first",
+      "Clean condenser coils and fans",
+      "Change air filters",
+      "Check door gaskets and drains",
+      "Book a technician for anything electrical or with refrigerant"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Units done and repairs needed"
+      }
+    ]
+  },
+  {
+    "key": "pest-control",
+    "title": "Pest control visit and checks",
+    "category": "maintenance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "monthly on day 12 at 10:00",
+    "due_minutes": 10080,
+    "steps": [
+      "Walk with the technician if you can",
+      "Check traps and look for droppings or gaps",
+      "Fix gaps and food left out",
+      "File the report"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Service report"
+      }
+    ]
+  },
+  {
+    "key": "weekly-profit",
+    "title": "Weekly profit review",
+    "category": "finance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on mon at 14:00",
+    "steps": [
+      "Compare sales, gross profit and labor with last week",
+      "Look at each department on its own, such as fuel, store and kitchen",
+      "List the five best and five worst sellers",
+      "Check bills due this week",
+      "Decide one change"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "The one change"
+      }
+    ]
+  },
+  {
+    "key": "monthly-close",
+    "title": "Close the month",
+    "category": "finance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "monthly on day 5 at 10:00",
+    "due_minutes": 7200,
+    "steps": [
+      "Match bank and card statements",
+      "Enter every bill and expense",
+      "Check stock value and waste",
+      "Read the profit report",
+      "Send your accountant what they need"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Profit for the month and open questions"
+      }
+    ]
+  },
+  {
+    "key": "tax-calendar",
+    "title": "Check tax filings and due dates",
+    "category": "compliance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "critical",
+    "cadence": "monthly on day 7 at 10:00",
+    "due_minutes": 4320,
+    "steps": [
+      "Check sales tax, payroll tax, fuel and tobacco filings due this month",
+      "Confirm who files each one",
+      "Save the confirmation"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Filings due and who has each"
+      }
+    ],
+    "confirm": "Your accountant should confirm which filings apply and their dates."
+  },
+  {
+    "key": "quarter-review",
+    "title": "Quarterly price, supplier and cost review",
+    "category": "finance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "medium",
+    "cadence": "quarterly on day 15 at 10:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Compare supplier prices for your top items",
+      "Review card fees, insurance, utilities and waste",
+      "Review prices against cost",
+      "Set two targets for the quarter"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Two targets"
+      }
+    ]
+  },
+  {
+    "key": "annual-plan",
+    "title": "Yearly plan and insurance review",
+    "category": "finance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "medium",
+    "cadence": "annually in nov on day 1 at 10:00",
+    "due_minutes": 43200,
+    "steps": [
+      "Compare the year with the plan",
+      "Set a budget and big repairs for next year",
+      "Review insurance cover",
+      "Review wages, benefits and contracts"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Main decisions"
+      }
+    ]
+  },
+  {
+    "key": "licenses",
+    "title": "Check every license and permit date",
+    "category": "compliance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "critical",
+    "cadence": "quarterly on day 3 at 10:00",
+    "due_minutes": 10080,
+    "steps": [
+      "List business, food, tobacco, alcohol, lottery, fuel and weighing licenses you hold",
+      "Check each expiry date",
+      "Start renewals at least 60 days early",
+      "Check the ones that must be displayed are on the wall"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Next expiry and what was started"
+      }
+    ],
+    "confirm": "Confirm which licenses your state, county and city require."
+  },
+  {
+    "key": "labor-posters",
+    "title": "Workplace posters and records are current",
+    "category": "compliance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "medium",
+    "cadence": "annually in jan on day 5 at 10:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Check federal and state posters are the current ones",
+      "Check employee records are complete and locked away",
+      "Ask your accountant or lawyer about yearly notices"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What was updated"
+      }
+    ],
+    "confirm": "Your state decides which posters apply."
+  },
+  {
+    "key": "customer-complaint",
+    "title": "Customer complaint",
+    "category": "service",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Store",
+    "priority": "high",
+    "cadence": "on customer_complaint",
+    "due_minutes": 60,
+    "steps": [
+      "Listen and say sorry for the trouble",
+      "Fix it now if you can: replace, refund or call the manager",
+      "For illness or injury, take details, admit nothing and call the manager at once",
+      "Write down what was done",
+      "Follow up within a day if you promised to"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What happened, what was done, contact if they gave it"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "service-peak",
+    "title": "Greet, line and register check",
+    "category": "service",
+    "department": "store",
+    "role": "Shift lead",
+    "location": "Counter",
+    "priority": "medium",
+    "cadence": "shift start",
+    "due_minutes": 60,
+    "steps": [
+      "Every register works with paper and change",
+      "A second person is ready when three people are waiting",
+      "Everyone greets customers",
+      "Counter is clean"
+    ]
+  },
+  {
+    "key": "feedback-review",
+    "title": "Read customer reviews and complaints",
+    "category": "service",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "medium",
+    "cadence": "weekly on fri at 14:00",
+    "steps": [
+      "Read new online reviews and this week's complaints",
+      "Answer politely without arguing or sharing private details",
+      "Pick one cause to fix",
+      "Thank staff who were named"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "The cause to fix"
+      }
+    ]
+  },
+  {
+    "key": "inspector-visit",
+    "title": "An inspector is here",
+    "category": "compliance",
+    "department": "management",
+    "role": "Shift lead",
+    "location": "Office",
+    "priority": "critical",
+    "cadence": "on inspection_visit",
+    "due_minutes": 240,
+    "steps": [
+      "Ask for ID and call the manager",
+      "Be polite, answer honestly and stay with them",
+      "Show the records they ask for",
+      "Never change or fill in a record during the visit",
+      "Get a copy of the report"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Report"
+      },
+      {
+        "kind": "note",
+        "label": "Who came, what they checked and what must be fixed by when"
+      }
+    ],
+    "approval": true
+  }
+]

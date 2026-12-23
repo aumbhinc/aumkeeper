@@ -1,0 +1,351 @@
+[
+  {
+    "key": "forecourt-round",
+    "title": "Forecourt round",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "anyone on shift",
+    "location": "Pumps",
+    "priority": "high",
+    "cadence": "every 2 hours",
+    "steps": [
+      "Look at every pump: no leaks, drips, damaged hoses or loose nozzles",
+      "Check for spills and treat any with absorbent",
+      "Empty overfull bins",
+      "Fill towels, squeegee fluid and gloves",
+      "Check that the lights, canopy and price sign work",
+      "Look for anyone who needs help or should not be there"
+    ]
+  },
+  {
+    "key": "forecourt-busy",
+    "title": "Busy-time pump and entrance check",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "anyone on shift",
+    "location": "Pumps",
+    "priority": "medium",
+    "cadence": "every 15 minutes 07:00-09:00",
+    "steps": [
+      "Look over the pumps from the door or camera",
+      "Clear anything blocking a pump or the entrance",
+      "Send help if a customer is waiting"
+    ],
+    "off": true,
+    "confirm": "Turn this on only if the morning rush needs it, and set your own busy hours."
+  },
+  {
+    "key": "pump-security",
+    "title": "Check pump seals and card readers",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "Shift lead",
+    "location": "Pumps",
+    "priority": "critical",
+    "cadence": "shift start",
+    "steps": [
+      "Check the security seal on every pump cabinet",
+      "Tug each card reader and keypad: nothing loose, added or a different color",
+      "Compare seal numbers with the log",
+      "If anything looks wrong, take that pump out of use and do not touch the reader",
+      "Call the manager"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Pumps checked and anything unusual"
+      }
+    ]
+  },
+  {
+    "key": "emergency-stop-clear",
+    "title": "Emergency fuel stop is clear and labeled",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "Shift lead",
+    "location": "Counter",
+    "priority": "critical",
+    "cadence": "shift start",
+    "steps": [
+      "Find the emergency fuel stop",
+      "Make sure nothing blocks it and the label can be read",
+      "Make sure everyone on this shift knows where it is",
+      "Do not press it to test it"
+    ]
+  },
+  {
+    "key": "fuel-price-check",
+    "title": "Prices match on the sign, the pumps and the register",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "Shift lead",
+    "location": "Pumps",
+    "priority": "high",
+    "cadence": "daily at 06:00",
+    "steps": [
+      "Read each price on the street sign",
+      "Compare with every pump",
+      "Compare with the register",
+      "Correct any difference before selling that grade"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Street sign"
+      }
+    ]
+  },
+  {
+    "key": "fuel-stock-reading",
+    "title": "Read the tank gauge and book the fuel stock",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "Manager",
+    "location": "Tank gauge",
+    "priority": "high",
+    "cadence": "daily at 06:00",
+    "steps": [
+      "Print or read the tank gauge for every tank",
+      "Record gallons and water level",
+      "Compare with sales and deliveries",
+      "Call for fuel if a tank is near its reorder level",
+      "Report an alarm or an unexplained loss to the manager at once"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Total gallons in tanks",
+        "min": 0
+      },
+      {
+        "kind": "number",
+        "label": "Highest water reading, inches",
+        "min": 0
+      },
+      {
+        "kind": "photo",
+        "label": "Gauge printout or screen"
+      }
+    ],
+    "confirm": "Set the water limit and reorder level with your fuel supplier."
+  },
+  {
+    "key": "fuel-delivery",
+    "title": "Receive a fuel delivery",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "Shift lead",
+    "location": "Fill area",
+    "priority": "critical",
+    "cadence": "on fuel_delivery",
+    "steps": [
+      "Read the tank gauge before the drop and make sure the load fits",
+      "Keep cars and smokers away from the fill area",
+      "Match the product and gallons on the paperwork with your order",
+      "Make sure each hose goes to the right tank",
+      "Stay in sight of the delivery",
+      "Check spill buckets are clean and dry and covers are back on",
+      "Read the gauge again"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Gallons before",
+        "min": 0
+      },
+      {
+        "kind": "number",
+        "label": "Gallons after",
+        "min": 0
+      },
+      {
+        "kind": "photo",
+        "label": "Bill of lading"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "fuel-spill",
+    "title": "Fuel spill",
+    "category": "forecourt",
+    "department": "forecourt",
+    "role": "anyone on shift",
+    "location": "Pumps",
+    "priority": "critical",
+    "cadence": "on spill",
+    "due_minutes": 30,
+    "steps": [
+      "Stop the fuel if you can do it safely: use the emergency stop",
+      "Keep people, cars and flames away",
+      "Call 911 if it is large, spreading, near a drain or anyone is hurt",
+      "Use absorbent on a small spill and keep it out of drains",
+      "Call the manager",
+      "Write down what happened"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "The area, from a safe distance"
+      },
+      {
+        "kind": "note",
+        "label": "What spilled, about how much, what was done and who was called"
+      }
+    ],
+    "approval": true,
+    "confirm": "Add your state's spill reporting number and your own emergency plan."
+  },
+  {
+    "key": "ust-30-day",
+    "title": "Tank walkthrough: spill buckets and leak detection",
+    "category": "compliance",
+    "department": "forecourt",
+    "role": "Manager",
+    "location": "Tanks",
+    "priority": "critical",
+    "cadence": "every 4 weeks on tue at 09:00",
+    "due_minutes": 1440,
+    "steps": [
+      "Check spill buckets for damage and remove liquid or debris",
+      "Check fill caps are tight and the fill pipe is clear",
+      "On double-walled spill buckets, check for a leak between the walls",
+      "Check leak detection equipment is running with no alarms",
+      "Check leak detection records are current",
+      "File the record"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Completed inspection form"
+      },
+      {
+        "kind": "note",
+        "label": "Anything found and what was done"
+      }
+    ],
+    "approval": true,
+    "source": "EPA underground storage tank rule, 40 CFR 280.36: at least every 30 days",
+    "confirm": "It comes every 28 days, due within a day, so it never passes 30. Your state may ask for more, or for a different schedule."
+  },
+  {
+    "key": "ust-annual",
+    "title": "Yearly tank walkthrough: sumps and hand-held tools",
+    "category": "compliance",
+    "department": "forecourt",
+    "role": "Manager",
+    "location": "Tanks",
+    "priority": "critical",
+    "cadence": "annually in mar on day 1 at 09:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Check containment sumps for damage, leaks, liquid and debris",
+      "Check gauge sticks and other hand-held leak detection tools",
+      "Confirm the yearly test of leak detection equipment is booked or done",
+      "File the records"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Completed inspection form"
+      }
+    ],
+    "approval": true,
+    "source": "EPA underground storage tank rule, 40 CFR 280.36",
+    "confirm": "Match the month to your last inspection. Your state may ask for more, or for a different schedule."
+  },
+  {
+    "key": "ust-three-year",
+    "title": "Check when the 3-year tank tests are due",
+    "category": "compliance",
+    "department": "forecourt",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "annually in jan on day 15 at 09:00",
+    "steps": [
+      "Find the last test date for spill buckets, containment sumps and overfill equipment",
+      "If the next is due within 12 months, book a qualified tester",
+      "File the certificates"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Next due date for each test"
+      }
+    ],
+    "source": "40 CFR 280.35: at least every 3 years",
+    "confirm": "Your state may ask for more, or for a different schedule."
+  },
+  {
+    "key": "ust-operators",
+    "title": "Tank operator training is current",
+    "category": "compliance",
+    "department": "management",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "annually in jan on day 15 at 09:00",
+    "steps": [
+      "Confirm who your Class A, B and C operators are",
+      "Confirm each one's training record is on site",
+      "Train anyone new before they work alone"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Operators and training dates"
+      }
+    ],
+    "source": "40 CFR 280 Subpart J",
+    "confirm": "Your state may ask for more, or for a different schedule."
+  },
+  {
+    "key": "pump-maintenance",
+    "title": "Monthly pump condition check",
+    "category": "maintenance",
+    "department": "forecourt",
+    "role": "Manager",
+    "location": "Pumps",
+    "priority": "medium",
+    "cadence": "monthly on day 10 at 10:00",
+    "steps": [
+      "Check hoses, swivels, breakaways and nozzles for wear",
+      "Check filter change dates",
+      "Check displays, keypads and receipt printers",
+      "Check the calibration stickers are in date",
+      "Report repairs"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Pumps checked and repairs needed"
+      }
+    ],
+    "confirm": "Pump calibration is inspected by your state or county."
+  },
+  {
+    "key": "lot-deep-clean",
+    "title": "Pressure-wash the pump islands and entrance",
+    "category": "cleaning",
+    "department": "forecourt",
+    "role": "anyone on shift",
+    "location": "Pumps",
+    "priority": "low",
+    "cadence": "monthly on day 15 at 22:00",
+    "due_minutes": 2880,
+    "steps": [
+      "Close one island at a time",
+      "Treat oil and fuel stains with absorbent first",
+      "Wash without sending dirty water to a storm drain",
+      "Reopen when the ground is safe to walk on"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Finished islands"
+      }
+    ],
+    "confirm": "Ask your city where wash water may go."
+  }
+]

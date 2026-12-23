@@ -1,0 +1,489 @@
+[
+  {
+    "key": "kitchen-open",
+    "title": "Open the kitchen",
+    "category": "kitchen",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "critical",
+    "cadence": "daily at kitchen open",
+    "due_minutes": 45,
+    "steps": [
+      "Wash hands",
+      "nobody cooks while sick",
+      "Hand sinks have soap, towels and hot water",
+      "Check the probe thermometer in ice water: it should read 32°F",
+      "Check fryer oil level and turn on the hood before the fryers",
+      "Mix sanitizer and test it with a strip",
+      "Check date labels on everything prepared earlier"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Probe in ice water",
+        "min": 30,
+        "max": 34
+      }
+    ],
+    "confirm": "Use your chicken program's own opening checklist where it differs."
+  },
+  {
+    "key": "chicken-cook",
+    "title": "Chicken cooked to a safe temperature",
+    "category": "food_safety",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Fryers",
+    "priority": "critical",
+    "cadence": "every 1 hours kitchen",
+    "steps": [
+      "Take the thickest piece from the latest batch",
+      "Probe the middle, away from the bone",
+      "It must reach 165°F",
+      "If not, keep cooking, check again and check the rest of the batch",
+      "Clean the probe"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Lowest reading",
+        "min": 165
+      }
+    ],
+    "source": "FDA Food Code 3-401.11: poultry to 165°F",
+    "confirm": "If your chicken program asks for a higher temperature, use that."
+  },
+  {
+    "key": "hot-holding",
+    "title": "Hot food held at 135°F or above",
+    "category": "food_safety",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Warmer",
+    "priority": "critical",
+    "cadence": "every 2 hours kitchen",
+    "due_minutes": 60,
+    "steps": [
+      "Probe one of each item in the warmer",
+      "Record the coolest",
+      "Below 135°F: tell the lead, and throw it out if you do not know how long it has been there",
+      "Stir, rotate and cover"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Coolest item",
+        "min": 135
+      }
+    ],
+    "source": "FDA Food Code 3-501.16: hold hot food at 135°F or above"
+  },
+  {
+    "key": "hold-time",
+    "title": "Discard food past its hold time",
+    "category": "kitchen",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Warmer",
+    "priority": "high",
+    "cadence": "every 30 minutes kitchen",
+    "steps": [
+      "Check the time label on every tray",
+      "Take out what is past its hold time and record it as waste",
+      "Cook to match how busy it is",
+      "Keep the display full and tidy"
+    ],
+    "confirm": "Use the hold times in your chicken program's manual; none are set here."
+  },
+  {
+    "key": "cold-prep-temps",
+    "title": "Kitchen cold food at 41°F or below",
+    "category": "food_safety",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "critical",
+    "cadence": "every 4 hours kitchen",
+    "due_minutes": 60,
+    "steps": [
+      "Probe raw chicken and one ready-to-eat item in each cooler",
+      "Record the warmest",
+      "Above 41°F: tell the lead and do not use it until they decide",
+      "Keep raw chicken below and away from ready-to-eat food"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Warmest item",
+        "max": 41
+      }
+    ],
+    "source": "FDA Food Code 3-501.16"
+  },
+  {
+    "key": "cooling-log",
+    "title": "Cool leftovers safely",
+    "category": "food_safety",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "critical",
+    "cadence": "daily at kitchen close",
+    "due_minutes": 180,
+    "steps": [
+      "Do this only for food your manual lets you keep",
+      "Split into shallow pans",
+      "It must go from 135°F to 70°F within 2 hours, and to 41°F within 6 hours in total",
+      "Record the 2-hour reading",
+      "Throw out anything that misses a limit"
+    ],
+    "proof": [
+      {
+        "kind": "temperature",
+        "label": "Reading after 2 hours",
+        "max": 70
+      },
+      {
+        "kind": "note",
+        "label": "Foods cooled, or none kept"
+      }
+    ],
+    "source": "FDA Food Code 3-501.14",
+    "confirm": "The 6-hour reading may fall on the next shift: put it in the handover."
+  },
+  {
+    "key": "handwash-sanitizer",
+    "title": "Hands, gloves and sanitizer",
+    "category": "food_safety",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "high",
+    "cadence": "every 4 hours kitchen",
+    "due_minutes": 60,
+    "steps": [
+      "Hand sinks stocked and clear",
+      "Fresh gloves and washed hands after raw chicken",
+      "Change sanitizer and test it with a strip",
+      "Clean and sanitize boards, knives and counters"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Sanitizer strip reading"
+      }
+    ],
+    "confirm": "Use the strength on your sanitizer's label."
+  },
+  {
+    "key": "fryer-oil",
+    "title": "Filter and check the fryer oil",
+    "category": "kitchen",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Fryers",
+    "priority": "high",
+    "cadence": "daily at kitchen close",
+    "due_minutes": 120,
+    "steps": [
+      "Turn off the fryers and let the oil cool to the level your manual says",
+      "Wear gloves, apron and face protection",
+      "Filter each vat and clean out crumbs",
+      "Check color, smell and smoke",
+      "change it if it fails",
+      "Never leave hot oil unattended"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Vats filtered or changed"
+      }
+    ],
+    "confirm": "Only trained adults should do this. Federal child labor rules limit this work for anyone under 16, and your state may set a higher age."
+  },
+  {
+    "key": "kitchen-close",
+    "title": "Close and clean the kitchen",
+    "category": "cleaning",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "high",
+    "cadence": "daily at kitchen close",
+    "due_minutes": 120,
+    "steps": [
+      "Label, date and store food",
+      "throw out the rest and record waste",
+      "Wash, rinse, sanitize and air dry equipment",
+      "Clean fryers, breading station, warmer and counters",
+      "Sweep, mop and clean drains",
+      "Gas and equipment off, hood off last",
+      "Take a photo"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Clean kitchen"
+      }
+    ],
+    "approval": true
+  },
+  {
+    "key": "breading-station",
+    "title": "Sift and change the breading",
+    "category": "kitchen",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "high",
+    "cadence": "every 2 hours kitchen",
+    "due_minutes": 60,
+    "steps": [
+      "Sift out lumps",
+      "Throw out breading that is wet, clumped or past its time",
+      "Clean and sanitize the station",
+      "Never return used breading to the bag"
+    ],
+    "confirm": "Use your chicken program's times."
+  },
+  {
+    "key": "kitchen-prep",
+    "title": "Plan the day's cooking and thawing",
+    "category": "kitchen",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "high",
+    "cadence": "daily at kitchen open",
+    "due_minutes": 90,
+    "steps": [
+      "Look at yesterday's sales, sell-outs and waste",
+      "Set how much to cook by hour",
+      "Pull chicken to thaw in the cooler, never on the counter",
+      "Check sides, boxes, sauces and biscuits"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Cases pulled and items short"
+      }
+    ]
+  },
+  {
+    "key": "hood-filters",
+    "title": "Clean the hood filters",
+    "category": "cleaning",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Hood",
+    "priority": "high",
+    "cadence": "weekly on sun at 23:00",
+    "steps": [
+      "Turn off cooking equipment and let it cool",
+      "Take out and degrease the filters",
+      "Wipe the hood where you can reach safely",
+      "Let the filters dry and put every one back"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Clean filters in place"
+      }
+    ],
+    "confirm": "Clean more often if grease builds up."
+  },
+  {
+    "key": "kitchen-deep",
+    "title": "Deep clean behind and under equipment",
+    "category": "cleaning",
+    "department": "kitchen",
+    "role": "Kitchen",
+    "location": "Kitchen",
+    "priority": "medium",
+    "cadence": "weekly on mon at 23:00",
+    "steps": [
+      "Turn off and unplug what you move",
+      "Clean behind fryers, warmers and coolers",
+      "Clean walls, shelves and floor drains",
+      "Look for pests, leaks and damaged cords"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Behind the fryers"
+      }
+    ]
+  },
+  {
+    "key": "hood-pro-clean",
+    "title": "Professional hood and duct inspection and cleaning",
+    "category": "compliance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Hood",
+    "priority": "critical",
+    "cadence": "quarterly on day 1 at 09:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Book a certified company",
+      "Check the whole system is cleaned, not only the filters",
+      "Check the new sticker",
+      "File the report"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Sticker or report"
+      }
+    ],
+    "approval": true,
+    "source": "NFPA 96: inspect every 3 months for high-volume or 24-hour cooking",
+    "confirm": "Lower-volume kitchens may qualify for every 6 months. Your fire marshal decides."
+  },
+  {
+    "key": "hood-suppression",
+    "title": "Hood fire system service",
+    "category": "compliance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Hood",
+    "priority": "critical",
+    "cadence": "every 6 months in jan on day 10 at 09:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Book a licensed company",
+      "Check nozzles, links and the pull station are clear",
+      "Check the new tag",
+      "File the report"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Service tag"
+      }
+    ],
+    "approval": true,
+    "source": "NFPA 96: service at least every 6 months",
+    "confirm": "Match the months to your current tag."
+  },
+  {
+    "key": "grease-trap",
+    "title": "Grease trap and used oil",
+    "category": "maintenance",
+    "department": "maintenance",
+    "role": "Manager",
+    "location": "Outside",
+    "priority": "high",
+    "cadence": "monthly on day 18 at 09:00",
+    "due_minutes": 7200,
+    "steps": [
+      "Check the grease trap level and book pumping",
+      "Check the used oil bin is closed and not leaking",
+      "File the pumping receipt"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Level and last pumped date"
+      }
+    ],
+    "confirm": "Your city sets how often the trap must be pumped."
+  },
+  {
+    "key": "food-certificates",
+    "title": "Food safety certificates are current",
+    "category": "compliance",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "quarterly on day 8 at 10:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Check the certified food manager's card",
+      "Check food handler cards your state requires",
+      "Book anyone who expires in 90 days",
+      "Read the last health inspection and check every item stayed fixed"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Who expires next"
+      }
+    ],
+    "confirm": "Your state or county sets who needs a certificate."
+  },
+  {
+    "key": "kitchen-profit",
+    "title": "Kitchen sales, waste and food cost",
+    "category": "finance",
+    "department": "management",
+    "role": "Manager",
+    "location": "Office",
+    "priority": "high",
+    "cadence": "weekly on tue at 11:00",
+    "steps": [
+      "Compare pieces cooked, sold and thrown out",
+      "Work out food cost against kitchen sales",
+      "Look at the hours with most waste and most sell-outs",
+      "Change the cooking plan"
+    ],
+    "proof": [
+      {
+        "kind": "number",
+        "label": "Waste in dollars",
+        "min": 0
+      },
+      {
+        "kind": "note",
+        "label": "Change to the cooking plan"
+      }
+    ]
+  },
+  {
+    "key": "brand-audit",
+    "title": "Check the kitchen against the program's standards",
+    "category": "compliance",
+    "department": "management",
+    "role": "Manager",
+    "location": "Kitchen",
+    "priority": "medium",
+    "cadence": "monthly on day 22 at 10:00",
+    "due_minutes": 7200,
+    "steps": [
+      "Use the chicken program's own audit form",
+      "Check recipes, packaging, signs and approved suppliers",
+      "Fix gaps before their next visit"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "Gaps found, or none"
+      }
+    ],
+    "confirm": "Needs your program's current manual. Turn off if you run your own menu."
+  },
+  {
+    "key": "allergens",
+    "title": "Allergen and menu information is right",
+    "category": "food_safety",
+    "department": "management",
+    "role": "Manager",
+    "location": "Kitchen",
+    "priority": "high",
+    "cadence": "monthly on day 9 at 10:00",
+    "due_minutes": 7200,
+    "steps": [
+      "Check labels and posted allergen information match today's recipes and suppliers",
+      "Remind staff to ask the lead when a customer mentions an allergy",
+      "Never guess"
+    ],
+    "proof": [
+      {
+        "kind": "note",
+        "label": "What changed, or nothing"
+      }
+    ]
+  }
+]
