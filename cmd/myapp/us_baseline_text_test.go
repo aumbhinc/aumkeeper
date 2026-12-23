@@ -90,7 +90,7 @@ func pageMoney(page string) string {
 
 var (
 	pdfStream = regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\nendstream`)
-	pdfText   = regexp.MustCompile(`(?s)BT ([-0-9.]+) ([-0-9.]+) Td \(((?:[^()\\]|\\.)*)\) Tj`)
+	pdfText   = regexp.MustCompile(`(?s)BT ([-0-9.]+) ([-0-9.]+) Td \(((?:[^()\\]|\\.)*)\)\s*Tj`)
 	pdfEscape = regexp.MustCompile(`(?s)\\(.)`)
 )
 
