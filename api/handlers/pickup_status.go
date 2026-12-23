@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -40,6 +41,8 @@ type pickupStatusView struct {
 	UpdatedAt   string
 	Lines       []cartLine
 	Due, Total  int64
+	TaxIncluded int64 // inside Total; 0 when not included
+	TaxName     string
 	Refresh     int
 	RefreshLink string
 	Terminal    bool
@@ -103,7 +106,7 @@ func pickupStatusFor(store repository.Storefront, s repository.PickupStatus, tok
 	v := pickupStatusView{
 		Store: store, Code: domain.Order{Number: s.Number}.Code(), Stage: s.Stage,
 		PlacedAt: when(s.PlacedAt), UpdatedAt: when(s.UpdatedAt),
-		Due: s.DueCents, Total: s.TotalCents, Terminal: s.Terminal(),
+		Due: s.DueCents, Total: s.TotalCents, TaxIncluded: s.TaxIncludedCents, TaxName: currency.InlineTaxName(s.TaxName), Terminal: s.Terminal(),
 		RefreshLink: PickupStatusPath(store.Slug, token),
 	}
 	for _, line := range s.Lines {

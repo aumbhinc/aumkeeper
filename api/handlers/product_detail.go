@@ -229,10 +229,10 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Statuses = append(v.Statuses, render.Choice{Key: s.Key, Label: s.Label, Selected: s.Key == v.Form.Status})
 	}
 	v.Price, v.Cost = p.Price, p.Cost
-	v.Margin, v.HasMargin = margin(p.Price, p.Cost)
+	v.Margin, v.HasMargin = margin(keptPrice(r, p.Price), p.Cost)
 	if p.WholesalePrice != nil {
 		v.WholesalePrice, v.HasWholesale = *p.WholesalePrice, true
-		v.WMargin, v.HasWMg = margin(*p.WholesalePrice, p.Cost)
+		v.WMargin, v.HasWMg = margin(keptPrice(r, *p.WholesalePrice), p.Cost)
 	}
 	v.Tiers, v.TiersText = tierRows(p.Tiers), services.FormatTiers(p.Tiers)
 	for _, pk := range p.Packs {
@@ -242,7 +242,7 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 			SKU: pk.SKU, Barcodes: strings.Join(pk.Barcodes, "\n"), Active: pk.Active,
 			TiersText: services.FormatTiers(pk.Tiers), Tiers: tierRows(pk.Tiers), InStock: p.StockQuantity / pk.Units,
 		}
-		row.Margin, row.HasMargin = margin(pk.Price, p.Cost*float64(pk.Units))
+		row.Margin, row.HasMargin = margin(keptPrice(r, pk.Price), p.Cost*float64(pk.Units))
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
@@ -467,7 +467,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
 	}
-	if canPrice(r) && belowCost(e.Price, e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
+	if canPrice(r) && belowCost(keptPrice(r, e.Price), e.Cost) && r.PostFormValue("confirmBelowCost") != "1" {
 		// Only a change to the price or cost needs confirming; saving
 		// other details of a product already priced below cost does not.
 		cur, err := h.ProductService.GetProduct(r.Context(), workspaceID(r), id)

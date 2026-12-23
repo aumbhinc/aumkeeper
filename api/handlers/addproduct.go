@@ -111,7 +111,7 @@ func (h *AddProductHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if imageTooLarge {
 			fieldErrs["image"] = tooLargeImageMsg
 		}
-		if belowCost(product.Price, product.Cost) && r.FormValue("confirmBelowCost") != "1" {
+		if belowCost(keptPrice(r, product.Price), product.Cost) && r.FormValue("confirmBelowCost") != "1" {
 			fieldErrs["confirmBelowCost"] = belowCostMsg
 		}
 		if len(fieldErrs) > 0 {

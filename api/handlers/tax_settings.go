@@ -38,15 +38,15 @@ func (h *OrdersHandler) taxSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rate, err := h.Orders.TaxRate(r.Context(), acct.Workspace.ID)
+	tax, err := h.Orders.SaleTax(r.Context(), acct.Workspace.ID)
 	if err != nil {
-		log.Println("❌ TaxRate error:", err)
+		log.Println("❌ SaleTax error:", err)
 		http.Error(w, "Tax settings are unavailable right now. Please try again.", http.StatusServiceUnavailable)
 		return
 	}
-	in := services.TaxSettingsInput{Name: acct.Workspace.Tax().Label(), Number: acct.Workspace.TaxNumber}
-	if rate > 0 {
-		in.Rate = formatRate(rate)
+	in := services.TaxSettingsInput{Name: acct.Workspace.Tax().Label(), Number: acct.Workspace.TaxNumber, Inclusive: tax.Inclusive}
+	if tax.Rate > 0 {
+		in.Rate = formatRate(tax.Rate)
 	}
 	h.renderTaxSettings(w, r, http.StatusOK, acct, in, nil)
 }
@@ -57,7 +57,8 @@ func (h *OrdersHandler) saveTaxSettings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	in := services.TaxSettingsInput{Name: r.PostFormValue("name"), Number: r.PostFormValue("number"), Rate: r.PostFormValue("rate")}
+	in := services.TaxSettingsInput{Name: r.PostFormValue("name"), Number: r.PostFormValue("number"), Rate: r.PostFormValue("rate"),
+		Inclusive: r.PostFormValue("inclusive") == "1"}
 	_, err := h.Orders.SaveTaxSettings(r.Context(), acct.Workspace.ID, acct.User.ID, acct.Workspace.Country, in)
 	var problems services.ValidationErrors
 	switch {
@@ -97,7 +98,7 @@ func (h *OrdersHandler) renderTaxSettings(w http.ResponseWriter, r *http.Request
 		Page: "tax_settings", Errors: errs, Account: accountBar(acct)}
 	data.TaxSettings = render.TaxSettingsView{
 		Saved: r.URL.Query().Get("saved") == "1" && len(errs) == 0,
-		Name:  in.Name, Number: in.Number, Rate: in.Rate,
+		Name:  in.Name, Number: in.Number, Rate: in.Rate, Inclusive: in.Inclusive,
 		Usual: usual, Country: country,
 	}
 	if usual.SuggestedRate > 0 {

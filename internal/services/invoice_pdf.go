@@ -242,7 +242,7 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 		pdf.AddPage()
 	}
 	// Subtotal, discount and sales tax, when the order had any.
-	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || o.Tax > 0 {
+	if o := inv.Order; o.ItemDiscounts() > 0 || o.Discount > 0 || (o.Tax > 0 && !o.TaxInclusive) {
 		pdf.SetFont("Helvetica", "", 10)
 		setTextColor(pdf, brand.Text)
 		row := func(label, amount string) {
@@ -254,7 +254,7 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 		if o.Discount > 0 {
 			row("Discount", "-"+money(o.Discount))
 		}
-		if o.Tax > 0 {
+		if o.Tax > 0 && !o.TaxInclusive {
 			row(fmt.Sprintf("%s (%s%%)", inv.Tax.Label(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax))
 		}
 	}
@@ -263,6 +263,19 @@ func renderInvoice(locale currency.Locale, business string, inv domain.Invoice, 
 	setTextColor(pdf, brand.Text)
 	pdf.CellFormat(30, 9, "Total", "", 0, "L", false, 0, "")
 	amountCell(pdf, cur, 40, 9, money(inv.Amount), "", 1, "R", false)
+	// Tax inside the prices comes after the total it is part of (#1339).
+	if o := inv.Order; o.Tax > 0 && o.TaxInclusive {
+		pdf.SetFont("Helvetica", "", 10)
+		setTextColor(pdf, brand.Text)
+		for _, l := range [][2]string{
+			{fmt.Sprintf("Includes %s (%s%%)", inv.Tax.Inline(), strconv.FormatFloat(o.TaxRate, 'f', -1, 64)), money(o.Tax)},
+			{"Amount before " + inv.Tax.Inline(), money(domain.Dollars(domain.Cents(o.Total) - domain.Cents(o.Tax)))},
+		} {
+			pdf.SetX(pageW - margin - 110)
+			pdf.CellFormat(70, 7, tr(l[0]), "", 0, "L", false, 0, "")
+			amountCell(pdf, cur, 40, 7, l[1], "", 1, "R", false)
+		}
+	}
 
 	// Payments received and the balance.
 	if len(inv.Payments) > 0 && inv.Status != domain.InvoiceStatusVoid {

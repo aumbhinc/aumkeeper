@@ -6,6 +6,8 @@
 <style>
 .tax-form .field{margin-bottom:20px}
 .tax-form .hint{display:block;margin-top:6px;color:var(--text-muted);font-size:14px}
+.tax-form .check{display:flex;gap:12px;align-items:center;min-height:44px;cursor:pointer}
+.tax-form .check input{width:22px;height:22px;min-height:0;flex:none;margin:0;accent-color:var(--action)}
 .tax-form #useSuggested:not([hidden]){display:inline-flex;width:auto;margin-top:10px}
 </style>
 </head>
@@ -22,7 +24,7 @@
 
     <section class="card">
         <h1>Tax settings</h1>
-        <p class="lead">The tax {{ .Account.WorkspaceName }} adds to sales, and what invoices and receipts say about it.</p>
+        <p class="lead">The tax {{ .Account.WorkspaceName }} charges on sales, and what invoices and receipts say about it.</p>
         <form class="tax-form" method="POST" action="/addorder/tax" novalidate>
             <input type="hidden" name="settings" value="1">
             <div class="field{{ if index $errs "rate" }} has-error{{ end }}">
@@ -32,6 +34,10 @@
                 <span class="hint" id="taxRate-hint">{{ if $v.Suggested }}The standard {{ $v.Usual.Inline }} rate in {{ $v.Country }} is {{ $v.Suggested }}%. Enter it only if your business is registered for {{ $v.Usual.Inline }}. A business that is not registered charges none: leave this blank.{{ else }}The total rate you charge at the counter, such as 8.25. Leave it blank to charge none.{{ end }} AumKeeper never sets a rate for you.</span>
                 {{ with index $errs "rate" }}<span class="field-error" id="taxRate-error">{{ . }}</span>{{ end }}
                 {{ if $v.Suggested }}<button class="btn" type="button" id="useSuggested" data-rate="{{ $v.Suggested }}" hidden>Use {{ $v.Suggested }}%</button>{{ end }}
+            </div>
+            <div class="field">
+                <label class="check"><input type="checkbox" name="inclusive" value="1"{{ if $v.Inclusive }} checked{{ end }} aria-describedby="inclusive-hint"> My prices already include {{ $.Account.Tax.Inline }}</label>
+                <span class="hint" id="inclusive-hint">Ticked: customers pay the price you set, and the {{ $.Account.Tax.Inline }} is worked out inside it. Not ticked: it is added on top. Your prices themselves don't change, and neither do sales you already made.</span>
             </div>
             <div class="field{{ if index $errs "name" }} has-error{{ end }}">
                 <label for="taxName">Name on sales and invoices</label>

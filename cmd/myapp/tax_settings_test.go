@@ -115,7 +115,7 @@ func TestTaxSettingsAreTheOwnersOnly(t *testing.T) {
 	}
 	// The repository checks the role itself, and touches one business.
 	repo := repository.NewOrderRepository(repository.New(pool))
-	if err := repo.SaveTaxSettings(ctx, ws, other.User.ID, domain.TaxSettings{Name: "Theirs", Rate: 5}); err != repository.ErrNotFound {
+	if err := repo.SaveTaxSettings(ctx, ws, other.User.ID, domain.TaxSettings{Name: "Theirs"}); err != repository.ErrNotFound {
 		t.Errorf("another business's owner: %v", err)
 	}
 	b.expect(http.MethodPost, "/addorder/tax", taxForm("13", "VAT", "77"), "/addorder/tax", "saved", "1")
