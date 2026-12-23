@@ -215,3 +215,26 @@ func TestErrKindHidesErrorText(t *testing.T) {
 		}
 	}
 }
+
+// #1302: the store's new-order email carries the customer's note; the
+// customer's own confirmation does not, and an order without one is as before.
+func TestComposeStoreEmailCarriesCustomerNote(t *testing.T) {
+	m := repository.PickupMail{
+		OrderID: 7, Number: 7, Recipient: "owner@example.test", StoreName: "Corner", Slug: "corner", OrderStatus: domain.OrderStatusOpen, Stage: "new",
+		CustomerName: "Ana Lee", CustomerPhone: "555-0100", CheckoutEmail: "ana@example.test",
+		Notes: "Online pickup — pay when the order is ready\nCustomer note: No onions, extra napkins\nPickup time: 5:00 PM (store time)",
+	}
+	m.Event = repository.PickupEventStoreReceived
+	store, _ := Compose(m, "https://app.test", "")
+	if !strings.Contains(store.Body, "Phone: 555-0100\nNote from the customer: No onions, extra napkins\n") {
+		t.Errorf("store email: %q", store.Body)
+	}
+	m.Event, m.Recipient = repository.PickupEventReceived, "ana@example.test"
+	if own, _ := Compose(m, "https://app.test", ""); strings.Contains(own.Body, "No onions") {
+		t.Errorf("customer email repeats the note: %q", own.Body)
+	}
+	m.Event, m.Notes = repository.PickupEventStoreReceived, "Online pickup — pay when the order is ready"
+	if plainOrder, _ := Compose(m, "https://app.test", ""); strings.Contains(plainOrder.Body, "Note from the customer") || !strings.Contains(plainOrder.Body, "Phone: 555-0100\n\n") {
+		t.Errorf("store email without a note: %q", plainOrder.Body)
+	}
+}
