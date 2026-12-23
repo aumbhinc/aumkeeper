@@ -29,6 +29,8 @@ type SubscriptionRepository interface {
 	// PendingOrder returns the workspace's open order (ErrNotFound if none).
 	PendingOrder(ctx context.Context, workspaceID int) (domain.PlanOrder, error)
 	// CancelOrder cancels the workspace's open order (ErrNotFound if none).
+	// It returns ErrOrderHasPayments while money recorded on the order has
+	// not been refunded (#938).
 	CancelOrder(ctx context.Context, workspaceID, orderID int) error
 	// Orders lists orders from every workspace, newest first, with the
 	// workspace's name: open ones only when pendingOnly.
@@ -37,7 +39,9 @@ type SubscriptionRepository interface {
 	// workspace on that plan through the end of the purchased periods
 	// (counted on from the current paid-through day, if later than
 	// today). It returns ErrNotFound if the order is not open.
-	// A launch offer order always activates LaunchOfferMonths.
+	// A launch offer order always activates LaunchOfferMonths. When earlier
+	// payments fixed the order's periods, other periods return
+	// ErrPaymentPeriods.
 	ActivateOrder(ctx context.Context, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error)
 	// LaunchOffer reports the first-year start fee and whether the
 	// workspace may claim one. CreateOrder claims it for an order with
@@ -258,14 +262,27 @@ func (r *subscriptionRepository) CancelOrder(ctx context.Context, workspaceID, o
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `
-		UPDATE plan_orders SET status = 'cancelled'
-		WHERE id = $1 AND workspace_id = $2 AND status = 'pending'`, orderID, workspaceID)
+	// Lock the order before reading its payments, as recording one does, so
+	// a payment that arrives at the same time is never left behind.
+	var id int
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM plan_orders
+		WHERE id = $1 AND workspace_id = $2 AND status = 'pending' FOR UPDATE`, orderID, workspaceID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("cancel plan order: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	paid, err := netPaid(ctx, tx, orderID)
+	if err != nil {
+		return err
+	}
+	if paid > 0 {
+		return ErrOrderHasPayments
+	}
+	if _, err := tx.Exec(ctx, `UPDATE plan_orders SET status = 'cancelled' WHERE id = $1`, orderID); err != nil {
+		return fmt.Errorf("cancel plan order: %w", err)
 	}
 	return tx.Commit(ctx)
 }
@@ -309,16 +326,29 @@ func paidThroughFrom(start string) string {
 // and puts its workspace on that plan (see ActivateOrder). It also keeps
 // the paid-through days before and after, so a full refund can restore them.
 func activateOrderTx(ctx context.Context, tx pgx.Tx, orderID, periods int, interval domain.BillingInterval, by string, today time.Time) (domain.PlanOrder, time.Time, error) {
-	var before *time.Time
+	// Lock the order, then the plan (the order refunds use), so the days
+	// kept for a later refund are the ones this activation adds to.
+	var workspaceID int
+	var periodsDue *int
 	err := tx.QueryRow(ctx, `
-		SELECT s.paid_through
-		FROM plan_orders o
-		LEFT JOIN subscriptions s ON s.workspace_id = o.workspace_id AND s.payment_method = 'in_person'
-		WHERE o.id = $1`, orderID).Scan(&before)
+		SELECT workspace_id, CASE WHEN launch_offer THEN NULL ELSE periods_due END
+		FROM plan_orders WHERE id = $1 AND status = 'pending' AND billing_interval = $2 FOR UPDATE`,
+		orderID, interval).Scan(&workspaceID, &periodsDue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, time.Time{}, ErrNotFound
 	}
 	if err != nil {
+		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
+	}
+	// Payments already recorded were taken toward this many periods.
+	if periodsDue != nil && *periodsDue != periods {
+		return domain.PlanOrder{}, time.Time{}, ErrPaymentPeriods
+	}
+	var before *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT CASE WHEN payment_method = 'in_person' THEN paid_through END
+		FROM subscriptions WHERE workspace_id = $1 FOR UPDATE`, workspaceID).Scan(&before)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return domain.PlanOrder{}, time.Time{}, fmt.Errorf("activate plan order: %w", err)
 	}
 

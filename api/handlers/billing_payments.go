@@ -39,8 +39,10 @@ func newFormKey() string {
 // centsInput formats cents for an amount field: 3450 is "34.50".
 func centsInput(c int) string { return fmt.Sprintf("%d.%02d", c/100, c%100) }
 
-// addPayments fills each order row's balance, history and form keys.
-func addPayments(ctx context.Context, svc *services.BillingService, orders []domain.PlanOrder, rows []render.BillingOrder) {
+// addPayments fills each order row's balance, history and form keys. It
+// reports false, leaving the rows alone, when the ledger can't be read: the
+// page must not offer money actions against balances it doesn't know.
+func addPayments(ctx context.Context, svc *services.BillingService, orders []domain.PlanOrder, rows []render.BillingOrder) bool {
 	ids := make([]int, len(orders))
 	for i, o := range orders {
 		ids[i] = o.ID
@@ -48,6 +50,7 @@ func addPayments(ctx context.Context, svc *services.BillingService, orders []dom
 	pays, err := svc.OrderPayments(ctx, ids)
 	if err != nil {
 		log.Println("❌ plan payments:", err)
+		return false
 	}
 	for i, o := range orders {
 		row := &rows[i]
@@ -77,6 +80,7 @@ func addPayments(ctx context.Context, svc *services.BillingService, orders []dom
 			row.BalanceInput = centsInput(o.Rate.TotalCents(o.Locations))
 		}
 	}
+	return true
 }
 
 // paymentNotice is the message after a recorded entry.

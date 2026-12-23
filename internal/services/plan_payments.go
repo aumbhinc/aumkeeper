@@ -30,6 +30,7 @@ const (
 	PayErrClosed     PaymentError = "closed"
 	PayErrSuperseded PaymentError = "superseded"
 	PayErrForm       PaymentError = "form"
+	PayErrChanged    PaymentError = "changed"
 	PayErrOff        PaymentError = "off"
 )
 
@@ -54,6 +55,8 @@ func PaymentErrorMessage(code string) string {
 		return "A later payment extended this plan, or this order was paid before refunds were tracked. Refund the later order first, or record a partial refund."
 	case PayErrForm:
 		return "This form was already used for another order. Reload the page and try again."
+	case PayErrChanged:
+		return "This form was already submitted with different details. The first entry was kept and nothing new was recorded. Check the order's history below, then use the form on this page."
 	case PayErrOff:
 		return "Payments can't be recorded right now."
 	}
@@ -126,6 +129,8 @@ func (s *BillingService) RecordPlanPayment(ctx context.Context, admin domain.Use
 		return res, PayErrSuperseded
 	case errors.Is(err, repository.ErrPaymentKeyReused):
 		return res, PayErrForm
+	case errors.Is(err, repository.ErrPaymentKeyChanged):
+		return res, PayErrChanged
 	case err != nil:
 		return res, err
 	}

@@ -39,6 +39,7 @@ var (
 		"pending":          "You already have an order waiting. Cancel it first to change it.",
 		"checkout_pending": "A card checkout is already open. Return to it or wait up to an hour to choose different terms.",
 		"noorder":          "That order is no longer open.",
+		"orderpaid":        "A payment is recorded on this order, so it can't be cancelled here. Contact us and we'll refund it first.",
 		"locations":        "Enter how many locations the plan should cover.",
 	}
 )
@@ -143,6 +144,8 @@ func (h *BillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch err := h.Service.CancelOrder(r.Context(), workspaceID(r), id); {
 		case errors.Is(err, services.ErrOrderNotFound):
 			http.Redirect(w, r, "/billing?err=noorder", http.StatusSeeOther)
+		case errors.Is(err, services.ErrOrderPaid):
+			http.Redirect(w, r, "/billing?err=orderpaid", http.StatusSeeOther)
 		case err != nil:
 			log.Println("❌ cancel plan order:", err)
 			http.Redirect(w, r, "/billing?err=stripe", http.StatusSeeOther)
@@ -440,8 +443,6 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		switch code := r.URL.Query().Get("err"); code {
 		case "":
-		case "periods":
-			view.Error = "Enter 1 to 24 billing periods."
 		case "noorder":
 			view.Error = "That order is no longer open."
 		default:
@@ -456,8 +457,8 @@ func (h *AdminBillingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			view.Orders = append(view.Orders, *planOrderRow(o))
 		}
 		if h.Service.PlanPaymentsEnabled() {
-			view.Payments = true
-			addPayments(r.Context(), h.Service, orders, view.Orders)
+			view.Payments = addPayments(r.Context(), h.Service, orders, view.Orders)
+			view.LedgerDown = !view.Payments
 		}
 		data := &render.RenderData{Title: "Plan orders", Page: "billing_admin", Account: accountBar(acct), BillingAdmin: view}
 		data.Auth.UserEmail = acct.User.Email
@@ -575,13 +576,19 @@ func parseDollars(s string) (int64, bool) {
 	if whole == "" || len(whole) > 7 || len(frac) > 2 {
 		return 0, false
 	}
+	// Digits only: ParseInt alone would take a sign ("-0.50", "1.+5").
+	for _, c := range whole + frac {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
 	w, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || w < 0 {
+	if err != nil {
 		return 0, false
 	}
 	var f int64
 	if frac != "" {
-		if f, err = strconv.ParseInt(frac, 10, 64); err != nil || f < 0 {
+		if f, err = strconv.ParseInt(frac, 10, 64); err != nil {
 			return 0, false
 		}
 		if len(frac) == 1 {

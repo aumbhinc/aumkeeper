@@ -27,6 +27,7 @@
     {{ with .BillingAdmin }}
     {{ with .Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
     {{ with .Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+    {{ if .LedgerDown }}<div class="alert alert-error" role="alert">Recorded payments can't be loaded right now, so payments, refunds and activation are off. Reload the page to try again.</div>{{ end }}
     <section class="card">
         <h1>Plan orders</h1>
         <p class="lead">Orders paid in person. Record each payment as it arrives: the plan starts once the balance is paid. Refunds are recorded here too.</p>
@@ -41,8 +42,9 @@
                 <td>{{ .Contact }}{{ with .Phone }}<div class="muted">{{ . }}</div>{{ end }}</td>
                 <td>{{ .Placed }}</td>
                 <td>
-                    {{ if and $.BillingAdmin.Payments (or (eq .Status "pending") (eq .Status "activated")) }}
+                    {{ if and $.BillingAdmin.Payments (or (eq .Status "pending") (eq .Status "activated") (gt .PaidCents 0)) }}
                     {{ if eq .Status "activated" }}Activated {{ .Activated }}<div class="muted">{{ .PeriodsPaid }} {{ .Interval }}{{ if ne .PeriodsPaid 1 }}s{{ end }}{{ if .LaunchOffer }} (launch offer){{ end }} · {{ .ActivatedBy }}</div>
+                    {{ else if eq .Status "cancelled" }}<span class="muted">Cancelled · <strong>{{ .Paid }} still to refund</strong></span>
                     {{ else if .Due }}<div class="muted">Due {{ .Due }} · paid {{ .Paid }} · <strong>balance {{ .Balance }}</strong></div>
                     {{ else if .LaunchOffer }}<div class="muted">First year: collect {{ .Total }}, covers {{ .LaunchMonths }} months</div>
                     {{ else }}<div class="muted">Waiting for payment</div>{{ end }}
@@ -77,9 +79,10 @@
                             <input class="ref" id="refund-ref-{{ .ID }}" name="reference" maxlength="200" placeholder="Reason">
                             <button class="btn" type="submit">Record refund</button>
                         </form>
-                        <div class="muted">Refunding all {{ .Paid }} of an active order takes back the days it added. A smaller refund keeps the plan dates.</div>
+                        {{ if eq .Status "activated" }}<div class="muted">Refunding all {{ .Paid }} of an active order takes back the days it added. A smaller refund keeps the plan dates.</div>{{ end }}
                     </details>
                     {{ end }}
+                    {{ else if and $.BillingAdmin.LedgerDown (eq .Status "pending") }}<span class="muted">Waiting for payment. Actions are off until payments load.</span>
                     {{ else if and (eq .Status "pending") .LaunchOffer }}
                     <form method="POST" action="/admin/billing/orders/{{ .ID }}/activate">
                         <input type="hidden" name="interval" value="month">

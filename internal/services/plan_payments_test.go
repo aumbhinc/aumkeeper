@@ -63,6 +63,8 @@ func TestRecordPlanPaymentChecksInput(t *testing.T) {
 		repository.ErrRefundOverPaid:     PayErrOverPaid,
 		repository.ErrRefundSuperseded:   PayErrSuperseded,
 		repository.ErrOrderClosed:        PayErrClosed,
+		repository.ErrPaymentKeyReused:   PayErrForm,
+		repository.ErrPaymentKeyChanged:  PayErrChanged,
 		repository.ErrNotFound:           ErrOrderNotFound,
 	} {
 		svc, box := paymentService(&fakePayments{err: repoErr})

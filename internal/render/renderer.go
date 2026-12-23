@@ -871,6 +871,9 @@ type BillingAdminView struct {
 	Orders []BillingOrder
 	// Payments: staff record payments and refunds per order (#938).
 	Payments bool
+	// LedgerDown: recorded payments can't be read, so no order can be
+	// paid, refunded or activated from the page.
+	LedgerDown bool
 }
 
 // PricingNoticeView is AumKeeper staff's pricing notice page (#145): the

@@ -21,8 +21,8 @@ var (
 	// ErrPaymentPeriods: periods missing, out of range, or different from
 	// the order's first payment.
 	ErrPaymentPeriods = errors.New("billing periods do not match the order")
-	// ErrOrderClosed: the order is cancelled or refunded, or (for a
-	// payment) already activated.
+	// ErrOrderClosed: the order was refunded in full, or (for a payment) is
+	// cancelled or already activated.
 	ErrOrderClosed = errors.New("the order does not take this entry")
 	// ErrRefundSuperseded: a full refund of an order whose days were since
 	// extended by a later order, or that was paid before refunds were
@@ -30,6 +30,12 @@ var (
 	ErrRefundSuperseded = errors.New("a later payment extended this plan")
 	// ErrPaymentKeyReused: the idempotency key belongs to another order.
 	ErrPaymentKeyReused = errors.New("payment key already used for another order")
+	// ErrPaymentKeyChanged: the idempotency key was already recorded for
+	// this order with different details, so this is not a plain retry.
+	ErrPaymentKeyChanged = errors.New("payment key already used with different details")
+	// ErrOrderHasPayments: the order holds money, so it can't be cancelled
+	// until that is refunded.
+	ErrOrderHasPayments = errors.New("the order has payments to refund first")
 )
 
 // PlanPaymentRepository records money received for plan orders, and
@@ -39,8 +45,10 @@ type PlanPaymentRepository interface {
 	// payment that covers the balance activates the order, as
 	// ActivateOrder does. A refund of everything paid for an activated
 	// order gives back the days it added, or ends the plan when no paid
-	// days remain. A partial refund changes no dates. A key already
-	// recorded for the same order returns that entry with Duplicate set.
+	// days remain. A partial refund changes no dates. Money left on a
+	// cancelled order can still be refunded. A key already recorded for the
+	// same order returns that entry with Duplicate set when the details
+	// match, and ErrPaymentKeyChanged when they don't.
 	Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error)
 	// ForOrders lists each order's payments and refunds, oldest first.
 	ForOrders(ctx context.Context, orderIDs []int) (map[int][]domain.PlanPayment, error)
@@ -123,6 +131,18 @@ type lockedOrder struct {
 	before      *time.Time
 }
 
+// sameEntry reports whether in repeats the recorded entry p. Who submitted
+// it is not compared. An in that leaves the periods out matches any.
+func (lo lockedOrder) sameEntry(p domain.PlanPayment, in domain.PlanPaymentInput) bool {
+	if p.Kind != in.Kind || p.AmountCents != in.AmountCents || p.Method != in.Method || p.Reference != in.Reference {
+		return false
+	}
+	if in.Kind != domain.PlanPaymentReceived || lo.launch || in.Periods == 0 {
+		return true
+	}
+	return lo.periodsDue != nil && *lo.periodsDue == in.Periods
+}
+
 func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error) {
 	var res domain.PlanPaymentResult
 	tx, err := r.repos.beginAudited(ctx)
@@ -148,6 +168,8 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	switch {
 	case err == nil && prior.OrderID != in.OrderID:
 		return res, ErrPaymentKeyReused
+	case err == nil && !lo.sameEntry(prior, in):
+		return res, ErrPaymentKeyChanged
 	case err == nil:
 		res, err = loadResult(ctx, tx, in.OrderID)
 		if err != nil {
@@ -208,7 +230,9 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 		}
 
 	case domain.PlanPaymentRefund:
-		if lo.status != "pending" && lo.status != "activated" {
+		// Cancelling is refused while an order holds money, but a refund
+		// stays possible if one was cancelled anyway.
+		if lo.status != "pending" && lo.status != "activated" && lo.status != "cancelled" {
 			return res, ErrOrderClosed
 		}
 		if in.AmountCents > paid {
