@@ -151,6 +151,11 @@ func TestAskAumResumesConversationInBrowser(t *testing.T) {
 		visit(t, "/ws/w1u1")
 		ask(t, "how many orders today")
 		visit(t, "/ws/w1u1")
+		var note string
+		run(t, chromedp.Evaluate(root+`.getElementById("privacy").textContent`, &note))
+		if !strings.Contains(note, "stays in this browser tab") {
+			t.Fatalf("the note %q should say the conversation stays in this tab", note)
+		}
 		got := logText(t)
 		for _, want := range []string{"how many orders today", "Answer to: how many orders today", "Orders"} {
 			if !strings.Contains(got, want) {

@@ -755,5 +755,7 @@
     q.focus();
   };
   $("privacy").textContent =
-    endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.";
+    (endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.") +
+    // On a shared computer, say where the conversation is kept (#904).
+    (memKey ? " This conversation stays in this browser tab until you tap Clear, sign out or close the tab." : "");
 })();
