@@ -70,6 +70,34 @@ func TestPlanProfitPage(t *testing.T) {
 			t.Errorf("POST page lacks %q", want)
 		}
 	}
+	if strings.Contains(page, "with a paid plan</h2>") || strings.Contains(page, "Leaves out the gains") {
+		t.Error("nothing was marked as needing a paid plan")
+	}
+
+	// Gains marked as needing a paid plan are left out of Free's row only
+	// (the founder's choice, 22 Dec).
+	rec = post(url.Values{"sales": {"20000"}, "product_cost": {"60"}, "hours": {"320"}, "wage": {"15.50"}, "other": {"3500"},
+		"locations": {"2"}, "waste": {"5"}, "paid_hours_cut": {"10"}, "added_sales": {"800"}, "hours_paid": {"1"}, "sales_paid": {"1"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST with paid-only gains: %d", rec.Code)
+	}
+	page = rec.Body.String()
+	for _, want := range []string{
+		"Your expected improvement: $1,075.00 a month with a paid plan",
+		"Without a paid plan: $600.00 a month, leaving out the gains you marked.",
+		"Leaves out the gains you marked as needing a paid plan.",
+		"<td>$0.00</td><td>$600.00</td><td>$140.00</td><td>—</td><td>—</td>",
+		"<td>$69.00</td><td>$1,006.00</td><td>$546.00</td><td>4.5 hours</td><td>$172.50</td>",
+		`name="hours_paid" value="1" checked`,
+		`name="sales_paid" value="1" checked`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("paid-only POST page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `name="waste_paid" value="1" checked`) {
+		t.Error("waste was not marked as needing a paid plan")
+	}
 
 	for name, form := range map[string]url.Values{
 		"negative sales":        {"sales": {"-1"}, "product_cost": {"60"}},

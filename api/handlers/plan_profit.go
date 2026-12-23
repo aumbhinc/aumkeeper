@@ -100,6 +100,7 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		return v
 	}
 	in.Locations = int64(loc)
+	in.WastePaidOnly, in.HoursPaidOnly, in.SalesPaidOnly = v.WastePaidOnly, v.HoursPaidOnly, v.SalesPaidOnly
 	if in.SalesCents == 0 {
 		v.Error = "Enter your monthly sales to compare the plans."
 		return v
@@ -127,6 +128,8 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 		{Label: "Gross profit on added sales", Value: centsText(im.AddedGrossCents)},
 	}
 	v.ImprovementTotal = centsText(im.TotalCents)
+	v.HasPaidOnly = im.FreeCents != im.TotalCents
+	v.ImprovementFree = centsText(im.FreeCents)
 	for _, p := range r.Plans {
 		row := render.PlanProfitRowView{
 			Name: p.Name, Cost: centsText(p.CostCents), NetChange: centsText(p.NetChangeCents),
@@ -148,6 +151,9 @@ func calculatePlanProfit(v render.PlanProfitView) render.PlanProfitView {
 			row.Note = "Free during early access, with every feature. AumKeeper will email before any pricing starts."
 		case p.CostCents == 0:
 			row.Note = "Free forever. No AI assistant or automation."
+			if v.HasPaidOnly {
+				row.Note += " Leaves out the gains you marked as needing a paid plan."
+			}
 		default:
 			row.Note = centsText(p.PriceCents) + " a " + string(p.Interval)
 			if p.PerLocation {
@@ -187,7 +193,8 @@ func (h *PlanProfitHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := r.PostForm.Get
 		v = render.PlanProfitView{Sales: f("sales"), ProductCost: f("product_cost"), Hours: f("hours"), Wage: f("wage"),
-			Other: f("other"), Locations: f("locations"), Waste: f("waste"), PaidHoursCut: f("paid_hours_cut"), AddedSales: f("added_sales")}
+			Other: f("other"), Locations: f("locations"), Waste: f("waste"), PaidHoursCut: f("paid_hours_cut"), AddedSales: f("added_sales"),
+			WastePaidOnly: f("waste_paid") != "", HoursPaidOnly: f("hours_paid") != "", SalesPaidOnly: f("sales_paid") != ""}
 		v.Submitted = true
 	}
 	v = calculatePlanProfit(v)

@@ -24,6 +24,11 @@ type PlanProfitInput struct {
 	// no cash.
 	PaidHoursCutTenths int64
 	AddedSalesCents    int64 // additional monthly sales, for example online
+
+	// The owner marks which improvements need a paid plan (for example
+	// online sales or Aum): those are left out of the Free row, so Free is
+	// not credited with gains it can't deliver.
+	WastePaidOnly, HoursPaidOnly, SalesPaidOnly bool
 }
 
 // PlanProfitBaseline is the business as it is today, from the inputs.
@@ -37,12 +42,14 @@ type PlanProfitBaseline struct {
 }
 
 // PlanProfitImprovement is what the owner's expected improvements are
-// worth a month, the same whichever plan they choose.
+// worth a month with a paid plan. FreeCents is the part the owner expects
+// without one (the gains not marked as needing a paid plan).
 type PlanProfitImprovement struct {
 	WasteCents      int64 // product cost saved
 	LaborCents      int64 // paid staff hours cut, at the wage
 	AddedGrossCents int64 // gross profit on the additional sales
 	TotalCents      int64
+	FreeCents       int64
 }
 
 // PlanProfitRow is one plan's line in the comparison.
@@ -61,10 +68,14 @@ type PlanProfitRow struct {
 	// nothing is charged, so its cost today is zero and it has no
 	// break-even.
 	FreeInEarlyAccess bool
+	// ImprovementCents is the expected improvement with this plan: the
+	// whole of it for a paid plan, only the gains not marked as needing a
+	// paid plan for Free.
+	ImprovementCents int64
 	// CostCents is what the plan costs a month today: the price
 	// normalized to a month, or zero (see ComingSoon, FreeInEarlyAccess).
 	CostCents int64
-	// NetChangeCents is the improvement less the plan's cost; it can be
+	// NetChangeCents is ImprovementCents less the plan's cost; it can be
 	// negative.
 	NetChangeCents int64
 	// NetProfitCents is the baseline net profit plus NetChangeCents.
@@ -129,6 +140,15 @@ func CalculatePlanProfit(in PlanProfitInput) PlanProfit {
 	im.LaborCents = mulDivRound(in.PaidHoursCutTenths, in.WageCents, 10)
 	im.AddedGrossCents = mulDivRound(in.AddedSalesCents, 10000-in.ProductCostBP, 10000)
 	im.TotalCents = im.WasteCents + im.LaborCents + im.AddedGrossCents
+	im.FreeCents = im.TotalCents
+	for _, g := range []struct {
+		paidOnly bool
+		cents    int64
+	}{{in.WastePaidOnly, im.WasteCents}, {in.HoursPaidOnly, im.LaborCents}, {in.SalesPaidOnly, im.AddedGrossCents}} {
+		if g.paidOnly {
+			im.FreeCents -= g.cents
+		}
+	}
 
 	locations := in.Locations
 	if locations < 1 {
@@ -149,7 +169,11 @@ func CalculatePlanProfit(in PlanProfitInput) PlanProfit {
 		case EarlyAccess && row.CostCents > 0:
 			row.FreeInEarlyAccess, row.CostCents = true, 0
 		}
-		row.NetChangeCents = im.TotalCents - row.CostCents
+		row.ImprovementCents = im.TotalCents
+		if p.Rate.UnitCents == 0 {
+			row.ImprovementCents = im.FreeCents
+		}
+		row.NetChangeCents = row.ImprovementCents - row.CostCents
 		row.NetProfitCents = b.NetProfitCents + row.NetChangeCents
 		if row.CostCents > 0 && in.WageCents > 0 {
 			row.BreakEvenHoursTenths, row.HasBreakEvenHours = mulDivUp(row.CostCents, 10, in.WageCents), true
