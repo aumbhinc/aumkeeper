@@ -37,8 +37,8 @@ const ShiftEndLead = time.Hour
 
 // Events are the things a person can report that start a routine.
 var Events = []string{
-	"delivery", "fuel_delivery", "equipment_failure", "low_stock",
-	"customer_complaint", "spill", "incident", "power_outage", "inspection_visit",
+	"fire", "gas_smell", "incident", "fuel_spill", "equipment_failure", "power_outage", "no_water", "illness",
+	"delivery", "cold_delivery", "fuel_delivery", "low_stock", "customer_complaint", "inspection_visit",
 }
 
 // Cadence is how often a routine comes back. Build one with ParseCadence.

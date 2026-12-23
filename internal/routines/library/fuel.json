@@ -9,8 +9,8 @@
     "priority": "high",
     "cadence": "every 2 hours",
     "steps": [
-      "Look at every pump: no leaks, drips, damaged hoses or loose nozzles",
-      "Check for spills and treat any with absorbent",
+      "Look at every pump: no leaks, damaged hoses or loose nozzles",
+      "Small drips only: use absorbent. Anything more, report a fuel spill",
       "Empty overfull bins",
       "Fill towels, squeegee fluid and gloves",
       "Check that the lights, canopy and price sign work",
@@ -109,7 +109,7 @@
       "Record gallons and water level",
       "Compare with sales and deliveries",
       "Call for fuel if a tank is near its reorder level",
-      "Report an alarm or an unexplained loss to the manager at once"
+      "Alarm, sudden loss or water you cannot explain: call the owner and the tank contractor now"
     ],
     "proof": [
       {
@@ -127,7 +127,7 @@
         "label": "Gauge printout or screen"
       }
     ],
-    "confirm": "Set the water limit and reorder level with your fuel supplier."
+    "confirm": "Set the water limit and reorder level with your fuel supplier. A suspected leak must be reported to your state tank agency within 24 hours (40 CFR 280.50)."
   },
   {
     "key": "fuel-delivery",
@@ -173,14 +173,15 @@
     "role": "anyone on shift",
     "location": "Pumps",
     "priority": "critical",
-    "cadence": "on spill",
+    "cadence": "on fuel_spill",
     "due_minutes": 30,
     "steps": [
       "Stop the fuel if you can do it safely: use the emergency stop",
-      "Keep people, cars and flames away",
+      "Keep people and flames away and tell drivers not to start engines",
       "Call 911 if it is large, spreading, near a drain or anyone is hurt",
       "Use absorbent on a small spill and keep it out of drains",
       "Call the manager",
+      "Do not restart pumps until the manager says so",
       "Write down what happened"
     ],
     "proof": [
@@ -194,7 +195,7 @@
       }
     ],
     "approval": true,
-    "confirm": "Add your state's spill reporting number and your own emergency plan."
+    "confirm": "Add your state's spill number and your emergency plan. Federal rule: over 25 gallons, a sheen on water, or a smaller spill not cleaned up in 24 hours must be reported to the state agency within 24 hours (40 CFR 280.53)."
   },
   {
     "key": "ust-30-day",
@@ -226,7 +227,7 @@
     ],
     "approval": true,
     "source": "EPA underground storage tank rule, 40 CFR 280.36: at least every 30 days",
-    "confirm": "It comes every 28 days, due within a day, so it never passes 30. Your state may ask for more, or for a different schedule."
+    "confirm": "Do the first one within 30 days of your last. After that it comes every 28 days. Record each area checked, the result and any repair, and keep it at least a year. Your state may ask for more, or for a different schedule."
   },
   {
     "key": "ust-annual",
@@ -252,7 +253,7 @@
     ],
     "approval": true,
     "source": "EPA underground storage tank rule, 40 CFR 280.36",
-    "confirm": "Match the month to your last inspection. Your state may ask for more, or for a different schedule."
+    "confirm": "Set this to start 30 days before your last date runs out. Match the month to your last inspection. Your state may ask for more, or for a different schedule."
   },
   {
     "key": "ust-three-year",
@@ -276,6 +277,32 @@
     ],
     "source": "40 CFR 280.35: at least every 3 years",
     "confirm": "Your state may ask for more, or for a different schedule."
+  },
+  {
+    "key": "fuel-annual-tests",
+    "title": "Yearly professional fuel system tests",
+    "category": "compliance",
+    "department": "forecourt",
+    "role": "Owner",
+    "location": "Office",
+    "priority": "critical",
+    "cadence": "annually in feb on day 1 at 09:00",
+    "due_minutes": 20160,
+    "steps": [
+      "Book a qualified contractor",
+      "Leak detection equipment tested",
+      "Emergency fuel stop tested",
+      "File the reports and book any repair"
+    ],
+    "proof": [
+      {
+        "kind": "photo",
+        "label": "Test report"
+      }
+    ],
+    "approval": true,
+    "source": "40 CFR 280.40: leak detection equipment tested yearly",
+    "confirm": "Set this to start 30 days before your last test runs out. Your fire code sets how often the emergency stop is tested. Your state may ask for more, or for a different schedule."
   },
   {
     "key": "ust-operators",
@@ -332,11 +359,12 @@
     "role": "anyone on shift",
     "location": "Pumps",
     "priority": "low",
-    "cadence": "monthly on day 15 at 22:00",
+    "cadence": "monthly on day 15 at 10:00",
     "due_minutes": 2880,
     "steps": [
       "Close one island at a time",
       "Treat oil and fuel stains with absorbent first",
+      "Never spray pumps, card readers or anything electrical",
       "Wash without sending dirty water to a storm drain",
       "Reopen when the ground is safe to walk on"
     ],
