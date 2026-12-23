@@ -81,6 +81,13 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		t.Error("preflight must mark the run clear only after the existence check")
 	}
 
+	// The repository is public, so no total may reach the log or summary.
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[pd]\[|prod\.txt|drill\.txt|\$raw`).MatchString(line) && !strings.Contains(line, "case ") {
+			t.Errorf("a total could be printed: %q", strings.TrimSpace(line))
+		}
+	}
+
 	// The totals query returns counts and sums only, read-only.
 	sqlStart := strings.Index(wf, "<<'SQL'")
 	sqlEnd := strings.Index(wf[sqlStart:], "\n          SQL\n")

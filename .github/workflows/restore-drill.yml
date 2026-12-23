@@ -9,7 +9,9 @@ name: Restore drill (manual)
 # - Refuses to start if an app named aumkeeper-db-drill already exists, so the
 #   destroy step can only ever remove the copy this run created.
 # - Never links anything to the web app and never changes its database setting.
-# - Prints only the counts and sums from the totals query, never rows.
+# - Reads only counts and sums, never rows, and prints none of them: this
+#   repository is public, so anyone can read a run's log and summary. Each
+#   total is shown as "same" or "differs".
 # - Destroys the drill app in an always() step and fails loudly if it is still
 #   listed afterwards.
 #
@@ -242,21 +244,21 @@ jobs:
           IFS='|' read -r -a d < "$RUNNER_TEMP/drill.txt"
           {
             echo
-            echo "| Total | Production | Drill copy | |"
-            echo "|---|---|---|---|"
+            echo "| Total | Restored copy against production |"
+            echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           i=0; differ=0
           for n in $names; do
             mark="same"
             if [ "${p[$i]:-}" != "${d[$i]:-}" ]; then mark="differs"; differ=$((differ+1)); fi
-            echo "| $n | ${p[$i]:-} | ${d[$i]:-} | $mark |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| $n | $mark |" >> "$GITHUB_STEP_SUMMARY"
             i=$((i+1))
           done
           fail=0
           if [ "${p[0]}" != "${d[0]}" ]; then
             echo "::error::Migration version differs between production and the copy."; fail=1
           fi
-          case "${d[10]:-}" in ("" | 0) ;; (*) echo "::error::The copy's ledger is unbalanced by ${d[10]} cents."; fail=1;; esac
+          case "${d[10]:-}" in ("" | 0) ;; (*) echo "::error::The copy's ledger does not balance."; fail=1;; esac
           if [ "$differ" -gt 0 ]; then
             echo "::warning::$differ totals differ. Some difference is expected from activity between the snapshot and the production query; check each on #46."
           fi
@@ -268,15 +270,12 @@ jobs:
           VOLUME: ${{ steps.preflight.outputs.volume }}
         run: |
           set -euo pipefail
-          names=(migration workspaces users products stock customers orders invoiced collected staff unbalanced_cents)
           IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
           {
+            echo "- Production totals were read. They are not shown, because this page is public."
+            case "${p[10]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
             echo
-            echo "| Total | Production |"
-            echo "|---|---|"
-            for i in "${!names[@]}"; do echo "| ${names[$i]} | ${p[$i]:-} |"; done
-            echo
-            echo "Check mode created nothing. Latest daily snapshots:"
+            echo "Check mode created nothing. Latest snapshots:"
           } >> "$GITHUB_STEP_SUMMARY"
           flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json \
             | jq -r '.[] | "- `\(.id // .ID)` \(.created_at // .CreatedAt) \(.status // .Status)"' \
