@@ -198,6 +198,18 @@ func PostStockCount(ctx context.Context, db StockCountDB, workspaceID, id int, d
 		return err
 	}
 	for _, l := range lines {
+		// A product switched to made to order after it was counted has no
+		// stock to correct: its line is kept and changes nothing (#1158).
+		var tracked bool
+		if err := tx.QueryRow(ctx, `SELECT track_stock FROM products WHERE id = $1`, l.ProductID).Scan(&tracked); err != nil {
+			return fmt.Errorf("read stock tracking: %w", err)
+		}
+		if !tracked {
+			if _, err := tx.Exec(ctx, `UPDATE stock_count_lines SET applied_change = 0 WHERE count_id = $1 AND product_id = $2`, id, l.ProductID); err != nil {
+				return fmt.Errorf("record applied count: %w", err)
+			}
+			continue
+		}
 		if l.CountedSince {
 			return &ErrCountStale{Product: l.Name}
 		}

@@ -116,6 +116,10 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	if !strings.Contains(tiles, ">Available</p>") || strings.Contains(tiles, ">Sold out</p>") || !strings.Contains(tiles, `name="qty_`+strconv.Itoa(dish)+`"`) {
 		t.Error("a made-to-order dish should show Available with a quantity box")
 	}
+	// Its own page, opened from a shared link, says the same (review of #1161).
+	if body := shopper.page(store + "/p/" + strconv.Itoa(dish)); !strings.Contains(body, ">Available</p>") || strings.Contains(body, "Sold out") || !strings.Contains(body, "Add to cart") {
+		t.Error("the made-to-order dish's own page should show Available with Add to cart")
+	}
 	if rec := shopper.do(http.MethodPost, store+"/cart", url.Values{"qty_" + strconv.Itoa(dish): {"3"}}); rec.Code != http.StatusOK {
 		t.Fatalf("add a made-to-order dish to the cart: status %d", rec.Code)
 	}

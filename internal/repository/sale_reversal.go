@@ -28,6 +28,8 @@ type reversibleItem struct {
 	id, product, quantity, pack, reversed int
 	net                                   int64
 	unitCost                              *int64
+	// tracked is whether the sale took stock for this line (#1158).
+	tracked bool
 }
 
 // allocatedCents assigns the cumulative fraction of a nonnegative amount,
@@ -121,7 +123,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 
 	rows, err := tx.Query(ctx, `
 		SELECT i.id, i.product_id, i.quantity, i.pack_units, (i.line_total*100)::bigint,
-		       (i.unit_cost_snapshot*100)::bigint,
+		       (i.unit_cost_snapshot*100)::bigint, i.stock_tracked,
 		       COALESCE((SELECT sum(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = i.id), 0)::int
 		FROM order_items i WHERE i.order_id = $1 ORDER BY i.id`, orderID)
 	if err != nil {
@@ -129,7 +131,7 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversibleItem, error) {
 		var item reversibleItem
-		err := row.Scan(&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.reversed)
+		err := row.Scan(&item.id, &item.product, &item.quantity, &item.pack, &item.net, &item.unitCost, &item.tracked, &item.reversed)
 		return item, err
 	})
 	if err != nil {
@@ -219,7 +221,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		var cost *int64
 		if selection.Restock {
 			units := item.pack * selection.Quantity
-			restocks[item.product] += units
+			if item.tracked {
+				restocks[item.product] += units
+			}
 			if item.unitCost != nil {
 				amount := *item.unitCost * int64(units)
 				cost = &amount

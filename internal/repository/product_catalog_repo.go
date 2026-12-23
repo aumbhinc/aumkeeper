@@ -138,21 +138,15 @@ func logEvents(ctx context.Context, tx pgx.Tx, workspaceID, productID int, by do
 
 // moveStock changes a locked product's stock by change, records why, and
 // returns the new balance. *ErrStockBelowZero when it would go negative.
+// It does not look at products.track_stock: a sale takes stock only for
+// products tracked at that moment, and a cancel or return puts back what
+// that sale took (order_items.stock_tracked), whatever the product's setting
+// is by then (#1158).
 func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User) (int, error) {
 	if change == 0 {
 		var bal int
 		err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&bal)
 		return bal, err
-	}
-	// A made-to-order product has no stock to move: a sale, cancel or
-	// return leaves its count and history alone (#1158).
-	var tracked bool
-	var onHand int
-	if err := tx.QueryRow(ctx, `SELECT track_stock, stock_quantity FROM products WHERE id = $1`, productID).Scan(&tracked, &onHand); err != nil {
-		return 0, fmt.Errorf("read stock: %w", err)
-	}
-	if !tracked {
-		return onHand, nil
 	}
 	var bal int
 	err := tx.QueryRow(ctx, `
@@ -303,6 +297,18 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	defer tx.Rollback(ctx)
 
+	p, err = updateProductTx(ctx, tx, p, version, by, changes)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Product{}, fmt.Errorf("commit: %w", err)
+	}
+	return p, nil
+}
+
+// updateProductTx is Update inside the caller's transaction.
+func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error) {
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
@@ -341,9 +347,6 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, changes...); err != nil {
 		return domain.Product{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Product{}, fmt.Errorf("commit: %w", err)
 	}
 	return p, nil
 }

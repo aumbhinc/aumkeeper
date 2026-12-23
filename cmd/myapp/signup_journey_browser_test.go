@@ -172,6 +172,8 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 		waitPath("/onboarding"),
 	)
 	step(phone, "Set up the business",
+		// The full form, one tap from the one-question page (#1204).
+		chromedp.Click(`a[href="/onboarding?details=1"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#fullName`, chromedp.ByQuery),
 		chromedp.SetValue(`#fullName`, "Nia Owner", chromedp.ByQuery),
 		chromedp.SetValue(`#businessName`, "Journey Grocery", chromedp.ByQuery),
@@ -181,8 +183,9 @@ func TestSignupToFirstReceiptInBrowser(t *testing.T) {
 		chromedp.Click(`form[action="/onboarding"] button[type=submit]`, chromedp.ByQuery),
 		waitPath("/setup/business"),
 	)
-	// Address and hours on a phone (#936). The hours are cleared so the
-	// pickup order later in this journey is taken at any time of day.
+	// Address and hours on a phone (#936). Setup suggests no hours (#1259);
+	// clearing them anyway keeps the later pickup order independent of the
+	// time of day this test runs.
 	step(phone, "Add the address and hours",
 		chromedp.WaitVisible(`textarea[name=address]`, chromedp.ByQuery),
 		chromedp.SetValue(`textarea[name=address]`, "5 Market St, Austin, TX 78701", chromedp.ByQuery),

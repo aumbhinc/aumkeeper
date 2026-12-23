@@ -5,7 +5,7 @@
 | **Purpose** | What has to be true before a business can pay AumKeeper, what the early-access switch changes, and how to flip and undo it |
 | **Owner** | Founder decides. Engineering prepares, merges on the founder's word and verifies |
 | **Status** | Conditionally authorized by Founder Executive Order 021 (18 Dec 2026). Not activated: early access is on, and the switch waits for the conditions below |
-| **Last verified** | 18 Dec 2026, against `main` at `51ee1e8`. Production was not read |
+| **Last verified** | 19 Dec 2026, against `main` at `944614c` (Operation First Dollar audit, #776). Production was not read |
 | **Sources** | The code paths cited below; issue #145 (the 9 Dec 2026 launch decision); the founder checklist #1073 |
 
 ## Where things stand
@@ -20,12 +20,12 @@ Founder Executive Order 021 ("Operation Aum Revenue", 18 Dec 2026) authorizes th
 
 | # | Condition | What counts as evidence | State on 18 Dec 2026 |
 |---|---|---|---|
-| 1 | The promised pricing notice is implemented, verified, and sent to existing legitimate business owners | The notice is in the product with CI tests; a test send is seen delivered; a platform admin sends it to each legitimate business from the admin page | Being built. Not sent |
+| 1 | The promised pricing notice is implemented, verified, and sent to existing legitimate business owners | The notice is in the product with CI tests; a test send is seen delivered; a platform admin sends it to each legitimate business from the admin page | Built (`/admin/pricing-notice`, #1092; pricing starts 14 days after the send, `domain.PricingStartsOn`). Not sent |
 | 2 | Picayune G Mart and all legitimate customer data are preserved. No business is deleted to avoid notifying it | Nothing is removed; [clean-slate.md](clean-slate.md) says so | Holds. Nothing has been removed |
 | 3 | The read-only activation preview is run | Its three rows of counts are recorded on #776 | Not run |
 | 4 | `SALES_EMAIL` and `ADMIN_EMAILS` are configured and notification mail is delivered | The admin page shows both as set; a test message to the sales address shows as delivered in the mail provider's log | Not verified |
 | 5 | A documented notification period passes before activation | The period below; the switch is merged no earlier than the latest "pricing starts" date among the notices sent | Period set. Clock not started |
-| 6 | The complete Intelligent journey is verified: order, invoice, in-person payment, receipt, plan activation | One CI test walks all of it through the real handlers; after the switch, one real run on production | Test being written |
+| 6 | The complete Intelligent journey is verified: order, invoice, in-person payment, receipt, plan activation | One CI test walks all of it through the real handlers; after the switch, one real run on production | CI part met: `TestIntelligentSubscriptionJourney` (`cmd/myapp/intelligent_journey_test.go`). The production run waits for the switch |
 | 7 | Free is $0 and Intelligent is $69 a month. Specialist is $690 a week per location and cannot be ordered until separately authorized | The plan definitions and `SpecialistComingSoon` (`internal/domain/subscription.go:153,163,237`); #979 stays unmerged | Holds |
 | 8 | Stripe stays disabled. No automatic charges | The Stripe secrets are unset in production; the admin page shows card checkout off | Holds in the code when the secrets are unset. The production setting has not been seen |
 | 9 | General commercial readiness is declared only after the readiness items on #1073 | #1073 | Open: restore drill, `SMOKE_SESSION`, branch protection |
@@ -40,11 +40,11 @@ Fourteen days. A business's pricing starts no earlier than 14 days after the day
 | | Early access on (today) | Early access off |
 |---|---|---|
 | What a business may use | Everything, as Intelligent (`internal/domain/entitlement.go:155`) | Its paid plan; otherwise its complimentary first month while that lasts; otherwise Free (`Entitle`, same file) |
-| A business on Free | n/a | Keeps all manual work and its data. Nothing locks and nothing is charged (`Access`, `internal/domain/subscription.go`). It loses Aum, automation and remote specialist support (`entitlement.go:30-33`) |
+| A business on Free | n/a | Keeps all manual work and its data. Nothing locks and nothing is charged (`Access`, `internal/domain/subscription.go`). It loses Aum, automation and remote professional support from Aum Influencers (`entitlement.go:30-33`) |
 | Ordering a plan | Refused | Owners and admins place an order to pay in person: `POST /billing/order` |
 | Paying by card | Off | Still off while the Stripe secrets are unset (`cmd/myapp/main.go:1243`). Turning Stripe on is a separate founder decision |
 | Specialist | Hidden as "Coming soon" | Still "Coming soon" until `SpecialistComingSoon` is turned off (draft #979) |
-| Trial emails | Do not run (`cmd/myapp/main.go:217`) | Run every hour: one reminder to a business whose 30-day sign-up trial ends within 3 days, one follow-up to a business whose trial ended in the last 7 days. Sent once each, to the person who created the business (`internal/repository/trial_email_repo.go`, `internal/lifecycle/trial.go:28-29`) |
+| Trial emails | Do not run (`cmd/myapp/main.go:217`) | Run every hour: one reminder to a business whose 30-day sign-up trial ends within 3 days, one follow-up to a business whose trial ended in the last 7 days. Sent once each, to the person who created the business (`internal/repository/trial_email_repo.go`, `internal/lifecycle/trial.go:28-29`). They offer a card only when card checkout is set up, otherwise paying in person only (#1151) |
 | Public wording | "Free during early access" | The plans and prices, on the home page, feature pages, help, billing and the website helper (`api/templates/home.html`, `internal/render/help.go`, `api/handlers/public_assistant.go`, `internal/domain/plan_copy.go`) |
 
 Prices are in the plan table in [production-configuration.md](production-configuration.md).

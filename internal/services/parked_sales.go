@@ -50,6 +50,9 @@ type ParkedCart struct {
 	OrderDisc  string       `json:"order_disc,omitempty"`
 	Exempt     bool         `json:"exempt,omitempty"`
 	Note       string       `json:"note,omitempty"`
+	// Service is dine-in, takeaway or "" (not stated). Carts parked before
+	// it existed read as "".
+	Service string `json:"service,omitempty"`
 }
 
 // ParkedLine is one cart line. Unit is filled in by the server: the unit
@@ -160,6 +163,9 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	}
 	if utf8.RuneCountInString(cart.OrderDisc) > 20 {
 		return ParkedSummary{}, &ParkError{Message: "The discount is not readable."}
+	}
+	if !domain.ValidOrderService(cart.Service) {
+		return ParkedSummary{}, &ParkError{Message: "Choose dine-in, takeaway or Not stated, then park the sale."}
 	}
 	switch cart.Level {
 	case "":

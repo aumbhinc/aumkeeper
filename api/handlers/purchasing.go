@@ -487,6 +487,8 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 		h.order(w, r, id, http.StatusConflict, "That is more than is still expected on a line, so nothing was received. If the supplier sent extra, receive what was ordered and add the rest on the product page.", entered)
 	case errors.Is(err, repository.ErrPOState):
 		h.order(w, r, id, http.StatusConflict, "This order can't take deliveries now. Approve it first, or it is already closed.", nil)
+	case errors.Is(err, repository.ErrStockNotTracked):
+		h.order(w, r, id, http.StatusConflict, "A product on this delivery is now made to order, so its stock is not tracked and nothing was received. Clear that line, or untick Made to order on the product page first.", entered)
 	case errors.Is(err, repository.ErrPOReceiveLine):
 		h.order(w, r, id, http.StatusBadRequest, "One of those lines is not on this order. Refresh the page and try again.", nil)
 	case errors.Is(err, repository.ErrPOKey), errors.Is(err, repository.ErrPOText):

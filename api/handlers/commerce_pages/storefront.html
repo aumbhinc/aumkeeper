@@ -8,7 +8,7 @@
     <meta property="og:site_name" content="{{ .Store.DisplayName }}">
     <meta property="og:title" content="{{ .SEOTitle }}">
     <meta property="og:description" content="{{ .SEODescription }}">
-    {{ if or .Preview .Filtered }}<meta name="robots" content="noindex">{{ end }}
+    {{ if or .Preview .Filtered .EditMode }}<meta name="robots" content="noindex">{{ end }}
     <style>
     /* Search this store (issue 522). Colours come from the store tokens. */
     .shop-search{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0 0 16px}
@@ -20,9 +20,23 @@
     .shop-nav a,.shop-nav span{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
     .shop-nav span{color:var(--commerce-muted)}
     .shop-search-clear{display:inline-flex;align-items:center;min-height:44px}
+    /* Edit Mode (issue 1225): the owner's own store, never customers. */
+    .shop-edit-bar{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 16px;
+      background:var(--commerce-text);color:var(--commerce-card);border-bottom:2px solid var(--commerce-accent,currentColor)}
+    .shop-edit-bar p{margin:0;flex:1 1 220px;font-weight:600}
+    .shop-edit-bar a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;color:inherit;border:1px solid currentColor;text-decoration:none}
+    .shop-edit-bar a:focus-visible{outline:3px solid var(--commerce-accent,currentColor);outline-offset:2px}
+    @media print{.shop-edit-bar{display:none}}
     </style>
 </head>
 <body{{ with .Accent }} data-accent="{{ . }}"{{ end }}>
+{{ if .EditMode }}
+<div class="shop-edit-bar" role="region" aria-label="Edit mode">
+    <p>Editing. Customers can't see changes yet.</p>
+    <a href="/online-store/design">Store design</a>
+    <a href="{{ .ExitHref }}">Exit edit mode</a>
+</div>
+{{ end }}
 {{ if .Preview }}
 <div class="commerce-notice store-preview-banner" role="status">
     {{ if .Sample }}<strong>Sample store.</strong> This is an example of an AumKeeper online store with made-up products. It isn't a real business, and nothing can be ordered here. <a class="commerce-link" href="/#start">Start your own store free</a>
@@ -33,7 +47,9 @@
     {{ end }}
 </div>
 {{ end }}
-<main class="commerce-page">
+{{/* data-aum-store marks a store's own page, whatever sections its owner
+     hides in Store Studio: the deploy smoke check looks for it (#1198). */}}
+<main class="commerce-page" data-aum-store="{{ .Store.Slug }}">
     <header class="commerce-shop-head">
         <div style="min-width:0;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px">
             {{ if .Store.HasLogo }}<img src="{{ .BrandBase }}logo" alt="" width="56" height="56" style="object-fit:contain">{{ end }}
@@ -49,7 +65,9 @@
 
     <footer class="commerce-footer">
         {{ with .Store.ContactEmail }}<p>Questions? Email <a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a></p>{{ end }}
+        {{ with .Store.AgeGate }}<p>For customers {{ . }} and over. ID is checked at pickup.</p>{{ end }}
         <p>Powered by <a class="commerce-link" href="https://aumkeeper.com">AumKeeper</a></p>
+        {{ if .OwnerEdit }}<p class="shop-owner-edit"><a class="commerce-button commerce-secondary" href="/online-store/design">Edit my website</a>{{ if and .CanEditDirect (not .EditMode) }} <a class="commerce-button commerce-secondary" href="?edit=1">Edit my store</a>{{ end }}</p>{{ end }}
     </footer>
 </main>
 {{ template "stepper" }}
@@ -79,7 +97,7 @@ addEventListener("pageshow", function () {
     total();
 })();
 </script>
-<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
 </html>
 {{ define "shop_hero" }}
     {{ if not .Theme.Hero.HideBanner }}{{ if .DraftHeroImage }}<img src="/online-store/design/hero-image" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ else if .Store.HasBanner }}<img src="{{ .BrandBase }}banner" alt="" style="display:block;width:100%;max-height:220px;object-fit:cover;border-radius:var(--radius-lg);margin-bottom:16px">{{ end }}{{ end }}
@@ -111,9 +129,17 @@ addEventListener("pageshow", function () {
         <p class="commerce-muted">You pay at the store when you pick up. Nothing is charged online.</p>
         {{ end }}
         {{ else }}
+        {{/* A showcase store (#1204): items customers can ask about, no pickup yet. */}}
+        {{ $ask := false }}{{ if .Asking }}{{ range .Products }}{{ if .Inquiry }}{{ $ask = true }}{{ end }}{{ end }}{{ end }}
+        {{ if $ask }}
+        <h2 id="shop-intro-heading">See something you like? Ask us</h2>
+        {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
+        <p class="commerce-muted">Tap “Request a quote” on any item and the store will get back to you. Nothing is ordered or charged.</p>
+        {{ else }}
         <h2 id="shop-intro-heading">Online ordering is paused</h2>
         {{ with .Store.Description }}<p class="commerce-description">{{ . }}</p>{{ end }}
         <p class="commerce-muted">You can still browse what this store sells. Check back soon to order for pickup.</p>
+        {{ end }}
         {{ end }}
     </section>
 {{ end }}
@@ -145,7 +171,7 @@ addEventListener("pageshow", function () {
 {{ end }}
 {{ define "shop_products" }}
     <form class="commerce-stack" {{ if and .Ordering (not .Preview) }}method="post" action="/shop/{{ .Store.Slug }}/cart"{{ end }} aria-labelledby="products-heading">
-        <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
+        <h2 id="products-heading">{{ if .Filtered }}{{ if .Query }}Results for “{{ .Query }}”{{ else }}{{ .Category }}{{ end }}{{ if and .Query .Category }} in {{ .Category }}{{ end }}{{ else if .Store.Restaurant }}Menu{{ else if .Ordering }}Choose what you need{{ else }}Products{{ end }}</h2>
         <div class="commerce-grid commerce-catalog">
             {{ range .Products }}
             <article class="commerce-product">
@@ -155,13 +181,18 @@ addEventListener("pageshow", function () {
                 <div class="commerce-photo" aria-hidden="true">{{ printf "%.1s" .Name }}</div>
                 {{ end }}
                 <div class="commerce-product-info">
-                    <h3 id="product-{{ .ID }}">{{ .Name }}</h3>
+                    <h3 id="product-{{ .ID }}">{{ if $.Preview }}{{ .Name }}{{ else }}<a class="commerce-link shop-product-link" href="/shop/{{ $.Store.Slug }}/p/{{ .ID }}">{{ .Name }}</a>{{ end }}</h3>
                     {{ with .Variant }}<p class="commerce-small"><span class="commerce-muted">Option:</span> {{ . }}</p>{{ end }}
                     {{ with .Description }}<p class="commerce-description commerce-muted commerce-small">{{ . }}</p>{{ end }}
-                    <strong class="commerce-price">{{ money .PriceCents }}</strong>
+                    <strong class="commerce-price">{{ if and .Inquiry (eq .PriceCents 0) }}Price on request{{ else }}{{ money .PriceCents }}{{ end }}</strong>
+                    {{ if and .Inquiry (not .Pickup) (not .Delivery) (not .Shipping) }}
+                    <p class="commerce-small">Ask for a quote</p>
+                    {{ else }}
                     <p class="commerce-small{{ if not .InStock }} commerce-muted{{ end }}">{{ if .InStock }}Available{{ else }}Sold out{{ end }}</p>
+                    {{ end }}
+                    {{ if and .Inquiry $.Asking }}{{ if $.Preview }}<span class="commerce-button commerce-secondary" aria-disabled="true" title="Preview only">Request a quote</span>{{ else }}<a class="commerce-button commerce-secondary" href="/shop/{{ $.Store.Slug }}/ask?product={{ .ID }}">Request a quote<span class="commerce-sr-only"> for {{ .Name }}</span></a>{{ end }}{{ end }}
                 </div>
-                {{ if and $.Ordering .InStock }}
+                {{ if and $.Ordering .InStock (or .Pickup .Delivery .Shipping) }}
                 <div class="commerce-quantity">
                     <input type="number" inputmode="numeric" name="qty_{{ .ID }}" min="0" max="100" value="0"
                         aria-label="Quantity of {{ .Name }}{{ with .Variant }}, {{ . }}{{ end }}" data-stepper="{{ .Name }}" data-add data-cents="{{ .PriceCents }}">
@@ -176,7 +207,7 @@ addEventListener("pageshow", function () {
             {{ end }}
             {{ end }}
         </div>
-        {{ if and .Products .Ordering }}
+        {{ if and .Products .Ordering .CartItems }}
         <div class="commerce-actions commerce-cartbar"><button class="commerce-button" id="add-to-cart"{{ if .Preview }} disabled title="Preview only"{{ end }}>Add to cart</button></div>
         {{ end }}
     </form>

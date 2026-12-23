@@ -49,7 +49,18 @@ func workspaceID(r *http.Request) int {
 // Others are sent to sign in, or to workspace setup. With no onboarding
 // service (no database) it passes requests through unchanged.
 func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.Handler {
-	return requireWorkspace(svc, false, next)
+	return requireWorkspace(svc, workspaceRequired, next)
+}
+
+// RequireSignedIn is RequireWorkspace for pages about the person rather than
+// a business, such as Aum Influencer registration (#1209): any signed-in
+// person is let through, with a nil Workspace when they have no business.
+// Sessions, the second factor and a business's two-factor requirement are
+// checked exactly as RequireWorkspace checks them. It admits nobody to any
+// business's data: mount only handlers that read and write the signed-in
+// person's own rows.
+func RequireSignedIn(svc *services.OnboardingService, next http.Handler) http.Handler {
+	return requireWorkspace(svc, workspaceOptional, next)
 }
 
 // RequireWorkspaceOrPlatformAdmin is RequireWorkspace for AumKeeper's own
@@ -63,10 +74,19 @@ func RequireWorkspace(svc *services.OnboardingService, next http.Handler) http.H
 // the email on every request and answers 404 to the rest. Mount only
 // handlers that work without a workspace behind it.
 func RequireWorkspaceOrPlatformAdmin(svc *services.OnboardingService, next http.Handler) http.Handler {
-	return requireWorkspace(svc, true, next)
+	return requireWorkspace(svc, workspaceOrPlatformAdmin, next)
 }
 
-func requireWorkspace(svc *services.OnboardingService, staffPages bool, next http.Handler) http.Handler {
+// workspaceRule is who requireWorkspace lets through without a business.
+type workspaceRule int
+
+const (
+	workspaceRequired        workspaceRule = iota // nobody: set one up first
+	workspaceOrPlatformAdmin                      // platform admins only (#889)
+	workspaceOptional                             // anyone signed in (#1209)
+)
+
+func requireWorkspace(svc *services.OnboardingService, rule workspaceRule, next http.Handler) http.Handler {
 	if svc == nil {
 		return next
 	}
@@ -84,7 +104,7 @@ func requireWorkspace(svc *services.OnboardingService, staffPages bool, next htt
 		}
 		c, err := r.Cookie(SessionCookie)
 		if err != nil {
-			homeWith(w, r, "signin")
+			sendToSignIn(w, r)
 			return
 		}
 		acct, err := svc.Account(r.Context(), c.Value)
@@ -94,7 +114,7 @@ func requireWorkspace(svc *services.OnboardingService, staffPages bool, next htt
 			return
 		}
 		if errors.Is(err, services.ErrNotSignedIn) {
-			homeWith(w, r, "signin")
+			sendToSignIn(w, r)
 			return
 		}
 		if err != nil {
@@ -105,7 +125,7 @@ func requireWorkspace(svc *services.OnboardingService, staffPages bool, next htt
 			serviceUnavailable(w)
 			return
 		}
-		if acct.Workspace == nil && !(staffPages && acct.PlatformAdmin) {
+		if acct.Workspace == nil && rule != workspaceOptional && !(rule == workspaceOrPlatformAdmin && acct.PlatformAdmin) {
 			// No business yet: workspace setup, or the staff pages for
 			// AumKeeper staff who have no business of their own.
 			http.Redirect(w, r, nextStep(acct), http.StatusSeeOther)

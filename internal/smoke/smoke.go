@@ -33,6 +33,10 @@ type Check struct {
 	// Admin checks use the admin smoke account's session (Runner.AdminSession)
 	// instead: a page only AumKeeper staff (ADMIN_EMAILS) can open.
 	Admin bool
+	// OwnerCanHide marks a merchant's own page, which its owner may switch
+	// off at any moment, during a deploy too. A 404 then proves nothing
+	// about the release, so it asks for a person instead of a rollback.
+	OwnerCanHide bool
 }
 
 // Public are the checks that need no account.
@@ -43,6 +47,27 @@ var Public = []Check{
 	// smoke test does not submit it, so a deploy never sends email.
 	{Name: "sign-in form", Path: "/", Want: `action="/auth/start"`},
 	{Name: "features page", Path: "/features/orders", Want: "AumKeeper"},
+	// "admin" is a reserved store address (storefronts CHECK constraint), so
+	// no store can ever exist there: the shop routes must answer 404, never
+	// another store's page or an error (#1198).
+	{Name: "unknown store is not found", Path: "/shop/admin", WantStatus: http.StatusNotFound},
+}
+
+// Storefront is the check for one live store, named by the repository
+// variable SMOKE_STORE_SLUG (#1198). A signed-out customer must get the
+// store's page, marked by StoreMarker on its main element. The marker
+// renders whatever sections the owner hides in Store Studio (the search form
+// can be hidden, so it is no proof), and the not-found page never shows it.
+// A release that breaks public stores (a query error, a template error)
+// fails it and is rolled back. A 404 doesn't: see OwnerCanHide.
+func Storefront(slug string) Check {
+	return Check{Name: "live store page", Path: "/shop/" + slug, Want: StoreMarker(slug), OwnerCanHide: true}
+}
+
+// StoreMarker is the attribute storefront.html puts on a store page's main
+// element.
+func StoreMarker(slug string) string {
+	return `data-aum-store="` + slug + `"`
 }
 
 // SignedIn are the read-only pages opened with the smoke account's session,
@@ -200,6 +225,19 @@ func (r *Runner) once(ctx context.Context, client *http.Client, target string, c
 }
 
 func isRedirect(code int) bool { return code >= 300 && code < 400 }
+
+// SplitHidden takes out the results that only say a merchant's page is not
+// public (a 404 on an OwnerCanHide check). Every other failure stays.
+func SplitHidden(results []Result) (rest, hidden []Result) {
+	for _, res := range results {
+		if res.Err != nil && res.Check.OwnerCanHide && res.Status == http.StatusNotFound {
+			hidden = append(hidden, res)
+		} else {
+			rest = append(rest, res)
+		}
+	}
+	return rest, hidden
+}
 
 // Failed reports whether any result failed.
 func Failed(results []Result) bool {

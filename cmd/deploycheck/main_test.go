@@ -45,6 +45,25 @@ func site(t *testing.T, ready bool) string {
 			w.Write([]byte(`<h1>Unclaimed businesses</h1>`))
 		}
 	})
+	// Live stores; every other shop address is the not-found page, which
+	// never carries a store's marker (#1198). "quiet-store" has its search
+	// form hidden in Store Studio. "not-a-store" answers 200 with a page
+	// that is not a store page, as a release that serves the wrong page
+	// would.
+	mux.HandleFunc("GET /shop/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		switch slug := r.PathValue("slug"); slug {
+		case "broken-store":
+			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+		case "harbor-glass":
+			w.Write([]byte(`<main class="commerce-page" data-aum-store="harbor-glass"><form class="shop-search" method="get" action="/shop/harbor-glass">`))
+		case "quiet-store":
+			w.Write([]byte(`<main class="commerce-page" data-aum-store="quiet-store"><h2 id="products-heading">Products</h2>`))
+		case "not-a-store":
+			w.Write([]byte(`<h1>AumKeeper</h1><p>Run your shop.</p><form class="shop-search" method="get" action="/shop/not-a-store">`))
+		default:
+			http.Error(w, "We couldn't find this store", http.StatusNotFound)
+		}
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -98,11 +117,11 @@ func TestMissingSessionsAreUnverified(t *testing.T) {
 		passed     []string
 	}{
 		{"no sessions", nil,
-			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}, nil},
+			[]string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page"}, []string{"unknown store is not found"}},
 		{"merchant only", map[string]string{"SMOKE_SESSION": "good"},
-			[]string{"signed-in admin prospects"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
-		{"both", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin"},
-			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects"}},
+			[]string{"signed-in admin prospects", "live store page"}, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects"}},
+		{"both and a store", map[string]string{"SMOKE_SESSION": "good", "SMOKE_ADMIN_SESSION": "admin", "SMOKE_STORE_SLUG": "harbor-glass"},
+			nil, []string{"signed-in dashboard", "signed-in merchant kept out of admin prospects", "signed-in admin prospects", "live store page", "unknown store is not found"}},
 	}
 	for _, c := range cases {
 		var out, errOut strings.Builder
@@ -169,5 +188,65 @@ func TestAlertNeedsConfiguration(t *testing.T) {
 	}
 	if code := run([]string{"alert"}, strings.NewReader(""), &out, &out, env(nil)); code != exitUsage {
 		t.Fatalf("exit %d without a subject", code)
+	}
+}
+
+// TestStoreSmoke (#1198): a live store that breaks fails the smoke check, so
+// the deploy is rolled back, and so does a 200 page that is not a store page.
+// A store whose owner hid its search form in Store Studio still passes. One
+// that answers 404 may have been hidden by its owner between the precheck
+// and this check, so it is reported as unverified and never rolls back. A bad SMOKE_STORE_SLUG is refused rather
+// than silently checking nothing.
+func TestStoreSmoke(t *testing.T) {
+	healthy := site(t, true)
+	for _, c := range []struct {
+		slug string
+		want int
+	}{{"harbor-glass", exitOK}, {"quiet-store", exitOK}, {"broken-store", exitFailed}, {"not-a-store", exitFailed}, {"hidden-store", exitOK}, {"Bad Slug/../x", exitUsage}} {
+		var out, errOut strings.Builder
+		got := run([]string{"smoke", "-base", healthy, "-attempts", "1"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
+		if got != c.want {
+			t.Errorf("SMOKE_STORE_SLUG=%q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
+		}
+		if c.slug == "hidden-store" && (!strings.Contains(out.String(), "UNVERIFIED live store page (GET /shop/hidden-store): 404") ||
+			!strings.Contains(out.String(), "live store page (404, check by hand)") || strings.Contains(out.String(), "PASS live store page")) {
+			t.Errorf("a hidden store must be reported as unverified, never passed:\n%s", out.String())
+		}
+	}
+}
+
+// The workflow must pick the variable's name by environment and then read it.
+// "production && vars.A || vars.B" reads staging's store when A is empty.
+func TestWorkflowNeverFallsBackToTheStagingStore(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/deploy-fly.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "STORE_SLUG_SETTING: ${{ vars[inputs.environment == 'production' && 'SMOKE_STORE_SLUG' || 'STAGING_SMOKE_STORE_SLUG'] }}") {
+		t.Error("STORE_SLUG_SETTING must choose the variable name first")
+	}
+	if strings.Contains(string(b), "vars.SMOKE_STORE_SLUG ||") {
+		t.Error("an unset production store must not fall back to staging's")
+	}
+}
+
+// TestStoreOnlyPrecheck (#1198): the workflow runs "-only store" on the live
+// release before deploying. A store that is already down there (its owner
+// made it private) fails this precheck, so the deploy skips the store check
+// instead of rolling back a good release.
+func TestStoreOnlyPrecheck(t *testing.T) {
+	healthy := site(t, true)
+	for _, c := range []struct {
+		slug string
+		want int
+	}{{"harbor-glass", exitOK}, {"quiet-store", exitOK}, {"not-a-store", exitFailed}, {"made-private", exitFailed}, {"", exitUsage}} {
+		var out, errOut strings.Builder
+		got := run([]string{"smoke", "-base", healthy, "-attempts", "1", "-only", "store"}, strings.NewReader(""), &out, &errOut, env(map[string]string{"SMOKE_STORE_SLUG": c.slug}))
+		if got != c.want {
+			t.Errorf("-only store with %q: exit %d, want %d\n%s%s", c.slug, got, c.want, out.String(), errOut.String())
+		}
+		if c.slug == "harbor-glass" && strings.Contains(out.String(), "readiness") {
+			t.Error("-only store ran checks other than the store")
+		}
 	}
 }

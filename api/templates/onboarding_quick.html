@@ -1,0 +1,70 @@
+{{ define "onboarding_quick" }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+{{ template "auth_head" . }}
+<style>
+.quick .eyebrow{font-size:13px;font-weight:600;color:var(--primary-dark,var(--action));margin-bottom:6px}
+.quick .who{font-size:13px;color:var(--text-muted);margin:-4px 0 18px}
+.quick input[name=businessName]{font-size:20px;min-height:56px}
+.quick .btn-block{min-height:56px;font-size:17px;margin-top:18px}
+.quick .more{display:flex;align-items:center;justify-content:center;min-height:44px;text-align:center;margin-top:12px;font-size:14px;color:var(--text-muted)}
+.quick .steps{display:flex;gap:6px;margin:0 0 14px}
+.quick .steps span{flex:1;height:4px;border-radius:2px;background:var(--field-border)}
+.quick .steps span.on{background:var(--action)}
+</style>
+</head>
+<body>
+{{ template "auth_nav" . }}
+
+<main class="page">
+    <div class="card quick">
+        <div class="steps" aria-hidden="true"><span class="on"></span><span></span><span></span></div>
+        <div class="eyebrow">Step 1 of 3 · about a minute to go online</div>
+        <h1>What's your business called?</h1>
+        <p class="lead">That's all we need. We'll build your website and web address from it.</p>
+        {{ with .Auth.UserEmail }}<p class="who">Signed in as {{ . }}</p>{{ end }}
+
+        {{ if .Auth.PlatformAdmin }}<div class="alert alert-notice" role="status">This is an AumKeeper staff account. <a href="/admin">Open platform administration</a>. Continue only if this account should also run a business of its own: it creates a real business.</div>{{ end }}
+        {{ with .Auth.Notice }}<div class="alert alert-notice" role="status">{{ . }}</div>{{ end }}
+        {{ with .Auth.Error }}<div class="alert alert-error" role="alert">{{ . }}</div>{{ end }}
+
+        {{ $errs := .Errors }}
+        {{ $f := .Auth.Workspace }}
+        <form method="POST" action="/onboarding" novalidate data-quick-setup>
+            <input type="hidden" name="quick" value="1">
+            <input type="hidden" name="timeZone" value="{{ $f.TimeZone }}" data-time-zone>
+            <div class="field full{{ if index $errs "businessName" }} has-error{{ end }}">
+                <label for="businessName">Business name</label>
+                <input id="businessName" name="businessName" type="text" autocomplete="organization" autocapitalize="words"
+                       maxlength="120" value="{{ $f.BusinessName }}" required enterkeyhint="go" autofocus
+                       placeholder="e.g. Lotus Bakery"
+                       {{ with index $errs "businessName" }}aria-invalid="true" aria-describedby="businessName-error"{{ end }}>
+                {{ with index $errs "businessName" }}<span class="field-error" id="businessName-error">{{ . }}</span>{{ end }}
+                {{ with index $errs "timeZone" }}<span class="field-error">{{ . }}</span>{{ end }}
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">Continue</button>
+        </form>
+        <a class="more" href="/onboarding?details=1">Prefer to fill in everything now? Add more details</a>
+    </div>
+</main>
+<script>
+(() => {
+  const form = document.querySelector("[data-quick-setup]");
+  if (!form) return;
+  // The device's time zone goes along silently, so the owner is not asked.
+  // An invalid or unknown zone is simply left blank (Central time default).
+  const zone = form.querySelector("[data-time-zone]");
+  try {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (zone && !zone.value && here.includes("/")) zone.value = here;
+  } catch (e) {}
+  form.addEventListener("submit", () => {
+    const b = form.querySelector('button[type="submit"]');
+    setTimeout(() => { b.disabled = true; b.textContent = "Building your store…"; }, 0);
+  });
+})();
+</script>
+</body>
+</html>
+{{ end }}

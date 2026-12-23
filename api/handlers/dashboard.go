@@ -32,6 +32,9 @@ type DashboardHandler struct {
 	// Storefront loads the online store launch checklist; nil without a
 	// database.
 	Storefront repository.CommerceDB
+	// Tours loads the owner's place in the first-sale tour (#1177). Nil
+	// without a database: the tour is not shown.
+	Tours *repository.FirstSaleTourRepository
 }
 
 func NewDashboardHandler(r *render.Renderer) *DashboardHandler {
@@ -98,12 +101,28 @@ func (h *DashboardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if data.Dashboard.CanManage && h.Storefront != nil {
 			data.Dashboard.Store = dashboardStore(r, h.Storefront)
 		}
+		if data.Dashboard.CanManage && h.Tours != nil && acct.Workspace != nil {
+			if t, err := h.Tours.Get(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
+				log.Println("❌ Dashboard tour:", err)
+			} else {
+				data.Dashboard.Tour = firstSaleTourView(t)
+				if data.Dashboard.Tour != nil && !t.Started {
+					// Keep the owner's place from the first time it is shown.
+					if err := h.Tours.Begin(r.Context(), acct.Workspace.ID, acct.User.ID); err != nil {
+						log.Println("❌ Dashboard tour:", err)
+					}
+				}
+			}
+		}
 		if acct.Role == domain.RoleOwner && acct.Workspace != nil {
 			lifecycle := dashboardLifecycle(o.Counts)
 			data.Dashboard.Lifecycle = &lifecycle
 			if h.Decisions != nil {
 				h.loadDecisions(r, &data.Dashboard, acct)
 			}
+		}
+		if acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant {
+			menuFirstSteps(&data.Dashboard)
 		}
 	}
 	data.Dashboard.Assistant = h.Assistant && signedIn && !acct.IsStore()
@@ -167,6 +186,42 @@ func (h *DashboardHandler) dismissFirstRun(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+}
+
+// menuFirstSteps puts a restaurant's first-sale card and tour in menu
+// words (#1296). Links and progress stay as they are; only the words change.
+// Stock is counted unless the item is marked made to order (#1158), so the
+// hint asks how many can be made today and names the other choice.
+func menuFirstSteps(v *render.DashboardView) {
+	const (
+		addLabel = "Add your first menu item"
+		addHint  = "Add one dish you serve, with its price and how many you can make today, or tick Made to order."
+		sellHint = "Pick the dish and place the order, just like at the counter."
+	)
+	switch v.FirstSaleLabel {
+	case "Add your first product":
+		v.FirstSaleLabel = addLabel
+		v.FirstSaleHint = addHint + " Then you go straight to your first order."
+	case "Make your first sale":
+		v.FirstSaleLabel = "Ring up your first order"
+		v.FirstSaleHint = "Ring up an order. Your receipt appears once it's placed."
+	}
+	if v.Tour == nil {
+		return
+	}
+	for i := range v.Tour.Steps {
+		switch v.Tour.Steps[i].Href {
+		case "/addproduct?next=order":
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = addLabel, addHint
+		case "/addorder":
+			v.Tour.Steps[i].Label, v.Tour.Steps[i].Hint = "Ring up an order", sellHint
+		case "":
+			if v.Tour.Steps[i].Label == "See your sale in your sales list" {
+				v.Tour.Steps[i].Label = "See your order in your sales list"
+			}
+		}
+	}
+	v.Tour.Menu = true
 }
 
 // firstRunSteps is the shortest path to a new owner's first staff
@@ -480,6 +535,12 @@ func accountBar(acct domain.Account) render.AccountBar {
 		bar.WorkspaceName = acct.Workspace.Name
 		bar.Business = strconv.Itoa(acct.Workspace.ID)
 		bar.Scope = "w" + bar.Business + "u" + strconv.Itoa(acct.User.ID)
+		if acct.IsStore() {
+			// A staff PIN session has no user id (User.ID is 0), so "u0"
+			// would be shared by every staff member on the store device.
+			// Key their browser storage by their own staff id instead.
+			bar.Scope = "w" + bar.Business + "s" + strconv.Itoa(acct.StoreStaffID)
+		}
 		bar.NoAum = !acct.AllowsAum()
 		sub := acct.Workspace.Subscription
 		switch sub.Access(now()) {

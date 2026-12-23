@@ -38,3 +38,59 @@ func TestExecutiveTemplateRendersData(t *testing.T) {
 		}
 	}
 }
+
+// The waste section (#1117): the total, each product, "Unavailable" with
+// its reason, and a plain statement that the cost is not in the books.
+func TestExecutiveTemplateRendersWaste(t *testing.T) {
+	rec := httptest.NewRecorder()
+	render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", Label: "Dec 1, 2026 – Dec 6, 2026", StaffHours: "0.0",
+		WasteShown: true, WasteUnits: 9, WasteCost: 15.75, WasteUnknown: 1,
+		Waste: []render.WasteRow{
+			{Name: "Milk", SKU: "MILK", Unit: "carton", Units: 4, Cost: 15.75, CostKnown: true},
+			{Name: "Eggs", Units: 5, Reason: "No cost was entered for this product when the stock was taken out."},
+		},
+	}})
+	body := rec.Body.String()
+	for _, want := range []string{"Damaged, expired or lost", "$15.75", "4 carton", "Unavailable", "No cost was entered", "1 product has no cost we can show", "not in gross profit or net profit"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("waste section missing %q", want)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", StaffHours: "0.0", WasteShown: true,
+	}})
+	if !strings.Contains(rec.Body.String(), "No stock was marked damaged, expired or lost in this period.") {
+		t.Error("empty waste section should say nothing was marked damaged")
+	}
+}
+
+// When gross profit is unavailable, the page names the products missing a
+// cost, links each to its cost field, and says a new cost counts toward new
+// sales only (#1294).
+func TestExecutiveTemplateNamesMissingCosts(t *testing.T) {
+	render1 := func(v render.ExecutiveView) string {
+		rec := httptest.NewRecorder()
+		render.NewRenderer(loadTemplates(t), false).OK(rec, "executive", &render.RenderData{Executive: v})
+		return rec.Body.String()
+	}
+	body := render1(render.ExecutiveView{
+		From: "2026-12-01", To: "2026-12-06", Label: "Dec 1, 2026 – Dec 6, 2026", StaffHours: "0.0",
+		MissingSalesCosts: 3, MissingCostMore: true,
+		MissingCost: []render.MissingCostRow{
+			{Name: "Curry", URL: "/products/7#cost", Lines: 2},
+			{Name: "Beans", URL: "/products/9#cost", Lines: 1, CostNow: true},
+			{Lines: 1},
+		},
+	})
+	for _, want := range []string{`id="missing-costs"`, "Products missing a cost", `<a href="/products/7#cost">Curry</a>`, `<a href="/products/7#cost">Add a cost</a>`, "On file", "Items not in your product list", "Showing the 3 products with the most sales.", "counts toward new sales", "keep the cost they had"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing-cost section missing %q", want)
+		}
+	}
+	if body := render1(render.ExecutiveView{From: "2026-12-01", To: "2026-12-06", StaffHours: "0.0", GrossProfitKnown: true}); strings.Contains(body, `id="missing-costs"`) {
+		t.Error("missing-cost section shown while gross profit is known")
+	}
+}

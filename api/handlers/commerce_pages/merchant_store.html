@@ -21,15 +21,17 @@
 
     {{ if .Error }}
     {{ else if .Slug }}
-    {{ with .Readiness }}{{ template "launch_checklist" . }}{{ end }}
+    {{ if not .Enabled }}{{ template "go_online" . }}{{ end }}
+    {{ if not .Enabled }}{{ with .Readiness }}{{ template "launch_checklist" . }}{{ end }}{{ end }}
     <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
         {{ if .Enabled }}
         <p class="store-state live" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>Live: customers can see your store</p>
         {{ else }}
         <p class="store-state hidden-store" id="store-state"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>Private: only you can see your store</p>
         {{ end }}
-        <p class="commerce-muted">{{ if .Enabled }}Address:{{ else }}When it's live, it will be at:{{ end }}
+        <p class="commerce-muted">{{ if .Enabled }}Your link:{{ else }}When it's live, it will be at:{{ end }}
             {{ if .Enabled }}<a class="store-address" href="{{ .StoreURL }}" target="_blank" rel="noopener">{{ .StoreAddress }}<span class="commerce-sr-only"> (opens in a new tab)</span></a>{{ else }}<span class="store-address">{{ .StoreAddress }}</span>{{ end }}</p>
+        {{ if .Enabled }}<p><button type="button" class="commerce-button" data-share-url="{{ .StoreURL }}" hidden>Share your store</button></p>{{ end }}
         <p class="commerce-muted"><a class="commerce-link" href="/online-store/domain">Use your own domain</a></p>
         <p class="commerce-muted">{{ if .Products }}{{ .Products }} product{{ if ne .Products 1 }}s{{ end }} for sale online.{{ else }}No products are for sale online yet, so customers would see an empty store. <a class="commerce-link" href="/online-store/products">Choose products</a>{{ end }}</p>
         {{ if and .Ordering (not .PickupAddress) }}
@@ -39,30 +41,35 @@
             <a class="commerce-button{{ if .Enabled }} commerce-secondary{{ end }}" href="/online-store/preview" target="_blank" rel="noopener">Preview as a customer<span class="commerce-sr-only"> (opens in a new tab)</span></a>
             {{ if .Enabled }}
             <a class="commerce-button" href="{{ .StoreURL }}" target="_blank" rel="noopener">View live store<span class="commerce-sr-only"> (opens in a new tab)</span></a>
-            <button type="button" class="commerce-button commerce-secondary" id="share" data-url="{{ .StoreURL }}" hidden>Share link</button>
             {{ end }}
             <a class="commerce-button commerce-secondary" href="/online-store/products">Choose products</a>
+            <a class="commerce-button commerce-secondary" href="/online-store/inquiries">Quote requests</a>
             <a class="commerce-button commerce-secondary" href="/online-store/design">Design</a>
         </div>
         <form method="post" class="store-visibility">
             {{ if .Enabled }}
             <input type="hidden" name="action" value="unpublish">
             <button class="commerce-button commerce-secondary" data-confirm="Make your store private? Customers won't be able to see it or order until you put it live again.">Make store private</button>
-            {{ else }}
-            <input type="hidden" name="action" value="publish">
-            <button class="commerce-button" data-confirm="{{ if .Products }}Put your store live? Customers will be able to see it at {{ .StoreAddress }}.{{ else }}Put your store live with no products? Customers will see an empty store.{{ end }}">Put my store live</button>
             {{ end }}
         </form>
     </section>
-    {{ else }}
-    <section class="commerce-card commerce-stack store-status" aria-labelledby="store-state">
-        <h2 id="store-state">Get your store online in three steps</h2>
-        <ol class="store-steps">
-            <li>Name your store and pick its web address below, then save. It stays private.</li>
-            <li>Choose which products customers can order, and preview the store.</li>
-            <li>Put it live when you're ready.</li>
-        </ol>
+    {{ if .Enabled }}
+    {{ with .ProductLinks }}
+    <section class="commerce-card commerce-stack" id="product-links" aria-labelledby="product-links-heading">
+        <h2 id="product-links-heading">Share a product</h2>
+        <p class="commerce-muted">Each product has its own link. Send it to a customer, or post it anywhere.</p>
+        <ul class="commerce-stack" style="list-style:none;padding:0;margin:0">
+            {{ range . }}<li style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+                <a class="commerce-link" href="{{ $.StoreURL }}/p/{{ .ID }}" target="_blank" rel="noopener">{{ .Name }}{{ with .Variant }} ({{ . }}){{ end }}</a>
+                <button type="button" class="commerce-button commerce-secondary" data-share-url="{{ $.StoreURL }}/p/{{ .ID }}" data-share-title="{{ .Name }}" hidden>Share</button>
+            </li>{{ end }}
+        </ul>
     </section>
+    {{ end }}
+    {{ with .Readiness }}{{ if not .Ready }}{{ template "later_todo" . }}{{ end }}{{ end }}
+    {{ end }}
+    {{ else }}
+    {{ template "go_online" . }}
     {{ end }}
 
     {{ if and .Slug (not .Error) }}
@@ -151,9 +158,9 @@
         </label>
         <label class="commerce-field">
             Web address
-            <input name="slug" id="store-slug" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?"
+            <input name="slug" id="store-slug" required maxlength="200" inputmode="url"
                 autocapitalize="none" spellcheck="false" aria-describedby="store-url-hint store-url-preview" value="{{ .Slug }}">
-            <span class="commerce-muted" id="store-url-hint">Use lowercase letters, numbers and hyphens.</span>
+            <span class="commerce-muted" id="store-url-hint">Just your store's name, for example mainstreetmarket. Letters, numbers and hyphens. If you paste your whole link, we keep only the name.</span>
             <span class="commerce-muted store-preview" id="store-url-preview" data-domain="{{ .ShopDomain }}" aria-live="polite">{{ if .Slug }}Your link: {{ if .ShopDomain }}{{ .Slug }}.{{ .ShopDomain }}/shop/{{ .Slug }}{{ else }}/shop/{{ .Slug }}{{ end }}{{ end }}</span>
         </label>
         <label class="commerce-field">
@@ -181,6 +188,20 @@
         <div class="commerce-actions"><button class="commerce-button">Save details</button></div>
     </form>
     {{ if and .Slug (not .Error) }}
+    <form class="commerce-card commerce-stack" method="post" id="age-gate" aria-labelledby="age-gate-heading">
+        <h2 id="age-gate-heading">Age check at the door</h2>
+        <p class="commerce-muted">For stores that sell to adults only. Customers first confirm they are old enough before they see your store. This is their own statement, not an ID check, and it says so; you still check ID at pickup. Age-limited products stay off your online store.</p>
+        <input type="hidden" name="action" value="age-gate">
+        <label class="commerce-field">
+            <span>Ask customers to confirm they are</span>
+            <select name="age">
+                <option value=""{{ if eq .AgeGate 0 }} selected{{ end }}>No age check</option>
+                <option value="18"{{ if eq .AgeGate 18 }} selected{{ end }}>18 or older</option>
+                <option value="21"{{ if eq .AgeGate 21 }} selected{{ end }}>21 or older</option>
+            </select>
+        </label>
+        <div class="commerce-actions"><button class="commerce-button commerce-secondary">Save age check</button></div>
+    </form>
     <section class="commerce-card commerce-stack" id="store-branding" aria-labelledby="store-branding-heading">
         <h2 id="store-branding-heading">Store logo and banner</h2>
         {{ with .BrandError }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
@@ -209,29 +230,44 @@
     {{ end }}
 </main>
 <script>
-var share = document.getElementById("share");
-if (share && (navigator.share || navigator.clipboard)) {
-    share.hidden = false;
-    share.addEventListener("click", function () {
-        var url = new URL(share.getAttribute("data-url"), location.href).href;
-        if (navigator.share) { navigator.share({ url: url }).catch(function () {}); return; }
-        navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
+// Share buttons (#1192): the phone's share sheet, else copy the link.
+document.querySelectorAll("button[data-share-url]").forEach(function (b) {
+    if (!(navigator.share || navigator.clipboard)) return;
+    b.hidden = false;
+    b.addEventListener("click", function () {
+        var url = new URL(b.getAttribute("data-share-url"), location.href).href, title = b.getAttribute("data-share-title");
+        if (navigator.share) { navigator.share(title ? { title: title, url: url } : { url: url }).catch(function () {}); return; }
+        navigator.clipboard.writeText(url).then(function () { b.textContent = "Link copied"; });
     });
-}
+});
 document.querySelectorAll("button[data-confirm]").forEach(function (b) {
     b.form.addEventListener("submit", function (e) {
         if (!window.confirm(b.getAttribute("data-confirm"))) e.preventDefault();
     });
 });
 var slug = document.getElementById("store-slug"), preview = document.getElementById("store-url-preview");
+// A new store gets a web address suggested from its name until the owner
+// types one (#1192 WP02). The server still checks it and keeps it unique.
+var storeName = slug && slug.form && slug.form.querySelector('input[name="name"]');
+if (slug && storeName && !slug.value) {
+    var suggest = function () {
+        slug.value = storeName.value.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/, "");
+        slug.dispatchEvent(new Event("input"));
+    };
+    storeName.addEventListener("input", suggest);
+    slug.addEventListener("input", function (e) { if (e.isTrusted) storeName.removeEventListener("input", suggest); });
+}
 if (slug && preview) {
     slug.addEventListener("input", function () {
-        var v = slug.value.trim().toLowerCase(), d = preview.getAttribute("data-domain");
+        // Same rule as normalizeStoreSlug on the server (#1188).
+        var v = slug.value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/^\/+|\/+$/g, "");
+        v = v.slice(v.lastIndexOf("/") + 1).replace(/[ _]/g, "-").replace(/^-+|-+$/g, "");
+        var d = preview.getAttribute("data-domain");
         preview.textContent = v ? "Your link: " + (d ? v + "." + d + "/shop/" + v : "/shop/" + v) : "";
     });
 }
 </script>
-<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
 </html>
 
 {{ define "launch_checklist" }}
@@ -257,5 +293,33 @@ if (slug && preview) {
         </ul>
     </div>
     {{ end }}
+</section>
+{{ end }}
+{{ define "go_online" }}
+{{/* Go Online (#1192): one owner approval. The store gets a web address
+     from the business name if it has none, the owner's active products are
+     shown (unpriced ones as quote items, "Price on request"), and the store is switched
+     on. Ordering still needs a pickup address and prices. */}}
+<section class="commerce-card commerce-stack store-status" id="go-online" aria-labelledby="go-online-heading">
+    <h2 id="go-online-heading">Put my store live</h2>
+    <p>One tap puts {{ if .DisplayName }}{{ .DisplayName }}{{ else if .BusinessName }}{{ .BusinessName }}{{ else }}your business{{ end }} online and gives you a website to share.{{ if .StoreAddress }} It will be at <span class="store-address">{{ .StoreAddress }}</span>.{{ else }} Its web address is made from your business name.{{ end }}</p>
+    <p class="commerce-muted">{{ if .Products }}Customers will see your {{ .Products }} product{{ if ne .Products 1 }}s{{ end }}.{{ else }}Customers will see your active products. Items without a price show "Price on request", and customers can ask you for a quote.{{ end }} You can change anything later, or make the store private again.</p>
+    <form method="post" id="go-online-form">
+        <input type="hidden" name="action" value="go-online">
+        <button class="commerce-button" data-confirm="Put your store online? Customers will be able to see it and your products.">Go online</button>
+    </form>
+</section>
+{{ end }}
+{{ define "later_todo" }}
+{{/* After Go Online, the rest of setup is optional for showing products and
+     needed only to take orders, so it is a to-do list, not a gate. */}}
+<section class="commerce-card commerce-stack" id="later-todo" aria-labelledby="later-heading">
+    <h2 id="later-heading">Later to-do</h2>
+    <p class="commerce-muted">Your store is online. Finish these when you're ready to take orders online.</p>
+    <ul class="commerce-stack launch-list">
+        {{ range .Checks }}{{ if and (not .Done) (ne .Key "live") }}
+        <li data-check="{{ .Key }}">{{ .Label }}<br><span class="commerce-muted">{{ .Hint }}</span> <a class="commerce-link" href="{{ .Href }}">Do it</a></li>
+        {{ end }}{{ end }}
+    </ul>
 </section>
 {{ end }}

@@ -22,6 +22,34 @@ import (
 	"aumkeeper/internal/services"
 )
 
+// A parked cart keeps dine-in or takeaway, and a cart without a service is
+// stored as it was before the field existed (#1156).
+func TestParkedCartServiceJSON(t *testing.T) {
+	for _, service := range []string{domain.OrderServiceDineIn, domain.OrderServiceTakeaway, ""} {
+		raw, err := json.Marshal(services.ParkedCart{WalkIn: true, Service: service})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(raw), `"service"`); has != (service != "") {
+			t.Errorf("service %q stored as %s", service, raw)
+		}
+		var got services.ParkedCart
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Service != service {
+			t.Errorf("service %q came back as %q", service, got.Service)
+		}
+	}
+	var legacy services.ParkedCart
+	if err := json.Unmarshal([]byte(`{"walk_in":true,"level":"retail","lines":[{"id":1,"qty":2,"unit":450}]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Service != "" || len(legacy.Lines) != 1 {
+		t.Errorf("legacy cart = %+v", legacy)
+	}
+}
+
 func TestParkedSales(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -126,6 +154,20 @@ func TestParkedSales(t *testing.T) {
 		}
 	})
 
+	t.Run("dine-in or takeaway comes back with the sale", func(t *testing.T) {
+		for _, service := range []string{domain.OrderServiceDineIn, domain.OrderServiceTakeaway, ""} {
+			c := cart(services.ParkedLine{ProductID: tea.ID, Qty: 1})
+			c.Service = service
+			res, err := svc.Resume(ctx, ws, park("", c).ID, owner.User)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Cart.Service != service {
+				t.Errorf("parked %q, resumed %q", service, res.Cart.Service)
+			}
+		}
+	})
+
 	t.Run("resume shows price, stock and catalog changes", func(t *testing.T) {
 		cup := newProduct("CUP", "Paper cup", 0.25, 100)
 		s := park("", cart(services.ParkedLine{ProductID: tea.ID, Qty: 4}, services.ParkedLine{ProductID: mug.ID, Qty: 2},
@@ -223,6 +265,7 @@ func TestParkedSales(t *testing.T) {
 			"unknown":       cart(services.ParkedLine{ProductID: 999999, Qty: 1}),
 			"bad pack":      cart(services.ParkedLine{ProductID: tea.ID, Pack: 999999, Qty: 1}),
 			"bad level":     {Level: "vip", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
+			"bad service":   {Service: "delivery", Lines: []services.ParkedLine{{ProductID: tea.ID, Qty: 1}}},
 		} {
 			if _, err := svc.Park(ctx, ws, owner.User, "", c); err == nil {
 				t.Errorf("%s: parked", name)
@@ -256,7 +299,7 @@ func TestParkedSales(t *testing.T) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
 			return rec.Code, out
 		}
-		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
+		code, out := do(owner, "POST", "/addorder/parked", `{"label":"Till 2","cart":{"walk_in":true,"level":"retail","service":"takeaway","lines":[{"id":`+itoa(tea.ID)+`,"qty":2}]}}`)
 		if code != http.StatusOK || out["sale"] == nil {
 			t.Fatalf("park: %d %v", code, out)
 		}
@@ -276,6 +319,9 @@ func TestParkedSales(t *testing.T) {
 		code, out = do(owner, "POST", "/addorder/parked/"+itoa(id)+"/resume", `{}`)
 		if code != http.StatusOK || out["resumed"] == nil {
 			t.Fatalf("resume: %d %v", code, out)
+		}
+		if got := out["resumed"].(map[string]any)["cart"].(map[string]any)["service"]; got != "takeaway" {
+			t.Fatalf("resumed service = %v", got)
 		}
 		if code, _ := do(owner, "POST", "/addorder/parked/"+itoa(id)+"/resume", `{}`); code != http.StatusConflict {
 			t.Fatalf("second resume: %d", code)

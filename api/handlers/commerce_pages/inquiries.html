@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Quote requests · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page">
+    {{ template "merchant_nav" .Account }}
+    <a class="commerce-link" href="/online-store">Back to online store</a>
+    <header class="commerce-heading">
+        <div>
+            <h1>Quote requests</h1>
+            <p>Customers who asked for a quote from your online store. Reply by phone or email, then mark the request answered.</p>
+        </div>
+    </header>
+    <p>{{ if .Closed }}<a class="commerce-link" href="/online-store/inquiries">Show open requests</a>{{ else }}<a class="commerce-link" href="/online-store/inquiries?show=closed">Show closed requests</a>{{ end }}</p>
+
+    <div class="commerce-grid">
+        {{ range .Inquiries }}
+        <section class="commerce-card commerce-stack" aria-labelledby="inquiry-{{ .ID }}">
+            <h2 id="inquiry-{{ .ID }}">{{ .Name }}{{ if eq .Status "new" }} · <strong>New</strong>{{ else if eq .Status "answered" }} · Answered{{ end }}</h2>
+            <p class="commerce-muted commerce-small">{{ with .ProductName }}About {{ . }} · {{ end }}{{ .CreatedAt.Format "Jan 2, 3:04 PM MST" }}</p>
+            <p style="white-space:pre-wrap">{{ .Message }}</p>
+            <p>{{ with .Phone }}<a class="commerce-link" href="tel:{{ . }}">{{ . }}</a>{{ end }}{{ if and .Phone .Email }} · {{ end }}{{ with .Email }}<a class="commerce-link" href="mailto:{{ . }}">{{ . }}</a>{{ end }}</p>
+            <form method="post" action="/online-store/inquiries" class="commerce-actions">
+                <input type="hidden" name="id" value="{{ .ID }}">
+                {{ if ne .Status "answered" }}<button class="commerce-button commerce-secondary" name="status" value="answered">Mark answered</button>{{ end }}
+                {{ if ne .Status "closed" }}<button class="commerce-button commerce-secondary" name="status" value="closed">Close</button>{{ else }}<button class="commerce-button commerce-secondary" name="status" value="new">Reopen</button>{{ end }}
+            </form>
+        </section>
+        {{ else }}
+        <section class="commerce-card commerce-stack">
+            <p>{{ if .Closed }}No closed requests.{{ else }}No open requests. Mark a product "Customers can ask for a quote" on its page to take requests online.{{ end }}</p>
+        </section>
+        {{ end }}
+    </div>
+</main>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+</html>

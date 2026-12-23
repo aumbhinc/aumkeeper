@@ -27,11 +27,11 @@ func TestParseOrderQuery(t *testing.T) {
 
 func TestOrderFindNeedsSomethingToLookFor(t *testing.T) {
 	s := NewOrderTimelineService(nil, nil)
-	if _, err := s.Find(t.Context(), 0, "x", "", ""); err != ErrNoWorkspace {
+	if _, err := s.Find(t.Context(), 0, "x", "", "", ""); err != ErrNoWorkspace {
 		t.Fatalf("no workspace: %v", err)
 	}
 	// An empty search returns nothing without touching the database.
-	if got, err := s.Find(t.Context(), 1, "   ", "", ""); err != nil || got != nil {
+	if got, err := s.Find(t.Context(), 1, "   ", "", "", ""); err != nil || got != nil {
 		t.Fatalf("empty search: %v %v", got, err)
 	}
 }

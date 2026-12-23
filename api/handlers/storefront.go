@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,10 +21,22 @@ type storefrontView struct {
 	Store    repository.Storefront
 	Products []repository.PublicProduct
 	Ordering bool
-	Next     int
+	// Asking: the store takes quote requests for items marked for them
+	// (#1192 WP06). It needs no pickup address.
+	Asking bool
+	Next   int
 	// Preview is the owner's read-only preview: no cart, and a banner
 	// saying whether customers can see the store.
 	Preview bool
+	// OwnerEdit shows the store's signed-in owner a link to Store Studio
+	// (#1223). Never set for customers, previews or the sample store.
+	OwnerEdit bool
+	// CanEditDirect offers the owner Edit Mode on their own store (#1225):
+	// OwnerEdit and DirectEdit both on. EditMode is set while it is open
+	// (?edit=1); ExitHref leaves it. Customers never get either.
+	CanEditDirect bool
+	EditMode      bool
+	ExitHref      string
 	// Draft is the owner's Store Studio draft preview (#931): Preview is
 	// also set, and Theme is the draft's.
 	Draft bool
@@ -69,7 +82,46 @@ func catalogText(r *http.Request, name string) string {
 	return string(s)
 }
 
-func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Handler {
+// CartItems reports whether any listed item can go in the cart. A store
+// that only takes quote requests shows no cart button.
+func (v storefrontView) CartItems() bool {
+	for _, p := range v.Products {
+		if p.Pickup || p.Delivery || p.Shipping {
+			return true
+		}
+	}
+	return false
+}
+
+// DirectEdit turns on Edit Mode on the owner's own storefront (#1225,
+// AUM_DIRECT=on). It stays off in production until Edit Mode can change
+// something (#1226), so owners never see a mode that does nothing.
+var DirectEdit bool
+
+// DirectEditEnabled reads AUM_DIRECT for DirectEdit at start-up. Only the
+// exact value "on" turns Edit Mode on: unset, empty or anything else keeps
+// it off, so production is off unless someone switches it on on purpose.
+func DirectEditEnabled() bool { return os.Getenv("AUM_DIRECT") == "on" }
+
+// directEditState decides Edit Mode for one storefront request: it is
+// offered only to the store's own owner with DirectEdit on, and open only
+// when that owner asked for it with ?edit=1. Anyone else's ?edit=1 is
+// ignored.
+func directEditState(r *http.Request, isOwner bool) (offer, editing bool) {
+	offer = isOwner && DirectEdit
+	return offer, offer && r.URL.Query().Get("edit") == "1"
+}
+
+// StoreOwnerCheck reports whether the request comes from the signed-in
+// owner of the business with this workspace ID. It must fail closed: no
+// session, another business, an admin or member, or a lookup error is false.
+type StoreOwnerCheck func(r *http.Request, workspaceID int) bool
+
+// NewPublicStorefrontHandler serves a published store. With an owner check,
+// the store's own signed-in owner also sees an "Edit my website" link to
+// Store Studio at the bottom of the page (Operation Aum Direct, #1223).
+// Customers never see it.
+func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool, owner ...StoreOwnerCheck) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -86,11 +138,14 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
 			http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if serveAgeGate(w, r, store) {
 			return
 		}
 		after := 0
@@ -107,7 +162,7 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(),
+		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering,
 			PhotoBase: "/shop/" + store.Slug + "/photo/", BrandBase: "/shop/" + store.Slug + "/branding/",
 			Query: filter.Search, Category: filter.Category, Filtered: filter.Search != "" || filter.Category != ""}
 		// The filter is a convenience: without the category list the
@@ -131,6 +186,13 @@ func NewPublicStorefrontHandler(db repository.CommerceDB, ordering bool) http.Ha
 		if view.Ordering {
 			view.CartCount, view.CartCents, _ = cartSummary(r.Context(), db, store, readCartCookie(r, store.WorkspaceID))
 		}
+		for _, isOwner := range owner {
+			if isOwner != nil && isOwner(r, store.WorkspaceID) {
+				view.OwnerEdit = true
+			}
+		}
+		view.CanEditDirect, view.EditMode = directEditState(r, view.OwnerEdit)
+		view.ExitHref = "/shop/" + store.Slug
 		// Customers only ever see the published theme.
 		view.applyTheme(store.Theme)
 		view.applyPromo(store.Theme, store, time.Now())

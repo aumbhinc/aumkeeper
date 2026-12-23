@@ -106,6 +106,9 @@ func (r *productRepository) Create(ctx context.Context, p domain.Product, by dom
 	if err != nil {
 		return domain.Product{}, err
 	}
+	if p.MadeToOrder {
+		p.StockQuantity = 0 // nothing is counted, so there is no opening stock (#1158)
+	}
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
