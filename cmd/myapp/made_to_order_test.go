@@ -12,6 +12,7 @@ import (
 
 	"aumkeeper/api/handlers"
 	"aumkeeper/db"
+	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -43,6 +44,7 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	renderer := render.NewRenderer(loadTemplates(t), false)
 	svc := services.NewProductService(repository.NewProductRepository(repository.New(pool)))
 	add := asAccount(owner, handlers.NewAddProductHandler(renderer, svc))
+	owner.Role = domain.RoleOwner // as the session sets it
 	pages := asAccount(owner, handlers.NewProductsHandler(renderer, svc))
 	send := func(h http.Handler, method, path string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
@@ -135,6 +137,11 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	page := "/products/" + strconv.Itoa(dish)
 	if body := send(pages, http.MethodGet, page, nil).Body.String(); !strings.Contains(body, "Mark sold out") || !strings.Contains(body, "Food cost (your estimate)") {
 		t.Error("a dish's page should offer Mark sold out and call its cost an estimate")
+	}
+	member := owner
+	member.Role = domain.RoleMember
+	if rec := send(asAccount(member, handlers.NewProductsHandler(renderer, svc)), http.MethodPost, page+"/sold-out", url.Values{"soldOut": {"1"}}); rec.Code != http.StatusForbidden {
+		t.Errorf("staff took a dish off sale: %d", rec.Code)
 	}
 	if rec := send(pages, http.MethodPost, page+"/sold-out", url.Values{"soldOut": {"1"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("mark sold out: %d", rec.Code)
