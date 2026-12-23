@@ -736,8 +736,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Stock is shared by every way a product is sold, so a line can only
   // grow while the product's single units last.
   const stockLeft = (p, line) => p.stock - usedUnits(p.id, line);
+  // moving says why the sale can't change: it is being parked, or a parked one
+  // is being opened. Anything added meanwhile would be lost with the old cart.
+  let moving = "";
+  const setMoving = why => { moving = why; refresh(); };
+  const held = () => { if (moving) toast(moving + " Nothing was changed; try again in a moment.", true); return !!moving; };
   const add = (id, n = 1, pack = 0) => {
-    const p = product(id); if (!p) return;
+    const p = product(id); if (!p || held()) return;
     const k = packOf(p, pack), units = k ? k.u : 1, label = p.name + (k ? " · " + k.n : "");
     let line = S.lines.find(l => l.id === id && (l.pack || 0) === pack);
     const want = (line ? line.qty : 0) + n;
@@ -752,6 +757,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     render();
   };
   const setQty = (line, q) => {
+    if (held()) { render(); return; }
     q = Math.min(MAX, Math.max(0, q | 0));
     if (!q) { S.lines = S.lines.filter(l => l !== line); const p = product(line.id); if (p) toast("Removed " + p.name); } else line.qty = q;
     render();
@@ -759,6 +765,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // Switch a line between single units and a pack (merging with a line
   // already sold that way).
   const setPack = (line, pack) => {
+    if (held()) { render(); return; }
     const p = product(line.id), units = unitsOf(p, pack);
     const other = S.lines.find(l => l !== line && l.id === line.id && (l.pack || 0) === pack);
     const qty = line.qty + (other ? other.qty : 0);
@@ -771,6 +778,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const addFromSearch = () => {
     const q = prodSearch.value.trim().toLowerCase();
     if (!q) return;
+    if (held()) { prodSearch.select(); return; }
     const code = codeMap.get(prodSearch.value.trim().toUpperCase());
     // With a scan still being looked up, this one waits its turn (paged only).
     if (code && !pending.length) { add(code.id, 1, code.pack); prodSearch.value = ""; filterTiles(); prodSearch.focus(); return; }
@@ -865,16 +873,14 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       if (i >= 0) { pending.splice(i, 1); pendingChanged(); }
     });
   };
-  // The sale the scans were for is gone: none may land in the next one. It
-  // returns what was still being looked up.
+  // The sale the scans were for is gone: none may land in the next one.
   const dropLookups = () => {
     const jobs = pending.splice(0);
     jobs.forEach(j => { if (j.ctl) j.ctl.abort(); });
     lookups = Promise.resolve(); missed.length = 0;
-    if (!paged) return [];
+    if (!paged) return;
     if (jobs.length && !typedSince && prodSearch.value.trim() === lastFind) prodSearch.value = "";
     showError(); filterTiles(); if (jobs.length) pendingChanged();
-    return jobs.map(j => j.text);
   };
   const lookUp = async job => {
     const text = job.text, dropped = () => !pending.includes(job);
@@ -905,6 +911,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     prodSearch.addEventListener("input", () => { typedSince = true; });
     $("tilesMore").addEventListener("click", () => loadGrid(true));
     $("prodError").querySelector("button").addEventListener("click", () => {
+      if (held()) return;
       const again = missed.splice(0), reload = gridFailed;
       gridFailed = false; showError();
       again.forEach(text => { typedSince = true; find(text); });
@@ -1014,7 +1021,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     row.querySelector('[data-k="rm"]').setAttribute("aria-label", "Remove " + label);
     row.querySelector('[data-k="minus"]').addEventListener("click", () => add(l.id, -1, l.pack || 0));
     row.querySelector('[data-k="plus"]').addEventListener("click", () => add(l.id, 1, l.pack || 0));
-    row.querySelector('[data-k="rm"]').addEventListener("click", () => { setQty(l, 0); toast("Removed " + label); });
+    row.querySelector('[data-k="rm"]').addEventListener("click", () => { if (held()) return; setQty(l, 0); toast("Removed " + label); });
     qty.addEventListener("focus", () => qty.select());
     qty.addEventListener("change", () => {
       const q = parseInt(qty.value, 10) || 0, u = x.k ? x.k.u : 1, most = Math.floor(stockLeft(p, l) / u);
@@ -1099,6 +1106,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   // What still stops the sale, in the order a cashier would fix it.
   const blocker = () => {
+    if (moving) return moving;
     if (pending.length) return "Still looking up a product";
     if (!S.lines.length) return "Add a product to start";
     if (P.lines.some(x => x.short)) return "Not enough stock for an item";
@@ -1147,6 +1155,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   let clearArmed = false, clearTimer;
   const disarmClear = () => { clearArmed = false; $("clearSale").textContent = "Clear"; clearTimeout(clearTimer); };
   $("clearSale").addEventListener("click", () => {
+    if (held()) return;
     if (!clearArmed) { clearArmed = true; $("clearSale").textContent = "Tap again to clear"; clearTimer = setTimeout(disarmClear, 3000); return; }
     disarmClear(); dropLookups();
     S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = ""; $("serviceInput").value = ""; setDate("");
@@ -1346,7 +1355,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   };
   const send = action => {
     if (S.sending || form.inert) return;
-    if (pending.length) { toast(blocker(), true); return; }
+    if (moving || pending.length) { toast(blocker(), true); return; }
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
@@ -1468,10 +1477,14 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const parkedCall = async (method, path, body) => {
     const headers = { "Accept": "application/json" };
     if (body) headers["Content-Type"] = "application/json";
-    const res = await fetch(path, { method, credentials: "same-origin", headers, body: body ? JSON.stringify(body) : undefined });
-    let data = {};
-    try { data = await res.json(); } catch (e) {}
-    return { ok: res.ok, data };
+    // Adding waits for the answer, so don't wait for one that isn't coming.
+    // The server gives up on a request after 10 seconds.
+    const timeout = new AbortController(), timer = setTimeout(() => timeout.abort(), 15000);
+    try {
+      const res = await fetch(path, { method, credentials: "same-origin", headers, body: body ? JSON.stringify(body) : undefined, signal: timeout.signal });
+      const data = await res.json().catch(e => { if (timeout.signal.aborted) throw e; return {}; });
+      return { ok: res.ok, data };
+    } finally { clearTimeout(timer); }
   };
   const ago = iso => {
     const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
@@ -1512,8 +1525,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   $("parkGo").addEventListener("click", async () => {
     if (!S.lines.length || S.sending) return;
-    if (pending.length) { toast(blocker(), true); return; }
-    const go = $("parkGo"); go.disabled = true;
+    if (moving || pending.length) { toast(blocker(), true); return; }
+    const go = $("parkGo"); go.disabled = true; setMoving("The sale is being parked.");
     const cart = {
       walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
       order_disc: S.orderDisc || "", exempt: !!S.exempt, note: $("noteInput").value || "",
@@ -1524,29 +1537,28 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       const r = await parkedCall("POST", "/addorder/parked", { label: $("parkLabel").value, cart });
       if (!r.ok) { parkNote(r.data.message || "That sale couldn't be parked. Try again."); return; }
       $("parkLabel").value = ""; openPark(false);
-      sayDropped(dropLookups());
       clearRecoveredCart(); $("restored").hidden = true;
       parkNote(r.data.message || "Sale parked.");
       loadParked(); prodSearch.focus({ preventScroll: true });
     } catch (e) {
       parkNote("That didn't go through. The sale is still here; check your connection and try again.");
     } finally {
-      go.disabled = false;
+      go.disabled = false; setMoving("");
     }
   });
-  const sayDropped = texts => { if (texts.length) toast("Not added: " + texts.join(", ") + ". Scan it again.", true); };
   const resumeParked = async (id, btn, products) => {
     if (keptDraft) { parkNote("Open the sale that was in progress, or start over, before resuming this one."); return; }
     if (pending.length) { parkNote("Still looking up a product. Park or finish the sale in progress first, then resume this one."); return; }
     if (S.lines.length) { parkNote("Park or finish the sale in progress first, then resume this one."); return; }
-    btn.disabled = true;
+    if (held()) return;
+    btn.disabled = true; setMoving("The parked sale is being opened.");
     let r;
     // Its products come first: once resumed, the sale is off the server's list.
     try { await ensure(products); r = await parkedCall("POST", "/addorder/parked/" + id + "/resume", {}); } catch (e) { r = null; }
-    btn.disabled = false;
+    btn.disabled = false; setMoving("");
     if (!r) { parkNote("That didn't go through. Check your connection and try again."); return; }
     if (!r.ok || !r.data.resumed) { parkNote(r.data.message || "That parked sale is not available."); loadParked(); return; }
-    sayDropped(dropLookups());
+    dropLookups();
     const c = r.data.resumed.cart || {};
     S.lines = (c.lines || []).map(l => ({ id: String(l.id), pack: l.pack || 0, qty: Math.min(MAX, l.qty), disc: canDiscount ? (l.disc || "") : "" }))
       .filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
@@ -1582,53 +1594,73 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     keptDraft = null; form.inert = false;
     clearRecoveredCart(); $("restored").hidden = true; prodSearch.focus();
   });
-  const checkRecovery = async () => {
-    const notice = $("restored"), status = notice.querySelector("[role=status]");
-    const check = $("verifyDraft"), discard = $("discardDraft");
-    notice.hidden = false; form.inert = true; check.hidden = true; discard.hidden = true;
-    status.textContent = "Checking whether the last sale was recorded…";
+  // askPlaced asks whether a sale with this one-time key was recorded: its
+  // order's {id, code}, or id 0. It throws when there is no answer.
+  const askPlaced = async token => {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), 10000);
     try {
-      const res = await fetch("/addorder/placed?token=" + encodeURIComponent(recoveryToken), {
+      const res = await fetch("/addorder/placed?token=" + encodeURIComponent(token), {
         headers: { "Accept": "application/json" }, credentials: "same-origin", signal: timeout.signal,
       });
       if (!res.ok) throw new Error("Sale status unavailable");
       const { id, code } = await res.json();
       if (!Number.isSafeInteger(id) || id < 0) throw new Error("Invalid sale status");
-      if (id) {
-        clearRecoveredCart();
-        status.textContent = "Your last sale" + (code ? " (" + code + ")" : "") + " was recorded.";
-        const receipt = $("recoveredReceipt");
-        receipt.href = "/orders/" + id + "/receipt";
-        receipt.hidden = false;
-      } else {
-        status.textContent = "No completed sale was found. You can retry this sale.";
-        discard.hidden = false;
-      }
-      form.inert = false;
-    } catch {
-      status.textContent = "We couldn’t confirm the last sale yet. Your cart is saved.";
-      check.hidden = false;
+      return { id, code };
     } finally {
       clearTimeout(timer);
     }
   };
+  const recoveryNote = text => {
+    $("restored").hidden = false; form.inert = true; $("verifyDraft").hidden = true; $("discardDraft").hidden = true;
+    $("restored").querySelector("[role=status]").textContent = text;
+  };
+  const showRecorded = ({ id, code }) => {
+    clearRecoveredCart();
+    recoveryNote("Your last sale" + (code ? " (" + code + ")" : "") + " was recorded.");
+    const receipt = $("recoveredReceipt");
+    receipt.href = "/orders/" + id + "/receipt";
+    receipt.hidden = false; form.inert = false;
+  };
+  const notRecorded = "No completed sale was found.";
+  const checkRecovery = async () => {
+    recoveryNote("Checking whether the last sale was recorded…");
+    try {
+      const placed = await askPlaced(recoveryToken);
+      if (placed.id) { showRecorded(placed); return; }
+      recoveryNote(notRecorded + " You can retry this sale.");
+      $("discardDraft").hidden = false; form.inert = false;
+    } catch {
+      recoveryNote("We couldn’t confirm the last sale yet. Your cart is saved.");
+      $("verifyDraft").hidden = false;
+    }
+  };
   // openKept restores a kept sale whose products had to be loaded. Until
-  // then the form is inert, so nothing can overwrite the kept sale.
+  // then the form is inert, so nothing can overwrite the kept sale. It asks
+  // first whether the sale was recorded: only one that wasn't may be started
+  // over, or the customer could be charged twice.
   const openKept = async () => {
-    const notice = $("restored"), status = notice.querySelector("[role=status]");
-    const check = $("verifyDraft"), discard = $("discardDraft");
-    notice.hidden = false; form.inert = true; check.hidden = true; discard.hidden = true;
-    status.textContent = "Opening the sale that was in progress…";
-    try { await ensure(keptDraft.lines.map(l => l.id)); } catch (e) {
-      status.textContent = "We couldn’t open the sale that was in progress. It is still saved. Check your connection and try again, or start over without it.";
-      check.hidden = false; discard.hidden = false; return;
+    const token = keptDraft.token;
+    if (token) {
+      recoveryNote("Checking whether the last sale was recorded…");
+      try {
+        const placed = await askPlaced(token);
+        if (placed.id) { keptDraft = null; showRecorded(placed); return; }
+      } catch {
+        recoveryNote("We couldn’t confirm the last sale yet. It may already have been recorded, so don’t ring it up again. It is still saved; check your connection.");
+        $("verifyDraft").hidden = false; return;
+      }
+    }
+    recoveryNote("Opening the sale that was in progress…");
+    try { await ensure(keptDraft.lines.map(l => l.id)); } catch {
+      recoveryNote((token ? notRecorded + " " : "") + "We couldn’t open the sale that was in progress. It is still saved. Check your connection and try again, or start over without it.");
+      $("verifyDraft").hidden = false; $("discardDraft").hidden = false; return;
     }
     const d = keptDraft; keptDraft = null;
-    notice.hidden = true; form.inert = false; discard.hidden = false; status.textContent = "We kept the sale that was in progress.";
+    recoveryNote(token ? notRecorded + " You can retry this sale." : "We kept the sale that was in progress.");
+    $("discardDraft").hidden = false; form.inert = false;
     restoreDraft(d); dropDiscounts(); showCust();
-    if (recoveryToken) checkRecovery();
+    $("restored").hidden = !S.lines.length;
     render(); focusStart();
   };
   $("verifyDraft").addEventListener("click", () => keptDraft ? openKept() : checkRecovery());

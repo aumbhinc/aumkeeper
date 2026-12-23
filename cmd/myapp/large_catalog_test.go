@@ -376,6 +376,9 @@ type largeCatalogTill struct {
 	// them up by that long, so a scanner is ahead of the answers.
 	down  atomic.Bool
 	delay atomic.Int64
+	// noPlaced fails the check whether a sale was recorded, and lostAnswer
+	// records a charge but answers 502.
+	noPlaced, lostAnswer atomic.Bool
 }
 
 func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.Action) *largeCatalogTill {
@@ -396,6 +399,15 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 				return
 			}
 			time.Sleep(time.Duration(b.delay.Load()))
+		}
+		if r.URL.Path == "/addorder/placed" && b.noPlaced.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		if r.URL.Path == "/addorder" && r.Method == http.MethodPost && b.lostAnswer.Load() {
+			b.app.ServeHTTP(httptest.NewRecorder(), r)
+			http.Error(w, "lost", http.StatusBadGateway)
+			return
 		}
 		b.app.ServeHTTP(w, r)
 	}))
@@ -550,6 +562,7 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		zebra, zinnia = "049000099991", "049000099992"
 		first         = `document.querySelector('.tile[data-sku="S-1"]').click();`
 		firstLine     = "Convenience product number 00001=1"
+		refused       = `document.getElementById("toast").textContent.includes("is being")`
 		moreOff       = `document.getElementById("tilesMore").disabled`
 	)
 	js := func(t *testing.T, what, script string) {
@@ -568,6 +581,8 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 	fresh := func(t *testing.T, delay time.Duration) {
 		t.Helper()
 		s.down.Store(false)
+		s.noPlaced.Store(false)
+		s.lostAnswer.Store(false)
 		s.delay.Store(0)
 		s.run(t, "open the sale page", chromedp.Navigate(s.base+"/orders"), chromedp.Evaluate(`localStorage.clear()`, nil),
 			chromedp.Navigate(s.base+"/addorder"), chromedp.WaitVisible(".tile", chromedp.ByQuery))
@@ -629,13 +644,60 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		s.run(t, "wait for the answer", answered)
 		check(t, "the scan is its own sale and the other stays parked", cart+` === "Zinnia seeds=1" && document.querySelectorAll("#parkedList li").length === 1`)
 
-		// A scan made while the resume is on its way is not added either.
+		// A scan or tap while the resume is on its way is refused, not lost.
 		fresh(t, slow)
 		s.wait(t, "listed", `document.querySelectorAll("#parkedList li").length === 1`)
 		js(t, "hold the resume", `const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith("/resume")) await new Promise(r => setTimeout(r, 700)); return f(u, o); };
 			document.querySelector("#parkedList button").click();`)
-		s.run(t, "scan", scan(zinnia+"\r"), answered)
+		s.run(t, "scan", scan(zinnia+"\r"))
+		check(t, "the scan is refused and still in the box", refused+` && document.getElementById("prodSearch").value === "`+zinnia+`"`)
+		s.run(t, "wait for the answer", answered)
 		check(t, "the resumed sale is as it was parked", cart+` === "`+firstLine+`"`)
+		s.run(t, "scan it again", chromedp.SendKeys("#prodSearch", "\r", chromedp.ByQuery))
+		s.wait(t, "now it is added", cart+` === "`+firstLine+`|Zinnia seeds=1"`)
+	})
+
+	t.Run("nothing is added to a sale being parked", func(t *testing.T) {
+		fresh(t, 0)
+		s.run(t, "scan", scan(zebra+"\r"))
+		s.wait(t, "one line", cart+` === "Zebra ginger beer=1"`)
+		hold := func(result string) string {
+			return `const f = window.fetch; window.fetch = async (u, o) => { if (String(u) === "/addorder/parked" && o.method === "POST") { window.fetch = f;
+				await new Promise(r => { window.answer = r; }); ` + result + ` } return f(u, o); };
+				document.getElementById("parkGo").click(); document.getElementById("toast").textContent = "";`
+		}
+		again := `document.getElementById("toast").textContent = "";`
+		// The connection fails: the sale stays and can be added to again.
+		js(t, "park, to fail", hold(`throw new Error("lost");`))
+		js(t, "tap a product", first)
+		check(t, "the tap is refused", refused+` && `+cart+` === "Zebra ginger beer=1"`)
+		js(t, "forget the message", again)
+		s.run(t, "scan a known product", scan(zebra+"\r"))
+		check(t, "the known scan is refused", refused+` && `+cart+` === "Zebra ginger beer=1"`)
+		js(t, "forget the message", again)
+		s.run(t, "scan an unknown product", scan(zinnia+"\r"))
+		check(t, "the unknown scan is refused", refused+` && `+cart+` === "Zebra ginger beer=1"`)
+		js(t, "forget the message, then charge", again+`document.getElementById("charge").click();`)
+		check(t, "the sale can't be charged as well", refused+` && document.getElementById("ticket").dataset.view === "sale"`)
+		js(t, "the connection fails", `window.answer();`)
+		s.wait(t, "it says so", `document.getElementById("parkStatus").textContent.includes("still here")`)
+		js(t, "tap a product", first)
+		check(t, "adding works again", cart+` === "Zebra ginger beer=1|`+firstLine+`"`)
+
+		js(t, "park for real", hold(``))
+		js(t, "tap a product", first)
+		check(t, "the tap is refused", refused)
+		js(t, "it is parked", `window.answer();`)
+		s.wait(t, "an empty sale", `!document.querySelector("#cart .line") && !document.getElementById("parkNote").hidden`)
+		js(t, "tap for the next customer", first)
+		check(t, "adding works again", cart+` === "`+firstLine+`"`)
+		var items int
+		if err := s.pool.QueryRow(ctx, `SELECT jsonb_array_length(payload->'lines') FROM parked_sales WHERE workspace_id = $1 ORDER BY id DESC LIMIT 1`, s.ws).Scan(&items); err != nil {
+			t.Fatal(err)
+		}
+		if items != 2 {
+			t.Errorf("the parked sale has %d lines, want 2", items)
+		}
 	})
 
 	t.Run("a pack made since the page loaded is added as that pack", func(t *testing.T) {
@@ -690,5 +752,39 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		s.down.Store(false)
 		s.run(t, "reload", chromedp.Reload())
 		s.wait(t, "the new sale is the one kept", cart+` === "`+firstLine+`"`)
+	})
+
+	t.Run("a kept sale that was recorded is never offered again", func(t *testing.T) {
+		const offered = `!document.getElementById("discardDraft").hidden`
+		fresh(t, 0)
+		s.run(t, "scan", scan(zinnia+"\r"))
+		s.wait(t, "in the sale", cart+` === "Zinnia seeds=1"`)
+		before := orders(t)
+		s.lostAnswer.Store(true)
+		js(t, "charge it", `document.getElementById("charge").click(); document.querySelector("#quick button").click(); document.getElementById("complete").click();`)
+		for i := 0; orders(t) != before+1; i++ {
+			if i == 50 {
+				t.Fatal("the sale was not recorded")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		s.lostAnswer.Store(false)
+
+		// Neither the products nor the check answer: only Check again.
+		s.down.Store(true)
+		s.noPlaced.Store(true)
+		s.run(t, "open the page again", chromedp.Navigate(s.base+"/addorder"))
+		s.wait(t, "it can only be checked", `!document.getElementById("verifyDraft").hidden`)
+		check(t, "it warns, and doesn't offer Start over", `document.getElementById("restored").innerText.includes("may already have been recorded") && !(`+offered+`) && document.getElementById("orderForm").inert`)
+
+		// The check answers, the products still don't: the receipt.
+		s.noPlaced.Store(false)
+		s.run(t, "check again", chromedp.Click("#verifyDraft", chromedp.ByQuery))
+		s.wait(t, "the receipt is offered", `!document.getElementById("recoveredReceipt").hidden && document.getElementById("restored").innerText.includes("was recorded")`)
+		check(t, "no Start over, an empty sale and a form that works", `!(`+offered+`) && !document.querySelector("#cart .line") && !document.getElementById("orderForm").inert
+			&& !Object.keys(localStorage).some(k => k.startsWith("aumkeeper.pos.draft"))`)
+		if n := orders(t); n != before+1 {
+			t.Errorf("%d orders were recorded, want 1", n-before)
+		}
 	})
 }
