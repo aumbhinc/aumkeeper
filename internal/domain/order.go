@@ -77,6 +77,7 @@ type Order struct {
 	TaxRate  float64 // percent, copied from the workspace when placed
 	Tax      float64
 	Total    float64
+	TaxName  string // what the business calls the tax: "Sales tax", "VAT"
 
 	// Set when placing an order; not stored as such.
 	WalkIn        bool     // sell to the workspace's walk-in customer

@@ -273,6 +273,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		wsID, wsBy                          *int
 		wsName, wsInd, wsSize, wsSt, wsZone *string
 		wsCountry, wsCurrency               *string
+		wsTaxName, wsTaxNumber              *string
 		wsAt                                *time.Time
 		subStatus, subPlan                  *string
 		subTrialEnds                        *time.Time
@@ -284,7 +285,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	// membership is gone, rather than moving into another business.
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
-		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.created_by, w.created_at,
+		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.tax_name, w.tax_number, w.created_by, w.created_at,
 		       COALESCE(w.role, ''),
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
@@ -306,7 +307,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		WHERE s.token_hash = $1 AND s.expires_at > $2 AND (s.workspace_id IS NULL OR w.id IS NOT NULL)
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
-		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsCountry, &wsCurrency, &wsBy, &wsAt,
+		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsCountry, &wsCurrency, &wsTaxName, &wsTaxNumber, &wsBy, &wsAt,
 		&a.Role,
 		&subStatus, &subPlan, &subTrialEnds,
 		&pinned, &wsRequire2FA,
@@ -322,7 +323,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		ws := domain.Workspace{
 			ID: *wsID, Name: *wsName, Industry: *wsInd, TeamSize: *wsSize,
 			State: *wsSt, TimeZone: *wsZone, CreatedAt: *wsAt,
-			Country: *wsCountry, Currency: *wsCurrency,
+			Country: *wsCountry, Currency: *wsCurrency, TaxName: *wsTaxName, TaxNumber: *wsTaxNumber,
 		}
 		if wsRequire2FA != nil {
 			ws.RequireTwoFactor = *wsRequire2FA

@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"aumkeeper/internal/currency"
+)
 
 // User is a person who signs in to AumKeeper (an account owner or admin).
 // It is separate from Staff, which are employee records a business manages.
@@ -22,8 +26,13 @@ type Workspace struct {
 	TimeZone string
 	// Country and Currency are ISO codes ("US", "USD"), described in
 	// internal/currency. Every amount the business has is in Currency.
-	Country   string
-	Currency  string
+	Country  string
+	Currency string
+	// TaxName and TaxNumber are what the owner calls the tax on sales and
+	// their registration number (#1339), both "" until set. Read them
+	// through Tax, which knows the country's usual name.
+	TaxName   string
+	TaxNumber string
 	CreatedBy int
 	// RequireTwoFactor means the owner and admins must use two-factor
 	// sign-in to open this business (#468).
@@ -33,6 +42,9 @@ type Workspace struct {
 	// Subscription is the workspace's plan and billing state.
 	Subscription Subscription
 }
+
+// Tax is how the business names its tax and its registration number.
+func (w Workspace) Tax() currency.Tax { return currency.TaxFor(w.Country, w.TaxName, w.TaxNumber) }
 
 // Workspace member roles.
 const (
