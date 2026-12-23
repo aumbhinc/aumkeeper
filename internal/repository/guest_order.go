@@ -60,18 +60,32 @@ func ValidCheckoutNote(note string) bool {
 // HasUnsafeText reports whether s holds a character that can make text a
 // customer typed read differently from what they typed, in the owner's
 // plain-text email or a task: a control character, a line or paragraph
-// separator (U+2028, U+2029), or a bidirectional control (#1322).
-// Zero-width joiners stay allowed, because emoji use them.
+// separator (U+2028, U+2029), or a bidirectional embedding, override or
+// isolate (U+202A–U+202E, U+2066–U+2069) (#1322). Zero-width joiners stay
+// allowed, because emoji use them. Direction marks are removed by
+// StripDirectionMarks first, not refused.
 func HasUnsafeText(s string) bool {
 	return strings.IndexFunc(s, unsafeTextRune) >= 0
+}
+
+// StripDirectionMarks removes the invisible direction marks U+200E, U+200F
+// and U+061C. Some Arabic and Hebrew keyboards and pasted contacts add them
+// without the customer knowing, so checkout removes them rather than
+// refusing a name it can't show the reason for (#1322).
+func StripDirectionMarks(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\u200e' || r == '\u200f' || r == '\u061c' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func unsafeTextRune(r rune) bool {
 	switch {
 	case unicode.IsControl(r), r == '\u2028', r == '\u2029':
 		return true
-	case r == '\u061c', r == '\u200e', r == '\u200f',
-		r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
+	case r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
 		return true
 	}
 	return false
@@ -133,9 +147,10 @@ func (g GuestPickup) validate() error {
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
-	g.Name = strings.TrimSpace(g.Name)
+	g.Name = strings.TrimSpace(StripDirectionMarks(g.Name))
 	g.Email = strings.TrimSpace(g.Email)
-	g.Phone = strings.TrimSpace(g.Phone)
+	g.Phone = strings.TrimSpace(StripDirectionMarks(g.Phone))
+	g.Note = strings.TrimSpace(StripDirectionMarks(g.Note))
 	if err := g.validate(); err != nil {
 		return domain.Order{}, err
 	}
