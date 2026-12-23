@@ -31,11 +31,11 @@ Staging has no SMS or other outbound channels. The assistant (`ANTHROPIC_API_KEY
 Only the founder does this. The key goes from the Claude Console to Fly and nowhere else: never into GitHub (issues, files or Actions), a chat, a screenshot or a log.
 
 1. **Make a key that can do little harm.** In the [Claude Console](https://platform.claude.com/settings/workspaces) create a workspace named `aumkeeper-staging`. On its **Spend limits** tab set a low monthly limit, such as $20, and an alert. Create one key inside that workspace. Never use production's key.
-2. **Hand it to staging without leaving a copy.** In a terminal signed in to Fly, paste these lines, then paste the key when it waits. Nothing is shown, and the key is in neither the command history nor the process list:
+2. **Hand it to staging without leaving a copy.** In a terminal signed in to Fly, paste this **one line** and press Enter. **Only when it says `Staging key:`**, paste the key and press Enter. Nothing is shown, and the key is in neither the command history nor the process list:
    ```sh
-   printf 'Staging key: '; read -rs K; echo
-   printf 'ANTHROPIC_API_KEY=%s\n' "$K" | fly secrets import -a aumkeeper-staging; unset K
+   printf 'Staging key: ' && read -rs K && echo && printf 'ANTHROPIC_API_KEY=%s\n' "$K" | fly secrets import -a aumkeeper-staging; unset K
    ```
+   If the key ever shows on the screen, disable it in the Console and start again.
    Check that the command says `aumkeeper-staging`, never `aumkeeper`. The staging app restarts by itself.
 3. **Lower the app's own limits too**, and give it the model's real price from Anthropic's pricing page, in cents per million tokens (input:output). Without a price the app counts a deliberately high one:
    ```sh
@@ -46,10 +46,9 @@ Only the founder does this. The key goes from the Claude Console to Fly and nowh
 
 **To stop:** `fly secrets set -a aumkeeper-staging AI_SPEND_KILL=1` stops every call. If the key may have been seen by anyone, disable it in the Console first, then make a new one.
 
-**To measure menu reading** before #1103 is on staging, run `cmd/menueval` on your own computer (Go needed), giving it the same key in the same way:
+**To measure menu reading** before #1103 is on staging, run `cmd/menueval` on your own computer (Go needed), giving it the same key in the same way, as one line:
 ```sh
-printf 'Staging key: '; read -rs K; echo
-ANTHROPIC_API_KEY="$K" go run ./cmd/menueval cmd/menueval/testdata/*.json; unset K
+printf 'Staging key: ' && read -rs K && echo && ANTHROPIC_API_KEY="$K" go run ./cmd/menueval cmd/menueval/testdata/*.json; unset K
 ```
 It prints products and prices right, seconds and cost for each menu, and nothing about the key.
 
