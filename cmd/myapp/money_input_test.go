@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aumkeeper/internal/domain"
 )
 
 // A business in rupees through the real app (#1337): amounts typed with its
@@ -71,8 +73,15 @@ func TestRupeeBusinessTypesAmounts(t *testing.T) {
 	refused("/products/"+id+"/tiers", url.Values{"tiers": {"2+ $40"}}, http.StatusUnprocessableEntity)
 	refused("/products/"+id+"/packs", url.Values{"units": {"2"}, "packPrice": {"$90"}}, http.StatusUnprocessableEntity)
 	refused("/products/"+id+"/online", url.Values{"onlinePrice": {"$50"}}, http.StatusUnprocessableEntity)
+	refused("/products/"+id+"/stock", url.Values{"reason": {domain.StockReceived}, "quantity": {"1"}, "packCost": {"$3"}}, http.StatusUnprocessableEntity)
+	refused("/purchasing/orders", url.Values{"supplier": {"1"}, "product": {id}, "units": {"1"}, "cost": {"$3"}}, http.StatusBadRequest)
 	if got := prices(); got != "123456.50 100.00" {
 		t.Fatalf("price and cost after refused changes: %s", got)
+	}
+	if n := one(`SELECT ((SELECT count(*) FROM product_packs WHERE product_id = $1)
+		+ (SELECT count(*) FROM price_tiers WHERE product_id = $1)
+		+ (SELECT count(*) FROM products WHERE id = $1 AND (stock_quantity <> 5 OR online_price IS NOT NULL)))::text`, id); n != "0" {
+		t.Fatal("a refused pack, quantity price, delivery or online price was saved")
 	}
 	edit.Set("price", "रु 1,20,000")
 	saved("/products/"+id, edit)
