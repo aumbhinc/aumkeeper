@@ -129,7 +129,7 @@ func (s *BillingService) RecordPlanPayment(ctx context.Context, admin domain.Use
 		return res, PayErrSuperseded
 	case errors.Is(err, repository.ErrPaymentKeyReused):
 		return res, PayErrForm
-	case errors.Is(err, repository.ErrPaymentKeyChanged):
+	case errors.Is(err, repository.ErrPlanPaymentKeyChanged):
 		return res, PayErrChanged
 	case err != nil:
 		return res, err

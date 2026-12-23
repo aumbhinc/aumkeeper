@@ -59,13 +59,13 @@ func TestRecordPlanPaymentChecksInput(t *testing.T) {
 
 	// Ledger refusals become messages the admin page can show.
 	for repoErr, want := range map[error]error{
-		repository.ErrPaymentOverBalance: PayErrOverDue,
-		repository.ErrRefundOverPaid:     PayErrOverPaid,
-		repository.ErrRefundSuperseded:   PayErrSuperseded,
-		repository.ErrOrderClosed:        PayErrClosed,
-		repository.ErrPaymentKeyReused:   PayErrForm,
-		repository.ErrPaymentKeyChanged:  PayErrChanged,
-		repository.ErrNotFound:           ErrOrderNotFound,
+		repository.ErrPaymentOverBalance:    PayErrOverDue,
+		repository.ErrRefundOverPaid:        PayErrOverPaid,
+		repository.ErrRefundSuperseded:      PayErrSuperseded,
+		repository.ErrOrderClosed:           PayErrClosed,
+		repository.ErrPaymentKeyReused:      PayErrForm,
+		repository.ErrPlanPaymentKeyChanged: PayErrChanged,
+		repository.ErrNotFound:              ErrOrderNotFound,
 	} {
 		svc, box := paymentService(&fakePayments{err: repoErr})
 		if _, err := svc.RecordPlanPayment(ctx, staff, ok); !errors.Is(err, want) {

@@ -169,8 +169,8 @@ func TestPlanPaymentReviewFindings(t *testing.T) {
 		} {
 			changed := in
 			change(&changed)
-			if res, err := pays.Record(ctx, changed, today); !errors.Is(err, ErrPaymentKeyChanged) || res.Duplicate {
-				t.Errorf("changed %s: duplicate %t, err %v, want ErrPaymentKeyChanged", name, res.Duplicate, err)
+			if res, err := pays.Record(ctx, changed, today); !errors.Is(err, ErrPlanPaymentKeyChanged) || res.Duplicate {
+				t.Errorf("changed %s: duplicate %t, err %v, want ErrPlanPaymentKeyChanged", name, res.Duplicate, err)
 			}
 		}
 		again, err := pays.Record(ctx, in, today)

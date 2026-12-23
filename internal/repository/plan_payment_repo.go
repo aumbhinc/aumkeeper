@@ -30,9 +30,9 @@ var (
 	ErrRefundSuperseded = errors.New("a later payment extended this plan")
 	// ErrPaymentKeyReused: the idempotency key belongs to another order.
 	ErrPaymentKeyReused = errors.New("payment key already used for another order")
-	// ErrPaymentKeyChanged: the idempotency key was already recorded for
+	// ErrPlanPaymentKeyChanged: the idempotency key was already recorded for
 	// this order with different details, so this is not a plain retry.
-	ErrPaymentKeyChanged = errors.New("payment key already used with different details")
+	ErrPlanPaymentKeyChanged = errors.New("payment key already used with different details")
 	// ErrOrderHasPayments: the order holds money, so it can't be cancelled
 	// until that is refunded.
 	ErrOrderHasPayments = errors.New("the order has payments to refund first")
@@ -48,7 +48,7 @@ type PlanPaymentRepository interface {
 	// days remain. A partial refund changes no dates. Money left on a
 	// cancelled order can still be refunded. A key already recorded for the
 	// same order returns that entry with Duplicate set when the details
-	// match, and ErrPaymentKeyChanged when they don't.
+	// match, and ErrPlanPaymentKeyChanged when they don't.
 	Record(ctx context.Context, in domain.PlanPaymentInput, today time.Time) (domain.PlanPaymentResult, error)
 	// ForOrders lists each order's payments and refunds, oldest first.
 	ForOrders(ctx context.Context, orderIDs []int) (map[int][]domain.PlanPayment, error)
@@ -169,7 +169,7 @@ func (r *planPaymentRepository) Record(ctx context.Context, in domain.PlanPaymen
 	case err == nil && prior.OrderID != in.OrderID:
 		return res, ErrPaymentKeyReused
 	case err == nil && !lo.sameEntry(prior, in):
-		return res, ErrPaymentKeyChanged
+		return res, ErrPlanPaymentKeyChanged
 	case err == nil:
 		res, err = loadResult(ctx, tx, in.OrderID)
 		if err != nil {

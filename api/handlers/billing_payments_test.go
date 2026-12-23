@@ -122,7 +122,7 @@ func TestRejectMalformedPayment(t *testing.T) {
 func TestBillingOrderRefusalsAreExplained(t *testing.T) {
 	// A changed form with a used key is an error, not a duplicate success.
 	pay := url.Values{"kind": {"payment"}, "amount": {"30"}, "periods": {"1"}, "method": {"cash"}, "key": {"k"}}
-	loc := staffBilling(t, &fakePlanOrders{}, &fakePlanLedger{recErr: repository.ErrPaymentKeyChanged},
+	loc := staffBilling(t, &fakePlanOrders{}, &fakePlanLedger{recErr: repository.ErrPlanPaymentKeyChanged},
 		http.MethodPost, "/admin/billing/orders/1/payments", pay).Header().Get("Location")
 	if loc != "/admin/billing?err=changed" {
 		t.Errorf("changed form: %q", loc)
