@@ -237,10 +237,10 @@ func TestPurchasingEndToEnd(t *testing.T) {
 	if body := owner.page(orderPath); !strings.Contains(body, "Partly received") {
 		t.Fatal("order is not shown as partly received")
 	}
-	// Receive the last four: 8 at $2.75 and 4 at $3.00 average to $2.83.
+	// Receive the last four: 8 at $2.75 and 4 at $3.00 average to $2.8333 (#578).
 	post(owner, orderPath, url.Values{"action": {"receive"}, "token": {formToken(owner.page(orderPath))}, "recv-" + fmt.Sprint(lineID): {"4"}}, http.StatusSeeOther)
-	if stock() != 12 || cost() != 2.83 {
-		t.Fatalf("after ten: stock %d cost %.2f, want 12 at 2.83", stock(), cost())
+	if stock() != 12 || cost() != 2.8333 {
+		t.Fatalf("after ten: stock %d cost %.4f, want 12 at 2.8333", stock(), cost())
 	}
 	var status string
 	q(&status, `SELECT status FROM purchase_orders WHERE id = $1`, poID)
@@ -339,11 +339,13 @@ func TestPurchasingEndToEnd(t *testing.T) {
 	if stock() != 3 || total != 45 {
 		t.Fatalf("after selling nine: stock %d total %.2f, want 3 and 45.00", stock(), total)
 	}
-	if cogs := net(wsA, "5100") - cogs0; cogs != 9*283 {
-		t.Fatalf("cost of goods sold %d, want %d", cogs, 9*283)
+	// Nine of the twelve units, which are worth $34.00.
+	const wantCOGS = 2550
+	if cogs := net(wsA, "5100") - cogs0; cogs != wantCOGS {
+		t.Fatalf("cost of goods sold %d, want %d", cogs, wantCOGS)
 	}
-	if inv := net(wsA, "1160") - inv0; inv != 3000-9*283 {
-		t.Fatalf("inventory %d after the sale, want %d", inv, 3000-9*283)
+	if inv := net(wsA, "1160") - inv0; inv != 3000-wantCOGS {
+		t.Fatalf("inventory %d after the sale, want %d", inv, 3000-wantCOGS)
 	}
 	overview = owner.page("/purchasing")
 	if !onReorderList(overview) || !strings.Contains(overview, "3 on hand, reorder at 4") || !strings.Contains(overview, "Order 5 at $2.83") {
