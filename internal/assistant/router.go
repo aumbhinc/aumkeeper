@@ -475,7 +475,7 @@ func (rt *Router) answerProfit(ctx context.Context, actor Actor, q *ProfitQuery)
 		}
 		msg += "."
 		if snap.EstimatedCostCents != 0 {
-			msg += fmt.Sprintf(" It includes %s of food cost you estimated, so your books will differ.", money.Cents(snap.EstimatedCostCents))
+			msg += fmt.Sprintf(" It includes %s of food cost you estimated, not what you paid.", money.Cents(snap.EstimatedCostCents))
 		}
 	}
 	return Result{Kind: KindProfitAnswer, Message: msg, Profit: q}

@@ -21,6 +21,13 @@ type ProfitSnapshot struct {
 	MissingReversals   int64
 }
 
+// lineCost is what one unit of order line i cost, for reports: the cost saved
+// when it was sold. For a made-to-order dish sold before the owner had put in
+// an estimate it is today's estimate, from product p. That is no rewriting of
+// history: it was never a recorded cost, and until it is there one dish hides
+// the whole business's gross profit (#1161 review).
+const lineCost = `COALESCE(i.unit_cost_snapshot, CASE WHEN NOT i.stock_tracked THEN NULLIF(p.cost, 0) END)`
+
 // GrossProfit returns no figure when any fulfilled order lacks a cost.
 func (p ProfitSnapshot) GrossProfit() (int64, bool) {
 	if p.MissingOrders != 0 || p.MissingReversals != 0 {
@@ -42,21 +49,27 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 	err := conn.QueryRow(ctx, `
 		WITH per_order AS (
 			SELECT o.id, o.total - o.tax AS revenue,
-			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units), 0) AS known_cost,
-			       COALESCE(SUM(i.unit_cost_snapshot * i.quantity * i.pack_units) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
-			       COUNT(i.order_id) = 0 OR COUNT(i.unit_cost_snapshot) <> COUNT(i.order_id) AS incomplete
+			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units), 0) AS known_cost,
+			       COALESCE(SUM(`+lineCost+` * i.quantity * i.pack_units) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
+			       COUNT(i.order_id) = 0 OR COUNT(`+lineCost+`) <> COUNT(i.order_id) AS incomplete
 			FROM orders o
 			LEFT JOIN order_items i ON i.order_id = o.id
+			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND o.order_date BETWEEN $2::date AND $3::date
 			GROUP BY o.id, o.total, o.tax
+		), returned AS (
+			SELECT x.reversal_id, i.stock_tracked,
+			       COALESCE(x.cost_cents, ((`+lineCost+`) * 100)::bigint * x.quantity * i.pack_units) AS cost_cents
+			FROM sale_reversal_items x JOIN order_items i ON i.id = x.item_id JOIN orders o ON o.id = i.order_id
+			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
+			WHERE o.workspace_id = $1
 		), per_reversal AS (
 			SELECT r.id, r.net_cents, COALESCE(SUM(i.cost_cents), 0) AS cost_cents,
-			       COALESCE(SUM(i.cost_cents) FILTER (WHERE NOT l.stock_tracked), 0) AS estimated,
+			       COALESCE(SUM(i.cost_cents) FILTER (WHERE NOT i.stock_tracked), 0) AS estimated,
 			       BOOL_OR(i.cost_cents IS NULL) AS incomplete
 			FROM sale_reversals r JOIN orders o ON o.id = r.order_id
-			JOIN sale_reversal_items i ON i.reversal_id = r.id
-			JOIN order_items l ON l.id = i.item_id
+			JOIN returned i ON i.reversal_id = r.id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled' AND r.reversal_date BETWEEN $2::date AND $3::date
 			GROUP BY r.id
 		)
@@ -88,7 +101,7 @@ func readMissingCostProducts(ctx context.Context, conn db, ws int, from, to time
 		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 		  AND o.order_date BETWEEN $2::date AND $3::date
-		  AND i.unit_cost_snapshot IS NULL
+		  AND `+lineCost+` IS NULL
 		GROUP BY p.id, p.name, p.cost
 		ORDER BY COUNT(*) DESC, p.id IS NULL, LOWER(COALESCE(p.name, '')), p.id
 		LIMIT $4`, ws, from.Format("2006-01-02"), to.Format("2006-01-02"), domain.MissingCostLimit+1)

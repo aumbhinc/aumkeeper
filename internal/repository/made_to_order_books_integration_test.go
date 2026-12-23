@@ -186,4 +186,112 @@ func TestMadeToOrderBooks(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM product_events WHERE product_id = $1 AND (summary = 'Marked sold out for now' OR summary = 'Back on sale')`, dish).Scan(&events); err != nil || events != 2 {
 		t.Errorf("%d history lines, %v", events, err)
 	}
+
+	// A sale and a tap on Mark sold out at the same moment both finish (they
+	// deadlocked before the review of 3f9b2f1e), and the sale either goes
+	// through or says the dish is sold out.
+	for n := range 60 {
+		if err := products.SetSoldOut(ctx, ws.ID, dish, false, actor); err != nil {
+			t.Fatal(err)
+		}
+		sale, tap := make(chan error), make(chan error)
+		go func() {
+			_, err := orders.CreateSale(ctx, domain.Order{WorkspaceID: ws.ID, WalkIn: true, OrderDate: day, CreatedBy: actor, Status: domain.OrderStatusOpen,
+				Items: []domain.OrderItem{{ProductID: dish, Quantity: 1}}}, []domain.InvoicePayment{{Amount: 10, Method: domain.PayCash}}, actor.ID, day)
+			sale <- err
+		}()
+		go func() { tap <- products.SetSoldOut(ctx, ws.ID, dish, true, actor) }()
+		saleErr, tapErr := <-sale, <-tap
+		var out *ErrInsufficientStock
+		if tapErr != nil || saleErr != nil && !(errors.As(saleErr, &out) && out.SoldOut) {
+			t.Fatalf("round %d: sale %v, tap %v", n, saleErr, tapErr)
+		}
+	}
+}
+
+// A dish sold before its owner has put in an estimate leaves gross profit
+// unknown, names the dish, and is settled by the estimate once it is there:
+// for the sale already made too, and for a void of it. A retail product's
+// missing cost is history and is not filled in.
+func TestMadeToOrderEstimateAddedLater(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "TRUNCATE users, workspaces RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	ws := newWorkspace(t, ctx, pool, "later@example.test")
+	repos := New(pool)
+	actor := domain.User{ID: ws.CreatedBy}
+	products, orders := NewProductRepository(repos), NewOrderRepository(repos)
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	ids := map[string]int{}
+	for _, p := range []domain.Product{{SKU: "D", Name: "Wings", Price: 10, MadeToOrder: true}, {SKU: "R", Name: "Gum", Price: 2, StockQuantity: 9}} {
+		p.WorkspaceID, p.Unit, p.Status = ws.ID, "each", domain.ProductStatusActive
+		made, err := products.Create(ctx, p, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[p.Name] = made.ID
+	}
+	sell := func(name string, price float64) int {
+		t.Helper()
+		o, err := orders.CreateSale(ctx, domain.Order{WorkspaceID: ws.ID, WalkIn: true, OrderDate: day, CreatedBy: actor, Status: domain.OrderStatusOpen,
+			Items: []domain.OrderItem{{ProductID: ids[name], Quantity: 2}}}, []domain.InvoicePayment{{Amount: 2 * price, Method: domain.PayCash}}, actor.ID, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.ID
+	}
+	sell("Wings", 10)
+	voided := domain.SaleReversal{Token: "later-void-token", Kind: domain.SaleVoid, Date: day, Reason: "Mistake", Quote: true}
+	id := sell("Wings", 10)
+	quote, err := orders.ReverseSale(ctx, ws.ID, id, actor, voided)
+	if err != nil {
+		t.Fatal(err)
+	}
+	voided.Quote, voided.Confirmation = false, quote.Confirmation
+	if _, err := orders.ReverseSale(ctx, ws.ID, id, actor, voided); err != nil {
+		t.Fatal(err)
+	}
+	profit := func() ProfitSnapshot {
+		t.Helper()
+		p, err := readProfit(ctx, pool, ws.ID, day, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if _, known := profit().GrossProfit(); known {
+		t.Error("profit is stated with no estimate for the dish")
+	}
+	if list, _, err := readMissingCostProducts(ctx, pool, ws.ID, day, day); err != nil || len(list) != 1 || list[0].Name != "Wings" {
+		t.Errorf("missing: %+v %v", list, err)
+	}
+	set := func(name string, cost float64) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE products SET cost = $2 WHERE id = $1`, ids[name], cost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("Wings", 4)
+	if p := profit(); p.KnownCostCents != 800 || p.EstimatedCostCents != 800 || p.MissingOrders+p.MissingReversals != 0 {
+		t.Errorf("after the estimate: %+v", p)
+	}
+	s, err := products.Sales(ctx, ws.ID, ids["Wings"], day)
+	if err != nil || s.CostCents != 800 || s.MissingCost != 0 || s.RevenueCents != 2000 {
+		t.Errorf("the dish's own profit: %+v %v", s, err)
+	}
+	sell("Gum", 2)
+	set("Gum", 1)
+	if _, known := profit().GrossProfit(); known {
+		t.Error("a retail product's missing cost was filled in after the fact")
+	}
 }
