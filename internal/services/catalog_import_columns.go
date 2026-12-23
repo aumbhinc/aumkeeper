@@ -248,6 +248,7 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		}
 	}
 	if _, named := cols["name"]; !named {
+		t.nameless = true
 		t.notes = append(t.notes, "No column has the product's name, so this list can only update products you already have.")
 	}
 	var amounts []int
@@ -721,11 +722,11 @@ func (t *importTable) tidyValues() {
 			return v
 		case n < 0:
 			negative++
-			return "0"
+			return "" // 0 for a new product, no change to one there is
 		}
 		return strconv.Itoa(n)
 	})
-	note(negative, "product has stock below zero in your file. It counts as 0.", "products have stock below zero in your file. They count as 0.")
+	note(negative, "product has stock below zero in your file. A new one gets 0, and one you already have keeps its stock.", "products have stock below zero in your file. New ones get 0, and those you already have keep their stock.")
 
 	code := func(v string) string {
 		if blankCell[strings.ToLower(v)] || strings.Trim(v, "0") == "" {

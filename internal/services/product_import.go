@@ -216,6 +216,9 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 	if out.ImportPreview, err = s.products.planTable(ctx, i.WorkspaceID, read.table); err != nil {
 		return out, err
 	}
+	// Without names and without one known code, the likelier reading is that
+	// the name is in a column we didn't recognise.
+	out.NeedsName = read.table.nameless && out.Matched == 0
 	for _, r := range out.Rows {
 		if r.Outcome == ImportCreate {
 			out.Units += r.product.StockQuantity
@@ -309,8 +312,8 @@ func (r ImportReview) changes() map[int]domain.ImportChange {
 }
 
 // Digest stands for the changes to existing products that a review shows, ""
-// for none. Stock on hand is left out: it moves with every sale, and a count
-// replaces it whatever it was.
+// for none. A sale or delivery after the page was opened changes it too, so
+// that a count can't silently write over units the owner never saw.
 func (r ImportReview) Digest() string {
 	if r.Update == 0 {
 		return ""
@@ -319,15 +322,12 @@ func (r ImportReview) Digest() string {
 	for n, row := range r.Rows {
 		if c := row.Change; row.Outcome == ImportUpdate {
 			fmt.Fprintf(h, "%d:%d", n, c.ProductID)
-			for _, v := range []*[2]int64{c.Price, c.Cost} {
+			for _, v := range []*[2]int64{c.Price, c.Cost, c.Stock} {
 				if v != nil {
 					fmt.Fprintf(h, ",%d>%d", v[0], v[1])
 				} else {
 					fmt.Fprint(h, ",")
 				}
-			}
-			if c.Stock != nil {
-				fmt.Fprintf(h, ",%d", c.Stock[1])
 			}
 			fmt.Fprint(h, ";")
 		}
@@ -424,7 +424,7 @@ func (s *ProductImports) turn(ctx context.Context, i *domain.ProductImport) (err
 		}
 	}()
 	if i.Status == domain.ImportUndoing {
-		return s.undo(ctx, *i)
+		return s.undo(ctx, i)
 	}
 	return s.add(ctx, i)
 }
@@ -479,6 +479,7 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 					return err
 				}
 				saved = time.Now().Round(0)
+				i.Attempts = 1
 				continue
 			}
 			row, err := s.addRow(ctx, *i, n, plan.Rows[n], made)
@@ -555,18 +556,20 @@ func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, pos
 	return out, nil
 }
 
-func (s *ProductImports) undo(ctx context.Context, i domain.ProductImport) error {
+func (s *ProductImports) undo(ctx context.Context, i *domain.ProductImport) error {
 	for {
-		if more, err := s.repo.RestoreNext(ctx, i); err != nil {
+		if more, err := s.repo.RestoreNext(ctx, *i); err != nil {
 			return err
 		} else if !more {
 			break
 		}
+		i.Attempts = 1
 	}
 	for {
-		n, err := s.repo.UndoBatch(ctx, i, undoBatch)
+		n, err := s.repo.UndoBatch(ctx, *i, undoBatch)
 		if err != nil || n == 0 {
 			return err
 		}
+		i.Attempts = 1
 	}
 }

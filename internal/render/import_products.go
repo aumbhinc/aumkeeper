@@ -81,7 +81,8 @@ type ImportFileView struct {
 	Update      int
 	Changes     []ImportChangeRow // the largest first
 	MoreChanges int
-	BigChanges  int // prices or costs that change by more than half
+	BigChanges  int // figures that are ImportFigure.Big
+	Unlike      int // updated products whose name in the file is quite different
 	Digest      string
 
 	// Progress and result.
@@ -113,7 +114,10 @@ type ImportUpdateChoice struct {
 
 // ImportChangeRow is a product already in the catalog and what changes.
 type ImportChangeRow struct {
-	Name, SKU string
+	Name, SKU string // as in the catalog
+	Theirs    string // the file's name for it, if that differs
+	Unlike    bool   // the two names have no word in common
+	Archived  bool
 	Figures   []ImportFigure
 }
 
@@ -122,5 +126,5 @@ type ImportFigure struct {
 	Label    string
 	Old, New float64
 	Amount   bool
-	Big      bool // changes by more than half
+	Big      bool // a price or cost by more than half; stock to 0 or at least threefold
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"aumkeeper/internal/domain"
 )
@@ -50,8 +51,13 @@ type ImportRow struct {
 	Outcome string
 	Reason  string
 	product domain.Product
-	// Change is what an ImportUpdate row changes.
+	// Change is what an ImportUpdate row changes. Name and SKU are then the
+	// product's own, and Theirs is the file's name for it if that differs.
 	Change *domain.ImportChange
+	Theirs string
+	// Unlike: the two names have no word in common.
+	Unlike   bool
+	Archived bool
 }
 
 // Product is the product the row would add.
@@ -107,6 +113,9 @@ type importTable struct {
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
 	byName bool
+	// nameless: no column has a name, so the file can only change products
+	// that are already in the catalog.
+	nameless bool
 	// update names the figures to change on products that are already in the
 	// catalog: "price", "cost" and "stock". Empty leaves them alone.
 	update  map[string]bool
@@ -195,11 +204,26 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	skuOwner := map[string]string{}
 	codeOwner := map[string]string{}
 	byID, idOf := map[int]domain.Product{}, map[string]int{} // by SKU or barcode
+	packOf := map[string]string{}                            // codes of a case or other pack
+	variantID := map[[2]string]int{}                         // -1 when two have it
 	for _, p := range existing {
 		byID[p.ID] = p
 		idOf[strings.ToLower(p.SKU)] = p.ID
 		if p.Family != "" {
 			variants[variantKey(p)] = true
+			if variantID[variantKey(p)] == 0 {
+				variantID[variantKey(p)] = p.ID
+			} else {
+				variantID[variantKey(p)] = -1
+			}
+		}
+		for _, pk := range p.Packs {
+			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
+				if c != "" {
+					packOf[strings.ToLower(c)] = pk.Name + " of " + p.Name
+					skuOwner[strings.ToLower(c)], codeOwner[strings.ToLower(c)] = p.Name, p.Name
+				}
+			}
 		}
 		named[strings.ToLower(p.Name)] = true
 		skuOwner[strings.ToLower(p.SKU)] = p.Name
@@ -295,12 +319,19 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 
 		// The products that the row's codes belong to: one is a match.
 		var owners []int
+		pack := ""
 		for _, c := range append([]string{row.SKU}, codes...) {
+			if pack == "" && c != "" {
+				pack = packOf[strings.ToLower(c)]
+			}
 			if id := idOf[strings.ToLower(c)]; c != "" && id != 0 && !slices.Contains(owners, id) {
 				owners = append(owners, id)
 			}
 		}
-		if len(owners) == 1 && t.skipped[i] == "" {
+		if id := variantID[variantKey(p)]; len(owners) == 0 && row.SKU == "" && len(codes) == 0 && p.Family != "" && id > 0 {
+			owners = append(owners, id) // a vendor file's variant without codes
+		}
+		if len(owners) == 1 && pack == "" && t.skipped[i] == "" {
 			out.Matched++
 		}
 
@@ -311,12 +342,28 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			row.Outcome, row.Reason = ImportError, attrErr.Error()
 		case parseErr != "":
 			row.Outcome, row.Reason = ImportError, parseErr
+		case pack != "" && (len(t.update) > 0 || t.nameless):
+			// Its price and count are those of the whole pack.
+			row.Outcome, row.Reason = ImportError, "This is the code of "+pack+", not of a single one. Nothing is changed."
+		case t.nameless && len(owners) == 0:
+			row.Outcome, row.Reason = ImportError, "No product in your catalog has this code."
+		case t.nameless && len(t.update) == 0 && len(owners) == 1:
+			row.Name = byID[owners[0]].Name
+			row.Outcome, row.Reason = ImportSkip, "Choose above what to update."
 		case len(t.update) > 0 && len(owners) > 1:
 			row.Outcome, row.Reason = ImportError, "Its codes belong to different products: "+byID[owners[0]].Name+" and "+byID[owners[1]].Name+". Neither is changed."
 		case len(t.update) > 0 && len(owners) == 1:
 			old := byID[owners[0]]
-			if row.Name == "" {
-				row.Name = old.Name
+			// What changes is named as in the catalog: a list from someone
+			// else may use the same item number for something different.
+			theirs := row.Name
+			row.Name, row.SKU, row.Archived = old.Name, old.SKU, old.Status == domain.ProductStatusArchived
+			if old.Variant != "" {
+				row.Name += " · " + old.Variant
+			}
+			if a, b := nameWords(theirs), nameWords(row.Name); theirs != "" && !slices.Equal(a, b) {
+				row.Theirs = theirs
+				row.Unlike = !slices.ContainsFunc(a, func(w string) bool { return slices.Contains(b, w) })
 			}
 			change := domain.ImportChange{ProductID: old.ID}
 			money := func(field string, was, now float64) *[2]int64 {
@@ -412,6 +459,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			plural(zeros, "price or cost is", "prices or costs are"), plural(zeros, "It is", "They are"), plural(zeros, "it is", "they are")))
 	}
 	return out, nil
+}
+
+// nameWords are the words and numbers of a name, in lower case.
+func nameWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
 }
 
 // CommitImport adds the rows the plan marks as creatable. It runs the same

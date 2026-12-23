@@ -168,7 +168,7 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	}
 	owner.do(http.MethodPost, next+"/updates", url.Values{"update-price": {"1"}})
 	page = owner.page(next)
-	wants(page, "1 to update", "$2.29 &rarr; <strong>$3.99</strong>", "changes by more than half", "Update 1 product")
+	wants(page, "1 to update", "$2.29 &rarr; <strong>$3.99</strong>", "1 large change", "Update 1 product")
 	seen := regexp.MustCompile(`name="seen" value="([0-9a-f]+)"`).FindStringSubmatch(page)
 	if seen == nil {
 		t.Fatal("the page doesn't say what was shown")

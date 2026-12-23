@@ -9,3 +9,5 @@ ALTER TABLE product_import_rows ADD COLUMN change JSONB;
 ALTER TABLE product_import_rows DROP CONSTRAINT product_import_rows_outcome_check;
 ALTER TABLE product_import_rows ADD CONSTRAINT product_import_rows_outcome_check
     CHECK (outcome IN ('created', 'skipped', 'failed', 'updated', 'restored', 'kept'));
+-- An undo takes the updated rows one by one.
+CREATE INDEX product_import_rows_updated_idx ON product_import_rows (import_id, position) WHERE outcome = 'updated';

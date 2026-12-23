@@ -295,7 +295,8 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 }
 
 // fillChanges lists what happens to products already in the catalog, the
-// largest changes of price or cost first: those are the likely mistakes.
+// likely mistakes first: names that have nothing in common, then the
+// largest changes.
 func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 	v.Matched, v.Update, v.Digest = review.Matched, review.Update, review.Digest()
 	labels := map[string]string{"price": "Selling price", "cost": "Cost", "stock": "Stock on hand"}
@@ -313,7 +314,11 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 		if x.Outcome != services.ImportUpdate {
 			continue
 		}
-		one := sized{row: render.ImportChangeRow{Name: x.Name, SKU: x.SKU}}
+		one := sized{row: render.ImportChangeRow{Name: x.Name, SKU: x.SKU, Theirs: short(x.Theirs, 200), Unlike: x.Unlike, Archived: x.Archived}}
+		if x.Unlike {
+			v.Unlike++
+			one.size = math.Inf(1) // the likeliest mistake of all
+		}
 		for _, f := range []struct {
 			label  string
 			v      *[2]int64
@@ -323,14 +328,17 @@ func fillChanges(v *render.ImportFileView, review services.ImportReview) {
 				continue
 			}
 			fig := render.ImportFigure{Label: f.label, Old: float64(f.v[0]), New: float64(f.v[1]), Amount: f.amount}
+			change := math.Abs(fig.New-fig.Old) / max(math.Min(fig.Old, fig.New), 1)
 			if f.amount {
-				change := math.Abs(fig.New-fig.Old) / max(math.Min(fig.Old, fig.New), 1)
 				fig.Big = fig.Old > 0 && change > 0.5
 				fig.Old, fig.New = fig.Old/100, fig.New/100
-				one.size = max(one.size, change)
-				if fig.Big {
-					v.BigChanges++
-				}
+			} else {
+				// Counts move far more than prices do.
+				fig.Big = fig.Old > 0 && (fig.New == 0 || change >= 2 && math.Abs(fig.New-fig.Old) >= 10)
+			}
+			one.size = max(one.size, change)
+			if fig.Big {
+				v.BigChanges++
 			}
 			one.row.Figures = append(one.row.Figures, fig)
 		}

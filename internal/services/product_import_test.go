@@ -52,8 +52,8 @@ func TestReadRegisterWorkbook(t *testing.T) {
 	if r.table.lines[0] != 5 {
 		t.Errorf("first product is on row %d of the sheet, want 5", r.table.lines[0])
 	}
-	if got := r.cell(1, "stock"); got != "0" {
-		t.Errorf("stock of -3 = %q, want 0", got)
+	if got := r.cell(1, "stock"); got != "" {
+		t.Errorf("stock of -3 = %q, want blank: 0 for a new product, no change to one there is", got)
 	}
 	if notes := strings.Join(r.table.notes, "|"); !strings.Contains(notes, "below zero") || !strings.Contains(notes, "lost the zeros") {
 		t.Errorf("changes to figures are not said: %q", notes)
@@ -845,6 +845,88 @@ func TestProductImportUpdateOnceAndUndoSafely(t *testing.T) {
 	}
 	if i = getImport(t, ctx, s, ws, id); units != 290 || i.Restored != 29 || i.Removed != 0 || i.Status != domain.ImportUndone {
 		t.Fatalf("undo: %d units, %+v", units, i)
+	}
+}
+
+// Rows that could put a figure on the wrong product, or hide which one it is.
+func TestProductImportUpdateMatching(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	products := NewProductService(repository.NewProductRepository(repos))
+	s := NewProductImports(repository.NewProductImportRepository(repos), products)
+	by := domain.User{Email: "o@example.com"}
+	startImport(t, ctx, s, ws, "SKU,Name,Price,On hand,Family,Variant\nA,Tea,2,5,,\nB,Mug,4,5,,\n1001,Cola 20 oz,2.29,40,,\nH-1,Shirt,10,5,Shirt,Red\n")
+	work(t, ctx, s)
+	list, _ := products.ListProducts(ctx, ws)
+	id := map[string]int{}
+	for _, p := range list {
+		id[p.SKU] = p.ID
+	}
+	if _, err := products.SavePack(ctx, ws, id["B"], PackInput{Name: "Case", Units: 12, Price: 40, SKU: "B-CASE", Barcodes: []string{"99999999"}, Active: true}, by, true); err != nil {
+		t.Fatal(err)
+	}
+	draft := func(src string, fields ...string) (domain.ProductImport, ImportReview) {
+		t.Helper()
+		n, err := s.Upload(ctx, ws, by, "list.csv", strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]bool{}
+		for _, f := range fields {
+			m[f] = true
+		}
+		if err := s.SetUpdates(ctx, getImport(t, ctx, s, ws, n), m); err != nil {
+			t.Fatal(err)
+		}
+		i := getImport(t, ctx, s, ws, n)
+		r, err := s.Review(ctx, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i, r
+	}
+	// A case's code is never the product, on its own or beside another's.
+	for _, src := range []string{"SKU,UPC,Price\nA,99999999,40\nA,,3\n", "SKU,UPC,Price\nB,99999999,41\nA,,3\n", "SKU,UPC,Price\n,99999999,42\nA,,3\n", "SKU,Name,Price\nB-CASE,Mugs,43\nA,Tea,3\n"} {
+		if _, r := draft(src, "price"); r.Rows[0].Outcome != ImportError || !strings.Contains(r.Rows[0].Reason, "code of Case of Mug") || r.Update != 1 {
+			t.Errorf("%q: %+v", src, r.Rows)
+		}
+	}
+	if _, r := draft("SKU,Name,Price\nB-CASE,Mugs,43\n"); r.Create != 0 {
+		t.Errorf("a case is added as a new product: %+v", r.Rows)
+	}
+	// The catalog's name is shown, and the file's when it differs.
+	_, r := draft("SKU,Name,Price\n1001,Motor oil 5W-30,39.99\nA,TEA,3\nB,Mug large,5\n", "price")
+	if x := r.Rows[0]; x.Name != "Cola 20 oz" || x.Theirs != "Motor oil 5W-30" || !x.Unlike {
+		t.Errorf("%+v", x)
+	}
+	if x := r.Rows[1]; x.Name != "Tea" || x.Theirs != "" || x.Unlike {
+		t.Errorf("%+v", x)
+	}
+	if x := r.Rows[2]; x.Name != "Mug" || x.Theirs != "Mug large" || x.Unlike {
+		t.Errorf("%+v", x)
+	}
+	// Units received after the page was opened aren't counted away unseen.
+	i, r := draft("SKU,On hand\nA,9\n", "stock")
+	if _, err := products.AdjustStock(ctx, ws, id["A"], StockChange{Reason: domain.StockDamaged, Quantity: 1}, by); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, i, i.Revision, r.Digest()); !errors.Is(err, ErrImportStale) {
+		t.Errorf("a count over stock nobody saw: %v", err)
+	}
+	// Stock below zero says nothing about a product that is there.
+	if _, r := draft("SKU,On hand\nA,-3\nB,6\n", "stock"); r.Update != 1 || r.Rows[0].Reason != "Already up to date." {
+		t.Errorf("%+v", r.Rows)
+	}
+	// Headings we don't know: ask for the name, unless the codes are known.
+	if _, r := draft("SKU,Artikel,Price\nX-1,Tee,2\nX-2,Tasse,3\n"); !r.NeedsName {
+		t.Errorf("not asked for the name: %+v", r.Rows)
+	}
+	if _, r := draft("SKU,Price\nA,3\nX-2,3\n", "price"); r.NeedsName || r.Update != 1 || r.Rows[1].Reason != "No product in your catalog has this code." {
+		t.Errorf("%+v", r.Rows)
+	}
+	// A vendor's variant without a SKU is known by its options.
+	if _, r := draft("Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price\nshirt,Shirt,Color,Red,,12.50\nshirt,,,Blue,,13.50\n", "price"); r.Update != 1 || r.Rows[0].Change == nil || r.Rows[0].Change.ProductID != id["H-1"] || r.Create != 1 {
+		t.Errorf("%+v", r.Rows)
 	}
 }
 

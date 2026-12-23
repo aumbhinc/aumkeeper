@@ -57,7 +57,8 @@
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
     {{ if not $v.Sheet }}<p><strong>Compare the products, units and value above, and the prices below, with your own list.</strong> In a CSV file, a missing or extra comma can move a number into the wrong column.</p>{{ end }}
     <p class="hint">Nothing has been added yet. {{ if $v.Update }}Online store prices are set separately and do not change.{{ else }}Products you already have are not changed, and nothing goes on your online store.{{ end }}</p>
-    {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} price{{ if ne $v.BigChanges 1 }}s{{ end }} or cost{{ if ne $v.BigChanges 1 }}s{{ end }} {{ if eq $v.BigChanges 1 }}changes{{ else }}change{{ end }} by more than half.</strong> Check the list below before you continue.</p>{{ end }}
+    {{ if $v.Unlike }}<p role="alert"><strong>{{ $v.Unlike }} product{{ if ne $v.Unlike 1 }}s have{{ else }} has{{ end }} a completely different name in your file.</strong> The file may use the same item number for something else. Check {{ if eq $v.Unlike 1 }}it{{ else }}them{{ end }} below before you continue.</p>{{ end }}
+    {{ if $v.BigChanges }}<p role="alert"><strong>{{ $v.BigChanges }} large change{{ if ne $v.BigChanges 1 }}s{{ end }}, in bold below.</strong> That is a price or cost by more than half, or stock that goes to 0 or changes at least threefold.</p>{{ end }}
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">
       <input type="hidden" name="seen" value="{{ $v.Digest }}">
@@ -79,9 +80,9 @@
     {{ if $v.Changes }}
     <table>
       <thead><tr><th scope="col">Product</th><th scope="col">Change</th></tr></thead>
-      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}</td><td>{{ range .Figures }}<div>{{ .Label }}: {{ if .Amount }}{{ currency .Old }} &rarr; {{ if .Big }}<strong>{{ currency .New }}</strong>{{ else }}{{ currency .New }}{{ end }}{{ else }}{{ .Old }} &rarr; {{ .New }}{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
+      <tbody>{{ range $v.Changes }}<tr><td>{{ .Name }}{{ if .Archived }} (archived){{ end }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}{{ if .Theirs }}<span class="hint">{{ if .Unlike }}<strong>In your file: {{ .Theirs }}</strong>{{ else }}In your file: {{ .Theirs }}{{ end }}</span>{{ end }}</td><td>{{ range .Figures }}<div>{{ .Label }}: {{ if .Amount }}{{ currency .Old }}{{ else }}{{ .Old }}{{ end }} &rarr; {{ if .Big }}<strong>{{ end }}{{ if .Amount }}{{ currency .New }}{{ else }}{{ .New }}{{ end }}{{ if .Big }}</strong>{{ end }}</div>{{ end }}</td></tr>{{ end }}</tbody>
     </table>
-    {{ if $v.MoreChanges }}<p class="hint">And {{ $v.MoreChanges }} smaller changes.</p>{{ end }}
+    {{ if $v.MoreChanges }}<p class="hint">And {{ $v.MoreChanges }} more product{{ if ne $v.MoreChanges 1 }}s{{ end }}. The largest changes are listed first.</p>{{ end }}
     {{ end }}
   </section>
   {{ end }}
@@ -167,7 +168,7 @@
     {{ if $v.Removed }}<p role="alert">An undo stopped partway: {{ $v.Removed }} of these products are already removed. Undo again to finish.</p>{{ end }}
     <h2 id="undo-title">Wrong file or wrong columns?</h2>
     <details><summary>Undo this import</summary>
-      <p>This deletes the products it added{{ if $v.Updated }} and gives the ones it updated their old figures back{{ end }}. Any that have since been sold, ordered, counted, edited or put online stay as they are.</p>
+      <p>This deletes the products it added{{ if $v.Updated }} and gives the ones it updated their old figures back{{ end }}. Any that have since been sold, ordered, counted, edited or put online stay.{{ if $v.Updated }} An updated product whose figures have changed again keeps them. Stock is put back in your main location.{{ end }}</p>
       <form method="post" action="/products/import/{{ $v.ID }}/undo" class="actions"><button class="btn btn-secondary" type="submit">{{ if $v.Updated }}Undo this import{{ else }}Delete the products this import added{{ end }}</button></form>
     </details>
   </section>
