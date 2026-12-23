@@ -177,7 +177,7 @@ func (h *ImportProductsHandler) after(w http.ResponseWriter, r *http.Request, i 
 	case errors.Is(err, repository.ErrImportBusy):
 		h.showFile(w, r, i, http.StatusConflict, "Another import is still being worked on. Wait until it finishes, then try again.")
 	case errors.Is(err, services.ErrImportStale):
-		h.showFile(w, r, i, http.StatusConflict, "Some of these products changed after this page was opened, so nothing was done. Check the figures below, then try again.")
+		h.showFile(w, r, i, http.StatusConflict, "Some of these products were sold, counted or edited after this page was opened, so nothing was done. The figures below are now up to date. Check them, then approve again soon. For stock, a quiet time works best.")
 	case err != nil && !errors.Is(err, repository.ErrImportChanged):
 		h.unavailable(w, err)
 	default:

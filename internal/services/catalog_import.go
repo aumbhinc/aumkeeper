@@ -205,17 +205,11 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	codeOwner := map[string]string{}
 	byID, idOf := map[int]domain.Product{}, map[string]int{} // by SKU or barcode
 	packOf := map[string]string{}                            // codes of a case or other pack
-	variantID := map[[2]string]int{}                         // -1 when two have it
 	for _, p := range existing {
 		byID[p.ID] = p
 		idOf[strings.ToLower(p.SKU)] = p.ID
 		if p.Family != "" {
 			variants[variantKey(p)] = true
-			if variantID[variantKey(p)] == 0 {
-				variantID[variantKey(p)] = p.ID
-			} else {
-				variantID[variantKey(p)] = -1
-			}
 		}
 		for _, pk := range p.Packs {
 			for _, c := range append([]string{pk.SKU}, pk.Barcodes...) {
@@ -328,9 +322,6 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 				owners = append(owners, id)
 			}
 		}
-		if id := variantID[variantKey(p)]; len(owners) == 0 && row.SKU == "" && len(codes) == 0 && p.Family != "" && id > 0 {
-			owners = append(owners, id) // a vendor file's variant without codes
-		}
 		if len(owners) == 1 && pack == "" && t.skipped[i] == "" {
 			out.Matched++
 		}
@@ -363,7 +354,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 			}
 			if a, b := nameWords(theirs), nameWords(row.Name); theirs != "" && !slices.Equal(a, b) {
 				row.Theirs = theirs
-				row.Unlike = !slices.ContainsFunc(a, func(w string) bool { return slices.Contains(b, w) })
+				row.Unlike = !slices.ContainsFunc(a, func(w string) bool { return !sizeWord.MatchString(w) && slices.Contains(b, w) })
 			}
 			change := domain.ImportChange{ProductID: old.ID}
 			money := func(field string, was, now float64) *[2]int64 {
@@ -460,6 +451,10 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 	}
 	return out, nil
 }
+
+// sizeWord is a number, size or unit: two products that share only these are
+// not alike.
+var sizeWord = regexp.MustCompile(`^(?:\d+\pL{0,3}|oz|fl|ml|cl|l|lt|g|gr|kg|mg|lb|lbs|ct|pk|pack|pc|pcs|ea|each|gal|qt|pt|in|ft|cm|mm|m|x|s|xs|xl|xxl|of|the|and|with|size|small|medium|large)$`)
 
 // nameWords are the words and numbers of a name, in lower case.
 func nameWords(s string) []string {

@@ -905,6 +905,9 @@ func TestProductImportUpdateMatching(t *testing.T) {
 	if x := r.Rows[2]; x.Name != "Mug" || x.Theirs != "Mug large" || x.Unlike {
 		t.Errorf("%+v", x)
 	}
+	if _, r := draft("SKU,Name,Price\n1001,Motor oil 20 oz,39.99\n", "price"); !r.Rows[0].Unlike {
+		t.Error("a shared size makes two products alike")
+	}
 	// Units received after the page was opened aren't counted away unseen.
 	i, r := draft("SKU,On hand\nA,9\n", "stock")
 	if _, err := products.AdjustStock(ctx, ws, id["A"], StockChange{Reason: domain.StockDamaged, Quantity: 1}, by); err != nil {
@@ -924,8 +927,8 @@ func TestProductImportUpdateMatching(t *testing.T) {
 	if _, r := draft("SKU,Price\nA,3\nX-2,3\n", "price"); r.NeedsName || r.Update != 1 || r.Rows[1].Reason != "No product in your catalog has this code." {
 		t.Errorf("%+v", r.Rows)
 	}
-	// A vendor's variant without a SKU is known by its options.
-	if _, r := draft("Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price\nshirt,Shirt,Color,Red,,12.50\nshirt,,,Blue,,13.50\n", "price"); r.Update != 1 || r.Rows[0].Change == nil || r.Rows[0].Change.ProductID != id["H-1"] || r.Create != 1 {
+	// Names are no code: two brands can have the same title and variant.
+	if _, r := draft("Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price\nshirt,Shirt,Color,Red,,12.50\nshirt,,,Blue,,13.50\n", "price"); r.Update != 0 || r.Rows[0].Outcome != ImportSkip || r.Create != 1 {
 		t.Errorf("%+v", r.Rows)
 	}
 }
