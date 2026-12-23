@@ -29,7 +29,7 @@ func TestMenuFirstSteps(t *testing.T) {
 		t.Errorf("tour: menu %v, done %d next %d; want true, %d, %d", v.Tour.Menu, v.Tour.Done, v.Tour.Next, retail.Done, retail.Next)
 	}
 
-	sell := &render.DashboardView{FirstSaleShow: true, FirstSaleHref: "/addorder", FirstSaleLabel: "Make your first sale"}
+	sell := &render.DashboardView{FirstSaleShow: true, FirstSaleHref: "/addorder", FirstSaleLabel: firstSaleLabel}
 	menuFirstSteps(sell)
 	if sell.FirstSaleLabel != "Ring up your first order" || sell.FirstSaleHref != "/addorder" {
 		t.Errorf("after the first item: %q %q", sell.FirstSaleLabel, sell.FirstSaleHref)
