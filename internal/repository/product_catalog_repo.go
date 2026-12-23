@@ -315,6 +315,11 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 
 // updateProductTx is Update inside the caller's transaction.
 func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error) {
+	// Lock the workspace before the product, as a sale does (#544): the
+	// history line written below refers to it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, p.WorkspaceID); err != nil {
+		return domain.Product{}, fmt.Errorf("lock workspace: %w", err)
+	}
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
@@ -414,6 +419,11 @@ func (r *productRepository) SetSoldOut(ctx context.Context, workspaceID, id int,
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Lock the workspace before the product, as a sale does (#544): the
+	// history line written below refers to it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return fmt.Errorf("lock workspace: %w", err)
+	}
 	var was bool
 	err = tx.QueryRow(ctx, `SELECT sold_out FROM products WHERE workspace_id = $1 AND id = $2 AND NOT track_stock FOR UPDATE`, workspaceID, id).Scan(&was)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -645,7 +655,8 @@ func (r *productRepository) Sales(ctx context.Context, workspaceID, productID in
 // of the line's net revenue for the units returned (cumulative allocation, so
 // several partial returns lose and invent no cent), and the cost recorded on
 // the return (a restocked unit gives its cost back; a damaged unit does not).
-// A line or return with no recorded cost counts as missing, and the profit is
+// A made-to-order line sold before its dish had an estimate takes today's
+// (lineCost). A line or return with no recorded cost counts as missing, and the profit is
 // then unknown rather than guessed.
 func (r *productRepository) salesProfit(ctx context.Context, workspaceID, productID int, since time.Time, s *domain.ProductSales) error {
 	var revenue, cost int64
@@ -659,8 +670,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 			       SUM((i.line_total*100)::bigint) OVER (PARTITION BY o.id ORDER BY i.id)::bigint AS cum,
 			       (i.line_total*100)::bigint AS line,
 			       ((o.total-o.tax)*100)::bigint AS net, (o.subtotal*100)::bigint AS subtotal,
-			       (i.unit_cost_snapshot*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
+			       ((`+lineCost+`)*100)::bigint AS unit_cost, o.order_date >= $3 AS sold
 			FROM orders o JOIN order_items i ON i.order_id = o.id
+			LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 			WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
 			  AND (o.order_date >= $3 OR EXISTS (
 			    SELECT 1 FROM sale_reversals v WHERE v.order_id = o.id AND v.reversal_date >= $3))
@@ -699,8 +711,9 @@ func (r *productRepository) salesProfit(ctx context.Context, workspaceID, produc
 	// Every return of a line that has one in the period, oldest first, so the
 	// share of the line already returned before each one is known.
 	rows, err := r.repos.DB.Query(ctx, `
-		SELECT i.id, ri.quantity, ri.cost_cents, r.reversal_date >= $3
+		SELECT i.id, ri.quantity, COALESCE(ri.cost_cents, ((`+lineCost+`)*100)::bigint * ri.quantity * i.pack_units), r.reversal_date >= $3
 		FROM order_items i JOIN orders o ON o.id = i.order_id
+		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
 		JOIN sale_reversal_items ri ON ri.item_id = i.id
 		JOIN sale_reversals r ON r.id = ri.reversal_id
 		WHERE o.workspace_id = $1 AND i.product_id = $2 AND o.status = 'fulfilled'

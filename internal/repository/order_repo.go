@@ -506,7 +506,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	items, err := r.repos.DB.Query(ctx, `
 		SELECT id, product_id, sku, name, quantity, unit_price::float8, discount::float8, line_total::float8,
 		       COALESCE(pack_id, 0), pack_units, price_note,
-		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int
+		       COALESCE((SELECT SUM(ri.quantity) FROM sale_reversal_items ri WHERE ri.item_id = oi.id), 0)::int, NOT stock_tracked
 		FROM order_items oi WHERE order_id = $1 ORDER BY id`, o.ID)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get items: %w", err)
@@ -514,7 +514,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	for items.Next() {
 		var it domain.OrderItem
 		if err := items.Scan(&it.ID, &it.ProductID, &it.SKU, &it.Name, &it.Quantity, &it.UnitPrice, &it.Discount, &it.LineTotal,
-			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed); err != nil {
+			&it.PackID, &it.PackUnits, &it.PriceNote, &it.Reversed, &it.MadeToOrder); err != nil {
 			items.Close()
 			return domain.Order{}, fmt.Errorf("scan item: %w", err)
 		}
