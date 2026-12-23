@@ -34,3 +34,8 @@ func (e LedgerEntry) FromInvoice() bool { return e.InvoiceID > 0 }
 
 // FromPayroll reports whether the entry comes from a paid pay run.
 func (e LedgerEntry) FromPayroll() bool { return e.PayrollRunID > 0 }
+
+// FoodCategory is the Ledger category of food and ingredients bought to cook
+// with (#1417). The business summary sets it beside the estimated cost of the
+// dishes sold, so its spelling must not change.
+const FoodCategory = "Food and ingredients"
