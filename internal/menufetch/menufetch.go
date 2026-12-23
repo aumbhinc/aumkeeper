@@ -146,6 +146,9 @@ func public(to netip.AddrPort) bool {
 // rawTags hold no menu text: their content is skipped whole.
 var rawTags = []string{"script", "style", "svg", "noscript", "template", "title"}
 
+// struckTags hold what no longer counts, such as the price before a sale.
+var struckTags = map[string]bool{"s": true, "del": true, "strike": true}
+
 // spacedTags stay on the line but part words; joinedTags are styling inside
 // a word ("<b>T</b>ea").
 var (
@@ -256,6 +259,16 @@ func Text(page []byte, limit int) string {
 			continue
 		case name == "sup" && centsAfter(text.String(), src[i:]):
 			text.add(".") // $4<sup>99</sup>
+			continue
+		case struckTags[bare]:
+			text.space()
+			if !closing && !missing[name] {
+				if stop := strings.Index(low[i:], "</"+name+">"); stop >= 0 {
+					i += stop
+				} else {
+					missing[name] = true
+				}
+			}
 			continue
 		case spacedTags[bare]:
 			text.space()

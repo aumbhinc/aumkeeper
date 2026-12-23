@@ -335,8 +335,8 @@ func TestMiddlewareMetersRealClientCalls(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "released" {
 		t.Errorf("after a provider error: %s %v", st, err)
 	}
-	// An answer we stopped waiting for keeps its reservation until that runs
-	// out: the provider may have done the work.
+	// An answer we stopped waiting for counts at its worst case: the provider
+	// may have done the work.
 	status = http.StatusOK
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body) // or the server never sees the client leave
@@ -350,7 +350,7 @@ func TestMiddlewareMetersRealClientCalls(t *testing.T) {
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("hello"))}}); err == nil {
 		t.Error("a timeout was not returned")
 	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "reserved" {
+	if err := pool.QueryRow(ctx, `SELECT status FROM ai_spend_events ORDER BY id DESC LIMIT 1`).Scan(&st); err != nil || st != "settled" {
 		t.Errorf("after a timeout: %s %v", st, err)
 	}
 	// With no guard, only the platform stop applies.

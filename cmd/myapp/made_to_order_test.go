@@ -155,8 +155,9 @@ func TestMadeToOrderMenuItem(t *testing.T) {
 	// The kitchen runs out: one tap takes the dish off sale everywhere, and
 	// one more puts it back.
 	page := "/products/" + strconv.Itoa(dish)
-	if body := send(pages, http.MethodGet, page, nil).Body.String(); !strings.Contains(body, "Mark sold out") || !strings.Contains(body, "Food cost (your estimate)") {
-		t.Error("a dish's page should offer Mark sold out and call its cost an estimate")
+	if body := send(pages, http.MethodGet, page, nil).Body.String(); !strings.Contains(body, "Mark sold out") || !strings.Contains(body, "Food cost (your estimate)") ||
+		!strings.Contains(body, "Profit is an estimate") || strings.Contains(body, "cost recorded when each sold") {
+		t.Error("a dish's page should offer Mark sold out and call its cost and profit estimates")
 	}
 	member := owner
 	member.Role = domain.RoleMember

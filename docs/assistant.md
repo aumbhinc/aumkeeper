@@ -152,7 +152,7 @@ Every model call (command bar, photos, field guide, website helper, and the sess
 | The public website helper, per UTC day | $3 | `AI_PUBLIC_DAILY_CAP_CENTS` |
 | The whole platform, per UTC day | $50 | `AI_PLATFORM_DAILY_CAP_CENTS` |
 
-`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; an unsettled reservation stops counting after 15 minutes.
+`AI_SPEND_KILL=1` stops every model call at once (an emergency stop; it works even without a database). An owner's own cap (`ai_spend_limits`) can only lower the plan's. After the call, the reservation becomes the actual cost from the reported tokens; a failed call is released; one we stopped waiting for counts at its worst case, since it may still be billed; an unsettled reservation stops counting after 15 minutes.
 
 Prices: `AI_PRICES="model=in:out,prefix*=in:out"`, in cents per million tokens. A model not listed is priced at a deliberately high fallback ($15 in, $75 out per million tokens), so costs are never under-estimated. Set real prices for the models in use. The caps above are placeholders until the founder sets them.
 
