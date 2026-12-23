@@ -503,6 +503,11 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
+// today is the business's calendar date, for dating a bill or payment.
+func (h *PurchasingHandler) today(r *http.Request) time.Time {
+	return config.BusinessDate(time.Now(), config.BusinessLocation(r.Context(), h.Location))
+}
+
 func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
 	cents, ok := poParseCents(r.PostFormValue("amount"))
 	if !ok || cents <= 0 {
@@ -512,6 +517,7 @@ func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct do
 	b, err := repository.RecordSupplierBill(r.Context(), h.Pool, workspaceID(r), id, repository.POBillInput{
 		Cents: cents, InvoiceRef: r.PostFormValue("invoice"), Key: poFormKey(r),
 		AcceptAhead: r.PostFormValue("ahead") == "yes", AheadReason: r.PostFormValue("aheadReason"),
+		On: h.today(r),
 	}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
@@ -551,7 +557,7 @@ func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct dom
 	billID, _ := strconv.ParseInt(r.PostFormValue("bill"), 10, 64)
 	accountID, _ := strconv.ParseInt(r.PostFormValue("account"), 10, 64)
 	res, err := repository.PaySupplierBill(r.Context(), h.Pool, workspaceID(r), id, repository.SupplierPayInput{
-		BillID: billID, Cents: cents, AccountID: accountID, Key: poFormKey(r),
+		BillID: billID, Cents: cents, AccountID: accountID, Key: poFormKey(r), On: h.today(r),
 	}, acct.User)
 	switch {
 	case errors.Is(err, repository.ErrBillNotOnPurchase):

@@ -151,6 +151,7 @@
         <p class="hint">Record income or an expense that didn't come from an invoice or pay run.</p>
         {{ with index $errs "form" }}<div class="form-error" role="alert">{{ . }}</div>{{ end }}
         <form method="POST" action="/ledger" novalidate>
+          <input type="hidden" name="requestKey" value="{{ $v.Form.RequestKey }}">
           <input type="hidden" name="from" value="{{ $v.From }}">
           <input type="hidden" name="to" value="{{ $v.To }}">
           <div class="pair">

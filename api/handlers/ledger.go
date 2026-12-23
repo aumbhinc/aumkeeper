@@ -103,6 +103,9 @@ func (h *LedgerHandler) page(w http.ResponseWriter, r *http.Request, status int,
 	v := &data.Ledger
 	v.From, v.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
 	v.Error, v.Form = errMsg, form
+	if v.Form.RequestKey == "" {
+		v.Form.RequestKey = newFormToken()
+	}
 
 	if h.Ledger == nil {
 		v.Unavailable = true
@@ -183,12 +186,16 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		Category:    r.PostFormValue("category"),
 		Description: r.PostFormValue("description"),
 		Amount:      strings.TrimSpace(r.PostFormValue("amount")),
+		// Kept on a re-rendered form, so retrying after a failed save
+		// cannot record twice. Empty from an older form: no protection.
+		RequestKey: r.PostFormValue("requestKey"),
 	}
 	// Keep the range the user was looking at.
 	from, to, _ := h.dateRange(r.Context(), url.Values{"from": {r.PostFormValue("from")}, "to": {r.PostFormValue("to")}})
 
-	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description}
+	entry := domain.LedgerEntry{WorkspaceID: workspaceID(r), Kind: form.Kind, Category: form.Category, Description: form.Description, RequestKey: form.RequestKey}
 	errs := map[string]string{}
+	status := http.StatusUnprocessableEntity
 	if d, err := time.Parse(time.DateOnly, form.Date); err != nil {
 		errs["date"] = "Enter a date such as 2026-12-06."
 	} else {
@@ -211,6 +218,13 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &fe):
 			errs[fe.Field] = fe.Msg
+		case errors.Is(err, repository.ErrFormKeyUsed):
+			// A fresh key, so the owner can add this one after checking.
+			status, form.RequestKey = http.StatusConflict, ""
+			errs["form"] = "This form was already used to save a different entry, so nothing new was saved. Check your ledger, then add this entry again if you still need it."
+		case errors.Is(err, repository.ErrFormKey):
+			status, form.RequestKey = http.StatusBadRequest, ""
+			errs["form"] = "The page was out of date, so nothing was saved. Check your ledger, then try again."
 		case err != nil:
 			log.Println("❌ AddEntry error:", err)
 			errs["form"] = "The entry could not be saved. Please try again."
@@ -219,7 +233,7 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.page(w, r, http.StatusUnprocessableEntity, from, to, "", form, errs)
+	h.page(w, r, status, from, to, "", form, errs)
 }
 
 func (h *LedgerHandler) delete(w http.ResponseWriter, r *http.Request) {

@@ -135,6 +135,12 @@ func logEvents(ctx context.Context, tx pgx.Tx, workspaceID, productID int, by do
 // moveStock changes a locked product's stock by change, records why, and
 // returns the new balance. *ErrStockBelowZero when it would go negative.
 func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User) (int, error) {
+	return moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, orderID, by, "")
+}
+
+// moveStockKeyed is moveStock recording the form's one-time key ("" for
+// none) on the movement.
+func moveStockKeyed(ctx context.Context, tx pgx.Tx, workspaceID, productID, change int, reason, note string, orderID int, by domain.User, key string) (int, error) {
 	if change == 0 {
 		var bal int
 		err := tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE id = $1`, productID).Scan(&bal)
@@ -157,9 +163,9 @@ func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change in
 		return 0, fmt.Errorf("move stock: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, order_id, user_id, user_email)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), $8, $9)`,
-		workspaceID, productID, change, bal, reason, note, orderID, nullIfZero(by.ID), by.Email); err != nil {
+		INSERT INTO stock_movements (workspace_id, product_id, change, balance, reason, note, order_id, user_id, user_email, request_key)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), $8, $9, NULLIF($10, ''))`,
+		workspaceID, productID, change, bal, reason, note, orderID, nullIfZero(by.ID), by.Email, key); err != nil {
 		return 0, fmt.Errorf("record stock movement: %w", err)
 	}
 	return bal, nil
@@ -454,6 +460,17 @@ func (r *productRepository) SetTiers(ctx context.Context, workspaceID, productID
 }
 
 func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User) (domain.StockMovement, error) {
+	return r.adjustStock(ctx, workspaceID, productID, change, setTo, reason, note, by, "")
+}
+
+func (r *productRepository) AdjustStockOnce(ctx context.Context, workspaceID, productID int, change int, key, reason, note string, by domain.User) (domain.StockMovement, error) {
+	if !validReceiptKey(key) {
+		return domain.StockMovement{}, ErrFormKey
+	}
+	return r.adjustStock(ctx, workspaceID, productID, change, nil, reason, note, by, key)
+}
+
+func (r *productRepository) adjustStock(ctx context.Context, workspaceID, productID int, change int, setTo *int, reason, note string, by domain.User, key string) (domain.StockMovement, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("begin: %w", err)
@@ -473,14 +490,40 @@ func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, produc
 	if err != nil {
 		return domain.StockMovement{}, fmt.Errorf("lock product: %w", err)
 	}
+	// With the product locked, an earlier movement with this key is visible.
+	// Checked before the stock limit: repeating a write-off of everything on
+	// hand is still the same write-off.
+	if key != "" {
+		var priorProduct, priorChange, priorBalance int
+		var priorReason, priorNote string
+		err := tx.QueryRow(ctx, `
+			SELECT product_id, change, balance, reason, note FROM stock_movements
+			WHERE workspace_id = $1 AND request_key = $2`, workspaceID, key).
+			Scan(&priorProduct, &priorChange, &priorBalance, &priorReason, &priorNote)
+		switch {
+		case err == nil:
+			if priorProduct != productID || priorChange != change || priorReason != reason || priorNote != note {
+				return domain.StockMovement{}, ErrFormKeyUsed
+			}
+			return domain.StockMovement{ProductID: productID, Change: change, Balance: priorBalance, Reason: reason, Note: note, UserEmail: by.Email}, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return domain.StockMovement{}, fmt.Errorf("read stock key: %w", err)
+		}
+	}
 	if setTo != nil {
 		change = *setTo - have
 	}
 	if change == 0 {
 		return domain.StockMovement{ProductID: productID, Balance: have, Reason: reason}, nil
 	}
-	bal, err := moveStock(ctx, tx, workspaceID, productID, change, reason, note, 0, by)
+	bal, err := moveStockKeyed(ctx, tx, workspaceID, productID, change, reason, note, 0, by, key)
 	if err != nil {
+		// The product lock orders repeats of one form, so a clash on the
+		// key is another product's submit running at the same time.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_stock_movements_request_key" {
+			return domain.StockMovement{}, ErrFormKeyUsed
+		}
 		return domain.StockMovement{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
