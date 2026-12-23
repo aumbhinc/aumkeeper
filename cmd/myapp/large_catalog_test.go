@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -382,10 +379,6 @@ type largeCatalogTill struct {
 	// noPlaced fails the check whether a sale was recorded, and lostAnswer
 	// records a charge but answers 502.
 	noPlaced, lostAnswer atomic.Bool
-	// lostPark parks and resumes sales but answers 502. lateCharge answers a
-	// charge with 502 and leaves it in late, to be recorded when called.
-	lostPark, lateCharge atomic.Bool
-	late                 chan func()
 }
 
 func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.Action) *largeCatalogTill {
@@ -395,7 +388,7 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &largeCatalogTill{t: t, late: make(chan func(), 1), base: "http://" + ln.Addr().String()}
+	b := &largeCatalogTill{t: t, base: "http://" + ln.Addr().String()}
 	t.Setenv("BASE_URL", b.base)
 	b.largeCatalog = newLargeCatalog(t, context.Background(), dbURL, schema, n)
 	t.Chdir("../..")
@@ -411,16 +404,7 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
-		if r.URL.Path == "/addorder" && r.Method == http.MethodPost && b.lateCharge.Load() {
-			body, _ := io.ReadAll(r.Body)
-			req := r.Clone(context.Background())
-			req.Body = io.NopCloser(bytes.NewReader(body))
-			b.late <- func() { b.app.ServeHTTP(httptest.NewRecorder(), req) }
-			http.Error(w, "lost", http.StatusBadGateway)
-			return
-		}
-		lost := strings.HasPrefix(r.URL.Path, "/addorder/parked") && b.lostPark.Load() || r.URL.Path == "/addorder" && b.lostAnswer.Load()
-		if r.Method == http.MethodPost && lost {
+		if r.URL.Path == "/addorder" && r.Method == http.MethodPost && b.lostAnswer.Load() {
 			b.app.ServeHTTP(httptest.NewRecorder(), r)
 			http.Error(w, "lost", http.StatusBadGateway)
 			return
@@ -683,8 +667,8 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 				document.getElementById("parkGo").click(); document.getElementById("toast").textContent = "";`
 		}
 		again := `document.getElementById("toast").textContent = "";`
-		// It can't be parked: the sale stays and can be added to again.
-		js(t, "park, to be refused", hold(`return new Response(JSON.stringify({ message: "Too many parked sales." }), { status: 422 });`))
+		// The connection fails: the sale stays and can be added to again.
+		js(t, "park, to fail", hold(`throw new Error("lost");`))
 		js(t, "tap a product", first)
 		check(t, "the tap is refused", refused+` && `+cart+` === "Zebra ginger beer=1"`)
 		js(t, "forget the message", again)
@@ -695,8 +679,8 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		check(t, "the unknown scan is refused", refused+` && `+cart+` === "Zebra ginger beer=1"`)
 		js(t, "forget the message, then charge", again+`document.getElementById("charge").click();`)
 		check(t, "the sale can't be charged as well", refused+` && document.getElementById("ticket").dataset.view === "sale"`)
-		js(t, "it is refused", `window.answer();`)
-		s.wait(t, "it says so", `document.getElementById("parkStatus").textContent.includes("Too many")`)
+		js(t, "the connection fails", `window.answer();`)
+		s.wait(t, "it says so", `document.getElementById("parkStatus").textContent.includes("still here")`)
 		js(t, "tap a product", first)
 		check(t, "adding works again", cart+` === "Zebra ginger beer=1|`+firstLine+`"`)
 
@@ -785,7 +769,6 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		s.lostAnswer.Store(false)
-		s.run(t, "the failed page", chromedp.WaitVisible("pre", chromedp.ByQuery))
 
 		// Neither the products nor the check answer: only Check again.
 		s.down.Store(true)
@@ -804,281 +787,4 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 			t.Errorf("%d orders were recorded, want 1", n-before)
 		}
 	})
-}
-
-// A sale's one-time key is used up once: by an order, by parking the sale or
-// by starting it over, whichever the server gets to first. So an answer that
-// was lost, or a charge that comes in late, never leaves a sale twice.
-func TestSaleKeyIsUsedOnce(t *testing.T) {
-	ctx := context.Background()
-	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "sale_key", 5)
-	var product, user int
-	if err := s.pool.QueryRow(ctx, `UPDATE products SET stock_quantity = 1000 WHERE id = $1 RETURNING id`, s.zinnia).Scan(&product); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.pool.QueryRow(ctx, `SELECT created_by FROM workspaces WHERE id = $1`, s.ws).Scan(&user); err != nil {
-		t.Fatal(err)
-	}
-	by := domain.User{ID: user}
-	parked := &services.ParkedSales{Store: repository.NewParkedSales(repository.New(s.pool)),
-		Products: services.NewProductService(repository.NewProductRepository(repository.New(s.pool)))}
-	park := func(key string) (services.ParkedSummary, error) {
-		return parked.Park(ctx, s.ws, by, "", services.ParkedCart{WalkIn: true, Token: key, Lines: []services.ParkedLine{{ProductID: product, Qty: 1}}})
-	}
-	charge := func(key string) *httptest.ResponseRecorder {
-		return s.owner.do(http.MethodPost, "/addorder", url.Values{"customer": {"walkin"}, "token": {key}, "product": {strconv.Itoa(product)}, "quantity": {"1"},
-			"action": {"charge"}, "payMethod": {"card"}, "payAmount": {"20.00"}})
-	}
-	startOver := func(key string) string {
-		t.Helper()
-		rec := s.owner.do(http.MethodPost, "/addorder/startover", url.Values{"token": {key}})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("start over: status %d", rec.Code)
-		}
-		return rec.Body.String()
-	}
-	orders := func(key string) (n int) {
-		t.Helper()
-		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM orders WHERE workspace_id = $1 AND client_token = $2`, s.ws, key).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-
-	// Parked several times at once: one parked sale, which can't be charged
-	// with the same key, and reads as closed.
-	ids := make([]int, 6)
-	var wg sync.WaitGroup
-	for i := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if sum, err := park("parked"); err == nil {
-				ids[i] = sum.ID
-			}
-		}()
-	}
-	wg.Wait()
-	if ids[0] == 0 || len(slices.Compact(slices.Clone(ids))) != 1 {
-		t.Errorf("one key was parked as %v", ids)
-	}
-	if rec := charge("parked"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "already parked or started over") || orders("parked") != 0 {
-		t.Errorf("a parked sale was charged as well: status %d", rec.Code)
-	}
-	if body := s.owner.page("/addorder/placed?token=parked"); !strings.Contains(body, `"closed":true`) {
-		t.Errorf("a parked key reads as %s", body)
-	}
-
-	// Resumed twice with one key: the same sale; with another key: refused.
-	first, err := parked.Resume(ctx, s.ws, ids[0], by, "till")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again, err := parked.Resume(ctx, s.ws, ids[0], by, "till"); err != nil || len(again.Cart.Lines) != len(first.Cart.Lines) || again.Cart.Token != "" {
-		t.Errorf("asking again: %+v, %v", again.Cart, err)
-	}
-	for _, key := range []string{"other", ""} {
-		if _, err := parked.Resume(ctx, s.ws, ids[0], by, key); err == nil {
-			t.Errorf("key %q resumed a sale already resumed", key)
-		}
-	}
-
-	// Started over: a late charge or park is refused, and it is on no list.
-	if body := startOver("over"); !strings.Contains(body, `"closed":true`) {
-		t.Errorf("start over answered %s", body)
-	}
-	if charge("over"); orders("over") != 0 {
-		t.Error("a sale started over was charged")
-	}
-	if _, err := park("over"); err == nil {
-		t.Error("a sale started over was parked")
-	}
-	if list, _ := parked.List(ctx, s.ws); len(list) != 0 {
-		t.Errorf("parked sales: %v, want none", list)
-	}
-
-	// Charged first: starting over or parking says so instead.
-	charge("charged")
-	if body := startOver("charged"); strings.Contains(body, `"id":0`) || !strings.Contains(body, "ORD-") {
-		t.Errorf("starting over a recorded sale answered %s", body)
-	}
-	if _, err := park("charged"); err == nil {
-		t.Error("a recorded sale was parked")
-	}
-	// Another business using the same keys is not affected.
-	var rival int
-	if err := s.pool.QueryRow(ctx, `SELECT workspace_id FROM products WHERE id = $1`, s.rival).Scan(&rival); err != nil {
-		t.Fatal(err)
-	}
-	repo := repository.NewOrderRepository(repository.New(s.pool))
-	for _, key := range []string{"parked", "over", "charged"} {
-		if closed, err := repo.KeyClosed(ctx, rival, key); err != nil || closed {
-			t.Errorf("%s is closed for another business too (%v)", key, err)
-		}
-	}
-	if id, err := repo.CloseKey(ctx, rival, 0, "charged"); err != nil || id != 0 {
-		t.Errorf("another business was told of order %d (%v)", id, err)
-	}
-
-	// At the same moment: whatever starting over answers stays true.
-	for i := range 15 {
-		key := fmt.Sprintf("race-%d", i)
-		wg.Add(1)
-		go func() { defer wg.Done(); charge(key) }()
-		body := startOver(key)
-		wg.Wait()
-		if n := orders(key); (n == 1) == strings.Contains(body, `"id":0`) {
-			t.Errorf("start over answered %s but %d orders were recorded", body, n)
-		}
-	}
-}
-
-// Answers lost or late, at a till with a small catalog and with a large one.
-func TestSaleLostAnswersInBrowser(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		n    int
-	}{{"small", 20}, {"large", 400}} {
-		t.Run(c.name, func(t *testing.T) { testSaleLostAnswers(t, "e2e_lost_"+c.name, c.n) })
-	}
-}
-
-func testSaleLostAnswers(t *testing.T, schema string, n int) {
-	ctx := context.Background()
-	s := newLargeCatalogTill(t, schema, n, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
-	const (
-		zinnia    = "049000099992"
-		cartIs    = cart + ` === "Zinnia seeds=1"`
-		cartEmpty = `!document.querySelector("#cart .line")`
-		again     = `!document.getElementById("parkAgain").hidden`
-		locked    = `document.getElementById("ticket").inert`
-		notice    = `document.getElementById("prodError")`
-	)
-	js := func(what, script string) {
-		t.Helper()
-		s.run(t, what, chromedp.Evaluate(`(() => { `+script+` })()`, nil))
-	}
-	check := func(what, expr string) {
-		t.Helper()
-		var ok bool
-		s.run(t, what, chromedp.Evaluate(expr, &ok))
-		if !ok {
-			t.Errorf("not so: %s", what)
-		}
-	}
-	count := func(sql string) (n int) {
-		t.Helper()
-		if err := s.pool.QueryRow(ctx, sql, s.ws).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	orders := func() int { t.Helper(); return count(`SELECT count(*) FROM orders WHERE workspace_id = $1`) }
-	open := func() int {
-		t.Helper()
-		return count(`SELECT count(*) FROM parked_sales WHERE workspace_id = $1 AND status = 'parked'`)
-	}
-	load := func() {
-		t.Helper()
-		s.run(t, "open the sale page", chromedp.Navigate(s.base+"/addorder"), chromedp.WaitVisible(".tile", chromedp.ByQuery))
-	}
-	ring := func() {
-		t.Helper()
-		s.run(t, "scan", scan(zinnia+"\r"))
-		s.wait(t, "in the sale", cartIs)
-	}
-	const tapPark = `document.getElementById("parkSale").click(); document.getElementById("parkGo").click();`
-	const tapCharge = `document.getElementById("barCharge").click(); document.querySelector("#quick button").click(); document.getElementById("complete").click();`
-
-	// Parked, but the answer is lost: the sale is locked until it is known.
-	load()
-	ring()
-	s.lostPark.Store(true)
-	js("park", tapPark)
-	s.wait(t, "it asks to check again", again)
-	check("the sale is locked", locked+` && `+cartIs)
-	js("charge all the same", `document.getElementById("barCharge").click();`)
-	check("it can't be charged", `document.getElementById("ticket").dataset.view === "sale"`)
-	s.run(t, "scan meanwhile", scan(zinnia+"\r"))
-	check("the refused scan is listed", `!`+notice+`.hidden && `+notice+`.innerText.includes("`+zinnia+`")`)
-	s.lostPark.Store(false)
-	s.run(t, "check again", chromedp.Click("#parkAgain", chromedp.ByQuery))
-	s.wait(t, "it is parked", cartEmpty+` && !`+locked+` && document.querySelectorAll("#parkedList li").length === 1`)
-	if n := open(); n != 1 {
-		t.Errorf("%d sales are parked, want 1", n)
-	}
-	// The refused scan is still on show, and one tap adds it.
-	s.run(t, "let the toast go", chromedp.Sleep(3500*time.Millisecond))
-	check("the refused scan is still listed", `!`+notice+`.hidden && `+notice+`.innerText.includes("`+zinnia+`")`)
-	s.run(t, "try again", chromedp.Click("#missedAgain", chromedp.ByQuery))
-	s.wait(t, "it is added", cartIs+` && `+notice+`.hidden`)
-
-	// Parked, and the page reloaded instead: the sale is not brought back.
-	s.lostPark.Store(true)
-	js("park", tapPark)
-	s.wait(t, "it asks to check again", again)
-	s.lostPark.Store(false)
-	load()
-	s.wait(t, "it says the sale was parked", cartEmpty+` && document.getElementById("restored").innerText.includes("already parked")`)
-	s.wait(t, "both are listed", `document.querySelectorAll("#parkedList li").length === 2`)
-
-	// Opened, but the answer is lost; the page is closed before it is known.
-	s.lostPark.Store(true)
-	js("resume", `document.querySelector("#parkedList button").click();`)
-	s.wait(t, "it asks to check again", again)
-	check("nothing can be added", locked)
-	if n := open(); n != 1 {
-		t.Errorf("%d sales are still parked, want 1", n)
-	}
-	load()
-	s.wait(t, "it asks again by itself", again)
-	s.lostPark.Store(false)
-	s.run(t, "check again", chromedp.Click("#parkAgain", chromedp.ByQuery))
-	s.wait(t, "the sale is here", cartIs+` && !`+locked+` && document.querySelectorAll("#parkedList li").length === 1`)
-
-	// While a sale is being parked, its note, discount and customer are locked.
-	js("hold the answer", `const f = window.fetch; window.fetch = async (u, o) => { if (o && o.method === "POST") { window.fetch = f; await new Promise(r => { window.answer = r; });
-		return new Response(JSON.stringify({ message: "Not now." }), { status: 422 }); } return f(u, o); }; `+tapPark)
-	check("they are locked", locked+` && ["noteInput", "orderDiscInput", "custNow"].every(id => document.getElementById(id).closest("[inert]"))`)
-	js("refused", `window.answer();`)
-	s.wait(t, "unlocked again", `!document.getElementById("noteInput").closest("[inert]") && `+cartIs)
-
-	// The charge is still on its way when the sale is started over.
-	s.lateCharge.Store(true)
-	js("charge", tapCharge)
-	late := <-s.late
-	s.lateCharge.Store(false)
-	s.run(t, "the failed page", chromedp.WaitVisible("pre", chromedp.ByQuery))
-	load()
-	s.wait(t, "nothing was recorded yet", cartIs+` && !document.getElementById("discardDraft").hidden && !document.getElementById("orderForm").inert`)
-	s.run(t, "start over", chromedp.Click("#discardDraft", chromedp.ByQuery))
-	s.wait(t, "an empty sale", cartEmpty+` && document.getElementById("restored").hidden`)
-	late()
-	if n := orders(); n != 0 {
-		t.Errorf("the late charge was recorded after starting over")
-	}
-	ring()
-	js("charge it again", tapCharge)
-	s.run(t, "the receipt", chromedp.WaitVisible("#print", chromedp.ByQuery))
-	if n := orders(); n != 1 {
-		t.Errorf("%d orders were recorded, want 1", n)
-	}
-
-	// Clear does the same for a kept sale.
-	load()
-	ring()
-	s.lateCharge.Store(true)
-	js("charge", tapCharge)
-	late = <-s.late
-	s.lateCharge.Store(false)
-	s.run(t, "the failed page", chromedp.WaitVisible("pre", chromedp.ByQuery))
-	load()
-	s.wait(t, "the sale is back", cartIs+` && !document.getElementById("orderForm").inert`)
-	js("clear", `const c = document.getElementById("clearSale"); c.click(); c.click();`)
-	s.wait(t, "an empty sale", cartEmpty)
-	s.wait(t, "and a form that works", `!document.getElementById("orderForm").inert`)
-	late()
-	if n := orders(); n != 1 {
-		t.Errorf("the late charge was recorded after Clear")
-	}
 }

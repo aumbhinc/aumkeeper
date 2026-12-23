@@ -145,8 +145,6 @@ func orderError(err error) error {
 		return &FieldError{"form", "That customer or product is no longer available. Please check the order and try again."}
 	case errors.As(err, &placed):
 		return &AlreadyPlacedError{OrderID: placed.ID}
-	case errors.Is(err, repository.ErrKeyClosed):
-		return &FieldError{"form", "This sale was already parked or started over, so nothing was charged. Look for it in Parked sales, or start a new sale."}
 	case errors.As(err, &price):
 		return &FieldError{"discount", price.Msg}
 	case errors.As(err, &total):
@@ -254,30 +252,6 @@ func (s *OrderService) PlacedWith(ctx context.Context, workspaceID int, token st
 		token = token[:MaxClientToken]
 	}
 	return s.repo.PlacedWith(ctx, workspaceID, token)
-}
-
-// KeyClosed reports whether an order form's one-time key was used up
-// without placing an order: its sale was parked or started over.
-func (s *OrderService) KeyClosed(ctx context.Context, workspaceID int, token string) (bool, error) {
-	if workspaceID <= 0 {
-		return false, ErrNoWorkspace
-	}
-	return s.repo.KeyClosed(ctx, workspaceID, clientKey(token))
-}
-
-// StartOver uses up an order form's one-time key, so a charge still on its
-// way with it can't be recorded after the sale is rung up again. It returns
-// the order the key placed, or 0 when it placed none and now never will.
-func (s *OrderService) StartOver(ctx context.Context, workspaceID int, token string, by domain.User) (int, error) {
-	if workspaceID <= 0 {
-		return 0, ErrNoWorkspace
-	}
-	return s.repo.CloseKey(ctx, workspaceID, by.ID, clientKey(token))
-}
-
-// clientKey is a one-time key as it is stored with an order.
-func clientKey(token string) string {
-	return token[:min(len(token), MaxClientToken)]
 }
 
 // TaxRate is the workspace's sales tax rate in percent.

@@ -34,12 +34,11 @@ type ParkedSales struct {
 
 // ParkedStore is where parked sales live (repository.ParkedSales).
 type ParkedStore interface {
-	Create(ctx context.Context, ws, by int, key, label string, items int, payload json.RawMessage, expires time.Time) (repository.ParkedSale, error)
+	Create(ctx context.Context, ws, by int, label string, items int, payload json.RawMessage, expires time.Time) (repository.ParkedSale, error)
 	Get(ctx context.Context, ws, id int) (repository.ParkedSale, error)
-	ByKey(ctx context.Context, ws int, key string) (repository.ParkedSale, error)
 	ListOpen(ctx context.Context, ws int) ([]repository.ParkedSale, error)
 	CountOpen(ctx context.Context, ws int) (int, error)
-	Close(ctx context.Context, ws, id, by int, status, key string) (repository.ParkedSale, error)
+	Close(ctx context.Context, ws, id, by int, status string) (repository.ParkedSale, error)
 }
 
 // ParkedCart is a cart as the order page keeps it.
@@ -57,10 +56,6 @@ type ParkedCart struct {
 	// Date is the order date (YYYY-MM-DD) the cashier chose, or "" for
 	// today, whichever day the sale is resumed (#1308).
 	Date string `json:"date,omitempty"`
-	// Token is the order form's one-time key. Parking uses it up: parking
-	// again with it returns the same parked sale, and charging with it is
-	// refused, so a till that lost the answer can't end up with both (#1391).
-	Token string `json:"token,omitempty"`
 }
 
 // ParkedLine is one cart line. Unit is filled in by the server: the unit
@@ -111,8 +106,6 @@ type ResumedSale struct {
 type ParkError struct {
 	Message string
 	Gone    bool
-	// OrderID is the order the sale turned out to be recorded as, or 0.
-	OrderID int
 }
 
 func (e *ParkError) Error() string { return e.Message }
@@ -161,15 +154,6 @@ func unitPrice(p domain.Product, pack int, level string, qty int) (cents int64, 
 // Park stores a cart. Every product must still be for sale in this
 // business; prices are taken from the catalog, not from the page.
 func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label string, cart ParkedCart) (ParkedSummary, error) {
-	cart.Token = clientKey(cart.Token)
-	if cart.Token != "" {
-		switch p, err := s.Store.ByKey(ctx, ws, cart.Token); {
-		case err == nil:
-			return parkedAs(p)
-		case !errors.Is(err, repository.ErrNotFound):
-			return ParkedSummary{}, err
-		}
-	}
 	label = strings.TrimSpace(label)
 	if utf8.RuneCountInString(label) > maxParkedLabel {
 		return ParkedSummary{}, &ParkError{Message: fmt.Sprintf("Keep the name to %d characters.", maxParkedLabel)}
@@ -206,7 +190,7 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	if cart.WalkIn || cart.CustomerID < 0 {
 		cart.CustomerID = 0
 	}
-	items := 0
+	items, total := 0, int64(0)
 	for i := range cart.Lines {
 		l := &cart.Lines[i]
 		if l.Qty <= 0 || l.Qty > maxParkedQty || l.ProductID <= 0 || l.Pack < 0 || utf8.RuneCountInString(l.Disc) > 20 {
@@ -225,6 +209,7 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 		}
 		l.Unit, l.Name = unit, p.Name
 		items += l.Qty
+		total += unit * int64(l.Qty)
 	}
 	open, err := s.Store.CountOpen(ctx, ws)
 	if err != nil {
@@ -237,28 +222,11 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	if err != nil {
 		return ParkedSummary{}, err
 	}
-	saved, err := s.Store.Create(ctx, ws, by.ID, cart.Token, label, items, payload, time.Now().Add(s.keep()))
-	var placed *repository.ErrAlreadyPlaced
-	if errors.As(err, &placed) {
-		return ParkedSummary{}, &ParkError{Message: "That sale was already recorded, so it was not parked.", OrderID: placed.ID}
-	}
+	saved, err := s.Store.Create(ctx, ws, by.ID, label, items, payload, time.Now().Add(s.keep()))
 	if err != nil {
 		return ParkedSummary{}, err
 	}
-	return parkedAs(saved)
-}
-
-// parkedAs is the sale a one-time key was parked as. One that was started
-// over instead (OrderRepository.CloseKey) has no lines and was not parked.
-func parkedAs(p repository.ParkedSale) (ParkedSummary, error) {
-	var cart ParkedCart
-	if err := json.Unmarshal(p.Payload, &cart); err != nil {
-		return ParkedSummary{}, fmt.Errorf("parked sale %d: %w", p.ID, err)
-	}
-	if len(cart.Lines) == 0 {
-		return ParkedSummary{}, &ParkError{Message: "That sale was started over, so it was not parked.", Gone: true}
-	}
-	return summarize(p, cartTotal(cart)), nil
+	return summarize(saved, total), nil
 }
 
 func summarize(p repository.ParkedSale, total int64) ParkedSummary {
@@ -319,10 +287,9 @@ func (s *ParkedSales) closed(ctx context.Context, ws, id int) error {
 
 // Resume takes a parked sale off the list and returns its cart with today's
 // prices, plus every price, stock and catalog change since it was parked.
-// Only one till can resume a parked sale. key names its request ("" for
-// none), so it can ask again when the answer was lost.
-func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User, key string) (ResumedSale, error) {
-	p, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedResumed, clientKey(key))
+// Only one till can resume a parked sale.
+func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User) (ResumedSale, error) {
+	p, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedResumed)
 	if errors.Is(err, repository.ErrNotFound) {
 		return ResumedSale{}, &ParkError{Message: "That parked sale is not available.", Gone: true}
 	}
@@ -384,7 +351,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User, ke
 				Message: fmt.Sprintf("Only %d of %s on hand now; this sale needs %d.", max(u.stock, 0), u.name, u.used)})
 		}
 	}
-	cart.Lines, cart.Token = kept, ""
+	cart.Lines = kept
 	out.Cart = cart
 	out.Total = cartTotal(cart)
 	return out, nil
@@ -393,7 +360,7 @@ func (s *ParkedSales) Resume(ctx context.Context, ws, id int, by domain.User, ke
 // Discard throws a parked sale away. Nothing was recorded, so nothing is
 // undone.
 func (s *ParkedSales) Discard(ctx context.Context, ws, id int, by domain.User) error {
-	_, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedDiscarded, "")
+	_, err := s.Store.Close(ctx, ws, id, by.ID, repository.ParkedDiscarded)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return &ParkError{Message: "That parked sale is not available.", Gone: true}

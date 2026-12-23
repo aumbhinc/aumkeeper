@@ -160,7 +160,7 @@ func TestParkedSales(t *testing.T) {
 		}
 		// Resuming brings the same cart back, with the server's prices (the
 		// page sent a 1-cent unit; it was ignored).
-		res, err := svc.Resume(ctx, ws, s.ID, owner.User, "")
+		res, err := svc.Resume(ctx, ws, s.ID, owner.User)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +170,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, ws); len(list) != 0 {
 			t.Fatalf("still listed after resume: %+v", list)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "already picked up") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "already picked up") {
 			t.Fatalf("second resume: %v", err)
 		}
 	})
@@ -179,7 +179,7 @@ func TestParkedSales(t *testing.T) {
 		for _, service := range []string{domain.OrderServiceDineIn, domain.OrderServiceTakeaway, ""} {
 			c := cart(services.ParkedLine{ProductID: tea.ID, Qty: 1})
 			c.Service = service
-			res, err := svc.Resume(ctx, ws, park("", c).ID, owner.User, "")
+			res, err := svc.Resume(ctx, ws, park("", c).ID, owner.User)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,7 @@ func TestParkedSales(t *testing.T) {
 		exec(`UPDATE products SET price = 5.00 WHERE id = $1`, tea.ID)
 		exec(`UPDATE products SET stock_quantity = 1 WHERE id = $1`, mug.ID)
 		exec(`UPDATE products SET status = 'archived' WHERE id = $1`, cup.ID)
-		res, err := svc.Resume(ctx, ws, s.ID, owner.User, "")
+		res, err := svc.Resume(ctx, ws, s.ID, owner.User)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, other.Workspace.ID); len(list) != 0 {
 			t.Fatalf("other business sees %+v", list)
 		}
-		if _, err := svc.Resume(ctx, other.Workspace.ID, s.ID, other.User, ""); !gone(err) || !strings.Contains(err.Error(), "not available") {
+		if _, err := svc.Resume(ctx, other.Workspace.ID, s.ID, other.User); !gone(err) || !strings.Contains(err.Error(), "not available") {
 			t.Fatalf("other business resume: %v", err)
 		}
 		if err := svc.Discard(ctx, other.Workspace.ID, s.ID, other.User); !gone(err) {
@@ -238,7 +238,7 @@ func TestParkedSales(t *testing.T) {
 		if err := svc.Discard(ctx, ws, s.ID, owner.User); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "discarded") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "discarded") {
 			t.Fatalf("resume after discard: %v", err)
 		}
 	})
@@ -249,7 +249,7 @@ func TestParkedSales(t *testing.T) {
 		if list, _ := svc.List(ctx, ws); len(list) != 0 {
 			t.Fatalf("expired sale listed: %+v", list)
 		}
-		if _, err := svc.Resume(ctx, ws, s.ID, owner.User, ""); !gone(err) || !strings.Contains(err.Error(), "expired") {
+		if _, err := svc.Resume(ctx, ws, s.ID, owner.User); !gone(err) || !strings.Contains(err.Error(), "expired") {
 			t.Fatalf("resume expired: %v", err)
 		}
 	})
@@ -262,7 +262,7 @@ func TestParkedSales(t *testing.T) {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				_, errs[i] = svc.Resume(ctx, ws, s.ID, owner.User, "")
+				_, errs[i] = svc.Resume(ctx, ws, s.ID, owner.User)
 			}(i)
 		}
 		wg.Wait()

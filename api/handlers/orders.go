@@ -77,8 +77,6 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setTaxRate(w, r)
 	case r.URL.Path == "/addorder/placed" && r.Method == http.MethodGet:
 		h.placed(w, r)
-	case r.URL.Path == "/addorder/startover" && r.Method == http.MethodPost:
-		h.startOver(w, r)
 	case r.URL.Path == "/addorder/products" && r.Method == http.MethodGet:
 		h.saleProducts(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/status") && r.Method == http.MethodPost:
@@ -87,7 +85,7 @@ func (h *OrdersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.receipt(w, r)
 	case strings.HasPrefix(r.URL.Path, "/orders/") && strings.HasSuffix(r.URL.Path, "/receipt") && r.Method == http.MethodPost:
 		h.reverseSale(w, r)
-	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" || r.URL.Path == "/addorder/products" || r.URL.Path == "/addorder/startover" ||
+	case r.URL.Path == "/orders" || r.URL.Path == "/addorder" || r.URL.Path == "/addorder/tax" || r.URL.Path == "/addorder/placed" || r.URL.Path == "/addorder/products" ||
 		strings.HasSuffix(r.URL.Path, "/status") || strings.HasSuffix(r.URL.Path, "/receipt"):
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	default:
@@ -545,8 +543,7 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 }
 
 // placed answers whether an order form's one-time key already placed an
-// order (GET /addorder/placed?token=…): {"id": 12} or {"id": 0}, with
-// "closed" when the sale was parked or started over instead. The sale
+// order (GET /addorder/placed?token=…): {"id": 12} or {"id": 0}. The sale
 // page asks before bringing back a sale it kept, so a sale that went
 // through is not shown again as if it hadn't.
 func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
@@ -560,36 +557,6 @@ func (h *OrdersHandler) placed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Please try again.", http.StatusInternalServerError)
 		return
 	}
-	closed := false
-	if id == 0 {
-		if closed, err = h.Orders.KeyClosed(r.Context(), workspaceID(r), r.URL.Query().Get("token")); err != nil {
-			log.Println("❌ KeyClosed error:", err)
-			http.Error(w, "Please try again.", http.StatusInternalServerError)
-			return
-		}
-	}
-	h.writePlaced(w, r, id, closed)
-}
-
-// startOver uses up an order form's one-time key before the sale page
-// throws its sale away (POST /addorder/startover, token=…), so a charge
-// still on its way can't be recorded as well. It answers as placed does.
-func (h *OrdersHandler) startOver(w http.ResponseWriter, r *http.Request) {
-	if h.Orders == nil {
-		http.Error(w, "Orders are unavailable right now.", http.StatusServiceUnavailable)
-		return
-	}
-	acct, _ := AccountFrom(r.Context())
-	id, err := h.Orders.StartOver(r.Context(), workspaceID(r), r.PostFormValue("token"), acct.User)
-	if err != nil {
-		log.Println("❌ StartOver error:", err)
-		http.Error(w, "Please try again.", http.StatusInternalServerError)
-		return
-	}
-	h.writePlaced(w, r, id, id == 0)
-}
-
-func (h *OrdersHandler) writePlaced(w http.ResponseWriter, r *http.Request, id int, closed bool) {
 	code := ""
 	if id > 0 {
 		if o, err := h.Orders.GetOrder(r.Context(), workspaceID(r), id); err == nil {
@@ -598,11 +565,7 @@ func (h *OrdersHandler) writePlaced(w http.ResponseWriter, r *http.Request, id i
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	out := map[string]any{"id": id, "code": code}
-	if closed {
-		out["closed"] = true
-	}
-	_ = json.NewEncoder(w).Encode(out)
+	fmt.Fprintf(w, `{"id":%d,"code":%q}`, id, code)
 }
 
 // changeFromNote reads the change given from a cash payment's note

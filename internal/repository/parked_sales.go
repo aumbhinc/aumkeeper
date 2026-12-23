@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,78 +62,16 @@ func scanParked(row pgx.Row) (ParkedSale, error) {
 	return p, err
 }
 
-// Create parks a cart until expires. key is the order form's one-time key
-// ("" for none), which payload holds as "token". A key is used up once, by
-// an order or by a parked sale: a second Create returns the first parked
-// sale, and one for an order already placed is *ErrAlreadyPlaced.
-func (s *ParkedSales) Create(ctx context.Context, ws, by int, key, label string, items int, payload json.RawMessage, expires time.Time) (ParkedSale, error) {
-	tx, err := s.repos.DB.Begin(ctx)
-	if err != nil {
-		return ParkedSale{}, err
-	}
-	defer tx.Rollback(ctx)
-	orderID, id, err := lockSaleKey(ctx, tx, ws, key)
-	if err != nil {
-		return ParkedSale{}, err
-	}
-	if orderID != 0 {
-		return ParkedSale{}, &ErrAlreadyPlaced{ID: orderID}
-	}
-	if id == 0 {
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO parked_sales (workspace_id, parked_by, label, items, payload, expires_at)
-			VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6) RETURNING id`, ws, by, label, items, payload, expires).Scan(&id); err != nil {
-			return ParkedSale{}, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return ParkedSale{}, err
-	}
-	return s.Get(ctx, ws, id)
-}
-
-// ByKey returns the parked sale that used up an order form's one-time key,
-// in any status, or ErrNotFound.
-func (s *ParkedSales) ByKey(ctx context.Context, ws int, key string) (ParkedSale, error) {
-	id, err := parkedWithKey(ctx, s.repos.DB, ws, key)
-	if err != nil {
-		return ParkedSale{}, err
-	}
-	return s.Get(ctx, ws, id)
-}
-
-// parkedWithKey is the id of the parked sale that used up key, or 0. A key
-// is only ever sent again within hours, so older sales need not be read.
-func parkedWithKey(ctx context.Context, q db, ws int, key string) (int, error) {
-	if key == "" {
-		return 0, nil
-	}
+// Create parks a cart until expires.
+func (s *ParkedSales) Create(ctx context.Context, ws, by int, label string, items int, payload json.RawMessage, expires time.Time) (ParkedSale, error) {
 	var id int
-	err := q.QueryRow(ctx, `SELECT id FROM parked_sales
-		WHERE workspace_id = $1 AND payload->>'token' = $2 AND created_at > NOW() - INTERVAL '7 days'
-		ORDER BY id LIMIT 1`, ws, key).Scan(&id)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("parked sale by key: %w", err)
+	err := s.repos.DB.QueryRow(ctx, `
+		INSERT INTO parked_sales (workspace_id, parked_by, label, items, payload, expires_at)
+		VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6) RETURNING id`, ws, by, label, items, payload, expires).Scan(&id)
+	if err != nil {
+		return ParkedSale{}, err
 	}
-	return id, nil
-}
-
-// lockSaleKey says what used up an order form's one-time key: an order, a
-// parked sale, or neither. It locks the workspace row, as placing an order
-// does, so the answer holds until tx ends.
-func lockSaleKey(ctx context.Context, tx pgx.Tx, ws int, key string) (orderID, parkedID int, err error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, ws); err != nil {
-		return 0, 0, fmt.Errorf("lock workspace: %w", err)
-	}
-	if key == "" {
-		return 0, 0, nil
-	}
-	err = tx.QueryRow(ctx, `SELECT id FROM orders WHERE workspace_id = $1 AND client_token = $2`, ws, key).Scan(&orderID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, fmt.Errorf("order by key: %w", err)
-	}
-	parkedID, err = parkedWithKey(ctx, tx, ws, key)
-	return orderID, parkedID, err
+	return s.Get(ctx, ws, id)
 }
 
 // Get returns one of the workspace's parked sales, in any status, or
@@ -174,30 +111,19 @@ func (s *ParkedSales) CountOpen(ctx context.Context, ws int) (int, error) {
 
 // Close resumes or discards an open parked sale, once. A sale that is not
 // open any more (resumed, discarded or expired) is ErrParkedClosed; one
-// that does not exist in the workspace is ErrNotFound. key names the till's
-// request ("" for none): the same person repeating it, because the answer
-// was lost, gets the same sale again.
-func (s *ParkedSales) Close(ctx context.Context, ws, id, by int, status, key string) (ParkedSale, error) {
+// that does not exist in the workspace is ErrNotFound.
+func (s *ParkedSales) Close(ctx context.Context, ws, id, by int, status string) (ParkedSale, error) {
 	if status != ParkedResumed && status != ParkedDiscarded {
 		return ParkedSale{}, errors.New("parked sale: bad status " + status)
 	}
 	var got int
 	err := s.repos.DB.QueryRow(ctx, `
-		UPDATE parked_sales SET status = $4, closed_by = NULLIF($3, 0), closed_at = NOW(),
-			payload = CASE WHEN $5 = '' THEN payload ELSE payload || jsonb_build_object('closed_key', $5::text) END
+		UPDATE parked_sales SET status = $4, closed_by = NULLIF($3, 0), closed_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND status = 'parked' AND expires_at > NOW()
-		RETURNING id`, ws, id, by, status, key).Scan(&got)
+		RETURNING id`, ws, id, by, status).Scan(&got)
 	if errors.Is(err, pgx.ErrNoRows) {
-		p, gerr := s.Get(ctx, ws, id)
-		if gerr != nil {
+		if _, gerr := s.Get(ctx, ws, id); gerr != nil {
 			return ParkedSale{}, gerr
-		}
-		var closed struct {
-			Key string `json:"closed_key"`
-		}
-		_ = json.Unmarshal(p.Payload, &closed)
-		if key != "" && closed.Key == key && p.Status == status && p.ClosedBy == by {
-			return p, nil
 		}
 		return ParkedSale{}, ErrParkedClosed
 	}

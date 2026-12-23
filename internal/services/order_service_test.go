@@ -49,11 +49,6 @@ func (f *fakeOrderRepo) Get(_ context.Context, _, id int) (domain.Order, error) 
 	return domain.Order{}, repository.ErrNotFound
 }
 
-func (f *fakeOrderRepo) KeyClosed(context.Context, int, string) (bool, error) { return false, f.err }
-func (f *fakeOrderRepo) CloseKey(ctx context.Context, ws, _ int, token string) (int, error) {
-	return f.PlacedWith(ctx, ws, token)
-}
-
 func (f *fakeOrderRepo) PlacedWith(_ context.Context, _ int, token string) (int, error) {
 	for _, o := range f.created {
 		if token != "" && o.ClientToken == token {
