@@ -89,7 +89,7 @@ func moneyPages(product, receipt, unpaid string) []string {
 
 var (
 	scriptOrStyle = regexp.MustCompile(`(?is)<(script|style)\b.*?</(script|style)>`)
-	dollarAmount  = regexp.MustCompile(`\$\s?[0-9]`)
+	dollarAmount  = regexp.MustCompile(`\$\s?[0-9]|\(\$`)
 )
 
 // A business that keeps its books in Nepalese rupees sees rupees on every
