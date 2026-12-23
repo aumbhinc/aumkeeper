@@ -611,6 +611,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		if onboardingService != nil {
 			ownerCheck = storeOwnerCheck(onboardingService)
 		}
+		// Edit Mode on the owner's own store (#1225) waits for AUM_DIRECT=on.
+		handlers.DirectEdit = handlers.DirectEditEnabled()
 		shopMux.Handle("GET /shop/{slug}", browse(handlers.NewPublicStorefrontHandler(pool, ordersEnabled, ownerCheck)))
 		// A product's own page, the link owners share (#1192 WP03).
 		shopMux.Handle("GET /shop/{slug}/p/{id}", browse(handlers.NewPublicProductHandler(pool, ordersEnabled)))
@@ -1283,6 +1285,20 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)
+	}
+	// Aum Influencer registration (#1209, AI01-1): the person's own page for
+	// anyone signed in, business or not, and staff verification of
+	// credentials (ADMIN_EMAILS only).
+	if pool != nil {
+		influencer := handlers.RequireSignedIn(onboardingService, handlers.NewInfluencerHandler(pool))
+		mux.Handle("GET /influencer", influencer)
+		mux.Handle("POST /influencer", influencer)
+		mux.Handle("POST /influencer/withdraw", influencer)
+		mux.Handle("POST /influencer/credentials", influencer)
+		mux.Handle("POST /influencer/credentials/{id}/remove", influencer)
+		adminInfluencers := staffPages(handlers.NewAdminInfluencersHandler(pool, billingService.IsAdmin))
+		mux.Handle("GET /admin/influencers", adminInfluencers)
+		mux.Handle("POST /admin/influencers/credentials/{id}/verify", adminInfluencers)
 	}
 	// AumKeeper staff's overview of every business (ADMIN_EMAILS).
 	adminHandler := handlers.NewAdminHandler(renderer, adminService, billingService, config.Location())
