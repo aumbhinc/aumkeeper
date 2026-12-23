@@ -229,8 +229,6 @@ func (h *BillingHandler) page(w http.ResponseWriter, r *http.Request, acct domai
 	h.render(w, r, acct, http.StatusOK, render.BillingOrderForm{Plan: domain.PlanStandard, Locations: "1"}, nil)
 }
 
-func money(cents int) string { return render.USD(float64(cents) / 100) }
-
 // recurringTotal is a plan's price for quantity locations. Plan money is
 // AumKeeper's, so it is written with currency.PlatformFor (#1343).
 func recurringTotal(pm currency.Platform, rate domain.BillingRate, quantity int) string {
