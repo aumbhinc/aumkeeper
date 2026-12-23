@@ -26,6 +26,33 @@ Staging has no SMS or other outbound channels. The assistant (`ANTHROPIC_API_KEY
 
 **Never** restore a production backup into staging, attach the production database to it, or copy production secrets to it. Staging holds test shops only.
 
+## Turning AI on in staging (#1103)
+
+Only the founder does this. The key goes from the Claude Console to Fly and nowhere else: never into GitHub (issues, files or Actions), a chat, a screenshot or a log.
+
+1. **Make a key that can do little harm.** In the [Claude Console](https://platform.claude.com/settings/workspaces) create a workspace named `aumkeeper-staging`. On its **Spend limits** tab set a low monthly limit, such as $20, and an alert. Create one key inside that workspace. Never use production's key.
+2. **Hand it to staging without leaving a copy.** In a terminal signed in to Fly, paste these lines, then paste the key when it waits. Nothing is shown, and the key is in neither the command history nor the process list:
+   ```sh
+   printf 'Staging key: '; read -rs K; echo
+   printf 'ANTHROPIC_API_KEY=%s\n' "$K" | fly secrets import -a aumkeeper-staging; unset K
+   ```
+   Check that the command says `aumkeeper-staging`, never `aumkeeper`. The staging app restarts by itself.
+3. **Lower the app's own limits too**, and give it the model's real price from Anthropic's pricing page, in cents per million tokens (input:output). Without a price the app counts a deliberately high one:
+   ```sh
+   fly secrets set -a aumkeeper-staging AI_PLATFORM_DAILY_CAP_CENTS=500 AI_PRICES='<model>=<in>:<out>'
+   ```
+4. **Check.** `fly secrets list -a aumkeeper-staging` shows the name and a digest, never the key. https://aumkeeper-staging.fly.dev/readyz says `ok`. Ask Aum answers on a test shop.
+5. **Test with made-up shops only.** What a menu reading cost is on `/admin/ai-economics`.
+
+**To stop:** `fly secrets set -a aumkeeper-staging AI_SPEND_KILL=1` stops every call. If the key may have been seen by anyone, disable it in the Console first, then make a new one.
+
+**To measure menu reading** before #1103 is on staging, run `cmd/menueval` on your own computer (Go needed), giving it the same key in the same way:
+```sh
+printf 'Staging key: '; read -rs K; echo
+ANTHROPIC_API_KEY="$K" go run ./cmd/menueval cmd/menueval/testdata/*.json; unset K
+```
+It prints products and prices right, seconds and cost for each menu, and nothing about the key.
+
 ## Owner setup (one time)
 
 These steps need your Fly and GitHub accounts. Nothing here touches production. `scripts/staging-setup.sh` does steps 1 to 4 and keeps anything that already exists (app, database, secrets), so it is safe to run again. It never sets `STAGING_ENABLED`.

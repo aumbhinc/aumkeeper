@@ -16,6 +16,7 @@ import (
 	"aumkeeper/db"
 	"aumkeeper/internal/render"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -123,6 +124,8 @@ func menuToFirstSale(t *testing.T, truth, file string, typePrices bool) {
 	}
 	run("open the dashboard",
 		chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile),
+		// Without animation, so that a tap lands where it is aimed.
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
 		network.SetCookie("aumkeeper_session", session).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(base+"/dashboard"),
 	)
