@@ -135,7 +135,10 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	}
 
 	done := owner.page(handlers.GoOnlineLivePath)
-	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo"} {
+	// The first sale leads (#1328): the photo product has no stock yet, so
+	// the primary action is its stock form, not a New sale that refuses it.
+	for _, want := range []string{"/shop/lotus-bakery", "Add prices", "Take orders for pickup", "Add your logo",
+		">Record your first sale</h2>", `href="/products/` + productID + `#stock" data-first-sale-action>Add stock for Honey cake</a>`} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("live page missing %q", want)
 		}
