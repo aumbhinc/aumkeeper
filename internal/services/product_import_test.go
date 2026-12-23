@@ -114,7 +114,7 @@ func TestImportFiguresAreRightOrRefused(t *testing.T) {
 		want         []float64
 	}{
 		{"price", "1.250,00|2,99", []float64{1250, 2.99}},
-		{"price", "2,99|3,49|1.250|1,250|2.5", []float64{2.99, 3.49, 1250, refused, refused}},
+		{"price", "2,99|3,49|1.250|1,250|2.5", []float64{2.99, 3.49, refused, refused, 2.5}},
 		{"price", "2.99|3.49|2,50|1,250.00|3.499", []float64{2.99, 3.49, 2.5, 1250, 3.5}},
 		{"price", "1,250,00|1,25,000|12,3456", []float64{refused, refused, refused}},
 		{"price", "$4|USD 4.50|Rs. 250|€2,50|US$3|.99", []float64{4, 4.5, 250, 2.5, 3, .99}},
@@ -123,6 +123,9 @@ func TestImportFiguresAreRightOrRefused(t *testing.T) {
 		{"stock", "12,00|1,5|2,50", []float64{12, refused, refused}},
 		{"stock", "1,200|1.000|12.0|#REF!|-4", []float64{1200, 1, 12, refused, 0}},
 		{"stock", "12,00|1.000", []float64{12, 1000}},
+		{"cost", "0,125|0,333|0.5", []float64{.13, .33, .5}},
+		{"stock", "0,500", []float64{refused}},
+		{"price", "1e3|0x10|1E+5", []float64{refused, refused, refused}},
 	} {
 		src := "name\t" + c.field + "\n"
 		for n, v := range strings.Split(c.cells, "|") {
@@ -148,12 +151,22 @@ func TestImportFiguresAreRightOrRefused(t *testing.T) {
 	}
 }
 
+// The decimal mark is the file's, not each column's.
+func TestImportDecimalMarkIsTheFiles(t *testing.T) {
+	r, _ := reading(t, "Name;Price;Cost;Stock\nTea;2,99;1.850;1.000\nMug;1.250,00;0,99;5\n", ImportMapping{})
+	if r.cell(0, "price") != "2.99" || r.cell(0, "cost") != "1850" || r.cell(0, "stock") != "1000" || r.cell(1, "price") != "1250.00" {
+		t.Errorf("%q", r.table.body)
+	}
+}
+
 func TestImportHeadings(t *testing.T) {
 	for head, want := range map[string]map[string]int{
-		"Name,Cost (Case),Unit Cost":                                        {"cost": 2},
-		"Name,Cost [case of 24],Price (Case),Qty (cases)":                   {},
-		"Name,Pack Price,Box Qty":                                           {},
-		"Type,SKU,Name,In stock?,Stock,Sale price,Regular price,Categories": {"sku": 1, "stock": 4, "price": 6, "category": 7},
+		"Name,Cost (Case),Unit Cost":                                               {"cost": 2},
+		"Name,Cost [case of 24],Price (Case),Qty (cases)":                          {},
+		"Name,Cost (12pk),Cost (dozen),Cost (24 ct),Cost (per_case),Cost (12pack)": {},
+		"Name,Price (Wholesale),Price (Retail)":                                    {"price": 2},
+		"Name,Pack Price,Box Qty":                                                  {},
+		"Type,SKU,Name,In stock?,Stock,Sale price,Regular price,Categories":        {"sku": 1, "stock": 4, "price": 6, "category": 7},
 	} {
 		n := strings.Count(head, ",") + 1
 		r, ok := reading(t, head+"\n"+strings.TrimSuffix(strings.Repeat("9,", n), ",")+"\n", ImportMapping{})

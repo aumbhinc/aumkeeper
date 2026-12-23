@@ -78,7 +78,7 @@ type importHeading struct {
 }
 
 // perCase marks a heading about a case or pack, not one unit.
-var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|packs?|box|boxes|pallets?)\b`)
+var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|\d*\s*packs?|\d*\s*pk|\d+\s*(?:ct|count)|dozen|dz|box|boxes|pallets?)\b`)
 
 // headingOf is what a heading names, or "" when it isn't recognised. "In
 // stock?" is a yes or no, not a count.
@@ -86,7 +86,7 @@ func headingOf(h string) importHeading {
 	x := importHeadings[sheetimport.NormalizeHeader(h)]
 	switch x.field {
 	case "price", "cost", "stock", "barcode":
-		if perCase.MatchString(h) || strings.HasSuffix(strings.TrimSpace(h), "?") {
+		if perCase.MatchString(strings.ReplaceAll(h, "_", " ")) || x.field == "price" && strings.Contains(strings.ToLower(h), "wholesale") || strings.HasSuffix(strings.TrimSpace(h), "?") {
 			return importHeading{}
 		}
 	}
@@ -312,8 +312,9 @@ var (
 	currencyMark = regexp.MustCompile(`^(?i:US\s?\$|CA\s?\$|USD|CAD|NPR|INR|EUR|GBP|AUD|Rs\.?|[$€£₹])\s*(\.?\d)`)
 	// Amounts written with a decimal comma: "2,99" and "1.250,00". A comma
 	// or dot that groups thousands is always followed by three digits.
-	decimalComma = regexp.MustCompile(`^\d+,\d{1,2}$`)
-	dotGrouped   = regexp.MustCompile(`^\d{1,3}(?:\.\d{3})+(?:,\d{1,4})?$`)
+	decimalComma = regexp.MustCompile(`^(?:\d+,\d{1,2}|0,\d{1,4})$`)
+	dotGrouped   = regexp.MustCompile(`^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d{1,4})?$`)
+	plainDecimal = regexp.MustCompile(`^\d*\.\d{1,2}$`) // can't be anything else
 	decimalDot   = regexp.MustCompile(`\.\d{1,2}$`)
 	sheetError   = regexp.MustCompile(`^#(?:REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)$`)
 	// shortenedCode is a long number as Excel writes it in a narrow CSV column.
@@ -354,11 +355,12 @@ func (t *importTable) tidyValues() {
 			})
 		}
 	}
-	// number writes a figure as "1250.00", or returns it as it is when it
-	// can only be guessed at, which refuses the row.
-	number := func(field string) {
-		commas, dots := 0, 0 // which mark the column uses for decimals
-		edit(field, func(v string) string {
+	// Which mark the file uses for decimals is decided over all its figures:
+	// a column of whole stock counts can't show it alone.
+	commas, dots := 0, 0
+	figures := []string{"price", "cost", "stock"}
+	for _, f := range figures {
+		edit(f, func(v string) string {
 			v = currencyMark.ReplaceAllString(v, "$1")
 			switch {
 			case decimalComma.MatchString(v) || dotGrouped.MatchString(v) && strings.Contains(v, ","):
@@ -368,21 +370,23 @@ func (t *importTable) tidyValues() {
 			}
 			return v
 		})
-		edit(field, func(v string) string {
+	}
+	// Each becomes a plain "1250.00", or stays as it is when it could only
+	// be guessed at, which refuses the row.
+	for _, f := range figures {
+		edit(f, func(v string) string {
+			plain := strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
 			switch {
 			case blankCell[strings.ToLower(v)]:
 				return ""
-			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (commas > dots || strings.Contains(v, ",")):
-				return strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
-			case commas > dots && strings.ContainsAny(v, ",."):
-				return v + " (unclear)" // "1,250" or "2.5" among "2,99"
+			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (strings.Contains(v, ",") || commas > 0 && dots == 0):
+				return plain
+			case commas > dots && strings.ContainsAny(v, ",.") && !plainDecimal.MatchString(v):
+				return v + " (unclear)" // "1,250" or "1.250" among "2,99" and "2.5"
 			}
 			return ungroup(v)
 		})
 	}
-	number("price")
-	number("cost")
-	number("stock")
 	count := func(field string, is func(string) bool) (n int) {
 		c, ok := t.cols[field]
 		if !ok {
@@ -495,6 +499,7 @@ func (t *importTable) restoreZeros(note func(int, string, string)) {
 	}
 	// One code in ten passes by chance, so a few codes prove nothing.
 	if short < 3 || short < 5 && valid < short || valid*10 < short*8 {
+		note(short, "barcode has 10 or 11 digits. If yours have 12, the spreadsheet dropped the zeros at the start: check it before you add it.", "barcodes have 10 or 11 digits. If yours have 12, the spreadsheet dropped the zeros at the start: check them before you add them.")
 		return
 	}
 	for _, rec := range t.body {

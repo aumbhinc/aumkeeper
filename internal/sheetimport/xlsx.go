@@ -14,7 +14,7 @@ import (
 
 const (
 	maxXLSX       = 64 << 20  // bytes of XML read from one workbook, uncompressed
-	maxXLSXPiece  = 256 << 10 // bytes of one tag, or of the text between two
+	maxXLSXPiece  = 256 << 10 // bytes from the start of one tag to the next
 	maxXLSXDepth  = 64        // tags inside each other
 	maxXLSXSheets = 10        // worksheets looked at for one with text
 )
@@ -306,7 +306,7 @@ func (g *guard) Read(p []byte) (int, error) {
 			if g.last == '?' && c == '>' {
 				g.instruction, g.piece = false, 0
 			}
-		case c == '<' || c == '>':
+		case c == '<': // a ">" can also stand inside a quoted attribute
 			g.piece = 0
 		}
 		g.last = c

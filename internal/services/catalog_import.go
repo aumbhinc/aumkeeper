@@ -403,8 +403,8 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 	return res, nil
 }
 
-// grouped is a number with commas between its thousands.
-var grouped = regexp.MustCompile(`^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$`)
+// grouped is a number with commas between its thousands. "0,125" is not.
+var grouped = regexp.MustCompile(`^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$`)
 
 // ungroup takes the commas out of a grouped number. Any other comma stays,
 // so that "12,00" is refused and not read as 1200 (#627).
@@ -423,7 +423,7 @@ func importMoney(v, label string) (float64, string) {
 	f, err := strconv.ParseFloat(ungroup(strings.TrimSpace(strings.TrimPrefix(v, "$"))), 64)
 	// ParseFloat also reads "NaN" and "Inf"; neither is an amount (#1285).
 	// Prices and costs are NUMERIC(12,2), so anything larger can't be saved.
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+	if err != nil || strings.ContainsAny(v, "eExX") || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 		return 0, label + " must be an amount such as 12.50."
 	}
 	if f > MaxImportAmount {

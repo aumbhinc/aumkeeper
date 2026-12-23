@@ -95,6 +95,8 @@ func TestReadHostileFilesStaySmall(t *testing.T) {
 	for name, src := range map[string][]byte{
 		"nested tags": workbook(t, map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat("<a>", 5<<20)}),
 		"attributes":  workbook(t, map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a="" `, 3<<20) + "/>"}),
+		"quoted >":    workbook(t, map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a=">" `, 3<<20) + "/>"}),
+		"one record":  []byte("name\n" + strings.Repeat("\"\n\""+strings.Repeat(",", 4990), 2000)),
 		"commas":      []byte("name\n" + strings.Repeat(",", 10<<20)),
 	} {
 		var before, after runtime.MemStats

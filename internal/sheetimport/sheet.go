@@ -31,8 +31,9 @@ func unreadable(format string, a ...any) error {
 const (
 	MaxRows    = 10_050
 	maxColumns = 200
-	maxText    = 16 << 20 // bytes of text in all cells together
-	maxFields  = 5000     // separators on one line of a CSV file
+	maxText    = 16 << 20  // bytes of text in all cells together
+	maxFields  = 5000      // separators on one line of a CSV file
+	maxCells   = 1_000_000 // separators in the whole file: a record can span lines
 )
 
 // Row is one non-blank row and the line (CSV) or row number (xlsx) it
@@ -94,6 +95,9 @@ func decodeText(src []byte) (string, error) {
 // the first lines use most.
 func readCSV(text string) ([]Row, error) {
 	comma := sniffDelimiter(text)
+	if strings.Count(text, string(comma)) > maxCells {
+		return nil, unreadable("it has too many columns. Remove the ones you don't need, or split it into smaller files")
+	}
 	n := 1
 	for line := range strings.SplitSeq(text, "\n") {
 		if strings.Count(line, string(comma)) > maxFields {
@@ -164,7 +168,7 @@ func sniffDelimiter(text string) rune {
 	}
 	best := ','
 	for _, c := range []rune{';', '\t'} {
-		if lines[c] > lines[best] || lines[c] == lines[best] && total[c] > total[best] {
+		if lines[c] > lines[best] || lines[c] == lines[best] && total[c] >= total[best] && total[c] > 0 {
 			best = c
 		}
 	}
