@@ -60,10 +60,11 @@ func (g *Guard) middleware(req *http.Request, next option.MiddlewareNext) (*http
 	after := context.WithoutCancel(ctx)
 	resp, err := next(req)
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		// We stopped waiting, but the provider may have done the work. The
-		// reservation is left to run out by itself (reservationTTL), so one
-		// slow answer costs nothing for good and a run of them can't pass the
-		// caps (review of #1404).
+		// We stopped waiting, but the provider may have done the work and
+		// bill it: keep the worst case (review of #1404).
+		if serr := g.settleEstimate(after, id, model, estimate); serr != nil {
+			log.Printf("⚠️ aispend settle %d: %v", id, serr)
+		}
 		return resp, err
 	}
 	if err != nil || resp == nil || resp.StatusCode >= 300 {

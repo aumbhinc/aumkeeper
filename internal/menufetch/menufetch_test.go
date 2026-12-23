@@ -89,7 +89,7 @@ func TestGet(t *testing.T) {
 // A page written to be slow is read as fast as any other: the time grows with
 // its size, not with its square (review of #1404).
 func TestTextIsLinear(t *testing.T) {
-	for _, bit := range []string{"<svg><!---->", "<svg>", "<script>", "<!--", "<", "<a ", "</svg", "<title><style>", "&amp", "<svg></svg", "x\n", "&\n", "a<p>", "\n", "4<sup>99</sup>"} {
+	for _, bit := range []string{"<svg><!---->", "<svg>", "<script>", "<!--", "<", "<a ", "</svg", "<title><style>", "<s>", "<s></span>", "&amp", "<svg></svg", "x\n", "&\n", "a<p>", "\n", "4<sup>99</sup>"} {
 		page := []byte(strings.Repeat(bit, MaxBytes/len(bit)))
 		began := time.Now()
 		Text(page, 120_000)
@@ -136,6 +136,8 @@ func TestTextWordsAndCents(t *testing.T) {
 	for page, want := range map[string]string{
 		"<b>T</b>ea <span>hot</span><span>$2</span>": "Tea hot $2",
 		"Burger $4<sup>99</sup><p>Fries":             "Burger $4.99\nFries",
+		"Burger <s>$12</s> <span>$9</span>":          "Burger $9",
+		"Burger <del>$12":                            "Burger $12",
 		"Tea&nbsp;&amp;  Toast<br>50&cent;":          "Tea & Toast\n50¢",
 	} {
 		if got := Text([]byte(page), 1000); got != want {

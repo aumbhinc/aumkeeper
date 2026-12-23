@@ -86,9 +86,25 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		{"sizes in a heading", "S L\nBurger $5 $8\nFries $3 $4", "Burger", "L", "8", "8.00"},
 		{"sizes in a heading, swapped", "S L\nBurger $5 $8\nFries $3 $4", "Burger", "L", "5", ""},
 		{"an extra's price", "Burger $9 add cheese $0.75 Fries $3", "Burger", "", "0.75", ""},
-		{"an offer", "Burger Save $2 now $9 Fries $3", "Burger", "", "9", ""},
+		{"an offer", "Burger Save $2 now $9 Fries $3", "Burger", "", "9", "9.00"},
+		{"an offer's saving", "Burger Save $2 now $9 Fries $3", "Burger", "", "2", ""},
+		{"a surcharge", "Burger +$1 bacon $9 Fries $3", "Burger", "", "1", ""},
+		{"a rating", "Burger 4.5 (120 reviews) $9 Fries $3", "Burger", "", "9", "9.00"},
+		{"a decimal size", "Burger 16.9 oz $2.49 Fries $3", "Burger", "", "16.9", ""},
+		{"a decimal size, right", "Burger 16.9 oz 2.49 Fries 3.00", "Burger", "", "2.49", "2.49"},
+		{"split cents", "Burger $4 99 Fries $3", "Burger", "", "4", ""},
+		{"spaced thousands", "Burger € 1 250 Fries € 3", "Burger", "", "1", ""},
+		{"price then size", "Burger $5 S $8 L Fries $3", "Burger", "S", "5", "5.00"},
+		{"price then size, shifted", "Burger $5 S $8 L Fries $3", "Burger", "S", "8", ""},
+		{"heading in its own order", "L S\nBurger $8 $5\nFries $4 $3", "Burger", "S", "5", "5.00"},
+		{"heading in its own order, swapped", "L S\nBurger $8 $5\nFries $4 $3", "Burger", "S", "8", ""},
+		{"delivery over", "Free delivery over $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "9", "9.00"},
+		{"delivery over, shifted", "Free delivery over $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "20", ""},
+		{"a heading with a price", "Dinner for $20\nBurger beef patty $9\nFries crisp $3", "Burger", "", "9", "9.00"},
+		{"unclear order", "$9 Burger $3 Fries $2 delivery", "Burger", "", "3", ""},
+		{"delivery on its own line", "$3 Burger\n$4 Fries\nDelivery $5", "Burger", "", "3", "3.00"},
 		{"three decimals", "Burger €1.250 Fries €3", "Burger", "", "1.25", ""},
-		{"delivery after the last", "$3 Burger $4 Fries Delivery $5", "Burger", "", "3", "3.00"},
+		{"delivery after the last", "$3 Burger $4 Fries Delivery $5", "Burger", "", "3", ""},
 		{"delivery after the last, shifted", "$3 Burger $4 Fries Delivery $5", "Burger", "", "4", ""},
 		{"Devanagari", "Burger रु. ४५० Fries रु. १५०", "Burger", "", "450", "450.00"},
 		{"rupees", "Burger Rs. 450 Fries Rs. 150", "Burger", "", "450", "450.00"},
@@ -127,6 +143,21 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		}
 		if c.want == "" && !strings.Contains(strings.Join(d.Notes, "|"), "Check the price") {
 			t.Errorf("%s: no note says so: %q", c.name, d.Notes)
+		}
+	}
+}
+
+// The currency is the one printed beside the prices, wherever it stands.
+func TestMenuCurrency(t *testing.T) {
+	for _, c := range []struct{ page, model, want string }{
+		{"Burger R$ 25.00", "R$", "R$"}, {"Burger R$25.00", "", "R$"}, {"Burger CA$ 25.00", "$", "CA$"},
+		{"Burger $25.00 CAD", "CAD", "CAD"}, {"Burger $25.00 CAD", "", "CAD"}, {"Burger 25.00 €", "", "€"}, {"Burger 25.00 €", "$", "€"},
+		{"Burger $25.00. All prices in CAD", "CAD", "CAD"}, {"Burger $25.00", "", "$"}, {"Burger $25.00", "USD", "USD"},
+		{"Burger $25.00 Tea €3.00", "$", "$ + €"}, {"Burger Rs. 25.00", "NPR", "NPR"}, {"Burger 25.00", "€", "€"}, {"Burger 25.00", "", ""},
+	} {
+		d := checkMenu(t, `{"currency":"`+c.model+`","items":[{"name":"Burger","category":"","price":"25.00","description":"","variants":[]}]}`, domain.MenuSource{Text: c.page})
+		if d.Currency != c.want || d.Items[0].Price != "25.00" {
+			t.Errorf("%q, model %q: currency %q, want %q; price %q", c.page, c.model, d.Currency, c.want, d.Items[0].Price)
 		}
 	}
 }
