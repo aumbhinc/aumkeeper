@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"aumkeeper/internal/httpsec"
 	"aumkeeper/internal/services"
 )
 
@@ -21,7 +22,10 @@ func NewOwnerClaimHandler(svc *services.OwnerClaimService, baseURL string, dev b
 	limit := NewRateLimiter(30, time.Minute) // in memory: no client IPs are persisted
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Never the path, which holds the token. Not no-referrer: under it
+		// browsers send "Origin: null" with the form, and one that sends no
+		// Sec-Fetch-Site is then refused as another site (#1357).
+		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		if svc == nil || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
 			http.NotFound(w, r)
@@ -41,7 +45,8 @@ func NewOwnerClaimHandler(svc *services.OwnerClaimService, baseURL string, dev b
 			claimPage(w, http.StatusOK, claimTmpl, map[string]any{"Name": name, "Token": token})
 			return
 		}
-		if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		// Also accepts browsers that send only Origin (Safari before 16.4, #1357).
+		if !httpsec.IsSameOrigin(r) {
 			http.Error(w, "Invalid request origin", http.StatusForbidden)
 			return
 		}

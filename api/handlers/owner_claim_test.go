@@ -170,7 +170,9 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 		t.Fatal("opening the link changed the workspace")
 	}
 	cross := httptest.NewRecorder()
-	e.mux.ServeHTTP(cross, httptest.NewRequest("POST", "/claim/"+token, nil))
+	evil := httptest.NewRequest("POST", "/claim/"+token, nil)
+	evil.Header.Set("Origin", "https://evil.test")
+	e.mux.ServeHTTP(cross, evil)
 	if cross.Code != http.StatusForbidden {
 		t.Fatalf("cross-site claim: %d, want 403", cross.Code)
 	}
@@ -211,6 +213,33 @@ func TestOwnerClaimSucceedsOnceAndPreservesData(t *testing.T) {
 		if w := prospectDo(e.mux, prospectAdmin, parts[0], parts[1], url.Values{"email": {uniqueEmail("x")}, "confirm": {"yes"}}); w.Code != http.StatusNotFound {
 			t.Errorf("%s after claim: %d, want 404", p, w.Code)
 		}
+	}
+}
+
+// Safari before 16.4 sends Origin and no Sec-Fetch-Site (#1357). The page's
+// Referrer-Policy matters too: under no-referrer the browser would send
+// "Origin: null", which is refused.
+func TestOwnerClaimWithOriginOnly(t *testing.T) {
+	e := newClaimEnv(t)
+	token, _ := e.invite(t, uniqueEmail("safari-owner"))
+	page := e.claim("GET", token)
+	if got := page.Header().Get("Referrer-Policy"); page.Code != http.StatusOK || got != "strict-origin" {
+		t.Fatalf("claim page: %d, Referrer-Policy %q, want strict-origin", page.Code, got)
+	}
+	post := func(origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "https://claim.example.test/claim/"+token, nil)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		e.mux.ServeHTTP(w, req)
+		return w
+	}
+	for _, origin := range []string{"https://evil.test", "https://shop.claim.example.test", "null"} {
+		if w := post(origin); w.Code != http.StatusForbidden || len(w.Header().Values("Set-Cookie")) != 0 {
+			t.Errorf("claim from Origin %q: %d, want 403 and no session", origin, w.Code)
+		}
+	}
+	if w := post("https://claim.example.test"); w.Code != http.StatusSeeOther || !strings.Contains(strings.Join(w.Header().Values("Set-Cookie"), ";"), SessionCookie) {
+		t.Fatalf("claim with Origin only: %d, want a redirect and a session", w.Code)
 	}
 }
 
