@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"aumkeeper/internal/domain"
 )
 
 // Categories group a package for the person reading it, in order.
@@ -42,6 +40,9 @@ func CategoryName(key string) string {
 
 // Departments a routine can belong to.
 var Departments = []string{"forecourt", "store", "kitchen", "maintenance", "management"}
+
+// Priorities, lowest first: the same four tasks use.
+var Priorities = []string{"low", "medium", "high", "critical"}
 
 // AnyoneOnShift is the assignee when no role is named.
 const AnyoneOnShift = "anyone on shift"
@@ -137,7 +138,7 @@ func (t Template) Validate() error {
 	if !slices.Contains(Departments, t.Department) {
 		add("department %q is not one of the list", t.Department)
 	}
-	if !slices.Contains(domain.TaskPriorities, t.Priority) {
+	if !slices.Contains(Priorities, t.Priority) {
 		add("priority %q is not low, medium, high or critical", t.Priority)
 	}
 	c, err := ParseCadence(t.Cadence)
