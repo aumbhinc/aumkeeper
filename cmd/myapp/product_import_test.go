@@ -74,7 +74,7 @@ func TestImportWorkbookThroughThePages(t *testing.T) {
 	// nothing is kept or added.
 	for src, want := range map[string]string{
 		"name,price,stock\nTea,2.99,7\nTV,$1,250.00,5\n":    "line 3 doesn&#39;t have the same number of values as the headings",
-		"name,price,stock\n\"Tea,2.99,7\nMug 12\",3.50,1\n": "joins several rows into one, starting at line 2",
+		"name,price,stock\n\"Tea,2.99,7\nMug 12\",3.50,1\n": "look joined into one, starting at line 2",
 		"name,price\n\"Old Time\" Soda,3\n":                 "is not closed properly",
 	} {
 		rec := upload(owner, "list.csv", []byte(src))
