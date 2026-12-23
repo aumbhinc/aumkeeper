@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -31,8 +32,8 @@ type GuestPickup struct {
 	// Caps limits how many online orders are placed per hour. The zero
 	// value places no limit.
 	Caps GuestOrderCaps
-	// Now is the submission time for the pickup hours check; zero means
-	// time.Now(). Tests freeze it.
+	// Now is the submission time for the pickup hours check and the order
+	// date; zero means time.Now(). Tests freeze it.
 	Now time.Time
 	// SlotStart is the pickup time the customer chose. Required when the
 	// store schedules pickup (#531), ignored otherwise.
@@ -190,8 +191,8 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	default:
 		return domain.Order{}, err
 	}
-	now := time.Now().UTC()
-	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: notes}
+	// The order is dated the store's calendar day, not the UTC one (#1313).
+	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: config.BusinessDate(at, StoreLocation(store)), Notes: notes}
 	for _, item := range g.Items {
 		o.Items = append(o.Items, domain.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity})
 	}
