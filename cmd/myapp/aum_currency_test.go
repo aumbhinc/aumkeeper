@@ -184,9 +184,6 @@ func TestAumAnswersInTheBusinessCurrency(t *testing.T) {
 		if code != 200 || r["kind"] != "sale_draft" || d["currency"] != "NPR" || d["total"] != 10000.0 {
 			t.Fatalf("%d %v", code, r)
 		}
-		if m := r["money"].(map[string]any); m["code"] != "NPR" || m["symbol"] != "Rs " {
-			t.Errorf("money %v", m)
-		}
 		path := "/assistant/drafts/" + itoa(int(d["id"].(float64))) + "/confirm"
 		// An approval of other figures is told today's total in rupees.
 		if code, r := np.post(path, `{"version":1,"quote":"old"}`); code != 409 || !strings.Contains(r["message"].(string), "The total is now Rs 100.00.") {
@@ -285,33 +282,30 @@ func TestAumAnswersInTheBusinessCurrency(t *testing.T) {
 	})
 }
 
-// The page writes amounts as the reply's currency says, and a cost typed
+// The command bar writes amounts in the page's currency, and a cost typed
 // with another currency's symbol is refused, not relabelled.
 func TestAssistantBarCurrencyInBrowser(t *testing.T) {
 	chrome := needChrome(t)
-	const profit = `{"kind":"profit_answer","message":"ok","profit":{"net_sales":12345650,"cost":100,"gross_profit":-12345550,"first_day":"2026-12-22","last_day":"2026-12-22","sales":1}`
-	const draft = `{"message":"Check","draft":{"supplier":"S","invoice_number":"1","subtotal":12345650,"lines":[{"description":"Tea","quantity":1,"pack_size":0,"unit_cost":650}]}`
-	money := map[string]string{
-		"npr":  `,"money":{"code":"NPR","symbol":"Rs ","decimals":2,"lakh":true}}`,
-		"usd":  `,"money":{"code":"USD","symbol":"$","decimals":2}}`,
-		"none": `}`,
-	}
+	const profit = `{"kind":"profit_answer","message":"ok","profit":{"net_sales":12345650,"cost":100,"gross_profit":-12345550,"first_day":"2026-12-22","last_day":"2026-12-22","sales":1}}`
+	const draft = `{"message":"Check","draft":{"supplier":"S","invoice_number":"1","subtotal":12345650,"lines":[{"description":"Tea","quantity":1,"pack_size":0,"unit_cost":650}]}}`
+	// As the page names it (#1334); a dollar business's page names none.
+	attrs := map[string]string{"npr": ` data-currency="NPR" data-currency-symbol="Rs " data-currency-decimals="2" data-currency-lakh`, "usd": ""}
 	mux := http.NewServeMux()
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("../../api/static"))))
 	var sent string
 	mux.HandleFunc("POST /ask/{cur}", func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		sent = string(raw)
-		jsonReply(200, profit+money[r.PathValue("cur")])(w, r)
+		jsonReply(200, profit)(w, r)
 	})
 	mux.HandleFunc("POST /photo/{cur}", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		jsonReply(200, draft+money[r.PathValue("cur")])(w, r)
+		jsonReply(200, draft)(w, r)
 	})
 	mux.HandleFunc("GET /page/{cur}", func(w http.ResponseWriter, r *http.Request) {
 		cur := r.PathValue("cur")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, `<!doctype html><title>t</title><section data-assistant data-endpoint="/ask/`+cur+`"><form><textarea></textarea>
+		_, _ = io.WriteString(w, `<!doctype html><html`+attrs[cur]+`><title>t</title><section data-assistant data-endpoint="/ask/`+cur+`"><form><textarea></textarea>
 			<button type="button" class="ak-photo" data-photo-endpoint="/photo/`+cur+`">Photo</button><input type="file" class="ak-photo-file">
 			<button class="ak-send">Send</button></form><div class="ak-result" tabindex="-1"></div></section><script src="/static/js/assistant.js"></script>`)
 	})
@@ -325,7 +319,6 @@ func TestAssistantBarCurrencyInBrowser(t *testing.T) {
 	for _, c := range []struct{ cur, sales, loss, own, line, foreign string }{
 		{"npr", "Rs 1,23,456.50", "-Rs 1,23,455.50", "Rs. 1,250.50", "unit cost Rs 1250.50", "$6.50"},
 		{"usd", "$123,456.50", "-$123,455.50", "$1,250.50", "unit cost $1250.50", "Rs 6.50"},
-		{"none", "123,456.50", "-123,455.50", "1250.50", "unit cost 1250.50", "$6.50"},
 	} {
 		const text = `document.querySelector(".ak-result").textContent`
 		run := func(js string) {
@@ -345,7 +338,6 @@ func TestAssistantBarCurrencyInBrowser(t *testing.T) {
 		if err := chromedp.Run(bctx, chromedp.Navigate(srv.URL+"/page/"+c.cur), chromedp.WaitVisible("textarea")); err != nil {
 			t.Fatal(err)
 		}
-		// A photo first, so its reply alone sets the currency.
 		run(`(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "i.png", {type: "image/png"}));
 			const f = document.querySelector(".ak-photo-file"); f.files = d.files; f.dispatchEvent(new Event("change")); })()`)
 		wait(`"Subtotal ` + c.sales + `"`)

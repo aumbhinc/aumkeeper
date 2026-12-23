@@ -17,7 +17,7 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 
 - **Every model request about a business says its country and currency** (`assistant.Business.Prompt`), and prompts name that currency where they ask for an amount. Outside the United States they also ask for no foreign prices, taxes, laws or benchmarks. The website helper has no business and is unchanged.
 - **The currency comes from the workspace:** the session for a command, and the database again before any tool runs (`Executor.dispatch`).
-- **Tool results carry a currency code,** and the command bar's replies carry `money` (code, symbol, decimals, lakh), so the page script holds no symbol of its own.
+- **Tool results carry a currency code.** The command bar writes amounts from `<html data-currency…>` (#1334), and in a photographed invoice's lines it refuses a cost typed with another currency's symbol.
 - **Another currency stops and asks.** The model reports the currency a command, invoice or price tag shows. `Business.foreignCurrency` checks that, and any symbol left on a photographed amount, in Go: anything other than the business's own gives a question and no draft or price. A document that shows no currency counts as the business's.
 - **What AumKeeper pays for AI stays in US dollars** (#1343).
 

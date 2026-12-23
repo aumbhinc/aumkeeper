@@ -35,7 +35,6 @@ type InvoicePhotoReply struct {
 	Draft   *assistant.InvoicePhotoDraft `json:"draft,omitempty"`
 	Retake  bool                         `json:"retake,omitempty"`
 	Retry   bool                         `json:"retry,omitempty"`
-	Money   *moneyFormat                 `json:"money,omitempty"` // how to write the draft's amounts
 }
 
 // canEnterInvoices: owners and admins of a workspace, signed in as
@@ -78,8 +77,7 @@ func InvoicePhotoHandler(read func(context.Context, domain.ProductImage) (assist
 		var ask *assistant.CurrencyQuestion
 		switch {
 		case err == nil:
-			money := moneyOf(acct)
-			writeJSON(w, http.StatusOK, InvoicePhotoReply{Message: msgPhotoRead, Draft: &draft, Money: &money})
+			writeJSON(w, http.StatusOK, InvoicePhotoReply{Message: msgPhotoRead, Draft: &draft})
 		case errors.As(err, &ask):
 			// In another currency: ask the owner, draft nothing (#1342).
 			writeJSON(w, http.StatusUnprocessableEntity, InvoicePhotoReply{Message: ask.Message})
