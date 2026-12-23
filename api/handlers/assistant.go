@@ -13,6 +13,7 @@ import (
 
 	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/aum"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/services"
 )
@@ -41,6 +42,27 @@ type assistantReply struct {
 	// Execution is the durable record of saving the draft, when it was
 	// saved through the executor.
 	Execution *aum.Result `json:"execution,omitempty"`
+	// Money is how to write the amounts in this reply (#1342).
+	Money moneyFormat `json:"money"`
+}
+
+// moneyFormat tells the page how the business's currency is written
+// (internal/currency), so the page holds no symbol of its own.
+type moneyFormat struct {
+	Code     string `json:"code"`
+	Symbol   string `json:"symbol"`
+	Decimals int    `json:"decimals"`
+	Lakh     bool   `json:"lakh,omitempty"`
+}
+
+func moneyOf(acct domain.Account) moneyFormat {
+	c := currency.For(acct.Workspace.Currency)
+	return moneyFormat{Code: c.Code, Symbol: c.Symbol, Decimals: c.Decimals, Lakh: c.Lakh}
+}
+
+// businessOf is the session business's country and currency for Aum.
+func businessOf(acct domain.Account) assistant.Business {
+	return assistant.Business{Country: acct.Workspace.Country, Currency: acct.Workspace.Currency}
 }
 
 // NewAssistantHandler returns the command handler.
@@ -77,7 +99,7 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role}
+	actor := assistant.Actor{WorkspaceID: acct.Workspace.ID, UserID: acct.User.ID, Role: acct.Role, Business: businessOf(acct)}
 	route := h.Router.Route
 	if h.Exec != nil {
 		// Invoice and profit answers come back as a tool call, so they run
@@ -89,7 +111,7 @@ func (h *AssistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if res.Kind == assistant.KindDenied {
 		status = http.StatusForbidden
 	}
-	reply := assistantReply{Result: res}
+	reply := assistantReply{Result: res, Money: moneyOf(acct)}
 	if res.Call != nil && h.Exec != nil {
 		h.runCommandTool(r, actor, res.Call, &reply)
 		if reply.Kind == assistant.KindDenied {
@@ -244,7 +266,7 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 	ws, ctx := acct.Workspace.ID, r.Context()
 	if r.Method == http.MethodGet {
 		pv, err := h.Drafts.Preview(ctx, ws, id)
-		h.draftReply(w, ws, id, pv, err)
+		h.draftReply(w, acct, id, pv, err)
 		return
 	}
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
@@ -276,10 +298,11 @@ func (h *AssistantHandler) ServeDraft(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.draftReply(w, ws, id, pv, err)
+	h.draftReply(w, acct, id, pv, err)
 }
 
-func (h *AssistantHandler) draftReply(w http.ResponseWriter, ws, id int, pv services.SalePreview, err error) {
+func (h *AssistantHandler) draftReply(w http.ResponseWriter, acct domain.Account, id int, pv services.SalePreview, err error) {
+	ws, money := acct.Workspace.ID, moneyOf(acct)
 	var de *services.DraftError
 	switch {
 	case err == nil:
@@ -290,9 +313,9 @@ func (h *AssistantHandler) draftReply(w http.ResponseWriter, ws, id int, pv serv
 		case "cancelled":
 			msg = "Draft cancelled. Nothing was recorded."
 		}
-		writeJSON(w, http.StatusOK, assistantReply{Result: assistant.Result{Kind: assistant.KindSaleDraft, Message: msg}, Draft: &pv})
+		writeJSON(w, http.StatusOK, assistantReply{Result: assistant.Result{Kind: assistant.KindSaleDraft, Message: msg}, Draft: &pv, Money: money})
 	case errors.As(err, &de):
-		reply := assistantReply{Result: assistant.Result{Kind: assistant.KindError, Message: de.Message}}
+		reply := assistantReply{Result: assistant.Result{Kind: assistant.KindError, Message: de.Message}, Money: money}
 		status := http.StatusUnprocessableEntity
 		if de.Stale {
 			status = http.StatusConflict
@@ -305,7 +328,7 @@ func (h *AssistantHandler) draftReply(w http.ResponseWriter, ws, id int, pv serv
 	default:
 		log.Printf("⚠️ assistant draft %d (workspace %d): %v", id, ws, err)
 		writeJSON(w, http.StatusServiceUnavailable, assistantReply{Result: assistant.Result{Kind: assistant.KindError, Retry: true,
-			Message: "That didn't go through. Nothing was recorded twice; try again."}})
+			Message: "That didn't go through. Nothing was recorded twice; try again."}, Money: money})
 	}
 }
 

@@ -71,7 +71,7 @@ const phonePhotoAnswers = `window.__photo = [
       { description: "Coffee beans", quantity: 12, pack_size: 6, unit_cost: 650, line_total: 7800, uncertain: ["unit_cost"] },
       { description: "Paper cups", quantity: 5, pack_size: 0, unit_cost: 1200, line_total: 6000, uncertain: [] },
       { description: "Oat milk", quantity: 3, pack_size: 0, unit_cost: 450, line_total: 1350, uncertain: [] }
-    ] } } }
+    ] }, money: { code: "USD", symbol: "$", decimals: 2 } } }
 ]; true`
 
 // phoneRecognition builds the init script that stands in for the browser's

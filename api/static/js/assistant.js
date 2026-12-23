@@ -2,6 +2,9 @@
 // Server answers are rendered with textContent only, never as HTML.
 (function () {
   "use strict";
+  // How the business's currency is written (#1342), from the last reply that
+  // carried amounts: { code, symbol, decimals, lakh }.
+  var money = null;
   document.querySelectorAll("[data-assistant]").forEach(setup);
   // Public pages: the Ask button opens the helper's dialog.
   document.querySelectorAll("[data-ak-open]").forEach(function (b) {
@@ -107,6 +110,7 @@
           return { message: "No connection, or it took too long. Nothing was changed; try again.", retry: true, retake: true };
         }).then(function (r) {
           clear();
+          if (r.money) money = r.money;
           if (r.draft) review(r, url);
           else failed(r, f, url);
         }).finally(function () {
@@ -175,8 +179,8 @@
             desc: cell(tr, n + "item", "text", l.description, u.indexOf("description") >= 0),
             qty: cell(tr, n + "quantity", "number", l.quantity || "", u.indexOf("quantity") >= 0),
             pack: cell(tr, n + "units per case", "number", l.pack_size || "", u.indexOf("pack_size") >= 0),
-            cost: cell(tr, n + "unit cost", "text", dollars(l.unit_cost), u.indexOf("unit_cost") >= 0),
-            total: cell(tr, n + "line total", "text", dollars(l.line_total), u.indexOf("line_total") >= 0)
+            cost: cell(tr, n + "unit cost", "text", plain(l.unit_cost), u.indexOf("unit_cost") >= 0),
+            total: cell(tr, n + "line total", "text", plain(l.line_total), u.indexOf("line_total") >= 0)
           });
           tbody.appendChild(tr);
         });
@@ -185,8 +189,8 @@
         scroll.appendChild(table);
         form.appendChild(scroll);
         var totals = [];
-        if (d.subtotal != null) totals.push("Subtotal " + usd(d.subtotal));
-        if (d.total != null) totals.push("Total " + usd(d.total));
+        if (d.subtotal != null) totals.push("Subtotal " + cash(d.subtotal));
+        if (d.total != null) totals.push("Total " + cash(d.total));
         if (totals.length) form.appendChild(p("Printed: " + totals.join(" · "), unsure.indexOf("subtotal") >= 0 || unsure.indexOf("total") >= 0 ? "ak-note ak-uncertain-text" : "ak-note"));
         var msg = p("", "ak-missing");
         msg.hidden = true;
@@ -206,14 +210,14 @@
           rows.forEach(function (row, i) {
             var desc = row.desc.value.trim();
             var qty = parseInt(row.qty.value, 10);
-            var cost = row.cost.value.replace(/[$,\s]/g, "");
+            var cost = typedCost(row.cost.value);
             if (!desc && !row.qty.value && !cost) return; // cleared line
             if (!desc || !(qty > 0) || !/^\d+(\.\d{1,2})?$/.test(cost)) {
               if (!bad) bad = "Line " + (i + 1) + " needs an item, a quantity and a unit cost like 6.50.";
               return;
             }
             var pack = parseInt(row.pack.value, 10);
-            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost $" + cost);
+            lines.push(desc + (pack > 0 ? " (case of " + pack + ")" : "") + " | qty " + qty + " | unit cost " + (money ? money.symbol : "") + cost);
           });
           if (!bad && !lines.length) bad = "Add at least one line.";
           msg.hidden = !bad;
@@ -254,7 +258,7 @@
         return i;
       }
 
-      function dollars(cents) {
+      function plain(cents) {
         return cents == null ? "" : (cents / 100).toFixed(2);
       }
     }
@@ -347,6 +351,7 @@
 
     function show(r) {
       clear();
+      if (r.money) money = r.money;
       var bad = r.kind === "error" || r.kind === "denied";
       out.classList.toggle("ak-bad", bad);
       out.appendChild(p(r.message || "", "ak-msg"));
@@ -367,9 +372,9 @@
 
     function profit(q) {
       var grid = el("div", "ak-figures");
-      grid.appendChild(figure("Net sales", usd(q.net_sales)));
-      grid.appendChild(figure("Cost of goods", q.gross_profit == null ? "Incomplete" : usd(q.cost)));
-      grid.appendChild(figure("Gross profit", q.gross_profit == null ? "Not available" : usd(q.gross_profit)));
+      grid.appendChild(figure("Net sales", cash(q.net_sales)));
+      grid.appendChild(figure("Cost of goods", q.gross_profit == null ? "Incomplete" : cash(q.cost)));
+      grid.appendChild(figure("Gross profit", q.gross_profit == null ? "Not available" : cash(q.gross_profit)));
       grid.appendChild(figure("Margin", q.margin == null ? "—" : q.margin.toFixed(1) + "%"));
       out.appendChild(grid);
       out.appendChild(p(range(q), "ak-note"));
@@ -410,7 +415,7 @@
       d.lines.forEach(function (l, i) {
         var li = el("li", "ak-line");
         var name = el("span", "ak-line-name");
-        name.textContent = l.name + " · " + usd(l.unit) + " each";
+        name.textContent = l.name + " · " + cash(l.unit) + " each";
         var stockNote = el("span", "ak-note");
         stockNote.textContent = "Stock " + l.stock_before + " → " + l.stock_after;
         name.appendChild(document.createElement("br"));
@@ -426,7 +431,7 @@
         lab.appendChild(hid);
         lab.appendChild(q);
         var net = el("span", "num");
-        net.textContent = usd(l.net);
+        net.textContent = cash(l.net);
         li.appendChild(name);
         li.appendChild(lab);
         li.appendChild(net);
@@ -452,16 +457,16 @@
       form.appendChild(pay);
 
       var totals = el("ul", "ak-lines ak-totals");
-      totals.appendChild(row("Subtotal", usd(d.subtotal)));
-      if (d.tax) totals.appendChild(row("Sales tax", usd(d.tax)));
-      totals.appendChild(row("Total", usd(d.total)));
+      totals.appendChild(row("Subtotal", cash(d.subtotal)));
+      if (d.tax) totals.appendChild(row("Sales tax", cash(d.tax)));
+      totals.appendChild(row("Total", cash(d.total)));
       form.appendChild(totals);
       (d.missing || []).forEach(function (m) { form.appendChild(p(m, "ak-missing")); });
 
       var acts = el("div", "ak-actions");
       var update = button("Update totals", "ak-btn");
       update.hidden = true;
-      var confirm = button("Record sale · " + usd(d.total), "ak-btn ak-send");
+      var confirm = button("Record sale · " + cash(d.total), "ak-btn ak-send");
       confirm.disabled = !d.can_confirm;
       var cancel = button("Cancel draft", "ak-btn");
       acts.appendChild(update);
@@ -532,7 +537,7 @@
         var desc = el("span");
         desc.textContent = l.description;
         var cost = el("span", "num");
-        cost.textContent = l.quantity + " × " + usd(Math.round(l.unit_cost * 100)) + (l.units_per_case > 1 ? " per case of " + l.units_per_case : "");
+        cost.textContent = l.quantity + " × " + cash(Math.round(l.unit_cost * 100)) + (l.units_per_case > 1 ? " per case of " + l.units_per_case : "");
         head.appendChild(desc);
         head.appendChild(cost);
         li.appendChild(head);
@@ -554,8 +559,8 @@
 
     // unitCost shows a cost per single unit: cents, or up to four decimals
     // when a case does not divide evenly.
-    function unitCost(dollars) {
-      return dollars.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    function unitCost(value) {
+      return amount(value, 4);
     }
 
     function links(list) {
@@ -663,7 +668,27 @@
     li.appendChild(b);
     return li;
   }
-  function usd(cents) {
-    return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  // cash writes an amount held in hundredths in the business's currency.
+  function cash(cents) {
+    return amount(cents / 100);
+  }
+  // amount writes a value as the server's internal/currency does. Without a
+  // currency from the server it is a bare number, never dollars.
+  function amount(value, maxPlaces) {
+    var m = money || { symbol: "", decimals: 2 };
+    var digits = Math.abs(value).toLocaleString(m.lakh ? "en-IN" : "en-US",
+      { minimumFractionDigits: m.decimals, maximumFractionDigits: Math.max(m.decimals, maxPlaces || 0) });
+    return (value < 0 && /[1-9]/.test(digits) ? "-" : "") + m.symbol + digits;
+  }
+  // typedCost takes commas, spaces and the business's own symbol off a cost.
+  // Another currency's symbol stays, so the line is refused, not relabelled.
+  function typedCost(text) {
+    var cost = text.replace(/[,\s]/g, "");
+    var symbol = money ? money.symbol.trim() : "";
+    if (symbol && cost.toLowerCase().indexOf(symbol.toLowerCase()) === 0) {
+      cost = cost.slice(symbol.length);
+      if (symbol !== "$") cost = cost.replace(/^\./, "");
+    }
+    return cost;
   }
 })();
