@@ -162,8 +162,8 @@ func TestAddStaffWithOnlyAName(t *testing.T) {
 		t.Errorf("own records: %+v %v", team.Mine, err)
 	}
 
-	// A login never matches a record with no email.
-	if _, _, _, err := repository.NewMyDayRepository(repos).StaffForUser(ctx, owner.Workspace.ID, owner.User.ID, ""); err == nil {
+	// A login that isn't linked never matches a record with no email.
+	if _, _, _, err := repository.NewMyDayRepository(repos).StaffForUser(ctx, owner.Workspace.ID, other.User.ID, ""); err == nil {
 		t.Error("a blank email matched a staff record")
 	}
 }
