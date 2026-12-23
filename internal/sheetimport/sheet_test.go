@@ -1,0 +1,92 @@
+package sheetimport
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+)
+
+func workbook(t *testing.T, parts map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, body := range parts {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func show(rows []Row) string {
+	var out []string
+	for _, r := range rows {
+		out = append(out, fmt.Sprintf("%d:%q", r.Line, r.Cells))
+	}
+	return strings.Join(out, " ")
+}
+
+// A workbook with a hidden first sheet, rich text, a phonetic guide, a
+// formula, an error, a skipped cell and Excel's floating-point noise.
+func TestReadWorkbook(t *testing.T) {
+	src := workbook(t, map[string]string{
+		"xl/workbook.xml": `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
+			<sheet name="Lists" sheetId="1" state="hidden" r:id="rId1"/><sheet name="Items" sheetId="2" r:id="rId2"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>`,
+		"xl/sharedStrings.xml":       `<sst><si><t>Name</t></si><si><r><t>Green </t></r><r><t>tea</t></r><rPh><t>no</t></rPh></si></sst>`,
+		"xl/worksheets/sheet1.xml":   `<worksheet><sheetData><row r="1"><c r="A1"><v>9</v></c></row></sheetData></worksheet>`,
+		"xl/worksheets/sheet2.xml": `<worksheet><sheetData><row r="3"><c r="A3" t="s"><v>0</v></c><c r="C3" t="inlineStr"><is><t>Price</t></is></c></row>
+			<row r="4"><c r="A4" t="s"><v>1</v></c><c r="B4"><f>1+1</f><v>123456789012</v></c><c r="C4"><v>12.499999999999998</v></c><c r="D4" t="e"><v>#N/A</v></c></row><row r="5"/></sheetData></worksheet>`,
+	})
+	rows, err := Read(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := show(rows), `3:["Name" "" "Price"] 4:["Green tea" "123456789012" "12.5"]`; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// Small files that unpack to far more than they hold are refused.
+func TestReadRefusesWorkbookBombs(t *testing.T) {
+	long := strings.Repeat("a", 1<<20)
+	for name, parts := range map[string]map[string]string{
+		"one text in many cells": {
+			"xl/sharedStrings.xml":     "<sst><si><t>" + long + "</t></si></sst>",
+			"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat(`<row><c t="s"><v>0</v></c></row>`, 100) + "</sheetData></worksheet>",
+		},
+		"many texts": {
+			"xl/sharedStrings.xml":     "<sst>" + strings.Repeat("<si><t>"+long+"</t></si>", 40) + "</sst>",
+			"xl/worksheets/sheet1.xml": "<worksheet/>",
+		},
+		"too many rows": {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, MaxRows+1) + "</sheetData></worksheet>"},
+	} {
+		if _, err := Read(workbook(t, parts)); !errors.Is(err, ErrUnreadable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestReadUTF16(t *testing.T) {
+	rows, err := Read([]byte("\xff\xfeN\x00a\x00m\x00e\x00\t\x00Q\x00\n\x00T\x00e\x00a\x00\t\x002\x00\n\x00"))
+	if err != nil || len(rows) != 2 || rows[1].Cells[0] != "Tea" || rows[1].Cells[1] != "2" {
+		t.Fatalf("%s %v", show(rows), err)
+	}
+}
+
+func TestCappedReader(t *testing.T) {
+	if _, err := io.ReadAll(&cappedReader{strings.NewReader("12345"), 4}); !errors.Is(err, ErrUnreadable) {
+		t.Fatalf("read past the limit: %v", err)
+	}
+}

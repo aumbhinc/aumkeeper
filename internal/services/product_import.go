@@ -1,0 +1,367 @@
+package services
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/sheetimport"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+const (
+	// MaxUploadBytes is the largest product file accepted.
+	MaxUploadBytes = 10 << 20
+	// MaxUploadRows is the most products one file may hold.
+	MaxUploadRows = 10_000
+
+	importBatch       = 100 // rows added between saves of progress
+	undoBatch         = 200
+	maxImportAttempts = 5 // turns without progress before it stops
+)
+
+// ProductImports takes a product file from upload, through the owner's
+// check, to products added in the background (#627).
+type ProductImports struct {
+	repo     *repository.ProductImportRepository
+	products *ProductService
+	// reading limits how many files this machine reads at once: a large
+	// workbook takes seconds and tens of megabytes.
+	reading chan struct{}
+}
+
+func NewProductImports(repo *repository.ProductImportRepository, products *ProductService) *ProductImports {
+	return &ProductImports{repo: repo, products: products, reading: make(chan struct{}, 2)}
+}
+
+// ImportReview is what the page shows before anything is added.
+type ImportReview struct {
+	ImportPreview
+	Columns []ImportColumn
+	Mapping ImportMapping
+	// NeedsName: no column gives the product's name yet.
+	NeedsName bool
+	// What the products to add bring in.
+	Units int
+	Value float64 // at cost
+}
+
+func (s *ProductImports) readSlot(ctx context.Context) (func(), error) {
+	select {
+	case s.reading <- struct{}{}:
+		return func() { <-s.reading }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Upload reads a file and keeps its rows for the owner to check. Errors the
+// owner can act on wrap ErrImportFile.
+func (s *ProductImports) Upload(ctx context.Context, workspaceID int, by domain.User, fileName string, src []byte) (int64, error) {
+	if workspaceID <= 0 {
+		return 0, ErrNoWorkspace
+	}
+	if len(src) > MaxUploadBytes {
+		return 0, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
+	}
+	done, err := s.readSlot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	rows, err := sheetimport.Read(src)
+	if errors.Is(err, sheetimport.ErrUnreadable) {
+		return 0, fmt.Errorf("%w: %s", ErrImportFile, strings.TrimPrefix(err.Error(), sheetimport.ErrUnreadable.Error()+": "))
+	}
+	if err != nil {
+		return 0, err
+	}
+	stored, err := packRows(rows)
+	if err != nil {
+		return 0, err
+	}
+	fileName, _ = cutRunes(strings.ToValidUTF8(strings.Join(strings.Fields(fileName), " "), ""), 200)
+	return s.repo.Add(ctx, domain.ProductImport{WorkspaceID: workspaceID, User: by, FileName: fileName, File: stored})
+}
+
+func packRows(rows []sheetimport.Row) ([]byte, error) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	if err := json.NewEncoder(z).Encode(rows); err != nil {
+		return nil, err
+	}
+	if err := z.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func unpackRows(stored []byte) ([]sheetimport.Row, error) {
+	z, err := gzip.NewReader(bytes.NewReader(stored))
+	if err != nil {
+		return nil, fmt.Errorf("read stored import: %w", err)
+	}
+	var rows []sheetimport.Row
+	if err := json.NewDecoder(z).Decode(&rows); err != nil {
+		return nil, fmt.Errorf("read stored import: %w", err)
+	}
+	return rows, nil
+}
+
+// Get returns one of the business's imports, or repository.ErrNotFound.
+func (s *ProductImports) Get(ctx context.Context, workspaceID int, id int64) (domain.ProductImport, error) {
+	return s.repo.Get(ctx, workspaceID, id)
+}
+
+// Recent lists the business's latest imports.
+func (s *ProductImports) Recent(ctx context.Context, workspaceID int) ([]domain.ProductImport, error) {
+	return s.repo.Recent(ctx, workspaceID, 20)
+}
+
+// Problems lists the rows that were not added, up to limit.
+func (s *ProductImports) Problems(ctx context.Context, workspaceID int, id int64, limit int) ([]domain.ProductImportRow, error) {
+	return s.repo.Rows(ctx, workspaceID, id, limit, domain.ImportRowFailed, domain.ImportRowSkipped)
+}
+
+// Review works out what a draft would do. It changes nothing.
+func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
+	done, err := s.readSlot(ctx)
+	if err != nil {
+		return ImportReview{}, err
+	}
+	defer done()
+	return s.review(ctx, i)
+}
+
+func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
+	rows, err := unpackRows(i.File)
+	if err != nil {
+		return ImportReview{}, err
+	}
+	var m ImportMapping
+	if err := json.Unmarshal(i.Mapping, &m); err != nil {
+		return ImportReview{}, fmt.Errorf("read import columns: %w", err)
+	}
+	read, ok := readImport(rows, m)
+	out := ImportReview{Columns: read.columns, Mapping: read.mapping, NeedsName: !ok}
+	if !ok {
+		return out, nil
+	}
+	if len(read.table.body) > MaxUploadRows {
+		return out, fmt.Errorf("%w: it has more than 10,000 products. Split it into smaller files", ErrImportFile)
+	}
+	if out.ImportPreview, err = s.products.planTable(ctx, i.WorkspaceID, read.table); err != nil {
+		return out, err
+	}
+	for _, r := range out.Rows {
+		if r.Outcome == ImportCreate {
+			out.Units += r.product.StockQuantity
+			out.Value += float64(r.product.StockQuantity) * r.product.Cost
+		}
+	}
+	return out, nil
+}
+
+// SetColumns saves the owner's choice of columns for a draft.
+func (s *ProductImports) SetColumns(ctx context.Context, workspaceID int, id int64, m ImportMapping) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return s.repo.SetMapping(ctx, workspaceID, id, b)
+}
+
+// Start has the products of a draft, as shown at revision, added in the
+// background, or continues an import that stopped.
+func (s *ProductImports) Start(ctx context.Context, workspaceID int, id int64, revision int) error {
+	return s.repo.Start(ctx, workspaceID, id, revision)
+}
+
+// Undo has an import's untouched products deleted in the background.
+func (s *ProductImports) Undo(ctx context.Context, workspaceID int, id int64) error {
+	return s.repo.Undo(ctx, workspaceID, id)
+}
+
+// Run works on approved imports until ctx ends. Every machine runs it; an
+// import is worked on by one at a time and continues on another if that one
+// stops.
+func (s *ProductImports) Run(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var cleaned time.Time
+	for {
+		for ctx.Err() == nil {
+			worked, err := s.Work(ctx)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("❌ product import: %v", err)
+			}
+			if !worked {
+				break
+			}
+		}
+		if time.Since(cleaned) > time.Hour {
+			cleaned = time.Now()
+			if err := s.repo.DropOldDrafts(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("❌ product import drafts: %v", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Work takes one waiting import as far as it goes. worked is false when
+// there was none.
+func (s *ProductImports) Work(ctx context.Context) (worked bool, err error) {
+	i, err := s.repo.Claim(ctx, rand.Text())
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	done := domain.ImportDone
+	if i.Status == domain.ImportUndoing {
+		done = domain.ImportUndone
+		err = s.undo(ctx, i)
+	} else {
+		err = s.add(ctx, &i)
+	}
+	if err == nil {
+		return true, s.repo.Finish(ctx, i, done)
+	}
+	if errors.Is(err, repository.ErrImportLeaseLost) {
+		return true, err
+	}
+	err = fmt.Errorf("import %d, attempt %d: %w", i.ID, i.Attempts, err)
+	// The app may be stopping, so ctx may be over: hand the import back
+	// regardless, for another machine to continue at once.
+	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	switch {
+	case ctx.Err() != nil:
+		return true, errors.Join(err, s.repo.Release(end, i, 0))
+	case i.Attempts >= maxImportAttempts:
+		if i.Status == domain.ImportUndoing {
+			// Back to finished, so the owner can ask for the undo again.
+			return true, errors.Join(err, s.repo.Finish(end, i, domain.ImportDone))
+		}
+		return true, errors.Join(err, s.repo.Finish(end, i, domain.ImportFailed))
+	}
+	return true, errors.Join(err, s.repo.Release(end, i, time.Duration(i.Attempts)*10*time.Second))
+}
+
+// add creates the import's products. Each row has its own one-time key, so
+// a row whose product was saved just before a crash is not added again.
+func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error {
+	plan, err := s.Review(ctx, *i)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.SetTotal(ctx, *i, len(plan.Rows)); err != nil {
+		return err
+	}
+	recorded, err := s.repo.DonePositions(ctx, *i)
+	if err != nil {
+		return err
+	}
+	for from := 0; from < len(plan.Rows); from += importBatch {
+		to := min(from+importBatch, len(plan.Rows))
+		var keys []string
+		for n := from; n < to; n++ {
+			if !recorded[n] {
+				keys = append(keys, importRowKey(i.ID, n))
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		made, err := s.products.repo.ByRequestKeys(ctx, i.WorkspaceID, keys)
+		if err != nil {
+			return err
+		}
+		var batch []domain.ProductImportRow
+		for n := from; n < to; n++ {
+			if recorded[n] {
+				continue
+			}
+			row, err := s.addRow(ctx, *i, n, plan.Rows[n], made)
+			if err != nil {
+				return err
+			}
+			batch = append(batch, row)
+		}
+		if err := s.repo.SaveRows(ctx, *i, batch); err != nil {
+			return err
+		}
+		i.Attempts = 1 // it moved on, so earlier failures no longer count
+	}
+	return nil
+}
+
+func importRowKey(id int64, position int) string {
+	return fmt.Sprintf("import-%d-%d", id, position)
+}
+
+func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, position int, r ImportRow, made map[string]int) (domain.ProductImportRow, error) {
+	out := domain.ProductImportRow{Position: position, Line: r.Line, Reason: r.Reason}
+	out.Name, _ = cutRunes(r.Name, 200)
+	out.SKU, _ = cutRunes(r.SKU, 64)
+	key := importRowKey(i.ID, position)
+	if id, ok := made[key]; ok {
+		out.Outcome, out.Reason, out.ProductID = domain.ImportRowCreated, "", id
+		return out, nil
+	}
+	switch r.Outcome {
+	case ImportSkip:
+		out.Outcome = domain.ImportRowSkipped
+		return out, nil
+	case ImportError:
+		out.Outcome = domain.ImportRowFailed
+		return out, nil
+	}
+	p := r.product
+	p.RequestKey = key
+	created, err := s.products.CreateProductAs(ctx, p, i.User)
+	var taken *CodeTakenError
+	var invalid ProductErrors
+	var pgErr *pgconn.PgError
+	switch {
+	case err == nil:
+		out.Outcome, out.SKU, out.ProductID = domain.ImportRowCreated, created.SKU, created.ID
+	case errors.As(err, &taken):
+		out.Outcome, out.Reason = domain.ImportRowSkipped, taken.Error()+" Existing products are not changed."
+	case errors.As(err, &invalid):
+		out.Outcome, out.Reason = domain.ImportRowFailed, invalid.Error()
+	case errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")):
+		// The database refuses this row's values. It would every time, so
+		// the rest of the file goes on without it.
+		log.Printf("❌ import %d line %d: %v", i.ID, r.Line, err)
+		out.Outcome, out.Reason = domain.ImportRowFailed, "This row could not be saved. Check its values."
+	default:
+		return out, err // the database is away: try again later
+	}
+	return out, nil
+}
+
+func (s *ProductImports) undo(ctx context.Context, i domain.ProductImport) error {
+	for {
+		n, err := s.repo.UndoBatch(ctx, i, undoBatch)
+		if err != nil || n == 0 {
+			return err
+		}
+	}
+}

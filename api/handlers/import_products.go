@@ -17,6 +17,10 @@ import (
 type ImportProductsHandler struct {
 	Renderer *render.Renderer
 	Service  *services.ProductService
+	// Imports keeps uploaded files and adds their products in the
+	// background (#627). nil (no database) leaves the one-request import,
+	// whose commit also serves previews opened before a deploy.
+	Imports *services.ProductImports
 }
 
 func NewImportProductsHandler(r *render.Renderer, s *services.ProductService) *ImportProductsHandler {
@@ -45,6 +49,12 @@ func importsMenu(r *http.Request) bool {
 	return ok && acct.Workspace != nil && acct.Workspace.Industry == services.IndustryRestaurant
 }
 
+// WithImports turns on background imports.
+func (h *ImportProductsHandler) WithImports(s *services.ProductImports) *ImportProductsHandler {
+	h.Imports = s
+	return h
+}
+
 func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// An import sets prices, costs and status, which only owners and
@@ -69,7 +79,11 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 			h.show(w, http.StatusOK, v)
 			return
 		}
-		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r)})
+		h.show(w, http.StatusOK, render.ImportProductsView{Stage: "form", Menu: importsMenu(r), Recent: h.recent(r)})
+	case h.Imports != nil && r.URL.Path == "/products/import" && r.Method == http.MethodPost:
+		h.upload(w, r)
+	case h.Imports != nil && importPath.MatchString(r.URL.Path):
+		h.file(w, r)
 	case r.URL.Path == "/products/import" && r.Method == http.MethodPost:
 		h.preview(w, r)
 	case r.URL.Path == "/products/import/commit" && r.Method == http.MethodPost:
@@ -81,6 +95,7 @@ func (h *ImportProductsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 }
 
 func (h *ImportProductsHandler) show(w http.ResponseWriter, status int, v render.ImportProductsView) {
+	v.Files = h.Imports != nil
 	if h.Renderer == nil {
 		http.Error(w, "Import is unavailable right now.", http.StatusServiceUnavailable)
 		return

@@ -94,6 +94,8 @@ type RenderData struct {
 	BusinessPlan *BusinessPlanView
 	// ImportProducts is the spreadsheet product import (/products/import).
 	ImportProducts ImportProductsView
+	// ImportFile is one uploaded product file (/products/import/{id}).
+	ImportFile ImportFileView
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).

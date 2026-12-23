@@ -1,0 +1,401 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/repository"
+	"aumkeeper/internal/sheetimport"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func reading(t *testing.T, src string, m ImportMapping) (importReading, bool) {
+	t.Helper()
+	rows, err := sheetimport.Read([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readImport(rows, m)
+}
+
+func (r importReading) cell(row int, field string) string {
+	return r.table.body[row][r.table.cols[field]]
+}
+
+// A register's workbook: titles above the headings, its own column names,
+// barcodes that lost their first zero, stock below zero.
+func TestReadRegisterWorkbook(t *testing.T) {
+	src, err := os.ReadFile("testdata/import/register_items.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := reading(t, string(src), ImportMapping{})
+	if !ok {
+		t.Fatalf("no product name found: %+v", r.mapping)
+	}
+	want := map[string]string{"name": "Cola 20 oz", "sku": "1001", "barcode": "012000001291", "category": "Drinks", "price": "2.29", "cost": "1.1", "stock": "48", "specifications": "Supplier: River Bottling"}
+	for f, v := range want {
+		if got := r.cell(0, f); got != v {
+			t.Errorf("%s = %q, want %q", f, got, v)
+		}
+	}
+	if r.table.lines[0] != 5 {
+		t.Errorf("first product is on row %d of the sheet, want 5", r.table.lines[0])
+	}
+	if got := r.cell(1, "stock"); got != "0" {
+		t.Errorf("stock of -3 = %q, want 0", got)
+	}
+	if notes := strings.Join(r.table.notes, "|"); !strings.Contains(notes, "below zero") || !strings.Contains(notes, "lost the zeros") {
+		t.Errorf("changes to figures are not said: %q", notes)
+	}
+	if ig := strings.Join(r.table.ignored, ","); ig != "Case Cost,Tax" {
+		t.Errorf("ignored %q; a case's cost must never be read as one unit's", ig)
+	}
+}
+
+func TestReadImportRecognisesAndRepairs(t *testing.T) {
+	one := func(head, row string) importReading {
+		t.Helper()
+		r, ok := reading(t, head+"\n"+row+"\n", ImportMapping{})
+		if !ok {
+			t.Fatalf("%s: no name", head)
+		}
+		return r
+	}
+	for _, c := range []struct{ head, row, field, want string }{
+		{"Product_Name *,Sell Price (USD)", "Tea,$1,250.00", "price", "1"}, // unquoted: two cells
+		{"Product_Name *,Sell Price (USD)", `Tea,"$1,250.00"`, "price", "1,250.00"},
+		{"name;price", "Tea;2,99", "price", "2.99"},
+		{"name\tprice", "Tea\tUSD 4.50", "price", "4.50"},
+		{"name,price", "Tea,Rs. 250", "price", "250"},
+		{"name,price", "Tea,n/a", "price", ""},
+		{"name,price", "Tea,abc", "price", "abc"}, // refused later, not free
+		{"name,upc", "Tea,0-12000-00129-1", "barcode", "012000001291"},
+		{"name,upc", "Tea,00000", "barcode", ""},
+		{"name,upc,sku", "Tea,ABC1,abc1", "barcode", ""},
+		{"name,item number", "Tea,AB 12", "sku", "AB-12"},
+		{"name,on hand", "Tea,12.00", "stock", "12"},
+		{"name,on hand", "Tea,1.5", "stock", "1.5"}, // refused later, not rounded
+		// Codes that are really 11 digits long keep their length.
+		{"name,upc", "Tea,12000001292", "barcode", "12000001292"},
+	} {
+		if got := one(c.head, c.row).cell(0, c.field); got != c.want {
+			t.Errorf("%q / %q: %s = %q, want %q", c.head, c.row, c.field, got, c.want)
+		}
+	}
+	// Windows-1252 text and an inch mark inside a value.
+	if got := one("name,price", "Caf\xe9 12\" plate,3").cell(0, "name"); got != `Café 12" plate` {
+		t.Errorf("name = %q", got)
+	}
+	// With no usable heading, the owner chooses.
+	r, ok := reading(t, "aaa,bbb\nTea,3\n", ImportMapping{})
+	if ok || len(r.columns) != 2 {
+		t.Fatalf("unknown headings: ok %v, columns %+v", ok, r.columns)
+	}
+	r, ok = reading(t, "Tea,3\nCoffee,4\n", ImportMapping{Custom: true, NoHeader: true, Columns: map[string]int{"name": 0, "price": 1, "sku": 99}})
+	if !ok || len(r.table.body) != 2 || r.cell(0, "name") != "Tea" || r.cell(1, "price") != "4" {
+		t.Fatalf("no header row: ok %v, %+v", ok, r.table)
+	}
+}
+
+func TestImportRefusesUnreadableFiles(t *testing.T) {
+	var many strings.Builder
+	many.WriteString("name\n")
+	for n := range MaxUploadRows + 60 {
+		fmt.Fprintf(&many, "p%d\n", n)
+	}
+	for name, c := range map[string]struct{ src, want string }{
+		"empty":       {" \n", "empty"},
+		"old Excel":   {"\xD0\xCF\x11\xE0rest", "older Excel"},
+		"PDF":         {"%PDF-1.7", "PDF"},
+		"broken xlsx": {"PK\x03\x04broken", "could not be opened"},
+		"too many":    {many.String(), "10,000"},
+		"open quote":  {"name,price,sku\n\"Tea,1,a\n" + strings.Repeat("Mug,2,b\n", 30), "never closed"},
+	} {
+		if _, err := sheetimport.Read([]byte(c.src)); !errors.Is(err, sheetimport.ErrUnreadable) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// importTestDB is an empty, migrated schema with two businesses.
+func importTestDB(t *testing.T) (ctx context.Context, pool *pgxpool.Pool, ws, other int) {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx = context.Background()
+	schema := fmt.Sprintf("import_%d", time.Now().UnixNano())
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	if pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		pool.Close()
+	})
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		name string
+		id   *int
+	}{{"Corner Store", &ws}, {"Other Store", &other}} {
+		if err := pool.QueryRow(ctx, `INSERT INTO workspaces (name) VALUES ($1) RETURNING id`, x.name).Scan(x.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ctx, pool, ws, other
+}
+
+func startImport(t *testing.T, ctx context.Context, s *ProductImports, ws int, src string) domain.ProductImport {
+	t.Helper()
+	id, err := s.Upload(ctx, ws, domain.User{Email: "o@example.com"}, "list.csv", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, ws, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	return getImport(t, ctx, s, ws, id)
+}
+
+func getImport(t *testing.T, ctx context.Context, s *ProductImports, ws int, id int64) domain.ProductImport {
+	t.Helper()
+	i, err := s.Get(ctx, ws, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return i
+}
+
+func work(t *testing.T, ctx context.Context, s *ProductImports) {
+	t.Helper()
+	if worked, err := s.Work(ctx); err != nil || !worked {
+		t.Fatalf("work: %v %v", worked, err)
+	}
+}
+
+func TestProductImportLifecycle(t *testing.T) {
+	ctx, pool, ws, other := importTestDB(t)
+	repos := repository.New(pool)
+	products := NewProductService(repository.NewProductRepository(repos))
+	s := NewProductImports(repository.NewProductImportRepository(repos), products)
+	count := func(q string, args ...any) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	inCatalog := func(ws int) int { return count(`SELECT count(*) FROM products WHERE workspace_id = $1`, ws) }
+
+	const csv = "Item,UPC,Retail,Qty\nTea,111,2.50,5\nMug,222,4,3\nIce,,1,2\nBad,333,abc,1\nTea again,111,2,1\n"
+	i := startImport(t, ctx, s, ws, csv)
+	if err := s.Start(ctx, ws, i.ID, 1); !errors.Is(err, repository.ErrImportChanged) {
+		t.Fatalf("second tap on Add: %v", err)
+	}
+	if inCatalog(ws) != 0 {
+		t.Fatal("products were added before the worker ran")
+	}
+	work(t, ctx, s)
+	i = getImport(t, ctx, s, ws, i.ID)
+	if i.Status != domain.ImportDone || i.Total != 5 || i.Created != 3 || i.Skipped != 1 || i.Failed != 1 || i.File != nil {
+		t.Fatalf("result: %+v", i)
+	}
+	if n := count(`SELECT count(*) FROM products WHERE workspace_id = $1 AND online_published`, ws); n != 0 {
+		t.Errorf("%d products went on the online store", n)
+	}
+	if n := count(`SELECT count(*) FROM stock_movements WHERE workspace_id = $1 AND reason = 'opening'`, ws); n != 3 {
+		t.Errorf("%d opening movements, want 3", n)
+	}
+	if n := count(`SELECT count(*) FROM accounting_journals WHERE workspace_id = $1`, ws); n != 0 {
+		t.Errorf("the import posted %d journal entries", n)
+	}
+	problems, err := s.Problems(ctx, ws, i.ID, 10)
+	if err != nil || len(problems) != 2 || problems[0].Line != 5 || problems[0].Reason == "" {
+		t.Fatalf("problems: %+v %v", problems, err)
+	}
+
+	// The same file again adds nothing, the product with no code included.
+	again := startImport(t, ctx, s, ws, csv)
+	work(t, ctx, s)
+	if again = getImport(t, ctx, s, ws, again.ID); again.Created != 0 || again.Skipped != 4 || inCatalog(ws) != 3 {
+		t.Fatalf("second upload: %+v, %d products", again, inCatalog(ws))
+	}
+
+	// Another business sees and changes nothing, and can use the same codes.
+	if _, err := s.Get(ctx, other, i.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("another business reads the import: %v", err)
+	}
+	for name, err := range map[string]error{
+		"undo": s.Undo(ctx, other, i.ID), "start": s.Start(ctx, other, i.ID, 1), "columns": s.SetColumns(ctx, other, i.ID, ImportMapping{}),
+	} {
+		if !errors.Is(err, repository.ErrImportChanged) {
+			t.Errorf("another business can %s: %v", name, err)
+		}
+	}
+	if rows, _ := s.Problems(ctx, other, i.ID, 10); len(rows) != 0 {
+		t.Error("another business reads the rows")
+	}
+	theirs := startImport(t, ctx, s, other, csv)
+	work(t, ctx, s)
+	if theirs = getImport(t, ctx, s, other, theirs.ID); theirs.Created != 3 || inCatalog(ws) != 3 {
+		t.Fatalf("other business: %+v", theirs)
+	}
+
+	// Undo leaves what has been edited since.
+	list, _ := products.ListProducts(ctx, ws)
+	if _, err := products.AdjustStock(ctx, ws, list[0].ID, StockChange{Reason: domain.StockReceived, Quantity: 1}, domain.User{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Undo(ctx, ws, i.ID); err != nil {
+		t.Fatal(err)
+	}
+	work(t, ctx, s)
+	if i = getImport(t, ctx, s, ws, i.ID); i.Status != domain.ImportUndone || i.Removed != 2 || inCatalog(ws) != 1 || inCatalog(other) != 3 {
+		t.Fatalf("undo: %+v, %d and %d products left", i, inCatalog(ws), inCatalog(other))
+	}
+	// After an undo the file can be imported again.
+	i = startImport(t, ctx, s, ws, csv)
+	work(t, ctx, s)
+	if i = getImport(t, ctx, s, ws, i.ID); i.Created != 2 || inCatalog(ws) != 3 {
+		t.Fatalf("import after undo: %+v", i)
+	}
+}
+
+// What is added is what was shown: a page opened before the columns were
+// changed can't approve the new reading.
+func TestProductImportApprovesWhatWasShown(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	s := NewProductImports(repository.NewProductImportRepository(repos), NewProductService(repository.NewProductRepository(repos)))
+	id, err := s.Upload(ctx, ws, domain.User{}, "a.csv", []byte("name,price\nTea,1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetColumns(ctx, ws, id, ImportMapping{Custom: true, Columns: map[string]int{"name": 0}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(ctx, ws, id, 1); !errors.Is(err, repository.ErrImportChanged) {
+		t.Fatalf("an old page approved it: %v", err)
+	}
+	if err := s.Start(ctx, ws, id, 2); err != nil {
+		t.Fatal(err)
+	}
+	// One at a time in a business.
+	second, _ := s.Upload(ctx, ws, domain.User{}, "b.csv", []byte("name\nMug\n"))
+	if err := s.Start(ctx, ws, second, 1); !errors.Is(err, repository.ErrImportBusy) {
+		t.Fatalf("two at once: %v", err)
+	}
+}
+
+// A machine that stops partway: another continues, and nothing is added
+// twice, even the products saved after the last recorded progress.
+func TestProductImportContinuesAfterACrash(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	repo := repository.NewProductImportRepository(repos)
+	s := NewProductImports(repo, NewProductService(repository.NewProductRepository(repos)))
+	var b strings.Builder
+	b.WriteString("name,opening stock\n")
+	for n := range 250 {
+		fmt.Fprintf(&b, "Product %d,2\n", n)
+	}
+	i := startImport(t, ctx, s, ws, b.String())
+
+	dead, err := repo.Claim(ctx, "dead machine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.Review(ctx, dead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 30 { // saved, but not recorded
+		if _, err := s.addRow(ctx, dead, n, plan.Rows[n], nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if worked, _ := s.Work(ctx); worked {
+		t.Fatal("a second machine took an import that is being worked on")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() - interval '1 second' WHERE id = $1`, i.ID); err != nil {
+		t.Fatal(err)
+	}
+	work(t, ctx, s)
+	i = getImport(t, ctx, s, ws, i.ID)
+	var n, units int
+	if err := pool.QueryRow(ctx, `SELECT count(*), sum(stock_quantity) FROM products WHERE workspace_id = $1`, ws).Scan(&n, &units); err != nil {
+		t.Fatal(err)
+	}
+	if n != 250 || units != 500 || i.Created != 250 || i.Status != domain.ImportDone {
+		t.Fatalf("%d products, %d units, %+v", n, units, i)
+	}
+	if err := repo.SaveRows(ctx, dead, nil); !errors.Is(err, repository.ErrImportLeaseLost) {
+		t.Fatalf("the first machine can still write: %v", err)
+	}
+}
+
+// TestProductImportLargeCatalog adds 10,000 products to a business that has
+// 2,000. Set IMPORT_ROWS to change the size.
+func TestProductImportLargeCatalog(t *testing.T) {
+	if testing.Short() || os.Getenv("PERF") != "1" {
+		t.Skip("set PERF=1 to run")
+	}
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	s := NewProductImports(repository.NewProductImportRepository(repos), NewProductService(repository.NewProductRepository(repos)))
+	var b strings.Builder
+	b.WriteString("Item #,UPC,Description,Dept,Retail,Unit Cost,Qty On Hand,Vendor\n")
+	for n := range MaxUploadRows {
+		fmt.Fprintf(&b, "I%d,%d,Convenience product number %d,Dept %d,2.99,1.20,12,Vendor %d\n", n, 400000000000+n, n, n%40, n%25)
+	}
+	t0 := time.Now()
+	id, err := s.Upload(ctx, ws, domain.User{}, "big.csv", []byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := time.Since(t0)
+	t0 = time.Now()
+	r, err := s.Review(ctx, getImport(t, ctx, s, ws, id))
+	if err != nil || r.Create != MaxUploadRows {
+		t.Fatalf("review: %d %v", r.Create, err)
+	}
+	check := time.Since(t0)
+	if err := s.Start(ctx, ws, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	t0 = time.Now()
+	work(t, ctx, s)
+	add := time.Since(t0)
+	i := getImport(t, ctx, s, ws, id)
+	if i.Created != MaxUploadRows {
+		t.Fatalf("%+v", i)
+	}
+	if err := s.Undo(ctx, ws, id); err != nil {
+		t.Fatal(err)
+	}
+	t0 = time.Now()
+	work(t, ctx, s)
+	t.Logf("%d rows: read %v, check %v, add %v, undo %v", MaxUploadRows, up, check, add, time.Since(t0))
+	if i = getImport(t, ctx, s, ws, id); i.Removed != MaxUploadRows {
+		t.Fatalf("undo: %+v", i)
+	}
+}

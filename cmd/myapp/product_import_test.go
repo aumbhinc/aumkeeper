@@ -1,0 +1,147 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"aumkeeper/db"
+	"aumkeeper/internal/domain"
+	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
+)
+
+// An owner brings a register's Excel file in through the real pages, and
+// only owners and administrators of that business can reach it (#627).
+func TestImportWorkbookThroughThePages(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("set TEST_DATABASE_URL to run")
+	}
+	ctx := context.Background()
+	pool := isolatedPool(t, ctx, dbURL, "import_pages")
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	app := secureHandler(buildRoutes(render.NewRenderer(loadTemplates(t), false), pool), true)
+	signIn := func(acct domain.Account, letter string) shopClient {
+		t.Helper()
+		token := strings.Repeat(letter, 43)
+		if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, acct.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return shopClient{t: t, app: app, token: token}
+	}
+	acct := newAccount(t, ctx, pool, "corner@example.com")
+	owner, other := signIn(acct, "c"), signIn(newAccount(t, ctx, pool, "other@example.com"), "d")
+	upload := func(c shopClient, name string, data []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		w, _ := m.CreateFormFile("file", name)
+		w.Write(data)
+		m.Close()
+		req := httptest.NewRequest(http.MethodPost, "https://app.test/products/import", &body)
+		req.AddCookie(&http.Cookie{Name: "aumkeeper_session", Value: c.token})
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		req.Header.Set("Origin", "https://app.test")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	wants := func(page string, texts ...string) {
+		t.Helper()
+		for _, w := range texts {
+			if !strings.Contains(page, w) {
+				t.Errorf("the page doesn't say %q", w)
+			}
+		}
+	}
+
+	if rec := upload(owner, "old.xls", []byte("\xD0\xCF\x11\xE0")); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "older Excel file") {
+		t.Fatalf("an old Excel file: %d", rec.Code)
+	}
+	book, err := os.ReadFile("../../internal/services/testdata/import/register_items.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := upload(owner, "items <b>.xlsx", book)
+	at := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(at, "/products/import/") {
+		t.Fatalf("upload: %d to %q", rec.Code, at)
+	}
+	page := owner.page(at)
+	wants(page, "5 products to add", "1 skipped", "1 to fix", "Cola 20 oz", "012000001291", "items &lt;b&gt;.xlsx", "Case Cost", "Nothing has been added yet", "worth $")
+	if n := len(owner.page("/products")); n == 0 || strings.Contains(owner.page("/products"), "Cola 20 oz") {
+		t.Error("products were added before the owner approved")
+	}
+
+	// Nobody else reaches it: another business, or staff here.
+	for _, p := range []string{at, at + "/rows.csv"} {
+		if rec := other.do(http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("another business, %s: %d", p, rec.Code)
+		}
+	}
+	for _, a := range []string{"/start", "/columns", "/undo"} {
+		if rec := other.do(http.MethodPost, at+a, url.Values{"revision": {"1"}}); rec.Code != http.StatusNotFound {
+			t.Errorf("another business, %s: %d", a, rec.Code)
+		}
+	}
+	role := func(r string) {
+		if _, err := pool.Exec(ctx, `UPDATE workspace_members SET role = $2 WHERE user_id = $1`, acct.User.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role("member")
+	if rec := owner.do(http.MethodPost, at+"/start", url.Values{"revision": {"1"}}); rec.Code != http.StatusForbidden {
+		t.Errorf("a member can start it: %d", rec.Code)
+	}
+	role("owner")
+
+	// Leave stock out: column 7 is Qty On Hand.
+	form := url.Values{"name": {"2"}, "sku": {"0"}, "barcode": {"1"}, "price": {"4"}, "cost": {"5"}, "stock": {"-1"}, "category": {"3"}, "supplier": {"8"}}
+	if rec := owner.do(http.MethodPost, at+"/columns", form); rec.Code != http.StatusSeeOther {
+		t.Fatalf("columns: %d", rec.Code)
+	}
+	if page = owner.page(at); strings.Contains(page, "opening stock, worth") {
+		t.Error("stock is still imported")
+	}
+	// The page from before the change can't approve the new reading.
+	owner.do(http.MethodPost, at+"/start", url.Values{"revision": {"1"}})
+	wants(owner.page(at), "Nothing has been added yet")
+	for range 2 {
+		if rec := owner.do(http.MethodPost, at+"/start", url.Values{"revision": {"2"}}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("start: %d", rec.Code)
+		}
+	}
+	wants(owner.page(at), "Adding your products", "http-equiv=\"refresh\"")
+	if worked, err := newProductImports(pool).Work(ctx); err != nil || !worked {
+		t.Fatalf("work: %v %v", worked, err)
+	}
+	wants(owner.page(at), "5 products added", "1 skipped", "1 not added", "Undo this import")
+	wants(owner.page("/products"), "Cola 20 oz", "Energy drink 16 oz")
+	wants(owner.page(at+"/rows.csv"), "row in your file", "Mystery item", "Cola 20 oz (copy)")
+	wants(owner.page("/products/import"), "items &lt;b&gt;.xlsx", "5 added, 1 skipped, 1 not added")
+	if strings.Contains(other.page("/products/import"), "items &lt;b&gt;") {
+		t.Error("another business sees the import")
+	}
+	// A scan finds a barcode that Excel had shortened.
+	wants(owner.page("/products/lookup?code=012000001291"), "Cola 20 oz")
+
+	owner.do(http.MethodPost, at+"/undo", nil)
+	if _, err := newProductImports(pool).Work(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wants(owner.page(at), "Import undone: 5 products removed")
+	if rec := owner.do(http.MethodGet, fmt.Sprintf("%s999", at), nil); rec.Code != http.StatusNotFound {
+		t.Errorf("an unknown import: %d", rec.Code)
+	}
+}

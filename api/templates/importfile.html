@@ -1,0 +1,172 @@
+{{ define "importfile" }}{{ $v := .ImportFile }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+{{ if or (eq $v.Status "queued") (eq $v.Status "running") (eq $v.Status "undoing") }}<meta http-equiv="refresh" content="3">{{ end }}
+<title>{{ .Title }} • AumKeeper ERP</title>
+{{ template "record_form_styles" }}
+<style>
+.import-page{max-width:860px}
+.import-page h2{margin:28px 0 0;font-size:1.1rem}
+.import-page section>p{margin-top:12px}
+.import-page .file-name{color:var(--muted);overflow-wrap:anywhere;margin-top:4px}
+.import-page .hint{color:var(--muted);font-size:.9rem;line-height:1.5}
+.import-page .big{font-size:1.25rem;font-weight:650}
+.import-page table{width:100%;border-collapse:collapse;margin-top:8px;font-size:.95rem}
+.import-page th,.import-page td{text-align:left;padding:10px 8px 10px 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.import-page th{font-size:.85rem;color:var(--muted);overflow-wrap:normal;white-space:nowrap}
+.import-page td .hint{display:block}
+.match{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.match label{font-weight:600}
+.match select{width:100%;min-height:44px;font-size:16px;padding:0 10px;border-radius:10px;border:1px solid var(--control-border);background:var(--card);color:var(--text)}
+.match .hint{grid-column:2;overflow-wrap:anywhere}
+.import-page details{margin-top:12px}
+.import-page summary{padding:12px 0;cursor:pointer;font-weight:600;color:var(--action)}
+.import-page .check{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px}
+.import-page .check input{width:20px;height:20px}
+.import-page .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.import-page progress{width:100%;height:14px;margin-top:12px;accent-color:var(--action)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "products" "Account" $.Account "Tabs" false) }}
+<main class="record-form import-page">
+  <header class="form-header">
+    <a href="/products/import">&larr; Import products</a>
+    <h1>{{ if eq $v.Status "draft" }}Check your products{{ else }}Product import{{ end }}</h1>
+  </header>
+  <p class="file-name">{{ $v.Name }}</p>
+  {{ with $v.Problem }}<div class="error-msg" role="alert">{{ . }}</div>{{ end }}
+
+  {{ if eq $v.Status "draft" }}
+  {{ if $v.NeedsName }}
+  <section><p class="big">Which column has the product name?</p>
+  <p>We couldn't tell from the headings. Choose it below, check the others, then update.</p></section>
+  {{ else }}
+  <section aria-labelledby="summary-title">
+    <h2 id="summary-title" class="sr-only">What will happen</h2>
+    <p class="big">{{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }} to add{{ if $v.Skip }} &middot; {{ $v.Skip }} skipped{{ end }}{{ if $v.Errors }} &middot; {{ $v.Errors }} to fix{{ end }}</p>
+    {{ if $v.Units }}<p>Adds {{ $v.Units }} units of opening stock, worth {{ currency $v.Value }} at cost. To leave stock out, set Stock on hand to “Don't import”.</p>{{ end }}
+    {{ with $v.Source }}<p>Read as a <strong>{{ . }}</strong>. Each variant becomes its own product.</p>{{ end }}
+    {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
+    <p class="hint">Nothing has been added yet. Products you already have are not changed, and nothing goes on your online store.</p>
+    <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
+      <input type="hidden" name="revision" value="{{ $v.Revision }}">
+      <button class="btn btn-primary" type="submit"{{ if not $v.Create }} disabled{{ end }}>Add {{ $v.Create }} product{{ if ne $v.Create 1 }}s{{ end }}</button>
+      <a href="/products/import">Choose a different file</a>
+    </form>
+  </section>
+  {{ end }}
+
+  <section aria-labelledby="columns-title">
+    <h2 id="columns-title">How your columns are read</h2>
+    <form method="post" action="/products/import/{{ $v.ID }}/columns">
+      {{ if $v.Source }}<p class="hint">We know this file's layout, so there is nothing to choose. To match the columns yourself, choose at least the product name here.</p>{{ end }}
+      {{ range $v.Fields }}{{ template "import_match" . }}{{ end }}
+      <details{{ if $v.MoreOpen }} open{{ end }}><summary>More details</summary>
+      {{ range $v.MoreFields }}{{ template "import_match" . }}{{ end }}
+      </details>
+      <label class="check"><input type="checkbox" name="noHeader" value="1"{{ if $v.NoHeader }} checked{{ end }}> The first row is a product, not headings</label>
+      <div class="actions"><button class="btn {{ if $v.NeedsName }}btn-primary{{ else }}btn-secondary{{ end }}" type="submit">Update</button></div>
+    </form>
+    {{ with $v.Ignored }}<p class="hint">Not used ({{ len . }}): {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
+  </section>
+
+  {{ if $v.Adding }}
+  <section aria-labelledby="adding-title">
+    <h2 id="adding-title">First products to add</h2>
+    <table>
+      <thead><tr><th scope="col">Product</th><th scope="col">Price</th><th scope="col">Stock</th></tr></thead>
+      <tbody>{{ range $v.Adding }}<tr><td>{{ .Name }}<span class="hint">{{ with .SKU }}SKU {{ . }}{{ end }}{{ if and .SKU .Barcode }} &middot; {{ end }}{{ with .Barcode }}Barcode {{ . }}{{ end }}</span></td><td>{{ currency .Price }}{{ if .Cost }}<span class="hint">Cost {{ currency .Cost }}</span>{{ end }}</td><td>{{ .Stock }}</td></tr>{{ end }}</tbody>
+    </table>
+    {{ if $v.MoreAdding }}<p class="hint">And {{ $v.MoreAdding }} more.</p>{{ end }}
+  </section>
+  {{ end }}
+  {{ if $v.NotAdding }}
+  <section aria-labelledby="not-title">
+    <h2 id="not-title">Rows that won't be added</h2>
+    {{ template "import_problems" $v.NotAdding }}
+    {{ if $v.MoreNotAdd }}<p class="hint">And {{ $v.MoreNotAdd }} more.</p>{{ end }}
+    {{ if $v.Errors }}<p class="hint">You can add the rest now. Afterwards you can download the rows that weren't added.</p>{{ end }}
+  </section>
+  {{ end }}
+
+  {{ else if or (eq $v.Status "queued") (eq $v.Status "running") }}
+  <section>
+    <p class="big" role="status">{{ if $v.Total }}Adding your products: {{ $v.Processed }} of {{ $v.Total }} rows{{ else }}Adding your products: starting…{{ end }}</p>
+    <progress max="100" value="{{ $v.Percent }}" aria-label="Rows done">{{ $v.Percent }}%</progress>
+    <p>{{ $v.Created }} added &middot; {{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
+    <p class="hint">You can close this page and carry on working. It continues on its own.</p>
+  </section>
+
+  {{ else if eq $v.Status "undoing" }}
+  <section>
+    <p class="big" role="status">Undoing this import: {{ $v.Removed }} products removed so far</p>
+    <p class="hint">You can close this page. It continues on its own.</p>
+  </section>
+
+  {{ else if eq $v.Status "undone" }}
+  <section>
+    <p class="big">Import undone: {{ $v.Removed }} product{{ if ne $v.Removed 1 }}s{{ end }} removed</p>
+    {{ if $v.Kept }}<p>{{ $v.Kept }} stayed because {{ if eq $v.Kept 1 }}it was{{ else }}they were{{ end }} sold, ordered, counted or changed after the import. You can edit {{ if eq $v.Kept 1 }}it{{ else }}them{{ end }} on the Products page.</p>{{ end }}
+    <div class="actions"><a class="btn btn-primary" href="/products/import">Import another file</a><a href="/products">View products</a></div>
+  </section>
+
+  {{ else }}
+  <section>
+    {{ if eq $v.Status "failed" }}
+    <p class="big">The import stopped partway: {{ $v.Processed }} of {{ $v.Total }} rows done</p>
+    <p>The products added so far are safe. Continue to add the rest. Nothing is added twice.</p>
+    <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
+      <input type="hidden" name="revision" value="{{ $v.Revision }}">
+      <button class="btn btn-primary" type="submit">Continue</button>
+    </form>
+    {{ else }}
+    <p class="big">{{ $v.Created }} product{{ if ne $v.Created 1 }}s{{ end }} added</p>
+    <p>{{ $v.Skipped }} skipped &middot; {{ $v.Failed }} not added.</p>
+    <div class="actions"><a class="btn btn-primary" href="/products">View products</a><a href="/products/import">Import another file</a></div>
+    {{ end }}
+  </section>
+  {{ if $v.NotAdding }}
+  <section aria-labelledby="not-title">
+    <h2 id="not-title">Rows that weren't added</h2>
+    <p><a href="/products/import/{{ $v.ID }}/rows.csv">Download all {{ $v.MoreNotAdd }} with the reasons (CSV)</a></p>
+    {{ template "import_problems" $v.NotAdding }}
+  </section>
+  {{ end }}
+  {{ if $v.Created }}
+  <section aria-labelledby="undo-title">
+    <h2 id="undo-title">Wrong file or wrong columns?</h2>
+    <details><summary>Undo this import</summary>
+      <p>This deletes the products it added. Any that have since been sold, ordered, counted, edited or put online stay.</p>
+      <form method="post" action="/products/import/{{ $v.ID }}/undo" class="actions"><button class="btn btn-secondary" type="submit">Delete the products this import added</button></form>
+    </details>
+  </section>
+  {{ end }}
+  {{ end }}
+</main>
+</body>
+</html>
+{{ end }}
+
+{{ define "import_match" }}
+<div class="match">
+  <label for="col-{{ .Key }}">{{ .Label }}</label>
+  <select id="col-{{ .Key }}" name="{{ .Key }}">
+    <option value="-1">Don't import</option>
+    {{ $chosen := .Chosen }}{{ range .Columns }}<option value="{{ .Index }}"{{ if eq .Index $chosen }} selected{{ end }}>{{ .Name }}</option>{{ end }}
+  </select>
+  {{ with .Sample }}<span class="hint">{{ . }}</span>{{ end }}
+</div>
+{{ end }}
+
+{{ define "import_problems" }}
+<table>
+  <thead><tr><th scope="col">Row</th><th scope="col">Product</th><th scope="col">Why</th></tr></thead>
+  <tbody>{{ range . }}<tr><td>{{ .Line }}</td><td>{{ .Name }}{{ with .SKU }}<span class="hint">SKU {{ . }}</span>{{ end }}</td><td>{{ .Reason }}</td></tr>{{ end }}</tbody>
+</table>
+{{ end }}
