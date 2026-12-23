@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -34,6 +35,8 @@ type parkedReply struct {
 	Sale    *services.ParkedSummary  `json:"sale,omitempty"`
 	Resumed *services.ResumedSale    `json:"resumed,omitempty"`
 	Gone    bool                     `json:"gone,omitempty"`
+	// Placed is the order a sale being parked was already recorded as.
+	Placed int `json:"placed,omitempty"`
 	// Today is the business's calendar day, sent with a resumed sale: the
 	// till's page may have been open since an earlier day.
 	Today string `json:"today,omitempty"`
@@ -95,7 +98,16 @@ func (h *ParkedSalesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "resume":
-		res, err := h.Sales.Resume(ctx, ws, id, acct.User)
+		// token names the till's request, so it can be sent again when the
+		// answer was lost.
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, parkedReply{Message: "That request was not readable. Try again."})
+			return
+		}
+		res, err := h.Sales.Resume(ctx, ws, id, acct.User, body.Token)
 		if err != nil {
 			h.fail(w, ws, err)
 			return
@@ -121,10 +133,10 @@ func (h *ParkedSalesHandler) fail(w http.ResponseWriter, ws int, err error) {
 	var pe *services.ParkError
 	if errors.As(err, &pe) {
 		status := http.StatusUnprocessableEntity
-		if pe.Gone {
+		if pe.Gone || pe.OrderID != 0 {
 			status = http.StatusConflict
 		}
-		writeJSON(w, status, parkedReply{Message: pe.Message, Gone: pe.Gone})
+		writeJSON(w, status, parkedReply{Message: pe.Message, Gone: pe.Gone, Placed: pe.OrderID})
 		return
 	}
 	log.Printf("⚠️ parked sales (workspace %d): %v", ws, err)
