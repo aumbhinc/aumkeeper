@@ -405,7 +405,7 @@ func TestSchemaMatchesAnswer(t *testing.T) {
 			t.Fatalf("%s allows extra properties", path)
 		}
 	}
-	walk("answer", Schema(), reflect.TypeOf(answer{}))
+	walk("answer", Schema(Business{}), reflect.TypeOf(answer{}))
 }
 
 func TestUserPromptKeepsTextAsData(t *testing.T) {
