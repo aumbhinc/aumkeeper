@@ -88,6 +88,23 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		}
 	}
 
+	// The integrity checks are read-only and say pass or FAIL, never a figure.
+	cs, ce := strings.Index(wf, "<<'CHECKS'"), strings.Index(wf, "\n          CHECKS\n")
+	if cs < 0 || ce < cs {
+		t.Fatal("integrity checks not found")
+	}
+	if m := regexp.MustCompile(`(?i)\b(insert|update|delete|drop|alter|truncate|copy|create)\b`).FindString(wf[cs:ce]); m != "" {
+		t.Errorf("integrity checks must be read-only, found %s", m)
+	}
+	if !strings.Contains(wf, `grep -Eq '^([0-9a-f]{32}\|){4}[0-9]+(\|[0-9]+){4}$'`) {
+		t.Error("integrity output must be validated as fingerprints and counts")
+	}
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[ab]\[`).MatchString(line) && !strings.Contains(line, "if [") {
+			t.Errorf("an integrity figure could be printed: %q", strings.TrimSpace(line))
+		}
+	}
+
 	// The totals query returns counts and sums only, read-only.
 	sqlStart := strings.Index(wf, "<<'SQL'")
 	sqlEnd := strings.Index(wf[sqlStart:], "\n          SQL\n")

@@ -126,8 +126,43 @@ jobs:
                  (SELECT count(*) FROM staff) AS staff,
                  (SELECT sum(debit_cents) - sum(credit_cents) FROM accounting_lines) AS unbalanced_cents;
           SQL
-          sql_b64=$(base64 -w0 "$RUNNER_TEMP/totals.sql")
-          cat > "$RUNNER_TEMP/remote.sh" <<REMOTE
+          # Schema fingerprints, then counts of problems. A record of one business
+          # that points at a record of another is counted across every pair of
+          # linked tables that both carry workspace_id.
+          cat > "$RUNNER_TEMP/checks.sql" <<'CHECKS'
+          WITH scoped AS (
+            SELECT a.attrelid AS rel FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+            WHERE a.attname = 'workspace_id' AND NOT a.attisdropped AND c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+          ), fk AS (
+            SELECT f.conrelid, f.confrelid, f.convalidated,
+                   string_agg(format('c.%I = p.%I', ca.attname, pa.attname), ' AND ') AS link,
+                   bool_and(ca.attname <> 'workspace_id') AS plain
+            FROM pg_constraint f, unnest(f.conkey, f.confkey) AS k(child, parent),
+                 LATERAL (SELECT attname FROM pg_attribute WHERE attrelid = f.conrelid AND attnum = k.child) ca,
+                 LATERAL (SELECT attname FROM pg_attribute WHERE attrelid = f.confrelid AND attnum = k.parent) pa
+            WHERE f.contype = 'f' AND f.connamespace = 'public'::regnamespace
+            GROUP BY f.oid, f.conrelid, f.confrelid, f.convalidated
+          ), found AS (
+            SELECT (xpath('//n/text()', query_to_xml(format(
+                     'SELECT count(*) AS n FROM %s c JOIN %s p ON %s WHERE c.workspace_id IS DISTINCT FROM p.workspace_id AND c.workspace_id IS NOT NULL AND p.workspace_id IS NOT NULL',
+                     conrelid::regclass, confrelid::regclass, link), false, true, '')))[1]::text::bigint AS n
+            FROM fk WHERE plain AND conrelid IN (SELECT rel FROM scoped) AND confrelid IN (SELECT rel FROM scoped)
+          )
+          SELECT (SELECT md5(string_agg(concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default), ',' ORDER BY table_name, column_name))
+                    FROM information_schema.columns WHERE table_schema = 'public') AS columns,
+                 (SELECT md5(string_agg(conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid), ',' ORDER BY conrelid::regclass::text, conname))
+                    FROM pg_constraint WHERE connamespace = 'public'::regnamespace) AS constraints,
+                 (SELECT md5(string_agg(indexdef, ',' ORDER BY indexdef)) FROM pg_indexes WHERE schemaname = 'public') AS indexes,
+                 (SELECT md5(string_agg(version, ',' ORDER BY version)) FROM schema_migrations) AS migrations,
+                 (SELECT count(*) FROM pg_index WHERE NOT indisvalid) AS bad_indexes,
+                 (SELECT count(*) FROM pg_constraint WHERE NOT convalidated AND connamespace = 'public'::regnamespace) AS unchecked,
+                 (SELECT count(*) FROM (SELECT 1 FROM accounting_lines GROUP BY journal_id HAVING sum(debit_cents) <> sum(credit_cents)) j) AS unbalanced,
+                 (SELECT count(*) FROM found) AS links,
+                 (SELECT coalesce(sum(n), 0) FROM found) AS crossed;
+          CHECKS
+          for q in totals checks; do
+          sql_b64=$(base64 -w0 "$RUNNER_TEMP/$q.sql")
+          cat > "$RUNNER_TEMP/$q.remote.sh" <<REMOTE
           set -eu
           if [ -z "\${OPERATOR_PASSWORD:-}" ]; then
             echo "OPERATOR_PASSWORD is not visible over ssh on this machine" >&2
@@ -139,12 +174,13 @@ jobs:
           if [ "\$n" != 1 ]; then echo "expected one app database, found \$n" >&2; exit 3; fi
           echo $sql_b64 | base64 -d | PGOPTIONS='-c default_transaction_read_only=on' psql "\$base/\$db" -XAtq -F'|' -v ON_ERROR_STOP=1 -f -
           REMOTE
+          done
           cat > "$RUNNER_TEMP/totals.sh" <<'LOCAL'
           #!/usr/bin/env bash
           # Usage: totals.sh APP OUTFILE. Writes one line of counts and sums.
           set -euo pipefail
           app=$1 out=$2
-          b64=$(base64 -w0 "$RUNNER_TEMP/remote.sh")
+          b64=$(base64 -w0 "$RUNNER_TEMP/totals.remote.sh")
           raw=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>"$RUNNER_TEMP/ssh.err" | tr -d '\r' | grep -E '^[0-9]{6,}[^|]*\|' | tail -1 || true)
           # Accept only a migration version followed by ten numbers or blanks,
           # so nothing but counts and sums can reach the log or the summary.
@@ -155,7 +191,20 @@ jobs:
           fi
           printf '%s\n' "$raw" > "$out"
           LOCAL
-          chmod +x "$RUNNER_TEMP/totals.sh"
+          cat > "$RUNNER_TEMP/checks.sh" <<'LOCAL'
+          #!/usr/bin/env bash
+          # Usage: checks.sh APP OUTFILE. Writes four fingerprints and five counts.
+          set -euo pipefail
+          app=$1 out=$2
+          b64=$(base64 -w0 "$RUNNER_TEMP/checks.remote.sh")
+          raw=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>"$RUNNER_TEMP/ssh.err" | tr -d '\r' | grep -E '^[0-9a-f]{32}\|' | tail -1 || true)
+          if ! printf '%s' "$raw" | grep -Eq '^([0-9a-f]{32}\|){4}[0-9]+(\|[0-9]+){4}$'; then
+            echo "::error::Could not run the integrity checks on $app."
+            exit 1
+          fi
+          printf '%s\n' "$raw" > "$out"
+          LOCAL
+          chmod +x "$RUNNER_TEMP/totals.sh" "$RUNNER_TEMP/checks.sh"
 
       - name: "Step 1: fresh snapshot of the database volume"
         id: snapshot
@@ -190,6 +239,7 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod.txt"
           echo "prod_at=$(date -u +%s)" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/checks.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod-checks.txt"
 
       - name: "Step 3: restore the snapshot into the drill app"
         id: restore
@@ -264,6 +314,35 @@ jobs:
           fi
           exit $fail
 
+      - name: "Step 4b: schema, integrity and tenant isolation on the drill copy"
+        # Also after a difference in step 4, so one run gives all the evidence.
+        if: always() && inputs.mode == 'full' && steps.restore.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/checks.sh" "$DRILL_APP" "$RUNNER_TEMP/drill-checks.txt"
+          IFS='|' read -r -a a < "$RUNNER_TEMP/prod-checks.txt"
+          IFS='|' read -r -a b < "$RUNNER_TEMP/drill-checks.txt"
+          fail=0
+          row() { # LABEL OK: prints pass or FAIL, never a figure
+            if [ "$2" = 1 ]; then echo "| $1 | pass |"; else echo "| $1 | **FAIL** |"; fail=1; fi >> "$GITHUB_STEP_SUMMARY"
+          }
+          same() { if [ "${a[$1]}" = "${b[$1]}" ]; then echo 1; else echo 0; fi; }
+          zero() { if [ "${b[$1]}" = 0 ]; then echo 1; else echo 0; fi; }
+          { echo; echo "| Restored copy | |"; echo "|---|---|"; } >> "$GITHUB_STEP_SUMMARY"
+          row "Columns match production" "$(same 0)"
+          row "Constraints match production" "$(same 1)"
+          row "Indexes match production" "$(same 2)"
+          row "Same migrations as production, so the live release can run on it" "$(same 3)"
+          row "Every index is usable" "$(zero 4)"
+          row "Every constraint is checked" "$(zero 5)"
+          row "Every journal balances" "$(zero 6)"
+          if [ "${b[7]}" -gt 0 ]; then some=1; else some=0; fi
+          row "Tenant isolation was checked on linked tables" "$some"
+          row "No record points at another business's record" "$(zero 8)"
+          if [ "$fail" = 1 ]; then echo "::error::An integrity check failed on the restored copy. See the summary."; fi
+          exit $fail
+
       - name: Production totals (check mode)
         if: inputs.mode == 'check'
         env:
@@ -272,7 +351,7 @@ jobs:
           set -euo pipefail
           IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
           {
-            echo "- Production totals were read. They are not shown, because this page is public."
+            echo "- Production totals and integrity checks were read. They are not shown, because this page is public."
             case "${p[10]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
             echo
             echo "Check mode created nothing. Latest snapshots:"
