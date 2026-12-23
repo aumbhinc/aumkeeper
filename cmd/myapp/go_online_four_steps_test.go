@@ -299,7 +299,7 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 	}
 	exec(`UPDATE storefronts s SET updated_at = now() FROM products p WHERE p.id = $1 AND s.workspace_id = p.workspace_id`, second)
 	refused("store changed after review")
-	exec(`UPDATE products SET description = 'Edited elsewhere', updated_at = now() WHERE id = $1`, second)
+	exec(`UPDATE products SET description = 'Edited elsewhere', track_stock = FALSE, updated_at = now() WHERE id = $1`, second)
 	refused("item changed after review")
 
 	// All or nothing: when the store can't be switched on, the item stays a
@@ -328,6 +328,11 @@ func TestGoOnlineInFourSteps(t *testing.T) {
 		if got, want := <-results, "303 "+handlers.GoOnlineLivePath; got != want {
 			t.Fatalf("double tap: %q, want %q", got, want)
 		}
+	}
+	// Going online keeps an item made to order (#1158).
+	var tracked bool
+	if err := pool.QueryRow(ctx, `SELECT track_stock FROM products WHERE id = $1`, second).Scan(&tracked); err != nil || tracked {
+		t.Fatalf("made-to-order item after Go online: track_stock %t (%v), want false", tracked, err)
 	}
 	var activations int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM product_events WHERE product_id = $1 AND summary LIKE 'Status %'`, second).Scan(&activations); err != nil || activations != 1 {

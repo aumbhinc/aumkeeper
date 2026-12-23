@@ -103,12 +103,32 @@ func (h *ProductsHandler) productRoute(w http.ResponseWriter, r *http.Request, i
 		h.saveAge(w, r, id)
 	case action == "transfer" && r.Method == http.MethodPost && h.Locations != nil:
 		h.transferStock(w, r, id)
+	case action == "sold-out" && r.Method == http.MethodPost:
+		h.setSoldOut(w, r, id)
 	case action == "stock" && r.Method == http.MethodPost:
 		h.adjustStock(w, r, id)
 	default:
 		return false
 	}
 	return true
+}
+
+// setSoldOut takes a made-to-order dish off sale for now, or puts it back.
+func (h *ProductsHandler) setSoldOut(w http.ResponseWriter, r *http.Request, id int) {
+	if !canPrice(r) {
+		http.Error(w, "Only an owner or administrator can change what is on sale.", http.StatusForbidden)
+		return
+	}
+	err := h.ProductService.SetSoldOut(r.Context(), workspaceID(r), id, r.PostFormValue("soldOut") == "1", actor(r))
+	switch {
+	case errors.Is(err, services.ErrProductNotFound):
+		http.NotFound(w, r)
+	case err != nil:
+		log.Println("❌ SetSoldOut error:", err)
+		http.Error(w, "That didn't save. Go back and try again.", http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, fmt.Sprintf("/products/%d?msg=sold-out", id), http.StatusSeeOther)
+	}
 }
 
 // lookup answers GET /products/lookup?code=: {"found":false} or
@@ -168,7 +188,7 @@ func productForm(p domain.Product) render.ProductFormData {
 		SKU: p.SKU, Name: p.Name, Brand: p.Brand, Barcodes: strings.Join(p.Barcodes, "\n"),
 		Description: p.Description, Category: p.Category, Unit: p.Unit,
 		Price: moneyText(p.Price), WholesalePrice: optMoneyText(p.WholesalePrice), Cost: moneyText(p.Cost),
-		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status,
+		StockQuantity: strconv.Itoa(p.StockQuantity), ReorderLevel: strconv.Itoa(p.ReorderLevel), Status: p.Status, MadeToOrder: p.MadeToOrder,
 	}
 }
 
@@ -235,7 +255,8 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 		v.Packs = append(v.Packs, row)
 	}
 	v.Stock, v.Reorder = p.StockQuantity, p.ReorderLevel
-	v.LowStock, v.OutOfStock = p.NeedsReorder(), p.StockQuantity <= 0
+	v.LowStock, v.OutOfStock = p.NeedsReorder(), !p.MadeToOrder && p.StockQuantity <= 0
+	v.MadeToOrder, v.SoldOut = p.MadeToOrder, p.SoldOut
 	// "Receive a delivery" from the reorder list opens the stock form on
 	// the received reason, so staff only enter the quantity.
 	preselect := ""
@@ -302,6 +323,12 @@ func (h *ProductsHandler) detail(w http.ResponseWriter, r *http.Request, id, sta
 	switch r.URL.Query().Get("msg") {
 	case "saved":
 		v.Notice = "Saved."
+	case "sold-out":
+		if p.SoldOut {
+			v.Notice = "Marked sold out. Nobody can order it until you put it back."
+		} else {
+			v.Notice = "Back on sale."
+		}
 	case "pack":
 		v.Notice = "Pack size saved."
 	case "pack-removed":
@@ -423,7 +450,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 		Barcodes: r.PostFormValue("barcodes"), Description: r.PostFormValue("description"),
 		Category: r.PostFormValue("category"), Unit: r.PostFormValue("unit"), Status: r.PostFormValue("status"),
 		Price: r.PostFormValue("price"), WholesalePrice: r.PostFormValue("wholesalePrice"), Cost: r.PostFormValue("cost"),
-		ReorderLevel: r.PostFormValue("reorderLevel"),
+		ReorderLevel: r.PostFormValue("reorderLevel"), MadeToOrder: r.PostFormValue("madeToOrder") == "1",
 	}
 	readMaster(r, &f)
 	version, err := time.Parse(time.RFC3339Nano, r.PostFormValue("version"))
@@ -451,7 +478,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 	if strings.TrimSpace(f.ReorderLevel) == "" {
 		n, err = 0, nil
 	}
-	e.ReorderLevel = n
+	e.ReorderLevel, e.MadeToOrder = n, f.MadeToOrder
 	if !ok1 || !ok2 || !ok3 || err != nil {
 		h.detail(w, r, id, http.StatusUnprocessableEntity, &f, "details", "Enter prices as amounts such as 12.50, and the reorder level as a whole number.")
 		return
@@ -478,6 +505,7 @@ func (h *ProductsHandler) saveDetails(w http.ResponseWriter, r *http.Request, id
 			return
 		}
 		e.Price, e.Cost, e.WholesalePrice, e.Status = cur.Price, cur.Cost, cur.WholesalePrice, cur.Status
+		e.MadeToOrder = cur.MadeToOrder
 	}
 	if _, err := h.ProductService.UpdateProduct(r.Context(), workspaceID(r), id, e, version, actor(r), canPrice(r)); err != nil {
 		h.productError(w, r, id, &f, "details", err)
@@ -740,6 +768,8 @@ func (h *ProductsHandler) receiveStock(w http.ResponseWriter, r *http.Request, i
 		http.NotFound(w, r)
 	case errors.Is(err, repository.ErrReceiptQuantity):
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", fmt.Sprintf("Enter how many arrived, as a whole number above zero (up to %d units).", repository.MaxReceiptUnits))
+	case errors.Is(err, repository.ErrStockNotTracked):
+		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "This product is made to order, so its stock is not tracked.")
 	case errors.Is(err, repository.ErrReceiptPack):
 		h.detail(w, r, id, http.StatusUnprocessableEntity, nil, "stock", "That pack size is no longer on this product. Choose how the delivery was counted.")
 	case errors.Is(err, repository.ErrReceiptCost):

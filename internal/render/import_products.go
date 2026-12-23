@@ -83,6 +83,7 @@ type ImportFileView struct {
 	ReadNotes  []string
 	MenuGroups []ImportMenuGroup
 	Unpriced   int
+	Priced     int
 
 	// Progress and result.
 	Total, Processed, Percent         int
@@ -114,6 +115,7 @@ type ImportMenuGroup struct {
 type ImportMenuRow struct {
 	Index                             int
 	Name, Variant, Price, Description string
+	Read                              bool // the price is read, not typed
 	Skip                              bool // already in the catalog
 	Reason                            string
 }

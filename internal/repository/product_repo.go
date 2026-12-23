@@ -31,6 +31,10 @@ type ProductRepository interface {
 	// Get returns one product with its barcodes, packs and tiers.
 	Get(ctx context.Context, workspaceID, id int) (domain.Product, error)
 
+	// SetSoldOut takes a made-to-order product off sale for now, or puts it
+	// back. ErrNotFound when it isn't a made-to-order product of the workspace.
+	SetSoldOut(ctx context.Context, workspaceID, id int, soldOut bool, by domain.User) error
+
 	// Lookup says what a SKU or barcode means in the workspace.
 	Lookup(ctx context.Context, workspaceID int, code string) (CodeOwner, bool, error)
 
@@ -93,13 +97,13 @@ func NewProductRepository(r *Repositories) ProductRepository {
 // productColumns and productDest read a product row (joined to its
 // picture as i).
 const productColumns = `p.id, p.workspace_id, p.sku, p.name, p.brand, p.description, p.category,
-	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level,
+	p.unit, p.price::float8, p.wholesale_price::float8, p.cost::float8, p.stock_quantity, p.reorder_level, NOT p.track_stock, p.sold_out AND NOT p.track_stock,
 	p.status, i.updated_at, p.created_at, p.updated_at,
     COALESCE(f.name,''), p.variant, p.manufacturer, p.part_number, p.attributes`
 
 func productDest(p *domain.Product) []any {
 	return []any{&p.ID, &p.WorkspaceID, &p.SKU, &p.Name, &p.Brand, &p.Description, &p.Category,
-		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel,
+		&p.Unit, &p.Price, &p.WholesalePrice, &p.Cost, &p.StockQuantity, &p.ReorderLevel, &p.MadeToOrder, &p.SoldOut,
 		&p.Status, &p.ImageUpdatedAt, &p.CreatedAt, &p.UpdatedAt, &p.Family, &p.Variant, &p.Manufacturer, &p.PartNumber, &p.Attributes}
 }
 
@@ -174,14 +178,17 @@ func (r *productRepository) create(ctx context.Context, p domain.Product, by dom
 	if err != nil {
 		return domain.Product{}, err
 	}
+	if p.MadeToOrder {
+		p.StockQuantity = 0 // nothing is counted, so there is no opening stock (#1158)
+	}
 	// Stock starts at 0 and the starting amount is recorded as a movement.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO products (workspace_id, sku, name, brand, description, category, unit,
-		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''))
+		                      price, wholesale_price, cost, stock_quantity, reorder_level, status,family_id,variant,manufacturer,part_number,attributes,request_key,track_stock)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,NULLIF($13::bigint,0),$14,$15,$16,$17,NULLIF($18,''),NOT $19::boolean)
 		RETURNING id, created_at`,
 		p.WorkspaceID, p.SKU, p.Name, p.Brand, p.Description, p.Category, p.Unit,
-		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey,
+		p.Price, p.WholesalePrice, p.Cost, p.ReorderLevel, p.Status, familyID, p.Variant, p.Manufacturer, p.PartNumber, p.Attributes, p.RequestKey, p.MadeToOrder,
 	).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -18,17 +19,17 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/menufetch"
 	"aumkeeper/internal/repository"
-	"aumkeeper/internal/sheetimport"
 )
 
 // Menus (#1103). A menu's web page, PDF or photos are read in the background
-// into the same stored rows as an uploaded spreadsheet, so the owner's check,
-// the adding, the history and the undo are those of any import (#627).
+// into a product import, so the owner's check, the adding, the history and
+// the undo are those of any import (#627).
 //
-// Menu products are added as drafts. A dish has no stock, so it can't be sold
-// until made-to-order products exist (#1158), and as an active product it
-// would only sit on the reorder list. A dish with no price must never be sold
-// for nothing.
+// Menu products are made to order (#1158): they need no stock count, and a
+// sale takes none. One is for sale at the counter only once it has a price
+// and the owner has said the prices are right. Every other one is added as a
+// draft, so nothing is ever sold for a misread price or for nothing. Nothing
+// goes on the online store here.
 
 const (
 	// MaxMenuPhotos is how many photos one menu may have.
@@ -47,6 +48,12 @@ type menuReading struct {
 	fetch   func(ctx context.Context, address string) ([]byte, error)
 	running sync.WaitGroup
 }
+
+// maxMenuPages is how long a PDF may be; pages in a compressed PDF can't be
+// counted here, and the spending guard sets aside this many (aispend).
+const maxMenuPages = 20
+
+var pdfPage = regexp.MustCompile(`/Type\s*/Page[^s]`)
 
 // readingMenus limits how many menus this machine holds in memory at once.
 var readingMenus = make(chan struct{}, 4)
@@ -97,7 +104,7 @@ func (s *ProductImports) ReadMenu(ctx context.Context, ws domain.Workspace, by d
 	select {
 	case readingMenus <- struct{}{}:
 	default:
-		return 0, repository.ErrImportBusy
+		return 0, fmt.Errorf("%w: we are reading several menus right now. Try again in a minute", ErrImportFile)
 	}
 	name, _ = cutRunes(strings.ToValidUTF8(strings.Join(strings.Fields(name), " "), ""), 200)
 	id, err := s.repo.AddReading(ctx, domain.ProductImport{WorkspaceID: ws.ID, User: by, FileName: name, WordingAllowed: up.WordingAllowed})
@@ -113,12 +120,12 @@ func (s *ProductImports) ReadMenu(ctx context.Context, ws domain.Workspace, by d
 		defer func() { <-readingMenus }()
 		defer cancel()
 		began := time.Now()
-		rows, note, err := s.readMenu(work, ws, src, up)
+		lines, note, err := s.readMenu(work, ws, src, up)
 		end, stop := context.WithTimeout(context.WithoutCancel(work), 10*time.Second)
 		defer stop()
 		if err == nil {
 			var stored []byte
-			if stored, err = packRows(rows); err == nil {
+			if stored, err = packMenu(lines); err == nil {
 				err = s.repo.SaveReading(end, ws.ID, id, stored, note)
 			}
 		}
@@ -133,7 +140,7 @@ func (s *ProductImports) ReadMenu(ctx context.Context, ws domain.Workspace, by d
 			return
 		}
 		// The 90-second target is judged from these lines.
-		log.Printf("📋 menu import %d (workspace %d): %d products read in %.1fs", id, ws.ID, len(rows)-1, time.Since(began).Seconds())
+		log.Printf("📋 menu import %d (workspace %d): %d products read in %.1fs", id, ws.ID, len(lines), time.Since(began).Seconds())
 	}()
 	return id, nil
 }
@@ -151,6 +158,12 @@ func menuFiles(files [][]byte) (src domain.MenuSource, err error) {
 			if len(f) > MaxUploadBytes {
 				return src, fmt.Errorf("%w: the PDF is larger than 10 MB", ErrImportFile)
 			}
+			if bytes.Contains(f, []byte("/Encrypt")) {
+				return src, fmt.Errorf("%w: the PDF is protected with a password. Save a copy without one, or take a photo of the menu", ErrImportFile)
+			}
+			if n := len(pdfPage.FindAllIndex(f, maxMenuPages+1)); n > maxMenuPages {
+				return src, fmt.Errorf("%w: the PDF has more than %d pages. Upload only the menu's pages", ErrImportFile, maxMenuPages)
+			}
 			src.PDF = f
 			return src, nil
 		}
@@ -167,8 +180,34 @@ func menuFiles(files [][]byte) (src domain.MenuSource, err error) {
 	return src, nil
 }
 
+// MenuSourceOf is what the model is given for a menu: its files, or what is at
+// address. notes say what of it is not read.
+func MenuSourceOf(ctx context.Context, fetch func(context.Context, string) ([]byte, error), address string, files [][]byte) (src domain.MenuSource, notes []string, err error) {
+	if len(files) > 0 {
+		src, err = menuFiles(files)
+		return src, nil, err
+	}
+	data, err := fetch(ctx, address)
+	if err != nil {
+		return src, nil, menuProblem(err)
+	}
+	if !strings.HasPrefix(http.DetectContentType(data), "text/") {
+		src, err = menuFiles([][]byte{data})
+		return src, nil, err
+	}
+	src.Text = menufetch.Text(data)
+	if len(src.Text) < 100 {
+		return src, nil, fmt.Errorf("%w: the page's menu isn't in its text. Upload the menu as a PDF or photo instead", ErrImportFile)
+	}
+	if len(src.Text) > assistant.MaxMenuText {
+		src.Text = strings.ToValidUTF8(src.Text[:assistant.MaxMenuText], "")
+		notes = append(notes, "The page is very long, so only its first part was read.")
+	}
+	return src, notes, nil
+}
+
 // readMenu does the reading. A panic on one menu is an error of that menu.
-func (s *ProductImports) readMenu(ctx context.Context, ws domain.Workspace, src domain.MenuSource, up MenuUpload) (rows []sheetimport.Row, note string, err error) {
+func (s *ProductImports) readMenu(ctx context.Context, ws domain.Workspace, src domain.MenuSource, up MenuUpload) (lines []menuLine, note string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("panic: %v\n%s", p, debug.Stack())
@@ -176,20 +215,7 @@ func (s *ProductImports) readMenu(ctx context.Context, ws domain.Workspace, src 
 	}()
 	var notes []string
 	if len(up.Files) == 0 {
-		data, err := s.menus.fetch(ctx, up.Address)
-		if err != nil {
-			return nil, "", menuProblem(err)
-		}
-		if kind := http.DetectContentType(data); strings.HasPrefix(kind, "text/") {
-			src.Text = menufetch.Text(data)
-			if len(src.Text) < 100 {
-				return nil, "", fmt.Errorf("%w: the page's menu isn't in its text. Upload the menu as a PDF or photo instead", ErrImportFile)
-			}
-			if len(src.Text) > assistant.MaxMenuText {
-				src.Text = strings.ToValidUTF8(src.Text[:assistant.MaxMenuText], "")
-				notes = append(notes, "The page is very long, so only its first part was read.")
-			}
-		} else if src, err = menuFiles([][]byte{data}); err != nil {
+		if src, notes, err = MenuSourceOf(ctx, s.menus.fetch, up.Address, nil); err != nil {
 			return nil, "", err
 		}
 	}
@@ -200,13 +226,13 @@ func (s *ProductImports) readMenu(ctx context.Context, ws domain.Workspace, src 
 	}
 	notes = append(notes, draft.Notes...)
 	if src.Text == "" {
-		notes = append(notes, "This was read from a picture or PDF, so compare every name and price with your menu.")
+		notes = append(notes, "This was read from a picture or PDF, so nothing could be checked against text. Compare every name and price with your menu.")
 	}
 	prices := sameCurrency(draft.Currency, ws.Currency)
 	if !prices {
 		notes = append(notes, fmt.Sprintf("The menu's prices are in %s and your business uses %s, so they are left blank.", draft.Currency, currency.For(ws.Currency).Code))
 	}
-	return menuRows(draft, prices), strings.Join(notes, "\n"), nil
+	return linesOfMenu(draft, prices), strings.Join(notes, "\n"), nil
 }
 
 // sameCurrency reports whether a printed mark can mean the business's own
@@ -220,78 +246,89 @@ func sameCurrency(mark, code string) bool {
 	return m == "" || m == plain(c.Code) || m == plain(c.Symbol) || m == plain(c.Symbol)+plain(c.Code) || c.Code == "USD" && m == "US$"
 }
 
-var menuHeadings = []string{"Name", "Category", "Price", "Description", "Family", "Variant", "Specifications"}
-
-const (
-	menuName = iota
-	menuCategory
-	menuPrice
-	menuDescription
-	menuFamily
-	menuVariant
-	menuSpecs
-)
-
-// menuMark is kept on every product from a menu, so they can be found and,
-// once made-to-order products exist (#1158), switched together.
+// menuMark is kept on every product from a menu, so they can be found.
 const menuMark = "Source: Menu"
 
-func menuRows(d domain.MenuDraft, prices bool) []sheetimport.Row {
-	rows := []sheetimport.Row{{Line: 1, Cells: menuHeadings}}
-	add := func(x domain.MenuItem, family, variant, price string) {
+// menuLine is one product of a menu as it is stored.
+type menuLine struct {
+	Name, Variant, Category, Price, Description string
+	// Read: the price is as the menu was read, not typed by the owner.
+	Read bool
+	// Confirmed: the owner said this price is right.
+	Confirmed bool
+}
+
+func linesOfMenu(d domain.MenuDraft, prices bool) (out []menuLine) {
+	add := func(x domain.MenuItem, variant, price string) {
 		if !prices {
 			price = ""
 		}
-		rows = append(rows, sheetimport.Row{Line: len(rows), Cells: []string{x.Name, x.Category, price, x.Description, family, variant, menuMark}})
+		out = append(out, menuLine{Name: x.Name, Variant: variant, Category: x.Category, Price: price, Description: x.Description, Read: price != ""})
 	}
 	for _, x := range d.Items {
 		if len(x.Variants) == 0 {
-			add(x, "", "", x.Price)
+			add(x, "", x.Price)
 		}
 		for _, v := range x.Variants {
-			add(x, x.Name, v.Name, v.Price)
+			add(x, v.Name, v.Price)
 		}
 	}
-	return rows
+	return out
 }
 
-// asMenu makes every product of the table a draft.
-func (t *importTable) asMenu() {
-	at := 0
-	for _, c := range t.cols {
-		at = max(at, c+1)
+// A menu is stored as a list, where a spreadsheet's rows are an object. A
+// machine still running the release before menus can't read it: it hands the
+// import back, instead of adding its products by that release's rules.
+func packMenu(lines []menuLine) ([]byte, error) { return packJSON(lines) }
+
+func unpackMenu(stored []byte) (lines []menuLine, err error) {
+	err = unpackJSON(stored, &lines)
+	return lines, err
+}
+
+// menuTable is a menu as an import table.
+func menuTable(lines []menuLine) importTable {
+	fields := []string{"name", "variant", "family", "category", "price", "description", "specifications", "status", "made to order"}
+	t := importTable{cols: map[string]int{}, byName: true}
+	for i, f := range fields {
+		t.cols[f] = i
 	}
-	t.cols["status"] = at
-	for i, rec := range t.body {
-		t.body[i] = append(rec, make([]string, at+1-len(rec))...)
-		t.body[i][at] = domain.ProductStatusDraft
-	}
-	// A draft without a price isn't for sale at 0, as that note would say.
-	var notes []string
-	for _, n := range t.notes {
-		if !strings.Contains(n, "no price in your file") {
-			notes = append(notes, n)
+	for i, l := range lines {
+		family, status := "", domain.ProductStatusDraft
+		if l.Variant != "" {
+			family = l.Name
 		}
+		if f, problem := importMoney(l.Price, ""); problem == "" && f > 0 && l.Confirmed {
+			status = domain.ProductStatusActive
+		}
+		t.body = append(t.body, []string{l.Name, l.Variant, family, l.Category, l.Price, l.Description, menuMark, status, "1"})
+		t.lines = append(t.lines, i+1)
 	}
-	t.notes = notes
-	t.ignored = nil
+	return t
+}
+
+// reviewMenu is review for a menu.
+func (s *ProductImports) reviewMenu(ctx context.Context, i domain.ProductImport) (out ImportReview, err error) {
+	lines, err := unpackMenu(i.File)
+	if err != nil {
+		return out, err
+	}
+	if out.ImportPreview, err = s.products.planTable(ctx, i.WorkspaceID, menuTable(lines)); err != nil {
+		return out, err
+	}
+	for n, l := range lines {
+		out.Menu = append(out.Menu, MenuLine{Index: n, Name: l.Name, Variant: l.Variant, Category: l.Category, Price: l.Price, Description: l.Description,
+			Read: l.Read, Outcome: out.Rows[n].Outcome, Reason: out.Rows[n].Reason})
+	}
+	return out, nil
 }
 
 // MenuLine is one product of a menu on the owner's check.
 type MenuLine struct {
 	Index                                       int // position among the menu's products
 	Name, Variant, Category, Price, Description string
+	Read                                        bool // the price is read, not typed
 	Outcome, Reason                             string
-}
-
-func menuLines(t importTable, rows []ImportRow) []MenuLine {
-	var out []MenuLine
-	for i, rec := range t.body {
-		cell := func(f string) string { return rec[t.cols[f]] }
-		out = append(out, MenuLine{Index: i, Name: cell("name"), Variant: cell("variant"), Category: cell("category"),
-			Price: cell("price"), Description: cell("description"), Outcome: rows[i].Outcome, Reason: rows[i].Reason})
-	}
-	return out
 }
 
 // MenuEdit is the owner's version of one line.
@@ -302,33 +339,34 @@ type MenuEdit struct {
 
 // EditMenu saves the owner's corrections to the menu as shown at revision,
 // and returns the new revision. A line without an edit stays as it is; one
-// that isn't kept is taken off the list.
-func (s *ProductImports) EditMenu(ctx context.Context, i domain.ProductImport, revision int, edits map[int]MenuEdit) (int, error) {
+// that isn't kept is taken off the list. confirmed: the owner says every
+// price on it is right.
+func (s *ProductImports) EditMenu(ctx context.Context, i domain.ProductImport, revision int, edits map[int]MenuEdit, confirmed bool) (int, error) {
 	if i.Kind != domain.ImportKindMenu || i.Status != domain.ImportDraft || i.Revision != revision {
 		return 0, repository.ErrImportChanged
 	}
-	rows, err := unpackRows(i.File)
+	lines, err := unpackMenu(i.File)
 	if err != nil {
 		return 0, err
 	}
-	if len(rows) == 0 {
-		return 0, repository.ErrImportChanged
-	}
-	kept := rows[:1:1]
-	for n, row := range rows[1:] {
+	kept := []menuLine{}
+	for n, l := range lines {
+		// Only a price the page sent back can be confirmed.
+		l.Confirmed = false
 		if e, ok := edits[n]; ok {
 			if !e.Keep {
 				continue
 			}
 			clean := func(v string) string { v, _ = cutRunes(strings.Join(strings.Fields(v), " "), maxImportShort); return v }
-			row.Cells[menuName], row.Cells[menuPrice] = clean(e.Name), clean(e.Price)
-			if row.Cells[menuVariant] != "" {
-				row.Cells[menuFamily] = row.Cells[menuName]
+			price := currencyMark.ReplaceAllString(clean(e.Price), "$1")
+			if price != l.Price {
+				l.Read = false
 			}
+			l.Name, l.Price, l.Confirmed = clean(e.Name), price, confirmed
 		}
-		kept = append(kept, row)
+		kept = append(kept, l)
 	}
-	stored, err := packRows(kept)
+	stored, err := packMenu(kept)
 	if err != nil {
 		return 0, err
 	}

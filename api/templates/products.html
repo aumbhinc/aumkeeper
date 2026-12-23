@@ -326,7 +326,7 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       data-family="{{ .Family }}" data-brand="{{ .Brand }}" data-packs="{{ .Packs }}"
       data-price="{{ .Price }}" data-price-text="{{ currency .Price }}" data-cost-text="{{ if and $.ProductsCanSeeCost .Cost }}{{ currency .Cost }}{{ end }}"
       data-margin="{{ if and $.ProductsCanSeeCost .HasMargin }}{{ .Margin }}{{ end }}" data-stock="{{ .StockQuantity }}" data-reorder="{{ .ReorderLevel }}"
-      data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
+      data-made="{{ if .MadeToOrder }}1{{ end }}" data-low="{{ if .LowStock }}1{{ end }}" data-out="{{ if .OutOfStock }}1{{ end }}"
       data-img="{{ .ImageURL }}" data-initial="{{ .Initial }}"
       data-search="{{ .Name }} {{ .SKU }} {{ .Category }} {{ .Brand }} {{ .Codes }} {{ .Family }} {{ .Variant }} {{ .Specifications }}">
       <span class="pic">{{ if .ThumbURL }}<img src="{{ .ThumbURL }}" alt="" loading="lazy" decoding="async">{{ else }}<span class="ph" aria-hidden="true">{{ .Initial }}</span>{{ end }}</span>
@@ -337,7 +337,9 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       <span class="trail">
         <span class="trail-text">
           <span class="price">{{ currency .Price }}</span>
-          {{ if .OutOfStock }}<span class="stock out">Out of stock</span>
+          {{ if .SoldOut }}<span class="stock out">Sold out for now</span>
+          {{ else if .MadeToOrder }}<span class="stock">Made to order</span>
+          {{ else if .OutOfStock }}<span class="stock out">Out of stock</span>
           {{ else if .LowStock }}<span class="stock low">{{ .StockQuantity }} left<span class="restock-only"> · reorder at {{ .ReorderLevel }}</span></span>
           {{ else }}<span class="stock">{{ .StockQuantity }} in stock</span>{{ end }}
         </span>
@@ -577,8 +579,8 @@ dialog.sheet.closing::backdrop{animation:fade .22s ease reverse forwards}
       function badge(cls, text) { var b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; badges.appendChild(b); }
       if (d.status !== "active") badge("inactive", d.statusLabel || d.status);
       if (d.out) badge("out", "Out of stock"); else if (d.low) badge("low", "Low stock");
-      setText("s-stock", d.stock);
-      row("s-reorder-row", d.reorder > 0); setText("s-reorder", d.reorder);
+      setText("s-stock", d.made ? "Made to order" : d.stock);
+      row("s-reorder-row", d.reorder > 0 && !d.made); setText("s-reorder", d.reorder);
       row("s-cost-row", !!d.costText); setText("s-cost", d.costText);
       row("s-margin-row", d.margin !== ""); setText("s-margin", d.margin + "%");
       setText("s-sku", d.sku);

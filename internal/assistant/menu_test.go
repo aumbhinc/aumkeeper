@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -16,7 +18,7 @@ import (
 	"aumkeeper/internal/domain"
 )
 
-const menuText = "Chicken\nTwo-piece chicken\nChicken Meals\n2pc, 3pc or 4pc\nSides\nMac-N-Cheese $3.49\nCreamy pasta, made daily.\nFries $2.99\n390 calories. Contains wheat."
+const menuText = "Chicken\nChicken Meals\n2pc, 3pc or 4pc\nSides\nMac-N-Cheese $3.49\nCreamy pasta, made daily.\nFries $2.99\n390 calories. Contains wheat."
 
 func checkMenu(t *testing.T, raw string, src domain.MenuSource) domain.MenuDraft {
 	t.Helper()
@@ -29,7 +31,7 @@ func checkMenu(t *testing.T, raw string, src domain.MenuSource) domain.MenuDraft
 
 // Whatever the model answers, only what the page says is kept.
 func TestCheckMenuKeepsOnlyWhatThePageSays(t *testing.T) {
-	raw := `{"currency":"$","items":[
+	raw := `{"currency":"$","has_choices":true,"items":[
 		{"name":"Chicken Meals","category":"Chicken","price":"","description":"","variants":[{"name":"2 pc","price":""},{"name":"3 pc","price":"8.99"},{"name":"8 pc","price":""},{"name":"2 PC","price":""}]},
 		{"name":"Mac-N-Cheese","category":"Best sellers","price":"3.49","description":"Creamy pasta, made daily.","variants":[]},
 		{"name":"Fries","category":"Sides","price":"$2.99","description":"390 calories. Contains wheat.","variants":[]},
@@ -48,12 +50,87 @@ func TestCheckMenuKeepsOnlyWhatThePageSays(t *testing.T) {
 	if fries.Price != "2.99" || fries.Description != "" {
 		t.Errorf("fries: %+v", fries)
 	}
-	if notes := strings.Join(d.Notes, "|"); !strings.Contains(notes, "2 items or sizes") || !strings.Contains(notes, "1 price couldn't") || !strings.Contains(notes, "nutrition or allergens") {
-		t.Errorf("what was left out isn't said: %q", notes)
+	notes := strings.Join(d.Notes, "|")
+	for _, want := range []string{"Chicken Meals 8 pc, Lobster Roll", "Chicken Meals 2 PC", "couldn't match to the item: Chicken Meals 3 pc", "allergens: Fries", "extras or choices"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the notes don't say %q: %q", want, notes)
+		}
 	}
 	// Without the owner's word that they may use it, no wording is kept.
 	if d := checkMenu(t, raw, domain.MenuSource{Text: menuText}); d.Items[1].Description != "" {
 		t.Error("a description was kept without permission")
+	}
+}
+
+// A price counts only beside its own item, and only when it is one.
+func TestMenuPricesBelongToTheirItem(t *testing.T) {
+	for _, c := range []struct{ name, page, item, size, price, want string }{
+		{"own", "Burger $12.99 Fries $2.99", "Burger", "", "12.99", "12.99"},
+		{"swapped", "Burger $12.99 Fries $2.99", "Burger", "", "2.99", ""},
+		{"swapped back", "Burger $12.99 Fries $2.99", "Fries", "", "12.99", ""},
+		{"calories", "Burger 540 calories $12.99 Fries $2.99", "Burger", "", "540", ""},
+		{"calories alone", "Burger 540 calories Fries 300 cal", "Burger", "", "540", ""},
+		{"decimal comma", "Burger 4,50 Fries 2,50", "Burger", "", "4,50", ""},
+		{"thousands", "Burger $1,250.00 Fries $2", "Burger", "", "1,250.00", "1250.00"},
+		{"bare figures", "Burger 12 Fries 3", "Burger", "", "12", "12.00"},
+		{"count beside a marked price", "Burger 12 $9.50 Fries $3", "Burger", "", "12", ""},
+		{"a phone number", "Burger 555-0100 Fries 3", "Burger", "", "555", ""},
+		{"price first", "$12.99 Burger $2.99 Fries", "Burger", "", "12.99", "12.99"},
+		{"price first, swapped", "$12.99 Burger $2.99 Fries", "Burger", "", "2.99", ""},
+		{"size", "Burger S $5 L $8 Fries $3", "Burger", "L", "8", "8.00"},
+		{"sizes swapped", "Burger S $5 L $8 Fries $3", "Burger", "S", "8", ""},
+		{"another item's name inside", "Burger Meal $9 Fries $3 Burger $5", "Burger", "", "9", ""},
+		{"menu link above", "Burger Fries\nBurger $5\nFries $3", "Burger", "", "5", "5.00"},
+		{"rupees", "Burger Rs. 450 Fries Rs. 150", "Burger", "", "450", "450.00"},
+	} {
+		sizes := `[]`
+		own := c.price
+		if c.size != "" {
+			own, sizes = "", `[{"name":"S","price":"`+map[bool]string{true: c.price}[c.size == "S"]+`"},{"name":"L","price":"`+map[bool]string{true: c.price}[c.size == "L"]+`"}]`
+		}
+		items := `{"name":"Burger","category":"","price":"` + own + `","description":"","variants":` + sizes + `}`
+		if c.item == "Fries" {
+			items = `{"name":"Burger","category":"","price":"","description":"","variants":[]},{"name":"Fries","category":"","price":"` + c.price + `","description":"","variants":[]}`
+		} else {
+			items += `,{"name":"Fries","category":"","price":"","description":"","variants":[]}`
+			if strings.Contains(c.page, "Burger Meal") {
+				items += `,{"name":"Burger Meal","category":"","price":"","description":"","variants":[]}`
+			}
+		}
+		d := checkMenu(t, `{"currency":"","items":[`+items+`]}`, domain.MenuSource{Text: c.page})
+		got := ""
+		for _, x := range d.Items {
+			if x.Name == c.item {
+				got = x.Price
+				for _, v := range x.Variants {
+					if v.Name == c.size {
+						got = v.Price
+					}
+				}
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		if c.want == "" && !strings.Contains(strings.Join(d.Notes, "|"), "Check the price") {
+			t.Errorf("%s: no note says so: %q", c.name, d.Notes)
+		}
+	}
+}
+
+// A page that repeats one item doesn't make the checks slow.
+func TestMenuChecksStayFast(t *testing.T) {
+	text := strings.Repeat("tea S L ", MaxMenuText/8)
+	var items []string
+	for n := range 400 {
+		items = append(items, fmt.Sprintf(`{"name":"tea","category":"","price":"","description":"","variants":[{"name":"S","price":"%d"},{"name":"L","price":"%d"}]}`, n+1, n+2))
+	}
+	began := time.Now()
+	if _, err := CheckMenu([]byte(`{"currency":"","items":[`+strings.Join(items, ",")+`]}`), domain.MenuSource{Text: text}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %s", took)
 	}
 }
 

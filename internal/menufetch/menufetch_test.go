@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOnlyPublicAddresses(t *testing.T) {
@@ -17,6 +18,7 @@ func TestOnlyPublicAddresses(t *testing.T) {
 		"169.254.169.254:80": false, "100.64.0.1:443": false, "0.0.0.0:80": false, "224.0.0.1:80": false, "255.255.255.255:80": false,
 		"[::1]:443": false, "[fdaa::3]:443": false, "[fe80::1]:443": false, "[::ffff:127.0.0.1]:443": false, "[::ffff:10.0.0.1]:80": false,
 		"[64:ff9b::a00:1]:443": false, "[2002:a00:1::]:443": false,
+		"192.88.99.1:443": false, "[::a00:1]:443": false, "[::ffff:0:a00:1]:443": false, "[fec0::1]:443": false,
 	} {
 		if got := public(netip.MustParseAddrPort(at)); got != want {
 			t.Errorf("public(%s) = %v", at, got)
@@ -80,6 +82,25 @@ func TestGet(t *testing.T) {
 	big = true
 	if _, err := f.Get(context.Background(), srv.URL); err == nil || !strings.Contains(err.Error(), "10 MB") {
 		t.Errorf("a huge page: %v", err)
+	}
+}
+
+// A page written to be slow is read as fast as any other: the time grows with
+// its size, not with its square (review of #1404).
+func TestTextIsLinear(t *testing.T) {
+	for _, bit := range []string{"<svg><!---->", "<svg>", "<script>", "<!--", "<", "<a ", "</svg", "<title><style>", "&amp", "<svg></svg"} {
+		page := []byte(strings.Repeat(bit, MaxBytes/len(bit)))
+		began := time.Now()
+		Text(page)
+		if took := time.Since(began); took > 20*time.Second {
+			t.Errorf("10 MB of %q took %s", bit, took)
+		}
+	}
+}
+
+func TestTextKeepsPrices(t *testing.T) {
+	if got := Text([]byte("<P>Under <$5: Tea</P><svg>Mug $3")); got != "Under <$5: Tea\nMug $3" {
+		t.Errorf("got %q", got)
 	}
 }
 

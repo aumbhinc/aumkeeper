@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log"
@@ -73,7 +74,7 @@ func (h *ImportProductsHandler) readMenu(w http.ResponseWriter, r *http.Request)
 	}
 	// A menu that is already a spreadsheet needs no reading.
 	if len(up.Files) == 1 && isSpreadsheet(up.Files[0]) {
-		id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), up.FileName, up.Files[0])
+		id, err := h.Imports.Upload(r.Context(), workspaceID(r), actor(r), up.FileName, bytes.NewReader(up.Files[0]))
 		h.menuStarted(w, r, id, err)
 		return
 	}
@@ -125,7 +126,7 @@ func (h *ImportProductsHandler) saveMenu(w http.ResponseWriter, r *http.Request,
 			edits[n] = services.MenuEdit{Keep: r.PostFormValue("keep"+line) == "1", Name: r.PostFormValue("name" + line), Price: r.PostFormValue("price" + line)}
 		}
 	}
-	next, err := h.Imports.EditMenu(r.Context(), i, revision, edits)
+	next, err := h.Imports.EditMenu(r.Context(), i, revision, edits, r.PostFormValue("confirmed") == "1")
 	if err != nil || r.PostFormValue("then") != "add" {
 		h.after(w, r, i, err)
 		return

@@ -77,6 +77,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	}
 	gross, known := profit.GrossProfit()
 	s.GrossProfit, s.GrossProfitKnown = domain.Dollars(gross), known
+	s.EstimatedFoodCost = domain.Dollars(profit.EstimatedCostCents)
 	s.MissingSalesCosts, s.MissingReturnCosts = profit.MissingOrders, profit.MissingReversals
 	if !known && profit.MissingOrders > 0 {
 		if s.MissingCostProducts, s.MissingCostMore, err = readMissingCostProducts(ctx, db, ws, from, to); err != nil {
@@ -130,7 +131,7 @@ func (r *reportRepository) Executive(ctx context.Context, ws int, from, to, toda
 	rows, err = db.Query(ctx, `
 		SELECT id, sku, name, unit, stock_quantity, reorder_level
 		FROM products
-		WHERE workspace_id = $1 AND status = 'active' AND reorder_level > 0 AND stock_quantity <= reorder_level
+		WHERE workspace_id = $1 AND status = 'active' AND track_stock AND reorder_level > 0 AND stock_quantity <= reorder_level
 		ORDER BY stock_quantity, lower(name) LIMIT 10`, ws)
 	if err != nil {
 		return s, fmt.Errorf("low stock: %w", err)

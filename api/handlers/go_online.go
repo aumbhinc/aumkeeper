@@ -390,7 +390,7 @@ func (h *GoOnlineHandler) goOnline(w http.ResponseWriter, r *http.Request, acct 
 		SKU: p.SKU, Name: view.Name, Brand: p.Brand, Description: view.Description,
 		Category: view.Category, Unit: p.Unit, Status: domain.ProductStatusActive,
 		Barcodes: p.Barcodes, Price: dollars, Cost: p.Cost, WholesalePrice: p.WholesalePrice,
-		ReorderLevel: p.ReorderLevel,
+		ReorderLevel: p.ReorderLevel, MadeToOrder: p.MadeToOrder,
 	}
 	edited, changes, err := services.PrepareEdit(p, edit)
 	if err != nil {

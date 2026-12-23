@@ -142,7 +142,7 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	wants(page, "3 products to add", "1 has no price", "Chicken Meal", "2 pc", `value="7.99"`, "Fries &lt;b&gt;", "Family recipe.", "compare every name and price", "Nothing has been added yet")
+	wants(page, "3 products to add", "1 has no price", "Chicken Meal", "2 pc", `value="7.99"`, "Fries &lt;b&gt;", "Family recipe.", "Compare every name and price", "Check this price", "checked the prices", "Nothing has been added yet")
 	keep("check", page)
 	var feature string
 	if err := pool.QueryRow(ctx, `SELECT feature FROM ai_spend_events WHERE status = 'settled' AND workspace_id = $1`, acct.Workspace.ID).Scan(&feature); err != nil || feature != "menu_import" {
@@ -165,7 +165,7 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 	if rec := owner.do(http.MethodPost, at+"/menu", form("1", "add", "two")); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Fix the marked items") {
 		t.Fatalf("a wrong price: %d", rec.Code)
 	}
-	again := url.Values{"revision": {"2"}, "then": {"add"}, "line": {"0", "1"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep1": {"1"}, "name1": {"Fries"}, "price1": {"2.75"}}
+	again := url.Values{"revision": {"2"}, "then": {"add"}, "confirmed": {"1"}, "line": {"0", "1"}, "keep0": {"1"}, "name0": {"Chicken Meal"}, "price0": {"7.99"}, "keep1": {"1"}, "name1": {"Fries"}, "price1": {"2.75"}}
 	for range 2 { // a double tap
 		if rec := owner.do(http.MethodPost, at+"/menu", again); rec.Code != http.StatusSeeOther {
 			t.Fatalf("add: %d %s", rec.Code, rec.Body)
@@ -175,11 +175,11 @@ func TestMenuPhotoThroughThePages(t *testing.T) {
 		t.Fatalf("work: %v %v", worked, err)
 	}
 	page = owner.page(at)
-	wants(page, "2 products added", "They are drafts", "Undo this import")
+	wants(page, "2 products added", "can be sold now", "Undo this import")
 	keep("done", page)
 	var drafts, priced int
-	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE price > 0) FROM products WHERE workspace_id = $1 AND status = 'draft' AND NOT online_published`, acct.Workspace.ID).Scan(&drafts, &priced); err != nil || drafts != 2 || priced != 2 {
-		t.Errorf("%d drafts, %d priced, %v", drafts, priced, err)
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE price > 0) FROM products WHERE workspace_id = $1 AND status = 'active' AND NOT track_stock AND NOT online_published`, acct.Workspace.ID).Scan(&drafts, &priced); err != nil || drafts != 2 || priced != 2 {
+		t.Errorf("%d for sale, %d priced, %v", drafts, priced, err)
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("the model was asked %d times", n)

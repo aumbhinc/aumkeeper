@@ -222,10 +222,14 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 
 func fillReview(v *render.ImportFileView, review services.ImportReview) {
 	for _, l := range review.Menu {
-		if l.Price == "" && l.Outcome == services.ImportCreate {
-			v.Unpriced++
+		if l.Outcome == services.ImportCreate {
+			if l.Price == "" {
+				v.Unpriced++
+			} else {
+				v.Priced++
+			}
 		}
-		row := render.ImportMenuRow{Index: l.Index, Name: l.Name, Variant: l.Variant, Price: l.Price, Description: l.Description, Reason: l.Reason, Skip: l.Outcome == services.ImportSkip}
+		row := render.ImportMenuRow{Index: l.Index, Name: l.Name, Variant: l.Variant, Price: l.Price, Description: l.Description, Read: l.Read, Reason: l.Reason, Skip: l.Outcome == services.ImportSkip}
 		if n := len(v.MenuGroups); n == 0 || v.MenuGroups[n-1].Category != l.Category {
 			v.MenuGroups = append(v.MenuGroups, render.ImportMenuGroup{Category: l.Category})
 		}

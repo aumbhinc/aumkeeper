@@ -80,7 +80,7 @@ func TestMenuFromAWebPage(t *testing.T) {
 	work(t, ctx, s)
 
 	i := readMenu(t, ctx, s, ws, MenuUpload{Address: "example.com/menu?session=secret"})
-	if i.Status != domain.ImportDraft || i.FileName != "example.com/menu" || !strings.Contains(i.Note, "2 items or sizes") || !strings.Contains(i.Note, "1 price") {
+	if i.Status != domain.ImportDraft || i.FileName != "example.com/menu" || !strings.Contains(i.Note, "Chicken Meals 12 pc, Free lobster") || !strings.Contains(i.Note, "match to the item: Fries") {
 		t.Fatalf("%s %q %q", i.Status, i.FileName, i.Note)
 	}
 	review, err := s.Review(ctx, i)
@@ -99,14 +99,14 @@ func TestMenuFromAWebPage(t *testing.T) {
 
 	// The owner prices one meal, renames it, and takes the biscuits off.
 	edits := map[int]MenuEdit{1: {Keep: true, Name: "Chicken Meal", Price: "$8.99"}, 6: {}}
-	if _, err := s.EditMenu(ctx, domain.ProductImport{ID: i.ID, WorkspaceID: other.ID, Kind: i.Kind, Status: i.Status, Revision: 1, File: i.File}, 1, edits); !errors.Is(err, repository.ErrImportChanged) {
+	if _, err := s.EditMenu(ctx, domain.ProductImport{ID: i.ID, WorkspaceID: other.ID, Kind: i.Kind, Status: i.Status, Revision: 1, File: i.File}, 1, edits, true); !errors.Is(err, repository.ErrImportChanged) {
 		t.Errorf("another business edited it: %v", err)
 	}
-	next, err := s.EditMenu(ctx, i, 1, edits)
+	next, err := s.EditMenu(ctx, i, 1, edits, true)
 	if err != nil || next != 2 {
 		t.Fatalf("revision %d %v", next, err)
 	}
-	if _, err := s.EditMenu(ctx, i, 1, edits); !errors.Is(err, repository.ErrImportChanged) {
+	if _, err := s.EditMenu(ctx, i, 1, edits, true); !errors.Is(err, repository.ErrImportChanged) {
 		t.Errorf("an older page edited it: %v", err)
 	}
 	if err := s.Start(ctx, ws.ID, i.ID, 1); !errors.Is(err, repository.ErrImportChanged) {
@@ -123,7 +123,7 @@ func TestMenuFromAWebPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drafts := 0
+	drafts, forSale := 0, 0
 	for _, p := range list {
 		switch {
 		case p.Name == "Cola 20 oz" || p.Name == "Fries":
@@ -136,13 +136,20 @@ func TestMenuFromAWebPage(t *testing.T) {
 				t.Errorf("the meal: %+v", p)
 			}
 		}
-		drafts++
-		if p.Status != domain.ProductStatusDraft || p.StockQuantity != 0 || p.OnReorderList() || p.Attributes["Source"] != "Menu" {
-			t.Errorf("%s: %s, stock %d, %v", p.Name, p.Status, p.StockQuantity, p.Attributes)
+		// Only the meal the owner priced and confirmed is for sale.
+		want := domain.ProductStatusDraft
+		if p.Price > 0 {
+			want = domain.ProductStatusActive
+			forSale++
+		} else {
+			drafts++
+		}
+		if p.Status != want || !p.MadeToOrder || p.StockQuantity != 0 || p.OnReorderList() || p.Attributes["Source"] != "Menu" {
+			t.Errorf("%s: %s, made to order %v, stock %d, %v", p.Name, p.Status, p.MadeToOrder, p.StockQuantity, p.Attributes)
 		}
 	}
-	if drafts != 5 {
-		t.Errorf("%d drafts", drafts)
+	if drafts != 4 || forSale != 1 {
+		t.Errorf("%d drafts, %d for sale", drafts, forSale)
 	}
 
 	// Reading it again adds nothing twice; the renamed meal and the
@@ -155,7 +162,7 @@ func TestMenuFromAWebPage(t *testing.T) {
 	if last := review.Menu[6]; last.Description != "Warm biscuits with a honey glaze." {
 		t.Errorf("allowed wording: %+v", last)
 	}
-	// Undo takes out only the untouched drafts.
+	// Undo takes out what nobody has used.
 	if err := s.Undo(ctx, ws.ID, i.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +184,7 @@ func TestMenuFilesAndCurrency(t *testing.T) {
 		}
 		return review.Menu[0].Price, i.Note
 	}
-	if p, note := price(ws); p != "2.50" || !strings.Contains(note, "compare every name") || len(m.got.PDF) == 0 {
+	if p, note := price(ws); p != "2.50" || !strings.Contains(note, "Compare every name") || len(m.got.PDF) == 0 {
 		t.Errorf("%q %q", p, note)
 	}
 	// Never converted, never taken for rupees.
@@ -186,6 +193,7 @@ func TestMenuFilesAndCurrency(t *testing.T) {
 	}
 	for name, up := range map[string]MenuUpload{
 		"nothing": {}, "a bad address": {Address: "ftp://x"}, "a text file": {Files: [][]byte{[]byte("hello")}},
+		"a protected PDF": {Files: [][]byte{[]byte("%PDF /Encrypt 5 0 R")}}, "a book": {Files: [][]byte{[]byte("%PDF" + strings.Repeat("/Type /Page ", 21))}},
 		"two PDFs": {Files: [][]byte{[]byte("%PDF"), []byte("%PDF")}}, "five files": {Files: make([][]byte, 5)},
 	} {
 		if _, err := s.ReadMenu(ctx, ws, domain.User{}, up); !errors.Is(err, ErrImportFile) {
@@ -258,5 +266,53 @@ func TestMenuThatCantBeRead(t *testing.T) {
 	s.menus.running.Wait()
 	if i := getImport(t, ctx, s, ws.ID, id); i.Status != domain.ImportUnread {
 		t.Errorf("a late answer revived it: %s", i.Status)
+	}
+}
+
+// Prices are for sale only as the owner saw and confirmed them.
+func TestMenuPricesNeedConfirming(t *testing.T) {
+	ctx, s, _, ws, _ := menuTest(t, &scriptedMenu{raw: `{"currency":"","items":[{"name":"Tea","category":"","price":"2.50","description":"","variants":[]},{"name":"Soup","category":"","price":"4","description":"","variants":[]}]}`})
+	i := readMenu(t, ctx, s, ws, MenuUpload{Files: [][]byte{[]byte("%PDF-1.4 x")}})
+	status := func(edits map[int]MenuEdit, confirmed bool) (out []string) {
+		t.Helper()
+		next, err := s.EditMenu(ctx, i, i.Revision, edits, confirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i = getImport(t, ctx, s, ws.ID, i.ID); i.Revision != next {
+			t.Fatalf("revision %d, want %d", i.Revision, next)
+		}
+		review, err := s.Review(ctx, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, r := range review.Rows {
+			read := ""
+			if review.Menu[n].Read {
+				read = " read"
+			}
+			out = append(out, r.Product().Status+read)
+		}
+		return out
+	}
+	both := map[int]MenuEdit{0: {Keep: true, Name: "Tea", Price: "2.50"}, 1: {Keep: true, Name: "Soup", Price: "4.25"}}
+	if got := strings.Join(status(both, false), ","); got != "draft read,draft" {
+		t.Errorf("not confirmed: %s", got)
+	}
+	if got := strings.Join(status(both, true), ","); got != "active read,active" {
+		t.Errorf("confirmed: %s", got)
+	}
+	// A later change without the tick takes the confirmation back, and a
+	// line the page didn't send is never confirmed.
+	if got := strings.Join(status(map[int]MenuEdit{0: both[0]}, true), ","); got != "active read,draft" {
+		t.Errorf("a line that wasn't shown: %s", got)
+	}
+	both[0] = MenuEdit{Keep: true, Name: "Tea", Price: "0"}
+	if got := strings.Join(status(both, true), ","); got != "draft,active" {
+		t.Errorf("a price of nothing: %s", got)
+	}
+	// The release before menus must hand a menu back, not guess at it.
+	if _, err := unpackFile(i.File); err == nil {
+		t.Error("a menu can be taken for a spreadsheet")
 	}
 }

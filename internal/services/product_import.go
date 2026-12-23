@@ -128,10 +128,12 @@ type importFile struct {
 	Others []string `json:",omitempty"` // worksheets that aren't imported
 }
 
-func (f importFile) pack() ([]byte, error) {
+func (f importFile) pack() ([]byte, error) { return packJSON(f) }
+
+func packJSON(v any) ([]byte, error) {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
-	if err := json.NewEncoder(z).Encode(f); err != nil {
+	if err := json.NewEncoder(z).Encode(v); err != nil {
 		return nil, err
 	}
 	if err := z.Close(); err != nil {
@@ -141,14 +143,19 @@ func (f importFile) pack() ([]byte, error) {
 }
 
 func unpackFile(stored []byte) (f importFile, err error) {
+	err = unpackJSON(stored, &f)
+	return f, err
+}
+
+func unpackJSON(stored []byte, into any) error {
 	z, err := gzip.NewReader(bytes.NewReader(stored))
 	if err != nil {
-		return f, fmt.Errorf("read stored import: %w", err)
+		return fmt.Errorf("read stored import: %w", err)
 	}
-	if err := json.NewDecoder(z).Decode(&f); err != nil {
-		return f, fmt.Errorf("read stored import: %w", err)
+	if err := json.NewDecoder(z).Decode(into); err != nil {
+		return fmt.Errorf("read stored import: %w", err)
 	}
-	return f, nil
+	return nil
 }
 
 // Get returns one of the business's imports, or repository.ErrNotFound.
@@ -177,6 +184,9 @@ func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (Im
 }
 
 func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
+	if i.Kind == domain.ImportKindMenu {
+		return s.reviewMenu(ctx, i)
+	}
 	file, err := unpackFile(i.File)
 	if err != nil {
 		return ImportReview{}, err
@@ -192,9 +202,6 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 	}
 	if !ok {
 		return out, nil
-	}
-	if i.Kind == domain.ImportKindMenu {
-		read.table.asMenu()
 	}
 	if len(read.table.body) > MaxUploadRows {
 		return out, fmt.Errorf("%w: it has more than 10,000 products. Split it into smaller files", ErrImportFile)
@@ -216,9 +223,6 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 			out.Units += r.product.StockQuantity
 			out.Value += float64(r.product.StockQuantity) * r.product.Cost
 		}
-	}
-	if i.Kind == domain.ImportKindMenu {
-		out.Menu = menuLines(read.table, out.Rows)
 	}
 	return out, nil
 }

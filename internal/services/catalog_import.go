@@ -246,6 +246,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		if st := cell("status"); st != "" {
 			p.Status = st
 		}
+		p.MadeToOrder = cell("made to order") == "1" // a menu's (#1103)
 		p.Family, p.Variant, p.Manufacturer, p.PartNumber = short("family"), short("variant"), short("manufacturer"), short("part")
 		if p.Variant != "" {
 			row.Name += " · " + p.Variant

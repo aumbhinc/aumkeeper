@@ -85,7 +85,7 @@ func PreviewCatalog(ctx context.Context, db CommerceDB, workspaceID, afterID int
 	rows, err := db.Query(ctx, `
 		SELECT p.id,p.name,p.description,p.category,(p.online_price*100)::bigint,
 		p.online_pickup,p.online_delivery,p.online_shipping,p.online_inquiry,
-		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,p.stock_quantity>0
+		COALESCE(EXTRACT(EPOCH FROM i.updated_at)::bigint,0),p.variant,(CASE WHEN p.track_stock THEN p.stock_quantity>0 ELSE NOT p.sold_out END)
 		FROM products p
 		LEFT JOIN product_images i ON i.product_id=p.id AND i.workspace_id=p.workspace_id
 		WHERE p.workspace_id=$1 AND p.online_published AND p.status='active'

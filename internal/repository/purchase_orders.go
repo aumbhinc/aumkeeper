@@ -1166,7 +1166,7 @@ func ReorderSuggestions(ctx context.Context, q poReader, ws int) ([]ReorderSugge
 			JOIN purchase_orders po ON po.workspace_id = l.workspace_id AND po.id = l.po_id
 			WHERE l.workspace_id = p.workspace_id AND l.product_id = p.id
 			  AND po.status IN ('approved', 'sent', 'partly_received')) o ON true
-		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.reorder_level > 0
+		WHERE p.workspace_id = $1 AND p.status = 'active' AND p.track_stock AND p.reorder_level > 0
 		  AND p.stock_quantity + COALESCE(o.units, 0) <= p.reorder_level
 		ORDER BY p.stock_quantity::float8 / p.reorder_level, lower(p.name), p.id`, ws)
 	if err != nil {
