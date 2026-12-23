@@ -48,7 +48,7 @@ The owner picks one person, two or more, or closed. `internal/routines/staffing`
 
 - **Closed:** night rounds are dropped and the rest fall in the day.
 
-Changing the answer changes nothing by itself: the set must be prepared again before it can be turned on. That moves what still reads as prepared and leaves the owner's own changes. `Alone` then checks the result, and one person alone cannot be left with work away from the counter or an open kitchen. The same check stops later edits, new hours and turning a routine back on. It cannot see that an imported routine takes someone away from the counter. A missed check-in is emailed at once, outside the hourly limit. Email is only a backup: the person on call watches the time.
+Changing the answer changes nothing by itself: the set must be prepared again before it can be turned on. That moves what still reads as prepared and leaves the owner's own changes. What the new answer has no use for is removed, and comes back as a draft if the old answer does. `Alone` then checks the result, and one person alone cannot be left with work away from the counter or an open kitchen. The same check stops later edits, new hours and turning a routine back on. It cannot see that an imported routine takes someone away from the counter. A missed check-in is emailed at once, outside the hourly limit. Email is only a backup: the person on call watches the time.
 
 The times in the one-person plan suit a night from 22:00 to 06:00. Change them for other hours.
 

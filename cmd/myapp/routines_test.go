@@ -233,7 +233,7 @@ func (s *station) status(id int) (st string) {
 
 // only keeps one routine running, so a test can reason about it.
 func (s *station) only(keys ...string) {
-	s.exec(`UPDATE routines SET status = 'paused' WHERE NOT key = ANY($1)`, keys)
+	s.exec(`UPDATE routines SET status = 'paused' WHERE NOT key = ANY($1) AND status <> 'removed'`, keys)
 }
 
 func TestRoutinesWithoutDB(t *testing.T) {
@@ -1165,7 +1165,34 @@ func TestRoutineReviewFour(t *testing.T) {
 	if s.count(`SELECT count(*) FROM routines WHERE steps::text LIKE '%One of you stays%'`) != 0 {
 		t.Error("one person is told that one of them stays at the counter")
 	}
-	s.exec(`UPDATE routines SET status = 'active', made_until = $1 WHERE key IN ('night-check-in', 'night-setup')`, s.now)
+	// Back to one person: the check-ins wait for the owner's yes and run.
+	if n := s.count(`SELECT count(*) FROM routines WHERE key IN ('night-check-in', 'night-setup') AND status = 'draft'`); n != 2 || !strings.Contains(s.get(s.owner, "/routines"), "Waiting for the owner") {
+		t.Errorf("%d of the lone clerk's checks came back, want 2", n)
+	}
+	if c := approve(); c != http.StatusSeeOther {
+		t.Fatalf("approve again: %d", c)
+	}
+	// Closed and open again: the night checks are back as they were.
+	cooler, doors := cadence("cooler-temps"), cadence("door-lock-check")
+	s.exec(`UPDATE routines SET status = 'active' WHERE key IN ('cooler-temps', 'door-lock-check') AND status <> 'removed'`)
+	night("night_closed")
+	stage(s.owner)
+	if cadence("cooler-temps") == cooler || cadence("door-lock-check") == doors {
+		t.Error("a closed store still has checks at night")
+	}
+	night("night_one")
+	stage(s.owner)
+	if a, b := cadence("cooler-temps"), cadence("door-lock-check"); a != cooler || b != doors {
+		t.Errorf("open again, the night checks are %s and %s, want %s and %s", a, b, cooler, doors)
+	}
+	if c := approve(); c != http.StatusSeeOther {
+		t.Fatalf("approve after closing: %d", c)
+	}
+	for _, key := range []string{"night-check-in", "night-setup", "alcohol-hours", "store-round-night"} {
+		if s.count(`SELECT count(*) FROM routines WHERE status = 'active' AND key = '`+key+`'`) != 1 {
+			t.Errorf("%s does not run for the clerk who is alone", key)
+		}
+	}
 
 	// Another place means another set of rules, so the answer alone is not
 	// enough there either.
@@ -1205,7 +1232,7 @@ func TestRoutineReviewFour(t *testing.T) {
 	}
 
 	// A bad reading on something reported still reaches the managers.
-	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'power-outage'`)
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'power-outage' AND status <> 'removed'`)
 	loc := s.post(s.cashier, "/rounds/report", url.Values{"event": {"power_outage"}, "what": {"dark"}, "token": {strings.Repeat("p", 33)}}).Header().Get("Location")
 	s.tick()
 	s.mail.sent = nil
@@ -1218,7 +1245,7 @@ func TestRoutineReviewFour(t *testing.T) {
 
 	// The same page ten minutes on is a new emergency, even if the first is
 	// still open.
-	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'medical'`)
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'medical' AND status <> 'removed'`)
 	report := func() string {
 		return s.post(s.cashier, "/rounds/report", url.Values{"event": {"medical"}, "token": {strings.Repeat("m", 33)}}).Header().Get("Location")
 	}
@@ -1236,7 +1263,7 @@ func TestRoutineReviewFour(t *testing.T) {
 
 	// Closing at night drops the night rounds. While they run, only the
 	// owner may do that.
-	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'store-round-night'`)
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'store-round-night' AND status <> 'removed'`)
 	night("night_closed")
 	if stage(s.admin) != 422 {
 		t.Error("an admin changed what is running")

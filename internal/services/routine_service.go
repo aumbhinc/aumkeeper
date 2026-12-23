@@ -209,8 +209,14 @@ func (s *RoutineService) newlyAlone(ctx context.Context, acct domain.Account, ch
 		}
 	}
 	loc := config.BusinessLocation(ctx, s.loc)
-	before := routines.Alone(on, set, loc)
+	was := set
 	after := change(slices.Clone(on), &set)
+	for i := range on { // a new name is not a new problem
+		if j := slices.IndexFunc(after, func(t routines.Template) bool { return t.Key == on[i].Key }); j >= 0 {
+			on[i].Title = after[j].Title
+		}
+	}
+	before := routines.Alone(on, was, loc)
 	if len(after) == 0 {
 		return nil // nothing runs yet: approval checks it
 	}
@@ -360,11 +366,10 @@ func (s *RoutineService) StagePackage(ctx context.Context, acct domain.Account, 
 		}
 	}
 	for _, r := range drop {
-		status := domain.RoutinePaused // the owner can turn it back on
-		if r.Status == domain.RoutineDraft {
-			status = domain.RoutineRemoved
-		}
-		if err := s.repo.SetStatus(ctx, acct.Workspace.ID, r.ID, status, s.now()); err != nil {
+		// Removed, not paused: its record stays, and should the old answer
+		// come back, preparing makes a new draft for the owner to turn on.
+		// A paused one would be forgotten.
+		if err := s.repo.SetStatus(ctx, acct.Workspace.ID, r.ID, domain.RoutineRemoved, s.now()); err != nil {
 			return n, err
 		}
 	}
@@ -407,7 +412,9 @@ func (s *RoutineService) refit(ctx context.Context, acct domain.Account, now rou
 		t.Steps = slices.DeleteFunc(slices.Clone(t.Steps), func(x string) bool { return crewSteps[x] })
 		return t
 	}
-	closed := now.Night() == routines.NightClosed // nobody is there to do it
+	// Closing at night takes checks out of the night, and opening again
+	// puts them back.
+	closed := now.Night() == routines.NightClosed || was.Night() == routines.NightClosed
 	people, err := s.repo.JobTitles(ctx, acct.Workspace.ID)
 	if err != nil {
 		return nil, nil, err
@@ -446,7 +453,7 @@ func (s *RoutineService) refit(ctx context.Context, acct domain.Account, now rou
 		if !ok2 {
 			// The new answer has no place for it. An extra check that a rule
 			// or safety asked for does no harm, so it stays.
-			if r.Status == domain.RoutineDraft || r.Status == domain.RoutineActive && (closed || crewKeys[r.Key] || !r.Required()) {
+			if r.Status == domain.RoutineDraft || r.Status == domain.RoutineActive && (now.Night() == routines.NightClosed || crewKeys[r.Key] || !r.Required()) {
 				drop = append(drop, r)
 			}
 			continue
