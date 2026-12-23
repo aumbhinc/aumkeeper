@@ -368,8 +368,9 @@ jobs:
           fi
 
       - name: "Step 4b: schema, integrity and tenant isolation on the drill copy"
-        # Also after a difference in step 4, so one run gives all the evidence.
-        if: always() && inputs.mode == 'full' && steps.restore.outcome == 'success'
+        # Also after a difference in step 4, so one run gives all the evidence,
+        # but not after a cancel: cleanup then has only minutes.
+        if: ${{ !cancelled() && inputs.mode == 'full' && steps.restore.outcome == 'success' }}
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -396,7 +397,7 @@ jobs:
           row "Every constraint is checked" test "${b[5]}" = 0
           row "Every journal balances" test "${b[6]}" = 0
           row "Tenant isolation was checked over linked tables" test "${b[7]}" -ge 50
-          row "No record points at another business" test "${b[8]}" = 0
+          row "Links between records stay inside one business" test "${b[8]}" = 0
           if [ "$bad" -gt 0 ]; then
             echo "::error::$bad integrity checks failed on the restored copy. It must not serve customers."
             exit 1
@@ -412,7 +413,9 @@ jobs:
           IFS='|' read -r -a c < "$RUNNER_TEMP/prod-checks.txt"
           {
             echo "- Production totals and integrity checks were read. They are not shown, because this page is public."
-            if [ "${c[7]}" -ge 50 ] && [ "${c[8]}" = 0 ]; then echo "- No record points at another business."; else echo "- **Tenant isolation needs a look before a full run.**"; fi
+            if [ "${c[7]}" -ge 50 ] && [ "${c[8]}" = 0 ]; then echo "- Links between records: pass"; else echo "- Links between records: **FAIL**"; fi
+            if [ "${c[4]}" = 0 ] && [ "${c[5]}" = 0 ]; then echo "- Indexes and constraints: pass"; else echo "- Indexes and constraints: **FAIL**"; fi
+            if [ "${c[6]}" = 0 ]; then echo "- Every journal balances: pass"; else echo "- Every journal balances: **FAIL**"; fi
             case "${p[14]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
             echo
             echo "Check mode created nothing. Latest snapshots:"
@@ -420,6 +423,11 @@ jobs:
           flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json \
             | jq -r '.[] | "- `\(.id // .ID)` \(.created_at // .CreatedAt) \(.status // .Status)"' \
             | tail -5 >> "$GITHUB_STEP_SUMMARY"
+          # Red, so that nobody has to spot it in the summary.
+          if grep -qF '**' "$GITHUB_STEP_SUMMARY"; then
+            echo "::error::Production needs a look before a full run. See the summary."
+            exit 1
+          fi
 
       - name: "Step 7: destroy the drill app"
         if: always() && inputs.mode == 'full' && steps.preflight.outputs.clear == 'true'

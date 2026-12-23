@@ -525,3 +525,35 @@ func TestRestoreDrillFindsCrossedRecords(t *testing.T) {
 		}
 	}
 }
+
+// Check mode is red when production itself needs a look first.
+func TestRestoreDrillCheckModeSaysWhatNeedsALook(t *testing.T) {
+	prod := "202612230330_x|1|2|3|4|5|6|7|8|9|10|11|12|13|0"
+	h := strings.Repeat("0123456789abcdef0123456789abcdef|", 4)
+	for name, c := range map[string]struct {
+		totals, checks string
+		pass           bool
+	}{
+		"sound":             {prod, h + "0|0|0|61|0", true},
+		"an empty ledger":   {strings.TrimSuffix(prod, "0"), h + "0|0|0|61|0", true},
+		"unbalanced ledger": {strings.TrimSuffix(prod, "0") + "9", h + "0|0|0|61|0", false},
+		"broken index":      {prod, h + "1|0|0|61|0", false},
+		"open constraint":   {prod, h + "0|1|0|61|0", false},
+		"open journal":      {prod, h + "0|0|1|61|0", false},
+		"crossed record":    {prod, h + "0|0|0|61|1", false},
+		"nothing looked at": {prod, h + "0|0|0|0|0", false},
+	} {
+		code, out, summary := runDrillStep(t, drillStep(t, "name: Production totals (check mode)"), `echo '[{"id":"vs_1","created_at":"2026-12-23T01:00:00Z","status":"created"}]'`+"\n",
+			map[string]string{"prod.txt": c.totals + "\n", "prod-checks.txt": c.checks + "\n"}, "VOLUME=vol_1")
+		if (code == 0) != c.pass || !strings.Contains(summary, "vs_1") || strings.Contains(out+summary, "0123456789") {
+			t.Errorf("%s: exit %d\n%s\n%s", name, code, out, summary)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "restore-drill.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "if: always()"); n != 1 {
+		t.Errorf("%d steps run after a cancel; only the one that destroys the copy may", n)
+	}
+}
