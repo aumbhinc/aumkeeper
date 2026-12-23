@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
@@ -54,6 +55,7 @@ func (h *AccountantExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	withNames := q.Get("names") == "1"
 	ws := acct.Workspace.ID
+	code := currency.For(acct.Workspace.Currency).Code
 
 	var write func(*csv.Writer) error
 	switch q.Get("kind") {
@@ -64,7 +66,7 @@ func (h *AccountantExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "The report could not be downloaded. Please try again.", http.StatusInternalServerError)
 			return
 		}
-		write = func(cw *csv.Writer) error { return writeAccountantSales(cw, sales, withNames) }
+		write = func(cw *csv.Writer) error { return writeAccountantSales(cw, sales, withNames, code) }
 	case "payments":
 		payments, err := repository.AccountantPayments(r.Context(), h.DB, ws, from, to, withNames)
 		if err != nil {
@@ -72,7 +74,7 @@ func (h *AccountantExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "The report could not be downloaded. Please try again.", http.StatusInternalServerError)
 			return
 		}
-		write = func(cw *csv.Writer) error { return writeAccountantPayments(cw, payments, withNames) }
+		write = func(cw *csv.Writer) error { return writeAccountantPayments(cw, payments, withNames, code) }
 	default:
 		http.Error(w, "Choose sales and tax, or payments received.", http.StatusBadRequest)
 		return
@@ -117,14 +119,16 @@ func methodLabels(keys []string) string {
 // writeAccountantSales writes one row per sale, refund and void, oldest
 // first, then the totals and the tax collected at each rate. Net and tax
 // totals equal the executive report's net sales and net sales tax.
-func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool) error {
+func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, withNames bool, code string) error {
 	row := func(cells ...string) []string {
-		if withNames {
-			return cells
+		if !withNames {
+			cells = append(cells[:4:4], cells[5:]...) // drop Customer
 		}
-		return append(cells[:4:4], cells[5:]...) // drop Customer
+		return append(cells, code) // the currency of the row's amounts
 	}
-	cw.Write(row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by"))
+	header := row("Date", "Type", "Order", "Invoice", "Customer", "Subtotal", "Discount", "Net sales", "Tax rate (%)", "Tax", "Total", "Paid by")
+	header[len(header)-1] = "Currency"
+	cw.Write(header)
 
 	type rateTotal struct{ net, tax int64 }
 	byRate := map[string]*rateTotal{}
@@ -173,14 +177,16 @@ func writeAccountantSales(cw *csv.Writer, sales []repository.AccountantSale, wit
 // writeAccountantPayments writes one row per payment received and per
 // refund or void paid back, oldest first, then the total, which equals
 // the executive report's net collections.
-func writeAccountantPayments(cw *csv.Writer, payments []repository.AccountantPayment, withNames bool) error {
+func writeAccountantPayments(cw *csv.Writer, payments []repository.AccountantPayment, withNames bool, code string) error {
 	row := func(cells ...string) []string {
-		if withNames {
-			return cells
+		if !withNames {
+			cells = cells[:6:6] // drop Customer
 		}
-		return cells[:6]
+		return append(cells, code) // the currency of the row's amount
 	}
-	cw.Write(row("Date", "Type", "Method", "Amount", "Invoice", "Order", "Customer"))
+	header := row("Date", "Type", "Method", "Amount", "Invoice", "Order", "Customer")
+	header[len(header)-1] = "Currency"
+	cw.Write(header)
 	var total int64
 	for _, p := range payments {
 		cw.Write(row(p.Date.Format(time.DateOnly), accountantKind(p.Kind), domain.PaymentMethodLabel(p.Method),

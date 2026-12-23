@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/export"
 	"aumkeeper/internal/render"
@@ -103,7 +104,8 @@ func (h *DataHandler) export(w http.ResponseWriter, r *http.Request, acct domain
 		return
 	}
 	now := time.Now().In(config.BusinessLocation(r.Context(), h.Loc))
-	zipped, err := export.Zip(tables, acct.Workspace.Name, now)
+	in := currency.Locale{Country: acct.Workspace.Country, Currency: acct.Workspace.Currency}
+	zipped, err := export.Zip(tables, acct.Workspace.Name, now, in)
 	if err != nil {
 		log.Println("❌ export zip:", err)
 		http.Error(w, "The export could not be made. Please try again.", http.StatusInternalServerError)

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aumkeeper/internal/currency"
 )
 
 func TestZip(t *testing.T) {
@@ -20,7 +22,7 @@ func TestZip(t *testing.T) {
 		{Name: "invoice_payments", Header: []string{"id", "amount"}, Rows: [][]string{{"9", "-12.50"}}},
 		{Name: "ratings", Header: []string{"id"}},
 	}
-	data, err := Zip(tables, "Rivera  Coffee", now)
+	data, err := Zip(tables, "Rivera  Coffee", now, currency.Locale{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,4 +80,26 @@ func keys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// Files with amounts gain a last column naming their currency (#1336).
+func TestWithCurrency(t *testing.T) {
+	in := []Table{
+		{Name: "orders", Header: []string{"total"}, Rows: [][]string{{"5.00"}}},
+		{Name: "plan_orders", Header: []string{"unit_price_cents"}, Rows: [][]string{{"6900"}}},
+		{Name: "business", Header: []string{"name"}, Rows: [][]string{{"Himal"}}},
+		{Name: "customers", Header: []string{"id"}, Rows: [][]string{{"1"}}},
+	}
+	got := withCurrency(in, currency.Locale{Country: "NP", Currency: "NPR"})
+	var lines []string
+	for _, tb := range got {
+		lines = append(lines, strings.Join(tb.Header, ",")+"|"+strings.Join(tb.Rows[0], ","))
+	}
+	want := "total,currency|5.00,NPR unit_price_cents,currency|6900,USD name,country,currency|Himal,NP,NPR id|1"
+	if s := strings.Join(lines, " "); s != want {
+		t.Errorf("got  %s\nwant %s", s, want)
+	}
+	if len(in[0].Header) != 1 {
+		t.Error("the caller's tables must not change")
+	}
 }

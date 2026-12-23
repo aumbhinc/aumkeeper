@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aumkeeper/internal/currency"
 )
 
 // Table is one CSV file: a name without ".csv", column names and rows.
@@ -20,7 +22,8 @@ type Table struct {
 }
 
 // Zip writes one CSV per table plus a short README.
-func Zip(tables []Table, business string, now time.Time) ([]byte, error) {
+func Zip(tables []Table, business string, now time.Time, in currency.Locale) ([]byte, error) {
+	tables = withCurrency(tables, in)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	var readme strings.Builder
@@ -54,7 +57,11 @@ func Zip(tables []Table, business string, now time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write([]byte(readme.String())); err != nil {
+	text := readme.String()
+	if code := currency.For(in.Currency).Code; code != currency.DefaultCode {
+		text = strings.Replace(text, "Money is in dollars", "Money is in "+code+" (AumKeeper plan charges are in USD)", 1)
+	}
+	if _, err := f.Write([]byte(text)); err != nil {
 		return nil, err
 	}
 	if err := zw.Close(); err != nil {
