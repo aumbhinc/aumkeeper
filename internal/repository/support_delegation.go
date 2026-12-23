@@ -48,15 +48,21 @@ type AdminDelegation struct {
 // includes scope. It reports whether access came from a delegation. Revoking
 // locks the same row, so revocation and expiry apply to the very next write.
 func lockEditable(ctx context.Context, tx pgx.Tx, ws int, scope string) (delegated bool, err error) {
-	var unclaimed, ok bool
-	if err := tx.QueryRow(ctx, `
-		SELECT unclaimed, EXISTS (SELECT 1 FROM support_delegations d
-			WHERE d.workspace_id=w.id AND d.revoked_at IS NULL AND d.expires_at>now() AND $2 = ANY(d.scopes))
-		FROM workspaces w WHERE w.id=$1 FOR UPDATE`, ws, scope).Scan(&unclaimed, &ok); err != nil {
+	var unclaimed bool
+	if err := tx.QueryRow(ctx, "SELECT unclaimed FROM workspaces WHERE id=$1 FOR UPDATE", ws).Scan(&unclaimed); err != nil {
 		return false, ErrNotProspect
 	}
 	if unclaimed {
 		return false, nil
+	}
+	// Under READ COMMITTED the locking statement can have a snapshot from
+	// before a concurrent revoke. Read the grant in a fresh statement after
+	// acquiring the lock, using its start time rather than transaction time.
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM support_delegations
+ WHERE workspace_id=$1 AND revoked_at IS NULL AND expires_at>statement_timestamp()
+ AND $2 = ANY(scopes))`, ws, scope).Scan(&ok); err != nil {
+		return false, err
 	}
 	if ok {
 		return true, nil

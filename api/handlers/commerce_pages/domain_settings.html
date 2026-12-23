@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex">
+    <title>Your domain · AumKeeper</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    {{ template "merchant_nav" .Account }}
+    <a class="commerce-link" href="/online-store">Back to online store</a>
+    <header class="commerce-heading">
+        <div>
+            <h1>Your domain</h1>
+            <p>Let customers reach your shop at a web address you own.</p>
+        </div>
+    </header>
+
+    {{ with .Notice }}<p class="commerce-notice" role="status">{{ . }}</p>{{ end }}
+    {{ with .Error }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <section class="commerce-card commerce-stack" aria-labelledby="shop-link-h">
+        <h2 id="shop-link-h">Your shop link</h2>
+        {{ if .ShopLink }}
+        <p><a class="store-address" href="{{ .ShopLink }}" target="_blank" rel="noopener">{{ .ShopLink }}<span class="commerce-sr-only"> (opens in a new tab)</span></a></p>
+        <p class="commerce-muted">This link is included with every plan, including Free.</p>
+        {{ else }}
+        <p class="commerce-muted">Your shop doesn't have a link yet. <a class="commerce-link" href="/online-store">Set up your online store</a> first.</p>
+        {{ end }}
+    </section>
+
+    {{ if not .Enabled }}
+    <section class="commerce-card commerce-stack" aria-labelledby="soon-h">
+        <h2 id="soon-h">Custom domains are coming soon</h2>
+        <p>For now, use URL forwarding at your domain provider (GoDaddy, Namecheap and others) to send visitors to {{ if .ShopLink }}<strong>{{ .ShopLink }}</strong>{{ else }}your shop link{{ end }}.</p>
+        <p class="commerce-muted">At GoDaddy: My Products, then DNS next to your domain, then Forwarding. At Namecheap: Domain List, Manage, then Redirect Domain. Choose a permanent (301) forward.</p>
+    </section>
+    {{ else }}
+    {{ if .PlanUnknown }}
+    <p class="commerce-notice commerce-error" role="alert">We could not check your plan just now. Please reload the page.</p>
+    {{ else if not .Allowed }}
+    <section class="commerce-card commerce-stack" aria-labelledby="upgrade-h">
+        <h2 id="upgrade-h">Use your own domain</h2>
+        <p>Connecting a domain you own, like yourshop.com, is part of Intelligent. Your shop link above keeps working on Free.</p>
+        <p class="commerce-muted">You buy and renew the domain at your domain provider; the connection and secure certificate are included in the plan.</p>
+        <div class="commerce-actions"><a class="commerce-button" href="/billing">See plans</a></div>
+    </section>
+    {{ else if .Managed }}
+    <section class="commerce-card commerce-stack" aria-labelledby="managed-h">
+        <h2 id="managed-h">We'll set it up with you</h2>
+        <p>Specialist includes help connecting your domain. {{ if .SupportEmail }}Email <a class="commerce-link" href="mailto:{{ .SupportEmail }}">{{ .SupportEmail }}</a> and we'll{{ else }}Ask your specialist and they'll{{ end }} walk through it with you, or follow the steps below yourself.</p>
+    </section>
+    {{ end }}
+
+    {{ range .Domains }}
+    <section class="commerce-card commerce-stack" aria-label="{{ .Hostname }}">
+        <h2>{{ .Hostname }} <span class="domain-chip {{ .StatusClass }}">{{ .Status }}</span></h2>
+        <p class="commerce-muted">{{ .Detail }}</p>
+        {{ with .Records }}
+        <table class="domain-records">
+            <caption class="commerce-sr-only">DNS records to add</caption>
+            <thead><tr><th scope="col">Type</th><th scope="col">Name</th><th scope="col">Value</th></tr></thead>
+            <tbody>
+            {{ range . }}<tr><td>{{ .Type }}</td><td><code>{{ .Name }}</code></td><td><code>{{ .Value }}</code></td></tr>{{ end }}
+            </tbody>
+        </table>
+        <details>
+            <summary>How to add these records</summary>
+            <p><strong>GoDaddy:</strong> My Products, then DNS next to your domain, then Add New Record. Choose the type, paste the name (GoDaddy adds your domain itself, so enter only the part before it, or @ for the domain itself) and the value, then Save.</p>
+            <p><strong>Namecheap:</strong> Domain List, Manage, then Advanced DNS, then Add New Record. Enter the host (the part before your domain, or @) and the value, then save with the tick.</p>
+            <p class="commerce-muted">Remove any other A, AAAA or CNAME records for the same name, and any URL forwarding for it.</p>
+        </details>
+        {{ end }}
+        {{ if .Removable }}
+        <form method="post" class="commerce-actions">
+            <input type="hidden" name="action" value="remove">
+            <input type="hidden" name="id" value="{{ .ID }}">
+            <button class="commerce-button commerce-secondary" data-confirm="Remove {{ .Hostname }}? Customers will need your shop link to find you.">Remove</button>
+        </form>
+        {{ end }}
+    </section>
+    {{ end }}
+
+    {{ if .CanAdd }}
+    <form class="commerce-card commerce-stack" method="post" aria-labelledby="add-h">
+        <h2 id="add-h">Connect your domain</h2>
+        <input type="hidden" name="action" value="add">
+        <label for="hostname">Domain you own</label>
+        <input id="hostname" name="hostname" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="yourshop.com" value="{{ .Value }}" required maxlength="253">
+        <p class="commerce-muted">Your plan includes one domain per shop. Use yourshop.com or www.yourshop.com and forward the other to it. You pay your domain provider for the domain itself.</p>
+        <div class="commerce-actions"><button class="commerce-button">Connect domain</button></div>
+    </form>
+    {{ end }}
+    {{ end }}
+</main>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+</html>

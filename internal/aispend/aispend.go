@@ -342,3 +342,17 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+// Has reports whether model has a price of its own, exact or by prefix,
+// rather than FallbackPrice.
+func (p Prices) Has(model string) bool {
+	if _, ok := p[model]; ok {
+		return true
+	}
+	for k := range p {
+		if pre, ok := strings.CutSuffix(k, "*"); ok && strings.HasPrefix(model, pre) {
+			return true
+		}
+	}
+	return false
+}

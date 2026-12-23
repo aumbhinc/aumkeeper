@@ -151,6 +151,24 @@ func (s *BillingService) IsAdmin(email string) bool {
 	return false
 }
 
+// SalesEmail is the address that gets an email for each in-person order, or
+// "" when none is set. Only the platform-admin pricing notice page uses it,
+// to say whether one is set and to send its test message.
+func (s *BillingService) SalesEmail() string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.SalesEmail)
+}
+
+// AdminCount is how many platform admin addresses are configured.
+func (s *BillingService) AdminCount() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.cfg.AdminEmails)
+}
+
 // checkLocations validates a location count for a plan; Standard is
 // always 1.
 func checkLocations(plan domain.PlanOption, locations int) (int, bool) {

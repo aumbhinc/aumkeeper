@@ -47,6 +47,11 @@ type merchantStoreView struct {
 	// Scheduled pickup times (#531).
 	SlotMinutes, SlotCapacity int
 	SlotSummary               string
+	// ProductLinks are the products customers see, for share links (#1192).
+	ProductLinks []repository.PublicProduct
+	// BusinessName names the business on the Go Online button before a
+	// store exists.
+	BusinessName string
 	// Readiness is the launch checklist and price warnings; nil if it
 	// could not be loaded.
 	Readiness *repository.StorefrontReadiness
@@ -130,6 +135,7 @@ func clockInput(m int) string {
 var onlineStoreNotices = map[string]string{
 	"1":        "Saved. Whether customers can see your store has not changed.",
 	"live":     "Your store is live. Customers can see it now.",
+	"online":   "You're online. Share your link below. Customers can see your store and products now.",
 	"private":  "Your store is now private. Customers can't see it, and you can still preview it.",
 	"branding": "Store branding saved.",
 	"pickup":   "Pickup hours saved.",
@@ -137,9 +143,62 @@ var onlineStoreNotices = map[string]string{
 	"slots":    "Pickup times saved. Orders already placed keep their times.",
 	"paused":   "Pickup orders are paused. Customers can still browse, and orders already placed are not affected.",
 	"resumed":  "Pickup orders are on again.",
+	"age-gate": "Age check saved.",
 }
 
 var storeSlugPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+// storeLinkHosts are the hosts an owner's own store link can be on. A link
+// to any other site is refused rather than mined for a name (#1191).
+func storeLinkHosts(shopDomain string) []string {
+	hosts := []string{"aumkeeper.com"}
+	if d := strings.ToLower(strings.Trim(shopDomain, ". ")); d != "" && d != "aumkeeper.com" {
+		hosts = append(hosts, d)
+	}
+	return hosts
+}
+
+// errForeignStoreLink is returned for a link to a site that is not ours.
+var errForeignStoreLink = errors.New("store link is on another site")
+
+// normalizeStoreSlug turns what an owner types in the web address box into
+// the store's identifier. Owners often type or paste their whole link
+// ("www.aumkeeper.com/mainstreetmarket", "https://aumkeeper.com/shop/MainStreetMarket",
+// "mainstreetmarket.shop.example"), which the browser used to refuse with only
+// "Please match the requested format" (#1188, #1191). From a link on one of
+// hosts it keeps the last part of the path, or with no path the store's own
+// subdomain. Spaces and underscores become hyphens. The result is still
+// checked by storeDetailsProblem; leading or trailing hyphens are left for it
+// to refuse.
+func normalizeStoreSlug(in string, hosts []string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(in))
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Trim(s, "/")
+	host, path, hasPath := strings.Cut(s, "/")
+	if hasPath || strings.Contains(host, ".") {
+		host, _, _ = strings.Cut(host, ":")
+		host = strings.TrimPrefix(host, "www.")
+		sub, trusted := "", false
+		for _, h := range hosts {
+			if host == h {
+				trusted = true
+			} else if strings.HasSuffix(host, "."+h) {
+				trusted, sub = true, strings.TrimSuffix(host, "."+h)
+			}
+		}
+		if !trusted {
+			return strings.NewReplacer(" ", "-", "_", "-").Replace(s), errForeignStoreLink
+		}
+		s = sub
+		if path = strings.Trim(path, "/"); path != "" {
+			s = path[strings.LastIndex(path, "/")+1:]
+		}
+	}
+	return strings.NewReplacer(" ", "-", "_", "-").Replace(s), nil
+}
 
 // reservedStoreSlugs match the storefronts table's CHECK constraint.
 var reservedStoreSlugs = map[string]bool{"www": true, "api": true, "admin": true, "app": true, "mail": true, "auth": true, "support": true, "shop": true, "dashboard": true, "static": true, "assets": true}
@@ -238,8 +297,57 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
+			// The age check at the store's door (#1166): none, 18 or 21.
+			if r.PostForm.Get("action") == "age-gate" {
+				age := 0
+				if raw := strings.TrimSpace(r.PostForm.Get("age")); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || (n != 18 && n != 21) {
+						http.Error(w, "Choose no age check, 18 or 21.", http.StatusUnprocessableEntity)
+						return
+					}
+					age = n
+				}
+				switch err := repository.SetStorefrontAgeGate(r.Context(), db, ws, age); {
+				case errors.Is(err, pgx.ErrNoRows):
+					http.Redirect(w, r, "/online-store#store-details", http.StatusSeeOther)
+				case err != nil:
+					log.Printf("age gate save failed workspace=%d error_type=%T", ws, err)
+					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+				default:
+					log.Printf("age gate workspace=%d by user=%d age=%d", ws, acct.User.ID, age)
+					http.Redirect(w, r, "/online-store?saved=age-gate#age-gate", http.StatusSeeOther)
+				}
+				return
+			}
 			if action := r.PostForm.Get("action"); strings.HasPrefix(action, "pickup-") {
 				handlePickupSettings(w, r, db, acct.User, ws, action)
+				return
+			}
+			// Go Online (#1192): the owner's one approval sets up the store
+			// from the business name if needed, shows the products and
+			// switches the store on. Ordering keeps its own requirements.
+			if r.PostForm.Get("action") == "go-online" {
+				beginner, ok := db.(interface {
+					Begin(context.Context) (pgx.Tx, error)
+				})
+				if !ok {
+					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+					return
+				}
+				res, err := repository.GoOnline(r.Context(), beginner, ws)
+				var pgErr *pgconn.PgError
+				switch {
+				case errors.As(err, &pgErr) && pgErr.Code == "23514":
+					log.Printf("go online refused workspace=%d constraint=%s", ws, pgErr.ConstraintName)
+					renderPage(http.StatusConflict, merchantStoreView{Storefront: repository.Storefront{WorkspaceID: ws}, Error: "This business can't go online yet. Contact support."})
+				case err != nil:
+					log.Printf("go online failed workspace=%d error_type=%T", ws, err)
+					http.Error(w, "Store settings are temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+				default:
+					log.Printf("go online workspace=%d by user=%d created=%t products_shown=%d", ws, acct.User.ID, res.Created, res.ProductsShown)
+					http.Redirect(w, r, "/online-store?saved=online#store-state", http.StatusSeeOther)
+				}
 				return
 			}
 			// Going live and making private are their own actions, so
@@ -274,9 +382,19 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				PickupAddress:       strings.TrimSpace(r.PostForm.Get("pickup-address")),
 				ArrivalInstructions: strings.TrimSpace(r.PostForm.Get("arrival-instructions")),
 			}
-			s.Slug = strings.ToLower(s.Slug)
+			typedSlug := s.Slug
+			slug, slugErr := normalizeStoreSlug(s.Slug, storeLinkHosts(shopDomain))
+			s.Slug = slug
 			showError := func(status int, message string) {
+				// Keep what the owner typed in the box, so nothing is lost.
+				if slugErr != nil {
+					s.Slug = typedSlug
+				}
 				renderPage(status, merchantStoreView{Storefront: s, Error: message})
+			}
+			if slugErr != nil {
+				showError(http.StatusBadRequest, "That link is to another website. Enter just your store's name, for example mainstreetmarket.")
+				return
 			}
 			if msg := storeDetailsProblem(s); msg != "" {
 				showError(http.StatusBadRequest, msg)
@@ -323,8 +441,13 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 			view.StoreURL = "/shop/" + s.Slug
 			if shopDomain != "" {
 				view.StoreURL = "https://" + s.Slug + "." + shopDomain + view.StoreURL
+				view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
+			} else {
+				// Without shop subdomains the store lives under the app's
+				// own host. Show that host too: a bare /shop/... path opens
+				// nothing when an owner pastes it into a text or a bio (#1272).
+				view.StoreAddress = r.Host + view.StoreURL
 			}
-			view.StoreAddress = strings.TrimPrefix(view.StoreURL, "https://")
 			if view.Products, err = repository.StorefrontProductCount(r.Context(), db, ws); err != nil {
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return
@@ -334,11 +457,19 @@ func NewMerchantStoreHandler(db repository.CommerceDB, shopDomain string, orderi
 				http.Error(w, "Settings unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			if s.Enabled {
+				if view.ProductLinks, err = repository.StoreProductLinks(r.Context(), db, ws); err != nil {
+					log.Printf("product links unavailable workspace=%d: %v", ws, err)
+				}
+			}
 			if ready, err := repository.LoadStorefrontReadiness(r.Context(), db, ws); err != nil {
 				log.Printf("store readiness unavailable workspace=%d: %v", ws, err)
 			} else {
 				view.Readiness = &ready
 			}
+		}
+		if s.Slug == "" {
+			_ = db.QueryRow(r.Context(), `SELECT name FROM workspaces WHERE id=$1`, ws).Scan(&view.BusinessName)
 		}
 		renderPage(http.StatusOK, view)
 	})

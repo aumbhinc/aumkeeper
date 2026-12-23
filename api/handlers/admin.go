@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -12,10 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/aumai"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
+	"aumkeeper/internal/repository"
 	"aumkeeper/internal/services"
+	"aumkeeper/internal/success"
 )
 
 // AdminHandler is AumKeeper staff's overview of every business
@@ -24,8 +28,14 @@ import (
 //	GET /admin                  sign-ups, trials, paying, follow-ups
 //	GET /admin/businesses.csv   every business listed, for a spreadsheet
 //	GET /admin/users            everyone, searchable (view only)
+//	GET /admin/ai-economics     AI spending against plan revenue (#1093)
+//	GET /admin/hq               the portfolio register, read-only (#1144)
+//	GET /admin/success          customer success command center (#1192)
+//	                            with Aum AI's Action Required inbox (#1201)
+//	POST /admin/success/incidents/{id}/{acknowledge|close}
+//	GET /admin/stores/live.json live stores' addresses and last change (#1198)
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminHandler struct {
 	Renderer *render.Renderer
 	Admin    *services.AdminService
@@ -36,6 +46,23 @@ type AdminHandler struct {
 	Journey func(context.Context) ([]growth.PathRow, error)
 	// Funnel reports the visit-to-paying funnel (#939). Optional.
 	Funnel func(context.Context) (growth.Funnel, error)
+	// TaskTiming reports the Aum Direct benchmark task timing (#1224). Optional.
+	TaskTiming func(context.Context) ([]growth.TaskRow, error)
+	// GoOnline reports the zero-friction onboarding funnel (#1204). Optional.
+	GoOnline func(context.Context) (repository.OnboardingFunnel, error)
+	// PricedModel reports whether a model has its own price in AI_PRICES
+	// rather than the fallback (#1093). Optional.
+	PricedModel func(model string) bool
+	// Success loads every business's lifecycle stage for the customer
+	// success command center (#1192). Optional.
+	Success func(context.Context) ([]success.Customer, bool, error)
+	// Incidents loads Aum AI's Action Required inbox (#1201). Optional.
+	Incidents func(context.Context) (aumai.Inbox, error)
+	// IncidentAct acknowledges or closes an incident (#1201). Optional.
+	IncidentAct func(ctx context.Context, id int64, action string, userID int64) error
+	// LiveStores lists published stores for the automatic store check
+	// (#1198): address and last change only, no owner details. Optional.
+	LiveStores func(context.Context) ([]repository.LiveStore, error)
 }
 
 func NewAdminHandler(r *render.Renderer, admin *services.AdminService, billing *services.BillingService, loc *time.Location) *AdminHandler {
@@ -51,6 +78,10 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/admin/success/incidents/") {
+		h.incidentAct(w, r, acct)
+		return
+	}
 	switch r.URL.Path {
 	case "/admin":
 		h.page(w, r, acct)
@@ -60,6 +91,14 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.growth(w, r)
 	case "/admin/users":
 		h.users(w, r, acct)
+	case "/admin/ai-economics":
+		h.aiEconomics(w, r)
+	case "/admin/hq":
+		h.headquarters(w, r, acct)
+	case "/admin/success":
+		h.success(w, r)
+	case "/admin/stores/live.json":
+		h.liveStores(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -75,6 +114,7 @@ func (h *AdminHandler) page(w http.ResponseWriter, r *http.Request, acct domain.
 	} else {
 		data.AdminOverview = adminView(o, time.Now().In(h.Loc), h.Loc)
 	}
+	data.AdminOverview.Admins = h.Billing.AdminCount()
 	h.Renderer.OK(w, "admin", data)
 }
 
@@ -375,6 +415,15 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 			journey = funnelTable(f)
 		}
 	}
+	if h.GoOnline != nil {
+		f, err := h.GoOnline(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth go-online funnel:", err)
+			journey += "<p>The Go Online numbers can't be loaded right now.</p>"
+		} else {
+			journey += goOnlineTable(f)
+		}
+	}
 	if h.Journey != nil {
 		rows, err := h.Journey(r.Context())
 		if err != nil {
@@ -382,6 +431,15 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 			journey += "<p>Entry-path numbers can't be loaded right now.</p>"
 		} else {
 			journey += journeyTable(rows)
+		}
+	}
+	if h.TaskTiming != nil {
+		rows, err := h.TaskTiming(r.Context())
+		if err != nil {
+			log.Println("❌ admin growth task timing:", err)
+			journey += "<p>Task timing can't be loaded right now.</p>"
+		} else {
+			journey += taskTimingTable(rows)
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -419,6 +477,35 @@ func (h *AdminHandler) growth(w http.ResponseWriter, r *http.Request) {
 </html>`, counts[0], counts[1], counts[2], journey)
 }
 
+// taskTimingTable shows the Aum Direct benchmark tasks (#1224): medians
+// over finished runs, with every count shown so a small sample is never
+// read as proof.
+func taskTimingTable(rows []growth.TaskRow) string {
+	var b strings.Builder
+	b.WriteString(`<h2>Task timing (Aum Direct)</h2>
+  <p>Consented test sessions started on <a href="/measure">/measure</a>. Times and taps are medians of finished attempts. Learning is the median of each participant's second-attempt time divided by their first. Small samples are not statistical proof.</p>`)
+	if len(rows) == 0 {
+		b.WriteString(`<p>No timed tasks yet.</p>`)
+		return b.String()
+	}
+	b.WriteString(`<div class="scroll"><table>
+  <thead><tr><th scope="col">Task</th><th scope="col">Method</th><th scope="col">People</th><th scope="col">Attempts</th><th scope="col">Finished</th><th scope="col">Given up</th><th scope="col">Median time</th><th scope="col">Median taps</th><th scope="col">Errors</th><th scope="col">Learning</th></tr></thead><tbody>`)
+	for _, r := range rows {
+		secs, taps, learn := "—", "—", "—"
+		if r.Finished > 0 {
+			secs = fmt.Sprintf("%.1f s", r.MedianSeconds)
+			taps = strconv.FormatFloat(r.MedianTaps, 'f', -1, 64)
+		}
+		if r.Learning > 0 {
+			learn = fmt.Sprintf("%.2f", r.Learning)
+		}
+		fmt.Fprintf(&b, `<tr><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%d (%d%%)</td><td>%d</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>`,
+			html.EscapeString(r.Label), html.EscapeString(r.Method), r.Participants, r.Runs, r.Finished, r.Completion(), r.Abandoned, secs, taps, r.Errors, learn)
+	}
+	b.WriteString(`</tbody></table></div>`)
+	return b.String()
+}
+
 // funnelTable shows the journey from a visit to a paying business (#939),
 // each stage with the share of the stage before that reached it.
 func funnelTable(f growth.Funnel) string {
@@ -436,6 +523,26 @@ func funnelTable(f growth.Funnel) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	return b.String()
+}
+
+// goOnlineTable shows how many new businesses reach each Go Online step
+// (#1204) and how fast: the target is online within 60 seconds of the
+// sign-in link. Businesses that stop before a step are the abandonment.
+func goOnlineTable(f repository.OnboardingFunnel) string {
+	median := "—"
+	if f.Timed > 0 {
+		median = fmt.Sprintf("%d s", f.MedianSecondsOnline)
+	}
+	return fmt.Sprintf(`<h2>Go Online</h2>
+  <p>Businesses set up in the last %d days. Times run from the sign-in link to the Go online tap.</p>
+  <div class="scroll"><table>
+  <thead><tr><th scope="col">Step</th><th scope="col">Businesses</th></tr></thead><tbody>
+  <tr><td>Named the business</td><td>%d</td></tr>
+  <tr><td>Took a product photo</td><td>%d</td></tr>
+  <tr><td>Went online</td><td>%d</td></tr>
+  <tr><td>Went online within 60 s</td><td>%d</td></tr>
+  <tr><td>Median time to online</td><td>%s</td></tr>
+  </tbody></table></div>`, growth.ReportDays, f.Created, f.PhotoTaken, f.WentOnline, f.WithinTarget, median)
 }
 
 // journeyTable shows conversion by entry path. The three groups are kept
@@ -457,4 +564,32 @@ func journeyTable(rows []growth.PathRow) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	return b.String()
+}
+
+// liveStores answers GET /admin/stores/live.json (#1198): every published
+// store's address and last change, for staff tooling that verifies new
+// customer stores. No owner, contact or business details.
+func (h *AdminHandler) liveStores(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex")
+	if h.LiveStores == nil {
+		http.Error(w, "Live stores unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	stores, err := h.LiveStores(r.Context())
+	if err != nil {
+		log.Print("admin live stores unavailable")
+		http.Error(w, "Live stores unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	type row struct {
+		Slug    string `json:"slug"`
+		Updated string `json:"updated_at"`
+	}
+	out := make([]row, 0, len(stores))
+	for _, s := range stores {
+		out = append(out, row{Slug: s.Slug, Updated: s.Updated.UTC().Format(time.RFC3339)})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }

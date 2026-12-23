@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"aumkeeper/internal/domain"
 
@@ -22,9 +23,16 @@ type Storefront struct {
 	PickupPaused               bool
 	PrepMinutes, CutoffMinutes int
 	TimeZone                   string
+	// Restaurant is set when the business picked restaurant at setup
+	// (services.IndustryRestaurant, spelled out in the projection), so the
+	// store says "Menu" (#1304).
+	Restaurant bool
 	// Theme is the published look (#921). Drafts live in
 	// storefront_studio_drafts and are never read here (#922).
 	Theme domain.StoreTheme
+	// AgeGate is the age visitors confirm before seeing the store (18 or
+	// 21), 0 for none (#1166). A self-declaration, not an ID check.
+	AgeGate int
 }
 
 func (s Storefront) PickupLocationReady() bool {
@@ -49,7 +57,8 @@ const storefrontProjection = `
 		EXISTS (SELECT 1 FROM storefront_brand_images i WHERE i.workspace_id = s.workspace_id AND i.kind = 'banner'),
 		s.pickup_paused, s.pickup_prep_minutes, s.pickup_cutoff_minutes,
 		COALESCE((SELECT w.time_zone FROM workspaces w WHERE w.id = s.workspace_id), ''),
-		s.theme
+		COALESCE((SELECT w.industry = 'Restaurant & food service' FROM workspaces w WHERE w.id = s.workspace_id), false),
+		s.theme, COALESCE(s.age_gate, 0)
 	FROM storefronts s
 `
 
@@ -58,7 +67,7 @@ func scanStorefront(row pgx.Row) (Storefront, error) {
 	var theme []byte
 	err := row.Scan(&s.WorkspaceID, &s.Slug, &s.DisplayName, &s.Description, &s.ContactEmail, &s.Enabled,
 		&s.PickupAddress, &s.PublicPhone, &s.ArrivalInstructions, &s.LegacyPickup, &s.HasLogo, &s.HasBanner,
-		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &theme)
+		&s.PickupPaused, &s.PrepMinutes, &s.CutoffMinutes, &s.TimeZone, &s.Restaurant, &theme, &s.AgeGate)
 	if err != nil {
 		return s, err
 	}
@@ -84,4 +93,59 @@ func PublicStorefront(ctx context.Context, db StorefrontQueryer, slug string) (S
 // order status and link recovery, never to browse or sell.
 func TrackingStorefront(ctx context.Context, db StorefrontQueryer, slug string) (Storefront, error) {
 	return scanStorefront(db.QueryRow(ctx, storefrontProjection+` WHERE s.slug = $1`, slug))
+}
+
+// LiveStore is a published store: its address and last change (#1198).
+type LiveStore struct {
+	Slug    string
+	Updated time.Time
+}
+
+// LiveStores lists published (enabled) stores, newest change first, at most
+// limit: address and last change only. It serves the staff-only
+// /admin/stores/live.json (#1198); the stores are not listed publicly.
+func LiveStores(ctx context.Context, db StorefrontLister, limit int) ([]LiveStore, error) {
+	rows, err := db.Query(ctx, `SELECT slug, updated_at FROM storefronts WHERE enabled ORDER BY updated_at DESC, slug LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LiveStore, 0)
+	for rows.Next() {
+		var s LiveStore
+		if err := rows.Scan(&s.Slug, &s.Updated); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// StorefrontLister is the query side LiveStores needs.
+type StorefrontLister interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// SetStorefrontAgeGate sets the age visitors confirm before seeing the
+// store (MinAgeLowest..MinAgeHighest), or clears it with 0 (#1166). It
+// requires prior owner authorization and is scoped to the workspace.
+func SetStorefrontAgeGate(ctx context.Context, db CommerceDB, workspaceID, age int) error {
+	if workspaceID <= 0 {
+		return ErrNotFound
+	}
+	var v any
+	if age != 0 {
+		if !ValidMinAge(age) {
+			return ErrInvalidMinAge
+		}
+		v = int16(age)
+	}
+	tag, err := db.Exec(ctx, `UPDATE storefronts SET age_gate = $2::smallint, updated_at = now() WHERE workspace_id = $1`, workspaceID, v)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }

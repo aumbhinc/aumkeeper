@@ -279,12 +279,13 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 			Steps: []chromedp.Action{chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab)},
 			Note:  "after pressing Tab three times: the focused link must be visible"},
 		{Name: "help", Group: "public", Path: "/help", Heading: "help", Widths: publicWidths},
-		{Name: "about", Group: "public", Path: "/about", Heading: "Under control", Widths: publicWidths},
+		{Name: "about", Group: "public", Path: "/about", Heading: "communities prosper", Widths: publicWidths},
 		{Name: "profit-margin-calculator", Group: "public", Path: "/tools/profit-margin-calculator", Heading: "margin", Widths: publicWidths},
 		{Name: "business-plan-generator", Group: "public", Path: "/tools/business-plan-generator", Heading: "business idea", Widths: publicWidths},
 
 		// First run: signed in, no business yet.
-		{Name: "onboarding", Group: "onboarding", As: "fresh", Path: "/onboarding", Heading: "Set up your business"},
+		{Name: "onboarding", Group: "onboarding", As: "fresh", Path: "/onboarding", Heading: "What's your business called?"},
+		{Name: "onboarding-details", Group: "onboarding", As: "fresh", Path: "/onboarding?details=1", Heading: "Set up your business"},
 
 		// Owner, with data.
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},

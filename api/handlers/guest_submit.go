@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -73,7 +72,11 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Slot: strings.TrimSpace(r.PostForm.Get("slot"))}
+		// Invisible direction marks are removed, not refused (#1322).
+		clean := func(field string) string {
+			return strings.TrimSpace(repository.StripDirectionMarks(r.PostForm.Get(field)))
+		}
+		form := checkoutForm{Name: clean("name"), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: clean("phone"), Slot: strings.TrimSpace(r.PostForm.Get("slot")), Note: clean("note")}
 		// again shows checkout once more with what the shopper typed, the
 		// current totals and what to fix. No order was placed (#528).
 		again := func(status int, problems []checkoutFieldError, changed string) {
@@ -102,7 +105,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			again(http.StatusBadRequest, problems, "")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
@@ -174,6 +177,9 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 		case errors.Is(err, repository.ErrEmailOrderLimit):
 			w.Header().Set("Retry-After", "3600")
 			renderShopMessage(w, http.StatusTooManyRequests, "Too many orders for this email", "This email address has placed several online orders in the last hour. No order was placed. Try again later.", "/shop/"+store.Slug+"/cart", "Review your cart")
+		case errors.Is(err, repository.ErrAgeRestrictedOnline):
+			// The owner restricted an item after it went into the cart.
+			renderShopMessage(w, http.StatusConflict, "An item can't be ordered online", "One of the items in your cart is age-restricted and sold in store only. Remove it from your cart to continue. No order was placed.", "/shop/"+store.Slug+"/cart", "Review your cart")
 		case errors.Is(err, repository.ErrGuestPickup):
 			again(http.StatusBadRequest, []checkoutFieldError{{Field: "name", Message: "Check your name, email and phone number."}}, "")
 		default:
@@ -202,7 +208,7 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	var out []checkoutFieldError
 	if f.Name == "" || utf8.RuneCountInString(f.Name) > 100 {
 		out = append(out, checkoutFieldError{"name", "Enter your name (up to 100 characters)."})
-	} else if strings.IndexFunc(f.Name, unicode.IsControl) >= 0 {
+	} else if repository.HasUnsafeText(f.Name) {
 		// The owner reads the name in a plain-text email, where a line
 		// break could pass for a line of the email itself.
 		out = append(out, checkoutFieldError{"name", "Enter your name on one line (up to 100 characters)."})
@@ -212,6 +218,11 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	}
 	if f.Phone == "" || !validStorePhone(f.Phone) {
 		out = append(out, checkoutFieldError{"phone", "Enter a phone number with 7 to 15 digits."})
+	}
+	// The note is optional (#1302). Like the name, it goes into the owner's
+	// plain-text email and the pickup task, so it stays on one line.
+	if !repository.ValidCheckoutNote(f.Note) {
+		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters."})
 	}
 	return out
 }

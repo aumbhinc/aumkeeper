@@ -109,6 +109,9 @@ func (s *OrderService) prepareOrder(o domain.Order, today time.Time) (domain.Ord
 	}
 	o.Items = items
 
+	if !domain.ValidOrderService(o.Service) {
+		return domain.Order{}, &FieldError{"service", "Choose Dine-in or Takeaway, or leave it blank."}
+	}
 	if len(o.ClientToken) > MaxClientToken {
 		o.ClientToken = o.ClientToken[:MaxClientToken]
 	}

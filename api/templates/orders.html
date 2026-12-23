@@ -314,7 +314,7 @@ a.fact span{color:var(--action)}
             <div class="av rec {{ .Status }}" aria-hidden="true">{{ icon "bag" }}</div>
             <h2>{{ .Code }}</h2>
             <div class="role">{{ with .Customer }}{{ . }} · {{ end }}{{ .Date }}</div>
-            <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>{{ if .Online }} <span class="badge online">Online pickup</span>{{ end }}
+            <span class="badge {{ .Status }}">{{ .StatusLabel }}</span>{{ if .Online }} <span class="badge online">Online pickup</span>{{ end }}{{ with .ServiceLabel }} <span class="badge">{{ . }}</span>{{ end }}
           </div>
 
           {{ if .Items }}<div class="sec"><h3>Items</h3></div>{{ else }}<div class="sec"></div>{{ end }}

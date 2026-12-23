@@ -65,6 +65,10 @@ func effectiveStatus(a, now string) string {
 		" ELSE " + a + ".status END)"
 }
 
+// EffectiveStatusSQL is effectiveStatus for other packages' queries, so a
+// lapsed in-person plan reads as past due or canceled everywhere (#1192).
+func EffectiveStatusSQL(alias, now string) string { return effectiveStatus(alias, now) }
+
 type subscriptionRepository struct{ repos *Repositories }
 
 func NewSubscriptionRepository(r *Repositories) SubscriptionRepository {

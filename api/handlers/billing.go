@@ -413,7 +413,7 @@ func planOrderRow(o domain.PlanOrder) *render.BillingOrder {
 //	POST /admin/billing/orders/{id}/activate   activate paid billing periods
 //	POST /admin/billing/orders/{id}/payments   record a payment or refund (#938)
 //
-// Mount it behind RequireWorkspace (a signed-in user).
+// Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
 type AdminBillingHandler struct {
 	Renderer *render.Renderer
 	Service  *services.BillingService

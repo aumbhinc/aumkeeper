@@ -13,6 +13,8 @@ import (
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestClassify(t *testing.T) {
@@ -160,5 +162,79 @@ func TestComposeExpiredOrderSaysStoreDidNotConfirm(t *testing.T) {
 	msg, _ = Compose(m, "https://example.com", "")
 	if !strings.Contains(msg.Body, "cancelled your pickup order") {
 		t.Errorf("staff decline wording changed: %q", msg.Body)
+	}
+}
+
+// With no verified owner email the new-order alert is dropped, never sent
+// to some other address (#1281).
+func TestComposeStoreAlertNeedsRecipient(t *testing.T) {
+	m := repository.PickupMail{
+		Event: repository.PickupEventStoreReceived, OrderStatus: domain.OrderStatusOpen,
+		OrderID: 3, Number: 3, StoreName: "Corner", StoreReplyTo: "public@example.test", CheckoutEmail: "c@example.test",
+	}
+	if msg, ok := Compose(m, "https://app.test", ""); ok {
+		t.Fatalf("alert with no recipient was composed for %q", msg.To)
+	}
+	m.Recipient = "owner@example.test"
+	if msg, ok := Compose(m, "https://app.test", ""); !ok || msg.To != "owner@example.test" {
+		t.Fatalf("verified owner alert: ok=%v to=%q", ok, msg.To)
+	}
+}
+
+// TestComposeQuoteAlert (privacy hold on #1221, unchanged by #1311): a fixed
+// subject and a sign-in link to the inbox, with none of the customer's
+// details and no Reply-To; with no verified owner email nothing is composed.
+func TestComposeQuoteAlert(t *testing.T) {
+	m := repository.PickupMail{Event: repository.PickupEventQuoteReceived, InquiryID: 41, StoreReplyTo: "public@example.test"}
+	if msg, ok := Compose(m, "https://aumkeeper.test/", ""); ok {
+		t.Fatalf("alert with no recipient was composed for %q", msg.To)
+	}
+	m.Recipient = "owner@example.test"
+	msg, ok := Compose(m, "https://aumkeeper.test/", "")
+	if !ok || msg.To != "owner@example.test" || msg.ReplyTo != "" || msg.FromName != "" || msg.Subject != "New quote request" {
+		t.Fatalf("ok=%v %+v", ok, msg)
+	}
+	want := "A customer sent a quote request through your online store.\n\n" +
+		"Sign in to read it and reply:\nhttps://aumkeeper.test/online-store/inquiries\n\n" +
+		"Nothing was ordered or charged.\n"
+	if msg.Body != want {
+		t.Fatalf("body changed:\n%s", msg.Body)
+	}
+}
+
+// TestErrKindHidesErrorText: a log line names the kind of failure, never
+// the error's text.
+func TestErrKindHidesErrorText(t *testing.T) {
+	for err, want := range map[error]string{
+		context.DeadlineExceeded: "timeout",
+		fmt.Errorf("lookup: %w", &pgconn.PgError{Code: "57014", Message: "owner@example.test"}): "database error 57014",
+		errors.New("owner@example.test"): "*errors.errorString",
+	} {
+		if got := errKind(err); got != want {
+			t.Errorf("errKind(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
+// #1302: the store's new-order email carries the customer's note; the
+// customer's own confirmation does not, and an order without one is as before.
+func TestComposeStoreEmailCarriesCustomerNote(t *testing.T) {
+	m := repository.PickupMail{
+		OrderID: 7, Number: 7, Recipient: "owner@example.test", StoreName: "Corner", Slug: "corner", OrderStatus: domain.OrderStatusOpen, Stage: "new",
+		CustomerName: "Ana Lee", CustomerPhone: "555-0100", CheckoutEmail: "ana@example.test",
+		Notes: "Online pickup — pay when the order is ready\nCustomer note: No onions, extra napkins\nPickup time: 5:00 PM (store time)",
+	}
+	m.Event = repository.PickupEventStoreReceived
+	store, _ := Compose(m, "https://app.test", "")
+	if !strings.Contains(store.Body, "Phone: 555-0100\nNote from the customer: No onions, extra napkins\n") {
+		t.Errorf("store email: %q", store.Body)
+	}
+	m.Event, m.Recipient = repository.PickupEventReceived, "ana@example.test"
+	if own, _ := Compose(m, "https://app.test", ""); strings.Contains(own.Body, "No onions") {
+		t.Errorf("customer email repeats the note: %q", own.Body)
+	}
+	m.Event, m.Notes = repository.PickupEventStoreReceived, "Online pickup — pay when the order is ready"
+	if plainOrder, _ := Compose(m, "https://app.test", ""); strings.Contains(plainOrder.Body, "Note from the customer") || !strings.Contains(plainOrder.Body, "Phone: 555-0100\n\n") {
+		t.Errorf("store email without a note: %q", plainOrder.Body)
 	}
 }

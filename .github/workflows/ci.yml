@@ -5,9 +5,20 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same pull request cancels its older, now pointless run,
+# which frees runners for everyone. Runs on main are grouped by commit, so a
+# merge's test and deploy run is never cancelled (Operation Zero Waste).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    name: Build & test
+  # The suite runs as two shards on separate runners, each with its own
+  # Postgres, so the wall time is the slower shard instead of the sum.
+  # cmd/myapp is about 60% of test time, so it gets a shard of its own.
+  # Coverage is unchanged: every package still runs with -race.
+  test-packages:
+    name: Test (packages)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -42,14 +53,57 @@ jobs:
       - name: Apply migrations using application runner
         run: go test -count=1 -run '^TestMigrateIdempotent$' -v ./db
 
-      - name: Test (includes automatic-migration test)
-        run: go test -p 1 -race -count=1 ./...
+      - name: Test every package except cmd/myapp (includes automatic-migration test)
+        run: go test -p 1 -race -count=1 $(go list ./... | grep -vx 'aumkeeper/cmd/myapp')
+
+      - name: Build
+        run: go build -o /dev/null ./cmd/myapp
+
+  test-app:
+    name: Test (cmd/myapp)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Production runs Postgres 18 (docs/database-recovery.md); the
+        # restore drill also needs the runner's pg_dump to match.
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aumkeeper_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/aumkeeper_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Test cmd/myapp
+        run: go test -p 1 -race -count=1 ./cmd/myapp
 
       - name: Golden path timing (sign-up to first sale)
         run: go test -count=1 -run '^TestGoldenPathSignupToFirstSale$' -v ./cmd/myapp
 
-      - name: Build
-        run: go build -o /dev/null ./cmd/myapp
+  # "Build & test" is the required check and the job staging and deploy wait
+  # for. It passes only when both shards passed; if either failed or was
+  # cancelled it fails, so a skipped job can never count as green.
+  test:
+    name: Build & test
+    needs: [test-packages, test-app]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Both test shards passed
+        env:
+          PACKAGES: ${{ needs.test-packages.result }}
+          APP: ${{ needs.test-app.result }}
+        run: |
+          echo "Test (packages): $PACKAGES"; echo "Test (cmd/myapp): $APP"
+          [ "$PACKAGES" = success ] && [ "$APP" = success ]
 
   staging:
     name: Deploy to staging
@@ -64,6 +118,7 @@ jobs:
       base-url: https://aumkeeper-staging.fly.dev
       fly-config: fly.staging.toml
       machines: 1
+      region: sjc
     secrets:
       fly-api-token: ${{ secrets.STAGING_FLY_API_TOKEN }}
       smoke-session: ${{ secrets.STAGING_SMOKE_SESSION }}

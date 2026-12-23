@@ -9,7 +9,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 | Signal | Means | Set up in |
 |---|---|---|
 | Email `[aumkeeper.com alert] …` | A panic or 5xx in the app. Includes the request ID. At most 1 per problem per 10 min and 10 per hour per machine. | [monitoring.md](monitoring.md), `ALERT_EMAILS` |
-| Failed **Production uptime** workflow email from GitHub | `/`, `/healthz` or `/readyz` failed from outside (every 10 min, best effort) | `.github/workflows/uptime.yml` |
+| Failed **Production uptime** workflow email from GitHub | `/`, `/healthz` or `/readyz` failed from outside. Scheduled every 10 minutes, but GitHub runs scheduled workflows best effort: it ran this one 19 times from 9 to 18 Dec 2026 (about twice a day), so it is not an outage alarm | `.github/workflows/uptime.yml` |
 | Outside uptime monitor on `/readyz` (email/SMS) | App or database unreachable | Owner step in #45 |
 | Failed **CI / Deploy** run, or the deploy alert email | A deploy failed its checks. The email says whether it rolled back. | [deploy-smoke.md](deploy-smoke.md) (#613) |
 | A shop writes to support | Anything | `SUPPORT_EMAIL` |
@@ -17,7 +17,7 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 ## 2. Who is told
 
 - **The owner** decides. Every SEV1 or SEV2 goes to the owner at once, by phone or text if email may be missed.
-- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Only the owner merges or deploys.
+- **Engineering** (Claude, through a GitHub issue labelled `incident`) investigates and prepares the fix or rollback. Merges and deploys follow [AGENTS.md](../AGENTS.md) (Merge authority).
 - **Shops** are told by the owner using the templates below: SEV1 within 1 hour, SEV2 the same day if they noticed.
 
 | Severity | Examples | First response |
@@ -44,24 +44,19 @@ Production: web app `aumkeeper-icy-smoke-5765` (two machines, `dfw`) at https://
 
 ## 4. Roll back the code
 
-```sh
-fly releases -a aumkeeper-icy-smoke-5765 --image        # the last good image
-fly deploy -a aumkeeper-icy-smoke-5765 --image <image>
-curl -sS https://aumkeeper.com/readyz
-```
+Follow [deploy-smoke.md](deploy-smoke.md), "Rolling back by hand" (find the last good image, deploy it, run the smoke check), then check `/readyz`.
 
 - If the bad release **added a migration**, the older code must still work with the new schema. It should (rule 2 in [migrations.md](migrations.md)). Undo a schema change only by the steps in [migrations.md](migrations.md), "Rolling back".
 - Do not merge to `main` until the fix is ready: a merge deploys.
-- Then fix forward with a normal PR, CI green, and the owner merges.
+- Then fix forward with a normal PR and CI green; the merge executor merges it (see [AGENTS.md](../AGENTS.md)).
 
 ## 5. Restore data
 
 Only when data is lost or corrupted, never as a first step. Follow [database-recovery.md](database-recovery.md):
 
 1. Stop the damage: roll back the code, or scale the app to 0 (`fly scale count 0 -a aumkeeper-icy-smoke-5765`) if writes are making it worse.
-2. Restore the last good snapshot **into a new app** (`fly postgres create … --snapshot-id`). Never restore over `aumkeeper-db`.
-3. Compare totals with the query in database-recovery.md. Decide with the owner whether to switch `DATABASE_URL`, or to copy only the lost rows back.
-4. Anything entered after the snapshot (up to about a day) may be lost. List the affected shops and tell them exactly what to re-enter.
+2. Restore into a new app, never over `aumkeeper-db`, compare totals, and decide with the owner whether to switch `DATABASE_URL` or copy only the lost rows back: the commands are in [database-recovery.md](database-recovery.md).
+3. Anything entered after the snapshot (up to about a day) may be lost. List the affected shops and tell them exactly what to re-enter.
 
 ## 6. What to tell shops
 

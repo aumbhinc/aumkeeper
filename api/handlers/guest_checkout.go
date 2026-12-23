@@ -45,7 +45,7 @@ type guestCheckoutView struct {
 	Changed string
 }
 
-type checkoutForm struct{ Name, Email, Phone, Slot string }
+type checkoutForm struct{ Name, Email, Phone, Slot, Note string }
 
 // slotChoice is one pickup time in the checkout list. Value is the slot's
 // start as RFC 3339 UTC.
@@ -84,7 +84,7 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {

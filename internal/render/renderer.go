@@ -97,7 +97,8 @@ type RenderData struct {
 	// Margin is the free profit margin calculator.
 	Margin *MarginView
 	// Help is the public help page (/help).
-	Help HelpView
+	Help                   HelpView
+	FounderDirectAvailable bool
 
 	// Account is the signed-in user and workspace (empty in local mode).
 	Account AccountBar
@@ -128,6 +129,9 @@ type RenderData struct {
 	OrderFind     OrderFindView
 	OrderTimeline OrderTimelineView
 	PickupQueue   PickupQueueView
+	// PickupReview lists online pickup orders whose stock, money and stage
+	// records disagree (#527).
+	PickupReview PickupReviewView
 	// StockCount is the shelf count pages (#432).
 	StockCount StockCountView
 	// Purchasing is suppliers, purchase orders, receiving, bills and
@@ -164,6 +168,9 @@ type RenderData struct {
 	Billing BillingView
 	// BillingAdmin is the view model for AumKeeper staff's order list.
 	BillingAdmin BillingAdminView
+
+	// PricingNotice is the view model for AumKeeper staff's pricing notice page.
+	PricingNotice PricingNoticeView
 	// Dashboard is the view model for the dashboard.
 	Dashboard DashboardView
 	// Tasks is the view model for the task pages.
@@ -343,6 +350,15 @@ type LedgerForm struct {
 }
 
 // ExecutiveView is everything the executive report renders.
+// MissingCostRow is one product on the executive report whose sales in the
+// range have no recorded cost. URL is empty for lines with no catalog product.
+type MissingCostRow struct {
+	Name    string
+	URL     string
+	Lines   int64
+	CostNow bool
+}
+
 type ExecutiveView struct {
 	Unavailable bool
 	Error       string
@@ -361,12 +377,16 @@ type ExecutiveView struct {
 	GrossProfitKnown   bool
 	MissingSalesCosts  int64
 	MissingReturnCosts int64
-	HasNegativeDays    bool
-	Invoiced           float64
-	Collected          float64
-	Outstanding        float64
-	Overdue            float64
-	OverdueCount       int
+	// MissingCost names the products whose sales lack a cost, when gross
+	// profit is unavailable (#1294).
+	MissingCost     []MissingCostRow
+	MissingCostMore bool
+	HasNegativeDays bool
+	Invoiced        float64
+	Collected       float64
+	Outstanding     float64
+	Overdue         float64
+	OverdueCount    int
 
 	Days []DayBar
 	// AxisStart / AxisEnd label the chart's first and last day.
@@ -381,6 +401,24 @@ type ExecutiveView struct {
 
 	StaffHours  string // e.g. "312.5"
 	ActiveStaff int
+
+	// Waste is stock taken out as damaged, expired or lost in the range,
+	// at its cost when taken out (#1117). WasteShown is false when the
+	// figure could not be read.
+	WasteShown   bool
+	Waste        []WasteRow
+	WasteUnits   int
+	WasteCost    float64 // known lines only
+	WasteUnknown int     // products whose cost is unavailable
+}
+
+// WasteRow is one product's damaged, expired or lost stock.
+type WasteRow struct {
+	Name, SKU, Unit string
+	Units           int
+	Cost            float64
+	CostKnown       bool
+	Reason          string
 }
 
 // ReportPreset is a quick date-range link, e.g. "Last month".
@@ -609,6 +647,25 @@ type DashboardView struct {
 	FirstSaleShow                 bool
 	FirstSaleHref, FirstSaleLabel string
 	FirstSaleHint                 string
+
+	// Tour is the "first sale in five minutes" rehearsal (#1177); nil when
+	// it should not show.
+	Tour *FirstSaleTourView
+}
+
+// FirstSaleTourView is one owner's place in the first-sale tour. State is
+// "active", "skipped" or "done". Next is the index of the step to do now.
+type FirstSaleTourView struct {
+	State   string
+	Active  bool
+	Steps   []SetupStep
+	Next    int
+	Done    int
+	Percent int
+	// Menu is set for restaurants: steps and notes use menu words (#1296).
+	Menu bool
+
+	SkipPath, ResumePath, PracticePath, ReportPath string
 }
 
 // MailApp is a webmail link: "Open Gmail".
@@ -816,6 +873,48 @@ type BillingAdminView struct {
 	Payments bool
 }
 
+// PricingNoticeView is AumKeeper staff's pricing notice page (#145): the
+// notice status, readiness yes/no answers, the activation preview counts and
+// the businesses a notice can be sent to. It never carries a configured
+// address, only whether one is set.
+type PricingNoticeView struct {
+	Notice string
+	Error  string
+
+	EarlyAccess bool
+	NoticeDays  int
+	// MayEndOn is the day early access may end on or after, "" when no
+	// notice has been sent.
+	MayEndOn string
+
+	SalesAddressSet      bool
+	AdminAddresses       int
+	MailConfigured       bool
+	CardCheckoutOff      bool
+	SpecialistComingSoon bool
+
+	PreviewLoaded                                                   bool
+	TotalBusinesses, OnPaidPlan, InPersonPastGrace, InComplimentary int
+	OnFree, TrialEndingEmails, TrialEndedEmails                     int
+	OrdersWaiting, OrdersActivated                                  int
+
+	Businesses []PricingNoticeRow
+}
+
+// PricingNoticeRow is one business on the pricing notice page.
+type PricingNoticeRow struct {
+	ID        int
+	Name      string
+	Created   string
+	Creator   string
+	Unclaimed bool
+	// Sent reads "Notice sent Dec 18, 2026; pricing starts Jan 1, 2027"
+	// once the notice went out.
+	Sent string
+	// CanSelect is true when a notice can still be sent to this business.
+	CanSelect bool
+}
+
 // OrdersView is everything the orders list and add order pages render.
 type OrdersView struct {
 	// RepeatNotes explain a sale filled from an earlier order.
@@ -861,6 +960,10 @@ type OrdersView struct {
 
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
+	// JustSold: this receipt is the landing page of a counter sale that was
+	// committed and fully paid moments ago, not a repeat submit, a reversal
+	// or a later visit. The page rings the sale sound once for it (#1192 WP05).
+	JustSold bool
 	Order    OrderRow
 	Business string
 	Placed   string // e.g. "Dec 8, 2026, 1:42 PM"
@@ -930,6 +1033,10 @@ type OrderRow struct {
 	StatusLabel string // "Open", "Fulfilled", "Cancelled"
 	// Online is set for orders placed through the online store.
 	Online bool
+	// Service is "dine_in", "takeaway" or ""; ServiceLabel is it in words
+	// ("" when not stated).
+	Service      string
+	ServiceLabel string
 	// Selected opens this order's card (?id=ID).
 	Selected  bool
 	Total     float64
@@ -971,6 +1078,7 @@ type OrderForm struct {
 	WalkIn     bool
 	OrderDate  string // YYYY-MM-DD
 	Notes      string
+	Service    string // "", "dine_in" or "takeaway" (#1154)
 	Lines      []OrderLine
 	// OrderDiscount is as typed ("10%" or "5.00"); TaxExempt removes tax.
 	OrderDiscount string
@@ -1052,6 +1160,8 @@ type ProductRow struct {
 	HasMargin bool
 	// OutOfStock is set at zero stock (LowStock is set too when tracked).
 	OutOfStock bool
+	// MinAge is the product's age restriction, 0 when none (#1166).
+	MinAge int
 	// StockPercent fills the stock meter: 100 at three times the reorder
 	// level (or 100 when reordering is not tracked and stock remains).
 	StockPercent  int
@@ -1242,6 +1352,9 @@ type AccountBar struct {
 	Store bool
 
 	CanManageCash bool
+	// PlatformAdmin is set for AumKeeper staff (ADMIN_EMAILS): the menu
+	// links to the staff pages. The pages check the address themselves.
+	PlatformAdmin bool
 	Email         string
 	FirstName     string
 	WorkspaceName string
@@ -1286,6 +1399,9 @@ type TwoFactorView struct {
 	// its current value.
 	IsOwner, BusinessRequires bool
 	BusinessName              string
+	// NoBusiness is a platform admin with no business of their own (#1118):
+	// the page links back to the staff pages, not a dashboard.
+	NoBusiness bool
 	// TriesLeft is shown on the sign-in code page after a wrong code.
 	TriesLeft int
 }
@@ -1305,6 +1421,9 @@ type AuthView struct {
 	Resent bool
 	// UserEmail is the signed-in user's address.
 	UserEmail string
+	// PlatformAdmin is set on workspace setup for AumKeeper staff, who are
+	// pointed to the staff pages instead (#889).
+	PlatformAdmin bool
 
 	Workspace WorkspaceForm
 	// Choices for the workspace setup selects.
@@ -1328,6 +1447,9 @@ type WorkspaceForm struct {
 	State        string
 	SalesTaxRate string // optional, percent as typed; blank means not set yet
 	TimeZone     string // optional IANA name; blank keeps the deployment default
+	// Quick is the one-question setup (#1204): only the business name is
+	// asked, and the owner's name may stay blank.
+	Quick bool
 }
 
 // TimesheetView is everything the weekly timesheet page renders.
@@ -1594,8 +1716,15 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, page string, 
 		}
 		// Aum, the one assistant on every page (#604).
 		mode, endpoint := aumSetup(data.Account)
-		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=5" data-mode="%s" data-ai="%t" data-endpoint="%s"></script>`,
-			mode, aumDrafts(data.Account), endpoint)
+		// data-scope keys the conversation Aum keeps in the tab (#904), as
+		// drafts are keyed (#547): one person in one business. A store
+		// device (staff PIN sessions) gets none, so Aum keeps nothing there.
+		aumScope := data.Account.Scope
+		if data.Account.Store {
+			aumScope = ""
+		}
+		fmt.Fprintf(w, `<script defer src="/static/js/ask-aum.js?v=7" data-mode="%s" data-ai="%t" data-endpoint="%s" data-scope="%s"></script>`,
+			mode, aumDrafts(data.Account), endpoint, template.HTMLEscapeString(aumScope))
 		body = body[i:]
 	}
 	w.Write(body)
@@ -1736,6 +1865,9 @@ type ProductDetailView struct {
 
 	// Online is nil when the viewer can't manage the online store.
 	Online *ProductOnlineView
+	// Age is the product's age restriction (#1166); nil when the viewer
+	// can't change it.
+	Age *ProductAgeView
 
 	Notice string
 	Error  string
@@ -1766,8 +1898,19 @@ type ReceiptView struct {
 }
 
 // ProductOnlineView is the product page's online store section.
+// ProductAgeView is the age restriction section of a product page
+// (#1166). MinAge is 0 when the product is unrestricted.
+type ProductAgeView struct {
+	MinAge  int
+	Choices []Choice
+}
+
 type ProductOnlineView struct {
+	// MinAge is set when the product is age-restricted: it can't be put
+	// online (#1164), so the section says so instead of offering it.
+	MinAge            int
 	Published, Pickup bool
+	Inquiry           bool // customers can ask for a quote (#1192 WP06)
 	Price             string
 	Slug              string // empty until the store is set up
 	StoreEnabled      bool
