@@ -61,7 +61,15 @@ type goOnlineView struct {
 	Error        string
 	Errors       map[string]string
 	ShopURL      string
+	FirstSale    *firstSaleAction // the primary action on the live page; nil once the business has a sale
 	Later        []laterTask
+}
+
+// firstSaleAction is the primary action after going online (#1328): record
+// the first sale at the counter, or first add stock when the only products
+// for sale have none, because New sale refuses an out-of-stock item.
+type firstSaleAction struct {
+	Href, Label, Hint string
 }
 
 // laterTask is one item of the Later list shown after going online.
@@ -449,8 +457,55 @@ func (h *GoOnlineHandler) showLive(w http.ResponseWriter, r *http.Request, view 
 			view.ShopURL = link
 		}
 	}
+	view.FirstSale = h.firstSale(r.Context(), ws)
 	view.Later = h.laterTasks(r.Context(), ws, store)
 	h.render(w, http.StatusOK, "go_online_live.html", view)
+}
+
+// firstSale picks where "Record your first sale" leads. It is nil once the
+// business has a sale. Same rule as the first-sale tour: an active product
+// with stock goes straight to New sale; if none has stock, the first active
+// product's stock form comes first.
+func (h *GoOnlineHandler) firstSale(ctx context.Context, ws int) *firstSaleAction {
+	var sold bool
+	var stockID int
+	var stockName string
+	if err := h.DB.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM orders WHERE workspace_id = $1 AND status <> 'cancelled'),
+			COALESCE(p.id, 0), COALESCE(p.name, '')
+		FROM (SELECT 1) one
+		LEFT JOIN LATERAL (
+			SELECT id, name FROM products
+			WHERE workspace_id = $1 AND status = 'active'
+			  AND NOT EXISTS (SELECT 1 FROM products q
+			    WHERE q.workspace_id = $1 AND q.status = 'active' AND q.stock_quantity > 0)
+			ORDER BY id LIMIT 1
+		) p ON true
+	`, ws).Scan(&sold, &stockID, &stockName); err != nil {
+		log.Printf("go online: first sale action workspace=%d: %v", ws, err)
+		return newFirstSaleAction(false, 0, "")
+	}
+	return newFirstSaleAction(sold, stockID, stockName)
+}
+
+func newFirstSaleAction(sold bool, stockID int, stockName string) *firstSaleAction {
+	switch {
+	case sold:
+		return nil
+	case stockID > 0:
+		return &firstSaleAction{
+			Href:  "/products/" + strconv.Itoa(stockID) + "#stock",
+			Label: "Add stock for " + stockName,
+			Hint:  stockName + " shows as out of stock at the counter until you enter how many you have. Then record your first sale.",
+		}
+	default:
+		return &firstSaleAction{
+			Href:  "/addorder",
+			Label: firstSaleLabel,
+			Hint:  "Selling to someone in person? Pick the product and take the payment. Sales tax is asked on your first sale; AumKeeper never guesses it.",
+		}
+	}
 }
 
 // laterTasks is the personalized Later list: only what is still missing,
@@ -475,7 +530,6 @@ func (h *GoOnlineHandler) laterTasks(ctx context.Context, ws int, store reposito
 	}
 	tasks = append(tasks,
 		laterTask{"Count your stock", "So the store only sells what you have.", "/products", "Open products"},
-		laterTask{"Set your sales tax", "Asked on your first counter sale. AumKeeper never guesses it.", "/addorder", "Open New sale"},
 	)
 	if !store.HasLogo {
 		tasks = append(tasks, laterTask{"Add your logo and colors", "Optional. Your store already works without them.", "/online-store/design", "Open Store design"})
