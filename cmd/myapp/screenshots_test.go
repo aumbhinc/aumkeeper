@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"net"
 	"net/http/httptest"
 	"net/url"
@@ -292,7 +293,7 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 		// Owner, with data.
 		{Name: "owner-routines", Group: "owner", As: "owner", Path: "/routines", Heading: "Routines", Note: "A new set waiting for the owner, above the ones running."},
 		{Name: "owner-routine-report", Group: "owner", As: "owner", Path: "/routines/report?range=day", Heading: "Daily summary"},
-		{Name: "staff-round", Group: "staff", As: "member", Path: "/rounds/9001", Heading: "Chicken cooked"},
+		{Name: "owner-round", Group: "owner", As: "owner", Path: "/rounds/9001", Heading: "Chicken cooked"},
 		{Name: "owner-dashboard", Group: "owner", As: "owner", Path: "/dashboard", Heading: "Good"},
 		{Name: "owner-products", Group: "owner", As: "owner", Path: "/products", Heading: "products"},
 		{Name: "owner-orders", Group: "owner", As: "owner", Path: "/orders", Heading: "orders"},
@@ -326,7 +327,7 @@ func screenshotScreens(base string, publicRoutes []string) []screen {
 			Note:  "saved with no price or stock: both errors in the first card, typed name kept"},
 
 		// Staff member.
-		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "Hi, Alex"},
+		{Name: "staff-myday", Group: "staff", As: "member", Path: "/myday", Heading: "My day"},
 		{Name: "staff-timeclock", Group: "staff", As: "member", Path: "/timeclock", Heading: "Timeclock"},
 
 		// Online store, as a customer, through pickup checkout.
@@ -443,7 +444,7 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, member.ID)
-	seedRoutines(t, ctx, pool, owner, member.ID)
+	seedRoutines(t, ctx, pool, owner)
 	signIn("owner", owner.User)
 	signIn("member", member)
 
@@ -461,7 +462,7 @@ func seedScreenshotData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) m
 
 // seedRoutines runs a kitchen store for a few hours: one round done with a
 // low reading, some missed, the rest due now, and one new set to review.
-func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner domain.Account, member int) {
+func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner domain.Account) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -478,12 +479,7 @@ func seedRoutines(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner d
 	must(svc.SaveSettings(ctx, owner, "06:00, 14:00, 22:00", "00:00", "00:00"))
 	_, err := svc.StagePackage(ctx, owner, "restaurant")
 	must(err)
-	_, err = svc.Approve(ctx, owner)
-	must(err)
-	_, err = pool.Exec(ctx, `INSERT INTO staff (workspace_id, first_name, last_name, email, job_role, status, user_id)
-		VALUES ($1, 'Alex', 'Example', 'alex@corner-shop.example', 'Kitchen', 'active', $2)`, owner.Workspace.ID, member)
-	must(err)
-	_, err = pool.Exec(ctx, `INSERT INTO time_entries (staff_id, clock_in) SELECT id, $2 FROM staff WHERE workspace_id = $1`, owner.Workspace.ID, now)
+	_, err = svc.Approve(ctx, owner, math.MaxInt32)
 	must(err)
 	w := &rounds.Worker{Repo: repo, Loc: time.UTC, Now: clock}
 	for i := range 3 {

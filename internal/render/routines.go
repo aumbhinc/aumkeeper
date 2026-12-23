@@ -8,6 +8,7 @@ type RoutinesView struct {
 	Packages                []RoutinePackage
 	Drafts, Running         []RoutineGroup
 	DraftCount, ActiveCount int
+	UpTo                    int // the last draft shown
 	PerDay                  int
 	Missing                 []string
 	OpenRoles               []string
@@ -67,7 +68,8 @@ type RoundReading struct {
 // RoundView is one round's page (/rounds/{id}).
 type RoundView struct {
 	Card         RoundCard
-	Open, Missed bool
+	Open, Missed bool // Open: a result can still be recorded
+	Repairs      []Option
 	Report       string
 	Steps        []string
 	Proof        []RoundProof

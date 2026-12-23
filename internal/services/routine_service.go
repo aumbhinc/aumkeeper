@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -28,6 +29,7 @@ var (
 	ErrOwnerApproves    = errors.New("only the owner can turn on a set of routines")
 	ErrNothingToApprove = errors.New("there is nothing waiting for approval")
 	ErrNoEventRoutine   = errors.New("nothing is set up for that yet; tell a manager")
+	ErrOwnWork          = errors.New("someone else has to check work you did yourself")
 	ErrReportText       = errors.New("say what happened, in up to 1,000 characters")
 )
 
@@ -162,7 +164,35 @@ func (s *RoutineService) SaveSettings(ctx context.Context, acct domain.Account, 
 		}
 		set.Kitchen = &w
 	}
+	setup, err := s.Setup(ctx, acct)
+	if err != nil {
+		return err
+	}
+	if same(set, setup.Settings) {
+		return nil // saving again must not pass over a round about to appear
+	}
+	for _, r := range setup.Routines {
+		c, err := routines.ParseCadence(r.Cadence)
+		if err != nil {
+			return err
+		}
+		if m := c.Missing(set); m != nil && r.Status == domain.RoutineActive {
+			return RoutineError("Routines that are running need this, so it can't be empty: " + m.Error() + ". Pause them first.")
+		}
+	}
 	return s.repo.SaveSettings(ctx, acct.Workspace.ID, set, s.now())
+}
+
+func same(a, b routines.Settings) bool {
+	return slices.Equal(a.ShiftStarts, b.ShiftStarts) && (a.Kitchen == nil) == (b.Kitchen == nil) &&
+		(a.Kitchen == nil || *a.Kitchen == *b.Kitchen)
+}
+
+// tidy makes typed text fit to store and count: browsers send line ends as
+// two characters, and the database refuses a zero byte.
+func tidy(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\r\n", "\n")
+	return strings.TrimSpace(strings.ReplaceAll(s, "\x00", ""))
 }
 
 // StagePackage adds a library package as drafts. Nothing runs yet.
@@ -217,7 +247,14 @@ func (s *RoutineService) ImportCSV(ctx context.Context, acct domain.Account, in 
 	if err := manager(acct); err != nil {
 		return 0, err
 	}
-	list, err := parseRoutineCSV(in)
+	data, err := io.ReadAll(in)
+	if err != nil {
+		return 0, err
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return 0, RoutineError("That file isn't plain CSV. In Excel, choose Save as, then CSV UTF-8.")
+	}
+	list, err := parseRoutineCSV(bytes.NewReader(data))
 	if err != nil {
 		return 0, err
 	}
@@ -360,8 +397,9 @@ func parseProof(s string) ([]routines.Proof, error) {
 }
 
 // Approve turns the drafts on. Only the owner can, and only once the facts
-// the drafts depend on are known.
-func (s *RoutineService) Approve(ctx context.Context, acct domain.Account) (int, error) {
+// the drafts depend on are known. upTo is the last routine they were
+// shown, so one added since waits for its own yes.
+func (s *RoutineService) Approve(ctx context.Context, acct domain.Account, upTo int) (int, error) {
 	if acct.Workspace == nil {
 		return 0, ErrNoWorkspace
 	}
@@ -375,7 +413,7 @@ func (s *RoutineService) Approve(ctx context.Context, acct domain.Account) (int,
 	if len(setup.Missing) > 0 {
 		return 0, RoutineError("Before you turn these on: " + errors.Join(setup.Missing...).Error() + ".")
 	}
-	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, s.now())
+	n, err := s.repo.Approve(ctx, acct.Workspace.ID, acct.User.ID, upTo, s.now())
 	if err == nil && n == 0 {
 		err = ErrNothingToApprove
 	}
@@ -471,7 +509,8 @@ func sentenceOf(err error) string {
 type viewer struct {
 	manages, onShift bool
 	staffID          int
-	titles           map[int]string
+	titles           map[int]string // active staff
+	working          map[int]string // the ones on shift
 }
 
 func (v viewer) may(r domain.Round) bool {
@@ -480,17 +519,22 @@ func (v viewer) may(r domain.Round) bool {
 		return true
 	case v.staffID == 0:
 		return false
-	case r.StaffID != 0:
+	case v.active(r.StaffID):
 		return r.StaffID == v.staffID
 	case holds(v.titles[v.staffID], r.Role):
 		return v.onShift
 	case management(r.Role):
 		return false
-	case r.Role == routines.AnyoneOnShift || !held(v.titles, r.Role):
+	case r.Role == routines.AnyoneOnShift || !held(v.working, r.Role):
+		// Nobody here has the job, so it is everyone's: a round on the night
+		// shift must not wait for someone who is at home.
 		return v.onShift
 	}
 	return false
 }
+
+// active reports whether id is a named person who still works here.
+func (v viewer) active(id int) bool { _, ok := v.titles[id]; return id != 0 && ok }
 
 func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewer, error) {
 	v := viewer{manages: acct.CanManageTeam()}
@@ -506,8 +550,14 @@ func (s *RoutineService) viewer(ctx context.Context, acct domain.Account) (viewe
 		return v, err
 	}
 	v.onShift = on[v.staffID]
-	v.titles, err = s.repo.JobTitles(ctx, acct.Workspace.ID)
-	return v, err
+	if v.titles, err = s.repo.JobTitles(ctx, acct.Workspace.ID); err != nil {
+		return v, err
+	}
+	v.working = map[int]string{}
+	for id := range on {
+		v.working[id] = v.titles[id]
+	}
+	return v, nil
 }
 
 // Mine lists the open rounds this person should see now.
@@ -570,6 +620,8 @@ type RoundInput struct {
 	Note   string
 	// Broken, if set, says what needs repair and opens a repair task.
 	Broken string
+	// SameAs is the open repair this is about, or 0 for a new problem.
+	SameAs int
 }
 
 // Finish records a round. Every piece of proof is required: without it the
@@ -579,18 +631,18 @@ func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int
 	if err != nil {
 		return r, err
 	}
-	f := repository.Finish{At: s.now(), UserID: acct.User.ID, Name: actorName(acct), Note: strings.TrimSpace(in.Note)}
+	f := repository.Finish{At: s.now(), UserID: acct.User.ID, Name: actorName(acct), Note: tidy(in.Note)}
 	if f.StaffID, err = s.tasks.MyStaffID(ctx, acct); err != nil {
 		return r, err
 	}
-	in.Broken = strings.Join(strings.Fields(in.Broken), " ")
+	in.Broken = strings.Join(strings.Fields(tidy(in.Broken)), " ")
 	if utf8.RuneCountInString(f.Note) > 1000 || utf8.RuneCountInString(in.Broken) > 1000 {
 		return r, RoutineError("Keep each note under 1,000 characters.")
 	}
 	for i, p := range r.Proof {
 		v := ""
 		if i < len(in.Values) {
-			v = strings.TrimSpace(in.Values[i])
+			v = tidy(in.Values[i])
 		}
 		rd := domain.Reading{Label: p.Label, Kind: p.Kind}
 		switch p.Kind {
@@ -630,7 +682,7 @@ func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int
 		f.Readings = append(f.Readings, rd)
 	}
 	if in.Broken != "" {
-		f.Repair = repairTask(r, in.Broken, config.BusinessLocation(ctx, s.loc))
+		f.Repair, f.SameAs = repairTask(in.Broken, r.Title+" at "+where(r), r.Priority, r.OccursAt.In(config.BusinessLocation(ctx, s.loc))), in.SameAs
 	}
 	switch err := s.repo.Done(ctx, acct.Workspace.ID, id, f); {
 	case errors.Is(err, repository.ErrAlreadyDone):
@@ -643,17 +695,30 @@ func (s *RoutineService) Finish(ctx context.Context, acct domain.Account, id int
 	return s.repo.Round(ctx, acct.Workspace.ID, id)
 }
 
-func repairTask(r domain.Round, what string, loc *time.Location) *domain.Task {
-	where := r.Location
-	if where == "" {
-		where = "the business"
+func where(r domain.Round) string {
+	if r.Location == "" {
+		return "the business"
 	}
-	title := []rune("Repair: " + r.Title)
-	return &domain.Task{
-		Title:    string(title[:min(len(title), TaskTitleMax)]),
-		Notes:    what + "\n\nWhere: " + where + ". Found on the round due " + r.OccursAt.In(loc).Format("Jan 2, 3:04 PM") + ".",
-		Priority: r.Priority,
+	return r.Location
+}
+
+// repairTask names the task after the problem, so two are told apart.
+func repairTask(what, found, priority string, at time.Time) *domain.Task {
+	title := []rune("Repair: " + strings.Join(strings.Fields(what), " "))
+	if len(title) > 120 {
+		title = append(title[:119], '…')
 	}
+	return &domain.Task{Title: string(title), Priority: priority, Notes: what + "\n\n" + found + ", " + at.Format("Jan 2, 3:04 PM") + "."}
+}
+
+// OpenRepairs lists unfinished repairs this round could be about.
+func (s *RoutineService) OpenRepairs(ctx context.Context, r domain.Round) ([]domain.Task, error) {
+	return s.repo.OpenRepairs(ctx, r.WorkspaceID, r.RoutineID)
+}
+
+// CanRecord reports whether a round still accepts a result.
+func (s *RoutineService) CanRecord(r domain.Round) bool {
+	return r.Status == domain.RoundOpen || r.Status == domain.RoundMissed && r.DueAt.After(s.now().Add(-time.Hour))
 }
 
 // Report starts the routines for something that just happened. A broken
@@ -662,14 +727,20 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 	if acct.Workspace == nil {
 		return 0, ErrNoWorkspace
 	}
-	what = strings.TrimSpace(what)
+	what = tidy(what)
 	if what == "" || utf8.RuneCountInString(what) > 1000 {
 		return 0, ErrReportText
 	}
 	if !slices.Contains(routines.Events, event) || len(token) < 16 || len(token) > 64 {
 		return 0, ErrInvalidInput
 	}
-	ids, err := s.repo.Report(ctx, acct.Workspace.ID, event, what, token, s.now())
+	var fix *repository.Finish
+	if event == "equipment_failure" {
+		now := s.now()
+		fix = &repository.Finish{Repair: repairTask(what, "Reported by "+actorName(acct), "critical", now.In(config.BusinessLocation(ctx, s.loc))),
+			UserID: acct.User.ID, Name: actorName(acct)}
+	}
+	ids, err := s.repo.Report(ctx, acct.Workspace.ID, event, what, token, s.now(), fix)
 	switch {
 	case errors.Is(err, repository.ErrAlreadyDone):
 		return 0, nil // the same tap twice
@@ -677,15 +748,6 @@ func (s *RoutineService) Report(ctx context.Context, acct domain.Account, event,
 		return 0, ErrNoEventRoutine
 	case err != nil:
 		return 0, err
-	}
-	if event == "equipment_failure" {
-		r, err := s.repo.Round(ctx, acct.Workspace.ID, ids[0])
-		if err != nil {
-			return 0, err
-		}
-		if err := s.repo.OpenRepair(ctx, r, *repairTask(r, what, config.BusinessLocation(ctx, s.loc)), acct.User.ID, actorName(acct)); err != nil {
-			return 0, err
-		}
 	}
 	return ids[0], nil
 }
@@ -695,11 +757,22 @@ func (s *RoutineService) Check(ctx context.Context, acct domain.Account, id int,
 	if err := manager(acct); err != nil {
 		return err
 	}
-	note = strings.TrimSpace(note)
+	note = tidy(note)
 	if !ok && note == "" || utf8.RuneCountInString(note) > 500 {
 		return RoutineError("Say what needs fixing, in up to 500 characters.")
 	}
-	err := s.repo.Check(ctx, acct.Workspace.ID, id, ok, note, actorName(acct), s.now())
+	r, err := s.repo.Round(ctx, acct.Workspace.ID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrRoundMissing
+	}
+	if err != nil {
+		return err
+	}
+	// An owner may be the only manager; an admin has an owner above them.
+	if ok && acct.Role != domain.RoleOwner && r.DoneByUser == acct.User.ID {
+		return ErrOwnWork
+	}
+	err = s.repo.Check(ctx, acct.Workspace.ID, id, ok, note, actorName(acct), s.now())
 	if errors.Is(err, repository.ErrNotFound) {
 		return ErrRoundMissing
 	}

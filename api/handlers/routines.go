@@ -91,7 +91,8 @@ func (h *RoutinesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /routines/import":
 		h.importCSV(w, r, acct)
 	case "POST /routines/approve":
-		_, err := h.Service.Approve(r.Context(), acct)
+		upTo, _ := strconv.Atoi(r.PostFormValue("up_to"))
+		_, err := h.Service.Approve(r.Context(), acct, upTo)
 		h.after(w, r, acct, err, "approved")
 	case "POST /routines/discard":
 		h.after(w, r, acct, h.Service.DiscardDrafts(r.Context(), acct), "discarded")
@@ -207,6 +208,7 @@ func (h *RoutinesHandler) show(w http.ResponseWriter, r *http.Request, acct doma
 			if x.Status == domain.RoutineDraft {
 				drafts = append(drafts, row)
 				v.DraftCount++
+				v.UpTo = max(v.UpTo, x.ID)
 				continue
 			}
 			if x.Status == domain.RoutineActive {
@@ -461,7 +463,16 @@ func (h *RoutinesHandler) round(w http.ResponseWriter, r *http.Request, acct dom
 	}
 	now := h.Service.Now(r.Context())
 	v := render.RoundView{Card: roundCard(x, now), Report: x.Report, Steps: x.Steps, Approval: x.Approval, Error: problem,
-		Open: x.Status == domain.RoundOpen, Missed: x.Status == domain.RoundMissed}
+		Open: h.Service.CanRecord(x), Missed: x.Status == domain.RoundMissed}
+	if v.Open {
+		repairs, err := h.Service.OpenRepairs(r.Context(), x)
+		if err != nil {
+			log.Println("❌ round repairs:", err)
+		}
+		for _, t := range repairs {
+			v.Repairs = append(v.Repairs, render.Option{Value: strconv.Itoa(t.ID), Label: t.Title})
+		}
+	}
 	for i, p := range x.Proof {
 		rp := render.RoundProof{Index: i, Kind: p.Kind, Label: p.Label, Limit: limitText(p)}
 		if typed != nil && i < len(typed.Values) {
@@ -523,6 +534,7 @@ func (h *RoutinesHandler) finish(w http.ResponseWriter, r *http.Request, acct do
 		return
 	}
 	in := services.RoundInput{Note: r.PostFormValue("note"), Broken: r.PostFormValue("broken")}
+	in.SameAs, _ = strconv.Atoi(r.PostFormValue("same_as"))
 	for i := range routines.ProofMax {
 		in.Values = append(in.Values, r.PostFormValue("proof"+strconv.Itoa(i)))
 	}
@@ -572,6 +584,8 @@ func (h *RoutinesHandler) check(w http.ResponseWriter, r *http.Request, acct dom
 	if err != nil {
 		if q = "&err=note"; errors.Is(err, services.ErrRoundMissing) {
 			q = "&err=gone"
+		} else if errors.Is(err, services.ErrOwnWork) {
+			q = "&err=own"
 		} else if routineProblem(err) == "" {
 			log.Println("❌ check round:", err)
 			q = "&err=failed"
@@ -591,7 +605,7 @@ func (h *RoutinesHandler) reportEvent(w http.ResponseWriter, r *http.Request, ac
 
 var reportNotices = map[string]string{"approved": "Checked and approved.", "sentback": "Sent back with your note."}
 var reportErrors = map[string]string{
-	"note": "Say what needs fixing, in up to 500 characters.", "gone": "That round was already checked.", "failed": "That didn't work. Please try again."}
+	"note": "Say what needs fixing, in up to 500 characters.", "gone": "That round was already checked.", "own": "Someone else has to check work you did yourself.", "failed": "That didn't work. Please try again."}
 
 func (h *RoutinesHandler) report(w http.ResponseWriter, r *http.Request, acct domain.Account) {
 	q := r.URL.Query()

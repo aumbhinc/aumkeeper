@@ -59,7 +59,7 @@ type Round struct {
 	Readings                          []Reading
 	OutOfRange                        bool
 	Note                              string
-	DoneByStaff                       int
+	DoneByStaff, DoneByUser           int
 	DoneByName                        string
 	DoneAt                            *time.Time
 	CheckedByName, CheckNote          string

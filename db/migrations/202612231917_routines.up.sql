@@ -94,7 +94,10 @@ CREATE TABLE routine_rounds (
 );
 CREATE INDEX idx_routine_rounds_open ON routine_rounds(workspace_id, due_at) WHERE status IN ('open', 'submitted');
 CREATE INDEX idx_routine_rounds_when ON routine_rounds(workspace_id, occurs_at);
-CREATE INDEX idx_routine_rounds_alert ON routine_rounds(due_at) WHERE priority = 'critical' AND alerted_at IS NULL;
+CREATE INDEX idx_routine_rounds_alert ON routine_rounds(workspace_id, due_at) WHERE priority = 'critical' AND alerted_at IS NULL;
+-- Deleting a task or a staff member looks here for what to unlink.
+CREATE INDEX idx_routine_rounds_task ON routine_rounds(task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX idx_routine_rounds_staff ON routine_rounds(done_by_staff) WHERE done_by_staff IS NOT NULL;
 
 CREATE TABLE routine_photos (
     round_id BIGINT PRIMARY KEY REFERENCES routine_rounds(id) ON DELETE CASCADE,

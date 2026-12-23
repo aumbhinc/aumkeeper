@@ -495,3 +495,29 @@ func (c Cadence) PerDay(s Settings) float64 {
 	}
 	return 0
 }
+
+// shortestGap is the fewest minutes between two rounds. One allowed longer
+// than this would be missed before it was due.
+func (c Cadence) shortestGap() int {
+	const day = 24 * 60
+	switch c.Unit {
+	case Minutes:
+		return c.Every
+	case ShiftStart, ShiftEnd:
+		return day
+	case Days:
+		return c.Every * day
+	case Weeks:
+		gap := 7 * c.Every
+		for i := 1; i < len(c.Weekdays); i++ {
+			gap = min(gap, int(c.Weekdays[i]-c.Weekdays[i-1]))
+		}
+		if n := len(c.Weekdays); n > 1 && c.Every == 1 {
+			gap = min(gap, 7-int(c.Weekdays[n-1]-c.Weekdays[0]))
+		}
+		return gap * day
+	case Months:
+		return c.Every * 28 * day
+	}
+	return 60 * day // events do not come back by themselves
+}

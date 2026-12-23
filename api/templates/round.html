@@ -19,7 +19,7 @@
     {{ with .Card.CheckNote }}<div class="alert alert-error">Sent back: {{ . }}</div>{{ end }}
     <ol class="rd-steps">{{ range .Steps }}<li>{{ . }}</li>{{ end }}</ol>
 
-    {{ if or .Open .Missed }}
+    {{ if .Open }}
     {{ if .Missed }}<p class="rd-hint">The next round has started. You can still record this one for an hour after it was due, and it will show as late.</p>{{ end }}
     <form class="rd-form" method="POST" action="/rounds/{{ .Card.ID }}/done" enctype="multipart/form-data">
       {{ range .Proof }}
@@ -38,6 +38,7 @@
       <details class="rd-more"{{ if .Broken }} open{{ end }}>
         <summary>Something needs repair</summary>
         <label>What is broken?<textarea name="broken" rows="2" maxlength="1000" placeholder="e.g. Pump 4 screen is blank">{{ .Broken }}</textarea></label>
+        {{ if .Repairs }}<label>Is it one of these?<select name="same_as"><option value="">No, it's a new problem</option>{{ range .Repairs }}<option value="{{ .Value }}">{{ .Label }}</option>{{ end }}</select></label>{{ end }}
         <p class="rd-hint">This opens a repair in Tasks for your manager.</p>
       </details>
       <button class="btn btn-primary" type="submit">Done{{ if .Approval }}, send to a manager to check{{ end }}</button>

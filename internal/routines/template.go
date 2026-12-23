@@ -146,7 +146,7 @@ func (t Template) Validate() error {
 		errs = append(errs, err)
 	} else if t.DueMinutes < 0 || t.DueMinutes > 60*24*60 {
 		add("due time must be between 0 and 60 days")
-	} else if c.Unit == Minutes && t.DueMinutes > c.Every {
+	} else if t.DueMinutes > c.shortestGap() {
 		add("it would come back before it is due")
 	}
 	if len(t.Steps) == 0 || len(t.Steps) > StepsMax {

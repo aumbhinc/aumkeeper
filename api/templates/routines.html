@@ -83,7 +83,7 @@
     {{ with .OpenRoles }}<p class="rt-confirm">Nobody on your staff list has these jobs yet: {{ range $i, $r := . }}{{ if $i }}, {{ end }}{{ $r }}{{ end }}. Until someone does, those rounds go to everyone on shift.</p>{{ end }}
     <div class="rt-acts">
       {{ if .IsOwner }}
-      <form method="POST" action="/routines/approve" onsubmit="return confirm('Turn these routines on? Your team starts seeing them today.')"><button class="btn btn-primary" type="submit"{{ if .Missing }} disabled{{ end }}>Turn them on</button></form>
+      <form method="POST" action="/routines/approve" onsubmit="return confirm('Turn these routines on? Your team starts seeing them today.')"><input type="hidden" name="up_to" value="{{ .UpTo }}"><button class="btn btn-primary" type="submit"{{ if .Missing }} disabled{{ end }}>Turn them on</button></form>
       {{ else }}<p class="rd-hint">Only the owner can turn these on.</p>{{ end }}
       <form method="POST" action="/routines/discard" onsubmit="return confirm('Remove every routine that is waiting?')"><button class="btn" type="submit">Remove all of these</button></form>
     </div>

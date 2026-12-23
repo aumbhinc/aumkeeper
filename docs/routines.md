@@ -14,13 +14,15 @@ Tracking: #1405. Work that comes back by the clock, the shift or an event, with 
 
 - **Staging makes no work.** A set or an import is saved as drafts. Only the owner turns drafts on; an admin can prepare and edit them.
 - **Unknown facts stop it.** Shift start times and kitchen hours must be given before routines that use them can be approved.
-- **Jobs, not people.** A routine names a job. It shows to staff on shift whose job title contains it. If nobody on the staff list has the job, everyone on shift sees it. A person is attached only when an owner or admin picks one.
+- **Jobs, not people.** A routine names a job. It shows to staff on shift whose job title contains it. If nobody on shift has the job, everyone on shift sees it, so night work never waits for someone at home. A person is attached only when an owner or admin picks one.
 - **On shift** means clocked in, or on a published shift now.
 - **Never done by itself.** When the next round comes due, an unfinished one becomes missed. It counts for the shift, never against a person. A round can still be recorded for an hour after it was due, and shows as late.
 - **Nothing is made up.** After downtime only the latest round appears, and only if there is still time to do it.
 - **Once each.** A round is unique per routine and moment, so any number of machines may run the worker.
 - **Proof is required.** Without every reading, note or photo asked for, a round stays open. A reading outside its limit is saved as typed and flagged.
-- **Repairs are ordinary tasks**, unassigned, checked by a manager. Reporting the same problem again adds a comment to the open repair.
+- **Repairs are ordinary tasks**, named after the problem, unassigned, checked by a manager. Each report opens its own unless the person says it is one already open.
+- **Checking:** an admin cannot approve their own round; an owner can, since they may be the only manager.
+- **Pausing or removing** calls off rounds not due yet. Reports from people and work sent back stay open.
 - **Alerts:** late or out-of-range critical rounds are emailed to owners and admins, at most one email an hour per business, to those with task emails on.
 
 `ROUTINES_DISABLED=true` stops the worker. Pages keep working and no new rounds appear.

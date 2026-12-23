@@ -180,12 +180,17 @@ func (s *station) upload(acct domain.Account, path, field string, file []byte, f
 	return s.serve(acct, req)
 }
 
+// reviewed is the approval form as the owner's page shows it now.
+func (s *station) reviewed() url.Values {
+	return url.Values{"up_to": {fmt.Sprint(s.count(`SELECT COALESCE(max(id), 0) FROM routines WHERE status = 'draft'`))}}
+}
+
 // open activates the full package with three shifts and a kitchen.
 func (s *station) open() {
 	s.t.Helper()
 	s.post(s.owner, "/routines/settings", url.Values{"shifts": {"06:00, 14:00, 22:00"}, "open": {"10:00"}, "close": {"01:00"}})
 	s.post(s.owner, "/routines/stage", url.Values{"package": {"gas-station-kitchen-24h"}})
-	if rec := s.post(s.owner, "/routines/approve", nil); rec.Header().Get("Location") != "/routines?msg=approved" {
+	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Header().Get("Location") != "/routines?msg=approved" {
 		s.t.Fatalf("approve: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -239,11 +244,11 @@ func TestRoutinesNeedTheOwner(t *testing.T) {
 			t.Errorf("review page lacks %q", want)
 		}
 	}
-	if rec := s.post(s.owner, "/routines/approve", nil); rec.Code != http.StatusUnprocessableEntity {
+	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("approved without shift times: %d", rec.Code)
 	}
 	s.post(s.owner, "/routines/settings", url.Values{"shifts": {"06:00,14:00,22:00"}, "open": {"10:00"}, "close": {"22:00"}})
-	if rec := s.post(s.admin, "/routines/approve", nil); rec.Code != http.StatusUnprocessableEntity || s.count(`SELECT count(*) FROM routines WHERE status = 'active'`) != 0 {
+	if rec := s.post(s.admin, "/routines/approve", s.reviewed()); rec.Code != http.StatusUnprocessableEntity || s.count(`SELECT count(*) FROM routines WHERE status = 'active'`) != 0 {
 		t.Fatalf("an admin turned them on: %d", rec.Code)
 	}
 	// A draft cannot be switched on one by one either.
@@ -253,13 +258,13 @@ func TestRoutinesNeedTheOwner(t *testing.T) {
 		t.Fatal("a draft went live without approval")
 	}
 	for _, acct := range []domain.Account{s.cook, s.stranger} {
-		s.post(acct, "/routines/approve", nil)
+		s.post(acct, "/routines/approve", s.reviewed())
 		s.post(acct, fmt.Sprintf("/routines/%d/status", id), url.Values{"status": {"removed"}})
 	}
 	if s.count(`SELECT count(*) FROM routines WHERE status = 'draft'`) != drafts {
 		t.Fatal("someone else changed the drafts")
 	}
-	if rec := s.post(s.owner, "/routines/approve", nil); rec.Code != http.StatusSeeOther {
+	if rec := s.post(s.owner, "/routines/approve", s.reviewed()); rec.Code != http.StatusSeeOther {
 		t.Fatalf("approve: %d", rec.Code)
 	}
 	if off := s.count(`SELECT count(*) FROM routines WHERE status = 'paused'`); off != 4 {
@@ -321,7 +326,7 @@ func TestRoundProofAndRoles(t *testing.T) {
 	s.only("chicken-cook", "store-round", "restroom-deep", "drawer-start")
 	s.at("2026-12-23 14:01")
 	s.tick()
-	chicken, store := s.round("chicken-cook"), s.round("store-round")
+	chicken := s.round("chicken-cook")
 	path := fmt.Sprintf("/rounds/%d", chicken)
 
 	// Off shift: nothing. On a published overnight shift or clocked in: their work.
@@ -369,13 +374,24 @@ func TestRoundProofAndRoles(t *testing.T) {
 		t.Error("the handover hides the low reading")
 	}
 
-	// A repair becomes one task, however often it is reported.
-	s.post(s.cook, fmt.Sprintf("/rounds/%d/done", store), url.Values{"broken": {"Restroom lock is broken"}})
+	// Each problem gets its own repair, unless the person says it is one
+	// that is already open.
+	broken := func(acct domain.Account, what string, same int) {
+		s.post(acct, fmt.Sprintf("/rounds/%d/done", s.round("store-round")), url.Values{"broken": {what}, "same_as": {fmt.Sprint(same)}})
+	}
+	broken(s.cook, "Restroom lock is broken", 0)
+	lock := s.count(`SELECT id FROM tasks WHERE title = 'Repair: Restroom lock is broken' AND staff_id IS NULL`)
 	s.at("2026-12-23 15:01")
 	s.tick()
-	s.post(s.cashier, fmt.Sprintf("/rounds/%d/done", s.round("store-round")), url.Values{"broken": {"Lock still broken"}})
-	if tasks, notes := s.count(`SELECT count(*) FROM tasks WHERE title = 'Repair: Store and restroom round' AND staff_id IS NULL`), s.count(`SELECT count(*) FROM task_comments`); tasks != 1 || notes != 1 {
-		t.Errorf("%d repairs, %d comments, want 1 and 1", tasks, notes)
+	if p := s.get(s.cashier, fmt.Sprintf("/rounds/%d", s.round("store-round"))); !strings.Contains(p, "Repair: Restroom lock is broken") {
+		t.Error("the open repair is not offered")
+	}
+	broken(s.cashier, "Lock still broken", lock)
+	s.at("2026-12-23 16:01")
+	s.tick()
+	broken(s.cashier, "Ice machine leaks", 0)
+	if tasks, notes := s.count(`SELECT count(*) FROM tasks`), s.count(`SELECT count(*) FROM task_comments WHERE task_id = $1`, lock); tasks != 2 || notes != 1 {
+		t.Errorf("%d repairs, %d comments, want 2 and 1", tasks, notes)
 	}
 
 	// A photo is required, must be a photo, and a manager checks it.
@@ -528,5 +544,117 @@ func TestEditPauseAndImport(t *testing.T) {
 	}
 	if n := s.count(`SELECT count(*) FROM routines WHERE status = 'draft' AND cadence IN ('every 1 days at 08:00', 'on equipment_failure')`); n != 2 {
 		t.Errorf("%d imported drafts, want 2", n)
+	}
+}
+
+// Defects found in review of the first version, each kept from coming back.
+func TestRoutineReviewFindings(t *testing.T) {
+	s := newStation(t, "e2e_routines_review")
+	s.open()
+	s.exec(`INSERT INTO time_entries (staff_id, clock_in) VALUES ($1, $2)`, s.cashierID, s.now.Add(-time.Hour))
+	report := func(what string, n int) {
+		s.post(s.cashier, "/rounds/report", url.Values{"event": {"equipment_failure"}, "what": {what}, "token": {fmt.Sprintf("%032d", n)}})
+	}
+	report("Pump 4 screen is blank", 1)
+	s.at("2026-12-23 13:06")
+	report("Walk-in cooler is warm", 2)
+	if n := s.count(`SELECT count(*) FROM tasks WHERE title IN ('Repair: Pump 4 screen is blank', 'Repair: Walk-in cooler is warm')`); n != 2 {
+		t.Errorf("two breakdowns made %d repairs", n)
+	}
+
+	// Pausing keeps what a person reported.
+	pause := func(key, status string) {
+		s.post(s.owner, fmt.Sprintf("/routines/%d/status", s.count(`SELECT id FROM routines WHERE key = $1`, key)), url.Values{"status": {status}})
+	}
+	pause("equipment-failure", "paused")
+	if n := s.count(`SELECT count(*) FROM routine_rounds WHERE report <> '' AND status = 'open'`); n != 2 {
+		t.Errorf("pausing left %d of 2 reports", n)
+	}
+
+	// Work sent back stays open when the next round comes, and nobody is
+	// told it was not done.
+	s.only("chicken-cook")
+	s.exec(`UPDATE routines SET approval = TRUE WHERE key = 'chicken-cook'`)
+	s.at("2026-12-23 14:01")
+	s.tick()
+	first := s.round("chicken-cook")
+	done := func(acct domain.Account, id int, temp string) string {
+		return s.post(acct, fmt.Sprintf("/rounds/%d/done", id), url.Values{"proof0": {temp}}).Header().Get("Location")
+	}
+	done(s.admin, first, "170")
+	if s.post(s.admin, fmt.Sprintf("/rounds/%d/check", first), url.Values{"ok": {"1"}}); s.status(first) != "submitted" {
+		t.Error("an admin approved their own round")
+	}
+	s.at("2026-12-23 17:01")
+	s.post(s.owner, fmt.Sprintf("/rounds/%d/check", first), url.Values{"ok": {"0"}, "note": {"Probe the thigh"}})
+	s.tick()
+	if s.status(first) != "open" {
+		t.Errorf("sent-back round is %s", s.status(first))
+	}
+	for _, m := range s.mail.sent { // the two open breakdowns are rightly there
+		if strings.Contains(m.Body, "Chicken") {
+			t.Errorf("sent-back work reported as not done: %s", m.Body)
+		}
+	}
+	if loc := done(s.admin, first, "171"); loc != "/myday?msg=round_check" {
+		t.Errorf("redoing sent-back work: %s", loc)
+	}
+
+	// A bad reading on a round already reported late is emailed too.
+	s.exec(`UPDATE routines SET approval = FALSE WHERE key = 'chicken-cook'`)
+	s.at("2026-12-23 18:00")
+	s.tick()
+	late := s.round("chicken-cook")
+	s.exec(`UPDATE routine_rounds SET due_at = $2 WHERE id = $1`, late, s.now.Add(10*time.Minute))
+	s.at("2026-12-23 18:30")
+	s.tick()
+	before := len(s.mail.sent)
+	done(s.admin, late, "120")
+	s.at("2026-12-23 19:31")
+	s.tick()
+	if before == 0 || len(s.mail.sent) <= before || !strings.Contains(s.mail.sent[len(s.mail.sent)-1].Body, "Lowest reading 120") {
+		t.Errorf("no email about the reading: %d then %d", before, len(s.mail.sent))
+	}
+
+	// Removing closes what was late, so My Day does not keep it for ever.
+	s.at("2026-12-23 20:59")
+	pause("chicken-cook", "removed")
+	if n := s.count(`SELECT count(*) FROM routine_rounds WHERE status = 'open' AND report = ''`); n != 0 {
+		t.Errorf("%d rounds left open by a removed routine", n)
+	}
+
+	// Times a running routine needs cannot be emptied.
+	s.exec(`UPDATE routines SET status = 'active' WHERE key = 'shift-ready'`)
+	if rec := s.post(s.owner, "/routines/settings", url.Values{"shifts": {""}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("shift times emptied under a running routine: %d", rec.Code)
+	}
+
+	// A named person who leaves does not take the work with them; line
+	// ends count once; a file that is not UTF-8 is explained.
+	s.only("store-round")
+	s.exec(`UPDATE routines SET status = 'active', staff_id = $1 WHERE key = 'store-round'`, s.cookID)
+	s.at("2026-12-23 21:01")
+	s.tick()
+	if strings.Contains(s.get(s.cashier, "/myday"), "Store and restroom round") {
+		t.Error("a named person's round shows to others")
+	}
+	s.exec(`UPDATE staff SET status = 'inactive' WHERE id = $1`, s.cookID)
+	if !strings.Contains(s.get(s.cashier, "/myday"), "Store and restroom round") {
+		t.Error("the round of someone who left is hidden from the shift")
+	}
+	if rec := s.post(s.cashier, fmt.Sprintf("/rounds/%d/done", s.round("store-round")), url.Values{"note": {strings.Repeat("a\r\n", 450) + "\x00"}}); rec.Header().Get("Location") != "/myday?msg=round_done" {
+		t.Errorf("a note with many lines: %d", rec.Code)
+	}
+	if rec := s.upload(s.owner, "/routines/import", "file", []byte("title,how_often,steps\ncaf\xe9,daily,x\n"), nil); !strings.Contains(rec.Body.String(), "CSV UTF-8") {
+		t.Errorf("not UTF-8: %d", rec.Code)
+	}
+
+	// Only what the owner was shown is turned on.
+	s.post(s.admin, "/routines/stage", url.Values{"package": {"restaurant"}}) // chicken-cook again
+	shown := s.reviewed()
+	s.upload(s.admin, "/routines/import", "file", []byte("title,how_often,steps\nAdded later,daily,x\n"), nil)
+	s.post(s.owner, "/routines/approve", shown)
+	if n := s.count(`SELECT count(*) FROM routines WHERE title = 'Added later' AND status = 'draft'`); n != 1 {
+		t.Error("a routine the owner never saw was turned on")
 	}
 }

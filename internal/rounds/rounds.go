@@ -163,7 +163,10 @@ func (w *Worker) alert(ctx context.Context, b repository.RoutineBusiness) error 
 		for i, r := range list {
 			ids[i] = r.ID
 		}
-		return w.Repo.ReleaseAlerts(ctx, b.ID, ids)
+		// Even when ctx is what ended the sending, or the alert is lost.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return w.Repo.ReleaseAlerts(rctx, b.ID, ids)
 	}
 	return nil
 }
