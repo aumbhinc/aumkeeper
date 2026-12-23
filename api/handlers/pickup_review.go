@@ -1,13 +1,13 @@
 package handlers
 
 import (
+	"aumkeeper/internal/currency"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"aumkeeper/internal/config"
-	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 	"aumkeeper/internal/repository"
@@ -52,7 +52,7 @@ func (h *PickupReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	view.Truncated = truncated
 	for _, d := range found {
-		problem, next := describePickupDiscrepancy(requestCurrency(r), d)
+		problem, next := describePickupDiscrepancy(d, businessCurrency(r))
 		view.Rows = append(view.Rows, render.PickupReviewRow{
 			OrderID: d.OrderID, InvoiceID: d.InvoiceID, Code: domain.Order{Number: d.Number}.Code(),
 			Placed: d.PlacedAt.In(loc).Format("Jan 2, 3:04 PM MST"), Problem: problem, Next: next,
@@ -63,7 +63,7 @@ func (h *PickupReviewHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
 // describePickupDiscrepancy says in plain words what disagrees and what a
 // person should look at. It never suggests an automatic fix.
-func describePickupDiscrepancy(cur currency.Currency, d repository.PickupDiscrepancy) (problem, next string) {
+func describePickupDiscrepancy(d repository.PickupDiscrepancy, money currency.Currency) (problem, next string) {
 	item := d.Detail
 	if item == "" {
 		item = "an item"
@@ -76,11 +76,11 @@ func describePickupDiscrepancy(cur currency.Currency, d repository.PickupDiscrep
 	case repository.DiscrepancyStockReturnedTwice:
 		return fmt.Sprintf("This order is cancelled and the stock for %s came back more than once.", item), "Check the product's stock history, and count the shelf."
 	case repository.DiscrepancyNoPaymentRecord:
-		return fmt.Sprintf("Handed over with no invoice, payment or unpaid-handoff record (order total %s).", cur.Format(d.Amount)), "Find out if the customer paid. Record it from the order, or note it as unpaid."
+		return fmt.Sprintf("Handed over with no invoice, payment or unpaid-handoff record (order total %s).", money.Format(d.Amount)), "Find out if the customer paid. Record it from the order, or note it as unpaid."
 	case repository.DiscrepancyBalanceAfterHandoff:
-		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", cur.Format(d.Amount)), "Open the invoice and record the payment if it was received."
+		return fmt.Sprintf("Handed over, but the invoice still shows %s owed and no unpaid handoff was recorded.", money.Format(d.Amount)), "Open the invoice and record the payment if it was received."
 	case repository.DiscrepancyPaidButCancelled:
-		return fmt.Sprintf("This order is cancelled but its invoice has %s paid against it.", cur.Format(d.Amount)), "Decide whether the customer needs a refund, then fix the invoice."
+		return fmt.Sprintf("This order is cancelled but its invoice has %s paid against it.", money.Format(d.Amount)), "Decide whether the customer needs a refund, then fix the invoice."
 	case repository.DiscrepancyStageMismatch:
 		return fmt.Sprintf("The order's status and its pickup stage (%s) disagree.", d.Detail), "Open the order and check what happened to it."
 	}

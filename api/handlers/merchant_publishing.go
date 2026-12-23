@@ -188,7 +188,7 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 			view.ProblemID = n
 		}
 		view.NoneChosen = waitingOnly && r.URL.Query().Get("none") == "1"
-		view.Account, view.Currency = accountBar(acct), accountCurrency(acct).Code
+		view.Account, view.Currency = accountBar(acct), businessCurrency(r).Code
 		if n, err := strconv.Atoi(r.URL.Query().Get("added")); err == nil && n >= 0 {
 			view.Added = strconv.Itoa(n)
 		}

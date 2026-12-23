@@ -31,6 +31,7 @@ func (h *CustomersHandler) WithStatements(db repository.CommerceDB, loc *time.Lo
 // statement shows a customer's account for a date range, or the same rows
 // as a CSV download with ?format=csv. Owners and admins only.
 func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c domain.Customer) {
+	usdCents := businessCurrency(r).Cents
 	if !canManage(r) {
 		http.Error(w, "Only the workspace owner or an admin can view statements.", http.StatusForbidden)
 		return
@@ -81,16 +82,15 @@ func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c d
 		writeStatementCSV(w, c, st)
 		return
 	}
-	money := requestCurrency(r).Cents
-	view.Opening, view.Closing = money(st.Opening), money(st.Closing)
-	view.Invoiced, view.Credited, view.Paid, view.Refunded = money(st.Invoiced), money(st.Credited), money(st.Paid), money(st.Refunded)
+	view.Opening, view.Closing = usdCents(st.Opening), usdCents(st.Closing)
+	view.Invoiced, view.Credited, view.Paid, view.Refunded = usdCents(st.Invoiced), usdCents(st.Credited), usdCents(st.Paid), usdCents(st.Refunded)
 	view.Owing, view.Credit = st.Closing > 0, st.Closing < 0
 	for _, l := range st.Lines {
-		row := render.StatementLineRow{Date: l.Date.Format("Jan 2, 2006"), Description: statementDescription(l), Balance: money(l.Balance)}
+		row := render.StatementLineRow{Date: l.Date.Format("Jan 2, 2006"), Description: statementDescription(l), Balance: usdCents(l.Balance)}
 		if l.Cents >= 0 {
-			row.Charge = money(l.Cents)
+			row.Charge = usdCents(l.Cents)
 		} else {
-			row.Reduction = money(-l.Cents)
+			row.Reduction = usdCents(-l.Cents)
 		}
 		view.Lines = append(view.Lines, row)
 	}

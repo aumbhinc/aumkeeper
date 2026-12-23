@@ -131,7 +131,7 @@ func pricingMessage(cur currency.Currency, err error) string {
 }
 
 func (h *PricingCheckHandler) start(w http.ResponseWriter, r *http.Request, status int, errMsg string, v render.PricingCheckView) {
-	cur := requestCurrency(r)
+	cur := businessCurrency(r)
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	v.Error, v.Token = errMsg, newFormToken()
 	recent, err := repository.RecentPricingChecks(r.Context(), h.DB, workspaceID(r), 20)
@@ -170,7 +170,7 @@ func (h *PricingCheckHandler) create(w http.ResponseWriter, r *http.Request, acc
 		Fixed: f.Get("fixed"), Units: f.Get("units")}
 	s, err := parsePricingScenario(typed.Price, typed.UnitCost, typed.Fixed, typed.Units)
 	if err != nil {
-		h.start(w, r, http.StatusBadRequest, pricingMessage(requestCurrency(r), err), typed)
+		h.start(w, r, http.StatusBadRequest, pricingMessage(businessCurrency(r), err), typed)
 		return
 	}
 	if len(typed.Label) > 120 {
@@ -222,7 +222,7 @@ func pricingTable(cur currency.Currency, s domain.PricingScenario) (render.Prici
 }
 
 func (h *PricingCheckHandler) detail(w http.ResponseWriter, r *http.Request, id, status int, errMsg string) {
-	cur := requestCurrency(r)
+	cur := businessCurrency(r)
 	loc := config.BusinessLocation(r.Context(), h.Location)
 	c, err := repository.GetPricingCheck(r.Context(), h.DB, workspaceID(r), id)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -312,7 +312,7 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	case "test":
 		cents, perr := moneyc.Parse(f.Get("test_price"))
 		if perr != nil || cents <= 0 {
-			h.detail(w, r, id, http.StatusBadRequest, priceHint(requestCurrency(r), "test"))
+			h.detail(w, r, id, http.StatusBadRequest, priceHint(businessCurrency(r), "test"))
 			return
 		}
 		done, err = "test", repository.SavePricingTest(ctx, h.DB, ws, id, int64(cents))
@@ -340,7 +340,7 @@ func (h *PricingCheckHandler) act(w http.ResponseWriter, r *http.Request, acct d
 	case errors.Is(err, repository.ErrNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, domain.ErrInvalidPricingScenario):
-		h.detail(w, r, id, http.StatusBadRequest, pricingMessage(requestCurrency(r), err))
+		h.detail(w, r, id, http.StatusBadRequest, pricingMessage(businessCurrency(r), err))
 	case errors.Is(err, repository.ErrPricingDecided):
 		h.detail(w, r, id, http.StatusConflict, "These checks already have a decision, so nothing changed.")
 	case errors.Is(err, repository.ErrPricingStep):

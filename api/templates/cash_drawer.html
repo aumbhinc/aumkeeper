@@ -87,7 +87,7 @@
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Cash at opening ($) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
+            <label>Cash at opening ({{ currencySign }}) <input name="amount" type="number" min="0" step="0.01" inputmode="decimal" value="{{ $v.OpeningInput }}" required></label>
             <button name="action" value="open" class="btn btn-primary" type="submit">Record opening cash</button>
         </form>
     </section>
@@ -110,7 +110,7 @@
         <form class="drawer-fields" method="post" action="/cash-drawer">
             <input type="hidden" name="date" value="{{ $v.Date }}">
             <input type="hidden" name="token" value="{{ $v.Token }}">
-            <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
+            <label>Amount ({{ currencySign }}) <input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="{{ $v.MovementInput }}" required></label>
             <label>Reason <input name="note" maxlength="500" value="{{ $v.MovementNote }}" required></label>
             <button name="action" value="paid_in" class="btn" type="submit">Record paid-in</button>
             <button name="action" value="paid_out" class="btn" type="submit">Record paid-out</button>
@@ -203,7 +203,7 @@
     <strong>{{ .Name }}</strong>
     <small>Expected {{ .Expected }}</small>
     {{ if .Required }}<small>Receipts {{ .Receipts }} · Refunds {{ .Refunds }}</small>{{ end }}
-    <label>Counted {{ .Name }} ($)
+    <label>Counted {{ .Name }} ({{ currencySign }})
         <input name="counted-{{ .Key }}" type="number" {{ if eq .Key "cash" }}min="0"{{ end }} step="0.01" inputmode="decimal" value="{{ .Input }}" {{ if .Required }}required{{ end }}>
     </label>
 </div>

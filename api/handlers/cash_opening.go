@@ -115,7 +115,7 @@ func (h *CashOpeningHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if amount < 0 {
 			amount = -amount
 		}
-		view.Amount = accountCurrency(acct).Cents(amount)
+		view.Amount = businessCurrency(r).Format(domain.Dollars(amount))
 		switch {
 		case state.Adjusted:
 			view.State = "done"

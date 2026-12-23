@@ -4,22 +4,16 @@ import (
 	"net/http"
 
 	"aumkeeper/internal/currency"
-	"aumkeeper/internal/domain"
 )
 
-// accountCurrency is how the signed-in business's amounts are written.
-// Signed-out pages use the store's currency instead.
-func accountCurrency(acct domain.Account) currency.Currency {
-	if acct.Workspace == nil {
-		return currency.For("")
+// businessCurrency is how the signed-in business's amounts are written
+// (#1334): its own currency, or US dollars outside a business. AumKeeper's
+// own plan prices are not business amounts and stay in dollars (#1343).
+func businessCurrency(r *http.Request) currency.Currency {
+	if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil {
+		return currency.For(acct.Workspace.Currency)
 	}
-	return currency.For(acct.Workspace.Currency)
-}
-
-// requestCurrency is accountCurrency for the request's account.
-func requestCurrency(r *http.Request) currency.Currency {
-	acct, _ := AccountFrom(r.Context())
-	return accountCurrency(acct)
+	return currency.For("")
 }
 
 // signedAmount writes cents with the typographic minus sign the purchasing

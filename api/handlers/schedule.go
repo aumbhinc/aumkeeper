@@ -200,7 +200,7 @@ func (h *ScheduleHandler) show(w http.ResponseWriter, r *http.Request, start tim
 		}
 		v.DayList = append(v.DayList, list)
 	}
-	symbol := requestCurrency(r).Symbol
+	symbol := businessCurrency(r).Symbol
 	for _, row := range wk.Rows {
 		rv := render.ScheduleRowView{StaffID: row.StaffID, Name: row.Name, Hours: shiftHours(row.Hours) + "h", Overlap: row.Overlap}
 		if row.Cost > 0 && payAllowed(r) { // pay is for owners and admins only
