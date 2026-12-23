@@ -971,7 +971,10 @@ type OrderReceipt struct {
 	// PDFURL is the invoice PDF, when there is an invoice.
 	PDFURL string
 	// Again is set when the same sale was sent twice: it was charged once.
-	Again         bool
+	Again bool
+	// Changed is set with Again when what was sent again is not what was
+	// recorded: another tab had recorded the sale before it was added to.
+	Changed       bool
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem

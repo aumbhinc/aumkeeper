@@ -1398,14 +1398,17 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     form.submit();
   };
   $("complete").addEventListener("click", () => { if (missed.length && !pending.length) showMissed(); else if ($("complete").getAttribute("aria-disabled") !== "true") send("charge"); });
+  // tendersLeft refuses to put a sale aside with payments entered.
+  const tendersLeft = () => {
+    if (!S.tenders.length) return false;
+    const message = "Remove the added payments before saving this order for later.";
+    if (S.view === "pay") payErr(message); else toast(message, true);
+    return true;
+  };
   const saveForLater = () => {
     const need = blocker();
     if (need) { toast(need, true); if (missed.length && !moving && !pending.length) showMissed(); return; }
-    if (S.tenders.length) {
-      const message = "Remove the added payments before saving this order for later.";
-      if (S.view === "pay") payErr(message); else toast(message, true);
-      return;
-    }
+    if (tendersLeft()) return;
     if (S.walkIn) {
       if (S.view === "pay") closePay();
       toast("Choose a customer to save an order for later", true);
@@ -1600,6 +1603,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   $("parkGo").addEventListener("click", async () => {
     if (!S.lines.length || S.sending) return;
     if (moving || pending.length) { toast(blocker(), true); return; }
+    // Neither a scan that wasn't added nor a payment taken goes with a parked
+    // sale, so both are settled first, as before saving it for later.
+    if (missed.length) { toast(blocker(), true); showMissed(); return; }
+    if (tendersLeft()) return;
     park({ label: $("parkLabel").value, cart: cartBody() });
   });
   const cartBody = () => ({
@@ -1609,12 +1616,15 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     lines: S.lines.map(l => ({ id: parseInt(l.id, 10), pack: l.pack || 0, qty: l.qty, disc: l.disc || "" })),
   });
   const park = async body => {
-    if (!asking) setMoving("The sale is being parked.");
+    const first = !asking; // no earlier try whose answer was lost
+    if (first) setMoving("The sale is being parked.");
     let r = null;
     try { r = await parkedCall("POST", "/addorder/parked", body); } catch (e) {}
     if (r && r.data.sale) {
       answered(); $("parkLabel").value = ""; openPark(false);
+      const left = missed; // a kept sale's scans that are not in the parked one
       clearRecoveredCart(); $("restored").hidden = true;
+      missed = left; missedChanged();
       parkNote(r.data.message || "Sale parked.");
       loadParked(); prodSearch.focus({ preventScroll: true });
       return;
@@ -1633,7 +1643,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
         return;
       }
       answered();
-      parkNote((old ? updating : r && r.moved ? blocked : "") + "The sale was not parked. It is still here; try again in a minute.");
+      // Turned away is an answer. No answer isn't: the server may still be
+      // at it, and may yet park the sale.
+      parkNote((old ? updating : r && r.moved ? blocked : "") + (first && r && (old || r.moved) ? "The sale was not parked. It is still here; try again in a minute."
+        : "The sale has not been parked so far. You can go on with it here. If it does get parked after all, it can’t be charged here as well: this page will say so."));
       return;
     }
     answered();
@@ -1787,7 +1800,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   };
   const showRecorded = ({ id, code }) => {
     clearRecoveredCart();
-    recoveryNote("Your last sale" + (code ? " (" + code + ")" : "") + " was recorded.");
+    recoveryNote("Your last sale" + (code ? " (" + code + ")" : "") + " was recorded. Anything you added after it was not.");
     const receipt = $("recoveredReceipt");
     receipt.href = "/orders/" + id + "/receipt";
     receipt.hidden = false; form.inert = false;

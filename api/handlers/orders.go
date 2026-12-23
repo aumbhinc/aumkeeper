@@ -307,7 +307,9 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		// The same form came in twice (a double tap or a resubmit after a
 		// slow network): show what the first one placed.
 		log.Printf("ℹ️ Order form submitted again; already placed as id=%d", placed.OrderID)
-		if charge {
+		if h.differsFromPlaced(r, placed.OrderID, order, sale, charge) {
+			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=changed", placed.OrderID), http.StatusSeeOther)
+		} else if charge {
 			http.Redirect(w, r, fmt.Sprintf("/orders/%d/receipt?again=1", placed.OrderID), http.StatusSeeOther)
 		} else {
 			http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", placed.OrderID), http.StatusSeeOther)
@@ -343,6 +345,38 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("✅ Order created: id=%d %s", created.ID, created.Code())
 	http.Redirect(w, r, fmt.Sprintf("/orders?id=%d&done=added", created.ID), http.StatusSeeOther)
+}
+
+// differsFromPlaced reports whether a sale sent again is not the order its
+// one-time key placed: other products or quantities or, when it was charged,
+// another amount taken than was recorded.
+func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent domain.Order, sale services.SaleInput, charge bool) bool {
+	placed, err := h.Orders.GetOrder(r.Context(), workspaceID(r), orderID)
+	if err != nil {
+		log.Println("❌ GetOrder error:", err)
+		return true // not known to be the same, so have it checked
+	}
+	type sold struct{ product, pack int }
+	left := map[sold]int{}
+	for _, it := range placed.Items {
+		left[sold{it.ProductID, it.PackID}] += it.Quantity
+	}
+	for _, it := range sent.Items {
+		left[sold{it.ProductID, it.PackID}] -= it.Quantity
+	}
+	for _, n := range left {
+		if n != 0 {
+			return true
+		}
+	}
+	if !charge {
+		return false
+	}
+	taken := int64(0)
+	for _, p := range sale.Payments {
+		taken += domain.Cents(p.Amount)
+	}
+	return taken != domain.Cents(placed.Paid())
 }
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
@@ -455,6 +489,7 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
+	rc.Changed = r.URL.Query().Get("again") == "changed"
 	signalled := false
 	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {
 		signalled = takeSaleSignal(w, r, workspaceID(r), acct.User.ID, o.ID, time.Now())

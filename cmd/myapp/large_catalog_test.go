@@ -390,8 +390,9 @@ type largeCatalogTill struct {
 	// lostStartOver starts a sale over but answers 502. oldServer answers as
 	// the release before one-time sale keys did, during a deploy.
 	// blocked turns saving away, as a sign-in or plan check would.
-	lostStartOver, oldServer, blocked atomic.Bool
-	late                              chan func()
+	// failPark answers 502 to a park without parking.
+	lostStartOver, oldServer, blocked, failPark atomic.Bool
+	late                                        chan func()
 }
 
 func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.Action) *largeCatalogTill {
@@ -427,6 +428,10 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 		}
 		if b.blocked.Load() && r.Method == http.MethodPost {
 			http.Redirect(w, r, "/dashboard?plan=ended", http.StatusSeeOther)
+			return
+		}
+		if b.failPark.Load() && r.Method == http.MethodPost && r.URL.Path == "/addorder/parked" {
+			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
 		if b.oldServer.Load() && r.Method == http.MethodPost {
@@ -725,6 +730,10 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		js(t, "tap a product", first)
 		check(t, "adding works again", cart+` === "Zebra ginger beer=1|`+firstLine+`"`)
 
+		// The scans refused meanwhile are settled before it is parked.
+		js(t, "park with refused scans left", `document.getElementById("parkGo").click();`)
+		check(t, "they come first", `!document.getElementById("ticket").inert && document.activeElement.id === "missedAgain"`)
+		js(t, "dismiss them", `document.getElementById("missedOK").click();`)
 		js(t, "park for real", hold(``))
 		js(t, "tap a product", first)
 		check(t, "the tap is refused", refused)
@@ -930,6 +939,25 @@ func TestSaleKeyIsUsedOnce(t *testing.T) {
 	if _, err := park("charged"); err == nil {
 		t.Error("a recorded sale was parked")
 	}
+	// Sent again as it was, it shows its receipt; with anything else on it,
+	// the receipt warns that this was not recorded.
+	resend := func(action, qty, amount string) string {
+		return s.owner.do(http.MethodPost, "/addorder", url.Values{"customer": {"walkin"}, "token": {"charged"}, "product": {strconv.Itoa(product)}, "quantity": {qty},
+			"action": {action}, "payMethod": {"card"}, "payAmount": {amount}}).Header().Get("Location")
+	}
+	for _, c := range []struct{ action, qty, amount, to string }{
+		{"charge", "1", "20.00", "/receipt?again=1"}, {"charge", "2", "40.00", "/receipt?again=changed"},
+		{"charge", "1", "19.00", "/receipt?again=changed"}, {"save", "1", "", "&done=added"}, {"save", "2", "", "/receipt?again=changed"},
+	} {
+		if to := resend(c.action, c.qty, c.amount); !strings.HasSuffix(to, c.to) {
+			t.Errorf("%s again with %s for %q went to %q, want %q", c.action, c.qty, c.amount, to, c.to)
+		} else if strings.HasSuffix(to, "changed") {
+			if body := s.owner.page(to); !strings.Contains(body, "was not recorded") || !strings.Contains(body, "$20.00") || strings.Contains(body, "nothing was charged again") {
+				t.Errorf("%s doesn't warn that the change was not recorded", to)
+			}
+		}
+	}
+
 	// Another business using the same keys is not affected.
 	var rival int
 	if err := s.pool.QueryRow(ctx, `SELECT workspace_id FROM products WHERE id = $1`, s.rival).Scan(&rival); err != nil {
@@ -1267,7 +1295,7 @@ func TestSaleKeyConflictsInBrowser(t *testing.T) {
 	}
 	fresh := func(t *testing.T) {
 		t.Helper()
-		for _, f := range []*atomic.Bool{&s.lostPark, &s.lostStartOver, &s.oldServer, &s.blocked, &s.noPlaced, &s.lostAnswer} {
+		for _, f := range []*atomic.Bool{&s.lostPark, &s.lostStartOver, &s.oldServer, &s.blocked, &s.failPark, &s.noPlaced, &s.lostAnswer} {
 			f.Store(false)
 		}
 		if _, err := s.pool.Exec(ctx, `DELETE FROM parked_sales`); err != nil {
@@ -1289,13 +1317,18 @@ func TestSaleKeyConflictsInBrowser(t *testing.T) {
 		}
 	}
 	// otherTab restores the kept sale in a second tab and does something there.
+	// done is a condition, or "#id" when it ends on another page.
 	otherTab := func(t *testing.T, script, done string) {
 		t.Helper()
 		tab, cancel := chromedp.NewContext(s.ctx)
 		defer cancel()
+		ended := chromedp.Poll(done, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second))
+		if strings.HasPrefix(done, "#") {
+			ended = chromedp.WaitReady(done, chromedp.ByQuery)
+		}
 		if err := chromedp.Run(tab, chromedp.Navigate(s.base+"/addorder"),
 			chromedp.Poll(one+` && !document.getElementById("orderForm").inert`, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
-			chromedp.Evaluate(`(() => { `+script+` })()`, nil), chromedp.Poll(done, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			chromedp.Evaluate(`(() => { `+script+` })()`, nil), ended); err != nil {
 			t.Fatalf("other tab: %v", err)
 		}
 		cancel()
@@ -1458,6 +1491,50 @@ func TestSaleKeyConflictsInBrowser(t *testing.T) {
 		tap(t, "missedOK")
 		js(t, "pay", tapCharge)
 		charged(t, before)
+	})
+
+	t.Run("a sale is not parked with a scan or a payment left behind", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		s.run(t, "scan an unknown code", scan("5555555\r"))
+		s.wait(t, "not added", shown("missedOK"))
+		js(t, "park", tapPark)
+		s.run(t, "let an answer come", chromedp.Sleep(400*time.Millisecond))
+		check(t, "the scan comes first", one+` && !`+locked+` && document.activeElement.id === "missedAgain" && document.getElementById("prodError").innerText.includes("5555555")`)
+		js(t, "save for later", `document.getElementById("saveLater").click();`)
+		check(t, "nor saved for later", one+` && document.activeElement.id === "missedAgain" && document.getElementById("custPick").hidden`)
+		tap(t, "missedOK")
+
+		js(t, "enter a payment, then park", `document.getElementById("barCharge").click(); document.querySelector("#quick button").click(); document.getElementById("backToSale").click(); `+tapPark)
+		s.run(t, "let an answer come", chromedp.Sleep(400*time.Millisecond))
+		check(t, "the payment comes first", one+` && !`+locked+` && document.getElementById("toast").textContent.includes("Remove the added payments") && !!document.querySelector("#tenders .tline")`)
+		if n := count(t, openSQL); n != 0 {
+			t.Fatalf("%d sales were parked", n)
+		}
+		js(t, "remove it, then park", `document.querySelector("#tenders .tline button").click(); `+tapPark)
+		s.wait(t, "parked", empty+` && `+says("Sale parked"))
+	})
+
+	t.Run("no answer to Park is not called a no", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		s.failPark.Store(true)
+		js(t, "park", tapPark)
+		s.wait(t, "the sale goes on here", one+` && !`+locked+` && `+says("has not been parked so far"))
+		check(t, "it doesn't say it never will be", `!`+says("was not parked"))
+	})
+
+	t.Run("another tab charged the sale before items were added", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		otherTab(t, `document.getElementById("barCharge").click(); document.querySelector("#quick button").click();
+			setTimeout(() => document.getElementById("complete").click(), 50);`, "#print")
+		ring(t, zebra, two)
+		js(t, "charge", tapCharge)
+		charged(t, before)
+		check(t, "it warns, with the recorded total", `(() => { const w = document.getElementById("not-recorded"); return !!w && w.getAttribute("role") === "alert" && w.innerText.includes("not recorded")
+			&& w.innerText.includes("$20.00") && w.innerText.includes("Check the amount you took") && !document.body.innerText.includes("nothing was charged again"); })()`)
 	})
 
 	t.Run("saving is turned away", func(t *testing.T) {

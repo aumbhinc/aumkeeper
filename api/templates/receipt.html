@@ -36,6 +36,9 @@ a{color:inherit;text-decoration:none}
 .change small{display:block;font-weight:600}
 .change .big{font-size:40px;font-weight:800;line-height:1.1}
 .again{border-radius:14px;background:var(--fill);padding:12px 14px;margin-bottom:16px;font-size:15px}
+.again.warn{background:color-mix(in srgb,var(--problem) 10%,var(--surface));color:var(--text);border:1px solid var(--problem)}
+.again.warn>strong{color:var(--problem);font-size:17px}
+.again.warn p{margin:8px 0 0}
 .actions{display:grid;gap:8px;margin-bottom:20px}
 .primary{min-height:56px;border:0;border-radius:14px;background:var(--action);color:var(--on-action);font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
 .primary:hover{background:var(--action-hover)}
@@ -83,6 +86,13 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 {{ template "app_nav" (dict "Active" "orders" "Account" $.Account "Tabs" false) }}
 {{ $rc := .Orders.Receipt }}{{ $o := $rc.Order }}
 <main class="wrap">
+  {{ if $rc.Changed }}
+  <div class="again warn" id="not-recorded" role="alert">
+    <strong>What you just rang up was not recorded.</strong>
+    <p>{{ $o.Code }} had already been recorded, {{ if eq $rc.PaymentState "paid" }}and paid, {{ end }}with only the items below, for a total of <strong class="num">{{ currency $o.Total }}</strong>. Items added or changed after that were not recorded, and their stock did not change.</p>
+    <p>Check the amount you took from the customer against {{ currency $rc.Paid }} recorded as paid. Ring up anything missing as a new sale.</p>
+  </div>
+  {{ end }}
   <div class="done">
     <span class="mark">{{ icon "check" }}</span>
     {{ if eq $rc.PaymentState "paid" }}
@@ -111,7 +121,7 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
   </section>
   {{ end }}
 
-  {{ if $rc.Again }}
+  {{ if and $rc.Again (not $rc.Changed) }}
   <div class="again" role="status">This sale had already gone through, so nothing was charged again. This is its receipt.</div>
   {{ end }}
   {{ if gt $rc.Change 0.0 }}
