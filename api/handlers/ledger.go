@@ -194,8 +194,11 @@ func (h *LedgerHandler) add(w http.ResponseWriter, r *http.Request) {
 	} else {
 		entry.Date = d
 	}
-	amount := strings.NewReplacer("$", "", ",", "").Replace(form.Amount)
-	if n, err := strconv.ParseFloat(amount, 64); err != nil {
+	typed, typedErr := typedMoney(r, form.Amount)
+	amount := strings.NewReplacer("$", "", ",", "").Replace(typed)
+	if typedErr != nil {
+		errs["amount"] = typedErr.Error()
+	} else if n, err := strconv.ParseFloat(amount, 64); err != nil {
 		errs["amount"] = "Enter an amount such as 120.50."
 	} else {
 		entry.Amount = n

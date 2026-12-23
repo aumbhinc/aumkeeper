@@ -67,7 +67,12 @@ func NewPublishingHandler(db repository.CommerceDB) http.Handler {
 				return
 			}
 			id, e1 := strconv.Atoi(r.PostForm.Get("id"))
-			dollars, ok := parseMoney(strings.TrimSpace(r.PostForm.Get("price")))
+			typed, err := typedMoney(r, r.PostForm.Get("price"))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			dollars, ok := parseMoney(strings.TrimSpace(typed))
 			if e1 != nil || !ok || id <= 0 || dollars > 9999999999 {
 				http.Error(w, "Invalid product or price", http.StatusBadRequest)
 				return

@@ -291,6 +291,11 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 				c = costs[i]
 			}
 			n, err2 := strconv.Atoi(strings.TrimSpace(u))
+			c, typedErr := typedMoney(r, c)
+			if typedErr != nil {
+				h.overview(w, r, http.StatusBadRequest, typedErr.Error())
+				return
+			}
 			cents, okCost := poParseCents(c)
 			if err1 != nil || err2 != nil || n <= 0 || !okCost {
 				h.overview(w, r, http.StatusBadRequest, "For each product, enter whole units above zero and a unit cost such as 3.00.")
@@ -504,7 +509,12 @@ func (h *PurchasingHandler) receive(w http.ResponseWriter, r *http.Request, acct
 }
 
 func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
-	cents, ok := poParseCents(r.PostFormValue("amount"))
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		h.order(w, r, id, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	cents, ok := poParseCents(typed)
 	if !ok || cents <= 0 {
 		h.order(w, r, id, http.StatusBadRequest, "Enter the bill's total, such as 30.00.", nil)
 		return
@@ -543,7 +553,12 @@ func (h *PurchasingHandler) bill(w http.ResponseWriter, r *http.Request, acct do
 }
 
 func (h *PurchasingHandler) pay(w http.ResponseWriter, r *http.Request, acct domain.Account, id int64) {
-	cents, ok := poParseCents(r.PostFormValue("amount"))
+	typed, err := typedMoney(r, r.PostFormValue("amount"))
+	if err != nil {
+		h.order(w, r, id, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	cents, ok := poParseCents(typed)
 	if !ok || cents <= 0 {
 		h.order(w, r, id, http.StatusBadRequest, "Enter the amount paid, such as 20.00.", nil)
 		return

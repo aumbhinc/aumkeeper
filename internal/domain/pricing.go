@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"aumkeeper/internal/currency"
 )
 
 // Money on a sale is worked out in whole cents so totals never drift.
@@ -60,6 +62,23 @@ func ParseDiscount(s string) (Discount, error) {
 		return Discount{}, ErrDiscountFormat
 	}
 	return Discount{Amount: math.Round(v*100) / 100}, nil
+}
+
+// ParseDiscountIn reads a discount for a business in c. In US dollars it is
+// ParseDiscount. In any other currency an amount off is read by c, whose
+// error is a *currency.InputError, and a percentage is digits and "%" only.
+func ParseDiscountIn(c currency.Currency, s string) (Discount, error) {
+	if p, ok := strings.CutSuffix(strings.TrimSpace(s), "%"); ok && !c.UsesUSReaders() {
+		if strings.Trim(p, "0123456789. ") != "" {
+			return Discount{}, ErrDiscountFormat
+		}
+		return ParseDiscount(s)
+	}
+	plain, err := c.Plain(s)
+	if err != nil {
+		return Discount{}, err
+	}
+	return ParseDiscount(plain)
 }
 
 // Cents converts dollars to whole cents, rounding half away from zero.

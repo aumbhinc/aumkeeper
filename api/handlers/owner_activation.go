@@ -69,7 +69,12 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 				if !found || err != nil || len(v) == 0 || strings.TrimSpace(v[0]) == "" {
 					continue
 				}
-				c, ok := parseReferencePrice(v[0])
+				typed, err := typedMoney(r, v[0])
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				c, ok := parseReferencePrice(typed)
 				if !ok || c == nil || *c <= 0 {
 					http.Error(w, "Prices must be numbers above zero, such as 12.50", http.StatusBadRequest)
 					return

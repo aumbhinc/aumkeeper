@@ -13,8 +13,10 @@ Founder decision, 22 Dec 2026 (Operation Aum Global, #1332): AumKeeper works in 
 - **One place prints currency:** `internal/currency`. New code calls `currency.For(ws.Currency).Format(v)` or `.Cents(c)`, and never writes a `$` itself. `render.USD` remains for amounts that are always US dollars and for pages not converted yet (#1334, #1335).
 - **AumKeeper's own prices are always US dollars** (#1343), whatever currency the business uses.
 
+- **One place reads typed amounts:** `Currency.Parse` in `internal/currency/input.go`, in whole hundredths, without floats. It takes the currency's own marks (`Rs`, `Rs.`, `NRs`, `रु`, `₨`, `NPR`), commas in thousands or lakhs, and Devanagari digits. It refuses another currency's mark, so `$50` is never saved as Rs 50. New forms call it. Forms written for US dollars call `Currency.Plain` first, which leaves a US business's text untouched, because those forms disagree about odd input.
+
 ## Adding a currency
 
-1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first.
+1. Add it to `currencies` in `internal/currency/currency.go`: code, name, symbol, decimals and grouping. A currency with three decimals needs wider columns first. Add how people type it to `typedMarks` in `input.go`.
 2. Add its country to `countries`, with `Offered` false.
 3. Check its tax, payroll and address rules, then set `Offered`.
