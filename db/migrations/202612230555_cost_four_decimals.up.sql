@@ -16,12 +16,24 @@ ALTER TABLE stock_receipts
     ALTER COLUMN cost_before TYPE NUMERIC(14,4),
     ALTER COLUMN cost_after TYPE NUMERIC(14,4);
 
+-- The exact average behind products.cost (internal/repository/stock_value.go):
+-- cost_basis_cents of stock over cost_basis_units, plus the odd cent that
+-- rounded returns left. No average kept to a fixed number of decimals adds
+-- up: 300 x $3.3333 is $999.99 when $1,000.00 was billed. The basis applies
+-- only while it still rounds to cost, so a product from before this change,
+-- a cost the owner types, and a delivery the previous release records during
+-- the deploy all fall back to cost itself.
+ALTER TABLE products
+    ADD COLUMN cost_basis_cents BIGINT NOT NULL DEFAULT 0 CHECK (cost_basis_cents >= 0),
+    ADD COLUMN cost_basis_units BIGINT NOT NULL DEFAULT 0 CHECK (cost_basis_units >= 0),
+    ADD COLUMN cost_carry_cents BIGINT NOT NULL DEFAULT 0;
+COMMENT ON COLUMN products.cost_basis_cents IS 'With cost_basis_units, the exact average cost: cents of stock over units, when it was last averaged (#578). Not the value on hand now.';
+
 -- The cost of goods for the line, in cents, worked out when it sold under
 -- the product's lock: the value of the stock on hand before the line less
--- the value after it, each valued at the averaged cost and rounded to
--- cents once. The lines of a product therefore add up to the value of its
--- stock, and the line that sells the last unit takes whatever value is
--- left, so the inventory account clears to $0.00 when stock does. NULL
+-- the value after it. The lines of a product therefore add up to the value
+-- of its stock, and the line that sells the last unit takes whatever value
+-- is left, so the inventory account clears to $0.00 when stock does. NULL
 -- for lines from before this change (and lines written by the previous
 -- release during a deploy): readers then use the per-unit cents of the
 -- snapshot times the units, which is what was posted for them.

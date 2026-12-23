@@ -217,6 +217,8 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 		return domain.SaleReversal{}, err
 	}
 	restocks := make(map[int]int)
+	restockCents := make(map[int]int64) // known cost of those units
+	unknownCost := make(map[int]bool)
 	// restoredCost goes back to inventory; damagedCost (units not fit to
 	// sell again) moves from cost of goods sold to a write-down (#584).
 	var restoredCost, damagedCost int64
@@ -233,6 +235,9 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 				amount := item.returnedCost(item.reversed, item.reversed+selection.Quantity)
 				cost = &amount
 				restoredCost += amount
+				restockCents[item.product] += amount
+			} else {
+				unknownCost[item.product] = true
 			}
 		} else {
 			zero := int64(0)
@@ -254,12 +259,12 @@ func (r *orderRepository) ReverseSale(ctx context.Context, workspaceID, orderID 
 	}
 	sort.Ints(products)
 	for _, product := range products {
-		var id int
-		if err := tx.QueryRow(ctx, `SELECT id FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-			workspaceID, product).Scan(&id); err != nil {
-			return domain.SaleReversal{}, err
+		cents := new(int64)
+		*cents = restockCents[product]
+		if unknownCost[product] {
+			cents = nil
 		}
-		if _, err := moveStock(ctx, tx, workspaceID, product, restocks[product], domain.StockReturned, request.Reason, orderID, actor); err != nil {
+		if err := restoreStock(ctx, tx, workspaceID, product, restocks[product], cents, domain.StockReturned, request.Reason, orderID, actor); err != nil {
 			return domain.SaleReversal{}, err
 		}
 	}

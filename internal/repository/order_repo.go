@@ -329,7 +329,7 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		}
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
+		SELECT id, sku, name, price::float8, wholesale_price::float8, `+stockValueColumns+`
 		FROM products
 		WHERE workspace_id = $1 AND id = ANY($2) AND status = 'active'
 		ORDER BY id
@@ -338,12 +338,16 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		return domain.Order{}, fmt.Errorf("lock products: %w", err)
 	}
 	var locked []domain.Product
+	onHand := map[int]*stockValue{} // what each product's stock is worth
 	for rows.Next() {
 		var p domain.Product
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice, &p.StockQuantity); err != nil {
+		s := &stockValue{}
+		if err := rows.Scan(append([]any{&p.ID, &p.SKU, &p.Name, &p.Price, &p.WholesalePrice}, s.fields()...)...); err != nil {
 			rows.Close()
 			return domain.Order{}, fmt.Errorf("scan product: %w", err)
 		}
+		s.settle()
+		p.StockQuantity, onHand[p.ID] = int(s.qty), s
 		locked = append(locked, p)
 	}
 	rows.Close()
@@ -426,34 +430,27 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 		return domain.Order{}, fmt.Errorf("insert order: %w", err)
 	}
 
-	// Stock on hand of each product before each of its lines, in single
-	// units: a line's cost of goods is the value of the stock before it less
-	// the value after it (#578).
-	onHand := make(map[int]int, len(need))
 	for i, it := range o.Items {
-		if _, ok := onHand[it.ProductID]; !ok {
-			onHand[it.ProductID] = products[it.ProductID].StockQuantity
+		// The line's cost of goods comes out of its product's stock value, so
+		// inventory clears to $0.00 with the stock (#578).
+		var cogs *int64
+		if s := onHand[it.ProductID]; s.cost > 0 {
+			c := s.take(int64(o.Items[i].StockUnits()))
+			cogs = &c
 		}
-		before, units := onHand[it.ProductID], o.Items[i].StockUnits()
-		onHand[it.ProductID] = before - units
 		// The unit price was worked out above from the locked catalog rows;
 		// the line total must match what was priced. The cost snapshot is the
-		// locked product's averaged cost, to 4 decimals. The line's cost of
-		// goods values the stock on hand before and after the line at that
-		// cost, each rounded to cents once, so a product's lines add up to
-		// the value of its stock and the line that sells the last unit takes
-		// what value is left: inventory clears to $0.00 with the stock.
+		// locked product's averaged cost.
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, discount, line_total,
 			                         pack_id, pack_units, price_note, unit_cost_snapshot, cogs_cents)
 			SELECT $1, $2, $3, $4, $5::int, $6::numeric, $7::numeric, $6::numeric * $5::int - $7::numeric,
-			       NULLIF($8, 0), $9, $10, NULLIF(p.cost, 0),
-			       CASE WHEN p.cost > 0 THEN (round(p.cost * $12::bigint * 100) - round(p.cost * ($12::bigint - $13::bigint) * 100))::bigint END
+			       NULLIF($8, 0), $9, $10, NULLIF(p.cost, 0), $12
 			FROM products p WHERE p.id = $2 AND p.workspace_id = $11
 			RETURNING unit_price::float8, discount::float8, line_total::float8`,
 			o.ID, it.ProductID, o.Items[i].SKU, o.Items[i].Name, it.Quantity,
 			domain.DecimalString(lines[i].UnitCents), domain.DecimalString(priced[i].Discount),
-			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID, before, units,
+			it.PackID, o.Items[i].PackUnits, o.Items[i].PriceNote, o.WorkspaceID, cogs,
 		).Scan(&o.Items[i].UnitPrice, &o.Items[i].Discount, &o.Items[i].LineTotal); err != nil {
 			return domain.Order{}, fmt.Errorf("insert item: %w", err)
 		}
@@ -772,20 +769,23 @@ func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, r
 		}
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items
-		WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, orderID)
+		SELECT i.product_id, SUM(i.quantity * i.pack_units)::int,
+		       CASE WHEN bool_and(i.unit_cost_snapshot IS NOT NULL) THEN SUM(`+lineCOGS("i")+`)::bigint END
+		FROM order_items i WHERE i.order_id = $1 GROUP BY i.product_id ORDER BY i.product_id`, orderID)
 	if err != nil {
 		return fmt.Errorf("restock: %w", err)
 	}
 	back := map[int]int{}
+	cost := map[int]*int64{} // what those units left at, in cents
 	var pids []int
 	for rows.Next() {
 		var pid, n int
-		if err := rows.Scan(&pid, &n); err != nil {
+		var cents *int64
+		if err := rows.Scan(&pid, &n, &cents); err != nil {
 			rows.Close()
 			return fmt.Errorf("restock: %w", err)
 		}
-		back[pid] = n
+		back[pid], cost[pid] = n, cents
 		pids = append(pids, pid)
 	}
 	rows.Close()
@@ -793,10 +793,7 @@ func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, r
 		return fmt.Errorf("restock: %w", err)
 	}
 	for _, pid := range pids {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM products WHERE id = $1 FOR UPDATE`, pid); err != nil {
-			return fmt.Errorf("lock product: %w", err)
-		}
-		if _, err := moveStock(ctx, tx, workspaceID, pid, back[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
+		if err := restoreStock(ctx, tx, workspaceID, pid, back[pid], cost[pid], domain.StockCancelled, "", orderID, domain.User{}); err != nil {
 			return err
 		}
 	}

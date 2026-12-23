@@ -142,7 +142,8 @@ func moveStock(ctx context.Context, tx pgx.Tx, workspaceID, productID, change in
 	}
 	var bal int
 	err := tx.QueryRow(ctx, `
-		UPDATE products SET stock_quantity = stock_quantity + $2, updated_at = NOW()
+		UPDATE products SET stock_quantity = stock_quantity + $2, updated_at = NOW(),
+		       cost_carry_cents = CASE WHEN stock_quantity + $2 = 0 THEN 0 ELSE cost_carry_cents END
 		WHERE id = $1 AND stock_quantity + $2 >= 0
 		RETURNING stock_quantity`, productID, change).Scan(&bal)
 	if errors.Is(err, pgx.ErrNoRows) {
