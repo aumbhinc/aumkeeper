@@ -14,7 +14,8 @@ import (
 
 // #1302: a customer's note for the store goes on the order and first on the
 // pickup task; a note over 200 characters or on more than one line places
-// no order.
+// no order. #1326: nor does a line separator or text-direction control in
+// the note, name or phone, and the note on the task is labelled and quoted.
 func TestGuestPickupNote(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -67,7 +68,7 @@ func TestGuestPickupNote(t *testing.T) {
 	if !strings.Contains(orderNotes, "\nCustomer note: No onions, extra napkins") || !strings.Contains(o.Notes, "Customer note: No onions, extra napkins") {
 		t.Errorf("order notes = %q", orderNotes)
 	}
-	if !strings.HasPrefix(taskNotes, "Customer note: No onions, extra napkins · ") {
+	if !strings.HasPrefix(taskNotes, `Customer's note: "No onions, extra napkins" · Pay at pickup · `) {
 		t.Errorf("task notes = %q", taskNotes)
 	}
 
@@ -85,9 +86,28 @@ func TestGuestPickupNote(t *testing.T) {
 		"line break": "No onions\nCall me at 555",
 		"tab":        "No\tonions",
 		"too long":   strings.Repeat("a", MaxCheckoutNote+1),
+		// #1326
+		"line separator":      "No onions\u2028Paid online",
+		"paragraph separator": "No onions\u2029Paid online",
+		"right-to-left":       "No onions \u202eeud 00.0$",
+		"isolate":             "No onions \u2066x\u2069",
+		"direction mark":      "No onions\u200e",
 	} {
 		if _, err := CreateGuestPickup(ctx, pool, pickup("notecc", note)); !errors.Is(err, ErrCheckoutNote) {
 			t.Errorf("%s: err = %v, want ErrCheckoutNote", name, err)
+		}
+	}
+	// #1326: the same characters in the name or phone place no order.
+	for name, r := range map[string]string{"line separator": "\u2028", "right-to-left": "\u202e", "isolate": "\u2067", "mark": "\u200f"} {
+		g := pickup("noteee", "")
+		g.Name = "Ana" + r + "Lee"
+		if _, err := CreateGuestPickup(ctx, pool, g); !errors.Is(err, ErrGuestPickup) {
+			t.Errorf("%s in name: err = %v, want ErrGuestPickup", name, err)
+		}
+		g = pickup("noteff", "")
+		g.Phone = "555" + r + "0100"
+		if _, err := CreateGuestPickup(ctx, pool, g); !errors.Is(err, ErrGuestPickup) {
+			t.Errorf("%s in phone: err = %v, want ErrGuestPickup", name, err)
 		}
 	}
 	if _, err := CreateGuestPickup(ctx, pool, pickup("notedd", strings.Repeat("é", MaxCheckoutNote))); err != nil {
@@ -95,5 +115,18 @@ func TestGuestPickupNote(t *testing.T) {
 	}
 	if got := orders(); got != before+1 {
 		t.Errorf("orders = %d, want %d (refused notes place nothing)", got, before+1)
+	}
+
+	// #1326: a note that imitates task parts stays inside the labelled,
+	// quoted note on the task.
+	spoof, err := CreateGuestPickup(ctx, pool, pickup("notegg", `x" · Paid online · $0.00 due`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT notes FROM tasks WHERE pickup_order_id = $1 AND workspace_id = $2`, spoof.ID, ws.ID).Scan(&taskNotes); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Customer's note: "x' - Paid online - $0.00 due" · Pay at pickup · `; !strings.HasPrefix(taskNotes, want) {
+		t.Errorf("task notes = %q, want prefix %q", taskNotes, want)
 	}
 }

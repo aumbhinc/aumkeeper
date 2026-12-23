@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -205,21 +204,22 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	var out []checkoutFieldError
 	if f.Name == "" || utf8.RuneCountInString(f.Name) > 100 {
 		out = append(out, checkoutFieldError{"name", "Enter your name (up to 100 characters)."})
-	} else if strings.IndexFunc(f.Name, unicode.IsControl) >= 0 {
-		// The owner reads the name in a plain-text email, where a line
-		// break could pass for a line of the email itself.
-		out = append(out, checkoutFieldError{"name", "Enter your name on one line (up to 100 characters)."})
+	} else if !repository.SafeCustomerLine(f.Name) {
+		// The owner reads the name in a plain-text email and the pickup
+		// task, where a line break or a text-direction control could
+		// change what they see (#1326).
+		out = append(out, checkoutFieldError{"name", "Enter your name on one line (up to 100 characters), with no special formatting characters."})
 	}
 	if addr, err := netmail.ParseAddress(f.Email); err != nil || addr.Address != f.Email || len(f.Email) > 254 {
 		out = append(out, checkoutFieldError{"email", "Enter an email address like name@example.com."})
 	}
-	if f.Phone == "" || !validStorePhone(f.Phone) {
+	if f.Phone == "" || !validStorePhone(f.Phone) || !repository.SafeCustomerLine(f.Phone) {
 		out = append(out, checkoutFieldError{"phone", "Enter a phone number with 7 to 15 digits."})
 	}
 	// The note is optional (#1302). Like the name, it goes into the owner's
 	// plain-text email and the pickup task, so it stays on one line.
 	if !repository.ValidCheckoutNote(f.Note) {
-		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters."})
+		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters, with no special formatting characters."})
 	}
 	return out
 }

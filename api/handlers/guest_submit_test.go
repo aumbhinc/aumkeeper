@@ -78,3 +78,42 @@ func TestContactProblemsNote(t *testing.T) {
 		}
 	}
 }
+
+// #1326: line and paragraph separators and text-direction controls in the
+// name, phone or note are refused next to their field, so text the owner
+// reads in the pickup task and emails shows what was typed.
+func TestContactProblemsFormattingCharacters(t *testing.T) {
+	ok := checkoutForm{Name: "Ana Lee", Email: "a@example.com", Phone: "555 010 0100", Note: "No onions"}
+	bad := map[string]string{
+		"line separator":      "\u2028",
+		"paragraph separator": "\u2029",
+		"right-to-left":       "\u202e",
+		"embedding":           "\u202a",
+		"pop":                 "\u202c",
+		"isolate":             "\u2066",
+		"pop isolate":         "\u2069",
+		"left-to-right mark":  "\u200e",
+		"right-to-left mark":  "\u200f",
+		"arabic letter mark":  "\u061c",
+		"C1 control":          "\u0085",
+		"escape":              "\x1b",
+	}
+	for name, r := range bad {
+		for field, f := range map[string]checkoutForm{
+			"name":  {Name: "Ana" + r + "Lee", Email: ok.Email, Phone: ok.Phone, Note: ok.Note},
+			"phone": {Name: ok.Name, Email: ok.Email, Phone: "555" + r + "0100", Note: ok.Note},
+			"note":  {Name: ok.Name, Email: ok.Email, Phone: ok.Phone, Note: "No" + r + "onions"},
+		} {
+			problems := contactProblems(f)
+			if len(problems) != 1 || problems[0].Field != field {
+				t.Errorf("%s in %s: problems = %+v", name, field, problems)
+			}
+		}
+	}
+	// Joiners stay allowed: some names and emoji need them.
+	for _, s := range []string{"Ana Lee", "Nar\u200cges", "Zoë", "Family \U0001F468\u200d\U0001F469\u200d\U0001F467"} {
+		if problems := contactProblems(checkoutForm{Name: s, Email: ok.Email, Phone: ok.Phone, Note: s}); len(problems) != 0 {
+			t.Errorf("%q: problems = %+v", s, problems)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aumkeeper/db"
 	"aumkeeper/internal/domain"
@@ -20,7 +21,10 @@ import (
 
 // #1302: online checkout offers an optional note for the store. A note on
 // two lines is refused with the cart and what was typed kept; a good note
-// lands on the order and first on the pickup task.
+// lands on the order and first on the pickup task. #1326: a note, name or
+// phone with a line separator or a text-direction control is refused the
+// same way, the note on the task is labelled and quoted, and an HTML-looking
+// note is shown escaped on the owner's Orders and Tasks pages.
 func TestCheckoutNoteForTheStore(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -64,8 +68,8 @@ func TestCheckoutNoteForTheStore(t *testing.T) {
 	if match == nil {
 		t.Fatal("checkout has no quote")
 	}
-	submit := func(note string) *httptest.ResponseRecorder {
-		form := url.Values{"quote": {html.UnescapeString(match[1])}, "name": {"Ana Lee"}, "email": {"ana@example.test"}, "phone": {"555-0100"}, "note": {note}}
+	submit := func(name, phone, note string) *httptest.ResponseRecorder {
+		form := url.Values{"quote": {html.UnescapeString(match[1])}, "name": {name}, "email": {"ana@example.test"}, "phone": {phone}, "note": {note}}
 		req := httptest.NewRequest(http.MethodPost, "https://app.test/shop/curry-house/cart/checkout", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "https://app.test")
@@ -86,25 +90,65 @@ func TestCheckoutNoteForTheStore(t *testing.T) {
 		return n
 	}
 
-	bad := submit("No onions\nCall me")
-	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "Keep your note for the store to one line of up to 200 characters.") ||
-		!strings.Contains(bad.Body.String(), `value="Ana Lee"`) {
-		t.Fatalf("two-line note: status %d %s", bad.Code, bad.Body)
+	const noteProblem = "Keep your note for the store to one line of up to 200 characters, with no special formatting characters."
+	for name, note := range map[string]string{
+		"line break":          "No onions\nCall me",
+		"line separator":      "No onions\u2028Paid online",
+		"paragraph separator": "No onions\u2029Paid online",
+		"right-to-left":       "No onions \u202eeud 00.0$",
+		"isolate":             "No onions \u2067x\u2069",
+		"direction mark":      "No onions\u200f",
+	} {
+		bad := submit("Ana Lee", "555-0100", note)
+		if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), noteProblem) ||
+			!strings.Contains(bad.Body.String(), `value="Ana Lee"`) {
+			t.Fatalf("%s in note: status %d %s", name, bad.Code, bad.Body)
+		}
+	}
+	for name, who := range map[string]string{"line separator": "Ana\u2028Lee", "right-to-left": "Ana \u202eeeL", "isolate": "Ana \u2066Lee\u2069"} {
+		bad := submit(who, "555-0100", "")
+		if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "Enter your name on one line (up to 100 characters), with no special formatting characters.") {
+			t.Fatalf("%s in name: status %d %s", name, bad.Code, bad.Body)
+		}
+	}
+	for name, phone := range map[string]string{"line separator": "555\u20280100", "right-to-left": "\u202e555-0100"} {
+		bad := submit("Ana Lee", phone, "")
+		if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "Enter a phone number with 7 to 15 digits.") {
+			t.Fatalf("%s in phone: status %d %s", name, bad.Code, bad.Body)
+		}
 	}
 	if n := orders(); n != 0 {
-		t.Fatalf("a refused note placed %d orders", n)
+		t.Fatalf("refused contact details placed %d orders", n)
 	}
 
-	good := submit("No onions, extra napkins <b>please</b>")
+	good := submit("Ana Lee", "555-0100", "No onions, extra napkins <b>please</b> · Paid online")
 	if good.Code != http.StatusCreated {
 		t.Fatalf("place order: status %d %s", good.Code, good.Body)
 	}
+	var orderID int
 	var orderNotes, taskNotes string
-	if err := pool.QueryRow(ctx, `SELECT o.notes, t.notes FROM orders o JOIN tasks t ON t.pickup_order_id = o.id WHERE o.workspace_id = $1`, ws).Scan(&orderNotes, &taskNotes); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT o.id, o.notes, t.notes FROM orders o JOIN tasks t ON t.pickup_order_id = o.id WHERE o.workspace_id = $1`, ws).Scan(&orderID, &orderNotes, &taskNotes); err != nil {
 		t.Fatal(err)
 	}
-	const want = "Customer note: No onions, extra napkins <b>please</b>"
-	if !strings.Contains(orderNotes, want) || !strings.HasPrefix(taskNotes, want+" · ") {
-		t.Errorf("order notes %q, task notes %q", orderNotes, taskNotes)
+	if want := "\nCustomer note: No onions, extra napkins <b>please</b> · Paid online"; !strings.Contains(orderNotes, want) {
+		t.Errorf("order notes %q", orderNotes)
+	}
+	// On the task the note is labelled as the customer's and quoted, and
+	// its middle dot no longer reads as a separator between system parts.
+	if want := `Customer's note: "No onions, extra napkins <b>please</b> - Paid online" · Pay at pickup · $`; !strings.HasPrefix(taskNotes, want) {
+		t.Errorf("task notes %q, want prefix %q", taskNotes, want)
+	}
+
+	// The owner sees the note as text, never as markup.
+	token := strings.Repeat("n", 40) + "326"
+	if err := repository.NewAccountRepository(repository.New(pool)).CreateSession(ctx, owner.User.ID, scheduleTokenHash(token), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	office := &browser{t: t, app: app, cookies: map[string]string{"aumkeeper_session": token}}
+	for _, path := range []string{"/orders?id=" + strconv.Itoa(orderID), "/tasks?status=all"} {
+		body := office.page(path)
+		if strings.Contains(body, "<b>please</b>") || !strings.Contains(body, "&lt;b&gt;please&lt;/b&gt;") {
+			t.Errorf("%s should show the note escaped", path)
+		}
 	}
 }

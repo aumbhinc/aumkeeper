@@ -49,13 +49,52 @@ const MaxCheckoutNote = 200
 // spread over several lines (#1302).
 var ErrCheckoutNote = errors.New("checkout note must be one line of at most 200 characters")
 
-// ValidCheckoutNote reports whether note can go on an order: one line, no
-// control characters, at most MaxCheckoutNote characters. The note goes
-// into the owner's plain-text email and the pickup task, where a line break
-// could pass for a line of its own.
+// ValidCheckoutNote reports whether note can go on an order: one line,
+// plain text (SafeCustomerLine), at most MaxCheckoutNote characters. The
+// note goes into the owner's plain-text email and the pickup task, where a
+// line break could pass for a line of its own.
 func ValidCheckoutNote(note string) bool {
-	return utf8.RuneCountInString(note) <= MaxCheckoutNote && strings.IndexFunc(note, unicode.IsControl) < 0
+	return utf8.RuneCountInString(note) <= MaxCheckoutNote && SafeCustomerLine(note)
 }
+
+// SafeCustomerLine reports whether s, text a customer typed at checkout
+// (name, phone, note), is one line with nothing that changes how the owner
+// sees it (#1326). It refuses C0 and C1 control characters (line breaks,
+// tabs), the line and paragraph separators U+2028 and U+2029, which some
+// mail clients and viewers show as a line break, and the bidirectional
+// controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069),
+// which can reorder what the owner reads in the pickup task and emails.
+// Joiners such as U+200C and U+200D stay allowed: names in several scripts
+// and emoji need them.
+func SafeCustomerLine(s string) bool {
+	return strings.IndexFunc(s, unsafeCustomerRune) < 0
+}
+
+func unsafeCustomerRune(r rune) bool {
+	switch {
+	case unicode.IsControl(r):
+		return true
+	case r == '\u2028', r == '\u2029':
+		return true
+	case r == '\u061c', r == '\u200e', r == '\u200f':
+		return true
+	case r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
+		return true
+	}
+	return false
+}
+
+// taskCustomerNote is how the customer's note reads on the pickup task. The
+// task joins its parts with " · ", so the note is labelled as the
+// customer's, put in quotes, and any middle dot or double quote in it is
+// replaced, so a note such as `x · Paid online` cannot pass for a part the
+// system wrote or close the quotes early.
+func taskCustomerNote(note string) string {
+	return "Customer's note: \"" + taskNoteReplacer.Replace(note) + "\""
+}
+
+var taskNoteReplacer = strings.NewReplacer("\u00b7", "-", "\u2022", "-", "\u2027", "-", "\u30fb", "-", "\uff65", "-",
+	"\"", "'", "\u201c", "'", "\u201d", "'", "\u201e", "'", "\u201f", "'", "\u00ab", "'", "\u00bb", "'")
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
 // orders actually placed (repeated submits of one checkout and refused
@@ -87,7 +126,7 @@ func (g GuestPickup) validate() error {
 	addr, err := mail.ParseAddress(g.Email)
 	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
-		strings.IndexFunc(g.Name, unicode.IsControl) >= 0 || strings.IndexFunc(g.Phone, unicode.IsControl) >= 0 ||
+		!SafeCustomerLine(g.Name) || !SafeCustomerLine(g.Phone) ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
 		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {
@@ -265,9 +304,10 @@ func CreateGuestPickup(ctx context.Context, db interface {
 		}
 	}
 	if g.Note != "" {
-		// First on the task, so whoever packs the order reads it (#1302).
+		// First on the task, so whoever packs the order reads it (#1302),
+		// labelled and quoted so it cannot pass for a system part (#1326).
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
-			o.ID, g.WorkspaceID, "Customer note: "+g.Note); err != nil {
+			o.ID, g.WorkspaceID, taskCustomerNote(g.Note)); err != nil {
 			return domain.Order{}, fmt.Errorf("note customer note on task: %w", err)
 		}
 	}
