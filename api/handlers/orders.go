@@ -320,6 +320,12 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 		// The sale's date is in a closed period (#587): nothing was saved.
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{"form": err.Error() + " Nothing was charged."})
 		return
+	case errors.Is(err, repository.ErrKeyClosed):
+		// The sale comes back with its used-up key: the page then asks the
+		// cashier whether to keep it, and only then gives it a new one.
+		h.renderForm(w, r, http.StatusConflict, form, map[string]string{"key": "used",
+			"form": "This sale was already parked or started over, so nothing was charged. It is still here."})
+		return
 	case errors.As(err, &fe):
 		h.renderForm(w, r, http.StatusUnprocessableEntity, form, map[string]string{fe.Field: fe.Msg})
 		return
@@ -581,6 +587,14 @@ func (h *OrdersHandler) startOver(w http.ResponseWriter, r *http.Request) {
 	}
 	acct, _ := AccountFrom(r.Context())
 	id, err := h.Orders.StartOver(r.Context(), workspaceID(r), r.PostFormValue("token"), acct.User)
+	switch {
+	case errors.Is(err, services.ErrSaleKey):
+		http.Error(w, "This sale form has no one-time key.", http.StatusBadRequest)
+		return
+	case errors.Is(err, repository.ErrTooManyKeys):
+		http.Error(w, "Too many sales were started over in the last hour.", http.StatusTooManyRequests)
+		return
+	}
 	if err != nil {
 		log.Println("❌ StartOver error:", err)
 		http.Error(w, "Please try again.", http.StatusInternalServerError)

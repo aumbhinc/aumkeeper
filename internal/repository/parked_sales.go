@@ -104,15 +104,17 @@ func (s *ParkedSales) ByKey(ctx context.Context, ws int, key string) (ParkedSale
 }
 
 // parkedWithKey is the id of the parked sale that used up key, or 0. A key
-// is only ever sent again within hours, so older sales need not be read.
+// is only ever sent again within hours, so older sales need not be read:
+// naming every status lets idx_parked_sales_workspace skip them. At most one
+// has the key; an ORDER BY or LIMIT here would read the whole table instead.
 func parkedWithKey(ctx context.Context, q db, ws int, key string) (int, error) {
 	if key == "" {
 		return 0, nil
 	}
 	var id int
 	err := q.QueryRow(ctx, `SELECT id FROM parked_sales
-		WHERE workspace_id = $1 AND payload->>'token' = $2 AND created_at > NOW() - INTERVAL '7 days'
-		ORDER BY id LIMIT 1`, ws, key).Scan(&id)
+		WHERE workspace_id = $1 AND status IN ('parked', 'resumed', 'discarded') AND created_at > NOW() - INTERVAL '7 days'
+		  AND payload->>'token' = $2`, ws, key).Scan(&id)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("parked sale by key: %w", err)
 	}

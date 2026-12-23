@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -145,8 +146,6 @@ func orderError(err error) error {
 		return &FieldError{"form", "That customer or product is no longer available. Please check the order and try again."}
 	case errors.As(err, &placed):
 		return &AlreadyPlacedError{OrderID: placed.ID}
-	case errors.Is(err, repository.ErrKeyClosed):
-		return &FieldError{"form", "This sale was already parked or started over, so nothing was charged. Look for it in Parked sales, or start a new sale."}
 	case errors.As(err, &price):
 		return &FieldError{"discount", price.Msg}
 	case errors.As(err, &total):
@@ -272,8 +271,16 @@ func (s *OrderService) StartOver(ctx context.Context, workspaceID int, token str
 	if workspaceID <= 0 {
 		return 0, ErrNoWorkspace
 	}
+	if !saleKey.MatchString(token) {
+		return 0, ErrSaleKey
+	}
 	return s.repo.CloseKey(ctx, workspaceID, by.ID, clientKey(token))
 }
+
+// ErrSaleKey is returned by StartOver for a key no order form was given.
+var ErrSaleKey = errors.New("not an order form's one-time key")
+
+var saleKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // clientKey is a one-time key as it is stored with an order.
 func clientKey(token string) string {

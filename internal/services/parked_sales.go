@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,8 +60,8 @@ type ParkedCart struct {
 	// today, whichever day the sale is resumed (#1308).
 	Date string `json:"date,omitempty"`
 	// Token is the order form's one-time key. Parking uses it up: parking
-	// again with it returns the same parked sale, and charging with it is
-	// refused, so a till that lost the answer can't end up with both (#1391).
+	// the same cart again with it returns the same parked sale, and charging
+	// with it is refused, so a till that lost the answer can't end up with both (#1391).
 	Token string `json:"token,omitempty"`
 }
 
@@ -111,8 +113,10 @@ type ResumedSale struct {
 type ParkError struct {
 	Message string
 	Gone    bool
-	// OrderID is the order the sale turned out to be recorded as, or 0.
-	OrderID int
+	// Used means the cart's one-time key was used up before, by something
+	// other than parking this same cart. The cart was not parked; the cashier
+	// decides whether it is the same sale.
+	Used bool
 }
 
 func (e *ParkError) Error() string { return e.Message }
@@ -165,7 +169,7 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	if cart.Token != "" {
 		switch p, err := s.Store.ByKey(ctx, ws, cart.Token); {
 		case err == nil:
-			return parkedAs(p)
+			return parkedAs(p, cart)
 		case !errors.Is(err, repository.ErrNotFound):
 			return ParkedSummary{}, err
 		}
@@ -240,25 +244,71 @@ func (s *ParkedSales) Park(ctx context.Context, ws int, by domain.User, label st
 	saved, err := s.Store.Create(ctx, ws, by.ID, cart.Token, label, items, payload, time.Now().Add(s.keep()))
 	var placed *repository.ErrAlreadyPlaced
 	if errors.As(err, &placed) {
-		return ParkedSummary{}, &ParkError{Message: "That sale was already recorded, so it was not parked.", OrderID: placed.ID}
+		return ParkedSummary{}, &ParkError{Used: true, Message: "An earlier try at this sale was already recorded as paid or saved (see Orders), so this one was not parked. " +
+			"Clear it if it is the same sale. Keep it only for what the recorded one doesn’t have."}
 	}
 	if err != nil {
 		return ParkedSummary{}, err
 	}
-	return parkedAs(saved)
+	return parkedAs(saved, cart)
 }
 
-// parkedAs is the sale a one-time key was parked as. One that was started
-// over instead (OrderRepository.CloseKey) has no lines and was not parked.
-func parkedAs(p repository.ParkedSale) (ParkedSummary, error) {
-	var cart ParkedCart
-	if err := json.Unmarshal(p.Payload, &cart); err != nil {
+// parkedAs answers a request to park cart whose key was used up by p. Only
+// the same cart, still waiting, is the same request sent again. Anything else
+// was not parked: another tab parked an earlier version of the sale, or it
+// has since been picked up, thrown away or started over.
+func parkedAs(p repository.ParkedSale, cart ParkedCart) (ParkedSummary, error) {
+	var was ParkedCart
+	if err := json.Unmarshal(p.Payload, &was); err != nil {
 		return ParkedSummary{}, fmt.Errorf("parked sale %d: %w", p.ID, err)
 	}
-	if len(cart.Lines) == 0 {
-		return ParkedSummary{}, &ParkError{Message: "That sale was started over, so it was not parked.", Gone: true}
+	name := func(n string) string {
+		if n == "" {
+			return "someone on your team"
+		}
+		return n
 	}
-	return summarize(p, cartTotal(cart)), nil
+	const choose = " Clear it if it is the same sale, so nothing is charged twice. Keep it only if it still has to be rung up."
+	var msg string
+	switch {
+	case len(was.Lines) == 0:
+		msg = "This sale was started over, so it was not parked or charged." + choose
+	case p.Status == repository.ParkedResumed:
+		msg = "This sale was already parked, and " + name(p.ClosedByName) + " picked it up." + choose
+	case p.Status == repository.ParkedDiscarded:
+		msg = "This sale was already parked, and " + name(p.ClosedByName) + " discarded it." + choose
+	case !p.ExpiresAt.After(time.Now()):
+		msg = "This sale was parked earlier, but it expired." + choose
+	case !sameCart(was, cart):
+		items := "1 item"
+		if p.Items != 1 {
+			items = fmt.Sprintf("%d items", p.Items)
+		}
+		msg = "Another version of this sale, with " + items + ", was already parked by " + name(p.ParkedByName) + " and is in Parked sales. This one was not parked. " +
+			"Keep it to go on here, then discard the parked one. Or clear it here and resume the parked one."
+	default:
+		return summarize(p, cartTotal(was)), nil
+	}
+	return ParkedSummary{}, &ParkError{Message: msg, Used: true}
+}
+
+// sameCart reports whether two carts are the same sale to the cashier: what
+// is sold, how many, the discounts, the customer, the note and the options.
+func sameCart(a, b ParkedCart) bool {
+	plain := func(c ParkedCart) ParkedCart {
+		c.Token, c.Level = "", "" // the level follows from the customer
+		if c.WalkIn || c.CustomerID <= 0 {
+			c.WalkIn, c.CustomerID = true, 0
+		}
+		c.OrderDisc, c.Note, c.Date = strings.TrimSpace(c.OrderDisc), strings.TrimSpace(c.Note), strings.TrimSpace(c.Date)
+		c.Lines = slices.Clone(c.Lines)
+		for i, l := range c.Lines {
+			// Name and price are the server's own, taken when it was parked.
+			c.Lines[i] = ParkedLine{ProductID: l.ProductID, Pack: l.Pack, Qty: l.Qty, Disc: strings.TrimSpace(l.Disc)}
+		}
+		return c
+	}
+	return reflect.DeepEqual(plain(a), plain(b))
 }
 
 func summarize(p repository.ParkedSale, total int64) ParkedSummary {

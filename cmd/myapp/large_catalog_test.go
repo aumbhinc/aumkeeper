@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"aumkeeper/internal/services"
 
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -385,7 +387,11 @@ type largeCatalogTill struct {
 	// lostPark parks and resumes sales but answers 502. lateCharge answers a
 	// charge with 502 and leaves it in late, to be recorded when called.
 	lostPark, lateCharge atomic.Bool
-	late                 chan func()
+	// lostStartOver starts a sale over but answers 502. oldServer answers as
+	// the release before one-time sale keys did, during a deploy.
+	// blocked turns saving away, as a sign-in or plan check would.
+	lostStartOver, oldServer, blocked atomic.Bool
+	late                              chan func()
 }
 
 func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.Action) *largeCatalogTill {
@@ -419,7 +425,23 @@ func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.A
 			http.Error(w, "lost", http.StatusBadGateway)
 			return
 		}
-		lost := strings.HasPrefix(r.URL.Path, "/addorder/parked") && b.lostPark.Load() || r.URL.Path == "/addorder" && b.lostAnswer.Load()
+		if b.blocked.Load() && r.Method == http.MethodPost {
+			http.Redirect(w, r, "/dashboard?plan=ended", http.StatusSeeOther)
+			return
+		}
+		if b.oldServer.Load() && r.Method == http.MethodPost {
+			switch {
+			case r.URL.Path == "/addorder/parked": // it refuses fields it doesn't know
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"message":"That sale was not readable. Try again."}`)
+				return
+			case r.URL.Path == "/addorder/startover", strings.HasSuffix(r.URL.Path, "/open"):
+				http.NotFound(w, r)
+				return
+			}
+		}
+		lost := strings.HasPrefix(r.URL.Path, "/addorder/parked") && b.lostPark.Load() || r.URL.Path == "/addorder/startover" && b.lostStartOver.Load() || r.URL.Path == "/addorder" && b.lostAnswer.Load()
 		if r.Method == http.MethodPost && lost {
 			b.app.ServeHTTP(httptest.NewRecorder(), r)
 			http.Error(w, "lost", http.StatusBadGateway)
@@ -502,7 +524,10 @@ func TestLargeCatalogInBrowser(t *testing.T) {
 	wait("it says so", `document.getElementById("toast").textContent.includes("Nothing matches")`)
 
 	// The code is left selected, so typing replaces it.
-	run("search by name", keys("number 0999"))
+	run("the scan was not added: nothing is paid until that is settled", chromedp.Evaluate(`document.getElementById("barCharge").click()`, nil))
+	wait("it is shown", `document.getElementById("ticket").dataset.view === "sale" && document.activeElement.id === "missedAgain" && document.getElementById("prodError").innerText.includes("5555555")`)
+	run("dismiss it", chromedp.Click("#missedOK", chromedp.ByQuery))
+	run("search by name", chromedp.Evaluate(`document.getElementById("prodSearch").select()`, nil), keys("number 0999"))
 	wait("the matches", `document.querySelectorAll(".tile").length === 10 && document.querySelector(".tile").dataset.name === "Convenience product number 09990"
 		&& document.getElementById("tilesCount").textContent === "Showing 10 of 10 products"`)
 	run("add one", chromedp.Click(`.tile[data-name="Convenience product number 09993"]`, chromedp.ByQuery))
@@ -663,7 +688,7 @@ func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
 		// A scan or tap while the resume is on its way is refused, not lost.
 		fresh(t, slow)
 		s.wait(t, "listed", `document.querySelectorAll("#parkedList li").length === 1`)
-		js(t, "hold the resume", `const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith("/resume")) await new Promise(r => setTimeout(r, 700)); return f(u, o); };
+		js(t, "hold the resume", `const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith("/open")) await new Promise(r => setTimeout(r, 700)); return f(u, o); };
 			document.querySelector("#parkedList button").click();`)
 		s.run(t, "scan", scan(zinnia+"\r"))
 		check(t, "the scan is refused and still in the box", refused+` && document.getElementById("prodSearch").value === "`+zinnia+`"`)
@@ -862,7 +887,7 @@ func TestSaleKeyIsUsedOnce(t *testing.T) {
 	if ids[0] == 0 || len(slices.Compact(slices.Clone(ids))) != 1 {
 		t.Errorf("one key was parked as %v", ids)
 	}
-	if rec := charge("parked"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "already parked or started over") || orders("parked") != 0 {
+	if rec := charge("parked"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already parked or started over") || !strings.Contains(rec.Body.String(), `data-key-used="1"`) || orders("parked") != 0 {
 		t.Errorf("a parked sale was charged as well: status %d", rec.Code)
 	}
 	if body := s.owner.page("/addorder/placed?token=parked"); !strings.Contains(body, `"closed":true`) {
@@ -1019,7 +1044,7 @@ func testSaleLostAnswers(t *testing.T, schema string, n int) {
 	s.wait(t, "it asks to check again", again)
 	s.lostPark.Store(false)
 	load()
-	s.wait(t, "it says the sale was parked", cartEmpty+` && document.getElementById("restored").innerText.includes("already parked")`)
+	s.wait(t, "it says the sale was parked", cartEmpty+` && !`+locked+` && document.getElementById("parkStatus").textContent.includes("Sale parked")`)
 	s.wait(t, "both are listed", `document.querySelectorAll("#parkedList li").length === 2`)
 
 	// Opened, but the answer is lost; the page is closed before it is known.
@@ -1081,4 +1106,395 @@ func testSaleLostAnswers(t *testing.T, schema string, n int) {
 	if n := orders(); n != 1 {
 		t.Errorf("the late charge was recorded after Clear")
 	}
+}
+
+// Parking again with a used-up key is the same request only when the cart is
+// the same and the sale still waits; else the cart was not parked (#1413).
+func TestParkAgainComparesTheCart(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalog(t, ctx, largeCatalogDB(t), "park_again", 5)
+	repos := repository.New(s.pool)
+	parked := &services.ParkedSales{Store: repository.NewParkedSales(repos), Products: services.NewProductService(repository.NewProductRepository(repos))}
+	var by domain.User
+	if err := s.pool.QueryRow(ctx, `SELECT created_by FROM workspaces WHERE id = $1`, s.ws).Scan(&by.ID); err != nil {
+		t.Fatal(err)
+	}
+	cart := func(key string) services.ParkedCart {
+		return services.ParkedCart{WalkIn: true, Level: "retail", Token: key, Note: "blue bag", OrderDisc: "5%",
+			Lines: []services.ParkedLine{{ProductID: s.zinnia, Qty: 2, Disc: "1"}}}
+	}
+	park := func(c services.ParkedCart) (services.ParkedSummary, error) { return parked.Park(ctx, s.ws, by, "", c) }
+	first, err := park(cart("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := cart("a")
+	same.Note, same.Level = " blue bag ", "" // what the page may send differently
+	if again, err := park(same); err != nil || again.ID != first.ID {
+		t.Errorf("the same cart: %+v, %v; want sale %d again", again, err, first.ID)
+	}
+	used := func(what string, c services.ParkedCart, says string) {
+		t.Helper()
+		_, err := park(c)
+		var pe *services.ParkError
+		if !errors.As(err, &pe) || !pe.Used || !strings.Contains(pe.Message, says) {
+			t.Errorf("%s: %v; want it kept, saying %q", what, err, says)
+		}
+	}
+	for what, change := range map[string]func(*services.ParkedCart){
+		"another line": func(c *services.ParkedCart) {
+			c.Lines = append(c.Lines, services.ParkedLine{ProductID: s.zebra, Qty: 1})
+		},
+		"another quantity": func(c *services.ParkedCart) { c.Lines[0].Qty = 3 },
+		"a line discount":  func(c *services.ParkedCart) { c.Lines[0].Disc = "2" },
+		"a sale discount":  func(c *services.ParkedCart) { c.OrderDisc = "" },
+		"another note":     func(c *services.ParkedCart) { c.Note = "red bag" },
+		"another customer": func(c *services.ParkedCart) { c.WalkIn, c.CustomerID = false, 7 },
+		"another date":     func(c *services.ParkedCart) { c.Date = "2026-01-02" },
+	} {
+		c := cart("a")
+		change(&c)
+		used(what, c, "Another version of this sale, with 2 items")
+	}
+	if _, err := parked.Resume(ctx, s.ws, first.ID, by, "till"); err != nil {
+		t.Fatal(err)
+	}
+	used("resumed", cart("a"), "picked it up")
+	second, err := park(cart("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parked.Discard(ctx, s.ws, second.ID, by); err != nil {
+		t.Fatal(err)
+	}
+	used("discarded", cart("b"), "discarded it")
+	if _, err := park(cart("c")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE parked_sales SET expires_at = NOW() WHERE payload->>'token' = 'c'`); err != nil {
+		t.Fatal(err)
+	}
+	used("expired", cart("c"), "expired")
+
+	// Starting over: a real key only, and not without end.
+	for _, key := range []string{"", "a b", strings.Repeat("x", 65), "\x00"} {
+		if rec := s.owner.do(http.MethodPost, "/addorder/startover", url.Values{"token": {key}}); rec.Code != http.StatusBadRequest {
+			t.Errorf("start over with key %q: status %d, want 400", key, rec.Code)
+		}
+	}
+	over := func(c shopClient, key string) int {
+		return c.do(http.MethodPost, "/addorder/startover", url.Values{"token": {key}}).Code
+	}
+	rows := func() (n int) {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM parked_sales WHERE payload ? 'started_over'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := range 60 {
+		if code := over(s.owner, fmt.Sprintf("over-%d", i)); code != http.StatusOK {
+			t.Fatalf("start over %d: status %d", i, code)
+		}
+	}
+	if code := over(s.owner, "over-60"); code != http.StatusTooManyRequests || rows() != 60 {
+		t.Errorf("start over 61: status %d with %d rows, want 429 and 60", code, rows())
+	}
+	if code := over(s.owner, "over-1"); code != http.StatusOK {
+		t.Errorf("a key already closed: status %d, want 200", code)
+	}
+	if code := over(s.member, "theirs"); code != http.StatusOK {
+		t.Errorf("a colleague is held to the same count: status %d", code)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE parked_sales SET created_at = NOW() - INTERVAL '9 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if code := over(s.owner, "later"); code != http.StatusOK || rows() != 2 {
+		t.Errorf("status %d with %d rows kept; want the owner's old ones gone (2 left)", code, rows())
+	}
+	if n := 0; s.pool.QueryRow(ctx, `SELECT count(*) FROM parked_sales WHERE NOT payload ? 'started_over'`).Scan(&n) != nil || n != 3 {
+		t.Errorf("%d real parked sales are kept, want 3", n)
+	}
+}
+
+// Two tabs, failures that go on, and a deploy half done: nothing in the cart
+// is lost, nothing is sold twice, and the till always has a way on (#1413).
+func TestSaleKeyConflictsInBrowser(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalogTill(t, "e2e_sale_key", 20, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
+	const (
+		zinnia, zebra = "049000099992", "049000099991"
+		empty         = `!document.querySelector("#cart .line")`
+		locked        = `document.getElementById("ticket").inert`
+		one, two      = cart + ` === "Zinnia seeds=1"`, cart + ` === "Zinnia seeds=1|Zebra ginger beer=1"`
+		tapPark       = `document.getElementById("parkSale").click(); document.getElementById("parkGo").click();`
+		tapCharge     = `document.getElementById("barCharge").click(); document.querySelector("#quick button").click(); document.getElementById("complete").click();`
+	)
+	shown := func(id string) string {
+		return `(() => { const b = document.getElementById("` + id + `"); return !b.closest("[hidden]") && !b.disabled; })()`
+	}
+	says := func(text string) string {
+		return `document.getElementById("parkStatus").textContent.includes("` + text + `")`
+	}
+	js := func(t *testing.T, what, script string) {
+		t.Helper()
+		s.run(t, what, chromedp.Evaluate(`(() => { `+script+` })()`, nil))
+	}
+	tap := func(t *testing.T, id string) {
+		t.Helper()
+		s.wait(t, id+" can be tapped", shown(id))
+		s.run(t, "tap "+id, chromedp.Click("#"+id, chromedp.ByQuery))
+	}
+	check := func(t *testing.T, what, expr string) {
+		t.Helper()
+		var ok bool
+		s.run(t, what, chromedp.Evaluate(expr, &ok))
+		if !ok {
+			t.Errorf("not so: %s", what)
+		}
+	}
+	count := func(t *testing.T, sql string) (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, sql, s.ws).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const ordersSQL = `SELECT count(*) FROM orders WHERE workspace_id = $1`
+	const openSQL = `SELECT count(*) FROM parked_sales WHERE workspace_id = $1 AND status = 'parked'`
+	load := func(t *testing.T) {
+		t.Helper()
+		s.run(t, "open the sale page", chromedp.Navigate(s.base+"/addorder"), chromedp.WaitVisible(".tile", chromedp.ByQuery))
+	}
+	fresh := func(t *testing.T) {
+		t.Helper()
+		for _, f := range []*atomic.Bool{&s.lostPark, &s.lostStartOver, &s.oldServer, &s.blocked, &s.noPlaced, &s.lostAnswer} {
+			f.Store(false)
+		}
+		if _, err := s.pool.Exec(ctx, `DELETE FROM parked_sales`); err != nil {
+			t.Fatal(err)
+		}
+		s.run(t, "forget the till", chromedp.Navigate(s.base+"/orders"), chromedp.Evaluate(`localStorage.clear()`, nil))
+		load(t)
+	}
+	ring := func(t *testing.T, code, want string) {
+		t.Helper()
+		s.run(t, "scan", scan(code+"\r"))
+		s.wait(t, "in the sale", want)
+	}
+	charged := func(t *testing.T, before int) {
+		t.Helper()
+		s.run(t, "the receipt", chromedp.WaitVisible("#print", chromedp.ByQuery))
+		if n := count(t, ordersSQL); n != before+1 {
+			t.Errorf("%d orders were recorded, want 1", n-before)
+		}
+	}
+	// otherTab restores the kept sale in a second tab and does something there.
+	otherTab := func(t *testing.T, script, done string) {
+		t.Helper()
+		tab, cancel := chromedp.NewContext(s.ctx)
+		defer cancel()
+		if err := chromedp.Run(tab, chromedp.Navigate(s.base+"/addorder"),
+			chromedp.Poll(one+` && !document.getElementById("orderForm").inert`, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.Evaluate(`(() => { `+script+` })()`, nil), chromedp.Poll(done, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			t.Fatalf("other tab: %v", err)
+		}
+		cancel()
+		s.run(t, "back to the first tab", page.BringToFront())
+	}
+
+	t.Run("another tab parked an earlier version", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		otherTab(t, tapPark, empty)
+		ring(t, zebra, two)
+		js(t, "park", tapPark)
+		s.wait(t, "it asks", shown("parkKeep")+` && `+says("Another version of this sale, with 1 item"))
+		check(t, "nothing is lost, and nothing can be charged yet", two+` && `+locked)
+		load(t)
+		s.wait(t, "it asks again after a reload", two+` && `+locked+` && `+shown("parkKeep"))
+		tap(t, "parkKeep")
+		s.wait(t, "the sale goes on", two+` && !`+locked)
+		js(t, "charge", tapCharge)
+		charged(t, before)
+		if n := count(t, openSQL); n != 1 {
+			t.Errorf("%d sales are parked, want the first version", n)
+		}
+	})
+
+	t.Run("another tab parked it and it was picked up", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		otherTab(t, tapPark, empty)
+		if _, err := s.pool.Exec(ctx, `UPDATE parked_sales SET status = 'resumed', closed_at = NOW()`); err != nil {
+			t.Fatal(err)
+		}
+		js(t, "park", tapPark)
+		s.wait(t, "it asks", one+` && `+says("picked it up"))
+		tap(t, "parkClear")
+		s.wait(t, "an empty sale", empty+` && !`+locked)
+	})
+
+	t.Run("a charge refused because another tab parked the sale", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		otherTab(t, tapPark, empty)
+		ring(t, zebra, two)
+		js(t, "charge", tapCharge)
+		s.run(t, "the refusal", chromedp.WaitVisible("#orderForm[data-key-used]", chromedp.ByQuery))
+		s.wait(t, "the sale is still here", two+` && `+shown("parkKeep"))
+		tap(t, "parkKeep")
+		js(t, "charge it", tapCharge)
+		charged(t, before)
+	})
+
+	t.Run("the sale starts over but the answer is lost", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		load(t)
+		s.wait(t, "the kept sale", one+` && !document.getElementById("orderForm").inert`)
+		s.lostStartOver.Store(true)
+		tap(t, "discardDraft")
+		s.wait(t, "it says so", `document.getElementById("restored").innerText.includes("couldn’t start over yet") && !document.getElementById("orderForm").inert`)
+		js(t, "charge it after all", tapCharge)
+		s.run(t, "the refusal", chromedp.WaitVisible("#orderForm[data-key-used]", chromedp.ByQuery))
+		s.wait(t, "refused, with the sale still here", one+` && `+says("started over")+` && `+shown("parkKeep"))
+		if n := count(t, ordersSQL); n != before {
+			t.Error("a sale was recorded with a used-up key")
+		}
+		tap(t, "parkKeep")
+		js(t, "charge it", tapCharge)
+		charged(t, before)
+	})
+
+	t.Run("the parked list can't take Check again away", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		js(t, "park one", tapPark)
+		s.wait(t, "listed", empty+` && document.querySelectorAll("#parkedList li").length === 1`)
+		ring(t, zebra, cart+` === "Zebra ginger beer=1"`)
+		s.lostPark.Store(true)
+		js(t, "park another", tapPark)
+		s.wait(t, "Check again", shown("parkAgain"))
+		js(t, "tap everything in the list", `document.querySelectorAll("#parkedList button").forEach(b => { b.click(); b.click(); });`)
+		s.run(t, "let any answer come", chromedp.Sleep(500*time.Millisecond))
+		check(t, "Check again is still there", locked+` && `+shown("parkAgain"))
+		if n := count(t, openSQL); n != 2 {
+			t.Errorf("%d sales are parked, want 2: the list worked while the till was locked", n)
+		}
+		s.lostPark.Store(false)
+		tap(t, "parkAgain")
+		s.wait(t, "both parked", empty+` && !`+locked+` && document.querySelectorAll("#parkedList li").length === 2`)
+
+		// Nor can a Discard whose answer comes in once the till is locked.
+		ring(t, zinnia, one)
+		js(t, "discard one, slowly", `const f = window.fetch; window.fetch = async (u, o) => { if (!String(u).endsWith("/discard")) return f(u, o);
+			await new Promise(r => { window.answer = r; }); return f(u, o); };
+			const b = document.querySelector("#parkedList .danger"); b.click(); b.click();`)
+		s.lostPark.Store(true)
+		js(t, "park", tapPark)
+		s.wait(t, "Check again", shown("parkAgain"))
+		js(t, "the discard answers", `window.answer();`)
+		s.run(t, "let it come", chromedp.Sleep(500*time.Millisecond))
+		check(t, "Check again is still there", locked+` && `+shown("parkAgain")+` && `+says("couldn’t confirm"))
+	})
+
+	t.Run("opening a parked sale keeps failing", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		js(t, "park", tapPark)
+		s.wait(t, "listed", empty+` && document.querySelectorAll("#parkedList li").length === 1`)
+		s.lostPark.Store(true)
+		js(t, "resume", `document.querySelector("#parkedList button").click();`)
+		s.wait(t, "Check again", shown("parkAgain"))
+		load(t)
+		tap(t, "parkAgain")
+		tap(t, "parkLater")
+		s.wait(t, "the till works", `!`+locked)
+		ring(t, zebra, cart+` === "Zebra ginger beer=1"`)
+		js(t, "charge", tapCharge)
+		charged(t, before)
+		s.lostPark.Store(false)
+		load(t)
+		s.wait(t, "the sale put off is listed, and the till is not locked", `document.getElementById("parkedList").textContent.includes("still to be opened") && !`+locked)
+		js(t, "open it", `document.querySelector("#parkedList button").click();`)
+		s.wait(t, "it is here", one+` && document.getElementById("parkedBar").hidden`)
+		js(t, "charge it", tapCharge)
+		charged(t, before+1)
+	})
+
+	t.Run("an older server during a deploy", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		js(t, "park one", tapPark)
+		s.wait(t, "listed", empty+` && document.querySelectorAll("#parkedList li").length === 1`)
+		s.oldServer.Store(true)
+		js(t, "resume", `document.querySelector("#parkedList button").click();`)
+		s.wait(t, "it stays parked", says("being updated")+` && !`+locked)
+		if n := count(t, openSQL); n != 1 {
+			t.Errorf("%d sales are parked, want 1", n)
+		}
+		ring(t, zebra, cart+` === "Zebra ginger beer=1"`)
+		js(t, "park", tapPark)
+		s.wait(t, "the sale is still here and works", says("being updated")+` && !`+locked+` && `+cart+` === "Zebra ginger beer=1"`)
+		load(t)
+		s.wait(t, "the kept sale", `!document.getElementById("discardDraft").hidden`)
+		tap(t, "discardDraft")
+		s.wait(t, "it is still here", `document.getElementById("restored").innerText.includes("being updated") && `+cart+` === "Zebra ginger beer=1"`)
+	})
+
+	t.Run("a scan nothing matched stops the payment, also after a reload", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		ring(t, zinnia, one)
+		s.run(t, "scan an unknown code", scan("5555555\r"))
+		load(t)
+		s.wait(t, "the kept sale", one+` && !document.getElementById("orderForm").inert && `+shown("missedOK"))
+		js(t, "try to pay", `document.getElementById("barCharge").click();`)
+		check(t, "not yet", `document.getElementById("ticket").dataset.view === "sale" && document.activeElement.id === "missedAgain" && !document.body.classList.contains("sheet")`)
+		tap(t, "missedOK")
+		js(t, "pay", tapCharge)
+		charged(t, before)
+	})
+
+	t.Run("saving is turned away", func(t *testing.T) {
+		fresh(t)
+		ring(t, zinnia, one)
+		js(t, "park one", tapPark)
+		s.wait(t, "listed", empty+` && document.querySelectorAll("#parkedList li").length === 1`)
+		s.blocked.Store(true)
+		js(t, "resume", `document.querySelector("#parkedList button").click();`)
+		s.wait(t, "it stays parked, and says why", says("your plan may have ended")+` && !`+locked)
+		ring(t, zebra, cart+` === "Zebra ginger beer=1"`)
+		js(t, "park", tapPark)
+		s.wait(t, "the sale is still here", says("your plan may have ended")+` && !`+locked+` && `+cart+` === "Zebra ginger beer=1"`)
+		load(t)
+		s.wait(t, "the kept sale", `!document.getElementById("discardDraft").hidden`)
+		tap(t, "discardDraft")
+		s.wait(t, "start over says why", `document.getElementById("restored").innerText.includes("your plan may have ended") && `+cart+` === "Zebra ginger beer=1"`)
+	})
+
+	// A lapsed business is on Free, which keeps selling (#730).
+	t.Run("a business whose plan ended", func(t *testing.T) {
+		fresh(t)
+		before := count(t, ordersSQL)
+		if _, err := s.pool.Exec(ctx, `UPDATE subscriptions SET status = 'canceled', trial_ends_at = NOW() - INTERVAL '90 days' WHERE workspace_id = $1`, s.ws); err != nil {
+			t.Fatal(err)
+		}
+		ring(t, zinnia, one)
+		js(t, "park", tapPark)
+		s.wait(t, "listed", empty+` && document.querySelectorAll("#parkedList li").length === 1`)
+		js(t, "resume", `document.querySelector("#parkedList button").click();`)
+		s.wait(t, "back", one+` && !`+locked)
+		load(t)
+		s.wait(t, "the kept sale", `!document.getElementById("discardDraft").hidden`)
+		tap(t, "discardDraft")
+		s.wait(t, "started over", empty+` && document.getElementById("restored").hidden`)
+		ring(t, zinnia, one)
+		js(t, "charge", tapCharge)
+		charged(t, before)
+	})
 }

@@ -53,6 +53,12 @@ func (e *ErrAlreadyPlaced) Error() string { return fmt.Sprintf("order %d was alr
 // (#1391).
 var ErrKeyClosed = errors.New("the sale was parked or started over")
 
+// ErrTooManyKeys is returned by CloseKey to someone who has used up
+// maxClosedKeys keys in the last hour.
+var ErrTooManyKeys = errors.New("too many sales started over")
+
+const maxClosedKeys = 60
+
 // ErrPaymentTotal is returned by CreateSale when the payments do not add up
 // to the order's total (for example because a price changed). Total is the
 // order's total as priced now.
@@ -629,10 +635,23 @@ func (r *orderRepository) CloseKey(ctx context.Context, workspaceID, by int, tok
 		return orderID, err
 	}
 	// Kept as a parked sale already thrown away: it is on no list, and
-	// placing or parking an order looks here for its key.
+	// placing or parking an order looks here for its key. Once keys are no
+	// longer looked for (parkedWithKey) the row has done its work, so nobody
+	// can pile them up.
+	const mine = ` FROM parked_sales WHERE workspace_id = $1 AND COALESCE(parked_by, 0) = $2 AND status = 'discarded' AND payload ? 'started_over'`
+	if _, err := tx.Exec(ctx, `DELETE`+mine+` AND created_at BETWEEN NOW() - INTERVAL '90 days' AND NOW() - INTERVAL '8 days'`, workspaceID, by); err != nil {
+		return 0, fmt.Errorf("drop old tokens: %w", err)
+	}
+	var recent int
+	if err := tx.QueryRow(ctx, `SELECT count(*)`+mine+` AND created_at > NOW() - INTERVAL '1 hour'`, workspaceID, by).Scan(&recent); err != nil {
+		return 0, fmt.Errorf("count closed tokens: %w", err)
+	}
+	if recent >= maxClosedKeys {
+		return 0, ErrTooManyKeys
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO parked_sales (workspace_id, parked_by, items, payload, status, closed_by, closed_at, expires_at)
-		VALUES ($1, NULLIF($2, 0), 1, jsonb_build_object('token', $3::text, 'lines', '[]'::jsonb), 'discarded', NULLIF($2, 0), NOW(), NOW())`,
+		VALUES ($1, NULLIF($2, 0), 1, jsonb_build_object('token', $3::text, 'lines', '[]'::jsonb, 'started_over', true), 'discarded', NULLIF($2, 0), NOW(), NOW())`,
 		workspaceID, by, token); err != nil {
 		return 0, fmt.Errorf("close token: %w", err)
 	}
