@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"aumkeeper/internal/domain"
@@ -73,7 +72,11 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Slot: strings.TrimSpace(r.PostForm.Get("slot")), Note: strings.TrimSpace(r.PostForm.Get("note"))}
+		// Invisible direction marks are removed, not refused (#1322).
+		clean := func(field string) string {
+			return strings.TrimSpace(repository.StripDirectionMarks(r.PostForm.Get(field)))
+		}
+		form := checkoutForm{Name: clean("name"), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: clean("phone"), Slot: strings.TrimSpace(r.PostForm.Get("slot")), Note: clean("note")}
 		// again shows checkout once more with what the shopper typed, the
 		// current totals and what to fix. No order was placed (#528).
 		again := func(status int, problems []checkoutFieldError, changed string) {
@@ -205,7 +208,7 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	var out []checkoutFieldError
 	if f.Name == "" || utf8.RuneCountInString(f.Name) > 100 {
 		out = append(out, checkoutFieldError{"name", "Enter your name (up to 100 characters)."})
-	} else if strings.IndexFunc(f.Name, unicode.IsControl) >= 0 {
+	} else if repository.HasUnsafeText(f.Name) {
 		// The owner reads the name in a plain-text email, where a line
 		// break could pass for a line of the email itself.
 		out = append(out, checkoutFieldError{"name", "Enter your name on one line (up to 100 characters)."})
