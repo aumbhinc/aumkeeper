@@ -39,9 +39,12 @@ type Row struct {
 	Line  int
 	Cells []string
 	// Width is how many cells a line of a CSV file has, empty ones at its
-	// end included; 0 for a workbook. More than the headings have means a
-	// separator inside a value, which moves the values after it.
+	// end included; 0 for a workbook, whose cells can't move.
 	Width int `json:",omitempty"`
+	// Joined is for a row with a value on several lines: how many
+	// separators its first and last line both have at least. As many as a
+	// whole row has means that a stray quotation mark joined whole rows.
+	Joined int `json:",omitempty"`
 	// Numbers marks, by column, the cells an Excel file stores as numbers.
 	// Those have a dot for decimals, whatever the owner's country. nil when
 	// there are none.
@@ -110,27 +113,30 @@ func decodeText(src []byte) (string, error) {
 // readCSV splits text into rows, choosing comma, semicolon or tab from what
 // the first lines use most.
 //
-// It is stricter than encoding/csv's LazyQuotes about what a quoted value
-// is: one that starts with a quotation mark and whose closing mark stands
-// right before a separator or the end of the line. Anything else that starts
-// with a mark, such as "Old Time" Soda or a mark that is never closed, is
-// plain text up to the next separator. LazyQuotes reads on instead, and
-// swallows the rows that follow.
+// A value that starts with a quotation mark has to end with one, right
+// before a separator or the end of the line, with any mark inside it
+// doubled. Anything else is refused: whatever is read from there on would be
+// a guess. A mark later in an unquoted value, as in 12" plate, is text.
 func readCSV(text string) ([]Row, error) {
 	// Old Mac files end lines with a carriage return alone.
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 	comma := byte(sniffDelimiter(text))
 	var out []Row
-	size, line, effort := 0, 1, 20*len(text)+1000
+	size, line := 0, 1
 	for i := 0; i < len(text); {
 		start, width := line, 0
 		var cells []string
+		var inner []innerLines
 		for more := true; more; width++ {
-			value, n, tried := csvValue(text[i:], comma)
-			if effort -= tried; effort < 0 {
-				return nil, unreadable("line %d has too many quotation marks to make sense of", line)
+			value, n, ok := csvValue(text[i:], comma)
+			if !ok {
+				return nil, unreadable("line %d has a quotation mark (\") that is not closed properly, so the values after it can't be told apart. Remove it, or open your original list and save it as an Excel file (.xlsx)", line)
 			}
-			line += strings.Count(text[i:i+n], "\n")
+			if first, rest, many := strings.Cut(value, "\n"); many {
+				line += strings.Count(value, "\n")
+				last := rest[strings.LastIndexByte(rest, '\n')+1:]
+				inner = append(inner, innerLines{width, strings.Count(first, string(comma)), strings.Count(last, string(comma))})
+			}
 			i += n
 			if width < maxColumns {
 				cells = append(cells, value)
@@ -147,9 +153,13 @@ func readCSV(text string) ([]Row, error) {
 				break
 			}
 		}
+		joined := 0
+		for _, v := range inner {
+			joined = max(joined, min(v.at+v.first, v.last+width-1-v.at))
+		}
 		if row, ok := tidy(cells); ok {
 			var err error
-			if out, err = add(out, Row{Line: start, Cells: row, Width: width}, &size); err != nil {
+			if out, err = add(out, Row{Line: start, Cells: row, Width: width, Joined: joined}, &size); err != nil {
 				return nil, err
 			}
 		}
@@ -160,44 +170,43 @@ func readCSV(text string) ([]Row, error) {
 	return out, nil
 }
 
+// innerLines counts the separators in the first and last line of a value on
+// several lines, the row's value number at.
+type innerLines struct{ at, first, last int }
+
 // csvValue reads the value at the start of s. n is its length in s, up to
-// the separator, line end or end of s after it; tried is how much was looked
-// at.
-func csvValue(s string, comma byte) (value string, n, tried int) {
+// the separator, line end or end of s after it. ok is false for a quoted
+// value that isn't closed properly.
+func csvValue(s string, comma byte) (value string, n int, ok bool) {
 	lead := 0
 	for lead < len(s) && s[lead] == ' ' {
 		lead++
 	}
-	if lead < len(s) && s[lead] == '"' {
-		var b strings.Builder
-		for i := lead + 1; i < len(s); {
-			j := strings.IndexByte(s[i:], '"')
-			if j < 0 {
-				tried = len(s)
-				break
-			}
-			b.WriteString(s[i : i+j])
-			i += j + 1
-			tried = i
-			if i < len(s) && s[i] == '"' {
-				b.WriteByte('"')
-				i++
-				continue
-			}
-			end := i
-			for end < len(s) && s[end] == ' ' {
-				end++
-			}
-			if tried = end; end == len(s) || s[end] == comma || s[end] == '\n' {
-				return b.String(), end, tried
-			}
-			break // more text after the mark: not a quoted value
+	if lead == len(s) || s[lead] != '"' {
+		for n < len(s) && s[n] != comma && s[n] != '\n' {
+			n++
 		}
+		return s[:n], n, true
 	}
-	for n < len(s) && s[n] != comma && s[n] != '\n' {
-		n++
+	var b strings.Builder
+	for i := lead + 1; i < len(s); {
+		j := strings.IndexByte(s[i:], '"')
+		if j < 0 {
+			return "", 0, false
+		}
+		b.WriteString(s[i : i+j])
+		i += j + 1
+		if i < len(s) && s[i] == '"' {
+			b.WriteByte('"')
+			i++
+			continue
+		}
+		for i < len(s) && s[i] == ' ' {
+			i++
+		}
+		return b.String(), i, i == len(s) || s[i] == comma || s[i] == '\n'
 	}
-	return s[:n], n, tried + n
+	return "", 0, false
 }
 
 // sniffDelimiter picks the separator that the most of the first lines have

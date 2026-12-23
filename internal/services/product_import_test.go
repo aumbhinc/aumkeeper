@@ -206,7 +206,7 @@ func planned(t *testing.T, src string) []string {
 	t.Helper()
 	r, ok := reading(t, src, ImportMapping{})
 	if !ok {
-		t.Fatalf("%q: no name, %s", src, r.broken)
+		t.Fatalf("%q: %s", src, r.broken)
 	}
 	plan, err := NewProductService(&fakeProductRepo{}).planTable(context.Background(), 1, r.table)
 	if err != nil {
@@ -224,55 +224,66 @@ func planned(t *testing.T, src string) []string {
 	return out
 }
 
-// A separator inside a value moves the ones after it: such rows are refused,
-// also when only an empty cell went over the edge.
-func TestImportRefusesShiftedRows(t *testing.T) {
-	const moved = "error: This row has more values than there are headings, so they may be in the wrong columns"
-	const (
-		cut   = "error: An amount here may have been cut in two by its own comma, as when $1,250"
-		lines = "error: This row holds several lines of the file, so the products on them are missing"
-	)
+// A CSV file has to have as many values on every row as it has headings, and
+// no quotation mark that joins rows. Otherwise nothing of it is read, and
+// the owner is told which lines to look at.
+func TestImportRefusesMalformedCSV(t *testing.T) {
+	const shop = "Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Grams,Variant Price,Status\n"
+	many := "name,price\n" + strings.Repeat("Tea,1\n", 20) + strings.Repeat("Tea, green,1\n", 9)
+	for src, want := range map[string]string{
+		"name,price,stock\nTV,$1,250.00,5\nTea,2,1\n":                                                                      "line 2 doesn't",
+		"name,price,stock,notes\nTV,$1,250.00,5\nTea,2.99,7\nMug,3,1\n":                                                    "lines 3, 4 don't",
+		"name,price,stock,notes\nTV,1,250.00,5,\nTea,2.99,7,good\nMug,3,1,new\n":                                           "line 2 doesn't",
+		"name,brand,cost,price,stock\nMug,,1,3,5\nCup, big,,1,3,\nPan,,1,4,5\n":                                            "line 3 doesn't",
+		"name,price,stock\nTea,2\nMug,3,4\nCup,5,6\n":                                                                      "line 2 doesn't",
+		"name,price,stock\n\"Big Mug,3,5\nTea,2,1\nPlate 12\",4,9\nEnd,1,1\n":                                              "joins several rows into one, starting at line 2",
+		"name,category,price,stock\nTea,\"Drinks,2,1\nBowl,Dish 12\",5,6\nEnd,x,1,1\n":                                     "starting at line 2",
+		"name,category,a,b,price,stock\nTea,\"D,,,2,1\nBowl,12\",,,5,6\nEnd,x,,,1,1\n":                                     "starting at line 2",
+		"name,description\n\"Tea,1\nMug 12\",b\n":                                                                          "starting at line 2",
+		shop + "tee,Tee,Size,S,101,250,9.99,active\ncup,\"Cup,,,102,250,9.99,active\nmug,Mug 12\",,,103,260,9.99,active\n": "starting at line 3",
+		"Handle,Title,Variant Price\ntea,Tea, green,2\n":                                                                   "line 2 doesn't",
+		many: "lines 22, 23, 24, 25, 26 and 4 more don't",
+	} {
+		r, ok := reading(t, src, ImportMapping{})
+		if ok || !strings.Contains(r.broken, want) || !strings.Contains(r.broken, "Nothing was added") || !strings.Contains(r.broken, ".xlsx") {
+			t.Errorf("%.80q: ok %v, %q, want %q", src, ok, r.broken, want)
+		}
+	}
 	for src, want := range map[string][]string{
-		"name,price,stock\nTV,$1,250.00,5\nTea,2,1\n":                                              {moved, "Tea 2 1"},
-		"name,cost,price,stock\nTV,1,100,1,250,5\nTea,1,2,1\n":                                     {moved, "Tea 2 1"},
-		"name,brand,cost,price,stock\nTea, green,,1,3,5\nMug,,1,3,5\nCup, big,,1,3,\nPan,,1,4,5\n": {moved, "Mug 3 5", moved, "Pan 4 5"},
-		"name,price,stock,notes\nTV,$1,250.00,5\nTea,2.99,7\nMug,3,1\n":                            {cut, "Tea 2.99 7", "Mug 3 1"},
-		"name,price,stock,notes\nTV,1,250,5\nTea,2.99,7\nMug,3,1\n":                                {cut, "Tea 2.99 7", "Mug 3 1"},
-		"name,price,stock,notes\nTV,1,250\nTea,2.99,7,good\nMug,3,100,x\n":                         {"TV 1 250", "Tea 2.99 7", "Mug 3 100"},
-		"name,price,stock\n\"Big Mug,3,5\nTea,2,1\nPlate 12\",4,9\nEnd,1,1\n":                      {lines, "End 1 1"},
-		"name,price,description\nTea,2,\"Soft, warm\nand green, too\"\n":                           {"Tea 2 0"},
-		"name,price,stock\nGum,$1,100\nTea,$2,250\n":                                               {"Gum 1 100", "Tea 2 250"},
-		// Undamaged: every row is as wide as its neighbours.
-		"name,price,stock,aisle\nA,1,100,new\nTea,2,5,\nMug,3,6,\n":                                    {"A 1 100", "Tea 2 5", "Mug 3 6"},
-		"name,category,price,stock\nTea,\"Drinks,2,1\nPlate,Cups,3,4\nBowl,Dish 12\",5,6\nEnd,x,1,1\n": {lines, "End 1 1"},
-		// Every line ends with a separator, or some lines are short.
-		"name,price,stock\nTea,2,1,\nMug,3,4,\nCup,5\n": {"Tea 2 1", "Mug 3 4", "Cup 5 0"},
-		"name,price,stock,\nTea,2,1,\nMug,3,4,\n":       {"Tea 2 1", "Mug 3 4"},
+		// Every line, or only the headings, ends with a separator.
+		"name,price,stock\nTea,2,1,\nMug,3,4,\n":  {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock,\nTea,2,1,\nMug,3,4,\n": {"Tea 2 1", "Mug 3 4"},
+		"name,price,stock,\nTea,2,1\nMug,3,4\n":   {"Tea 2 1", "Mug 3 4"},
+		// Titles above the headings, and section names and totals between
+		// the products, are often printed short.
+		"Item list\nPrinted,Dec 20\nname,price,stock\nDRINKS\nTea,2,1\nTotal,1\n": {
+			"skip: This row has only a name, like the title of a section", "Tea 2 1", "skip: This looks like a total, not a product"},
+		"name,price,stock,aisle\nA,1,100,new\nTea,2,5,\n":                                  {"A 1 100", "Tea 2 5"},
+		"name,price,stock\nGum,$1,100\nTea,$2,250\n":                                       {"Gum 1 100", "Tea 2 250"},
+		"name,price,description,stock\nTea,2,\"Soft, warm\nand green, too\",4\nMug,1,,2\n": {"Tea 2 4", "Mug 1 2"},
 	} {
 		if got := planned(t, src); !slices.Equal(got, want) {
 			t.Errorf("%q:\ngot  %q\nwant %q", src, got, want)
 		}
 	}
-	const shop = "Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Grams,Variant Price,Status\n"
 	if r, ok := reading(t, shop+"tee,Tee,Size,S,101,250,9.99,active\ntee,,,M,102,250,9.99,\ntee,,,L,103,260,9.99,\n", ImportMapping{}); !ok || len(r.table.body) != 3 {
 		t.Errorf("an undamaged Shopify file: %v %q", ok, r.broken)
 	}
-	if r, ok := reading(t, shop+"tee,\"Tee,Size,S,101,250,9.99,active\ncup,Cup,,,102,250,9.99,active\nmug,Mug 12\",,,103,260,9.99,active\n", ImportMapping{}); ok || !strings.Contains(r.broken, "line 2") {
-		t.Errorf("a Shopify file with swallowed rows: %v %q", ok, r.broken)
+	// In a workbook the cells can't move, and a name on two lines is a name.
+	if _, ok := readImport([]sheetimport.Row{{Line: 1, Cells: []string{"Name", "Price", "Stock"}}, {Line: 2, Cells: []string{"Tea\ngreen, large", "2"}}}, ImportMapping{}); !ok {
+		t.Error("a workbook with a short row is refused")
 	}
-	// In a workbook a name on two lines is only that.
-	if r, _ := readImport([]sheetimport.Row{{Line: 1, Cells: []string{"Name", "Price"}}, {Line: 2, Cells: []string{"Tea\ngreen, large", "2"}}}, ImportMapping{}); len(r.table.refused) != 0 {
-		t.Errorf("refused %v", r.table.refused)
-	}
-	if r, ok := reading(t, "Handle,Title,Variant Price\ntea,Tea, green,2\n", ImportMapping{}); ok || !strings.Contains(r.broken, "line 2") {
-		t.Errorf("a damaged Shopify file: %v %q", ok, r.broken)
+	// A complete row that may still hold half an amount is pointed out.
+	r, _ := reading(t, "name,price,stock,notes\nTV,1,250.00,5\nTea,2.99,7,good\nMug,3.50,1,new\nPan,4.25,120,x\n", ImportMapping{})
+	if notes := strings.Join(r.table.notes, "|"); !strings.Contains(notes, "Check line 2: a whole amount") {
+		t.Errorf("notes: %q", notes)
 	}
 }
 
 func TestImportLeavesOutTotalsAndSections(t *testing.T) {
-	got := planned(t, "Item list\nName,UPC,Price,On Hand\nDRINKS\nCola,111,2,4\nTotal cereal,222,5,3\nSubtotal,,7,7\nGrand Total:,,7,7\nTotal for Drinks,,7,7\nDrinks Total,,7,7\nTotal: 30,,7,7\nGrand Total (USD),,7,7\nTotally Nuts,,3,1\nColgate Total,,4,2\n")
+	got := planned(t, "Item list\nName,UPC,Price,On Hand\nDRINKS\nCola,111,2,4\nTotal cereal,222,5,3\nColgate Total,333,4,2\nSubtotal,,7,7\nGrand Total:,,7,7\nTotal for Drinks,,7,7\nDrinks Total,,7,7\nTotal: 30,,7,7\nGrand Total (USD),,7,7\nTotally Nuts,,3,1\nSnacks Total,,4,2\n")
 	const total, section = "skip: This looks like a total, not a product", "skip: This row has only a name, like the title of a section"
-	if want := []string{section, "Cola 2 4", "Total cereal 5 3", total, total, total, total, total, total, "Totally Nuts 3 1", "Colgate Total 4 2"}; !slices.Equal(got, want) {
+	if want := []string{section, "Cola 2 4", "Total cereal 5 3", "Colgate Total 4 2", total, total, total, total, total, total, "Totally Nuts 3 1", total}; !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

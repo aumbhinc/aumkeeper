@@ -189,11 +189,8 @@ func TestReadCSVAgreesWithTheStandard(t *testing.T) {
 	}
 }
 
-// A quotation mark that isn't a value's own stays in the text.
-func TestReadCSVStrayQuotes(t *testing.T) {
+func TestReadCSVQuotes(t *testing.T) {
 	for src, want := range map[string]string{
-		"name,price,stock\n\"Old Time\" Soda,3,5\nTea,2,1\n\"Cups, large\",6,2\nEnd,1,1\n": `1:["name" "price" "stock"] 2:["\"Old Time\" Soda" "3" "5"] 3:["Tea" "2" "1"] 4:["Cups, large" "6" "2"] 5:["End" "1" "1"]`,
-		"name,price\n\"Tea,1\nMug,2\n":                                `1:["name" "price"] 2:["\"Tea" "1"] 3:["Mug" "2"]`,
 		"name,size\nPlate,12\"\n\"Pipe 3\"\"\",\"two\nlines\"\nEnd,1": `1:["name" "size"] 2:["Plate" "12\""] 3:["Pipe 3\"" "two\nlines"] 5:["End" "1"]`,
 		"name,price\rTea,1\rMug,2\r":                                  `1:["name" "price"] 2:["Tea" "1"] 3:["Mug" "2"]`,
 		"name,price\rTea,1\r\n":                                       `1:["name" "price"] 2:["Tea" "1"]`,
@@ -204,6 +201,22 @@ func TestReadCSVStrayQuotes(t *testing.T) {
 		if got := show(rows); err != nil || got != want {
 			t.Errorf("%q:\ngot  %s, %v\nwant %s", src, got, err, want)
 		}
+	}
+	// A value whose quotation marks don't add up is refused, by line.
+	for src, line := range map[string]string{
+		"name,price,stock\n\"Old Time\" Soda,3,5\nTea,2,1\n":      "line 2 ",
+		"name,price\nTea,1\n\"Mug,2\nEnd,1\n":                     "line 3 ",
+		"name,price\n\"two\nlines\",1\n\"Soft \"warm\" tea\",2\n": "line 4 ",
+		"name\n\"": "line 2 ",
+	} {
+		if rows, err := one([]byte(src)); !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), line) {
+			t.Errorf("%q: %s, %v", src, show(rows), err)
+		}
+	}
+	// Joined tells a value that swallowed rows from a long description.
+	rows, err := one([]byte("a,b,c,d\nTea,\"Drinks,2,1\nPlate,Cups,3,4\nBowl,Dish 12\",5,6\nMug,1,\"red, blue\nand green, too\",2\n"))
+	if err != nil || rows[1].Joined != 3 || rows[2].Joined != 2 {
+		t.Errorf("%+v %v", rows, err)
 	}
 	// Many commas inside descriptions are not columns.
 	var b strings.Builder

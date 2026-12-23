@@ -160,7 +160,9 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		names = rows[header].Cells
 	}
 	out.columns = importColumnsOf(names, body)
-	damaged := damagedRows(rows, header)
+	if out.broken = brokenLines(rows, header); out.broken != "" {
+		return out, false
+	}
 
 	if !m.Custom && header >= 0 {
 		records := make([][]string, 0, len(body)+1)
@@ -174,14 +176,6 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 			records = append(records, rec)
 		}
 		if t, vendor := vendorTable(records); vendor {
-			// A converted row draws on others, so one damaged row can
-			// spoil several.
-			for n, r := range body {
-				if why := damaged[n]; why == reasonMoved || why == reasonSwallowed {
-					out.broken = fmt.Sprintf("line %d is damaged. %s", r.Line, why)
-					return out, false
-				}
-			}
 			for i, l := range t.lines {
 				t.lines[i] = rows[header+l-1].Line
 			}
@@ -210,9 +204,9 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	for i, f := range ImportFields {
 		t.cols[f.Key] = i
 	}
-	t.refused, t.skipped = map[int]string{}, map[int]string{}
+	t.skipped = map[int]string{}
 	priced := 0
-	for n, r := range body {
+	for _, r := range body {
 		rec := make([]string, len(ImportFields)+1)
 		for i, f := range ImportFields {
 			if c, mapped := cols[f.Key]; mapped && c < len(r.Cells) {
@@ -227,35 +221,18 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 		}
 		t.body = append(t.body, rec)
 		t.lines = append(t.lines, r.Line)
-		for _, f := range []string{"name", "sku", "barcode", "price", "cost", "stock"} {
-			if r.Width > 0 && swallowedLine.MatchString(rec[t.cols[f]]) {
-				t.refused[n] = reasonSwallowed
-			}
-		}
-		if why := damaged[n]; why != "" {
-			t.refused[n] = why
-		}
 	}
 	// Registers print section names and totals between the products.
-	sections := map[string]bool{}
-	for n, rec := range t.body {
-		sections[strings.ToLower(rec[t.cols["category"]])] = true
-		if filledCells(body[n]) == 1 {
-			sections[strings.ToLower(rec[t.cols["name"]])] = true
-		}
-	}
 	for n, rec := range t.body {
 		name := rec[t.cols["name"]]
-		of := sectionTotal.FindStringSubmatch(name) // "Drinks Total", but not "Colgate Total"
 		switch {
-		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && of != nil && sections[strings.ToLower(of[1])]:
-			t.skipped[n] = "This looks like a total, not a product."
-		case rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && totalRow.MatchString(name):
-			t.skipped[n] = "This looks like a total, not a product."
-		case priced*2 >= len(t.body) && name != "" && filledCells(body[n]) == 1:
+		case isTotal(body[n].Cells), rec[t.cols["sku"]] == "" && rec[t.cols["barcode"]] == "" && totalRow.MatchString(name):
+			t.skipped[n] = "This looks like a total, not a product. If it is a product, give it a SKU or barcode."
+		case (priced*2 >= len(t.body) || shortLine(body[n], header, rows)) && filledCells(body[n]) == 1:
 			t.skipped[n] = "This row has only a name, like the title of a section. Give it a price if it is a product."
 		}
 	}
+	t.notes = append(t.notes, splitAmounts(t, body)...)
 	if header > 0 {
 		t.notes = append(t.notes, fmt.Sprintf("The headings are read from row %d. Rows above it are not imported.", rows[header].Line))
 	}
@@ -272,12 +249,11 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 var (
 	// vendorFigure is a Shopify or Square heading over an amount or count.
 	vendorFigure = regexp.MustCompile(`(?i)price|cost|quantity|\bqty\b`)
-	// swallowedLine is a line break followed by a line with separators.
-	swallowedLine = regexp.MustCompile(`\n[^\n]*[,;\t]`)
-	cutStart      = regexp.MustCompile(`^\$?\s?\d{1,3}$`)
-	cutRest       = regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
-	totalRow      = regexp.MustCompile(`(?i)^(?:(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?)$`)
-	sectionTotal  = regexp.MustCompile(`(?i)^(.+?)[\s:-]+totals?\s*:?$`)
+	// totalRow is "Total", "Grand Total:", "Total for Drinks" or "Drinks
+	// Total".
+	totalRow                 = regexp.MustCompile(`(?i)^(?:(?:sub[ -]?)?totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?|.+[\s:-]totals?\s*(?:\(.*\))?:?)$`)
+	leadingTotal             = regexp.MustCompile(`(?i)^(?:(?:grand|sub|report|store|department|dept|category|page)[ -]?)*totals?(?: (?:for|of|items?|units?|qty|quantity|products?)\b.*|\s*[:(].*)?$`)
+	wholeAmount, threeDigits = regexp.MustCompile(`^\$?\s?\d{1,3}$`), regexp.MustCompile(`^\d{3}(?:\.\d+)?$`)
 )
 
 func filledCells(r sheetimport.Row) (n int) {
@@ -289,76 +265,107 @@ func filledCells(r sheetimport.Row) (n int) {
 	return n
 }
 
-const (
-	reasonMoved     = "This row has more values than there are headings, so they may be in the wrong columns. A comma inside a name or price does this. Put quotation marks around that value, or save the list as an Excel file."
-	reasonCut       = "An amount here may have been cut in two by its own comma, as when $1,250.00 becomes 1 and 250.00. Put quotation marks around it, or save the list as an Excel file."
-	reasonSwallowed = "This row holds several lines of the file, so the products on them are missing. Look for a quotation mark that is opened and not closed, or save the list as an Excel file."
-)
-
-// damagedRows finds the rows of a CSV file, by position below the header,
-// whose values can't be trusted to be under their own headings, with the
-// reason. A workbook's cells can't move. A separator at the end of every
-// line is common and harmless.
-func damagedRows(rows []sheetimport.Row, header int) map[int]string {
+// brokenLines says which lines of a CSV file, from the headings down, are
+// damaged, or "". Every row has to have as many values as the headings: one
+// more or less means that values are under the wrong headings. A workbook's
+// cells can't move.
+func brokenLines(rows []sheetimport.Row, header int) string {
 	body := rows[header+1:]
 	seen := map[int]int{}
 	usual := 0
 	for _, r := range body {
-		if seen[r.Width]++; seen[r.Width] > seen[usual] || seen[r.Width] == seen[usual] && r.Width < usual {
+		if seen[r.Width]++; seen[r.Width] > seen[usual] {
 			usual = r.Width
 		}
 	}
-	allowed, named := usual, usual
+	width := usual
 	if header >= 0 {
-		allowed, named = rows[header].Width, max(rows[header].Width, len(rows[header].Cells))
+		width = rows[header].Width
 	}
-	out := map[int]string{}
-	for n, r := range body {
+	var joined, uneven []string
+	for _, r := range body {
+		line := strconv.Itoa(r.Line)
 		switch {
 		case r.Width == 0:
-		case swallowed(r, allowed):
-			out[n] = reasonSwallowed
-		case len(r.Cells) > named, r.Width > allowed && r.Width != usual:
-			out[n] = reasonMoved
-		case r.Width > usual && cutAmount(r):
-			out[n] = reasonCut
+		case width > 1 && r.Joined >= width-1:
+			joined = append(joined, line)
+		case r.Width == width:
+		case r.Width == usual && usual == width+1 && len(r.Cells) <= width, r.Width == usual && usual == width-1 && len(rows[max(header, 0)].Cells) < width:
+			// Every row, or only the headings, ends with a separator.
+		case r.Width < width && (filledCells(r) == 1 || isTotal(r.Cells)):
+			// A section's title or a total, which registers print short.
+		default:
+			uneven = append(uneven, line)
 		}
 	}
-	return out
+	const remedy = " Nothing was added. Correct the file, or open your original list and save it as an Excel file (.xlsx)"
+	switch {
+	case len(joined) > 0:
+		return "a quotation mark (\") that doesn't belong there joins several rows into one, starting at " + lineList(joined) + "." + remedy
+	case len(uneven) > 0:
+		return lineList(uneven) + " " + plural(len(uneven), "doesn't", "don't") + " have the same number of values as the headings, so prices and names could end up in the wrong columns. A comma inside a name or an amount, without quotation marks around it, does this." + remedy
+	}
+	return ""
 }
 
-// cutAmount reports two cells side by side that read as one amount, such as
-// "$1" and "250.00". On its own that is ordinary, a price beside a stock
-// count, so it only matters in a row with more values than its neighbours.
-func cutAmount(r sheetimport.Row) bool {
-	for i := 1; i < len(r.Cells); i++ {
-		if cutRest.MatchString(r.Cells[i]) && cutStart.MatchString(r.Cells[i-1]) {
-			return true
+// lineList is "line 4" or "lines 4, 9, 12, 15, 21 and 30 more".
+func lineList(lines []string) string {
+	s := plural(len(lines), "line ", "lines ") + strings.Join(lines[:min(len(lines), 5)], ", ")
+	if len(lines) > 5 {
+		s += fmt.Sprintf(" and %d more", len(lines)-5)
+	}
+	return s
+}
+
+// isTotal reports a line that starts with the word for a total.
+func isTotal(cells []string) bool {
+	for _, c := range cells {
+		if c != "" {
+			return leadingTotal.MatchString(c)
 		}
 	}
 	return false
 }
 
-// swallowed reports a cell with a whole line of the file inside it: one with
-// as many separators as the headings have. A list of two columns can't be
-// told from a description with a comma.
-func swallowed(r sheetimport.Row, width int) bool {
-	if width < 3 {
-		return false
-	}
-	for _, c := range r.Cells {
-		_, inner, ok := strings.Cut(c, "\n")
-		for ok {
-			var line string
-			line, inner, ok = strings.Cut(inner, "\n")
-			for _, sep := range []string{",", ";", "\t"} {
-				if strings.Count(line, sep) >= width-1 {
-					return true
+// shortLine reports a CSV line with fewer values than the headings.
+func shortLine(r sheetimport.Row, header int, rows []sheetimport.Row) bool {
+	return header >= 0 && r.Width < rows[header].Width
+}
+
+// splitAmounts points out rows of a CSV file that may hold half an amount: a
+// price of 1 next to a 250, in a file whose prices have cents. They are
+// complete rows, and most are right, so the owner decides.
+func splitAmounts(t importTable, body []sheetimport.Row) []string {
+	var lines []string
+	for _, f := range []string{"price", "cost"} {
+		at, cents, filled := t.cols[f], 0, 0
+		for _, rec := range t.body {
+			if rec[at] != "" {
+				filled++
+				if strings.ContainsAny(rec[at], ".,") {
+					cents++
+				}
+			}
+		}
+		if cents*2 <= filled {
+			continue
+		}
+		for n, rec := range t.body {
+			r := body[n]
+			if r.Width == 0 || !wholeAmount.MatchString(rec[at]) {
+				continue
+			}
+			for c := 0; c+1 < len(r.Cells); c++ {
+				if line := strconv.Itoa(r.Line); r.Cells[c] == rec[at] && threeDigits.MatchString(r.Cells[c+1]) && !slices.Contains(lines, line) {
+					lines = append(lines, line)
 				}
 			}
 		}
 	}
-	return false
+	if len(lines) == 0 {
+		return nil
+	}
+	return []string{"Check " + lineList(lines) + ": a whole amount next to a three-digit number. If your list says something like 1,250.00 there, the comma cut it in two."}
 }
 
 // exactNumber is a cell for reading as a figure. A fraction that Excel stores
@@ -539,7 +546,7 @@ var (
 func (t *importTable) tidyValues() {
 	t.byName = true
 	// Rows that won't be added don't count in the notes.
-	out := func(n int) bool { return t.refused[n] != "" || t.skipped[n] != "" }
+	out := func(n int) bool { return t.skipped[n] != "" }
 	edit := func(field string, f func(string) string) {
 		c, ok := t.cols[field]
 		if !ok {
