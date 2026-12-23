@@ -15,7 +15,7 @@ CREATE TABLE product_imports (
     mapping JSONB NOT NULL DEFAULT '{}',
     -- Goes up with each change of mapping: what is added is what was shown.
     revision INTEGER NOT NULL DEFAULT 1,
-    total INTEGER NOT NULL DEFAULT 0,
+    total_rows INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL DEFAULT 0,
     skipped INTEGER NOT NULL DEFAULT 0,
     failed INTEGER NOT NULL DEFAULT 0,

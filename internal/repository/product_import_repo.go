@@ -38,7 +38,7 @@ func NewProductImportRepository(r *Repositories) *ProductImportRepository {
 }
 
 const importColumns = `id, workspace_id, COALESCE(user_id, 0), user_email, file_name, status, mapping, revision,
-	total, created, skipped, failed, removed, attempts, lease_token, created_at, finished_at`
+	total_rows, created, skipped, failed, removed, attempts, lease_token, created_at, finished_at`
 
 func importDest(i *domain.ProductImport) []any {
 	return []any{&i.ID, &i.WorkspaceID, &i.User.ID, &i.User.Email, &i.FileName, &i.Status, &i.Mapping, &i.Revision,
@@ -185,7 +185,7 @@ func (r *ProductImportRepository) Claim(ctx context.Context, token string) (doma
 // SetTotal records how many rows the import has, for its progress.
 func (r *ProductImportRepository) SetTotal(ctx context.Context, i domain.ProductImport, total int) error {
 	tag, err := r.repos.DB.Exec(ctx, `
-		UPDATE product_imports SET total = $3, lease_until = NOW() + interval '`+importLease+`'
+		UPDATE product_imports SET total_rows = $3, lease_until = NOW() + interval '`+importLease+`'
 		WHERE id = $1 AND lease_token = $2`, i.ID, i.LeaseToken, total)
 	if err != nil {
 		return fmt.Errorf("save import total: %w", err)
