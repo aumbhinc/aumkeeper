@@ -42,6 +42,16 @@ type StoreTheme struct {
 	Categories StoreCategories `json:"categories,omitempty"`
 	// Promo is the store's one promotion banner (#929); see store_promo.go.
 	Promo StorePromo `json:"promo,omitzero"`
+	// Layout names one of StoreLayouts; "" is the standard page (#1409).
+	Layout string `json:"layout,omitempty"`
+	// About is a short text for layouts that show one in place of the
+	// store's long description.
+	About string `json:"about,omitempty"`
+	// OpenAllDay says the store itself is open 24 hours. It never changes
+	// when pickup orders are taken: the pickup hours decide that.
+	OpenAllDay bool `json:"open_all_day,omitempty"`
+	// Featured is the product category shown first, "" for none.
+	Featured string `json:"featured,omitempty"`
 }
 
 // StoreSectionOrder is a list of StoreSections. It is kept as one string so
@@ -114,6 +124,9 @@ var (
 	StoreAccents    = []string{"navy", "pomegranate", "forest", "plum", "teal", "charcoal"}
 	StoreTypeScales = []string{"standard", "large", "compact"}
 	StoreSections   = []string{"hero", "pickup", "categories", "products"}
+	// StoreLayouts are whole-page layouts. "kitchen" is for a gas station
+	// or shop with hot food: pictures and food first, details after.
+	StoreLayouts = []string{"standard", "kitchen"}
 	// StoreHeroTargets are where the hero button can jump to.
 	StoreHeroTargets = []string{"products", "search"}
 	// DefaultStoreSections is the order stores had before Studio.
@@ -129,6 +142,7 @@ const (
 	MaxStoreSEOTitleRunes       = 60
 	MaxStoreSEODescriptionRunes = 160
 	MaxStoreThemeBytes          = 16384
+	MaxStoreAboutRunes          = 200
 )
 
 // ErrInvalidStoreTheme is returned for any theme that fails validation.
@@ -194,6 +208,15 @@ func (t StoreTheme) Validate() error {
 	if t.Type != "" && !oneOf(t.Type, StoreTypeScales) {
 		return themeError("type %q is not one of %s", t.Type, strings.Join(StoreTypeScales, ", "))
 	}
+	if t.Layout != "" && !oneOf(t.Layout, StoreLayouts) {
+		return themeError("layout %q is not one of %s", t.Layout, strings.Join(StoreLayouts, ", "))
+	}
+	if !plainStoreCopy(t.About, MaxStoreAboutRunes) {
+		return themeError("about text must be plain text of at most %d characters", MaxStoreAboutRunes)
+	}
+	if !plainStoreCopy(t.Featured, MaxStoreCategoryRunes) {
+		return themeError("featured category must be plain text of at most %d characters", MaxStoreCategoryRunes)
+	}
 	if !plainStoreCopy(t.Hero.Headline, MaxStoreHeadlineRunes) {
 		return themeError("headline must be plain text of at most %d characters", MaxStoreHeadlineRunes)
 	}
@@ -246,6 +269,9 @@ func (t StoreTheme) Resolved() StoreTheme {
 	}
 	if t.Type == "" {
 		t.Type = StoreTypeScales[0]
+	}
+	if t.Layout == "" {
+		t.Layout = StoreLayouts[0]
 	}
 	if t.Sections == "" {
 		t.Sections = SectionOrder(DefaultStoreSections...)
@@ -315,4 +341,32 @@ func (t StoreTheme) PageDescription(storeName, storeDescription string) string {
 		cut = cut[:i]
 	}
 	return strings.TrimRight(cut, " ,.;:-") + "…"
+}
+
+// FirstSentences returns the first n sentences of s on one line, or fewer
+// when the next one would pass limit characters. It cuts only after a
+// sentence, so what it returns always reads whole; a text without one that
+// fits gives "".
+func FirstSentences(s string, n, limit int) string {
+	words := strings.Fields(s)
+	out, count := "", 0
+	cur := ""
+	for i, w := range words {
+		if cur != "" {
+			cur += " "
+		}
+		cur += w
+		if !strings.HasSuffix(w, ".") && !strings.HasSuffix(w, "!") && !strings.HasSuffix(w, "?") && i != len(words)-1 {
+			continue
+		}
+		next := strings.TrimSpace(out + " " + cur)
+		if utf8.RuneCountInString(next) > limit {
+			break
+		}
+		out, cur = next, ""
+		if count++; count == n {
+			break
+		}
+	}
+	return out
 }
