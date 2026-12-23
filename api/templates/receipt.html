@@ -208,8 +208,8 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
       {{ if $item.Restock }}<input type="hidden" name="restock-{{ $id }}" value="1">{{ end }}
       {{ end }}
       {{ if $rc.QuotePayments }}
-      <p>Return the payment through the methods shown above. AumKeeper records the refund after you complete it.</p>
-      <label class="check"><input type="checkbox" required> I returned the payment.</label>
+      <p>Return the payment through the methods shown above. <strong>If this only corrects the record, give money back only if you really took it that way.</strong> AumKeeper records the refund after you complete it.</p>
+      <label class="check"><input type="checkbox" required> I returned the payment, or never took it that way.</label>
       {{ end }}
       <button class="secondary" type="submit">{{ if eq .Kind "void" }}Record void{{ else }}Record refund{{ end }}</button>
       <a class="secondary" href="/orders/{{ $o.ID }}/receipt{{ with $rc.Differs }}?again={{ . }}{{ end }}">Cancel</a>

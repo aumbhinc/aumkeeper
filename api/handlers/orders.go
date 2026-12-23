@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -621,8 +622,13 @@ func (h *OrdersHandler) reverseSale(w http.ResponseWriter, r *http.Request) {
 		h.receiptWithReversal(w, r, &result, "")
 	default:
 		to := fmt.Sprintf("/orders/%d/receipt?reversed=1", id)
-		if again := r.URL.Query().Get("again"); again == sentTender || again == sentAmount {
-			to += "&again=" + again // the sale is still to be rung up again
+		if again := r.URL.Query().Get("again"); again != "" {
+			// Keep saying what is still to be rung up, but not once some
+			// items were given back as advised.
+			o, err := h.Orders.GetOrder(r.Context(), account.Workspace.ID, id)
+			if again == sentTender || again == sentAmount || err == nil && saleStateOf(o) == saleGivenBack {
+				to += "&again=" + url.QueryEscape(again)
+			}
 		}
 		http.Redirect(w, r, to, http.StatusSeeOther)
 	}

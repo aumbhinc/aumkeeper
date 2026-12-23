@@ -77,6 +77,10 @@ type receiptViewer struct {
 // back on the shelf, they would otherwise leave stock twice.
 const restock = " with “Put returned items back in stock” ticked"
 
+// correctsOnly goes with a void or refund that puts right how a sale was
+// recorded: its review names money to return that was perhaps never taken.
+const correctsOnly = "This only corrects the record. Give money back only if you really took it that way."
+
 // undoSale is how the whole of a recorded sale is taken back from state, and
 // whether only an owner or admin may, with the page it starts on ("" for the
 // receipt itself). It is "" where the app has no way.
@@ -107,10 +111,8 @@ func undoSale(o domain.Order, state saleState, v receiptViewer) (steps string, m
 			return "void its invoice and cancel the order", true, "invoice"
 		case open:
 			return "remove the payments on its invoice, void its invoice and cancel the order", true, "invoice"
-		case o.InvoiceID == 0:
-			return "create its invoice, record the balance on it and " + back, true, "order"
 		}
-		return "record the balance on its invoice and " + back, true, "invoice"
+		return "", false, "" // only a payment nobody made would open it to a void
 	case saleInvoicedOpen:
 		return "mark the order fulfilled and " + back, true, "order"
 	}
@@ -232,6 +234,19 @@ func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.Receip
 			when = "if that is wrong, "
 		}
 		act(when, steps, managers, page, taking)
+		say(correctsOnly)
+	case !paid && steps == "" && (sent == sentFewer || sent == sentMixed || sent == sentAmount):
+		if sent == sentMixed {
+			say("Ring up what is missing from " + code + " as a new sale.")
+		}
+		say("Don’t record any payment you didn’t take. AumKeeper can’t change " + code + " now that it’s handed over.")
+		on := "Record only what the customer really paid on its invoice"
+		link("invoice")
+		if o.InvoiceID == 0 {
+			on = "Create its invoice and record on it only what the customer really paid"
+			link("order")
+		}
+		say(on + ", and send us its number with Send feedback.")
 	case !paid && (sent == sentFewer || sent == sentMixed || sent == sentAmount):
 		act("", steps, managers, page, taking)
 	case !paid: // more, unpaid, check: the order stands
@@ -247,6 +262,7 @@ func receiptWarning(o domain.Order, sent string, v receiptViewer) *render.Receip
 		act("if that is wrong, ", "correct the payment on its invoice", true, "invoice", "")
 	case sent == sentTender || sent == sentAmount:
 		act("if that is wrong, ", steps, managers, page, again)
+		say(correctsOnly)
 	default: // more, fewer or mixed, and paid
 		if sent != sentFewer {
 			say("Ring up what is missing from " + code + " as a new sale.")

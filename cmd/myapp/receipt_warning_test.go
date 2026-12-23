@@ -160,13 +160,13 @@ func (s warnShop) pay(c shopClient, invoice, method string, cents int64) {
 
 // giveBack fills in Refund or void on a receipt page: a void, or a refund of
 // the items named, putting them back in stock only when tick is set.
-func (s warnShop) giveBack(c shopClient, at, order, kind, items string, tick bool) {
+func (s warnShop) giveBack(c shopClient, at, order, kind, items string, tick bool) (after string) {
 	s.t.Helper()
 	page := c.page(at)
 	token := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(page)
 	if token == nil || !strings.Contains(page, "<summary>Refund or void</summary>") || !strings.Contains(page, `value="`+kind+`"`) {
 		s.t.Errorf("%s doesn't offer a %s", at, kind)
-		return
+		return ""
 	}
 	form := url.Values{"token": {token[1]}, "kind": {kind}, "reason": {"Test"}}
 	if kind == "refund" {
@@ -189,13 +189,25 @@ func (s warnShop) giveBack(c shopClient, at, order, kind, items string, tick boo
 	confirm := regexp.MustCompile(`name="confirmation" value="([a-f0-9]{64})"`).FindStringSubmatch(review)
 	if confirm == nil {
 		s.t.Errorf("the %s can't be reviewed", kind)
-		return
+		return ""
+	}
+	if !strings.Contains(review, "No payment needs to be returned") {
+		box := review[max(0, strings.Index(review, `type="checkbox" required`)-400):]
+		if !strings.Contains(box, "give money back only if you really took it that way") || !strings.Contains(box, "or never took it that way") {
+			s.t.Errorf("the review of a %s asks for money that may never have been taken", kind)
+		}
 	}
 	if strings.Contains(page, `id="not-recorded"`) != strings.Contains(review, `id="not-recorded"`) {
 		s.t.Errorf("the warning doesn't stay through the review of a %s", kind)
 	}
 	form.Set("confirmation", confirm[1])
-	s.post(c, html.UnescapeString(path), form, "reversed=1")
+	after = s.post(c, html.UnescapeString(path), form, "reversed=1")
+	if kind == "void" && strings.Contains(page, `id="not-recorded"`) {
+		if _, text, _ := readWarning(c.page(after)); len(text) == 0 || !strings.Contains(text[0], "ring it up as a new sale") {
+			s.t.Errorf("after the void, the page says %q, not to ring it up", text)
+		}
+	}
+	return after
 }
 
 // sums are what the sales so far did: net revenue, tax, cost of goods and what
@@ -237,6 +249,62 @@ func (s warnShop) sums() map[string]int64 {
 	return out
 }
 
+// tills is the money recorded by hand or sale: the last payment and refund,
+// and what is held of each tender.
+func (s warnShop) tills() (payment, refund int64, held map[string]int64) {
+	s.t.Helper()
+	if err := s.pool.QueryRow(context.Background(), `SELECT (SELECT COALESCE(max(id), 0) FROM invoice_payments), (SELECT COALESCE(max(id), 0) FROM sale_reversals)`).Scan(&payment, &refund); err != nil {
+		s.t.Fatal(err)
+	}
+	return payment, refund, s.money(`SELECT method, SUM(cents)::bigint FROM financial_tender_events WHERE workspace_id = $1 AND $2::bigint IS NOT NULL GROUP BY 1`, 0)
+}
+
+func (s warnShop) money(sql string, after int64) map[string]int64 {
+	s.t.Helper()
+	rows, err := s.pool.Query(context.Background(), sql, s.ws, after)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var method string
+		var cents int64
+		if err := rows.Scan(&method, &cents); err != nil {
+			s.t.Fatal(err)
+		}
+		out[method] = cents
+	}
+	if err := rows.Err(); err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+// falseMoney finds payments recorded since the tills were read that the
+// customer didn't make, and refunds of anything but what this sale had
+// recorded by then (recorded, by tender). Netting to nothing doesn't excuse
+// them.
+func (s warnShop) falseMoney(payment, refund int64, recorded map[string]int64, truth basket) (wrong []string) {
+	s.t.Helper()
+	made := truth.split
+	if made == nil {
+		made = map[string]int64{truth.method: truth.total()}
+	}
+	for method, cents := range s.money(`SELECT method, SUM((amount * 100)::bigint)::bigint FROM invoice_payments WHERE workspace_id = $1 AND id > $2 GROUP BY 1`, payment) {
+		if cents > made[method] {
+			wrong = append(wrong, fmt.Sprintf("false payment: %d by %s recorded, %d made", cents, method, made[method]))
+		}
+	}
+	for method, cents := range s.money(`SELECT t.method, SUM(t.amount_cents)::bigint FROM sale_reversal_tenders t JOIN sale_reversals r ON r.id = t.reversal_id
+		JOIN orders o ON o.id = r.order_id WHERE o.workspace_id = $1 AND r.id > $2 GROUP BY 1`, refund) {
+		if cents > recorded[method] {
+			wrong = append(wrong, fmt.Sprintf("false refund: %d by %s, of %d recorded", cents, method, recorded[method]))
+		}
+	}
+	return wrong
+}
+
 func since(before, after map[string]int64) map[string]int64 {
 	out := map[string]int64{}
 	for k, v := range after {
@@ -261,7 +329,7 @@ var warnActions = regexp.MustCompile(`mark the order fulfilled|cancel the order|
 	`ring up what is missing from ORD-\d+ as a new sale|ring up what the customer is taking as it was really paid|ring it up (?:again as it was really paid|as a new sale)`)
 
 // What it says besides: facts, and things to look at.
-var warnFacts = regexp.MustCompile(`^(Recorded as .*|\$[\d.]+ of \$[\d.]+ is recorded as paid\.|Don’t ring it up again\.|Check the amount you took against .*|If the customer paid twice, give the second payment back\.)$`)
+var warnFacts = regexp.MustCompile(`^(Recorded as .*|\$[\d.]+ of \$[\d.]+ is recorded as paid\.|Don’t ring it up again\.|Check the amount you took against .*|If the customer paid twice, give the second payment back\.|This only corrects the record\. Give money back only if you really took it that way\.)$`)
 
 // follow does what the sentences say, to the letter, as viewer c who reads
 // them on the receipt at. recorded is what the order still holds, taking what
@@ -512,6 +580,7 @@ func TestReceiptWarningActions(t *testing.T) {
 					shop, control := shop, control
 					shop.t, control.t = t, t
 					before, k := shop.sums(), shop.key()
+					_, _, held := shop.tills()
 					state.make(shop, k)
 					order := shop.order(k)
 					at := receipt(order) + "?again=check"
@@ -524,9 +593,16 @@ func TestReceiptWarningActions(t *testing.T) {
 					}
 					fmt.Fprintf(&table, "| %s | %s | %s | %s | %s | %s |\n", state.name, diff.name, viewer, code.ReplaceAllString(title, "ORD-x"),
 						code.ReplaceAllString(strings.Join(text, " "), "ORD-x"), regexp.MustCompile(`\?id=\d+`).ReplaceAllString(href, ""))
-					if state.name == "fulfilled, invoice voided" {
-						// The app has no way to put this right, and says so.
-						if all := strings.Join(text, " "); !strings.Contains(all, "Send feedback") || warnActions.MatchString(all) {
+					if state.name == "fulfilled, invoice voided" || state.left != "" && strings.HasPrefix(state.name, "fulfilled") &&
+						(diff.name == "fewer items" || diff.name == "other items" || diff.name == "a discount added") {
+						// The app has no way to put this right, and says so. What
+						// is missing can still be rung up, but nothing false.
+						all := strings.Join(text, " ")
+						rest := regexp.MustCompile(`Ring up what is missing from ORD-\d+ as a new sale\.`).ReplaceAllString(all, "")
+						if state.name != "fulfilled, invoice voided" && ((rest != all) != (diff.name == "other items") || !strings.Contains(all, "Don’t record any payment you didn’t take.")) {
+							t.Errorf("says %q", all)
+						}
+						if rest = strings.Replace(rest, "Create its invoice and record on it only what", "", 1); !strings.Contains(all, "Send feedback") || warnActions.MatchString(strings.ToLower(rest)) {
 							t.Errorf("says %q", all)
 						}
 						return
@@ -539,6 +615,7 @@ func TestReceiptWarningActions(t *testing.T) {
 						// What was paid before was really paid, by card.
 						truth.split = map[string]int64{"card": state.paid, truth.method: truth.total() - state.paid}
 					}
+					payment, refund, now := shop.tills()
 					for _, act := range shop.follow(c, order, at, href, text, state.left, truth) {
 						tried[act]++
 					}
@@ -546,7 +623,7 @@ func TestReceiptWarningActions(t *testing.T) {
 						t.Logf("%s %q", title, text)
 						return
 					}
-					for _, w := range judge(t, before, order, truth) {
+					for _, w := range append(judge(t, before, order, truth), shop.falseMoney(payment, refund, since(held, now), truth)...) {
 						t.Errorf("%s\nafter %q", w, text)
 					}
 				})
@@ -565,6 +642,22 @@ func TestReceiptWarningActions(t *testing.T) {
 		}
 	}
 
+	// Giving back what was advised ends the warning; giving it all back
+	// instead leaves the sale to be rung up (giveBack checks that for a void).
+	for _, kind := range []string{"void", "refund"} {
+		t.Run("fewer items, then a "+kind, func(t *testing.T) {
+			shop := shop
+			shop.t = t
+			k := shop.key()
+			o := charge(shop, k)
+			at := shop.sell(shop.owner, k, "charge", basket{items: "a", method: "card"})
+			after := shop.giveBack(shop.owner, at, o, kind, map[string]string{"refund": "b"}[kind], true)
+			if title, _, _ := readWarning(shop.owner.page(after)); (title == "") != (kind == "refund") {
+				t.Errorf("after the %s the receipt warns %q", kind, title)
+			}
+		})
+	}
+
 	// The judge itself: advice that is wrong, though the app accepts it.
 	for _, bad := range []struct {
 		name  string
@@ -576,14 +669,22 @@ func TestReceiptWarningActions(t *testing.T) {
 		{"a new sale for an unpaid order", func(s warnShop, k string) { save(s, k) }, "Ring it up as a new sale.", first, "stock of a"},
 		{"again without giving the charge back", func(s warnShop, k string) { charge(s, k) }, "Ring it up again as it was really paid.", basket{items: "ab", method: "cash"}, "money by card"},
 		{"a refund without the tick", func(s warnShop, k string) { charge(s, k) }, "Refund all of it below, then ring it up again as it was really paid.", basket{items: "ab", method: "cash"}, "stock of a"},
+		{"a payment nobody made, then voided", func(s warnShop, k string) { o, _ := billed(s, k); s.status(s.owner, o, "fulfilled") },
+			"Record the balance on its invoice and void it on its receipt, then ring up what the customer is taking as it was really paid.", basket{items: "a", method: "card"}, "false payment"},
 		{"items refunded without the tick", func(s warnShop, k string) { charge(s, k) }, "Refund what they are not taking below.", basket{items: "a", method: "card"}, "stock of b"},
 	} {
 		t.Run("wrong advice/"+bad.name, func(t *testing.T) {
 			before, k := shop.sums(), shop.key()
+			_, _, held := shop.tills()
 			bad.make(shop, k)
 			order := shop.order(k)
-			shop.follow(shop.owner, order, receipt(order), "", []string{bad.text}, "ab", bad.truth)
-			if wrong := strings.Join(judge(t, before, order, bad.truth), "; "); !strings.Contains(wrong, bad.wrong) {
+			payment, refund, now := shop.tills()
+			href := "/invoices?id=" // only what a wrong button would trip over
+			if strings.Contains(bad.text, "invoice") {
+				href += shop.invoice(order)
+			}
+			shop.follow(shop.owner, order, receipt(order), href, []string{bad.text}, "ab", bad.truth)
+			if wrong := strings.Join(append(judge(t, before, order, bad.truth), shop.falseMoney(payment, refund, since(held, now), bad.truth)...), "; "); !strings.Contains(wrong, bad.wrong) {
 				t.Errorf("following %q passes the books: %q", bad.text, wrong)
 			}
 		})
