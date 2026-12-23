@@ -215,7 +215,18 @@ func (h *ImportProductsHandler) showFile(w http.ResponseWriter, r *http.Request,
 
 func fillReview(v *render.ImportFileView, review services.ImportReview) {
 	v.Source, v.NeedsName, v.NoHeader = review.Source, review.NeedsName, review.Mapping.NoHeader
-	v.Ignored, v.Notes = review.Ignored, review.Notes
+	// These come from the file, so they can be of any number and length.
+	for n, name := range review.Ignored {
+		if n == 40 {
+			v.Ignored = append(v.Ignored, fmt.Sprintf("and %d more", len(review.Ignored)-n))
+			break
+		}
+		v.Ignored = append(v.Ignored, short(name, 60))
+	}
+	v.IgnoredCount = len(review.Ignored)
+	for _, n := range review.Notes {
+		v.Notes = append(v.Notes, short(n, 400))
+	}
 	v.Create, v.Skip, v.Errors, v.Units, v.Value = review.Create, review.Skip, review.Errors, review.Units, review.Value
 	var columns []render.ImportColumnChoice
 	for _, c := range review.Columns {
@@ -257,6 +268,14 @@ func fillReview(v *render.ImportFileView, review services.ImportReview) {
 	v.NotAdding = append(v.NotAdding, skipped[:min(len(skipped), importProblems-len(v.NotAdding))]...)
 	v.MoreAdding = v.Create - len(v.Adding)
 	v.MoreNotAdd = v.Skip + v.Errors - len(v.NotAdding)
+}
+
+// short cuts s to n characters.
+func short(s string, n int) string {
+	if r := []rune(s[:min(len(s), 4*n+4)]); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // rowsCSV downloads the rows that weren't added, with the reasons.

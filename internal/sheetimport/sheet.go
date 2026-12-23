@@ -32,6 +32,7 @@ const (
 	MaxRows    = 10_050
 	maxColumns = 200
 	maxText    = 16 << 20 // bytes of text in all cells together
+	maxFields  = 5000     // separators on one line of a CSV file
 )
 
 // Row is one non-blank row and the line (CSV) or row number (xlsx) it
@@ -92,8 +93,16 @@ func decodeText(src []byte) (string, error) {
 // readCSV parses text as CSV, choosing comma, semicolon or tab from what
 // the first lines use most.
 func readCSV(text string) ([]Row, error) {
+	comma := sniffDelimiter(text)
+	n := 1
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.Count(line, string(comma)) > maxFields {
+			return nil, unreadable("line %d has too many columns", n)
+		}
+		n++
+	}
 	r := csv.NewReader(strings.NewReader(text))
-	r.Comma = sniffDelimiter(text)
+	r.Comma = comma
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
 	r.TrimLeadingSpace = true
@@ -127,27 +136,35 @@ func readCSV(text string) ([]Row, error) {
 	return out, nil
 }
 
-// sniffDelimiter counts separators outside quotes on the first few lines.
+// sniffDelimiter picks the separator that the most of the first lines have
+// outside quotes, then the most frequent. Counting lines first keeps the
+// commas of "2,99" from winning over the semicolon between two columns.
 func sniffDelimiter(text string) rune {
-	counts := map[rune]int{}
-	lines, inQuote := 0, false
+	lines, total := map[rune]int{}, map[rune]int{}
+	onLine := map[rune]bool{}
+	n, inQuote := 0, false
 	for _, c := range text {
 		switch {
 		case c == '"':
 			inQuote = !inQuote
 		case inQuote:
 		case c == '\n':
-			lines++
+			n++
+			clear(onLine)
 		case c == ',' || c == ';' || c == '\t':
-			counts[c]++
+			total[c]++
+			if !onLine[c] {
+				onLine[c] = true
+				lines[c]++
+			}
 		}
-		if lines >= 10 {
+		if n >= 10 {
 			break
 		}
 	}
 	best := ','
 	for _, c := range []rune{';', '\t'} {
-		if counts[c] > counts[best] {
+		if lines[c] > lines[best] || lines[c] == lines[best] && total[c] > total[best] {
 			best = c
 		}
 	}
@@ -182,9 +199,6 @@ func add(rows []Row, r Row, size *int) ([]Row, error) {
 	if len(rows) >= MaxRows {
 		return nil, unreadable("it has more than 10,000 products. Split it into smaller files")
 	}
-	if len(r.Cells) > maxColumns {
-		r.Cells = r.Cells[:maxColumns]
-	}
 	for _, c := range r.Cells {
 		*size += len(c)
 	}
@@ -201,6 +215,7 @@ var cellCleaner = strings.NewReplacer("\u00a0", " ", "\x00", "")
 // tidy trims each cell, drops trailing empty cells and reports whether any
 // text is left.
 func tidy(rec []string) ([]string, bool) {
+	rec = rec[:min(len(rec), maxColumns)]
 	out := make([]string, len(rec))
 	last := -1
 	for i, c := range rec {

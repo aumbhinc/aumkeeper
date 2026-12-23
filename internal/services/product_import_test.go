@@ -72,7 +72,7 @@ func TestReadImportRecognisesAndRepairs(t *testing.T) {
 	}
 	for _, c := range []struct{ head, row, field, want string }{
 		{"Product_Name *,Sell Price (USD)", "Tea,$1,250.00", "price", "1"}, // unquoted: two cells
-		{"Product_Name *,Sell Price (USD)", `Tea,"$1,250.00"`, "price", "1,250.00"},
+		{"Product_Name *,Sell Price (USD)", `Tea,"$1,250.00"`, "price", "1250.00"},
 		{"name;price", "Tea;2,99", "price", "2.99"},
 		{"name\tprice", "Tea\tUSD 4.50", "price", "4.50"},
 		{"name,price", "Tea,Rs. 250", "price", "250"},
@@ -103,6 +103,82 @@ func TestReadImportRecognisesAndRepairs(t *testing.T) {
 	r, ok = reading(t, "Tea,3\nCoffee,4\n", ImportMapping{Custom: true, NoHeader: true, Columns: map[string]int{"name": 0, "price": 1, "sku": 99}})
 	if !ok || len(r.table.body) != 2 || r.cell(0, "name") != "Tea" || r.cell(1, "price") != "4" {
 		t.Fatalf("no header row: ok %v, %+v", ok, r.table)
+	}
+}
+
+// Every figure is read as meant or refused. None is quietly wrong.
+func TestImportFiguresAreRightOrRefused(t *testing.T) {
+	const refused = -1
+	for _, c := range []struct {
+		field, cells string // values one below the other, separated by |
+		want         []float64
+	}{
+		{"price", "1.250,00|2,99", []float64{1250, 2.99}},
+		{"price", "2,99|3,49|1.250|1,250|2.5", []float64{2.99, 3.49, 1250, refused, refused}},
+		{"price", "2.99|3.49|2,50|1,250.00|3.499", []float64{2.99, 3.49, 2.5, 1250, 3.5}},
+		{"price", "1,250,00|1,25,000|12,3456", []float64{refused, refused, refused}},
+		{"price", "$4|USD 4.50|Rs. 250|€2,50|US$3|.99", []float64{4, 4.5, 250, 2.5, 3, .99}},
+		{"price", "cs 24.00|ea 5.00|CR 5.00|5.00-|(5.00)|5%|1e3x|abc", []float64{refused, refused, refused, refused, refused, refused, refused, refused}},
+		{"cost", "#REF!|#N/A|#VALUE!", []float64{refused, refused, refused}},
+		{"stock", "12,00|1,5|2,50", []float64{12, refused, refused}},
+		{"stock", "1,200|1.000|12.0|#REF!|-4", []float64{1200, 1, 12, refused, 0}},
+		{"stock", "12,00|1.000", []float64{12, 1000}},
+	} {
+		src := "name\t" + c.field + "\n"
+		for n, v := range strings.Split(c.cells, "|") {
+			src += fmt.Sprintf("Product %d\t%s\n", n, v)
+		}
+		r, ok := reading(t, src, ImportMapping{})
+		if !ok {
+			t.Fatal("no name")
+		}
+		plan, err := NewProductService(&fakeProductRepo{}).planTable(context.Background(), 1, r.table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, row := range plan.Rows {
+			got := map[string]float64{"price": row.product.Price, "cost": row.product.Cost, "stock": float64(row.product.StockQuantity)}[c.field]
+			if row.Outcome == ImportError {
+				got = refused
+			}
+			if got != c.want[n] {
+				t.Errorf("%s %q in %q: got %v, want %v", c.field, strings.Split(c.cells, "|")[n], c.cells, got, c.want[n])
+			}
+		}
+	}
+}
+
+func TestImportHeadings(t *testing.T) {
+	for head, want := range map[string]map[string]int{
+		"Name,Cost (Case),Unit Cost":                                        {"cost": 2},
+		"Name,Cost [case of 24],Price (Case),Qty (cases)":                   {},
+		"Name,Pack Price,Box Qty":                                           {},
+		"Type,SKU,Name,In stock?,Stock,Sale price,Regular price,Categories": {"sku": 1, "stock": 4, "price": 6, "category": 7},
+	} {
+		n := strings.Count(head, ",") + 1
+		r, ok := reading(t, head+"\n"+strings.TrimSuffix(strings.Repeat("9,", n), ",")+"\n", ImportMapping{})
+		if !ok {
+			t.Fatalf("%s: no name", head)
+		}
+		for _, f := range []string{"price", "cost", "stock", "category", "sku"} {
+			got, has := r.mapping.Columns[f]
+			w, wants := want[f]
+			if has != wants || got != w {
+				t.Errorf("%s: %s is column %d (%v), want %d (%v)", head, f, got, has, w, wants)
+			}
+		}
+	}
+	// An empty column doesn't take the place of one with values.
+	if r, _ := reading(t, "Name,Price,Retail\nTea,,3\n", ImportMapping{}); r.cell(0, "price") != "3" {
+		t.Errorf("price = %q", r.cell(0, "price"))
+	}
+	// Several barcodes in one cell.
+	if r, _ := reading(t, "Name,UPC\nTea,012000001291 012000001307\n", ImportMapping{}); r.cell(0, "barcodes") != "012000001291\n012000001307" {
+		t.Errorf("barcodes = %q", r.cell(0, "barcodes"))
+	}
+	// One 11-digit code whose check digit happens to work is left alone.
+	if r, _ := reading(t, "Name,UPC\nTea,12000001291\n", ImportMapping{}); r.cell(0, "barcode") != "12000001291" {
+		t.Errorf("barcode = %q", r.cell(0, "barcode"))
 	}
 }
 
@@ -350,6 +426,87 @@ func TestProductImportContinuesAfterACrash(t *testing.T) {
 	}
 	if err := repo.SaveRows(ctx, dead, nil); !errors.Is(err, repository.ErrImportLeaseLost) {
 		t.Fatalf("the first machine can still write: %v", err)
+	}
+}
+
+// The database refuses to save partway, every time. What was added is on
+// record, and an undo finds all of it, recorded or not.
+func TestProductImportStopsAndUndoesInFull(t *testing.T) {
+	ctx, pool, ws, _ := importTestDB(t)
+	repos := repository.New(pool)
+	s := NewProductImports(repository.NewProductImportRepository(repos), NewProductService(repository.NewProductRepository(repos)))
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION full_disk() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF NEW.name = 'Product 30' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$;
+		CREATE TRIGGER full_disk BEFORE INSERT ON products FOR EACH ROW EXECUTE FUNCTION full_disk()`); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("name\n")
+	for n := range 50 {
+		fmt.Fprintf(&b, "Product %d\n", n)
+	}
+	i := startImport(t, ctx, s, ws, b.String())
+	for range 10 {
+		s.Work(ctx)
+		if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() - interval '1 second' WHERE lease_until IS NOT NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if i = getImport(t, ctx, s, ws, i.ID); i.Status != domain.ImportFailed || i.Created != 30 {
+		t.Fatalf("after repeated failures: %+v", i)
+	}
+	// As if the last rows had never been recorded.
+	if _, err := pool.Exec(ctx, `DELETE FROM product_import_rows WHERE position > 10`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Undo(ctx, ws, i.ID); err != nil {
+		t.Fatal(err)
+	}
+	work(t, ctx, s)
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM products WHERE workspace_id = $1`, ws).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if i = getImport(t, ctx, s, ws, i.ID); left != 0 || i.Status != domain.ImportUndone || i.Removed != 30 || i.Created != 30 {
+		t.Fatalf("%d products left, %+v", left, i)
+	}
+}
+
+// A file that takes its machine down each time doesn't keep other
+// businesses waiting, and is stopped.
+func TestProductImportThatCrashesDoesNotBlockOthers(t *testing.T) {
+	ctx, pool, ws, other := importTestDB(t)
+	repos := repository.New(pool)
+	repo := repository.NewProductImportRepository(repos)
+	s := NewProductImports(repo, NewProductService(repository.NewProductRepository(repos)))
+	bad := startImport(t, ctx, s, ws, "name\nTea\n")
+	good := startImport(t, ctx, s, other, "name\nTea\n")
+	die := func() int64 {
+		t.Helper()
+		if _, err := repo.GiveUp(ctx, maxImportAttempts); err != nil {
+			t.Fatal(err)
+		}
+		i, err := repo.Claim(ctx, "dies")
+		if errors.Is(err, repository.ErrNotFound) {
+			return 0
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE product_imports SET lease_until = NOW() - interval '1 second' WHERE id = $1`, i.ID); err != nil {
+			t.Fatal(err)
+		}
+		return i.ID
+	}
+	if first, second := die(), die(); first != bad.ID || second != good.ID {
+		t.Fatalf("turns went to %d and %d", first, second)
+	}
+	turns := 2
+	for ; turns < 50 && die() != 0; turns++ {
+	}
+	if turns != 2*maxImportAttempts || getImport(t, ctx, s, ws, bad.ID).Status != domain.ImportFailed {
+		t.Fatalf("%d turns, %+v", turns, getImport(t, ctx, s, ws, bad.ID))
 	}
 }
 

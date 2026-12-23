@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -256,7 +257,7 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		}
 		if parseErr == "" {
 			if v := cell("stock"); v != "" {
-				n, err := strconv.Atoi(strings.ReplaceAll(v, ",", ""))
+				n, err := strconv.Atoi(ungroup(v))
 				switch {
 				case err != nil || n < 0:
 					parseErr = "Opening stock must be a whole number, zero or more."
@@ -269,6 +270,9 @@ func (s *ProductService) planTable(ctx context.Context, workspaceID int, t impor
 		}
 		row.product = p
 
+		if parseErr == "" && t.byName && shortenedCode.MatchString(row.SKU) {
+			parseErr = "The spreadsheet shortened this SKU, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
+		}
 		if parseErr == "" && slices.ContainsFunc(codes, shortenedCode.MatchString) {
 			parseErr = "The spreadsheet shortened this barcode, so its last digits are lost. Format the column as a number with no decimals, save the file and upload it again."
 		}
@@ -399,12 +403,24 @@ func (s *ProductService) CommitImportOnce(ctx context.Context, workspaceID int, 
 	return res, nil
 }
 
+// grouped is a number with commas between its thousands.
+var grouped = regexp.MustCompile(`^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$`)
+
+// ungroup takes the commas out of a grouped number. Any other comma stays,
+// so that "12,00" is refused and not read as 1200 (#627).
+func ungroup(v string) string {
+	if grouped.MatchString(v) {
+		return strings.ReplaceAll(v, ",", "")
+	}
+	return v
+}
+
 // importMoney reads a price or cost such as "12.50" or "$1,250".
 func importMoney(v, label string) (float64, string) {
 	if v == "" {
 		return 0, ""
 	}
-	f, err := strconv.ParseFloat(strings.NewReplacer("$", "", ",", "").Replace(v), 64)
+	f, err := strconv.ParseFloat(ungroup(strings.TrimSpace(strings.TrimPrefix(v, "$"))), 64)
 	// ParseFloat also reads "NaN" and "Inf"; neither is an amount (#1285).
 	// Prices and costs are NUMERIC(12,2), so anything larger can't be saved.
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {

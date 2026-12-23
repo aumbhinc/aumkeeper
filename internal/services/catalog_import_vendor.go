@@ -418,7 +418,7 @@ func vendorStock(v string) string {
 // add up numbers large enough to overflow (#1285); the caller passes the
 // original text on and the row shows the usual opening stock error.
 func wholeQuantity(v string) (int, bool) {
-	v = strings.ReplaceAll(strings.TrimSpace(v), ",", "")
+	v = ungroup(strings.TrimSpace(v))
 	if n, err := strconv.Atoi(v); err == nil {
 		if n > MaxImportStock || n < -MaxImportStock {
 			return 0, false

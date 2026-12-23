@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,20 +30,24 @@ const (
 	importBatch       = 100 // rows added between saves of progress
 	undoBatch         = 200
 	maxImportAttempts = 5 // turns without progress before it stops
+	// A worker that hasn't saved progress for this long stops adding, well
+	// before its 2-minute lease ends and another takes over.
+	importStall = time.Minute
 )
+
+// readingFiles limits how many files this machine reads at once: a large
+// workbook takes seconds and tens of megabytes.
+var readingFiles = make(chan struct{}, 2)
 
 // ProductImports takes a product file from upload, through the owner's
 // check, to products added in the background (#627).
 type ProductImports struct {
 	repo     *repository.ProductImportRepository
 	products *ProductService
-	// reading limits how many files this machine reads at once: a large
-	// workbook takes seconds and tens of megabytes.
-	reading chan struct{}
 }
 
 func NewProductImports(repo *repository.ProductImportRepository, products *ProductService) *ProductImports {
-	return &ProductImports{repo: repo, products: products, reading: make(chan struct{}, 2)}
+	return &ProductImports{repo: repo, products: products}
 }
 
 // ImportReview is what the page shows before anything is added.
@@ -56,10 +62,10 @@ type ImportReview struct {
 	Value float64 // at cost
 }
 
-func (s *ProductImports) readSlot(ctx context.Context) (func(), error) {
+func readSlot(ctx context.Context) (func(), error) {
 	select {
-	case s.reading <- struct{}{}:
-		return func() { <-s.reading }, nil
+	case readingFiles <- struct{}{}:
+		return func() { <-readingFiles }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -74,7 +80,7 @@ func (s *ProductImports) Upload(ctx context.Context, workspaceID int, by domain.
 	if len(src) > MaxUploadBytes {
 		return 0, fmt.Errorf("%w: the file is larger than 10 MB", ErrImportFile)
 	}
-	done, err := s.readSlot(ctx)
+	done, err := readSlot(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -135,7 +141,7 @@ func (s *ProductImports) Problems(ctx context.Context, workspaceID int, id int64
 
 // Review works out what a draft would do. It changes nothing.
 func (s *ProductImports) Review(ctx context.Context, i domain.ProductImport) (ImportReview, error) {
-	done, err := s.readSlot(ctx)
+	done, err := readSlot(ctx)
 	if err != nil {
 		return ImportReview{}, err
 	}
@@ -226,6 +232,11 @@ func (s *ProductImports) Run(ctx context.Context, every time.Duration) {
 // Work takes one waiting import as far as it goes. worked is false when
 // there was none.
 func (s *ProductImports) Work(ctx context.Context) (worked bool, err error) {
+	if n, err := s.repo.GiveUp(ctx, maxImportAttempts); err != nil {
+		return false, err
+	} else if n > 0 {
+		log.Printf("❌ product import: gave up on %d after %d attempts without progress", n, maxImportAttempts)
+	}
 	i, err := s.repo.Claim(ctx, rand.Text())
 	if errors.Is(err, repository.ErrNotFound) {
 		return false, nil
@@ -236,10 +247,8 @@ func (s *ProductImports) Work(ctx context.Context) (worked bool, err error) {
 	done := domain.ImportDone
 	if i.Status == domain.ImportUndoing {
 		done = domain.ImportUndone
-		err = s.undo(ctx, i)
-	} else {
-		err = s.add(ctx, &i)
 	}
+	err = s.turn(ctx, &i)
 	if err == nil {
 		return true, s.repo.Finish(ctx, i, done)
 	}
@@ -264,6 +273,20 @@ func (s *ProductImports) Work(ctx context.Context) (worked bool, err error) {
 	return true, errors.Join(err, s.repo.Release(end, i, time.Duration(i.Attempts)*10*time.Second))
 }
 
+// turn does a claimed import's work. A panic on one file is an error of that
+// import, not the end of the app for everyone.
+func (s *ProductImports) turn(ctx context.Context, i *domain.ProductImport) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v\n%s", p, debug.Stack())
+		}
+	}()
+	if i.Status == domain.ImportUndoing {
+		return s.undo(ctx, *i)
+	}
+	return s.add(ctx, i)
+}
+
 // add creates the import's products. Each row has its own one-time key, so
 // a row whose product was saved just before a crash is not added again.
 func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error {
@@ -278,6 +301,7 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 	if err != nil {
 		return err
 	}
+	saved := time.Now().Round(0) // wall clock: it also runs while a machine sleeps
 	for from := 0; from < len(plan.Rows); from += importBatch {
 		to := min(from+importBatch, len(plan.Rows))
 		var keys []string
@@ -298,8 +322,17 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 			if recorded[n] {
 				continue
 			}
+			if time.Now().Round(0).Sub(saved) > importStall {
+				return repository.ErrImportLeaseLost
+			}
 			row, err := s.addRow(ctx, *i, n, plan.Rows[n], made)
 			if err != nil {
+				// Keep what this batch did add on record.
+				if len(batch) > 0 {
+					if saveErr := s.repo.SaveRows(context.WithoutCancel(ctx), *i, batch); saveErr == nil {
+						i.Attempts = 1
+					}
+				}
 				return err
 			}
 			batch = append(batch, row)
@@ -307,13 +340,14 @@ func (s *ProductImports) add(ctx context.Context, i *domain.ProductImport) error
 		if err := s.repo.SaveRows(ctx, *i, batch); err != nil {
 			return err
 		}
+		saved = time.Now().Round(0)
 		i.Attempts = 1 // it moved on, so earlier failures no longer count
 	}
 	return nil
 }
 
 func importRowKey(id int64, position int) string {
-	return fmt.Sprintf("import-%d-%d", id, position)
+	return repository.ImportKeyPrefix(id) + strconv.Itoa(position)
 }
 
 func (s *ProductImports) addRow(ctx context.Context, i domain.ProductImport, position int, r ImportRow, made map[string]int) (domain.ProductImportRow, error) {

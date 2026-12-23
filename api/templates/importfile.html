@@ -73,7 +73,7 @@
       <label class="check"><input type="checkbox" name="noHeader" value="1"{{ if $v.NoHeader }} checked{{ end }}> The first row is a product, not headings</label>
       <div class="actions"><button class="btn {{ if $v.NeedsName }}btn-primary{{ else }}btn-secondary{{ end }}" type="submit">Update</button></div>
     </form>
-    {{ with $v.Ignored }}<p class="hint">Not used ({{ len . }}): {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
+    {{ with $v.Ignored }}<p class="hint">Not used ({{ $v.IgnoredCount }}): {{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}.</p>{{ end }}
   </section>
 
   {{ if $v.Adding }}
@@ -138,8 +138,9 @@
     {{ template "import_problems" $v.NotAdding }}
   </section>
   {{ end }}
-  {{ if $v.Created }}
+  {{ if or $v.Created (eq $v.Status "failed") }}
   <section aria-labelledby="undo-title">
+    {{ if $v.Removed }}<p role="alert">An undo stopped partway: {{ $v.Removed }} of these products are already removed. Undo again to finish.</p>{{ end }}
     <h2 id="undo-title">Wrong file or wrong columns?</h2>
     <details><summary>Undo this import</summary>
       <p>This deletes the products it added. Any that have since been sold, ordered, counted, edited or put online stay.</p>

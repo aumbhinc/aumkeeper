@@ -66,6 +66,7 @@ type ImportFileView struct {
 	Fields, MoreFields     []ImportFieldChoice
 	MoreOpen               bool
 	Ignored, Notes         []string
+	IgnoredCount           int
 	Create, Skip, Errors   int
 	Units                  int
 	Value                  float64

@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	maxXLSXPart   = 64 << 20 // bytes of any one XML part, uncompressed
-	maxXLSXSheets = 10       // worksheets looked at for one with text
+	maxXLSX       = 64 << 20  // bytes of XML read from one workbook, uncompressed
+	maxXLSXPiece  = 256 << 10 // bytes of one tag, or of the text between two
+	maxXLSXDepth  = 64        // tags inside each other
+	maxXLSXSheets = 10        // worksheets looked at for one with text
 )
 
 var errTooLarge = unreadable("the Excel file is too large. Remove columns you don't need or split it into smaller files")
@@ -28,20 +30,20 @@ func readXLSX(src []byte) ([]Row, error) {
 	if err != nil {
 		return nil, unreadable("the Excel file could not be opened. If it has a password, remove it and save again")
 	}
-	files := map[string]*zip.File{}
+	book := &workbookFile{files: map[string]*zip.File{}, left: maxXLSX}
 	for _, f := range zr.File {
-		files[strings.TrimPrefix(f.Name, "/")] = f
+		book.files[strings.TrimPrefix(f.Name, "/")] = f
 	}
-	sheets := sheetPaths(files)
+	sheets := book.sheetPaths()
 	if len(sheets) == 0 {
 		return nil, unreadable("the Excel file has no worksheet")
 	}
-	shared, err := sharedStrings(files["xl/sharedStrings.xml"])
+	shared, err := book.sharedStrings()
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range sheets[:min(len(sheets), maxXLSXSheets)] {
-		rows, err := readSheet(files[s], shared)
+		rows, err := book.readSheet(s, shared)
 		if err != nil {
 			return nil, err
 		}
@@ -52,8 +54,15 @@ func readXLSX(src []byte) ([]Row, error) {
 	return nil, unreadable("the Excel file has no rows")
 }
 
-func readSheet(f *zip.File, shared []string) ([]Row, error) {
-	d, done, err := openPart(f)
+// workbookFile is an open workbook. left is what may still be read from it,
+// all parts together, whatever sizes the file claims.
+type workbookFile struct {
+	files map[string]*zip.File
+	left  int64
+}
+
+func (w *workbookFile) readSheet(name string, shared []string) ([]Row, error) {
+	d, done, err := w.open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +74,7 @@ func readSheet(f *zip.File, shared []string) ([]Row, error) {
 		typ             string
 		text            strings.Builder
 		inValue         bool
-		phonetic        int
+		phonetic, depth int
 	)
 	for {
 		tok, err := d.Token()
@@ -74,6 +83,9 @@ func readSheet(f *zip.File, shared []string) ([]Row, error) {
 		}
 		if err != nil {
 			return nil, partError(err, "the Excel worksheet could not be read")
+		}
+		if depth = nesting(depth, tok); depth > maxXLSXDepth {
+			return nil, unreadable("the Excel worksheet could not be read")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -136,9 +148,7 @@ func cellText(typ, v string, shared []string) string {
 		return ""
 	case "b":
 		return map[string]string{"1": "TRUE", "0": "FALSE"}[v]
-	case "e": // #N/A, #REF!: no value
-		return ""
-	case "inlineStr", "str":
+	case "inlineStr", "str", "e": // "e" is an error such as #REF!
 		return v
 	}
 	return plainNumber(v)
@@ -146,7 +156,8 @@ func cellText(typ, v string, shared []string) string {
 
 // sheetPaths lists the workbook's worksheets in tab order, hidden ones
 // last, falling back to the usual name.
-func sheetPaths(files map[string]*zip.File) []string {
+func (w *workbookFile) sheetPaths() []string {
+	files := w.files
 	var book struct {
 		Sheets []struct {
 			ID    string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
@@ -160,7 +171,7 @@ func sheetPaths(files map[string]*zip.File) []string {
 		} `xml:"Relationship"`
 	}
 	var shown, hidden []string
-	if decodePart(files["xl/workbook.xml"], &book) == nil && decodePart(files["xl/_rels/workbook.xml.rels"], &rel) == nil {
+	if w.decode("xl/workbook.xml", &book) == nil && w.decode("xl/_rels/workbook.xml.rels", &rel) == nil {
 		target := map[string]string{}
 		for _, r := range rel.Items {
 			if strings.HasPrefix(r.Target, "/") {
@@ -190,18 +201,19 @@ func sheetPaths(files map[string]*zip.File) []string {
 
 // sharedStrings reads the workbook's text table, joining the runs of
 // rich-text entries and leaving out phonetic guides.
-func sharedStrings(f *zip.File) ([]string, error) {
-	if f == nil {
+func (w *workbookFile) sharedStrings() ([]string, error) {
+	const name = "xl/sharedStrings.xml"
+	if w.files[name] == nil {
 		return nil, nil
 	}
-	d, done, err := openPart(f)
+	d, done, err := w.open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
 	var out []string
 	var b strings.Builder
-	inText, phonetic, size := false, 0, 0
+	inText, phonetic, size, depth := false, 0, 0, 0
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -209,6 +221,9 @@ func sharedStrings(f *zip.File) ([]string, error) {
 		}
 		if err != nil {
 			return nil, partError(err, "the Excel text could not be read")
+		}
+		if depth = nesting(depth, tok); depth > maxXLSXDepth {
+			return nil, unreadable("the Excel text could not be read")
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -249,26 +264,61 @@ func attr(t xml.StartElement, name string) string {
 	return ""
 }
 
-// cappedReader fails once more than n bytes are read, whatever size the
-// file claims to be.
-type cappedReader struct {
-	r io.Reader
-	n int64
+func nesting(depth int, tok xml.Token) int {
+	switch tok.(type) {
+	case xml.StartElement:
+		return depth + 1
+	case xml.EndElement:
+		return depth - 1
+	}
+	return depth
 }
 
-func (c *cappedReader) Read(p []byte) (int, error) {
-	if c.n <= 0 {
+// guard passes XML on to the decoder, which holds a whole tag or text in
+// memory and has no limits of its own. It stops at a piece that is too long,
+// at the workbook's total, and at comments, CDATA and document types, which
+// Excel files don't have and which can be of any length.
+type guard struct {
+	r           io.Reader
+	left        *int64
+	piece       int
+	last        byte
+	instruction bool // inside <? ... ?>
+}
+
+func (g *guard) Read(p []byte) (int, error) {
+	if *g.left <= 0 {
 		return 0, errTooLarge
 	}
-	if int64(len(p)) > c.n {
-		p = p[:c.n]
+	if int64(len(p)) > *g.left {
+		p = p[:*g.left]
 	}
-	n, err := c.r.Read(p)
-	c.n -= int64(n)
+	n, err := g.r.Read(p)
+	*g.left -= int64(n)
+	for _, c := range p[:n] {
+		g.piece++
+		switch {
+		case g.last == '<' && c == '!' && !g.instruction:
+			return 0, unreadable("the Excel file holds something unexpected. Open it in Excel, save it again and upload the new file")
+		case g.last == '<' && c == '?':
+			g.instruction = true
+		case g.instruction:
+			if g.last == '?' && c == '>' {
+				g.instruction, g.piece = false, 0
+			}
+		case c == '<' || c == '>':
+			g.piece = 0
+		}
+		g.last = c
+		if g.piece > maxXLSXPiece {
+			return 0, errTooLarge
+		}
+	}
 	return n, err
 }
 
-func openPart(f *zip.File) (*xml.Decoder, func(), error) {
+func (w *workbookFile) open(name string) (*xml.Decoder, func(), error) {
+	f := w.files[name]
 	if f == nil {
 		return nil, nil, unreadable("the Excel file is incomplete")
 	}
@@ -276,11 +326,16 @@ func openPart(f *zip.File) (*xml.Decoder, func(), error) {
 	if err != nil {
 		return nil, nil, unreadable("the Excel file could not be opened")
 	}
-	return xml.NewDecoder(&cappedReader{rc, maxXLSXPart}), func() { rc.Close() }, nil
+	return xml.NewDecoder(&guard{r: rc, left: &w.left}), func() { rc.Close() }, nil
 }
 
-func decodePart(f *zip.File, v any) error {
-	d, done, err := openPart(f)
+// decode reads a small part whole.
+func (w *workbookFile) decode(name string, v any) error {
+	f := w.files[name]
+	if f == nil || f.UncompressedSize64 > 1<<20 {
+		return errTooLarge
+	}
+	d, done, err := w.open(name)
 	if err != nil {
 		return err
 	}

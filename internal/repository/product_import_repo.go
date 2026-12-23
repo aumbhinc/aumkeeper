@@ -69,10 +69,11 @@ func (r *ProductImportRepository) Add(ctx context.Context, i domain.ProductImpor
 	return id, tx.Commit(ctx)
 }
 
-// Get returns one import with its stored file, or ErrNotFound.
+// Get returns one import, or ErrNotFound. Only a draft comes with its stored
+// file: the progress page asks every few seconds.
 func (r *ProductImportRepository) Get(ctx context.Context, workspaceID int, id int64) (domain.ProductImport, error) {
 	var i domain.ProductImport
-	err := r.repos.DB.QueryRow(ctx, `SELECT `+importColumns+`, file FROM product_imports WHERE workspace_id = $1 AND id = $2`,
+	err := r.repos.DB.QueryRow(ctx, `SELECT `+importColumns+`, CASE WHEN status = 'draft' THEN file END FROM product_imports WHERE workspace_id = $1 AND id = $2`,
 		workspaceID, id).Scan(append(importDest(&i), &i.File)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
@@ -161,6 +162,20 @@ func (r *ProductImportRepository) Rows(ctx context.Context, workspaceID int, id 
 	return out, rows.Err()
 }
 
+// GiveUp stops imports whose workers ended max times in a row without
+// saving any progress or saying why, as when a file crashes the app. An undo
+// goes back to finished, so it can be asked for again.
+func (r *ProductImportRepository) GiveUp(ctx context.Context, max int) (int64, error) {
+	tag, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET status = CASE status WHEN 'undoing' THEN 'done' ELSE 'failed' END,
+			lease_token = '', lease_until = NULL, finished_at = NOW()
+		WHERE status IN ('running', 'undoing') AND attempts >= $1 AND lease_until < NOW()`, max)
+	if err != nil {
+		return 0, fmt.Errorf("give up imports: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Claim gives this worker an import to work on: one that is waiting, or one
 // whose worker stopped. ErrNotFound when there is none.
 func (r *ProductImportRepository) Claim(ctx context.Context, token string) (domain.ProductImport, error) {
@@ -171,7 +186,7 @@ func (r *ProductImportRepository) Claim(ctx context.Context, token string) (doma
 		WHERE id = (
 			SELECT id FROM product_imports
 			WHERE status IN ('queued', 'running', 'undoing') AND (lease_until IS NULL OR lease_until < NOW())
-			ORDER BY started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY attempts, started_at NULLS LAST, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+importColumns+`, file`, token).Scan(append(importDest(&i), &i.File)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ErrNotFound
@@ -285,9 +300,14 @@ const untouched = `(p.updated_at = p.created_at AND NOT p.online_published
 	AND NOT EXISTS (SELECT 1 FROM service_inquiries q WHERE q.product_id = p.id)
 	AND NOT EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = p.id AND m.reason <> 'opening'))`
 
+// ImportKeyPrefix starts the one-time key of every product of an import.
+func ImportKeyPrefix(id int64) string { return fmt.Sprintf("import-%d-", id) }
+
 // UndoBatch deletes up to limit products that the import added and nobody
 // has used or changed since, and returns how many. A product that was sold,
-// ordered, counted, edited, put online or given a picture stays.
+// ordered, counted, edited, put online or given a picture stays. Products
+// are found by their one-time key, so one saved just before a crash, with no
+// row recorded, is not missed; created is corrected to match.
 func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.ProductImport, limit int) (int, error) {
 	tx, err := r.repos.DB.Begin(ctx)
 	if err != nil {
@@ -297,9 +317,9 @@ func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.Produc
 	// Lock the products, then check them again: a sale or edit at the same
 	// moment either waits and finds no product, or is seen by the delete.
 	rows, err := tx.Query(ctx, `
-		SELECT p.id FROM products p JOIN product_import_rows x ON x.product_id = p.id
-		WHERE x.import_id = $1 AND x.outcome = 'created' AND p.workspace_id = $2 AND `+untouched+`
-		ORDER BY p.id LIMIT $3 FOR UPDATE OF p`, i.ID, i.WorkspaceID, limit)
+		SELECT p.id FROM products p
+		WHERE p.workspace_id = $1 AND starts_with(p.request_key, $2) AND `+untouched+`
+		ORDER BY p.id LIMIT $3 FOR UPDATE`, i.WorkspaceID, ImportKeyPrefix(i.ID), limit)
 	if err != nil {
 		return 0, fmt.Errorf("lock imported products: %w", err)
 	}
@@ -313,8 +333,10 @@ func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.Produc
 	}
 	n := int(tag.RowsAffected())
 	tag, err = tx.Exec(ctx, `
-		UPDATE product_imports SET removed = removed + $3, attempts = 1, lease_until = NOW() + interval '`+importLease+`'
-		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, n)
+		UPDATE product_imports SET removed = removed + $3,
+			created = removed + $3 + (SELECT count(*) FROM products p WHERE p.workspace_id = $4 AND starts_with(p.request_key, $5)),
+			attempts = 1, lease_until = NOW() + interval '`+importLease+`'
+		WHERE id = $1 AND lease_token = $2 AND status = 'undoing'`, i.ID, i.LeaseToken, n, i.WorkspaceID, ImportKeyPrefix(i.ID))
 	if err != nil {
 		return 0, fmt.Errorf("save undo progress: %w", err)
 	}

@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -53,7 +53,7 @@ func TestReadWorkbook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := show(rows), `3:["Name" "" "Price"] 4:["Green tea" "123456789012" "12.5"]`; got != want {
+	if got, want := show(rows), `3:["Name" "" "Price"] 4:["Green tea" "123456789012" "12.5" "#N/A"]`; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
@@ -70,6 +70,10 @@ func TestReadRefusesWorkbookBombs(t *testing.T) {
 			"xl/sharedStrings.xml":     "<sst>" + strings.Repeat("<si><t>"+long+"</t></si>", 40) + "</sst>",
 			"xl/worksheets/sheet1.xml": "<worksheet/>",
 		},
+		"deep nesting":  {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat("<a>", 1000)},
+		"one long tag":  {"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a="" `, 60_000) + "/></sheetData></worksheet>"},
+		"long comment":  {"xl/worksheets/sheet1.xml": "<worksheet><!--" + strings.Repeat("<>", 1000) + "--></worksheet>"},
+		"document type": {"xl/worksheets/sheet1.xml": "<!DOCTYPE a [<!ENTITY b 'c'>]><worksheet/>"},
 		"too many rows": {"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat(`<row><c><v>1</v></c></row>`, MaxRows+1) + "</sheetData></worksheet>"},
 	} {
 		if _, err := Read(workbook(t, parts)); !errors.Is(err, ErrUnreadable) {
@@ -85,8 +89,20 @@ func TestReadUTF16(t *testing.T) {
 	}
 }
 
-func TestCappedReader(t *testing.T) {
-	if _, err := io.ReadAll(&cappedReader{strings.NewReader("12345"), 4}); !errors.Is(err, ErrUnreadable) {
-		t.Fatalf("read past the limit: %v", err)
+// The decoder keeps every open tag and every attribute, so a file of a few
+// kilobytes could take gigabytes.
+func TestReadHostileFilesStaySmall(t *testing.T) {
+	for name, src := range map[string][]byte{
+		"nested tags": workbook(t, map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + strings.Repeat("<a>", 5<<20)}),
+		"attributes":  workbook(t, map[string]string{"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row " + strings.Repeat(`a="" `, 3<<20) + "/>"}),
+		"commas":      []byte("name\n" + strings.Repeat(",", 10<<20)),
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Read(src)
+		runtime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; !errors.Is(err, ErrUnreadable) || mb > 60 {
+			t.Errorf("%s: allocated %d MB, %v", name, mb, err)
+		}
 	}
 }

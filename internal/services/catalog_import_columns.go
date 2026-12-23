@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,18 +43,18 @@ var ImportFields = []ImportField{
 }
 
 // importHeadings are the column headings recognised for each field, as
-// NormalizeHeader writes them. Case cost and case price are left out on
-// purpose: AumKeeper keeps the cost and price of one unit.
-var importHeadings = func() map[string]string {
-	out := map[string]string{}
+// NormalizeHeader writes them, the surest first. Case cost and case price
+// are left out on purpose: AumKeeper keeps the cost and price of one unit.
+var importHeadings = func() map[string]importHeading {
+	out := map[string]importHeading{}
 	for field, names := range map[string]string{
 		"name":           "name|product name|product|item name|item|product title|title|item title|product description|item description|menu item|article",
 		"barcode":        "barcode|bar code|barcodes|upc|upc code|upc number|upc ean|ean|ean code|ean13|gtin|scan code|scancode|plu upc|upc plu|upc barcode|barcode number|product barcode|item barcode|primary barcode|primary upc",
 		"sku":            "sku|sku number|item number|item no|item code|item id|product code|product number|product id|stock code|plu|plu code|plu number|code|style number|internal id",
-		"price":          "price|selling price|retail price|sell price|sale price|unit price|retail|unit retail|price 1|regular price|reg price|current price|store price|default price|msrp|list price|price each|online price",
+		"price":          "price|selling price|retail price|sell price|regular price|unit price|retail|unit retail|price 1|reg price|current price|store price|default price|price each|list price|msrp|online price|sale price",
 		"cost":           "cost|unit cost|cost price|purchase price|buy price|buying price|average cost|avg cost|average unit cost|last cost|cost per item|cost each|cost per unit|wholesale cost|default unit cost|supply price|item cost",
 		"stock":          "stock|opening stock|quantity|qty|on hand|qty on hand|quantity on hand|in stock|current stock|stock on hand|stock quantity|stock qty|stock level|inventory|inventory quantity|qoh|oh|qty in stock|quantity in stock|units on hand|current quantity|available|count",
-		"category":       "category|categories|department|dept|department name|dept name|category name|product category|product type|type|group|product group|class",
+		"category":       "category|category name|product category|categories|department|department name|dept|dept name|product group|group|product type|class|type",
 		"supplier":       "supplier|supplier name|vendor|vendor name|primary vendor|primary supplier|default vendor|distributor|preferred vendor",
 		"brand":          "brand|brand name",
 		"description":    "description|long description|details|notes",
@@ -64,12 +65,33 @@ var importHeadings = func() map[string]string {
 		"part":           "part number|part no|mpn|manufacturer part number|mfr part number",
 		"specifications": "specifications|specs|attributes",
 	} {
-		for _, n := range strings.Split(names, "|") {
-			out[n] = field
+		for rank, n := range strings.Split(names, "|") {
+			out[n] = importHeading{field, rank}
 		}
 	}
 	return out
 }()
+
+type importHeading struct {
+	field string
+	rank  int
+}
+
+// perCase marks a heading about a case or pack, not one unit.
+var perCase = regexp.MustCompile(`(?i)\b(?:cases?|cs|cartons?|ctn|packs?|box|boxes|pallets?)\b`)
+
+// headingOf is what a heading names, or "" when it isn't recognised. "In
+// stock?" is a yes or no, not a count.
+func headingOf(h string) importHeading {
+	x := importHeadings[sheetimport.NormalizeHeader(h)]
+	switch x.field {
+	case "price", "cost", "stock", "barcode":
+		if perCase.MatchString(h) || strings.HasSuffix(strings.TrimSpace(h), "?") {
+			return importHeading{}
+		}
+	}
+	return x
+}
 
 // ImportMapping is how an owner's file is read. The zero value recognises
 // the columns.
@@ -144,12 +166,12 @@ func readImport(rows []sheetimport.Row, m ImportMapping) (out importReading, ok 
 	if _, named := cols["name"]; !named {
 		return out, false
 	}
-	t := importTable{cols: map[string]int{}}
+	t := importTable{cols: map[string]int{"barcodes": len(ImportFields)}}
 	for i, f := range ImportFields {
 		t.cols[f.Key] = i
 	}
 	for _, r := range body {
-		rec := make([]string, len(ImportFields))
+		rec := make([]string, len(ImportFields)+1)
 		for i, f := range ImportFields {
 			if c, mapped := cols[f.Key]; mapped && c < len(r.Cells) {
 				rec[i] = r.Cells[c]
@@ -180,7 +202,7 @@ func headerRow(rows []sheetimport.Row) int {
 			if c != "" {
 				filled++
 			}
-			if f := importHeadings[sheetimport.NormalizeHeader(c)]; f != "" {
+			if f := headingOf(c).field; f != "" {
 				found[f] = true
 			}
 		}
@@ -231,15 +253,21 @@ func columnLetters(i int) string {
 	return s
 }
 
-// guessColumns matches headings to fields. The first column wins when two
-// have the same meaning.
+// guessColumns matches headings to fields. When two columns could be the
+// same detail, one with values comes before an empty one, then the surer
+// heading, then the first.
 func guessColumns(names []string, body []sheetimport.Row) map[string]int {
-	cols := map[string]int{}
+	cols, ranks := map[string]int{}, map[string]int{}
 	for i, n := range names {
-		if f := importHeadings[sheetimport.NormalizeHeader(n)]; f != "" {
-			if _, taken := cols[f]; !taken {
-				cols[f] = i
-			}
+		h := headingOf(n)
+		if h.field == "" {
+			continue
+		}
+		if !slices.ContainsFunc(body, func(r sheetimport.Row) bool { return i < len(r.Cells) && r.Cells[i] != "" }) {
+			h.rank += 1000
+		}
+		if best, taken := ranks[h.field]; !taken || h.rank < best {
+			cols[h.field], ranks[h.field] = i, h.rank
 		}
 	}
 	// Registers often put the product's name under "Description", next to
@@ -279,11 +307,15 @@ func allDigits(s string) bool {
 }
 
 var (
-	// currencyMark is a currency before an amount: "$", "USD " or "Rs. ".
-	currencyMark = regexp.MustCompile(`^(?:[A-Za-z]{2,3}\.?\s*\$?|[$€£₹])\s*(\.?\d)`)
-	// decimalComma is an amount such as "2,99". A comma that groups
-	// thousands is always followed by three digits.
+	// currencyMark is a currency before an amount. Other letters are left
+	// alone, so "ea 5.00" and "cs 24.00" are refused, not guessed.
+	currencyMark = regexp.MustCompile(`^(?i:US\s?\$|CA\s?\$|USD|CAD|NPR|INR|EUR|GBP|AUD|Rs\.?|[$€£₹])\s*(\.?\d)`)
+	// Amounts written with a decimal comma: "2,99" and "1.250,00". A comma
+	// or dot that groups thousands is always followed by three digits.
 	decimalComma = regexp.MustCompile(`^\d+,\d{1,2}$`)
+	dotGrouped   = regexp.MustCompile(`^\d{1,3}(?:\.\d{3})+(?:,\d{1,4})?$`)
+	decimalDot   = regexp.MustCompile(`\.\d{1,2}$`)
+	sheetError   = regexp.MustCompile(`^#(?:REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)$`)
 	// shortenedCode is a long number as Excel writes it in a narrow CSV column.
 	shortenedCode = regexp.MustCompile(`^\d(?:\.\d+)?[eE]\+\d+$`)
 	blankCell     = map[string]bool{"-": true, "--": true, "n/a": true, "na": true, "none": true, "null": true}
@@ -310,24 +342,68 @@ func (t *importTable) tidyValues() {
 			t.notes = append(t.notes, fmt.Sprintf("%d %s", n, plural(n, one, many)))
 		}
 	}
-	amount := func(v string) string {
-		if blankCell[strings.ToLower(v)] {
-			return ""
+	for f := range t.cols {
+		switch f {
+		case "price", "cost", "stock": // refused below, never read as zero
+		default:
+			edit(f, func(v string) string {
+				if sheetError.MatchString(v) {
+					return ""
+				}
+				return v
+			})
 		}
-		v = currencyMark.ReplaceAllString(v, "$1")
-		if decimalComma.MatchString(v) {
-			v = strings.Replace(v, ",", ".", 1)
-		}
-		return v
 	}
-	edit("price", amount)
-	edit("cost", amount)
+	// number writes a figure as "1250.00", or returns it as it is when it
+	// can only be guessed at, which refuses the row.
+	number := func(field string) {
+		commas, dots := 0, 0 // which mark the column uses for decimals
+		edit(field, func(v string) string {
+			v = currencyMark.ReplaceAllString(v, "$1")
+			switch {
+			case decimalComma.MatchString(v) || dotGrouped.MatchString(v) && strings.Contains(v, ","):
+				commas++
+			case decimalDot.MatchString(v):
+				dots++
+			}
+			return v
+		})
+		edit(field, func(v string) string {
+			switch {
+			case blankCell[strings.ToLower(v)]:
+				return ""
+			case decimalComma.MatchString(v), dotGrouped.MatchString(v) && (commas > dots || strings.Contains(v, ",")):
+				return strings.Replace(strings.ReplaceAll(v, ".", ""), ",", ".", 1)
+			case commas > dots && strings.ContainsAny(v, ",."):
+				return v + " (unclear)" // "1,250" or "2.5" among "2,99"
+			}
+			return ungroup(v)
+		})
+	}
+	number("price")
+	number("cost")
+	number("stock")
+	count := func(field string, is func(string) bool) (n int) {
+		c, ok := t.cols[field]
+		if !ok {
+			return 0
+		}
+		for _, rec := range t.body {
+			if is(rec[c]) {
+				n++
+			}
+		}
+		return n
+	}
+	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
+	fine := func(v string) bool {
+		f, err := strconv.ParseFloat(v, 64)
+		return err == nil && math.Abs(f*100-math.Round(f*100)) > 1e-6
+	}
+	note(count("price", fine)+count("cost", fine), "price or cost has more than two decimals. It is rounded to the cent.", "prices or costs have more than two decimals. They are rounded to the cent.")
 
 	negative := 0
 	edit("stock", func(v string) string {
-		if blankCell[strings.ToLower(v)] {
-			return ""
-		}
 		n, whole := wholeQuantity(v)
 		switch {
 		case !whole:
@@ -356,6 +432,16 @@ func (t *importTable) tidyValues() {
 	})
 	note(spaced, "SKU has a space in it. The space becomes a hyphen.", "SKUs have a space in them. The space becomes a hyphen.")
 
+	// Several barcodes in one cell each become one of the product's.
+	if b, ok := t.cols["barcode"]; ok {
+		more := t.cols["barcodes"]
+		for _, rec := range t.body {
+			parts := strings.FieldsFunc(rec[b], func(r rune) bool { return strings.ContainsRune(" ,;|\n\t", r) })
+			if len(parts) > 1 && !slices.ContainsFunc(parts, func(p string) bool { return len(p) < 8 || !allDigits(p) }) {
+				rec[b], rec[more] = "", strings.Join(parts, "\n")
+			}
+		}
+	}
 	edit("barcode", func(v string) string {
 		// A printed barcode's groups of digits, and Excel's leading quote.
 		v = strings.TrimPrefix(v, "'")
@@ -391,7 +477,7 @@ func (t *importTable) tidyValues() {
 // restoreZeros puts back the zeros a spreadsheet drops from the front of a
 // barcode: most US barcodes start with one, and without it a scan doesn't
 // find the product. It is done only when the check digit then works for
-// nearly all the column's 10 and 11 digit codes, so that codes which are
+// nearly all of several 10 and 11 digit codes in the column, so that codes which are
 // really that long are left alone.
 func (t *importTable) restoreZeros(note func(int, string, string)) {
 	c, ok := t.cols["barcode"]
@@ -407,7 +493,8 @@ func (t *importTable) restoreZeros(note func(int, string, string)) {
 			}
 		}
 	}
-	if short == 0 || valid*10 < short*8 {
+	// One code in ten passes by chance, so a few codes prove nothing.
+	if short < 3 || short < 5 && valid < short || valid*10 < short*8 {
 		return
 	}
 	for _, rec := range t.body {
