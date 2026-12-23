@@ -298,8 +298,16 @@ func eventName(e string) string {
 	switch e {
 	case "incident":
 		return "robbery, theft, injury or threat"
-	case "fuel_delivery":
-		return "fuel delivery"
+	case "gas_smell":
+		return "smell of gas"
+	case "no_water":
+		return "no water, no hot water or sewage backup"
+	case "illness":
+		return "sick worker, or food made someone ill"
+	case "delivery":
+		return "dry or drinks delivery"
+	case "cold_delivery":
+		return "cold or frozen delivery"
 	case "equipment_failure":
 		return "broken equipment"
 	case "inspection_visit":

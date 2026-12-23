@@ -880,5 +880,16 @@ func (s *RoutineService) Events(ctx context.Context, acct domain.Account) ([]str
 	if acct.Workspace == nil {
 		return nil, ErrNoWorkspace
 	}
-	return s.repo.Events(ctx, acct.Workspace.ID)
+	have, err := s.repo.Events(ctx, acct.Workspace.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Emergencies first, as routines.Events lists them.
+	var out []string
+	for _, e := range routines.Events {
+		if slices.Contains(have, e) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
