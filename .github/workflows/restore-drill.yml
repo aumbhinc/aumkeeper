@@ -282,7 +282,7 @@ jobs:
             P="$1" Q="$2" D="$3" awk 'BEGIN {
               p = ENVIRON["P"]; q = ENVIRON["Q"]; d = ENVIRON["D"]
               if (p "" == d "" && q "" == d "") { print "same"; exit }
-              if (d == "" && p != "" && q != "") { print "FAIL"; exit }
+              if (p == "" && q == "" || d == "" && p != "" && q != "") { print "FAIL"; exit }
               p += 0; q += 0; d += 0
               if (p > q) { t = p; p = q; q = t }
               print (p <= d && d <= q) ? "between" : "FAIL"
@@ -340,7 +340,7 @@ jobs:
           # A list without the production database is no answer either.
           listed() {
             local out
-            out=$(timeout 60 flyctl apps list --json 2>/dev/null) || return 2
+            out=$(timeout -k 10 60 flyctl apps list --json 2>/dev/null) || return 2
             out=$(jq -r '.[] | (.Name // .name)' <<< "$out" 2>/dev/null) || return 2
             grep -qx "$SOURCE_APP" <<< "$out" || return 2
             grep -qx "$DRILL_APP" <<< "$out"
@@ -350,7 +350,7 @@ jobs:
           for i in $(seq 1 12); do
             # Asked for before looking: a copy made a moment ago may not be
             # listed yet. Every call has a limit, so a hang can't use up the job.
-            timeout 150 flyctl apps destroy aumkeeper-db-drill --yes > /dev/null 2>&1
+            timeout -k 10 150 flyctl apps destroy aumkeeper-db-drill --yes > /dev/null 2>&1
             listed; state=$?
             if [ "$state" = 1 ]; then gone=1; break; fi
             sleep "$pause"

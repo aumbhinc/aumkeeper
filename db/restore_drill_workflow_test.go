@@ -85,7 +85,7 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 	if !strings.Contains(wf, "\n    timeout-minutes: 120") || sum > 115 || strings.Count(wf, "\n        timeout-minutes: ") != 7 {
 		t.Errorf("the steps may take %d minutes of the job's 120", sum)
 	}
-	if !strings.Contains(step7, "timeout 60 flyctl apps list") || !strings.Contains(step7, "timeout 150 flyctl apps destroy") {
+	if !strings.Contains(step7, "timeout -k 10 60 flyctl apps list") || !strings.Contains(step7, "timeout -k 10 150 flyctl apps destroy") {
 		t.Error("a hanging call may not use up the time cleanup needs")
 	}
 
@@ -259,6 +259,7 @@ func TestRestoreDrillComparesWithoutPrinting(t *testing.T) {
 		"unbalanced ledger":            {big, big, strings.TrimSuffix(big, "0") + "4417", false},
 		"one of six businesses":        {small, small, v + "1|1|12|40|4|4|1003|1000|1|4|4|16|200300|0", false},
 		"three small invoices lost":    {small, small, v + "6|6|12|40|4|1|1000|1000|6|1|1|4|200000|0", false},
+		"zero where nothing was":       {empty, empty, v + "1|1|0|0|0|0|||1|0|0|0||", false},
 		"an empty ledger":              {small, small, v + "6|6|12|40|4|4|1003|1000|6|4|4|0||", false},
 		"only the ledger total blank":  {small, small, strings.TrimSuffix(small, "0"), false},
 		"an invoice line's value lost": {small, small, v + "6|6|12|40|4|4|998.50|1000|6|4|4|16|200300|0", false},
