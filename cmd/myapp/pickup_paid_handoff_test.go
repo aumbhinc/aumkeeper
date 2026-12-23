@@ -273,7 +273,7 @@ func TestPickupPaidHandoff(t *testing.T) {
 	third := place(1)
 	ready(third)
 	step(third, "collect", "unpaid", "1", "reason", "Paying on account")
-	if m := read(third); m.payments != 0 || m.stage != "collected" {
+	if m := read(third); m.invoices != 1 || m.journals != 1 || m.payments != 0 || m.paid != 0 || m.stage != "collected" {
 		t.Fatalf("unpaid handoff: %+v", m)
 	}
 }
