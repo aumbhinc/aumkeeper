@@ -49,12 +49,62 @@
     var form = document.querySelector("[data-go-photo]");
     if (!form) return;
     var input = form.querySelector("input[type=file]");
-    var send = function () { form.classList.add("is-busy"); };
+    var MAX_SIDE = 2000, SMALL = 1.5 * 1024 * 1024, WAIT_MS = 10000;
+    var TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+    // Shrink the photo before it is sent, as Add product does
+    // (partials/image_upload.html): the server refuses pictures over 5 MB or
+    // 8000 pixels, and a phone camera can take larger ones.
+    // Resolves to null when the photo should be sent as it is.
+    var shrink = function (file) {
+        return new Promise(function (resolve) {
+            if (file.type === "image/gif") return resolve(null);
+            var url = URL.createObjectURL(file), img = new Image();
+            var done = function (out) { URL.revokeObjectURL(url); resolve(out); };
+            setTimeout(function () { resolve(null); }, WAIT_MS);
+            img.onerror = function () { done(null); };
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+                    if (scale === 1 && TYPES.indexOf(file.type) >= 0 && file.size <= SMALL) return done(null);
+                    var c = document.createElement("canvas");
+                    c.width = Math.max(1, Math.round(w * scale));
+                    c.height = Math.max(1, Math.round(h * scale));
+                    var ctx = c.getContext("2d");
+                    ctx.fillStyle = "#fff";
+                    ctx.fillRect(0, 0, c.width, c.height);
+                    ctx.drawImage(img, 0, 0, c.width, c.height);
+                    c.toBlob(function (blob) {
+                        done(blob ? new File([blob], "photo.jpg", { type: "image/jpeg" }) : null);
+                    }, "image/jpeg", 0.85);
+                } catch (e) { done(null); }
+            };
+            img.src = url;
+        });
+    };
+    var sending = false;
+    var send = function () {
+        if (sending || !input.files || !input.files.length) return;
+        sending = true;
+        form.classList.add("is-busy");
+        shrink(input.files[0]).then(function (small) {
+            if (small) {
+                try {
+                    var dt = new DataTransfer();
+                    dt.items.add(small);
+                    input.files = dt.files;
+                } catch (e) { /* very old browser: send the original */ }
+            }
+            form.submit();
+        });
+    };
     // Taking the picture is the last tap: send it right away.
-    input.addEventListener("change", function () {
-        if (input.files && input.files.length) { send(); form.submit(); }
+    input.addEventListener("change", send);
+    form.addEventListener("submit", function (e) { e.preventDefault(); send(); });
+    // Coming back with the Back button can show the page as it was left.
+    window.addEventListener("pageshow", function (e) {
+        if (e.persisted) { sending = false; form.classList.remove("is-busy"); }
     });
-    form.addEventListener("submit", send);
 })();
 </script>
 </body>
