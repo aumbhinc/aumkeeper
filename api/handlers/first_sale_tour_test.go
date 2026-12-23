@@ -57,27 +57,63 @@ func TestFirstSaleTourView(t *testing.T) {
 	}
 }
 
+// #1328: the product from the onboarding photo has no stock, and the counter
+// refuses an out-of-stock product. Step 1 sends the owner to its stock form
+// instead of ticking and sending them to a sale they can't ring up.
+func TestFirstSaleTourStockStep(t *testing.T) {
+	unstocked := repository.FirstSaleTour{NewBusiness: true, HasProduct: true, StockProduct: 42}
+	v := firstSaleTourView(unstocked)
+	if v == nil {
+		t.Fatal("no view")
+	}
+	first := v.Steps[0]
+	if first.Done || first.Href != "/products/42#stock" || first.Label != stockFirstLabel {
+		t.Errorf("step 1 = %+v, want the stock form of product 42, not done", first)
+	}
+	if v.Done != 0 || v.Next != 0 || v.State != "active" {
+		t.Errorf("done=%d next=%d state=%q, want 0 0 active", v.Done, v.Next, v.State)
+	}
+
+	// Once a sale exists, selling the last unit doesn't undo step 1.
+	sold := unstocked
+	sold.Started, sold.HasSale = true, true
+	v = firstSaleTourView(sold)
+	if v == nil || !v.Steps[0].Done || v.Steps[0].Href != "/addproduct?next=order" || v.Done != 2 {
+		t.Fatalf("after a sale = %+v, want steps 1 and 2 done", v)
+	}
+	if _, ok := stockFirstHref(sold); ok {
+		t.Error("stock step offered after a sale")
+	}
+}
+
 // fakeTourDB answers the tour's read with fixed flags and counts writes.
 type fakeTourDB struct {
 	hasSale bool
 	execs   int
 }
 
-type fakeTourRow struct{ vals []bool }
+type fakeTourRow struct{ vals []any }
 
 func (r fakeTourRow) Scan(dest ...any) error {
 	if len(dest) != len(r.vals) {
 		return errors.New("unexpected column count")
 	}
 	for i, d := range dest {
-		*(d.(*bool)) = r.vals[i]
+		switch d := d.(type) {
+		case *bool:
+			*d = r.vals[i].(bool)
+		case *int:
+			*d = r.vals[i].(int)
+		default:
+			return errors.New("unexpected column type")
+		}
 	}
 	return nil
 }
 
 func (f *fakeTourDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	// started, skipped, product, sale, order, report seen, new business
-	return fakeTourRow{[]bool{true, false, true, f.hasSale, f.hasSale, false, true}}
+	// started, skipped, product, product to stock, sale, order, report seen, new business
+	return fakeTourRow{[]any{true, false, true, 0, f.hasSale, f.hasSale, false, true}}
 }
 
 func (f *fakeTourDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {

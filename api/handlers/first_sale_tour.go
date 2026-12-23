@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 
@@ -65,6 +66,22 @@ func (h *FirstSaleTourHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
+// The step that sends an owner to stock their product before the first sale.
+const (
+	stockFirstLabel = "Add stock for your product"
+	stockFirstHint  = "It shows as out of stock at the counter until you enter how many you have."
+)
+
+// stockFirstHref is the stock form of the product to stock before a first
+// sale: there are products for sale but none in stock, and no sale yet. A
+// business that has sold its last unit has passed this step.
+func stockFirstHref(t repository.FirstSaleTour) (string, bool) {
+	if t.StockProduct <= 0 || t.HasSale {
+		return "", false
+	}
+	return fmt.Sprintf("/products/%d#stock", t.StockProduct), true
+}
+
 // firstSaleTourView turns saved progress into what the owner sees. It is nil
 // when the tour should not appear: an older business that never used it.
 func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
@@ -74,9 +91,15 @@ func firstSaleTourView(t repository.FirstSaleTour) *render.FirstSaleTourView {
 		// alone. Step 2 itself still needs a completed sale.
 		return nil
 	}
+	first := render.SetupStep{Label: "Add your first product", Href: "/addproduct?next=order", Done: t.HasProduct,
+		Hint: "Add one thing you sell, with its price and how many you have."}
+	if href, ok := stockFirstHref(t); ok {
+		// The product from the onboarding photo has no stock, so the counter
+		// would show it as out of stock and refuse it (#1328).
+		first = render.SetupStep{Label: stockFirstLabel, Href: href, Hint: stockFirstHint}
+	}
 	steps := []render.SetupStep{
-		{Label: "Add your first product", Href: "/addproduct?next=order", Done: t.HasProduct,
-			Hint: "Add one thing you sell, with its price and how many you have."},
+		first,
 		{Label: "Ring up a sale", Href: "/addorder", Done: t.HasSale,
 			Hint: "Pick your product and place the sale, just like at the counter."},
 		{Label: "See your sale in your sales list", Done: t.HasSale && t.ReportSeen,
