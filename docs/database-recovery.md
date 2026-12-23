@@ -83,11 +83,18 @@ Not yet run against production snapshots. Step 3 creates a billed app holding **
 
 The workflow **Restore drill (manual)** (`.github/workflows/restore-drill.yml`) runs steps 1 to 4 and 7 above without anyone typing commands. It never runs steps 5 or 6. The founder sets it up and starts it:
 
-1. Create a Fly token that can read `aumkeeper-db` and create and destroy apps in its organization. Save it as the secret `FLY_RESTORE_DRILL_TOKEN` in a GitHub environment named `restore-drill`, and add yourself as a required reviewer on that environment. Create that environment by hand before the first run: if a run creates it, GitHub makes it with no protection rules.
-2. Run the workflow in **check** mode first. It is read-only: it lists the apps, the database volume and its recent snapshots, and runs the totals query on production. It creates nothing, so it proves the token and the ssh connection work at no cost.
-3. Run it in **full** mode with the confirm text `restore aumkeeper-db-drill`. It takes a fresh snapshot, records the production totals, restores the snapshot into `aumkeeper-db-drill`, runs the same totals there, compares them and destroys the copy. The job summary shows the snapshot age, the restore duration and whether each total matches.
+1. **Protect the token's place first.** GitHub, Settings, Environments, New environment, named exactly `restore-drill`:
+   - Required reviewers: yourself. "Prevent self-review" **off**, or nobody can approve your own run.
+   - "Allow administrators to bypass" **off**.
+   - Deployment branches: "Selected branches and tags", and add `main` only.
+2. **Make a short-lived token.** `fly tokens create org -o personal -x 4h -n restore-drill`, and copy the whole line, starting with `FlyV1`. A full run creates an app, so it needs an organization token. Such a token can manage every app in the organization, production included, which is why it lives for hours.
+3. In that environment, add it as the secret `FLY_RESTORE_DRILL_TOKEN`. Never put it in a chat, an issue or a file.
+4. Run the workflow from branch `main` in **check** mode, and approve it after confirming that it says `main`. It creates nothing. It proves the token and the connection work, and shows the latest snapshots. Agents never approve a run.
+5. With no deploy running, run it in **full** mode with the confirm text `restore aumkeeper-db-drill`, and approve again. It takes a fresh snapshot, restores it into the separate app `aumkeeper-db-drill`, compares the totals and destroys the copy. Don't cancel it. The backup is verified only if the run is green.
+6. **Whatever the run says, look at the app list** in the Fly dashboard. `aumkeeper-db-drill` must be gone. If it is there, delete that app only: it holds real customer data.
+7. Revoke the token (`fly tokens list -o personal`, then `fly tokens revoke <id>`, or the dashboard's Tokens page) and delete the GitHub secret.
 
-The repository is public, so its Actions logs and job summaries can be read by anyone. The workflow therefore prints no totals: each is shown as "same" or "differs" (#1041). A job summary must never print production data.
+The repository is public, so its Actions logs and job summaries can be read by anyone. The workflow therefore prints no totals: each is shown as "same", "close" (within 5 or 2%, for activity since the snapshot) or "FAIL" (#1041). It prints nothing that the database machine or `flyctl` says. A job summary must never print production data.
 
 It refuses to start if `aumkeeper-db-drill` already exists, prints no totals, keeps the new cluster's password out of the log, and destroys the copy even when an earlier step fails. If the summary says the drill app still exists, destroy it by hand at once: it holds real customer data. `TestRestoreDrillWorkflowStaysSafe` in `db/` fails if a later edit loosens any of these rules.
 

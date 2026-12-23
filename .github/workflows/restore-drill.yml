@@ -67,6 +67,9 @@ jobs:
       # Pinned: this job holds a Fly token that can create and destroy apps in the
       # organization. bbcd1a5 was master on 17 Dec 2026; update it on purpose.
       - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
+        with:
+          # Pinned too: this tool holds the token.
+          version: 0.5.41
 
       - name: Preflight
         id: preflight
@@ -127,33 +130,41 @@ jobs:
                  (SELECT sum(debit_cents) - sum(credit_cents) FROM accounting_lines) AS unbalanced_cents;
           SQL
           sql_b64=$(base64 -w0 "$RUNNER_TEMP/totals.sql")
+          # The password goes in PGPASSWORD, never in a URL or an argument, and
+          # nothing the database machine says is printed: psql's messages can
+          # quote what they were given. Problems come back as fixed words.
           cat > "$RUNNER_TEMP/remote.sh" <<REMOTE
-          set -eu
-          if [ -z "\${OPERATOR_PASSWORD:-}" ]; then
-            echo "OPERATOR_PASSWORD is not visible over ssh on this machine" >&2
-            exit 3
-          fi
-          base="postgres://postgres:\${OPERATOR_PASSWORD}@localhost:5433"
-          db=\$(psql "\$base/postgres" -XAtq -v ON_ERROR_STOP=1 -c "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres','repmgr')")
+          if [ -z "\${OPERATOR_PASSWORD:-}" ]; then echo DRILL_NO_PASSWORD; exit 0; fi
+          export PGPASSWORD="\$OPERATOR_PASSWORD" PGHOST=localhost PGPORT=5433 PGUSER=postgres PGCONNECT_TIMEOUT=10
+          export PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5s -c statement_timeout=60s'
+          db=\$(psql -d postgres -XAtq -v ON_ERROR_STOP=1 -c "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres','repmgr')" 2>/dev/null) || { echo DRILL_NO_LOGIN; exit 0; }
           n=\$(printf '%s\n' "\$db" | grep -c . || true)
-          if [ "\$n" != 1 ]; then echo "expected one app database, found \$n" >&2; exit 3; fi
-          echo $sql_b64 | base64 -d | PGOPTIONS='-c default_transaction_read_only=on' psql "\$base/\$db" -XAtq -F'|' -v ON_ERROR_STOP=1 -f -
+          if [ "\$n" != 1 ]; then echo DRILL_NOT_ONE_DATABASE; exit 0; fi
+          export PGDATABASE="\$db"
+          echo $sql_b64 | base64 -d | psql -XAtq -F'|' -v ON_ERROR_STOP=1 -f - 2>/dev/null || echo DRILL_QUERY_FAILED
           REMOTE
           cat > "$RUNNER_TEMP/totals.sh" <<'LOCAL'
           #!/usr/bin/env bash
           # Usage: totals.sh APP OUTFILE. Writes one line of counts and sums.
-          set -euo pipefail
+          set -uo pipefail
           app=$1 out=$2
           b64=$(base64 -w0 "$RUNNER_TEMP/remote.sh")
-          raw=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>"$RUNNER_TEMP/ssh.err" | tr -d '\r' | grep -E '^[0-9]{6,}[^|]*\|' | tail -1 || true)
-          # Accept only a migration version followed by ten numbers or blanks,
-          # so nothing but counts and sums can reach the log or the summary.
-          if ! printf '%s' "$raw" | grep -Eq '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){10}$'; then
-            echo "::error::Could not read totals from $app. ssh stderr (first lines, passwords removed):"
-            grep -viE 'password|postgres://' "$RUNNER_TEMP/ssh.err" | head -5 || true
-            exit 1
+          said=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>/dev/null | tr -d '\r')
+          # Accept only a migration version followed by ten numbers or blanks.
+          raw=$(grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){10}$' <<< "$said" | tail -1)
+          if [ -n "$raw" ]; then
+            printf '%s\n' "$raw" > "$out"
+            exit 0
           fi
-          printf '%s\n' "$raw" > "$out"
+          case "$said" in
+            (*DRILL_NO_PASSWORD*) why="OPERATOR_PASSWORD is not visible over ssh on that machine" ;;
+            (*DRILL_NO_LOGIN*) why="the database refused the login or is not up yet" ;;
+            (*DRILL_NOT_ONE_DATABASE*) why="the machine does not hold exactly one app database" ;;
+            (*DRILL_QUERY_FAILED*) why="the totals query failed or timed out" ;;
+            (*) why="the ssh session could not be opened (token, app or machine)" ;;
+          esac
+          echo "::error::Could not read totals from $app: $why."
+          exit 1
           LOCAL
           chmod +x "$RUNNER_TEMP/totals.sh"
 
@@ -210,7 +221,7 @@ jobs:
                 --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024 \
                 > "$RUNNER_TEMP/create.log" 2>&1; then
             echo "::error::Restore into $DRILL_APP failed. Output without secrets:"
-            grep -viE 'password|postgres://|connection string' "$RUNNER_TEMP/create.log" | tail -15 || true
+            grep -E '^Error' "$RUNNER_TEMP/create.log" | grep -viE 'password|postgres://|connection string' | tail -5 || true
             rm -f "$RUNNER_TEMP/create.log"
             exit 1
           fi
@@ -247,22 +258,39 @@ jobs:
             echo "| Total | Restored copy against production |"
             echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
-          i=0; differ=0
+          # The production totals are read a few minutes after the snapshot, so
+          # a little activity in between is normal. A total that is gone, or
+          # more than 2% and 5 away, is not.
+          verdict() {
+            P="$1" D="$2" awk 'BEGIN {
+              p = ENVIRON["P"]; d = ENVIRON["D"]
+              if (p == d) { print "same"; exit }
+              if (d == "" || p == "" || d + 0 == 0) { print "FAIL"; exit }
+              gap = p - d; if (gap < 0) gap = -gap
+              size = p + 0; if (size < 0) size = -size
+              print (gap <= 5 || gap <= size * 0.02) ? "close" : "FAIL"
+            }'
+          }
+          i=0; bad=0; close=0
           for n in $names; do
-            mark="same"
-            if [ "${p[$i]:-}" != "${d[$i]:-}" ]; then mark="differs"; differ=$((differ+1)); fi
+            mark=$(verdict "${p[$i]:-}" "${d[$i]:-}")
+            # These two have no room for activity.
+            if [ "$n" = migration ] && [ "${p[$i]:-}" != "${d[$i]:-}" ]; then mark=FAIL; fi
+            if [ "$n" = unbalanced_cents ]; then
+              case "${d[$i]:-}" in ("" | 0) mark="balanced" ;; (*) mark=FAIL ;; esac
+            fi
+            case "$mark" in (FAIL) bad=$((bad+1)) ;; (close) close=$((close+1)) ;; esac
             echo "| $n | $mark |" >> "$GITHUB_STEP_SUMMARY"
             i=$((i+1))
           done
-          fail=0
-          if [ "${p[0]}" != "${d[0]}" ]; then
-            echo "::error::Migration version differs between production and the copy."; fail=1
+          if [ "$close" -gt 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "*close*: differs by no more than 5 or 2%, as activity since the snapshot would." >> "$GITHUB_STEP_SUMMARY"
           fi
-          case "${d[10]:-}" in ("" | 0) ;; (*) echo "::error::The copy's ledger does not balance."; fail=1;; esac
-          if [ "$differ" -gt 0 ]; then
-            echo "::warning::$differ totals differ. Some difference is expected from activity between the snapshot and the production query; check each on #46."
+          if [ "$bad" -gt 0 ]; then
+            echo "::error::$bad totals of the restored copy are wrong or missing. This backup is not verified."
+            exit 1
           fi
-          exit $fail
 
       - name: Production totals (check mode)
         if: inputs.mode == 'check'
@@ -284,28 +312,32 @@ jobs:
       - name: "Step 7: destroy the drill app"
         if: always() && inputs.mode == 'full' && steps.preflight.outputs.clear == 'true'
         run: |
+          # GitHub runs steps with -e, which would end this one at the first
+          # list that fails and leave the copy running.
+          set +e
           set -uo pipefail
-          # listed: 0 = the drill app is listed, 1 = not listed, 2 = the list
-          # itself failed (never read that as destroyed).
+          # listed: 0 = the drill app is listed, 1 = it is not, 2 = unknown.
+          # A list without the production database is no answer either.
           listed() {
             local out
-            out=$(flyctl apps list --json) || return 2
-            out=$(jq -r '.[] | (.Name // .name)' <<< "$out") || return 2
+            out=$(flyctl apps list --json 2>/dev/null) || return 2
+            out=$(jq -r '.[] | (.Name // .name)' <<< "$out" 2>/dev/null) || return 2
+            grep -qx "$SOURCE_APP" <<< "$out" || return 2
             grep -qx "$DRILL_APP" <<< "$out"
           }
-          listed; state=$?
-          if [ "$state" != 1 ]; then
-            flyctl apps destroy aumkeeper-db-drill --yes || true
-          fi
+          pause="${DRILL_PAUSE:-10}"
+          gone=""
           for i in $(seq 1 12); do
             listed; state=$?
-            if [ "$state" = 1 ]; then
-              echo "- Drill app \`$DRILL_APP\` destroyed and no longer listed." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            if [ "$state" = 0 ]; then flyctl apps destroy aumkeeper-db-drill --yes || true; fi
-            sleep 10
+            if [ "$state" = 1 ]; then gone=1; break; fi
+            # Listed or unknown: ask for it to be destroyed either way.
+            flyctl apps destroy aumkeeper-db-drill --yes > /dev/null 2>&1
+            sleep "$pause"
           done
-          echo "- **DRILL APP STILL EXISTS. It holds real customer data. Destroy it by hand now: \`fly apps destroy aumkeeper-db-drill\`.**" >> "$GITHUB_STEP_SUMMARY"
-          echo "::error::$DRILL_APP is still listed after destroy. It holds real customer data: destroy it by hand now."
+          if [ -n "$gone" ]; then
+            echo "- Drill app \`$DRILL_APP\` destroyed and no longer listed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "- **DRILL APP MAY STILL EXIST. It holds real customer data. Destroy it by hand now: \`fly apps destroy aumkeeper-db-drill\`, or delete the app aumkeeper-db-drill in the Fly dashboard.**" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Could not confirm that $DRILL_APP is gone. It holds real customer data: STILL EXISTS until you see it missing from the Fly app list."
           exit 1
