@@ -73,9 +73,10 @@ func posTender(accounts map[string]int64, method string, cents int64) accounting
 // is the one sale reversals look for, so a refund reverses this journal.
 //
 // A made-to-order dish posts no cost (founder decision on #1161, 23 Dec
-// 2026). Its cost is the owner's estimate and nothing left Inventory: its
-// food reaches the books when the owner records what they bought, so posting
-// it here too would count it twice. Reports use the estimate (readProfit).
+// 2026). Its cost is the owner's estimate and nothing left Inventory.
+// Reports use the estimate (readProfit). What the owner really pays for food
+// is a Ledger expense (domain.FoodCategory, #1417), a cash record that posts
+// no journal either: how food reaches these books needs an accountant first.
 func postSale(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, day time.Time, actorID int) error {
 	var net, tax int64
 	var invoiceID int
