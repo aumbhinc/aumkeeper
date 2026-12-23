@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"math"
 	"strconv"
 	"time"
 
 	"aumkeeper/internal/assistant"
 	aummemory "aumkeeper/internal/aum/memory"
 	"aumkeeper/internal/domain"
-	moneyfmt "aumkeeper/internal/money"
 )
 
 // GuideGrounder reads the records Ask Aum may use for one signed-in
@@ -82,7 +80,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 				break
 			}
 			n++
-			text := fmt.Sprintf("Price %s; %d in stock", moneyfmt.Cents(int64(math.Round(p.Price*100))), p.StockQuantity)
+			text := fmt.Sprintf("Price %s; %d in stock", accountCurrency(acct).Format(p.Price), p.StockQuantity)
 			if p.OnReorderList() {
 				text += "; on the reorder list"
 			}
@@ -103,7 +101,7 @@ func (g *GuideGrounder) Facts(ctx context.Context, acct domain.Account) []assist
 		} else {
 			span := first.Format(time.DateOnly) + " to " + last.Format(time.DateOnly)
 			facts = append(facts, assistant.ContextFact{Source: "Sales report, " + span,
-				Text: fmt.Sprintf("Net sales %s from %d completed orders", moneyfmt.Cents(snap.RevenueCents), snap.TotalOrders)})
+				Text: fmt.Sprintf("Net sales %s from %d completed orders", accountCurrency(acct).Cents(snap.RevenueCents), snap.TotalOrders)})
 		}
 	}
 	return facts

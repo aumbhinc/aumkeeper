@@ -27,8 +27,6 @@ func (h *CustomersHandler) WithStatements(db repository.CommerceDB, loc *time.Lo
 	return h
 }
 
-func usdCents(c int64) string { return render.USD(float64(c) / 100) }
-
 // statement shows a customer's account for a date range, or the same rows
 // as a CSV download with ?format=csv. Owners and admins only.
 func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c domain.Customer) {
@@ -82,15 +80,16 @@ func (h *CustomersHandler) statement(w http.ResponseWriter, r *http.Request, c d
 		writeStatementCSV(w, c, st)
 		return
 	}
-	view.Opening, view.Closing = usdCents(st.Opening), usdCents(st.Closing)
-	view.Invoiced, view.Credited, view.Paid, view.Refunded = usdCents(st.Invoiced), usdCents(st.Credited), usdCents(st.Paid), usdCents(st.Refunded)
+	money := requestCurrency(r).Cents
+	view.Opening, view.Closing = money(st.Opening), money(st.Closing)
+	view.Invoiced, view.Credited, view.Paid, view.Refunded = money(st.Invoiced), money(st.Credited), money(st.Paid), money(st.Refunded)
 	view.Owing, view.Credit = st.Closing > 0, st.Closing < 0
 	for _, l := range st.Lines {
-		row := render.StatementLineRow{Date: l.Date.Format("Jan 2, 2006"), Description: statementDescription(l), Balance: usdCents(l.Balance)}
+		row := render.StatementLineRow{Date: l.Date.Format("Jan 2, 2006"), Description: statementDescription(l), Balance: money(l.Balance)}
 		if l.Cents >= 0 {
-			row.Charge = usdCents(l.Cents)
+			row.Charge = money(l.Cents)
 		} else {
-			row.Reduction = usdCents(-l.Cents)
+			row.Reduction = money(-l.Cents)
 		}
 		view.Lines = append(view.Lines, row)
 	}

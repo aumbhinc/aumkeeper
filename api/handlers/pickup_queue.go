@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aumkeeper/internal/config"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/pickupmail"
@@ -111,7 +112,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	}
 	loc := config.BusinessLocation(r.Context(), h.loc)
 	for _, row := range rows {
-		item := pickupQueueRow(row, loc, h.mailer != nil)
+		item := pickupQueueRow(requestCurrency(r), row, loc, h.mailer != nil)
 		if row.Stage == "collected" || row.Stage == "cancelled" {
 			view.Recent = append(view.Recent, item)
 		} else {
@@ -121,7 +122,7 @@ func (h *PickupQueueHandler) show(w http.ResponseWriter, r *http.Request, worksp
 	h.renderer.OK(w, "pickup_queue", data)
 }
 
-func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabled bool) render.PickupQueueRow {
+func pickupQueueRow(cur currency.Currency, row repository.PickupWorkflow, loc *time.Location, mailEnabled bool) render.PickupQueueRow {
 	date := func(value *time.Time) string {
 		if value == nil {
 			return ""
@@ -132,14 +133,14 @@ func pickupQueueRow(row repository.PickupWorkflow, loc *time.Location, mailEnabl
 		Version: row.Version, Event: newPickupEventKey(), Declined: row.DeclineReason,
 		EstimateAt: date(row.EstimateAt),
 		ID:         row.OrderID, InvoiceID: row.InvoiceID, TaskID: row.TaskID, Code: domain.Order{Number: row.Number}.Code(),
-		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: render.USD(row.Due), Outstanding: row.Due > 0,
+		Customer: row.Customer, Stage: row.Stage, Details: row.Details, CheckoutEmail: row.CheckoutEmail, Due: cur.Format(row.Due), Outstanding: row.Due > 0,
 		DueCents:    int64(math.Round(row.Due * 100)),
 		PreparingAt: date(row.PreparingAt), ReadyAt: date(row.ReadyAt), CollectedAt: date(row.CollectedAt),
 		CanNotify: row.Stage == "ready" && row.CanNotify && mailEnabled,
 		CanResend: row.FailedMail > 0 && mailEnabled,
 	}
 	if row.UnpaidCents != nil {
-		item.UnpaidHandoff = render.USD(float64(*row.UnpaidCents) / 100)
+		item.UnpaidHandoff = cur.Cents(int64(*row.UnpaidCents))
 	}
 	switch row.Stage {
 	case "new":

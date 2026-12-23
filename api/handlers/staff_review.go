@@ -149,7 +149,7 @@ func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct do
 	v.Scheduled, v.Worked, v.Approved = hours(rv.Scheduled), hours(rv.Worked), hours(rv.Approved)
 	v.TasksDue, v.TasksDone = rv.TasksDue, rv.TasksDone
 	if pay && rv.Cost > 0 {
-		v.Cost = render.USD(rv.Cost)
+		v.Cost = accountCurrency(acct).Format(rv.Cost)
 	}
 	for _, e := range rv.Exceptions {
 		v.Exceptions = append(v.Exceptions, render.ReviewExceptionView{
@@ -165,7 +165,7 @@ func fillStaffReview(v *render.StaffReviewView, rv services.StaffReview, acct do
 			Exceptions: row.Exceptions, NoActivity: row.NoActivity(),
 		}
 		if pay && row.Cost > 0 {
-			rr.Cost = render.USD(row.Cost)
+			rr.Cost = accountCurrency(acct).Format(row.Cost)
 		}
 		v.Rows = append(v.Rows, rr)
 	}

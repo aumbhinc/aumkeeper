@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"aumkeeper/internal/brand"
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/mail"
 	"aumkeeper/internal/repository"
@@ -383,7 +384,7 @@ func renderCatalog(business string, opts CatalogOptions, items []domain.Product,
 		pdf.SetXY(tx, by)
 		pdf.SetFont("Helvetica", "B", 14)
 		setTextColor(pdf, brand.Text)
-		price := money(p.Price)
+		price := currency.For(p.Currency).Format(p.Price)
 		if u := oneLine(p.Unit, 20); u != "" {
 			price += " / " + u
 		}
@@ -420,6 +421,8 @@ func fit(pdf *fpdf.Fpdf, s string, w float64) string {
 	return string(r) + "..."
 }
 
+// money is the invoice PDF's dollar formatter, to be replaced with the
+// business's currency by #1336.
 func money(v float64) string {
 	neg := v < 0
 	if neg {

@@ -262,6 +262,7 @@ func (r *productRepository) Get(ctx context.Context, workspaceID, id int) (domai
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT `+productColumns+`
 		FROM products p
+		JOIN workspaces w ON w.id = p.workspace_id
 		LEFT JOIN product_images i ON i.product_id = p.id
         LEFT JOIN product_families f ON f.workspace_id=p.workspace_id AND f.id=p.family_id
 		WHERE p.workspace_id = $1 AND p.id = $2`, workspaceID, id).Scan(productDest(&p)...)
