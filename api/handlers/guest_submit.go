@@ -73,7 +73,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			http.Error(w, "Store unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Slot: strings.TrimSpace(r.PostForm.Get("slot"))}
+		form := checkoutForm{Name: strings.TrimSpace(r.PostForm.Get("name")), Email: strings.TrimSpace(r.PostForm.Get("email")), Phone: strings.TrimSpace(r.PostForm.Get("phone")), Slot: strings.TrimSpace(r.PostForm.Get("slot")), Note: strings.TrimSpace(r.PostForm.Get("note"))}
 		// again shows checkout once more with what the shopper typed, the
 		// current totals and what to fix. No order was placed (#528).
 		again := func(status int, problems []checkoutFieldError, changed string) {
@@ -102,7 +102,7 @@ func NewGuestSubmitHandler(db guestSubmitDB, key []byte, enabled bool, mailer ma
 			again(http.StatusBadRequest, problems, "")
 			return
 		}
-		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps}
+		g := repository.GuestPickup{WorkspaceID: store.WorkspaceID, Slug: slug, Name: form.Name, Email: form.Email, Phone: form.Phone, Token: q.Token, ExpectedCents: q.Total, ExpectedTax: q.Tax, UnitPrices: q.UnitPrices, Caps: GuestOrderCaps, Note: form.Note}
 		for _, item := range q.Items {
 			g.Items = append(g.Items, domain.OrderItem{ProductID: item.ID, Quantity: item.Quantity})
 		}
@@ -215,6 +215,11 @@ func contactProblems(f checkoutForm) []checkoutFieldError {
 	}
 	if f.Phone == "" || !validStorePhone(f.Phone) {
 		out = append(out, checkoutFieldError{"phone", "Enter a phone number with 7 to 15 digits."})
+	}
+	// The note is optional (#1302). Like the name, it goes into the owner's
+	// plain-text email and the pickup task, so it stays on one line.
+	if !repository.ValidCheckoutNote(f.Note) {
+		out = append(out, checkoutFieldError{"note", "Keep your note for the store to one line of up to 200 characters."})
 	}
 	return out
 }

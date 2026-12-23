@@ -45,7 +45,7 @@ type guestCheckoutView struct {
 	Changed string
 }
 
-type checkoutForm struct{ Name, Email, Phone, Slot string }
+type checkoutForm struct{ Name, Email, Phone, Slot, Note string }
 
 // slotChoice is one pickup time in the checkout list. Value is the slot's
 // start as RFC 3339 UTC.

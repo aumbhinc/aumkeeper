@@ -481,7 +481,7 @@ a.row:active{background:var(--fill)}
     <p class="note">The sample shop uses made-up products. Your products, stock and sales stay as they are.</p>
     {{ else }}
     <div class="card-head"><h2 id="tour-h">You made your first sale</h2><span class="count">{{ .Done }} of {{ len .Steps }}</span></div>
-    <p class="note">You added a product, completed a sale and found it in your sales list. Want to practice without touching your real records?</p>
+    <p class="note">{{ if .Menu }}You added a menu item, rang up an order and found it in your sales list.{{ else }}You added a product, completed a sale and found it in your sales list.{{ end }} Want to practice without touching your real records?</p>
     <div class="tour-actions"><a class="btn" href="{{ .PracticePath }}">Practice with a sample shop</a></div>
     <p class="note">The sample shop uses made-up products. Your products, stock and sales stay as they are.</p>
     <form class="foot" method="POST" action="/dashboard/first-sale-tour/skip"><button type="submit">Close</button></form>

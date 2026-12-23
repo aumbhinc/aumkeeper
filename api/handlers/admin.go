@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"aumkeeper/internal/aumai"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/growth"
 	"aumkeeper/internal/render"
@@ -30,6 +31,8 @@ import (
 //	GET /admin/ai-economics     AI spending against plan revenue (#1093)
 //	GET /admin/hq               the portfolio register, read-only (#1144)
 //	GET /admin/success          customer success command center (#1192)
+//	                            with Aum AI's Action Required inbox (#1201)
+//	POST /admin/success/incidents/{id}/{acknowledge|close}
 //	GET /admin/stores/live.json live stores' addresses and last change (#1198)
 //
 // Mount it behind RequireWorkspaceOrPlatformAdmin (the workspace may be nil).
@@ -53,6 +56,10 @@ type AdminHandler struct {
 	// Success loads every business's lifecycle stage for the customer
 	// success command center (#1192). Optional.
 	Success func(context.Context) ([]success.Customer, bool, error)
+	// Incidents loads Aum AI's Action Required inbox (#1201). Optional.
+	Incidents func(context.Context) (aumai.Inbox, error)
+	// IncidentAct acknowledges or closes an incident (#1201). Optional.
+	IncidentAct func(ctx context.Context, id int64, action string, userID int64) error
 	// LiveStores lists published stores for the automatic store check
 	// (#1198): address and last change only, no owner details. Optional.
 	LiveStores func(context.Context) ([]repository.LiveStore, error)
@@ -69,6 +76,10 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
 	if !ok || h.Admin == nil || h.Billing == nil || !h.Billing.IsAdmin(acct.User.Email) {
 		http.NotFound(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/admin/success/incidents/") {
+		h.incidentAct(w, r, acct)
 		return
 	}
 	switch r.URL.Path {
