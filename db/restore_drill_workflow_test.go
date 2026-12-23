@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -74,6 +75,20 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		t.Error("restore and drill totals steps need their own timeouts so cleanup is not starved")
 	}
 
+	// Every other step has its own limit too, and together they leave the
+	// destroy step its full time.
+	sum := 0
+	for _, m := range regexp.MustCompile(`\n        timeout-minutes: (\d+)`).FindAllStringSubmatch(wf, -1) {
+		n, _ := strconv.Atoi(m[1])
+		sum += n
+	}
+	if !strings.Contains(wf, "\n    timeout-minutes: 120") || sum > 115 || strings.Count(wf, "\n        timeout-minutes: ") != 7 {
+		t.Errorf("the steps may take %d minutes of the job's 120", sum)
+	}
+	if !strings.Contains(step7, "timeout 60 flyctl apps list") || !strings.Contains(step7, "timeout 150 flyctl apps destroy") {
+		t.Error("a hanging call may not use up the time cleanup needs")
+	}
+
 	// Refuses to start when a drill app already exists.
 	pre := wf[strings.Index(wf, "name: Preflight"):strings.Index(wf, "name: Write the totals helper")]
 	if !strings.Contains(pre, `grep -qx "$DRILL_APP"`) || !strings.Contains(pre, "already exists. Refusing") {
@@ -85,7 +100,7 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 
 	// The repository is public, so no total may reach the log or summary.
 	for _, line := range strings.Split(wf, "\n") {
-		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[pd]\[|prod\.txt|drill\.txt|\$raw`).MatchString(line) && !strings.Contains(line, "case ") {
+		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[pqd]\[|\$\{?[PQD]\b|after\.txt|prod\.txt|drill\.txt|\$raw`).MatchString(line) && !strings.Contains(line, "case ") {
 			t.Errorf("a total could be printed: %q", strings.TrimSpace(line))
 		}
 	}
@@ -98,8 +113,8 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 	}
 	query := wf[sqlStart : sqlStart+sqlEnd]
 	sub := regexp.MustCompile(`\(SELECT (\w+)\(`)
-	if got := len(sub.FindAllString(query, -1)); got != 11 {
-		t.Errorf("totals query should have 11 aggregate columns, found %d", got)
+	if got := len(sub.FindAllString(query, -1)); got != 15 {
+		t.Errorf("totals query should have 15 aggregate columns, found %d", got)
 	}
 	for _, m := range sub.FindAllStringSubmatch(query, -1) {
 		switch m[1] {
@@ -120,7 +135,7 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		t.Error("totals must run in a read-only transaction")
 	}
 	// Only a validated line of counts and sums may reach the log or summary.
-	if !strings.Contains(wf, `grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){10}$'`) {
+	if !strings.Contains(wf, `grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){14}$'`) {
 		t.Error("totals output must be validated as counts and sums before it is printed")
 	}
 	// The restore's output (it includes the new password) never reaches the log.
@@ -220,26 +235,42 @@ func TestRestoreDrillDestroysItsCopy(t *testing.T) {
 
 // Only a copy whose totals match passes, and no total is ever printed.
 func TestRestoreDrillComparesWithoutPrinting(t *testing.T) {
-	const prod = "202612230330_workspace_currency|40|61|7313|81234|917|1042|15731.50|9128.25|37|0"
+	const (
+		v     = "202612230330_workspace_currency|"
+		big   = v + "40|61|7313|81234|917|1042|15731.50|9128.25|37|811|640|5120|2468013|0"
+		later = v + "40|61|7313|81230|918|1044|15790.50|9187.25|37|813|642|5128|2473913|0"
+		small = v + "6|6|12|40|4|4|1003|1000|6|4|4|16|200300|0"
+		empty = v + "1|1|0||0|0|||1|0|0|0||"
+	)
 	for name, c := range map[string]struct {
-		drill string
-		pass  bool
+		before, after, drill string
+		pass                 bool
 	}{
-		"same":              {prod, true},
-		"a few sales since": {"202612230330_workspace_currency|40|61|7311|81201|915|1039|15702.50|9101.25|37|0", true},
-		"no products":       {"202612230330_workspace_currency|40|61|0||917|1042|15731.50|9128.25|37|0", false},
-		"half the orders":   {"202612230330_workspace_currency|40|61|7313|81234|917|521|15731.50|9128.25|37|0", false},
-		"older migration":   {"202612222359_one_time_entry_keys|40|61|7313|81234|917|1042|15731.50|9128.25|37|0", false},
-		"unbalanced ledger": {"202612230330_workspace_currency|40|61|7313|81234|917|1042|15731.50|9128.25|37|4417", false},
+		"same":                         {big, big, big, true},
+		"sales during the snapshot":    {big, later, v + "40|61|7313|81232|917|1043|15760.50|9157.25|37|812|641|5124|2470963|0", true},
+		"as before the snapshot":       {big, later, big, true},
+		"a business with nothing":      {empty, empty, empty, true},
+		"the first sale ever":          {empty, v + "1|1|1|5|0|1|9|9|1|1|1|2|900|0", empty, true},
+		"no products":                  {big, big, v + "40|61|0||917|1042|15731.50|9128.25|37|811|640|5120|2468013|0", false},
+		"half the orders":              {big, big, v + "40|61|7313|81234|917|521|15731.50|9128.25|37|811|640|5120|2468013|0", false},
+		"one customer short":           {big, big, v + "40|61|7313|81234|916|1042|15731.50|9128.25|37|811|640|5120|2468013|0", false},
+		"more than production":         {big, later, v + "40|61|7313|81234|917|1045|15731.50|9128.25|37|811|640|5120|2468013|0", false},
+		"older migration":              {big, big, strings.Replace(big, v, "202612222359_one_time_entry_keys|", 1), false},
+		"unbalanced ledger":            {big, big, strings.TrimSuffix(big, "0") + "4417", false},
+		"one of six businesses":        {small, small, v + "1|1|12|40|4|4|1003|1000|1|4|4|16|200300|0", false},
+		"three small invoices lost":    {small, small, v + "6|6|12|40|4|1|1000|1000|6|1|1|4|200000|0", false},
+		"an empty ledger":              {small, small, v + "6|6|12|40|4|4|1003|1000|6|4|4|0||", false},
+		"only the ledger total blank":  {small, small, strings.TrimSuffix(small, "0"), false},
+		"an invoice line's value lost": {small, small, v + "6|6|12|40|4|4|998.50|1000|6|4|4|16|200300|0", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out, summary := runDrillStep(t, drillStep(t, `name: "Step 4`), "exit 1\n", map[string]string{
-				"prod.txt": prod + "\n", "totals.sh": "#!/usr/bin/env bash\nprintf '%s\\n' '" + c.drill + "' > \"$2\"\n",
+				"prod.txt": c.before + "\n", "after.txt": c.after + "\n", "totals.sh": "#!/usr/bin/env bash\nprintf '%s\\n' '" + c.drill + "' > \"$2\"\n",
 			}, "START=1000", "SNAP_AT=400")
 			if pass := code == 0; pass != c.pass || strings.Contains(summary, "| FAIL |") == c.pass {
 				t.Errorf("exit %d\n%s\n%s", code, out, summary)
 			}
-			for _, figure := range []string{"7313", "81234", "1042", "15731", "9128", "4417", "521 "} {
+			for _, figure := range []string{"7313", "81234", "1042", "15731", "9128", "4417", "2468013", "200300", "521 "} {
 				if strings.Contains(out+summary, figure) {
 					t.Errorf("a total is printed: %s\n%s\n%s", figure, out, summary)
 				}
@@ -255,7 +286,7 @@ func TestRestoreDrillNeverPrintsWhatTheMachineSays(t *testing.T) {
 	for name, c := range map[string]struct{ says, want string }{
 		"password in an error": {"echo 'invalid percent-encoded token: " + secret + "' >&2; echo '" + secret + "'; exit 1", "ssh session could not be opened"},
 		"login refused":        {"echo DRILL_NO_LOGIN; echo '" + secret + "' >&2", "refused the login"},
-		"rows, not totals":     {"echo '202612230330_x|" + secret + "|2|3|4|5|6|7|8|9|0'", "could not be opened"},
+		"rows, not totals":     {"echo '202612230330_x|" + secret + "|2|3|4|5|6|7|8|9|10|11|12|13|0'", "could not be opened"},
 	} {
 		code, out, summary := runDrillStep(t, helper, c.says+"\n", map[string]string{})
 		if code == 0 || strings.Contains(out+summary, secret) || !strings.Contains(out, c.want) {
@@ -266,7 +297,7 @@ func TestRestoreDrillNeverPrintsWhatTheMachineSays(t *testing.T) {
 	// only through the environment.
 	code, out, _ := runDrillStep(t, helper+"cat $RUNNER_TEMP/out $DIR/args\n",
 		`last="${@: -1}"; export OPERATOR_PASSWORD='`+secret+`'; eval "$last"`+"\n",
-		map[string]string{"bin/psql": "#!/usr/bin/env bash\necho \"$@\" >> $DIR/args\n[ \"$PGPASSWORD\" = '" + secret + "' ] || exit 9\ncase \"$*\" in (*pg_database*) echo app ;; (*) cat > /dev/null; echo '202612230330_x|1|2|3|4|5|6|7|8|9|0' ;; esac\n"})
+		map[string]string{"bin/psql": "#!/usr/bin/env bash\necho \"$@\" >> $DIR/args\n[ \"$PGPASSWORD\" = '" + secret + "' ] || exit 9\ncase \"$*\" in (*pg_database*) echo app ;; (*) cat > /dev/null; echo '202612230330_x|1|2|3|4|5|6|7|8|9|10|11|12|13|0' ;; esac\n"})
 	if code != 0 || !strings.Contains(out, "202612230330_x|1|2") || strings.Contains(out, secret) {
 		t.Errorf("exit %d: %s", code, out)
 	}

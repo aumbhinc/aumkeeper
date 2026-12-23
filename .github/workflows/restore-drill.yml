@@ -11,7 +11,7 @@ name: Restore drill (manual)
 # - Never links anything to the web app and never changes its database setting.
 # - Reads only counts and sums, never rows, and prints none of them: this
 #   repository is public, so anyone can read a run's log and summary. Each
-#   total is shown as "same" or "differs".
+#   total is shown as "same", "between" or "FAIL".
 # - Destroys the drill app in an always() step and fails loudly if it is still
 #   listed afterwards.
 #
@@ -19,8 +19,8 @@ name: Restore drill (manual)
 # - check: read-only. Lists apps, the database volume and its snapshots, and
 #   runs the totals query on production. Creates nothing. Use it first to prove
 #   the token and the connection work.
-# - full: takes a fresh snapshot, records production totals, restores the
-#   snapshot into aumkeeper-db-drill (a billed app holding real customer data
+# - full: records production totals, takes a fresh snapshot, records the totals
+#   again, restores the snapshot into aumkeeper-db-drill (a billed app holding real customer data
 #   for a few minutes), runs the same totals there, compares, destroys the copy.
 
 on:
@@ -51,7 +51,8 @@ jobs:
   drill:
     name: Restore drill (${{ inputs.mode }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Longer than all the steps' own limits together, so cleanup always has time.
+    timeout-minutes: 120
     # A separate environment, so the founder can add required reviewers and
     # keep this token apart from the deployment token.
     environment: restore-drill
@@ -73,6 +74,7 @@ jobs:
 
       - name: Preflight
         id: preflight
+        timeout-minutes: 5
         env:
           CONFIRM: ${{ inputs.confirm }}
         run: |
@@ -127,6 +129,10 @@ jobs:
                  (SELECT sum(amount) FROM invoices) AS invoiced,
                  (SELECT sum(amount) FROM invoice_payments) AS collected,
                  (SELECT count(*) FROM staff) AS staff,
+                 (SELECT count(*) FROM invoices) AS invoices,
+                 (SELECT count(*) FROM invoice_payments) AS payments,
+                 (SELECT count(*) FROM accounting_lines) AS ledger_lines,
+                 (SELECT sum(debit_cents) FROM accounting_lines) AS debits,
                  (SELECT sum(debit_cents) - sum(credit_cents) FROM accounting_lines) AS unbalanced_cents;
           SQL
           sql_b64=$(base64 -w0 "$RUNNER_TEMP/totals.sql")
@@ -150,8 +156,8 @@ jobs:
           app=$1 out=$2
           b64=$(base64 -w0 "$RUNNER_TEMP/remote.sh")
           said=$(flyctl ssh console -a "$app" -C "sh -c 'echo $b64 | base64 -d | sh'" 2>/dev/null | tr -d '\r')
-          # Accept only a migration version followed by ten numbers or blanks.
-          raw=$(grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){10}$' <<< "$said" | tail -1)
+          # Accept only a migration version followed by 14 numbers or blanks.
+          raw=$(grep -E '^[0-9]{6,}_[a-z0-9_]+(\|-?[0-9]*(\.[0-9]+)?){14}$' <<< "$said" | tail -1)
           if [ -n "$raw" ]; then
             printf '%s\n' "$raw" > "$out"
             exit 0
@@ -163,14 +169,23 @@ jobs:
             (*DRILL_QUERY_FAILED*) why="the totals query failed or timed out" ;;
             (*) why="the ssh session could not be opened (token, app or machine)" ;;
           esac
-          echo "::error::Could not read totals from $app: $why."
+          echo "::${LEVEL:-error}::Could not read totals from $app: $why."
           exit 1
           LOCAL
           chmod +x "$RUNNER_TEMP/totals.sh"
 
+      # Read before the snapshot is asked for and again once it exists, so the
+      # snapshot's own totals lie between the two.
+      - name: "Step 2: totals on production (read-only)"
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod.txt"
+
       - name: "Step 1: fresh snapshot of the database volume"
         id: snapshot
         if: inputs.mode == 'full'
+        timeout-minutes: 15
         env:
           VOLUME: ${{ steps.preflight.outputs.volume }}
         run: |
@@ -181,7 +196,7 @@ jobs:
             snap=$(flyctl volumes snapshots list "$VOLUME" -a "$SOURCE_APP" --json | jq -r --argjson asked "$asked" '
               [ .[]
                 | {id: (.id // .ID), status: (.status // .Status), at: ((.created_at // .CreatedAt) | sub("\\.[0-9]+"; "") | sub("Z$"; "") | strptime("%Y-%m-%dT%H:%M:%S") | mktime)}
-                | select(.at >= ($asked - 120) and .status == "created") ]
+                | select(.at >= ($asked - 5) and .status == "created") ]
               | sort_by(.at) | last | if . == null then "" else "\(.id) \(.at)" end')
             if [ -n "$snap" ]; then break; fi
             sleep 10
@@ -196,11 +211,12 @@ jobs:
           echo "at=$at" >> "$GITHUB_OUTPUT"
           echo "- Snapshot \`$id\` created $(date -u -d "@$at" +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: "Step 2: totals on production (read-only)"
+      - name: "Step 2 again: totals on production after the snapshot"
+        if: inputs.mode == 'full'
+        timeout-minutes: 5
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/prod.txt"
-          echo "prod_at=$(date -u +%s)" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/totals.sh" "$SOURCE_APP" "$RUNNER_TEMP/after.txt"
 
       - name: "Step 3: restore the snapshot into the drill app"
         id: restore
@@ -237,7 +253,7 @@ jobs:
           set -euo pipefail
           ok=""
           for i in 1 2 3 4 5 6; do
-            if "$RUNNER_TEMP/totals.sh" "$DRILL_APP" "$RUNNER_TEMP/drill.txt"; then ok=1; break; fi
+            if LEVEL=notice "$RUNNER_TEMP/totals.sh" "$DRILL_APP" "$RUNNER_TEMP/drill.txt"; then ok=1; break; fi
             sleep 20
           done
           end=$(date -u +%s)
@@ -250,45 +266,48 @@ jobs:
             echo "::error::Could not read totals from $DRILL_APP."
             exit 1
           fi
-          names="migration workspaces users products stock customers orders invoiced collected staff unbalanced_cents"
+          names="migration workspaces users products stock customers orders invoiced collected staff invoices payments ledger_lines debits unbalanced_cents"
           IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
+          IFS='|' read -r -a q < "$RUNNER_TEMP/after.txt"
           IFS='|' read -r -a d < "$RUNNER_TEMP/drill.txt"
           {
             echo
             echo "| Total | Restored copy against production |"
             echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
-          # The production totals are read a few minutes after the snapshot, so
-          # a little activity in between is normal. A total that is gone, or
-          # more than 2% and 5 away, is not.
+          # Nothing is close enough: a total has to lie between the readings
+          # taken before and after the snapshot, so an exact match when nothing
+          # changed. A blank (nothing to add up) only matches a blank.
           verdict() {
-            P="$1" D="$2" awk 'BEGIN {
-              p = ENVIRON["P"]; d = ENVIRON["D"]
-              if (p == d) { print "same"; exit }
-              if (d == "" || p == "" || d + 0 == 0) { print "FAIL"; exit }
-              gap = p - d; if (gap < 0) gap = -gap
-              size = p + 0; if (size < 0) size = -size
-              print (gap <= 5 || gap <= size * 0.02) ? "close" : "FAIL"
+            P="$1" Q="$2" D="$3" awk 'BEGIN {
+              p = ENVIRON["P"]; q = ENVIRON["Q"]; d = ENVIRON["D"]
+              if (p "" == d "" && q "" == d "") { print "same"; exit }
+              if (d == "" && p != "" && q != "") { print "FAIL"; exit }
+              p += 0; q += 0; d += 0
+              if (p > q) { t = p; p = q; q = t }
+              print (p <= d && d <= q) ? "between" : "FAIL"
             }'
           }
-          i=0; bad=0; close=0
+          i=0; bad=0; between=0
           for n in $names; do
-            mark=$(verdict "${p[$i]:-}" "${d[$i]:-}")
-            # These two have no room for activity.
-            if [ "$n" = migration ] && [ "${p[$i]:-}" != "${d[$i]:-}" ]; then mark=FAIL; fi
-            if [ "$n" = unbalanced_cents ]; then
-              case "${d[$i]:-}" in ("" | 0) mark="balanced" ;; (*) mark=FAIL ;; esac
+            P="${p[$i]:-}" Q="${q[$i]:-}" D="${d[$i]:-}"
+            mark=$(verdict "$P" "$Q" "$D")
+            if [ "$n" = migration ]; then
+              if [ "$D" = "$P" ] && [ "$D" = "$Q" ]; then mark=same; else mark=FAIL; fi
             fi
-            case "$mark" in (FAIL) bad=$((bad+1)) ;; (close) close=$((close+1)) ;; esac
+            if [ "$n" = unbalanced_cents ] && [ "$mark" != FAIL ]; then
+              case "$D" in ("" | 0) mark=balanced ;; (*) mark=FAIL ;; esac
+            fi
+            case "$mark" in (FAIL) bad=$((bad+1)) ;; (between) between=$((between+1)) ;; esac
             echo "| $n | $mark |" >> "$GITHUB_STEP_SUMMARY"
             i=$((i+1))
           done
-          if [ "$close" -gt 0 ]; then
+          if [ "$between" -gt 0 ]; then
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "*close*: differs by no more than 5 or 2%, as activity since the snapshot would." >> "$GITHUB_STEP_SUMMARY"
+            echo "*between*: production changed while the snapshot was taken, and the copy lies between the readings before and after it." >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$bad" -gt 0 ]; then
-            echo "::error::$bad totals of the restored copy are wrong or missing. This backup is not verified."
+            echo "::error::$bad totals of the restored copy are wrong or missing. This backup is not verified. If the shop was busy during the run, run it again at a quiet time."
             exit 1
           fi
 
@@ -301,7 +320,7 @@ jobs:
           IFS='|' read -r -a p < "$RUNNER_TEMP/prod.txt"
           {
             echo "- Production totals were read. They are not shown, because this page is public."
-            case "${p[10]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
+            case "${p[14]:-}" in ("" | 0) echo "- The ledger balances.";; (*) echo "- **The ledger does not balance.**";; esac
             echo
             echo "Check mode created nothing. Latest snapshots:"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -311,6 +330,7 @@ jobs:
 
       - name: "Step 7: destroy the drill app"
         if: always() && inputs.mode == 'full' && steps.preflight.outputs.clear == 'true'
+        timeout-minutes: 50
         run: |
           # GitHub runs steps with -e, which would end this one at the first
           # list that fails and leave the copy running.
@@ -320,7 +340,7 @@ jobs:
           # A list without the production database is no answer either.
           listed() {
             local out
-            out=$(flyctl apps list --json 2>/dev/null) || return 2
+            out=$(timeout 60 flyctl apps list --json 2>/dev/null) || return 2
             out=$(jq -r '.[] | (.Name // .name)' <<< "$out" 2>/dev/null) || return 2
             grep -qx "$SOURCE_APP" <<< "$out" || return 2
             grep -qx "$DRILL_APP" <<< "$out"
@@ -328,10 +348,11 @@ jobs:
           pause="${DRILL_PAUSE:-10}"
           gone=""
           for i in $(seq 1 12); do
+            # Asked for before looking: a copy made a moment ago may not be
+            # listed yet. Every call has a limit, so a hang can't use up the job.
+            timeout 150 flyctl apps destroy aumkeeper-db-drill --yes > /dev/null 2>&1
             listed; state=$?
             if [ "$state" = 1 ]; then gone=1; break; fi
-            # Listed or unknown: ask for it to be destroyed either way.
-            flyctl apps destroy aumkeeper-db-drill --yes > /dev/null 2>&1
             sleep "$pause"
           done
           if [ -n "$gone" ]; then
