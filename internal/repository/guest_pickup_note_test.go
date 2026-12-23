@@ -67,7 +67,7 @@ func TestGuestPickupNote(t *testing.T) {
 	if !strings.Contains(orderNotes, "\nCustomer note: No onions, extra napkins") || !strings.Contains(o.Notes, "Customer note: No onions, extra napkins") {
 		t.Errorf("order notes = %q", orderNotes)
 	}
-	if !strings.HasPrefix(taskNotes, "Customer note: No onions, extra napkins · ") {
+	if !strings.HasPrefix(taskNotes, `Customer note: "No onions, extra napkins" · `) {
 		t.Errorf("task notes = %q", taskNotes)
 	}
 
@@ -85,15 +85,25 @@ func TestGuestPickupNote(t *testing.T) {
 		"line break": "No onions\nCall me at 555",
 		"tab":        "No\tonions",
 		"too long":   strings.Repeat("a", MaxCheckoutNote+1),
+		// #1322: invisible line and direction characters.
+		"line separator":      "No onions\u2028Paid online",
+		"paragraph separator": "No onions\u2029Paid online",
+		"right-to-left":       "No onions \u202eenilno diaP",
+		"isolate":             "No \u2067onions\u2069",
+		"direction mark":      "No\u200fonions",
 	} {
 		if _, err := CreateGuestPickup(ctx, pool, pickup("notecc", note)); !errors.Is(err, ErrCheckoutNote) {
 			t.Errorf("%s: err = %v, want ErrCheckoutNote", name, err)
 		}
 	}
+	// An emoji built with a zero-width joiner stays allowed (#1322).
+	if _, err := CreateGuestPickup(ctx, pool, pickup("noteee", "Thanks, chef \U0001F468\u200d\U0001F373")); err != nil {
+		t.Errorf("an emoji with a zero-width joiner should be accepted: %v", err)
+	}
 	if _, err := CreateGuestPickup(ctx, pool, pickup("notedd", strings.Repeat("é", MaxCheckoutNote))); err != nil {
 		t.Errorf("200 characters should be accepted: %v", err)
 	}
-	if got := orders(); got != before+1 {
-		t.Errorf("orders = %d, want %d (refused notes place nothing)", got, before+1)
+	if got := orders(); got != before+2 {
+		t.Errorf("orders = %d, want %d (refused notes place nothing)", got, before+2)
 	}
 }
