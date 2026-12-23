@@ -44,6 +44,7 @@ var readingFiles = make(chan struct{}, 2)
 type ProductImports struct {
 	repo     *repository.ProductImportRepository
 	products *ProductService
+	menus    menuReading
 }
 
 func NewProductImports(repo *repository.ProductImportRepository, products *ProductService) *ProductImports {
@@ -60,6 +61,8 @@ type ImportReview struct {
 	// What the products to add bring in.
 	Units int
 	Value float64 // at cost
+	// Menu lists everything on a menu for the owner to check and correct.
+	Menu []MenuLine
 }
 
 func readSlot(ctx context.Context) (func(), error) {
@@ -163,6 +166,9 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 	if !ok {
 		return out, nil
 	}
+	if i.Kind == domain.ImportKindMenu {
+		read.table.asMenu()
+	}
 	if len(read.table.body) > MaxUploadRows {
 		return out, fmt.Errorf("%w: it has more than 10,000 products. Split it into smaller files", ErrImportFile)
 	}
@@ -174,6 +180,9 @@ func (s *ProductImports) review(ctx context.Context, i domain.ProductImport) (Im
 			out.Units += r.product.StockQuantity
 			out.Value += float64(r.product.StockQuantity) * r.product.Cost
 		}
+	}
+	if i.Kind == domain.ImportKindMenu {
+		out.Menu = menuLines(read.table, out.Rows)
 	}
 	return out, nil
 }

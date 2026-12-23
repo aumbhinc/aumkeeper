@@ -986,8 +986,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 	mux.Handle("/products/catalog/send", catalogHandler)
 	addProduct := handlers.NewAddProductHandler(renderer, productService)
 	mux.Handle("/addproduct", protect(addProduct))
+	importPages := handlers.NewImportProductsHandler(renderer, productService)
 	if productService != nil {
-		importPages := handlers.NewImportProductsHandler(renderer, productService)
 		if pool != nil {
 			importPages.WithImports(newProductImports(pool))
 		}
@@ -1076,6 +1076,13 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 			goOnline.Draft = handlers.ExecProductPhoto(executor)
 		}
 		mux.Handle("POST /assistant/product-photo", aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.ProductPhotoHandler(handlers.ExecProductPhoto(executor))))))
+		// Menus become product drafts the owner checks (#1103). The page
+		// itself checks the plan and says so in words, not JSON.
+		if importPages.Imports != nil {
+			importPages.Imports.WithMenus(model)
+			importPages.Ents = ents
+			mux.Handle("POST /products/import/menu", protect(httpsec.RateLimit(commands, time.Minute, importPages)))
+		}
 		mux.Handle("POST "+handlers.InvoicePhotoPath, aum(httpsec.RateLimit(commands, time.Minute, handlers.WithIdempotencyKey(handlers.InvoicePhotoHandler(handlers.ExecInvoicePhoto(executor))))))
 		toolsHandler := &handlers.AumToolsHandler{Exec: executor}
 		mux.Handle("POST /assistant/tools/{tool}", aum(httpsec.RateLimit(commands, time.Minute, http.HandlerFunc(toolsHandler.ServeRun))))

@@ -18,6 +18,11 @@ import (
 // tokens, so this is an upper bound for one image.
 const imageTokens = 1600
 
+// pdfTokens is what one PDF is assumed to cost before the call: a menu of
+// about 20 pages, each read as text and as an image. The real count is
+// charged afterwards.
+const pdfTokens = 20 * 3000
+
 // maxBody is the most of a request or response the guard reads.
 const maxBody = 32 << 20
 
@@ -120,7 +125,7 @@ func readBody(req *http.Request) ([]byte, error) {
 }
 
 // estimate is the worst-case cost of a request body, in millicents: its
-// text at about 3 bytes a token, each image at imageTokens, and max_tokens
+// text at about 3 bytes a token, each image or PDF as above, and max_tokens
 // of output, at the model's price.
 func (g *Guard) estimate(body []byte) (string, int64) {
 	var req struct {
@@ -129,11 +134,11 @@ func (g *Guard) estimate(body []byte) (string, int64) {
 	}
 	_ = json.Unmarshal(body, &req)
 	var tree any
-	textBytes, images := int64(len(body)), int64(0)
+	textBytes, media := int64(len(body)), int64(0)
 	if json.Unmarshal(body, &tree) == nil {
-		walkImages(tree, &textBytes, &images)
+		walkMedia(tree, &textBytes, &media)
 	}
-	in := (textBytes+2)/3 + images*imageTokens
+	in := (textBytes+2)/3 + media
 	out := req.MaxTokens
 	if out <= 0 {
 		out = 4096
@@ -141,23 +146,27 @@ func (g *Guard) estimate(body []byte) (string, int64) {
 	return req.Model, g.Config.Prices.For(req.Model).Millicents(in, out)
 }
 
-// walkImages finds base64 sources, takes their bytes out of the text count
-// and counts them as images.
-func walkImages(v any, textBytes, images *int64) {
+// walkMedia finds base64 sources, takes their bytes out of the text count
+// and adds what an image or PDF is assumed to cost to tokens.
+func walkMedia(v any, textBytes, tokens *int64) {
 	switch x := v.(type) {
 	case map[string]any:
 		if t, _ := x["type"].(string); t == "base64" {
 			if d, ok := x["data"].(string); ok {
 				*textBytes -= int64(len(d))
-				*images++
+				if x["media_type"] == "application/pdf" {
+					*tokens += pdfTokens
+				} else {
+					*tokens += imageTokens
+				}
 			}
 		}
 		for _, c := range x {
-			walkImages(c, textBytes, images)
+			walkMedia(c, textBytes, tokens)
 		}
 	case []any:
 		for _, c := range x {
-			walkImages(c, textBytes, images)
+			walkMedia(c, textBytes, tokens)
 		}
 	}
 }

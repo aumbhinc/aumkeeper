@@ -102,6 +102,8 @@ type importTable struct {
 	// byName: a row with no SKU, barcode or family is taken to be the
 	// product that already has its name.
 	byName bool
+	// unpriced counts the rows with no price.
+	unpriced int
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}

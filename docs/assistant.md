@@ -171,3 +171,15 @@ When a business reaches its cap, the command bar says so and does not offer a re
 - A conversation's rows reference the person's membership: removing the person from the business, deleting the person, or deleting the business deletes their conversations there.
 - Limits: titles up to 120 characters (cut), messages 1 to 12,000 characters with the role `user` or `assistant`, 200 messages per conversation, 200 conversations per person per business.
 - Retention: `PurgeExpired` removes conversations with no activity for 90 days (`DefaultRetention`), oldest first, in batches of 500. A person can delete one conversation or all of theirs in the business.
+
+## Menus into products (#1103)
+
+Owners and administrators open **Import products** and, under **From a menu**, give a web address, a PDF, or up to 4 photos. A menu kept as Excel or CSV goes to the ordinary file import. `POST /products/import/menu` answers at once with the import's page; the reading runs in the background and must finish within 90 seconds of the tap (`menuBudget`). The log line `menu import … products read in …s` is the measurement of that target.
+
+- **One flow.** What is read becomes the stored rows of a product import (#627): `services/menu_import.go` adds only the reading and the owner's corrections. Duplicate checks, adding, history and undo are the import's own.
+- **Nothing made up.** From a web page, a name, size, price or description that isn't in the page's text is dropped by Go code (`assistant.CheckMenu`). A PDF or photo has no text to compare with, so the page tells the owner to check every line. A price that isn't printed is blank, never 0. A menu in another currency gets blank prices; nothing is converted.
+- **Nutrition and allergens** are never read, and a description that mentions them is left out. The page says to get them from the brand.
+- **Someone else's content.** Pictures are never copied. Descriptions are kept only when the owner ticks that they may use them, which is recorded on the import (`wording_allowed`).
+- **Drafts.** Every product from a menu is added as a draft with the specification `Source: Menu`. A dish has no stock, so it can't be sold until made-to-order products exist (#1158).
+- **Web addresses** are fetched by `internal/menufetch`: public addresses on ports 80 and 443 only, checked when connecting and on every redirect, 10 MB and 15 seconds at most.
+- **Limits.** Part of Aum (Intelligent or the first month), metered as `menu_import`. One menu at a time per business, 400 products per menu. The PDF or photo stays in memory and is never stored.

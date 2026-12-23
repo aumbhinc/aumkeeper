@@ -399,7 +399,8 @@ func (t *importTable) tidyValues() {
 		}
 		return n
 	}
-	note(count("price", func(v string) bool { return v == "" }), "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
+	t.unpriced = count("price", func(v string) bool { return v == "" })
+	note(t.unpriced, "product has no price in your file. Its price will be 0.", "products have no price in your file. Their price will be 0.")
 	fine := func(v string) bool {
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && math.Abs(f*100-math.Round(f*100)) > 1e-6

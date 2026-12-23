@@ -38,11 +38,11 @@ func NewProductImportRepository(r *Repositories) *ProductImportRepository {
 }
 
 const importColumns = `id, workspace_id, COALESCE(user_id, 0), user_email, file_name, status, mapping, revision,
-	total_rows, created, skipped, failed, removed, attempts, lease_token, created_at, finished_at`
+	total_rows, created, skipped, failed, removed, attempts, lease_token, created_at, finished_at, kind, note`
 
 func importDest(i *domain.ProductImport) []any {
 	return []any{&i.ID, &i.WorkspaceID, &i.User.ID, &i.User.Email, &i.FileName, &i.Status, &i.Mapping, &i.Revision,
-		&i.Total, &i.Created, &i.Skipped, &i.Failed, &i.Removed, &i.Attempts, &i.LeaseToken, &i.CreatedAt, &i.FinishedAt}
+		&i.Total, &i.Created, &i.Skipped, &i.Failed, &i.Removed, &i.Attempts, &i.LeaseToken, &i.CreatedAt, &i.FinishedAt, &i.Kind, &i.Note}
 }
 
 // Add stores an uploaded file as a draft and drops the business's oldest
@@ -60,19 +60,104 @@ func (r *ProductImportRepository) Add(ctx context.Context, i domain.ProductImpor
 		i.WorkspaceID, nullIfZero(i.User.ID), i.User.Email, i.FileName, i.File).Scan(&id); err != nil {
 		return 0, fmt.Errorf("add import: %w", err)
 	}
+	if err := dropExtraDrafts(ctx, tx, i.WorkspaceID); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func dropExtraDrafts(ctx context.Context, tx pgx.Tx, workspaceID int) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM product_imports WHERE workspace_id = $1 AND status = 'draft' AND id NOT IN (
 			SELECT id FROM product_imports WHERE workspace_id = $1 AND status = 'draft' ORDER BY id DESC LIMIT $2)`,
-		i.WorkspaceID, maxImportDrafts); err != nil {
-		return 0, fmt.Errorf("drop old drafts: %w", err)
+		workspaceID, maxImportDrafts); err != nil {
+		return fmt.Errorf("drop old drafts: %w", err)
 	}
-	return id, tx.Commit(ctx)
+	return nil
+}
+
+// menuReadLimit is how long a menu may take to read. Past it the machine
+// that was reading it has stopped.
+const menuReadLimit = "3 minutes"
+
+// AddReading records that a menu is being read, or returns ErrImportBusy
+// when the business already has one being read.
+func (r *ProductImportRepository) AddReading(ctx context.Context, i domain.ProductImport) (int64, error) {
+	if err := r.endStaleReading(ctx, i.WorkspaceID); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := r.repos.DB.QueryRow(ctx, `
+		INSERT INTO product_imports (workspace_id, user_id, user_email, file_name, kind, status, wording_allowed)
+		VALUES ($1, $2, $3, $4, 'menu', 'reading', $5) RETURNING id`,
+		i.WorkspaceID, nullIfZero(i.User.ID), i.User.Email, i.FileName, i.WordingAllowed).Scan(&id)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "product_imports_reading" {
+		return 0, ErrImportBusy
+	}
+	if err != nil {
+		return 0, fmt.Errorf("add menu: %w", err)
+	}
+	return id, nil
+}
+
+func (r *ProductImportRepository) endStaleReading(ctx context.Context, workspaceID int) error {
+	if _, err := r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET status = 'unread', finished_at = NOW(), note = 'Reading this menu stopped partway. Nothing was added. Try again.'
+		WHERE workspace_id = $1 AND status = 'reading' AND created_at < NOW() - interval '`+menuReadLimit+`'`, workspaceID); err != nil {
+		return fmt.Errorf("end stale menu: %w", err)
+	}
+	return nil
+}
+
+// SaveReading turns a menu that was read into a draft for the owner to check.
+func (r *ProductImportRepository) SaveReading(ctx context.Context, workspaceID int, id int64, file []byte, note string) error {
+	tx, err := r.repos.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := changedOne(tx.Exec(ctx, `
+		UPDATE product_imports SET status = 'draft', file = $3, note = $4
+		WHERE workspace_id = $1 AND id = $2 AND status = 'reading'`, workspaceID, id, file, note)); err != nil {
+		return err
+	}
+	if err := dropExtraDrafts(ctx, tx, workspaceID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// FailReading records why a menu couldn't be read.
+func (r *ProductImportRepository) FailReading(ctx context.Context, workspaceID int, id int64, why string) error {
+	return changedOne(r.repos.DB.Exec(ctx, `
+		UPDATE product_imports SET status = 'unread', note = $3, finished_at = NOW()
+		WHERE workspace_id = $1 AND id = $2 AND status = 'reading'`, workspaceID, id, why))
+}
+
+// SetFile replaces the rows of a menu's draft with the owner's corrections
+// to what the page showed at revision, and returns the new revision.
+func (r *ProductImportRepository) SetFile(ctx context.Context, workspaceID int, id int64, revision int, file []byte) (int, error) {
+	err := r.repos.DB.QueryRow(ctx, `
+		UPDATE product_imports SET file = $4, revision = revision + 1
+		WHERE workspace_id = $1 AND id = $2 AND revision = $3 AND status = 'draft' AND kind = 'menu'
+		RETURNING revision`, workspaceID, id, revision, file).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrImportChanged
+	}
+	if err != nil {
+		return 0, fmt.Errorf("save menu: %w", err)
+	}
+	return revision, nil
 }
 
 // Get returns one import, or ErrNotFound. Only a draft comes with its stored
 // file: the progress page asks every few seconds.
 func (r *ProductImportRepository) Get(ctx context.Context, workspaceID int, id int64) (domain.ProductImport, error) {
 	var i domain.ProductImport
+	if err := r.endStaleReading(ctx, workspaceID); err != nil {
+		return i, err
+	}
 	err := r.repos.DB.QueryRow(ctx, `SELECT `+importColumns+`, CASE WHEN status = 'draft' THEN file END FROM product_imports WHERE workspace_id = $1 AND id = $2`,
 		workspaceID, id).Scan(append(importDest(&i), &i.File)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -346,8 +431,9 @@ func (r *ProductImportRepository) UndoBatch(ctx context.Context, i domain.Produc
 	return n, tx.Commit(ctx)
 }
 
-// DropOldDrafts deletes uploads nobody approved within a week.
+// DropOldDrafts deletes uploads nobody approved within a week, and menus that
+// couldn't be read.
 func (r *ProductImportRepository) DropOldDrafts(ctx context.Context) error {
-	_, err := r.repos.DB.Exec(ctx, `DELETE FROM product_imports WHERE status = 'draft' AND created_at < NOW() - interval '7 days'`)
+	_, err := r.repos.DB.Exec(ctx, `DELETE FROM product_imports WHERE status IN ('draft', 'reading', 'unread') AND created_at < NOW() - interval '7 days'`)
 	return err
 }

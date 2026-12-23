@@ -11,6 +11,16 @@ const (
 	ImportFailed  = "failed" // stopped after repeated errors; can be continued
 	ImportUndoing = "undoing"
 	ImportUndone  = "undone"
+
+	// A menu (#1103) is read before there is a draft to check.
+	ImportReading = "reading"
+	ImportUnread  = "unread" // it couldn't be read; Note says why
+)
+
+// Kinds of import.
+const (
+	ImportKindFile = "file" // a spreadsheet
+	ImportKindMenu = "menu" // a menu read from a web page, PDF or photo
 )
 
 // Outcomes of an imported row.
@@ -30,6 +40,11 @@ type ProductImport struct {
 	File        []byte // stored rows; only loaded when asked for
 	Mapping     []byte // JSON
 	Revision    int
+	Kind        string
+	Note        string // how a menu was read, or why it wasn't
+	// WordingAllowed: the person who uploaded a menu said the business may
+	// use its descriptions. Without it none are kept.
+	WordingAllowed bool
 
 	Total, Created, Skipped, Failed int
 	Removed                         int // products taken out again by an undo

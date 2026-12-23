@@ -82,6 +82,11 @@ func TestEstimateCountsImagesNotTheirBytes(t *testing.T) {
 	if model != "m" || est < 1700 || est > 1900 {
 		t.Errorf("estimate %q %d", model, est)
 	}
+	// A PDF can hold many pages, so more is set aside for it.
+	pdf := strings.NewReplacer("image/jpeg", "application/pdf", `"type":"image"`, `"type":"document"`).Replace(body)
+	if _, est := g.estimate([]byte(pdf)); est < 60_000 || est > 61_000 {
+		t.Errorf("PDF estimate %d", est)
+	}
 }
 
 // spendPool gives the test its own schema with every migration and one

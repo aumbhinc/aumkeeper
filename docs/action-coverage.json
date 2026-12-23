@@ -677,6 +677,30 @@
       "note": "Says which column of an uploaded product file is which."
     },
     {
+      "key": "POST /products/import/menu",
+      "surface": "form",
+      "route": "POST /products/import/menu",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads a menu's web page, PDF or photos into a list the owner checks (#1103). Adds nothing."
+    },
+    {
+      "key": "POST /products/import/{}/menu",
+      "surface": "form",
+      "route": "/products/import/",
+      "job": "purchasing",
+      "service": "services.ProductImports",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Saves the owner's corrections to a menu and, when asked, adds its products as drafts."
+    },
+    {
       "key": "POST /products/import/{}/start",
       "surface": "form",
       "route": "/products/import/",

@@ -523,6 +523,7 @@ var aiFeatureNames = map[string]string{
 	"command":        "Aum command bar",
 	"product_photo":  "Products from photos",
 	"invoice_photo":  "Invoices from photos",
+	"menu_import":    "Menus read into products",
 	"guide":          "Field help",
 	"planner":        "Aum session planning",
 	"website_helper": "Website helper",

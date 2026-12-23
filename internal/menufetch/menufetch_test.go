@@ -1,0 +1,93 @@
+package menufetch
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+func TestOnlyPublicAddresses(t *testing.T) {
+	for at, want := range map[string]bool{
+		"93.184.216.34:443": true, "93.184.216.34:80": true, "[2606:4700::6810:1]:443": true,
+		"93.184.216.34:8080": false, "127.0.0.1:443": false, "10.0.0.5:443": false, "172.16.3.4:80": false, "192.168.1.1:80": false,
+		"169.254.169.254:80": false, "100.64.0.1:443": false, "0.0.0.0:80": false, "224.0.0.1:80": false, "255.255.255.255:80": false,
+		"[::1]:443": false, "[fdaa::3]:443": false, "[fe80::1]:443": false, "[::ffff:127.0.0.1]:443": false, "[::ffff:10.0.0.1]:80": false,
+		"[64:ff9b::a00:1]:443": false, "[2002:a00:1::]:443": false,
+	} {
+		if got := public(netip.MustParseAddrPort(at)); got != want {
+			t.Errorf("public(%s) = %v", at, got)
+		}
+	}
+}
+
+func TestAddress(t *testing.T) {
+	if u, err := Address(" example.com/menu "); err != nil || u.String() != "https://example.com/menu" {
+		t.Errorf("%v %v", u, err)
+	}
+	for _, bad := range []string{"", "file:///etc/passwd", "ftp://example.com", "https://user:pw@example.com", "https://", "javascript:alert(1)"} {
+		if _, err := Address(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+// The real check refuses this machine, whether named directly or reached by
+// a redirect from an allowed address.
+func TestGetRefusesOurOwnNetwork(t *testing.T) {
+	reached := false
+	inside := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer inside.Close()
+	var known *Error
+	if _, err := (Fetcher{}).Get(context.Background(), inside.URL); !errors.As(err, &known) || !strings.Contains(known.Message, "public web page") {
+		t.Errorf("a local address: %v", err)
+	}
+	outside := httptest.NewServer(http.RedirectHandler(inside.URL, http.StatusFound))
+	defer outside.Close()
+	at := netip.MustParseAddrPort(strings.TrimPrefix(outside.URL, "http://"))
+	f := Fetcher{allow: func(to netip.AddrPort) bool { return to == at }}
+	if _, err := f.Get(context.Background(), outside.URL); !errors.As(err, &known) || !strings.Contains(known.Message, "public web page") {
+		t.Errorf("a redirect inside: %v", err)
+	}
+	if reached {
+		t.Error("the inside server was reached")
+	}
+}
+
+func TestGet(t *testing.T) {
+	big := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/no":
+			w.WriteHeader(http.StatusForbidden)
+		case big:
+			w.Write(make([]byte, MaxBytes+1))
+		default:
+			w.Write([]byte("menu"))
+		}
+	}))
+	defer srv.Close()
+	f := Fetcher{allow: func(netip.AddrPort) bool { return true }}
+	if b, err := f.Get(context.Background(), srv.URL); err != nil || string(b) != "menu" {
+		t.Errorf("%q %v", b, err)
+	}
+	if _, err := f.Get(context.Background(), srv.URL+"/no"); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("a refusal: %v", err)
+	}
+	big = true
+	if _, err := f.Get(context.Background(), srv.URL); err == nil || !strings.Contains(err.Error(), "10 MB") {
+		t.Errorf("a huge page: %v", err)
+	}
+}
+
+func TestText(t *testing.T) {
+	got := Text([]byte(`<html><head><title>x</title><script>var a="<p>no</p>"</script></head><body><!-- hidden 9.99 --><nav>Home</nav>
+<h2>Sides</h2><p>Mac <b>&amp;</b> Cheese<br>$3.49</p><style>p{}</style><svg><text>no</text></svg>
+<script type="application/ld+json">{"name":"Fries","price":"2.99"}</script></body>`))
+	if want := "Home\nSides\nMac & Cheese\n$3.49\n{\"name\":\"Fries\",\"price\":\"2.99\"}"; got != want {
+		t.Errorf("got %q", got)
+	}
+}
