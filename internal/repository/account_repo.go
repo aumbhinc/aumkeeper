@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"aumkeeper/internal/currency"
 	"aumkeeper/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -271,6 +272,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		a                                   domain.Account
 		wsID, wsBy                          *int
 		wsName, wsInd, wsSize, wsSt, wsZone *string
+		wsCountry, wsCurrency               *string
 		wsAt                                *time.Time
 		subStatus, subPlan                  *string
 		subTrialEnds                        *time.Time
@@ -282,7 +284,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 	// membership is gone, rather than moving into another business.
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT u.id, u.email, u.full_name, u.email_verified_at, u.created_at,
-		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.created_by, w.created_at,
+		       w.id, w.name, w.industry, w.team_size, w.state, w.time_zone, w.country, w.currency, w.created_by, w.created_at,
 		       COALESCE(w.role, ''),
 		       `+effectiveStatus("sub", "$2")+`, sub.plan,
 		       -- A workspace with no subscription row (should not happen)
@@ -304,7 +306,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		WHERE s.token_hash = $1 AND s.expires_at > $2 AND (s.workspace_id IS NULL OR w.id IS NOT NULL)
 	`, hash, now, domain.TrialLength).Scan(
 		&a.User.ID, &a.User.Email, &a.User.FullName, &a.User.EmailVerifiedAt, &a.User.CreatedAt,
-		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsBy, &wsAt,
+		&wsID, &wsName, &wsInd, &wsSize, &wsSt, &wsZone, &wsCountry, &wsCurrency, &wsBy, &wsAt,
 		&a.Role,
 		&subStatus, &subPlan, &subTrialEnds,
 		&pinned, &wsRequire2FA,
@@ -320,6 +322,7 @@ func (r *accountRepository) AccountBySession(ctx context.Context, hash []byte, n
 		ws := domain.Workspace{
 			ID: *wsID, Name: *wsName, Industry: *wsInd, TeamSize: *wsSize,
 			State: *wsSt, TimeZone: *wsZone, CreatedAt: *wsAt,
+			Country: *wsCountry, Currency: *wsCurrency,
 		}
 		if wsRequire2FA != nil {
 			ws.RequireTwoFactor = *wsRequire2FA
@@ -377,11 +380,22 @@ func (r *accountRepository) CreateWorkspace(ctx context.Context, userID int, ful
 		return domain.Workspace{}, ErrWorkspaceExists
 	}
 
+	if ws.Country == "" {
+		ws.Country = currency.DefaultCountry
+	}
+	if ws.Currency == "" {
+		// The country decides, so the two can't disagree by omission.
+		country, ok := currency.LookupCountry(ws.Country)
+		if !ok {
+			return domain.Workspace{}, fmt.Errorf("insert workspace: no currency known for country %q", ws.Country)
+		}
+		ws.Currency = country.Currency
+	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO workspaces (name, industry, team_size, state, time_zone, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO workspaces (name, industry, team_size, state, time_zone, created_by, country, currency)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, created_at
-	`, ws.Name, ws.Industry, ws.TeamSize, ws.State, ws.TimeZone, userID).Scan(&ws.ID, &ws.CreatedAt)
+	`, ws.Name, ws.Industry, ws.TeamSize, ws.State, ws.TimeZone, userID, ws.Country, ws.Currency).Scan(&ws.ID, &ws.CreatedAt)
 	if err != nil {
 		return domain.Workspace{}, fmt.Errorf("insert workspace: %w", err)
 	}

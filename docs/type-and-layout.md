@@ -58,7 +58,7 @@ Rules:
    display). Never add letter spacing to body text.
 7. **Numbers:** `font-variant-numeric: tabular-nums` wherever numbers line up
    or update (tables, totals, timers, counts). Money in tables is
-   right-aligned. Always show currency and thousands separators: `$1,234`.
+   right-aligned. Always show currency and thousands separators: `$1,234`, in the business's own currency ([currency.md](currency.md)).
 8. **Text spacing must be overridable (WCAG 1.4.12):** nothing clips or
    overlaps when a user sets line height 1.5, paragraph spacing 2×,
    letter spacing 0.12em and word spacing 0.16em. Don't fix heights on
