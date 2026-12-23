@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	stdunicode "unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -31,9 +32,8 @@ func unreadable(format string, a ...any) error {
 const (
 	MaxRows    = 10_050
 	maxColumns = 200
-	maxText    = 16 << 20  // bytes of text in all cells together
-	maxFields  = 5000      // separators on one line of a CSV file
-	maxCells   = 1_000_000 // separators in the whole file: a record can span lines
+	maxText    = 16 << 20 // bytes of text in all cells together
+	maxFields  = 5000     // separators in one record of a CSV file
 )
 
 // Row is one non-blank row and the line (CSV) or row number (xlsx) it
@@ -41,6 +41,10 @@ const (
 type Row struct {
 	Line  int
 	Cells []string
+	// Numbers marks, by column, the cells an Excel file stores as numbers.
+	// Those are written with a dot for decimals, whatever the owner's
+	// country. nil when there are none.
+	Numbers []bool `json:",omitempty"`
 }
 
 // Read returns the rows of a CSV file, or of the first worksheet with any
@@ -95,15 +99,8 @@ func decodeText(src []byte) (string, error) {
 // the first lines use most.
 func readCSV(text string) ([]Row, error) {
 	comma := sniffDelimiter(text)
-	if strings.Count(text, string(comma)) > maxCells {
-		return nil, unreadable("it has too many columns. Remove the ones you don't need, or split it into smaller files")
-	}
-	n := 1
-	for line := range strings.SplitSeq(text, "\n") {
-		if strings.Count(line, string(comma)) > maxFields {
-			return nil, unreadable("line %d has too many columns", n)
-		}
-		n++
+	if n := tooWide(text, comma); n > 0 {
+		return nil, unreadable("line %d has too many columns", n)
 	}
 	r := csv.NewReader(strings.NewReader(text))
 	r.Comma = comma
@@ -138,6 +135,55 @@ func readCSV(text string) ([]Row, error) {
 		return nil, unreadable("the file has no rows")
 	}
 	return out, nil
+}
+
+// tooWide returns the line on which a record passes maxFields separators,
+// or 0. The parser holds a whole record at once and a record can span many
+// lines, so this follows the parser's own rules: a quotation mark opens a
+// value only at its start, and closes it only before a separator or the end
+// of the line.
+func tooWide(text string, comma rune) int {
+	line, _ := countFields(text, comma, maxFields)
+	return line
+}
+
+// countFields returns the line on which a record passes limit separators
+// (0 for none) and the most separators seen in one record.
+func countFields(text string, comma rune, limit int) (over, most int) {
+	fields, line := 0, 1
+	quoted, start, skip := false, true, false
+	for i, c := range text {
+		if c == '\n' {
+			line++
+		}
+		switch {
+		case skip:
+			skip = false
+		case quoted:
+			if c != '"' {
+				continue
+			}
+			switch rest := text[i+1:]; {
+			case strings.HasPrefix(rest, `"`):
+				skip = true
+			case rest == "" || rest[0] == '\n' || rest[0] == byte(comma) || strings.HasPrefix(rest, "\r\n"):
+				quoted = false
+			}
+		case c == comma:
+			start = true
+			fields++
+			if most = max(most, fields); fields > limit {
+				return line, most
+			}
+		case c == '\n':
+			fields, start = 0, true
+		case start && c == '"':
+			quoted, start = true, false
+		case !stdunicode.IsSpace(c):
+			start = false
+		}
+	}
+	return 0, most
 }
 
 // sniffDelimiter picks the separator that the most of the first lines have

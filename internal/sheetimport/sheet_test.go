@@ -3,8 +3,10 @@ package sheetimport
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"runtime"
 	"strings"
 	"testing"
@@ -106,5 +108,43 @@ func TestReadHostileFilesStaySmall(t *testing.T) {
 		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; !errors.Is(err, ErrUnreadable) || mb > 60 {
 			t.Errorf("%s: allocated %d MB, %v", name, mb, err)
 		}
+	}
+}
+
+// tooWide has to agree with the parser about where records end: counting
+// too few lets a hostile file through, too many refuses an ordinary one.
+func TestTooWideFollowsTheParser(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	const letters = "a\",\n \r\u00a0"
+	runes := []rune(letters)
+	for range 200_000 {
+		b := make([]rune, rnd.IntN(14))
+		for i := range b {
+			b[i] = runes[rnd.IntN(len(runes))]
+		}
+		text := string(b)
+		r := csv.NewReader(strings.NewReader(text))
+		r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = -1, true, true
+		most := 0
+		recs, err := r.ReadAll()
+		if err != nil {
+			continue
+		}
+		for _, rec := range recs {
+			most = max(most, len(rec)-1)
+		}
+		if _, got := countFields(text, ',', maxFields); got != most {
+			t.Fatalf("%q: counted %d separators in a record, the parser finds %d", text, got, most)
+		}
+	}
+	// Many commas inside descriptions are not columns, and an inch mark
+	// doesn't join the lines after it.
+	var b strings.Builder
+	b.WriteString("name,size,description\n")
+	for n := range 9_000 {
+		fmt.Fprintf(&b, "Plate %d,12\" wide,\"%s\"\n", n, strings.Repeat("a,", 120))
+	}
+	if rows, err := Read([]byte(b.String())); err != nil || len(rows) != 9_001 || len(rows[1].Cells) != 3 {
+		t.Fatalf("%d rows, %v", len(rows), err)
 	}
 }
