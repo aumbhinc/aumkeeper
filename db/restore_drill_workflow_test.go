@@ -1,7 +1,9 @@
 package db
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestRestoreDrillWorkflowStaysSafe guards the manual restore drill (#46):
@@ -82,7 +86,7 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 		n, _ := strconv.Atoi(m[1])
 		sum += n
 	}
-	if !strings.Contains(wf, "\n    timeout-minutes: 120") || sum > 115 || strings.Count(wf, "\n        timeout-minutes: ") != 7 {
+	if !strings.Contains(wf, "\n    timeout-minutes: 120") || sum > 115 || strings.Count(wf, "\n        timeout-minutes: ") != 8 {
 		t.Errorf("the steps may take %d minutes of the job's 120", sum)
 	}
 	if !strings.Contains(step7, "timeout -k 10 60 flyctl apps list") || !strings.Contains(step7, "timeout -k 10 150 flyctl apps destroy") {
@@ -102,6 +106,19 @@ func TestRestoreDrillWorkflowStaysSafe(t *testing.T) {
 	for _, line := range strings.Split(wf, "\n") {
 		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[pqd]\[|\$\{?[PQD]\b|after\.txt|prod\.txt|drill\.txt|\$raw`).MatchString(line) && !strings.Contains(line, "case ") {
 			t.Errorf("a total could be printed: %q", strings.TrimSpace(line))
+		}
+	}
+
+	// The integrity checks are read-only too, and say pass or FAIL.
+	if m := regexp.MustCompile(`(?i)\b(insert|update|delete|drop|alter|truncate|copy|create)\b`).FindString(checksSQL(t)); m != "" {
+		t.Errorf("integrity checks must be read-only, found %s", m)
+	}
+	if !strings.Contains(wf, `grep -E '^([0-9a-f]{32}\|){4}[0-9]+(\|[0-9]+){4}$'`) {
+		t.Error("integrity output must be validated as fingerprints and counts")
+	}
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.Contains(line, "echo") && regexp.MustCompile(`\$\{?[abc]\[`).MatchString(line) && !strings.Contains(line, "if [") {
+			t.Errorf("an integrity figure could be printed: %q", strings.TrimSpace(line))
 		}
 	}
 
@@ -301,5 +318,210 @@ func TestRestoreDrillNeverPrintsWhatTheMachineSays(t *testing.T) {
 		map[string]string{"bin/psql": "#!/usr/bin/env bash\necho \"$@\" >> $DIR/args\n[ \"$PGPASSWORD\" = '" + secret + "' ] || exit 9\ncase \"$*\" in (*pg_database*) echo app ;; (*) cat > /dev/null; echo '202612230330_x|1|2|3|4|5|6|7|8|9|10|11|12|13|0' ;; esac\n"})
 	if code != 0 || !strings.Contains(out, "202612230330_x|1|2") || strings.Contains(out, secret) {
 		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+// checksSQL is the workflow's query for schema, integrity and isolation.
+func checksSQL(t *testing.T) string {
+	t.Helper()
+	_, sql, ok := strings.Cut(drillStep(t, "name: Write the totals helper"), "<<'CHECKS'\n")
+	sql, _, ended := strings.Cut(sql, "\nCHECKS\n")
+	if !ok || !ended {
+		t.Fatal("no integrity checks")
+	}
+	return sql
+}
+
+// The restored copy has to be production's equal, and sound.
+func TestRestoreDrillChecksIntegrity(t *testing.T) {
+	const h, x = "0123456789abcdef0123456789abcdef", "f123456789abcdef0123456789abcdef"
+	good := strings.Repeat(h+"|", 4) + "0|0|0|161|0"
+	for name, c := range map[string]struct {
+		drill string
+		pass  bool
+	}{
+		"same":                    {good, true},
+		"another column":          {x + "|" + strings.Repeat(h+"|", 3) + "0|0|0|161|0", false},
+		"another constraint":      {h + "|" + x + "|" + strings.Repeat(h+"|", 2) + "0|0|0|161|0", false},
+		"a missing index":         {strings.Repeat(h+"|", 2) + x + "|" + h + "|0|0|0|161|0", false},
+		"another migration":       {strings.Repeat(h+"|", 3) + x + "|0|0|0|161|0", false},
+		"a broken index":          {strings.Repeat(h+"|", 4) + "1|0|0|161|0", false},
+		"an unchecked constraint": {strings.Repeat(h+"|", 4) + "0|1|0|161|0", false},
+		"an unbalanced journal":   {strings.Repeat(h+"|", 4) + "0|0|1|161|0", false},
+		"no link was looked at":   {strings.Repeat(h+"|", 4) + "0|0|0|0|0", false},
+		"a record of another":     {strings.Repeat(h+"|", 4) + "0|0|0|161|7", false},
+	} {
+		code, out, summary := runDrillStep(t, drillStep(t, `name: "Step 4b`), "exit 1\n", map[string]string{
+			"prod-checks.txt": good + "\n", "checks.sh": "#!/usr/bin/env bash\nprintf '%s\\n' '" + c.drill + "' > \"$2\"\n",
+		})
+		if pass := code == 0; pass != c.pass || strings.Contains(summary, "| FAIL |") == c.pass {
+			t.Errorf("%s: exit %d\n%s\n%s", name, code, out, summary)
+		}
+		if strings.Contains(out+summary, h[1:]) || strings.Contains(out+summary, "161") {
+			t.Errorf("%s: a figure is printed: %s %s", name, out, summary)
+		}
+	}
+	// Without an answer the step fails.
+	if code, _, _ := runDrillStep(t, drillStep(t, `name: "Step 4b`), "exit 1\n", map[string]string{"prod-checks.txt": good + "\n", "checks.sh": "#!/usr/bin/env bash\nexit 1\n"}); code == 0 {
+		t.Error("passed without having read the copy")
+	}
+	// The helper takes only fingerprints and counts for an answer.
+	helper := drillStep(t, "name: Write the totals helper") + "\n\"$RUNNER_TEMP/checks.sh\" aumkeeper-db \"$RUNNER_TEMP/out\"\ncat \"$RUNNER_TEMP/out\"\n"
+	if code, out, _ := runDrillStep(t, helper, "echo '"+good+"'\n", map[string]string{}); code != 0 || strings.TrimSpace(out) != good {
+		t.Errorf("exit %d: %q", code, out)
+	}
+	if code, out, _ := runDrillStep(t, helper, "echo '"+good+"|Jane Doe'\n", map[string]string{}); code == 0 || strings.Contains(out, "Jane") {
+		t.Errorf("exit %d: %q", code, out)
+	}
+}
+
+// The isolation check on the real schema: it finds a record of one business
+// that points at another's, also where the table has no workspace_id.
+func TestRestoreDrillFindsCrossedRecords(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	const schema = "isolation_drill" // private: other packages share this database
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE; CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	query := strings.ReplaceAll(checksSQL(t), "'public'", "'"+schema+"'")
+	crossed := func() (links, n int) {
+		t.Helper()
+		var a, b, c, d string
+		var bad, unchecked, unbalanced int
+		if err := pool.QueryRow(ctx, query).Scan(&a, &b, &c, &d, &bad, &unchecked, &unbalanced, &links, &n); err != nil {
+			t.Fatal(err)
+		}
+		if bad+unchecked+unbalanced != 0 {
+			t.Fatalf("a fresh database has %d bad indexes, %d unchecked constraints and %d unbalanced journals", bad, unchecked, unbalanced)
+		}
+		return links, n
+	}
+	links, n := crossed()
+	if links < 50 || n != 0 {
+		t.Fatalf("%d links checked, %d crossed", links, n)
+	}
+
+	// Every table without workspace_id that hangs on a business is known.
+	owned, _, _ := strings.Cut(query, ", found AS (")
+	var forgotten []string
+	if err := pool.QueryRow(ctx, owned+`
+		SELECT coalesce(array_agg(DISTINCT fk.child::regclass::text), '{}') FROM fk
+		WHERE fk.parent IN (SELECT rel FROM owned) AND fk.child NOT IN (SELECT rel FROM owned)`).Scan(&forgotten); err != nil || len(forgotten) > 0 {
+		t.Fatalf("tables whose business is not found: %v %v", forgotten, err)
+	}
+
+	// Rows with only what is under test: no triggers, foreign keys or checks.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	exec(`DO $$ DECLARE r record; BEGIN
+		FOR r IN SELECT conrelid::regclass AS rel, conname FROM pg_constraint WHERE contype = 'c' AND connamespace = '` + schema + `'::regnamespace
+		LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.rel, r.conname); END LOOP; END $$`)
+	exec(`SET session_replication_role = replica`)
+	defer func() { _, _ = conn.Exec(context.Background(), `RESET session_replication_role`) }()
+	insert := func(table string, set map[string]int) {
+		t.Helper()
+		rows, err := conn.Query(ctx, `SELECT column_name, data_type FROM information_schema.columns
+			WHERE table_schema = $1 AND table_name = $2 AND is_nullable = 'NO' AND column_default IS NULL AND is_identity = 'NO'`, schema, table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := map[string]string{}
+		for rows.Next() {
+			var name, kind string
+			if err := rows.Scan(&name, &kind); err != nil {
+				t.Fatal(err)
+			}
+			values[name] = map[string]string{"text": "md5(random()::text)", "boolean": "false", "bytea": "decode(md5(random()::text), 'hex')", "date": "current_date", "timestamp with time zone": "now()"}[kind]
+			if values[name] == "" {
+				values[name] = "1"
+			}
+		}
+		rows.Close()
+		for name, v := range set {
+			values[name] = fmt.Sprint(v)
+		}
+		var names, vals []string
+		for name, v := range values {
+			names, vals = append(names, name), append(vals, v)
+		}
+		exec("INSERT INTO " + table + " (" + strings.Join(names, ", ") + ") OVERRIDING SYSTEM VALUE VALUES (" + strings.Join(vals, ", ") + ")")
+	}
+	for _, w := range []int{1, 2} {
+		for _, table := range []string{"orders", "products", "product_packs", "staff", "payroll_runs", "stock_counts", "stock_movements", "invoice_payments", "store_devices", "customers"} {
+			set := map[string]int{"id": w, "workspace_id": w}
+			if table == "product_packs" || table == "stock_movements" {
+				set["product_id"] = w
+			}
+			insert(table, set)
+		}
+		exec(fmt.Sprintf("UPDATE orders SET customer_id = %d WHERE id = %d", w, w))
+		insert("order_items", map[string]int{"id": w, "order_id": w, "product_id": w})
+		insert("sale_reversals", map[string]int{"id": w, "order_id": w})
+	}
+	if _, n := crossed(); n != 0 {
+		t.Fatalf("two sound businesses, %d crossed", n)
+	}
+	for _, c := range []struct{ table, own, other string }{
+		{"order_items", "order_id", "product_id"},
+		{"order_items", "order_id", "pack_id"},
+		{"payroll_lines", "run_id", "staff_id"},
+		{"stock_count_lines", "count_id", "product_id"},
+		{"stock_count_lines", "count_id", "movement_id"},
+		{"sale_reversal_items", "reversal_id", "item_id"},
+		{"sale_reversal_tenders", "reversal_id", "payment_id"},
+		{"store_sessions", "device_id", "staff_id"},
+	} {
+		for other, want := range map[int]int{1: 0, 2: 1} {
+			set := map[string]int{c.own: 1, c.other: other}
+			if _, there := set["product_id"]; !there && (c.table == "order_items" || c.table == "stock_count_lines") {
+				set["product_id"] = 1
+			}
+			if c.table == "order_items" {
+				set["id"] = 99 // 1 and 2 are taken
+			}
+			exec("BEGIN")
+			insert(c.table, set)
+			var n int
+			var skip any
+			if err := conn.QueryRow(ctx, query).Scan(&skip, &skip, &skip, &skip, &skip, &skip, &skip, &skip, &n); err != nil {
+				t.Fatal(err)
+			}
+			exec("ROLLBACK")
+			if n != want {
+				t.Errorf("%s of business 1 with %s of business %d: %d found, want %d", c.table, c.other, other, n, want)
+			}
+		}
 	}
 }
