@@ -3111,6 +3111,66 @@
       "status": "blocked:no-typed-tool",
       "tool": "",
       "autonomy": "none"
+    },
+    {
+      "key": "POST /influencer",
+      "surface": "route",
+      "route": "POST /influencer",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/withdraw",
+      "surface": "route",
+      "route": "POST /influencer/withdraw",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/credentials",
+      "surface": "route",
+      "route": "POST /influencer/credentials",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/credentials/{}/remove",
+      "surface": "route",
+      "route": "POST /influencer/credentials/{id}/remove",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /admin/influencers/credentials/{}/verify",
+      "surface": "route",
+      "route": "POST /admin/influencers/credentials/{id}/verify",
+      "job": "platform-admin",
+      "service": "handlers.AdminInfluencersHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
     }
   ]
 }
