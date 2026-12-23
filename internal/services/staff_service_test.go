@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,22 @@ func (f *fakeRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, erro
 	s.ID = len(f.created) + 1
 	f.created = append(f.created, s)
 	return s, nil
+}
+
+func (f *fakeRepo) CreateMany(_ context.Context, staff []domain.Staff) (int, int, error) {
+	if f.err != nil {
+		return 0, 0, f.err
+	}
+	added := 0
+	for _, s := range staff {
+		if slices.ContainsFunc(f.created, func(c domain.Staff) bool { return c.EmployeeCode == s.EmployeeCode }) {
+			continue
+		}
+		added++
+		s.ID = len(f.created) + 1
+		f.created = append(f.created, s)
+	}
+	return added, len(f.created), nil
 }
 
 func (f *fakeRepo) List(context.Context, int) ([]domain.Staff, error) { return f.created, nil }
@@ -56,13 +73,9 @@ func TestCreateStaffValidation(t *testing.T) {
 		mutate func(*domain.Staff)
 	}{
 		"first name":    {"firstName", func(s *domain.Staff) { s.FirstName = "  " }},
-		"last name":     {"lastName", func(s *domain.Staff) { s.LastName = "" }},
-		"email missing": {"email", func(s *domain.Staff) { s.Email = "" }},
 		"email no at":   {"email", func(s *domain.Staff) { s.Email = "jane.example.com" }},
 		"email no dot":  {"email", func(s *domain.Staff) { s.Email = "jane@localhost" }},
 		"email name":    {"email", func(s *domain.Staff) { s.Email = "Jane <jane@example.com>" }},
-		"job role":      {"role", func(s *domain.Staff) { s.Role = "" }},
-		"phone missing": {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "" }},
 		"phone short":   {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "555" }},
 		"phone letters": {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "555-CALL-NOW" }},
 		"phone area 0":  {"phoneNumber", func(s *domain.Staff) { s.PhoneNumber = "055-123-4567" }},
@@ -100,12 +113,12 @@ func TestCreateStaffValidation(t *testing.T) {
 
 // Every problem is reported at once, not only the first.
 func TestCreateStaffReportsAllProblems(t *testing.T) {
-	_, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1})
+	_, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1, Email: "x", PhoneNumber: "5"})
 	var errs StaffErrors
 	if !errors.As(err, &errs) {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"firstName", "lastName", "role", "email", "phoneNumber"} {
+	for _, f := range []string{"firstName", "email", "phoneNumber"} {
 		if errs[f] == "" {
 			t.Errorf("missing error for %s", f)
 		}
@@ -138,7 +151,7 @@ func TestCreateStaffDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(got.EmployeeCode, "EMP-") || got.Status != "active" ||
-		got.TaxFileStatus != "not_filed" || got.PaymentFrequency != "monthly" {
+		got.TaxFileStatus != "not_filed" || got.PaymentFrequency != "" {
 		t.Fatalf("defaults not applied: %+v", got)
 	}
 }
@@ -195,5 +208,66 @@ func TestNormalizePhone(t *testing.T) {
 		if got, ok := normalizePhone(in); !ok || got != want {
 			t.Errorf("phone %q = %q, %v", in, got, ok)
 		}
+	}
+}
+
+// Only a name is needed (#1399). Nothing about pay is guessed.
+func TestCreateStaffNameOnly(t *testing.T) {
+	got, err := NewStaffService(&fakeRepo{}).CreateStaff(context.Background(), domain.Staff{WorkspaceID: 1, FirstName: "Ana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Role != DefaultStaffRole || got.Email != "" || got.Wage != 0 || got.PaymentFrequency != "" {
+		t.Fatalf("name only: %+v", got)
+	}
+}
+
+func TestAddStaff(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeRepo{}
+	svc := NewStaffService(repo)
+	people := []domain.Staff{
+		{FirstName: "Ana", Wage: 99, Email: "a@example.com", Status: "inactive", EmployeeCode: "X"},
+		{FirstName: "Bo", LastName: "Li", Role: "Cook"},
+		{FirstName: "Ana"},
+	}
+	added, _, err := svc.AddStaff(ctx, 1, "k1", people, false)
+	if err != nil || added != 3 {
+		t.Fatalf("added %d, %v: two people with one name on a form are both saved", added, err)
+	}
+	if a := repo.created[0]; a.Wage != 0 || a.Email != "" || a.Status != StaffActive || a.EmployeeCode == "X" || a.WorkspaceID != 1 {
+		t.Fatalf("quick add set more than a name and job: %+v", a)
+	}
+	// The same form again adds nobody, and one changed name adds only them.
+	if added, _, err = svc.AddStaff(ctx, 1, "k1", people, false); err != nil || added != 0 {
+		t.Fatalf("form sent twice: added %d, %v", added, err)
+	}
+	if added, _, err = svc.AddStaff(ctx, 1, "k1", append(people, domain.Staff{FirstName: "Cy"}), false); err != nil || added != 1 {
+		t.Fatalf("one more name on the form: added %d, %v", added, err)
+	}
+	// Another form with a name already on the list asks first.
+	var same SameNameError
+	if _, _, err = svc.AddStaff(ctx, 1, "k2", []domain.Staff{{FirstName: "bo", LastName: "LI"}, {FirstName: "Di"}}, false); !errors.As(err, &same) || len(same.Names) != 1 {
+		t.Fatalf("same name: %v", err)
+	}
+	if len(repo.created) != 4 {
+		t.Fatalf("something was saved while asking: %d", len(repo.created))
+	}
+	if added, _, err = svc.AddStaff(ctx, 1, "k2", []domain.Staff{{FirstName: "bo", LastName: "LI"}}, true); err != nil || added != 1 {
+		t.Fatalf("confirmed same name: added %d, %v", added, err)
+	}
+	// One bad row saves nobody.
+	var rows RowErrors
+	if _, _, err = svc.AddStaff(ctx, 1, "k3", []domain.Staff{{FirstName: "Ed"}, {Role: "Cook"}}, false); !errors.As(err, &rows) || rows[1] == "" || rows[0] != "" {
+		t.Fatalf("bad row: %v", err)
+	}
+	if _, _, err = svc.AddStaff(ctx, 1, "k4", make([]domain.Staff, MaxQuickStaff+1), false); !errors.Is(err, ErrTooManyStaff) {
+		t.Fatalf("too many: %v", err)
+	}
+	if _, _, err = svc.AddStaff(ctx, 0, "k5", []domain.Staff{{FirstName: "Ed"}}, false); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("no workspace: %v", err)
+	}
+	if len(repo.created) != 5 {
+		t.Fatalf("saved %d people, want 5", len(repo.created))
 	}
 }

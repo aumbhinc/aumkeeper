@@ -87,6 +87,10 @@ func (m *memStaffRepo) Create(_ context.Context, s domain.Staff) (domain.Staff, 
 	m.saved = append(m.saved, s)
 	return s, nil
 }
+func (m *memStaffRepo) CreateMany(_ context.Context, staff []domain.Staff) (int, int, error) {
+	m.saved = append(m.saved, staff...)
+	return len(staff), len(m.saved), nil
+}
 func (m *memStaffRepo) List(context.Context, int) ([]domain.Staff, error) { return m.saved, nil }
 func (m *memStaffRepo) Get(context.Context, int, int) (domain.Staff, error) {
 	return domain.Staff{}, repository.ErrNotFound
@@ -103,7 +107,7 @@ func postStaff(t *testing.T, repo *memStaffRepo, wage, dependents string) *httpt
 	form := url.Values{
 		"firstName": {"Jane"}, "lastName": {"Doe"}, "role": {"Cashier"},
 		"email": {"jane@example.com"}, "phoneNumber": {"555-123-4567"},
-		"wage": {wage}, "dependentClaims": {dependents},
+		"wage": {wage}, "paymentFrequency": {"hourly"}, "dependentClaims": {dependents},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/addstaff", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

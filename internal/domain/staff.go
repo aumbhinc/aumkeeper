@@ -45,4 +45,9 @@ type Staff struct {
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// Set by List only.
+	PaySet   bool // a wage and a pay frequency are on file
+	HasLogin bool // they have, or can already use, their own account here
+	Invited  bool // an invitation to their email is waiting
 }

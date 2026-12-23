@@ -173,6 +173,19 @@ h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:.01em;margin:0}
 @media (prefers-color-scheme: light){ .no-tasks{background:var(--canvas)} }
 
 /* Details list */
+.later{list-style:none;margin:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill)}
+@media (prefers-color-scheme: light){ .later{background:var(--canvas)} }
+.later a{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:8px 14px;color:var(--action);font-size:16px;font-weight:500}
+.later li + li a{border-top:.5px solid var(--line)}
+.later small{color:var(--text-muted);font-size:14px;font-weight:400;text-align:right}
+.signin{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px;font-size:15px;color:var(--text-muted)}
+.signin strong{display:block;color:var(--text);font-size:16px}
+.signin .btn{flex:none}
+.later-all{margin:0 0 12px;border-radius:12px;background:var(--surface)}
+.later-all summary{min-height:44px;padding:11px 14px;font-size:16px;font-weight:600;cursor:pointer}
+.later-all ul{list-style:none;margin:0;padding:0 14px 8px}
+.later-all a{display:block;min-height:44px;padding:10px 0;border-top:.5px solid var(--line);font-size:16px}
+.later-all a small{display:block;font-size:14px;color:var(--text-muted)}
 .facts{border-radius:12px;overflow:hidden;background:var(--fill);margin-top:22px}
 @media (prefers-color-scheme: light){ .facts{background:var(--canvas)} }
 .fact{display:block;padding:10px 14px;position:relative}
@@ -236,6 +249,15 @@ a.fact span{color:var(--action)}
     <button type="button" data-seg="on" aria-pressed="false">On the clock<span class="n num">{{ $s.OnClock }}</span></button>
     {{ if $s.Inactive }}<button type="button" data-seg="inactive" aria-pressed="false">Inactive<span class="n num">{{ $s.Inactive }}</span></button>{{ end }}
   </div>
+
+  {{ if $s.Later }}
+  <details class="later-all">
+    <summary>To do later: {{ $s.Later }} {{ if eq $s.Later 1 }}person has{{ else }}people have{{ end }} details to finish</summary>
+    <ul>
+      {{ range .Staff }}{{ if .Later }}<li><a href="/staffs/{{ .ID }}/edit">{{ .Name }}<small>{{ range $i, $l := .Later }}{{ if $i }}, {{ end }}{{ $l.Label }}{{ end }}</small></a></li>{{ end }}{{ end }}
+    </ul>
+  </details>
+  {{ end }}
 
   <div class="split">
     <section class="list" id="list" aria-label="Staff">
@@ -325,6 +347,28 @@ a.fact span{color:var(--action)}
           </ul>
           {{ end }}
 
+          {{ if and $.StaffCanManage (eq .Status "active") }}
+          <div class="sec"><h3>Schedule</h3><a href="/schedule?staff={{ .ID }}">{{ icon "plus" }}Add a shift</a></div>
+          {{ if .Later }}
+          <div class="sec"><h3>To do later</h3></div>
+          <ul class="later">
+            {{ range .Later }}<li><a href="{{ .Href }}">{{ .Label }}<small>{{ .Why }}</small></a></li>{{ end }}
+          </ul>
+          {{ end }}
+          <div class="signin">
+            {{ if .HasLogin }}
+            <span><strong>Can sign in</strong>They have their own account.</span>
+            {{ else if .Invited }}
+            <span><strong>Invited</strong>Waiting for them to accept.</span><a class="btn" href="/team">See invitation</a>
+            {{ else if .Email }}
+            <span><strong>No account yet</strong>They join as a Member and never see pay.</span>
+            <form method="POST" action="/team/invite" data-confirm="Email {{ .Name }} an invitation at {{ .Email }}?"><input type="hidden" name="email" value="{{ .Email }}"><input type="hidden" name="role" value="member"><button class="btn" type="submit">Invite to sign in</button></form>
+            {{ else }}
+            <span><strong>No account yet</strong>Add an email to invite them to sign in.</span><a class="btn" href="/staffs/{{ .ID }}/edit#email">Add email</a>
+            {{ end }}
+          </div>
+          {{ end }}
+
           {{ if or .Email .Phone }}
           <div class="facts">
             {{ if .Phone }}{{ if .PhoneURI }}<a class="fact" href="{{ .PhoneURI }}"><small>Phone</small><span>{{ .Phone }}</span></a>{{ else }}<div class="fact"><small>Phone</small><span>{{ .Phone }}</span></div>{{ end }}{{ end }}
@@ -344,7 +388,7 @@ a.fact span{color:var(--action)}
     <p>Please try again in a moment.</p>
     {{ else }}
     <h2>No staff yet</h2>
-    <p>Add your first team member to track working hours and assign responsibilities.</p>
+    <p>Type a name to start. Tasks and shifts work straight away; the rest can wait.</p>
     <a class="btn primary" href="/addstaff">Add staff</a>
     {{ end }}
   </div>

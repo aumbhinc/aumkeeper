@@ -53,6 +53,11 @@ const (
 	StaffInactive = "inactive"
 )
 
+// DefaultStaffRole is the job title of someone saved without one. A job
+// title is a label: it never grants access, which only comes from accepting
+// an invitation (TeamService.Invite).
+const DefaultStaffRole = "Team member"
+
 // Limits. Wage fits the NUMERIC(12,2) column with room to spare.
 const (
 	maxNameLen     = 100
@@ -90,6 +95,9 @@ func normalizeStaff(s *domain.Staff) {
 		s.PhoneNumber = p
 	}
 	s.Wage = math.Round(s.Wage*100) / 100
+	if s.Role == "" {
+		s.Role = DefaultStaffRole
+	}
 }
 
 // validateStaff checks a normalized staff record.
@@ -107,11 +115,9 @@ func validateStaff(s domain.Staff) StaffErrors {
 		}
 	}
 
-	required("firstName", s.FirstName, "a first name")
-	required("lastName", s.LastName, "a last name")
-	required("role", s.Role, "a job role")
-	required("email", s.Email, "an email address")
-	required("phoneNumber", s.PhoneNumber, "a phone number")
+	// Only a name is needed to save. What a later step needs (an email to
+	// invite someone, pay for a pay run) is checked at that step.
+	required("firstName", s.FirstName, "a name")
 	for field, v := range map[string]string{
 		"firstName": s.FirstName, "middleName": s.MiddleName, "lastName": s.LastName,
 		"role": s.Role,
@@ -125,10 +131,10 @@ func validateStaff(s domain.Staff) StaffErrors {
 	}
 	maxLen("comments", s.Comments, maxCommentsLen)
 
-	if _, set := errs["email"]; !set && !validEmail(s.Email) {
+	if _, set := errs["email"]; !set && s.Email != "" && !validEmail(s.Email) {
 		errs["email"] = "Enter an email address such as name@example.com."
 	}
-	if _, set := errs["phoneNumber"]; !set {
+	if s.PhoneNumber != "" {
 		if _, ok := normalizePhone(s.PhoneNumber); !ok {
 			errs["phoneNumber"] = "Enter a 10-digit US phone number, such as 555-123-4567."
 		}

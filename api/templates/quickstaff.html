@@ -1,0 +1,108 @@
+{{ define "quickstaff" }}{{ $v := .QuickStaff }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.quick-staff{max-width:640px}
+.quick-staff .lead{margin:0 0 16px;color:var(--muted);line-height:1.5}
+.quick-staff .people{list-style:none;margin:0;padding:0}
+.quick-staff .person{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px 10px;padding:0 0 14px}
+.quick-staff .person .error-msg{grid-column:1/-1;margin:0}
+.quick-staff .person input{font-size:16px}
+.quick-staff .heads{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;margin-bottom:6px;font-size:.875rem;font-weight:600}
+.quick-staff .heads small{font-weight:400;color:var(--muted);font-size:inherit}
+.quick-staff .form-actions{justify-content:space-between;margin-top:4px}
+.quick-staff .same{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px;font-weight:600}
+.quick-staff .same input{width:22px;min-height:22px;height:22px;flex:none}
+.quick-staff .more{margin-top:18px;font-size:.95rem;line-height:1.6;color:var(--muted)}
+.quick-staff .more a{color:var(--action)}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" .Account "Tabs" false) }}
+<main class="record-form quick-staff">
+  <header class="form-header">
+    <h1>Add staff</h1>
+    <a href="/staffs" class="btn">Back</a>
+  </header>
+  <p class="lead">A name is enough. Give them tasks and shifts today, and fill in the rest later.</p>
+
+  <form method="POST" action="/staffs/quick" class="card" id="quickStaffForm">
+    {{/* A disabled first submit button: browsers then never save on Enter,
+         whatever the phone's keyboard sends. Only the Save button saves. */}}
+    <button type="submit" disabled hidden></button>
+    <input type="hidden" name="key" value="{{ $v.Key }}">
+    {{ with $v.Problem }}<div class="error-msg form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
+    {{ if $v.Same }}
+    <div class="form-error" role="alert" tabindex="-1">
+      Already on your staff list: {{ range $i, $n := $v.Same }}{{ if $i }}, {{ end }}<strong>{{ $n }}</strong>{{ end }}. Nobody was added yet.
+      <label class="same"><input type="checkbox" name="same" value="1"> Add anyway, this is a different person</label>
+    </div>
+    {{ end }}
+    <div class="heads" aria-hidden="true"><span>Name</span><span>Job <small>(optional)</small></span></div>
+    <ul class="people" id="people" data-max="{{ $v.Max }}">
+      {{ range $i, $row := $v.Rows }}
+      <li class="person">
+        <input type="text" name="name" value="{{ $row.Name }}" aria-label="Name" placeholder="{{ if not $i }}Maria Lopez{{ end }}" maxlength="200" autocomplete="off" autocapitalize="words" enterkeyhint="next"{{ if not $i }} autofocus{{ end }}{{ if $row.Error }} aria-invalid="true" aria-describedby="row-{{ $i }}-error"{{ end }}>
+        <input type="text" name="job" value="{{ $row.Job }}" aria-label="Job, optional" placeholder="{{ if not $i }}Cashier{{ end }}" maxlength="100" autocomplete="off" enterkeyhint="next">
+        {{ with $row.Error }}<div class="error-msg" id="row-{{ $i }}-error">{{ . }}</div>{{ end }}
+      </li>
+      {{ end }}
+    </ul>
+    <div class="form-actions">
+      <button type="button" class="btn" id="addRow" hidden>Add another</button>
+      <button type="submit" class="btn btn-primary" id="saveStaff">Save staff</button>
+    </div>
+  </form>
+
+  <p class="more">This doesn't create a login or give anyone access. You can invite people to sign in later, from their card on the Staff page.</p>
+  <p class="more">Hiring paperwork such as W-4 and I-9 forms is still up to you. <a href="/addstaff?full=1">Add one person with all their details</a></p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var list = document.getElementById("people"), add = document.getElementById("addRow"),
+      form = document.getElementById("quickStaffForm"), max = +list.dataset.max;
+  function rows() { return list.querySelectorAll(".person"); }
+  function newRow() {
+    if (rows().length >= max) return null;
+    var li = rows()[0].cloneNode(true);
+    li.querySelectorAll(".error-msg").forEach(function (e) { e.remove(); });
+    li.querySelectorAll("input").forEach(function (i) {
+      i.value = ""; i.placeholder = "";
+      ["autofocus", "aria-invalid", "aria-describedby"].forEach(function (a) { i.removeAttribute(a); });
+    });
+    list.appendChild(li);
+    add.hidden = rows().length >= max;
+    return li;
+  }
+  add.hidden = rows().length >= max;
+  add.addEventListener("click", function () {
+    var li = newRow();
+    if (li) li.querySelector("input").focus();
+  });
+  // Enter goes to the next person's name, never saves a half-finished list.
+  // In an empty row it goes to Save.
+  list.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    var li = e.target.closest(".person"), name = li.querySelector('[name="name"]');
+    if (!name.value.trim()) { document.getElementById("saveStaff").focus(); return; }
+    var next = li.nextElementSibling || newRow();
+    if (next) next.querySelector("input").focus(); else document.getElementById("saveStaff").focus();
+  });
+  // A second tap while saving does nothing. Coming back to the page allows it again.
+  var sent = false;
+  form.addEventListener("submit", function (e) { if (sent) e.preventDefault(); sent = true; });
+  addEventListener("pageshow", function () { sent = false; });
+})();
+</script>
+{{ template "record_form_focus" }}
+</body>
+</html>
+{{ end }}

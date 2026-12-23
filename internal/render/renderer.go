@@ -72,6 +72,7 @@ type RenderData struct {
 	// StaffError is one after a failed action.
 	StaffNotice  string
 	StaffError   string
+	QuickStaff   QuickStaffView
 	StaffSummary StaffSummary
 	// StaffCanManage is set for owners and admins.
 	StaffCanManage bool
@@ -1516,7 +1517,27 @@ type StaffRow struct {
 	OpenTasks int
 	// Selected is the staff member whose tasks the page shows first.
 	Selected bool
+
+	// For owners and admins only.
+	Later    []StaffLater // details still missing
+	HasLogin bool         // they can use their own account here
+	Invited  bool         // an invitation is waiting
 }
+
+// StaffLater is one detail that can be filled in later, and what needs it.
+type StaffLater struct{ Label, Why, Href string }
+
+// QuickStaffView is the add staff page for owners and admins: names only.
+type QuickStaffView struct {
+	Key        string // one-time form key
+	Rows       []QuickStaffRow
+	Max        int
+	DefaultJob string
+	Problem    string
+	Same       []string // names already on the staff list
+}
+
+type QuickStaffRow struct{ Name, Job, Error string }
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
@@ -1757,6 +1778,7 @@ type StaffSummary struct {
 	Inactive  int
 	OnClock   int
 	OpenTasks int
+	Later     int // active people with details still missing (managers only)
 	// CanClock: the viewer may clock staff in and out from this page.
 	CanClock bool
 }

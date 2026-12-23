@@ -31,7 +31,7 @@
             {{ else }}
             <h1>Add staff</h1>
             <p>
-                Add a staff member for scheduling and payroll
+                Only a first name is needed. Everything else can wait.
             </p>
             {{ end }}
         </div>
@@ -85,7 +85,7 @@
                 <div class="card-header">
                     <h2 class="card-title">Personal information</h2>
                     <div class="card-subtitle">
-                        Basic employee identity and contact information
+                        Who they are and how to reach them
                     </div>
                 </div>
 
@@ -124,12 +124,12 @@
 
 
                     <div class="form-group">
-                        <label for="lastName">Last name</label>
+                        <label for="lastName">Last name <span class="field-hint">(optional)</span></label>
                         <input
                             type="text"
                             id="lastName"
                             name="lastName"
-                            value="{{ .FormData.LastName }}" required
+                            value="{{ .FormData.LastName }}"
                             autocomplete="off" maxlength="100"
                             {{ with index .Errors "lastName" }}aria-invalid="true" aria-describedby="lastName-error"{{ end }}
                         />
@@ -140,12 +140,12 @@
 
 
                     <div class="form-group">
-                        <label for="role">Job role</label>
+                        <label for="role">Job role <span class="field-hint">(optional)</span></label>
                         <input
                             type="text"
                             id="role"
                             name="role"
-                            value="{{ .FormData.Role }}" required
+                            value="{{ .FormData.Role }}"
                             placeholder="Store Manager" maxlength="100"
                             {{ with index .Errors "role" }}aria-invalid="true" aria-describedby="role-error"{{ end }}
                         />
@@ -156,13 +156,13 @@
 
 
                     <div class="form-group">
-                        <label for="email">Staff sign-in email</label>
-                        <p id="staff-email-help">Use the same email you invite through <a href="/team">Team</a>.</p>
+                        <label for="email">Email <span class="field-hint">(optional)</span></label>
+                        <p id="staff-email-help" class="field-hint">Needed only if you invite them to sign in. Use the email you invite.</p>
                         <input
                             type="email"
                             id="email"
                             name="email"
-                            value="{{ .FormData.Email }}" autocomplete="email" autocapitalize="none" spellcheck="false" required
+                            value="{{ .FormData.Email }}" autocomplete="email" autocapitalize="none" spellcheck="false"
                             autocomplete="off" maxlength="200"
                             aria-describedby="staff-email-help{{ with index .Errors "email" }} email-error{{ end }}"
                             {{ with index .Errors "email" }}aria-invalid="true"{{ end }}
@@ -174,12 +174,12 @@
 
 
                     <div class="form-group">
-                        <label for="phoneNumber">Phone number</label>
+                        <label for="phoneNumber">Phone number <span class="field-hint">(optional)</span></label>
                         <input
                             type="tel"
                             id="phoneNumber"
                             name="phoneNumber"
-                            value="{{ .FormData.PhoneNumber }}" required
+                            value="{{ .FormData.PhoneNumber }}"
                             placeholder="555-123-4567" inputmode="tel" autocomplete="off"
                             {{ with index .Errors "phoneNumber" }}aria-invalid="true" aria-describedby="phoneNumber-error"{{ end }}
                         />
@@ -279,7 +279,7 @@
                     <h2 class="card-title">{{ if .StaffForm.CanPay }}Payroll preparation{{ else }}Employment status{{ end }}</h2>
                     {{ if .StaffForm.CanPay }}
                     <div class="card-subtitle">
-                        Wage and pay frequency for gross payroll preparation. Keep Social Security numbers out of staff notes.
+                        Needed before their first pay run, not before their first shift. Keep Social Security numbers out of staff notes.
                     </div>
                     {{ end }}
                 </div>

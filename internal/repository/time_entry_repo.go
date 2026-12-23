@@ -124,7 +124,7 @@ func readOpenShifts(ctx context.Context, db db, workspaceID int) (map[int]domain
 func (r *timeEntryRepository) Overlapping(ctx context.Context, workspaceID int, from, to time.Time) ([]domain.TimeEntry, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT t.id, t.staff_id,
-		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')),
 		       t.clock_in, t.clock_out, t.version, t.reviewed_at IS NOT NULL
 		FROM time_entries t
 		JOIN staff s ON s.id = t.staff_id
@@ -142,7 +142,7 @@ func (r *timeEntryRepository) Overlapping(ctx context.Context, workspaceID int, 
 func (r *timeEntryRepository) Recent(ctx context.Context, workspaceID, limit int) ([]domain.TimeEntry, error) {
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT t.id, t.staff_id,
-		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name),
+		       concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')),
 		       t.clock_in, t.clock_out, t.version, t.reviewed_at IS NOT NULL
 		FROM time_entries t
 		JOIN staff s ON s.id = t.staff_id

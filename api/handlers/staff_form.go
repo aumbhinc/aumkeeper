@@ -30,6 +30,11 @@ func (h *AddStaffHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	canPay := acct.CanManagePay()
 	switch r.Method {
 	case http.MethodGet:
+		// Owners and admins start with names only; ?full=1 is every field.
+		if acct.CanManageTeam() && r.URL.Query().Get("full") == "" {
+			renderQuickStaff(h.Renderer, w, r, http.StatusOK, render.QuickStaffView{})
+			return
+		}
 		renderStaffForm(h.Renderer, w, r, http.StatusOK, staffFormPage{canPay: canPay}, render.FormData{}, nil)
 
 	case http.MethodPost:
@@ -237,6 +242,11 @@ func staffFromForm(r *http.Request, canPay bool, current domain.Staff) (domain.S
 		} else {
 			errs["wage"] = "Enter an amount such as 18.50"
 		}
+		// Never guess how often someone is paid: 18.50 an hour and 18.50 a
+		// month are very different pay runs.
+		if staff.Wage > 0 && strings.TrimSpace(staff.PaymentFrequency) == "" {
+			errs["paymentFrequency"] = "Choose how this wage is paid."
+		}
 	} else {
 		// Ignore whatever was posted for pay and keep the stored values.
 		staff.DependentClaims = current.DependentClaims
@@ -303,11 +313,19 @@ func formDataFrom(staff domain.Staff) render.FormData {
 		State:            staff.State,
 		ZipCode:          staff.ZipCode,
 		DependentClaims:  strconv.Itoa(staff.DependentClaims),
-		Wage:             strconv.FormatFloat(staff.Wage, 'f', 2, 64),
+		Wage:             wageText(staff.Wage),
 		PaymentFrequency: staff.PaymentFrequency,
 		Comments:         staff.Comments,
 		Status:           staff.Status,
 	}
+}
+
+// wageText is a wage for the form; one that isn't set yet is blank.
+func wageText(wage float64) string {
+	if wage == 0 {
+		return ""
+	}
+	return strconv.FormatFloat(wage, 'f', 2, 64)
 }
 
 // parseCount parses a non-negative whole number; "" means 0.

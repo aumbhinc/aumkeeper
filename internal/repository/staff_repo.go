@@ -17,8 +17,14 @@ type StaffRepository interface {
 		staff domain.Staff,
 	) (domain.Staff, error)
 
+	// CreateMany saves several staff members, all or none. A row whose
+	// EmployeeCode is already on file in the workspace is left as it is, so
+	// sending the same form twice adds each person once. It returns how
+	// many were added, and the ID of the last one.
+	CreateMany(ctx context.Context, staff []domain.Staff) (added, lastID int, err error)
+
 	// List returns a workspace's staff for directory views. It
-	// deliberately does not select payroll fields.
+	// deliberately does not select payroll fields, only whether pay is set.
 	List(ctx context.Context, workspaceID int) ([]domain.Staff, error)
 
 	// Get returns a staff member with payroll fields. The ID must belong
@@ -135,6 +141,43 @@ func (r *staffRepository) Create(
 	return staff, nil
 }
 
+func (r *staffRepository) CreateMany(ctx context.Context, staff []domain.Staff) (added, lastID int, err error) {
+	tx, err := r.repos.beginAudited(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback(ctx)
+	for _, s := range staff {
+		var id int
+		err := tx.QueryRow(ctx, `
+			INSERT INTO staff (workspace_id, employee_code, first_name, middle_name, last_name,
+			                   job_role, email, phone_number, street_address, city, state, zip_code,
+			                   tax_file_status, dependents_claimed, notes, status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15)
+			ON CONFLICT (workspace_id, employee_code) DO NOTHING
+			RETURNING id`,
+			s.WorkspaceID, s.EmployeeCode, s.FirstName, nullIfEmpty(s.MiddleName), s.LastName,
+			s.Role, s.Email, nullIfEmpty(s.PhoneNumber), nullIfEmpty(s.Street), nullIfEmpty(s.City),
+			nullIfEmpty(s.State), nullIfEmpty(s.ZipCode), s.TaxFileStatus, nullIfEmpty(s.Comments), s.Status,
+		).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return 0, 0, ErrDuplicate
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("create staff: %w", err)
+		}
+		added, lastID = added+1, id
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, err
+	}
+	return added, lastID, nil
+}
+
 // ErrDuplicate is returned when a unique field (such as email) already exists.
 var ErrDuplicate = errors.New("duplicate record")
 
@@ -142,10 +185,21 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT id, workspace_id, COALESCE(employee_code, ''), first_name,
 		       COALESCE(middle_name, ''), last_name, job_role, email,
-		       COALESCE(phone_number, ''), status, created_at, updated_at
+		       COALESCE(phone_number, ''), COALESCE(street_address, ''),
+		       status, created_at, updated_at,
+		       COALESCE(wage, 0) > 0 AND COALESCE(payment_frequency, '') <> '',
+		       user_id IS NOT NULL OR EXISTS (
+		           SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id
+		           WHERE m.workspace_id = staff.workspace_id AND staff.email <> ''
+		             AND lower(u.email) = lower(staff.email)),
+		       EXISTS (
+		           SELECT 1 FROM invitations i
+		           WHERE i.workspace_id = staff.workspace_id AND staff.email <> ''
+		             AND lower(i.email) = lower(staff.email)
+		             AND i.accepted_at IS NULL AND i.expires_at > NOW())
 		FROM staff
 		WHERE workspace_id = $1
-		ORDER BY last_name, first_name
+		ORDER BY lower(COALESCE(NULLIF(last_name, ''), first_name)), lower(first_name), id
 	`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list staff: %w", err)
@@ -157,8 +211,9 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 		var s domain.Staff
 		if err := rows.Scan(
 			&s.ID, &s.WorkspaceID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
-			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber,
+			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber, &s.Street,
 			&s.Status, &s.CreatedAt, &s.UpdatedAt,
+			&s.PaySet, &s.HasLogin, &s.Invited,
 		); err != nil {
 			return nil, fmt.Errorf("scan staff: %w", err)
 		}

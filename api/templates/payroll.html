@@ -160,7 +160,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       {{ end }}
     </tbody>
   </table>
-  {{ else }}<div class="empty">No active staff to pay. <a href="/addstaff">Add staff</a> with their pay rate, then calculate again.</div>{{ end }}
+  {{ else }}<div class="empty">No active staff to pay. <a href="/addstaff?full=1">Add staff</a> with their pay rate, then calculate again.</div>{{ end }}
   <div class="actions-row">
     {{ if .Preview }}
       {{ if .CanSave }}

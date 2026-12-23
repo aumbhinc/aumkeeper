@@ -1660,6 +1660,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /staffs/quick",
+      "surface": "form",
+      "route": "POST /staffs/quick",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds people with only a name and job. Never creates an account."
+    },
+    {
       "key": "POST /staffs/{}/delete",
       "surface": "form",
       "route": "POST /staffs/{id}/delete",

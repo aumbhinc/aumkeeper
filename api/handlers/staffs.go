@@ -79,6 +79,13 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Code: s.EmployeeCode, Email: s.Email, Phone: s.PhoneNumber,
 				Tasks: byStaff[s.ID], Selected: s.ID == selected,
 			}
+			if data.StaffCanManage {
+				row.Later = staffLater(s)
+				row.HasLogin, row.Invited = s.HasLogin, s.Invited
+				if len(row.Later) > 0 {
+					data.StaffSummary.Later++
+				}
+			}
 			if row.Status == "" {
 				row.Status = "active"
 			}
@@ -112,12 +119,19 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	data.StaffNotice = map[string]string{
-		"added":     "Staff member added.",
-		"updated":   "Changes saved.",
-		"deleted":   "Staff member deleted.",
-		"clock_in":  "Clocked in.",
-		"clock_out": "Clocked out.",
+		"added":        "Staff member added.",
+		"added_before": "Those people were already added.",
+		"updated":      "Changes saved.",
+		"deleted":      "Staff member deleted.",
+		"clock_in":     "Clocked in.",
+		"clock_out":    "Clocked out.",
 	}[q.Get("msg")]
+	if n, err := strconv.Atoi(q.Get("n")); err == nil && n > 0 && q.Get("msg") == "added_many" {
+		data.StaffNotice = strconv.Itoa(n) + " staff members added."
+		if n == 1 {
+			data.StaffNotice = "1 staff member added. The others were already on your list."
+		}
+	}
 	if n, ok := TaskNotices[q.Get("msg")]; ok {
 		data.StaffNotice = n
 	}
