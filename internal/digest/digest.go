@@ -38,9 +38,10 @@ type Part struct {
 type Workspace struct {
 	ID       int
 	Business string
-	Tasks    Part // overdue tasks
-	Stock    Part // out of stock or at reorder level
-	Invoices Part // unpaid and past due
+	Currency string // the business's ISO code
+	Tasks    Part   // overdue tasks
+	Stock    Part   // out of stock or at reorder level
+	Invoices Part   // unpaid and past due
 }
 
 // Prefs is which parts one person wants. The zero value wants nothing;
@@ -259,22 +260,4 @@ func oneLine(s string, n int) string {
 		s = string(r[:n-1]) + "…"
 	}
 	return s
-}
-
-// USD formats dollars as $1,234.56.
-func USD(v float64) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	cents := int64(v*100 + 0.5)
-	whole := fmt.Sprintf("%d", cents/100)
-	for i := len(whole) - 3; i > 0; i -= 3 {
-		whole = whole[:i] + "," + whole[i:]
-	}
-	sign := ""
-	if neg {
-		sign = "-"
-	}
-	return fmt.Sprintf("%s$%s.%02d", sign, whole, cents%100)
 }
