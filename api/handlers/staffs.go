@@ -104,7 +104,10 @@ func (h *StaffsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if row.Status == "active" {
 				data.StaffSummary.Active++
 				data.StaffSummary.OpenTasks += row.OpenTasks
-				if row.ToDo = staffToDo(s, payAllowed(r)); len(row.ToDo) > 0 {
+				row.ToDo = staffToDo(s, payAllowed(r))
+				// Someone who never signs in needs no email, so a missing
+				// one alone doesn't keep them on the count.
+				if n := len(row.ToDo); n > 1 || n == 1 && s.Email != "" {
 					data.StaffSummary.ToDo++
 				}
 			} else {

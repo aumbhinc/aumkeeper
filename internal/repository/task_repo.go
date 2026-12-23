@@ -149,7 +149,7 @@ func (r *taskRepository) List(ctx context.Context, workspaceID int, f TaskFilter
 
 // taskColumns are the columns scanTask reads, from tasks t LEFT JOIN staff s.
 const taskColumns = `t.id, t.workspace_id, COALESCE(t.staff_id, 0),
-		       COALESCE(concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), s.last_name), ''),
+		       COALESCE(concat_ws(' ', s.first_name, NULLIF(s.middle_name, ''), NULLIF(s.last_name, '')), ''),
 		       t.title, t.notes, t.priority, t.status, t.due_date,
 		       COALESCE(t.created_by, 0), t.created_at, t.completed_at,
 		       t.kind, COALESCE(t.plan_id, 0), t.cancel_reason,

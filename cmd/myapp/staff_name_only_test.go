@@ -149,6 +149,19 @@ func TestAddStaffWithOnlyAName(t *testing.T) {
 		t.Errorf("other business staff = %d, want 2", n)
 	}
 
+	// A linked login is still that person after their email is cleared, so
+	// they can't rate themselves.
+	perf := services.NewPerformanceService(repository.NewPerformanceRepository(repos), repository.NewStaffRepository(repos), nil, nil)
+	if _, err := pool.Exec(ctx, "UPDATE staff SET user_id = $1, email = '' WHERE id = $2", owner.User.ID, maria); err != nil {
+		t.Fatal(err)
+	}
+	if me, err := perf.IsMe(ctx, owner.Workspace.ID, owner.User, maria); err != nil || !me {
+		t.Errorf("linked record with no email: me = %v %v", me, err)
+	}
+	if team, err := perf.TeamToRate(ctx, owner.Workspace.ID, owner.User); err != nil || len(team.Mine) != 1 || team.Mine[0].ID != maria {
+		t.Errorf("own records: %+v %v", team.Mine, err)
+	}
+
 	// A login never matches a record with no email.
 	if _, _, _, err := repository.NewMyDayRepository(repos).StaffForUser(ctx, owner.Workspace.ID, owner.User.ID, ""); err == nil {
 		t.Error("a blank email matched a staff record")
