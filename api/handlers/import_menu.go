@@ -34,7 +34,7 @@ func (h *ImportProductsHandler) readMenu(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Your account cannot do that here.", http.StatusForbidden)
 		return
 	}
-	const most = services.MaxMenuPhotos * services.MaxProductImageBytes
+	const most = services.MaxMenuUpload
 	r.Body = http.MaxBytesReader(w, r.Body, most+64<<10)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var over *http.MaxBytesError

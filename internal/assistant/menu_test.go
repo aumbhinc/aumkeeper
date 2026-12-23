@@ -81,6 +81,16 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		{"sizes swapped", "Burger S $5 L $8 Fries $3", "Burger", "S", "8", ""},
 		{"another item's name inside", "Burger Meal $9 Fries $3 Burger $5", "Burger", "", "9", ""},
 		{"menu link above", "Burger Fries\nBurger $5\nFries $3", "Burger", "", "5", "5.00"},
+		{"sizes in a row", "Burger S L $12 $8 Fries $3", "Burger", "S", "12", "12.00"},
+		{"sizes in a row, swapped", "Burger S L $12 $8 Fries $3", "Burger", "S", "8", ""},
+		{"sizes in a heading", "S L\nBurger $5 $8\nFries $3 $4", "Burger", "L", "8", "8.00"},
+		{"sizes in a heading, swapped", "S L\nBurger $5 $8\nFries $3 $4", "Burger", "L", "5", ""},
+		{"an extra's price", "Burger $9 add cheese $0.75 Fries $3", "Burger", "", "0.75", ""},
+		{"an offer", "Burger Save $2 now $9 Fries $3", "Burger", "", "9", ""},
+		{"three decimals", "Burger €1.250 Fries €3", "Burger", "", "1.25", ""},
+		{"delivery after the last", "$3 Burger $4 Fries Delivery $5", "Burger", "", "3", "3.00"},
+		{"delivery after the last, shifted", "$3 Burger $4 Fries Delivery $5", "Burger", "", "4", ""},
+		{"Devanagari", "Burger रु. ४५० Fries रु. १५०", "Burger", "", "450", "450.00"},
 		{"rupees", "Burger Rs. 450 Fries Rs. 150", "Burger", "", "450", "450.00"},
 	} {
 		sizes := `[]`
@@ -112,9 +122,46 @@ func TestMenuPricesBelongToTheirItem(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+		if want := map[string]string{"Devanagari": "रु", "three decimals": "€", "rupees": "RS"}[c.name]; want != "" && d.Currency != want {
+			t.Errorf("%s: currency %q, want %q", c.name, d.Currency, want)
+		}
 		if c.want == "" && !strings.Contains(strings.Join(d.Notes, "|"), "Check the price") {
 			t.Errorf("%s: no note says so: %q", c.name, d.Notes)
 		}
+	}
+}
+
+// Accents written as one letter or two are the same.
+func TestMenuAccents(t *testing.T) {
+	d := checkMenu(t, `{"currency":"","items":[{"name":"Café crème","category":"","price":"4","description":"","variants":[]}]}`, domain.MenuSource{Text: "Cafe\u0301 cre\u0300me $4"})
+	if d.Items[0].Price != "4.00" {
+		t.Errorf("%+v", d.Items)
+	}
+}
+
+// The page and answer that kept a CPU busy for minutes (review of f7ef8dad):
+// long sizes that begin with the page's commonest word and never match.
+func TestMenuChecksAreBounded(t *testing.T) {
+	var sizes, page []string
+	for n := range 25 {
+		sizes = append(sizes, fmt.Sprintf("s%c", 'a'+n))
+	}
+	page = append(page, strings.Repeat("tea "+strings.Join(sizes, " ")+" $5\n", 55))
+	for n := range 60 {
+		long := strings.Repeat("a ", 20) + fmt.Sprintf("b%c%c", 'a'+n/26, 'a'+n%26)
+		sizes = append(sizes, long)
+		page = append(page, long+" $5\n")
+	}
+	text := strings.Join(page, "")
+	text += strings.Repeat("a ", (MaxMenuText-len(text))/2)
+	var variants []string
+	for _, s := range sizes {
+		variants = append(variants, `{"name":"`+s+`","price":"5"}`)
+	}
+	began := time.Now()
+	_, _ = CheckMenu([]byte(`{"currency":"","items":[{"name":"tea","category":"","price":"","description":"","variants":[`+strings.Join(variants, ",")+`]}]}`), domain.MenuSource{Text: text})
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %s", took)
 	}
 }
 

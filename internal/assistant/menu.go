@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"golang.org/x/text/unicode/norm"
 
 	"aumkeeper/internal/aispend"
 	"aumkeeper/internal/domain"
@@ -138,17 +140,21 @@ func CheckMenu(raw []byte, src domain.MenuSource) (domain.MenuDraft, error) {
 	}
 	page := newMenuPage(src.Text, names)
 	out := domain.MenuDraft{Currency: cleanText(in.Currency, 10)}
+	if page != nil && page.mark != "" {
+		out.Currency = strings.ToUpper(page.mark) // what the page says, not the model
+	}
 	var unseen, unpriced, twice, dietaryLeft []string
 	total, cut := 0, false
-	// price is what v prints for item, or for one of its sizes.
-	price := func(v, item, size string, sizes []string) string {
+	// price is what v prints for item, or for one of its sizes, when it is
+	// what the page prints there.
+	price := func(v, item, size string, printed []map[string]int64) string {
 		cents, ok := menuCents(v)
 		label := item
 		if size != "" {
 			label += " " + size
 		}
 		switch {
-		case !ok || cents != 0 && !page.priced(item, size, sizes, cents):
+		case !ok || cents != 0 && page != nil && !slices.ContainsFunc(printed, func(at map[string]int64) bool { return at[size] == cents }):
 			unpriced = append(unpriced, label)
 			return ""
 		case cents == 0: // nothing printed, or 0.00, a blank in disguise
@@ -184,6 +190,13 @@ func CheckMenu(raw []byte, src domain.MenuSource) (domain.MenuDraft, error) {
 		for _, v := range x.Variants {
 			sizes = append(sizes, cleanText(v.Name, 100))
 		}
+		var known []string // the sizes the page does have
+		for _, size := range sizes {
+			if size != "" && page.hasWords(size) && !slices.ContainsFunc(known, func(k string) bool { return strings.EqualFold(k, size) }) {
+				known = append(known, size)
+			}
+		}
+		printed := page.itemPrices(name, known)
 		seen := map[string]bool{}
 		for k, v := range x.Variants {
 			size := sizes[k]
@@ -202,10 +215,10 @@ func CheckMenu(raw []byte, src domain.MenuSource) (domain.MenuDraft, error) {
 				break
 			}
 			seen[strings.ToLower(size)] = true
-			item.Variants = append(item.Variants, domain.MenuVariant{Name: size, Price: price(v.Price, name, size, sizes)})
+			item.Variants = append(item.Variants, domain.MenuVariant{Name: size, Price: price(v.Price, name, size, printed)})
 		}
 		if len(item.Variants) == 0 {
-			item.Price = price(x.Price, name, "", nil)
+			item.Price = price(x.Price, name, "", printed)
 		} else if c, ok := menuCents(x.Price); !ok || c != 0 {
 			unpriced = append(unpriced, name) // it has no place beside the sizes'
 		}
@@ -245,7 +258,7 @@ var menuPriceText = regexp.MustCompile(`^(\d{1,5}|\d{1,2},\d{3})(?:\.(\d{1,2}))?
 
 // menuCents reads a printed price. "" is 0; "4,50" is refused, not 450.
 func menuCents(v string) (int64, bool) {
-	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "$"))
+	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(asciiDigits(v)), "$"))
 	if v == "" {
 		return 0, true
 	}
@@ -269,7 +282,16 @@ type menuPage struct {
 	names map[int]int
 	// before: this page prints a price ahead of its item's name.
 	before bool
+	// mark is the currency its prices are printed in, or "".
+	mark string
+	// left is how much more looking up this page may cost. A page and an
+	// answer can be written to make it endless; past it nothing is found, so
+	// items are left out and prices stay blank (review of #1404).
+	left int
 }
+
+// menuLookups bounds the words compared for one menu: well under a second.
+const menuLookups = 30_000_000
 
 // menuWord is a word or a figure. cents is set when it reads as a price.
 type menuWord struct {
@@ -282,14 +304,30 @@ var (
 	// notMoney follow a figure that counts or measures something.
 	notMoney = map[string]bool{"cal": true, "cals": true, "kcal": true, "calories": true, "pc": true, "pcs": true, "piece": true, "pieces": true,
 		"oz": true, "lb": true, "lbs": true, "g": true, "mg": true, "kg": true, "ml": true, "l": true, "ct": true, "count": true, "inch": true, "in": true, "am": true, "pm": true, "min": true, "x": true}
-	moneyMark = map[string]bool{"$": true, "€": true, "£": true, "₹": true, "rs": true, "npr": true, "usd": true, "inr": true, "eur": true, "gbp": true, "cad": true, "aud": true}
+	moneyMark = map[string]bool{"$": true, "€": true, "£": true, "₹": true, "rs": true, "npr": true, "usd": true, "inr": true, "eur": true, "gbp": true, "cad": true, "aud": true, "रु": true, "रू": true}
 	menuQuiet = strings.NewReplacer("'", "", "’", "", "®", "", "™", "", "\u00ad", "")
 )
 
+// asciiDigits writes Devanagari figures the way the rest of the app does.
+func asciiDigits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '०' && r <= '९' {
+			return '0' + r - '०'
+		}
+		return r
+	}, s)
+}
+
 // menuWords splits s into lower-case words and figures, "2pc" into two.
 func menuWords(s string) []menuWord {
-	s = strings.ToLower(menuQuiet.Replace(s))
-	var out []menuWord
+	out, _ := menuWordsMarked(s)
+	return out
+}
+
+// menuWordsMarked is menuWords and the first currency mark before a price.
+func menuWordsMarked(s string) (out []menuWord, mark string) {
+	// é can be one letter or two: write it as one.
+	s = strings.ToLower(menuQuiet.Replace(norm.NFC.String(asciiDigits(s))))
 	marked, anyMarked := map[int]bool{}, false
 	for _, at := range menuToken.FindAllStringIndex(s, -1) {
 		w := menuWord{text: s[at[0]:at[1]]}
@@ -297,11 +335,15 @@ func menuWords(s string) []menuWord {
 			after := s[at[1]:]
 			// "4,50" is not 4, "10%" is no price, nor is part of a date,
 			// a phone number or a longer figure.
-			broken := len(after) > 1 && strings.IndexByte(",.-/:", after[0]) >= 0 && after[1] >= '0' && after[1] <= '9' || strings.HasPrefix(after, "%") ||
+			broken := after != "" && after[0] >= '0' && after[0] <= '9' || len(after) > 1 && strings.IndexByte(",.-/:", after[0]) >= 0 && after[1] >= '0' && after[1] <= '9' || strings.HasPrefix(after, "%") ||
 				at[0] > 1 && strings.IndexByte(",.-/:", s[at[0]-1]) >= 0 && s[at[0]-2] >= '0' && s[at[0]-2] <= '9'
 			if c, ok := menuCents(w.text); ok && !broken {
 				w.cents = c
-				if len(out) > 0 && moneyMark[out[len(out)-1].text] || strings.Contains(w.text, ".") {
+				by := len(out) > 0 && moneyMark[out[len(out)-1].text]
+				if by && mark == "" {
+					mark = out[len(out)-1].text
+				}
+				if by || strings.Contains(w.text, ".") {
 					marked[len(out)], anyMarked = true, true
 				}
 			}
@@ -324,14 +366,15 @@ func menuWords(s string) []menuWord {
 			kept = append(kept, w)
 		}
 	}
-	return kept
+	return kept, mark
 }
 
 func newMenuPage(text string, names []string) *menuPage {
 	if text == "" {
 		return nil
 	}
-	p := &menuPage{words: menuWords(text), at: map[string][]int{}, names: map[int]int{}}
+	p := &menuPage{at: map[string][]int{}, names: map[int]int{}, left: menuLookups}
+	p.words, p.mark = menuWordsMarked(text)
 	for n, w := range p.words {
 		p.at[w.text] = append(p.at[w.text], n)
 	}
@@ -343,9 +386,9 @@ func newMenuPage(text string, names []string) *menuPage {
 			first, last = min(first, at), max(last, at+size)
 		}
 	}
-	// "$3 Tea $4 Coffee" has a price ahead of the first item and none after
-	// the last one.
-	p.before = p.amount(max(0, first-3), first) && !p.amount(last, min(last+12, len(p.words)))
+	// "$3 Tea $4 Coffee" has a price just ahead of the first item and none
+	// right after the last one.
+	p.before = p.amount(max(0, first-3), first) && !p.amount(last, min(last+1, len(p.words)))
 	return p
 }
 
@@ -358,25 +401,31 @@ func (p *menuPage) amount(from, to int) bool {
 	return false
 }
 
+// match reports whether want stands at place at.
+func (p *menuPage) match(want []menuWord, at, end int) bool {
+	if at+len(want) > end {
+		return false
+	}
+	for n, w := range want {
+		if p.left--; p.left < 0 || p.words[at+n].text != w.text {
+			return false
+		}
+	}
+	return len(want) > 0
+}
+
 // find is where the words of s stand together, the first 50 times.
 func (p *menuPage) find(s string) (out []int) {
 	want := menuWords(s)
 	if len(want) == 0 {
 		return nil
 	}
-places:
 	for _, at := range p.at[want[0].text] {
-		if at+len(want) > len(p.words) {
+		if p.left < 0 || len(out) == 50 {
 			break
 		}
-		for n, w := range want {
-			if p.words[at+n].text != w.text {
-				continue places
-			}
-		}
-		// A page that repeats itself must not make every check slow.
-		if out = append(out, at); len(out) == 50 {
-			break
+		if p.match(want, at, len(p.words)) {
+			out = append(out, at)
 		}
 	}
 	return out
@@ -397,14 +446,19 @@ func (p *menuPage) hasWords(s string) bool {
 	return true
 }
 
-// priced reports whether the page prints cents beside item: between its name
-// and the next item's, and for a size between that size and the next.
-func (p *menuPage) priced(item, size string, sizes []string, cents int64) bool {
+// itemPrices is what the page prints for each of an item's sizes, or for the
+// item itself under "" when it has none: one set for each place where the
+// item stands. nil when there is no text to compare with.
+func (p *menuPage) itemPrices(item string, sizes []string) (all []map[string]int64) {
 	if p == nil {
-		return true
+		return nil
 	}
 	const reach = 60 // words, for a long description
 	long := len(menuWords(item))
+	wants := make([][]menuWord, len(sizes))
+	for n, size := range sizes {
+		wants[n] = menuWords(size)
+	}
 	for _, at := range p.find(item) {
 		if p.names[at] > long {
 			continue // "Chicken" inside "Chicken Meal" is not this item
@@ -426,33 +480,77 @@ func (p *menuPage) priced(item, size string, sizes []string, cents int64) bool {
 				}
 			}
 		}
-		if size != "" && !p.before {
-			start, stop := -1, to
-			for _, n := range p.find(size) {
-				if n >= from && n < to {
-					start = n + len(menuWords(size))
-					break
-				}
-			}
-			if start >= 0 {
-				for _, other := range sizes {
-					if strings.EqualFold(other, size) {
-						continue
-					}
-					for _, n := range p.find(other) {
-						if n >= start && n < stop {
-							stop = n
-						}
-					}
-				}
-				from, to = start, stop
-			}
+		all = append(all, p.sizePrices(from, to, sizes, wants))
+	}
+	return all
+}
+
+// sizePrices reads the prices between two places. The first price after a
+// name or a size is its own: a later one is an extra's or an offer's.
+func (p *menuPage) sizePrices(from, to int, sizes []string, wants [][]menuWord) map[string]int64 {
+	out := map[string]int64{}
+	var prices []int // where they are
+	for n := from; n < to; n++ {
+		if p.words[n].cents > 0 {
+			prices = append(prices, n)
 		}
-		for n := from; n < to; n++ {
-			if p.words[n].cents == cents {
-				return true
+	}
+	if len(prices) == 0 {
+		return out
+	}
+	if len(sizes) == 0 {
+		at := prices[0]
+		if p.before {
+			at = prices[len(prices)-1]
+		}
+		out[""] = p.words[at].cents
+		return out
+	}
+	// Where each size stands here.
+	type place struct{ size, at, end int }
+	var found []place
+	for n, want := range wants {
+		for at := from; at < to; at++ {
+			if p.match(want, at, to) {
+				found = append(found, place{n, at, at + len(want)})
+				break
 			}
 		}
 	}
-	return false
+	slices.SortFunc(found, func(a, b place) int { return a.at - b.at })
+	// Sizes in a row, then their prices in a row ("Small Large 8 12"), or
+	// the sizes in a heading above and only prices here: the first price is
+	// the first size's.
+	inRow := len(found) == 0
+	if len(found) == len(sizes) && len(sizes) > 1 {
+		inRow = prices[0] >= found[len(found)-1].end
+	}
+	if inRow {
+		if len(prices) == len(sizes) {
+			for k, at := range prices {
+				size := k
+				if len(found) > 0 {
+					size = found[k].size
+				}
+				out[sizes[size]] = p.words[at].cents
+			}
+		}
+		return out
+	}
+	if p.before {
+		return out // no telling which size a price ahead of it is for
+	}
+	for k, f := range found {
+		stop := to
+		if k+1 < len(found) {
+			stop = found[k+1].at
+		}
+		for _, at := range prices {
+			if at >= f.end && at < stop {
+				out[sizes[f.size]] = p.words[at].cents
+				break
+			}
+		}
+	}
+	return out
 }

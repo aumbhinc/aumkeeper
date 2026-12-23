@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -83,6 +85,9 @@ func (f Fetcher) Get(ctx context.Context, raw string) ([]byte, error) {
 			if len(via) >= maxHops {
 				return errors.New("too many redirects")
 			}
+			// The address can hold something private, and the next site has
+			// no need of it.
+			req.Header.Del("Referer")
 			_, err := Address(req.URL.String())
 			return err
 		},
@@ -141,26 +146,89 @@ func public(to netip.AddrPort) bool {
 // rawTags hold no menu text: their content is skipped whole.
 var rawTags = []string{"script", "style", "svg", "noscript", "template", "title"}
 
-// inlineTags don't end a line.
-var inlineTags = map[string]bool{"a": true, "b": true, "i": true, "em": true, "strong": true, "span": true, "small": true, "sup": true,
-	"sub": true, "u": true, "mark": true, "font": true, "abbr": true, "wbr": true}
+// spacedTags stay on the line but part words; joinedTags are styling inside
+// a word ("<b>T</b>ea").
+var (
+	spacedTags = map[string]bool{"a": true, "span": true, "small": true, "sup": true, "sub": true, "mark": true, "abbr": true}
+	joinedTags = map[string]bool{"b": true, "i": true, "em": true, "strong": true, "u": true, "font": true, "wbr": true}
+)
 
-// Text is what a web page says, one line per block, with any structured menu
-// data the page carries for search engines after it. It reads the page once,
-// however the page is written: every step moves forward, and a closing tag
-// that isn't there is looked for only once (review of #1404).
-func Text(page []byte) string {
+// maxStructured is how much search-engine data of a page is kept.
+const maxStructured = 100_000
+
+// pageText collects a page's text with single spaces and no blank lines, and
+// stops taking any once it is full, so a page of one-letter lines costs no
+// more memory than the text that is kept (review of #1404).
+type pageText struct {
+	strings.Builder
+	limit int
+	gap   byte // the space or line break owed before the next word
+}
+
+func (t *pageText) full() bool { return t.Len() >= t.limit }
+
+func (t *pageText) space() {
+	if t.gap == 0 {
+		t.gap = ' '
+	}
+}
+
+func (t *pageText) line() { t.gap = '\n' }
+
+func (t *pageText) add(s string) {
+	for _, r := range s {
+		if t.full() {
+			return
+		}
+		switch {
+		case r == '\n' || r == '\r':
+			t.line()
+		case unicode.IsSpace(r):
+			t.space()
+		default:
+			if t.gap != 0 && t.Len() > 0 {
+				t.WriteByte(t.gap)
+			}
+			t.gap = 0
+			t.WriteRune(r)
+		}
+	}
+}
+
+// addHTML adds text with its character references read, a piece at a time.
+func (t *pageText) addHTML(s string) {
+	for len(s) > 0 && !t.full() {
+		n := min(len(s), 32<<10)
+		if n < len(s) { // not inside "&amp;" or a letter
+			if cut := strings.LastIndexAny(s[:n], " \n>"); cut > 0 {
+				n = cut + 1
+			} else {
+				for n < len(s) && !utf8.RuneStart(s[n]) {
+					n++
+				}
+			}
+		}
+		t.add(html.UnescapeString(s[:n]))
+		s = s[n:]
+	}
+}
+
+// Text is what a web page says, one line per block, up to limit bytes, with
+// any structured menu data the page carries for search engines after it. It
+// reads the page once, however the page is written: every step moves
+// forward, and a closing tag that isn't there is looked for only once.
+func Text(page []byte, limit int) string {
 	src := strings.ToValidUTF8(string(page), " ")
 	low := asciiLower(src)
-	var text, extra strings.Builder
+	text, extra := &pageText{limit: limit}, &pageText{limit: maxStructured}
 	missing := map[string]bool{} // closing tags known not to follow
-	for i := 0; i < len(src); {
+	for i := 0; i < len(src) && !(text.full() && extra.full()); {
 		open := strings.IndexByte(src[i:], '<')
 		if open < 0 {
-			text.WriteString(src[i:])
+			text.addHTML(src[i:])
 			break
 		}
-		text.WriteString(src[i : i+open])
+		text.addHTML(src[i : i+open])
 		i += open
 		if strings.HasPrefix(src[i:], "<!--") {
 			end := strings.Index(src[i+4:], "-->")
@@ -172,7 +240,7 @@ func Text(page []byte) string {
 		}
 		name := tagName(low[i+1:])
 		if name == "" && !strings.HasPrefix(src[i+1:], "!") && !strings.HasPrefix(src[i+1:], "?") {
-			text.WriteByte('<') // "under <$5", not a tag
+			text.add("<") // "under <$5", not a tag
 			i++
 			continue
 		}
@@ -183,11 +251,17 @@ func Text(page []byte) string {
 		attrs := low[i : i+end]
 		closing := strings.HasPrefix(name, "/")
 		i += end + 1
-		if inlineTags[strings.TrimPrefix(name, "/")] {
-			text.WriteByte(' ')
+		switch bare := strings.TrimPrefix(name, "/"); {
+		case joinedTags[bare]:
+			continue
+		case name == "sup" && centsAfter(text.String(), src[i:]):
+			text.add(".") // $4<sup>99</sup>
+			continue
+		case spacedTags[bare]:
+			text.space()
 			continue
 		}
-		text.WriteByte('\n')
+		text.line()
 		if closing || !slices.Contains(rawTags, name) || missing[name] {
 			continue
 		}
@@ -196,18 +270,22 @@ func Text(page []byte) string {
 			missing[name] = true
 			continue
 		}
-		if name == "script" && strings.Contains(attrs, "application/ld+json") && extra.Len() < 200<<10 {
-			extra.WriteString(src[i:i+stop] + "\n")
+		if name == "script" && strings.Contains(attrs, "application/ld+json") {
+			extra.addHTML(src[i : i+stop])
+			extra.line()
 		}
 		i += stop
 	}
-	var lines []string
-	for _, l := range strings.Split(html.UnescapeString(text.String())+"\n"+extra.String(), "\n") {
-		if l = strings.Join(strings.Fields(l), " "); l != "" {
-			lines = append(lines, l)
-		}
+	if extra.Len() == 0 {
+		return text.String()
 	}
-	return strings.Join(lines, "\n")
+	return text.String() + "\n" + extra.String()
+}
+
+// centsAfter: a raised pair of digits right after a digit is a price's cents.
+func centsAfter(before, after string) bool {
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	return before != "" && digit(before[len(before)-1]) && len(after) > 2 && digit(after[0]) && digit(after[1]) && after[2] == '<'
 }
 
 // tagName is the lower-case name a tag starts with, "/p" for a closing one,

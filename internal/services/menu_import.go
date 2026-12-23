@@ -34,6 +34,10 @@ import (
 const (
 	// MaxMenuPhotos is how many photos one menu may have.
 	MaxMenuPhotos = 4
+	// MaxMenuUpload is the most one menu's files may weigh together. Each is
+	// held several times over while it is sent to the model, on a 1 GB
+	// machine; the page makes phone photos far smaller than this.
+	MaxMenuUpload = 12 << 20
 	// menuBudget is how long one menu may take, from the owner's tap.
 	menuBudget = 90 * time.Second
 )
@@ -56,7 +60,7 @@ const maxMenuPages = 20
 var pdfPage = regexp.MustCompile(`/Type\s*/Page[^s]`)
 
 // readingMenus limits how many menus this machine holds in memory at once.
-var readingMenus = make(chan struct{}, 4)
+var readingMenus = make(chan struct{}, 2)
 
 // WithMenus turns on reading menus.
 func (s *ProductImports) WithMenus(r MenuReader) *ProductImports {
@@ -195,7 +199,7 @@ func MenuSourceOf(ctx context.Context, fetch func(context.Context, string) ([]by
 		src, err = menuFiles([][]byte{data})
 		return src, nil, err
 	}
-	src.Text = menufetch.Text(data)
+	src.Text = menufetch.Text(data, assistant.MaxMenuText+1000)
 	if len(src.Text) < 100 {
 		return src, nil, fmt.Errorf("%w: the page's menu isn't in its text. Upload the menu as a PDF or photo instead", ErrImportFile)
 	}
@@ -243,6 +247,9 @@ func sameCurrency(mark, code string) bool {
 		return strings.Trim(strings.ToUpper(strings.ReplaceAll(s, " ", "")), ".")
 	}
 	m := plain(mark)
+	if strings.HasPrefix(m, "रु") || strings.HasPrefix(m, "रू") {
+		return c.Code == "NPR" || c.Code == "INR"
+	}
 	return m == "" || m == plain(c.Code) || m == plain(c.Symbol) || m == plain(c.Symbol)+plain(c.Code) || c.Code == "USD" && m == "US$"
 }
 
@@ -337,6 +344,10 @@ type MenuEdit struct {
 	Name, Price string
 }
 
+// typedPrice is a price as the owner may type it. "12.345" is refused, not
+// rounded: what they confirm is exactly what is sold for.
+var typedPrice = regexp.MustCompile(`^(?:\d{1,7}|\d{1,3}(?:,\d{3})+)?(?:\.\d{1,2})?$`)
+
 // EditMenu saves the owner's corrections to the menu as shown at revision,
 // and returns the new revision. A line without an edit stays as it is; one
 // that isn't kept is taken off the list. confirmed: the owner says every
@@ -358,9 +369,12 @@ func (s *ProductImports) EditMenu(ctx context.Context, i domain.ProductImport, r
 				continue
 			}
 			clean := func(v string) string { v, _ = cutRunes(strings.Join(strings.Fields(v), " "), maxImportShort); return v }
-			price := currencyMark.ReplaceAllString(clean(e.Price), "$1")
+			price := currencyMark.ReplaceAllString(strings.TrimSuffix(clean(e.Price), " (unclear)"), "$1")
 			if price != l.Price {
 				l.Read = false
+			}
+			if price != "" && !typedPrice.MatchString(price) {
+				price += " (unclear)" // refused on the page, never rounded
 			}
 			l.Name, l.Price, l.Confirmed = clean(e.Name), price, confirmed
 		}
