@@ -274,22 +274,26 @@ const (
 // PlanOrder is a request for a plan that is paid in person. Someone at
 // AumKeeper confirms the payment and activates it.
 type PlanOrder struct {
-	ID             int
-	WorkspaceID    int
-	WorkspaceName  string // filled by list queries
-	Plan           string
-	Locations      int
-	Rate           BillingRate // terms quoted when the order was placed
-	ContactName    string
-	ContactPhone   string
-	Notes          string
-	Status         string
-	CreatedBy      int
-	CreatedByEmail string
-	CreatedAt      time.Time
-	PeriodsPaid    int
-	ActivatedAt    *time.Time
-	ActivatedBy    string
+	ID            int
+	WorkspaceID   int
+	WorkspaceName string // filled by list queries
+	// WorkspaceCurrency is the business's currency code, filled by the same
+	// queries. The order is in US dollars whatever it says; it only decides
+	// whether they are labeled "US$" (#1343).
+	WorkspaceCurrency string
+	Plan              string
+	Locations         int
+	Rate              BillingRate // terms quoted when the order was placed
+	ContactName       string
+	ContactPhone      string
+	Notes             string
+	Status            string
+	CreatedBy         int
+	CreatedByEmail    string
+	CreatedAt         time.Time
+	PeriodsPaid       int
+	ActivatedAt       *time.Time
+	ActivatedBy       string
 
 	// LaunchOffer orders cost StartFeeCents once and, when activated,
 	// cover LaunchOfferMonths whatever periods the admin enters.

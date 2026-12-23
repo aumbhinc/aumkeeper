@@ -1337,6 +1337,9 @@ type AccountBar struct {
 	// every POST form and script write on the page carries it. Empty
 	// outside a business.
 	Business string
+	// Currency is the business's currency code, "" outside a business. It
+	// only says how AumKeeper's own US dollar prices are labeled (#1343).
+	Currency string
 	// Scope names this workspace and person ("w12u34"). Browser storage that
 	// holds work in progress is keyed by it, so a shared device never shows
 	// one account's draft to another (#547).
@@ -2328,7 +2331,10 @@ type AIUsageView struct {
 	AtCap               bool
 	Stopped             bool   // the platform stop is on
 	OwnerCap            string // the owner's own cap in dollars, "" when none
-	Features            []AIFeatureUse
+	// LabelUSD says "US dollars" at the cap field: the business uses another
+	// currency (#1343).
+	LabelUSD bool
+	Features []AIFeatureUse
 }
 
 // AIFeatureUse is one feature's line on the AI spending card.
