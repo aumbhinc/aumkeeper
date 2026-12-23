@@ -9,9 +9,20 @@ import (
 	"time"
 )
 
+// canDraftPhoto reports whether the signed-in person may draft product
+// details from a photo: an owner, admin or member of the workspace, the
+// same people who may add products (#962). Store PIN sign-ins and
+// accounts without a member role (support access, specialists) may not.
 func canDraftPhoto(r *http.Request) bool {
 	acct, ok := AccountFrom(r.Context())
-	return ok && acct.Workspace != nil && !acct.IsStore()
+	if !ok || acct.Workspace == nil || acct.IsStore() {
+		return false
+	}
+	switch acct.Role {
+	case domain.RoleOwner, domain.RoleAdmin, domain.RoleMember:
+		return true
+	}
+	return false
 }
 
 func ProductPhotoHandler(draft func(context.Context, domain.ProductImage) (map[string]string, error)) http.HandlerFunc {
@@ -35,6 +46,10 @@ func ProductPhotoHandler(draft func(context.Context, domain.ProductImage) (map[s
 		defer cancel()
 		fields, err := draft(ctx, img)
 		if err != nil {
+			if status, msg := photoExecProblem(err); status != 0 {
+				http.Error(w, msg, status)
+				return
+			}
 			http.Error(w, "Could not draft product details", http.StatusBadGateway)
 			return
 		}

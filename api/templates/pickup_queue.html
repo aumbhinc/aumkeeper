@@ -32,6 +32,7 @@
   <div class="pickup-sections">
     <section class="card" aria-labelledby="pickup-heading">
       <h1 id="pickup-heading">Pickup queue</h1>
+      <p><a href="/orders/pickups/review">Check stock and payment records</a></p>
       {{ with .PickupQueue.Error }}<p role="alert">{{ . }}</p>{{ end }}
       {{ with .PickupQueue.Notice }}<p role="status">{{ . }}</p>{{ end }}
       {{ with .PickupQueue.Active }}
@@ -98,6 +99,18 @@
       <button class="btn" name="action" value="decline">Decline</button>
     </form>
     {{ end }}
+    {{ $payAtHandoff := and (eq .NextAction "collect") .Outstanding }}
+    {{ if $payAtHandoff }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}" aria-label="Take payment and hand over {{ .Code }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}"><input type="hidden" name="due" value="{{ .DueCents }}">
+      <fieldset class="pickup-paid">
+        <legend>Customer paid {{ .Due }}</legend>
+        <label><input type="radio" name="method" value="cash" checked> Cash</label>
+        <label><input type="radio" name="method" value="card"> Card</label>
+      </fieldset>
+      <button class="btn primary" name="action" value="paid">Paid {{ .Due }}, hand over</button>
+    </form>
+    {{ end }}
     {{ if .NextAction }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
@@ -105,14 +118,23 @@
       <label><input type="checkbox" name="unpaid" value="1"> Hand over unpaid ({{ .Due }} owed)</label>
       <label>Reason <input name="reason" maxlength="300" placeholder="Paying on account"></label>
       {{ end }}
-      <button class="btn primary" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
+      <button class="btn{{ if not $payAtHandoff }} primary{{ end }}" name="action" value="{{ .NextAction }}">{{ .NextLabel }}</button>
     </form>
     {{ end }}
     {{ if or (eq .Stage "accepted") (eq .Stage "preparing") (eq .Stage "ready") }}
     <form method="POST" action="/orders/pickups/{{ .ID }}">
       <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
       <label>Reason <input name="reason" maxlength="300" required{{ if ne .Stage "accepted" }} placeholder="Customer didn't collect"{{ end }}></label>
+      {{ if .InvoiceID }}<label><input type="checkbox" name="reverse_payments" value="1"> Reverse payments and void the invoice</label>{{ end }}
       <button class="btn" name="action" value="decline">Decline</button>
+    </form>
+    {{ end }}
+    {{ if .CanNoShow }}
+    <form method="POST" action="/orders/pickups/{{ .ID }}">
+      <input type="hidden" name="version" value="{{ .Version }}"><input type="hidden" name="event" value="{{ .Event }}">
+      <label>Note <input name="reason" maxlength="280" placeholder="Not collected"></label>
+      {{ if .InvoiceID }}<label><input type="checkbox" name="reverse_payments" value="1"> Reverse payments and void the invoice</label>{{ end }}
+      <button class="btn" name="action" value="noshow">Mark no-show</button>
     </form>
     {{ end }}
     {{ if .TaskID }}<a href="/tasks?status=all#task-{{ .TaskID }}" aria-label="Open fulfillment checklist for {{ .Code }}">Open fulfillment checklist</a>{{ end }}

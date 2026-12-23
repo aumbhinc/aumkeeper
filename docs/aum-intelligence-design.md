@@ -16,4 +16,4 @@ Authenticate and authorize before private reads; reserve tenant budget atomicall
 5. Outcomes: record approval/rejection, execution ID, baseline, measurement window and observed outcome; distinguish estimate from actual, avoid causal claims without evidence.
 
 ## Release gates
-P0: tenant isolation, prompt injection, budget concurrency, financial accuracy, provider fallback, approval replay, CI and PostgreSQL regression evidence. P1 recommendations/outcomes only after launch freeze approval. Stripe remains deferred. No merge or deployment without owner approval. No live customer data in tests.
+P0: tenant isolation, prompt injection, budget concurrency, financial accuracy, provider fallback, approval replay, CI and PostgreSQL regression evidence. P1 recommendations/outcomes only after launch freeze approval. Stripe remains deferred. Merging and deployment follow the merge authority in AGENTS.md; owner approval is still needed for the scope decisions named above. No live customer data in tests.

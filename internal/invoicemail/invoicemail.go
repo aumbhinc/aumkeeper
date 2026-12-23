@@ -287,6 +287,7 @@ func (m *Mailer) message(ctx context.Context, inv domain.Invoice, kind, business
 		return mail.Message{}, fmt.Errorf("invoice PDF: %w", err)
 	}
 	msg := Compose(inv, kind, business, note, replyTo, m.today())
+	msg.Category = mail.Transactional // invoices are never promotional
 	msg.Attachments = []mail.Attachment{{Name: name, ContentType: "application/pdf", Data: data}}
 	return msg, nil
 }

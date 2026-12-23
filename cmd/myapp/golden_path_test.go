@@ -105,12 +105,35 @@ func TestGoldenPathSignupToFirstSale(t *testing.T) {
 	page("workspace setup", owner, "/onboarding", `name="timeZone"`)
 	redirect("create workspace", http.MethodPost, "/onboarding", url.Values{
 		"fullName": {"Gale Owner"}, "businessName": {"Golden Path Goods"}, "state": {"Arizona"}, "timeZone": {"America/Phoenix"},
-	}, "/dashboard?welcome=1")
+	}, handlers.BusinessSetupPath)
 	var zone string
 	if err := pool.QueryRow(ctx, `SELECT time_zone FROM workspaces WHERE name = 'Golden Path Goods'`).Scan(&zone); err != nil || zone != "America/Phoenix" {
 		t.Fatalf("workspace time zone = %q (error %v), want America/Phoenix", zone, err)
 	}
 	step("workspace and time zone")
+
+	// 2b. Address and opening hours, the guided step after setup (#936).
+	// Setup suggests no hours (#1259): Monday's box starts empty, and the
+	// form says a store without hours takes orders at any time.
+	page("business setup", owner, handlers.BusinessSetupPath, "Where and when are you open?", `name="opens-1" value=""`, "takes pickup orders at any time")
+	// Open around the clock, so the pickup order later in this test is
+	// accepted whatever time CI runs.
+	hours := url.Values{"address": {"12 Main St, Phoenix, AZ 85004"}, "phone": {"602 555 0100"}}
+	for d := 0; d < 7; d++ {
+		hours.Set(fmt.Sprintf("opens-%d", d), "00:00")
+		hours.Set(fmt.Sprintf("closes-%d", d), "00:00")
+	}
+	redirect("save address and hours", http.MethodPost, handlers.BusinessSetupPath, hours, "/dashboard?welcome=1")
+	var setupAddress, setupSlug string
+	var setupDays int
+	if err := pool.QueryRow(ctx, `
+		SELECT s.pickup_address, s.slug,
+		       (SELECT count(*) FROM storefront_pickup_hours h WHERE h.workspace_id = s.workspace_id)
+		FROM storefronts s JOIN workspaces w ON w.id = s.workspace_id WHERE w.name = 'Golden Path Goods'`).
+		Scan(&setupAddress, &setupSlug, &setupDays); err != nil || setupAddress != "12 Main St, Phoenix, AZ 85004" || setupSlug != "golden-path-goods" || setupDays != 7 {
+		t.Fatalf("business setup saved address %q slug %q days %d (error %v)", setupAddress, setupSlug, setupDays, err)
+	}
+	step("business location and hours")
 
 	// 3. Add a product with stock and a price, straight from the sale screen.
 	salePath := redirect("add product", http.MethodPost, "/addproduct?next=order", url.Values{

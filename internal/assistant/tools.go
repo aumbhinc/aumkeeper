@@ -24,13 +24,21 @@ type Tool struct {
 // as a platform administrator.
 var Tools = []Tool{
 	{Name: "record_sale", Autonomy: "draft-approve", Permission: "member", Intent: IntentSale, Endpoint: "POST /assistant/drafts/{id}/{action}"},
+	// Shows a saved sale draft's current state; read only (#961).
+	{Name: "sale_draft_status", Autonomy: "read", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
 	// Reads an invoice into lines matched to the catalog; nothing is received (#572).
 	{Name: "supplier_invoice", Autonomy: "read", Permission: "owner-admin", Intent: IntentSupplierInvoice, Endpoint: "POST /assistant/command"},
 	{Name: "gross_profit", Autonomy: "read", Permission: "owner-admin", Intent: IntentGrossProfit, Endpoint: "POST /assistant/command"},
 	// Lists what is out of stock or at its reorder level, from the same
 	// rule as the Products page; costs only for owners and admins (#648).
 	{Name: "reorder_list", Autonomy: "read", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
-	{Name: "product_photo", Autonomy: "draft-approve", Permission: "signed-in", Endpoint: "POST /assistant/product-photo"},
+	// Owners, admins and members, who may add products; no store logins (#962).
+	{Name: "product_photo", Autonomy: "draft-approve", Permission: "member", Endpoint: "POST /assistant/product-photo"},
+	// Business memory (#642). Aum reads only memory a person confirmed and
+	// can only propose a memory; a person confirms, corrects or forgets it
+	// on /aum/memory.
+	{Name: "recall_business_context", Autonomy: "read", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
+	{Name: "propose_memory", Autonomy: "draft-approve", Permission: "member", Endpoint: "POST /assistant/tools/{tool}"},
 }
 
 // LookupTool returns the tool called name.

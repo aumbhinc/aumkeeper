@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"aumkeeper/api/handlers"
 )
 
 const storefrontStylesheet = "/static/css/commerce.css"
@@ -20,6 +22,8 @@ type storefrontHosts struct {
 	app         string
 	shopDomain  string
 	devLoopback bool
+	// custom is set only when CUSTOM_DOMAINS_ENABLED=true (#1056).
+	custom *customHosts
 }
 
 func newStorefrontHosts(baseURL, shopDomain string, devMode bool) storefrontHosts {
@@ -78,6 +82,10 @@ func (hosts storefrontHosts) route(app, shops http.Handler) http.Handler {
 				return
 			}
 		}
+		if hosts.customHostCandidate(host) {
+			hosts.serveCustomHost(w, r, shops, host)
+			return
+		}
 		if r.URL.Path == "/shop" || strings.HasPrefix(r.URL.Path, "/shop/") {
 			if host == "" || (host != hosts.app && !(hosts.devLoopback && isLoopbackHost(host))) {
 				storefrontNotFound(w, r)
@@ -92,7 +100,34 @@ func (hosts storefrontHosts) route(app, shops http.Handler) http.Handler {
 
 func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Request, shops http.Handler, host string) {
 	slug, ok := strings.CutSuffix(host, "."+hosts.shopDomain)
-	if !ok || !dnsLabel.MatchString(slug) {
+	if !ok {
+		storefrontNotFound(w, r)
+		return
+	}
+	serveStorefrontHost(w, r, shops, slug)
+}
+
+// serveCustomHost serves a shop owner's own domain (#1056). Only the Host
+// header picks the shop; X-Forwarded-Host is never read.
+func (hosts storefrontHosts) serveCustomHost(w http.ResponseWriter, r *http.Request, shops http.Handler, host string) {
+	slug, ok, err := hosts.custom.resolve(r.Context(), host)
+	if err != nil {
+		log.Print("custom domain lookup unavailable")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !ok {
+		storefrontNotFound(w, r)
+		return
+	}
+	serveStorefrontHost(w, r, shops, slug)
+}
+
+// serveStorefrontHost serves one shop on a host of its own (a storefront
+// subdomain or the owner's domain): the shop's pages and stylesheets only.
+func serveStorefrontHost(w http.ResponseWriter, r *http.Request, shops http.Handler, slug string) {
+	if !dnsLabel.MatchString(slug) {
 		storefrontNotFound(w, r)
 		return
 	}
@@ -107,11 +142,14 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 		// request host and query string.
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
-	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover":
+	// path+"/age" answers the store's age check (#1166); without it a
+	// visitor on the store's own host could never get past the check.
+	case storefrontStylesheet, storefrontTokens, path, path + "/cart", path + "/cart/checkout", path + "/order", path + "/order/recover", path + "/ask", path + "/age":
 	default:
-		// Product photos and the merchant's logo and banner are the only
-		// variable shop paths; the shop mux checks the rest of each one.
-		if p := r.URL.EscapedPath(); !strings.HasPrefix(p, path+"/photo/") && !strings.HasPrefix(p, path+"/branding/") {
+		// Product pages (#1192 WP03), product photos and the merchant's
+		// logo and banner are the only variable shop paths; the shop mux
+		// checks the rest of each one.
+		if p := r.URL.EscapedPath(); !strings.HasPrefix(p, path+"/p/") && !strings.HasPrefix(p, path+"/photo/") && !strings.HasPrefix(p, path+"/branding/") {
 			storefrontNotFound(w, r)
 			return
 		}
@@ -120,8 +158,7 @@ func (hosts storefrontHosts) serveSubdomain(w http.ResponseWriter, r *http.Reque
 }
 
 func storefrontNotFound(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	http.NotFound(w, r)
+	handlers.StorefrontNotFound(w, r)
 }
 
 func requestHostname(authority string) string {

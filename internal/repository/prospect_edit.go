@@ -67,7 +67,8 @@ func EditProspectInfo(ctx context.Context, pool *pgxpool.Pool, admin string, ws 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockProspect(ctx, tx, ws); err != nil {
+	delegated, err := lockEditable(ctx, tx, ws, "info")
+	if err != nil {
 		return err
 	}
 	var old ProspectInput
@@ -99,7 +100,7 @@ func EditProspectInfo(ctx context.Context, pool *pgxpool.Pool, admin string, ws 
 			changed = append(changed, k)
 		}
 	}
-	if err := audit(ctx, tx, ws, admin, "edit_info", map[string]any{"changed": changed, "hours_days": len(hours)}); err != nil {
+	if err := audit(ctx, tx, ws, admin, "edit_info", map[string]any{"changed": changed, "hours_days": len(hours), "delegated": delegated}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -119,7 +120,8 @@ func EditProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, ws,
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockProspect(ctx, tx, ws); err != nil {
+	delegated, err := lockEditable(ctx, tx, ws, "catalog")
+	if err != nil {
 		return err
 	}
 	var oldName, oldCat, oldDesc string
@@ -142,34 +144,38 @@ func EditProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, ws,
 	}
 	priceChanged := (oldPrice == nil) != (priceCents == nil) || (oldPrice != nil && *oldPrice != *priceCents)
 	if err := audit(ctx, tx, ws, admin, "edit_item", map[string]any{"product_id": product,
-		"name": oldName != name, "category": oldCat != category, "description": oldDesc != description, "reference_price": priceChanged}); err != nil {
+		"name": oldName != name, "category": oldCat != category, "description": oldDesc != description, "reference_price": priceChanged, "delegated": delegated}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
 // RemoveProspectItem archives an item (products.status = archived). The row
-// stays for history and is hidden from the preview.
+// stays for history and is hidden from the preview. Under a support
+// delegation a live (published) item cannot be removed: only the owner takes
+// a live item down.
 func RemoveProspectItem(ctx context.Context, pool *pgxpool.Pool, admin string, ws, product int) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockProspect(ctx, tx, ws); err != nil {
+	delegated, err := lockEditable(ctx, tx, ws, "catalog")
+	if err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE products p SET status='archived', updated_at=now()
 		FROM prospect_menu_items m
-		WHERE m.workspace_id=$1 AND m.product_id=$2 AND p.id=m.product_id AND p.workspace_id=m.workspace_id AND p.status<>'archived'`, ws, product)
+		WHERE m.workspace_id=$1 AND m.product_id=$2 AND p.id=m.product_id AND p.workspace_id=m.workspace_id AND p.status<>'archived'
+		  AND (NOT $3 OR NOT p.online_published)`, ws, product, delegated)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotProspect
 	}
-	if err := audit(ctx, tx, ws, admin, "remove_item", map[string]any{"product_id": product}); err != nil {
+	if err := audit(ctx, tx, ws, admin, "remove_item", map[string]any{"product_id": product, "delegated": delegated}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -205,7 +211,7 @@ func loadProspectHeader(ctx context.Context, pool *pgxpool.Pool, ws int) (Prospe
 	err := pool.QueryRow(ctx, `
 		SELECT w.name, COALESCE(s.pickup_address,''), COALESCE(s.public_phone,''), w.time_zone, w.industry
 		FROM workspaces w LEFT JOIN storefronts s ON s.workspace_id=w.id
-		WHERE w.id=$1 AND w.unclaimed`, ws).Scan(&p.Name, &p.Address, &p.Phone, &p.TimeZone, &p.Category)
+		WHERE w.id=$1 AND (w.unclaimed OR `+anyDelegation+`)`, ws).Scan(&p.Name, &p.Address, &p.Phone, &p.TimeZone, &p.Category)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotProspect
 	}
@@ -230,3 +236,6 @@ func prospectHours(ctx context.Context, pool *pgxpool.Pool, ws int) ([]domain.Pi
 func ProspectHours(ctx context.Context, pool *pgxpool.Pool, ws int) ([]domain.PickupInterval, error) {
 	return prospectHours(ctx, pool, ws)
 }
+
+// anyDelegation is true for a workspace (alias w) with an active delegation.
+const anyDelegation = `EXISTS (SELECT 1 FROM support_delegations d WHERE d.workspace_id=w.id AND d.revoked_at IS NULL AND d.expires_at>now())`

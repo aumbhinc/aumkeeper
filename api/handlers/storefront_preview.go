@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"aumkeeper/internal/repository"
 
@@ -79,7 +80,7 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 			http.Error(w, "Catalog temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Preview: true,
+		view := storefrontView{Store: store, Products: products, Ordering: ordering && store.PickupLocationReady(), Asking: ordering, Preview: true,
 			PhotoBase: "/online-store/preview/photo/", BrandBase: "/online-store/preview/branding/"}
 		if len(products) == 100 {
 			view.Next = products[len(products)-1].ID
@@ -87,6 +88,10 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 		// ?draft=1 shows the Store Studio draft (#931): the owner's own
 		// workspace only, never orderable, and the live store untouched.
 		view.applyTheme(store.Theme)
+		// The category list follows the look being shown (#927).
+		allCategories, _ := repository.StoreCategories(r.Context(), db, ws)
+		view.Categories = store.Theme.Categories.Apply(allCategories)
+		view.applyPromo(store.Theme, store, time.Now())
 		if r.URL.Query().Get("draft") == "1" {
 			d, err := repository.LoadStudioDraft(r.Context(), db, ws)
 			if err != nil {
@@ -94,7 +99,13 @@ func NewStorefrontPreviewHandler(db repository.CommerceDB, ordering bool) http.H
 				return
 			}
 			view.Draft = true
+			if view.DraftHeroImage, err = repository.HasStudioHeroImage(r.Context(), db, ws); err != nil {
+				http.Error(w, "Store temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			view.applyTheme(d.Theme)
+			view.Categories = d.Theme.Categories.Apply(allCategories)
+			view.applyPromo(d.Theme, store, time.Now())
 		}
 		var buf bytes.Buffer
 		if err := commercePages.ExecuteTemplate(&buf, "storefront.html", view); err != nil {

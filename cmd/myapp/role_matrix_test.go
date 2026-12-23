@@ -191,8 +191,12 @@ func TestRoleMatrix(t *testing.T) {
 		{"/admin", notFound, notFound, notFound},
 		{"/admin/users", notFound, notFound, notFound},
 		{"/admin/growth", notFound, notFound, notFound},
+		{"/admin/ai-economics", notFound, notFound, notFound},
+		{"/admin/hq", notFound, notFound, notFound},
 		{"/admin/businesses.csv", notFound, notFound, notFound},
+		{"/admin/stores/live.json", notFound, notFound, notFound},
 		{"/admin/billing", notFound, notFound, notFound},
+		{"/admin/pricing-notice", notFound, notFound, notFound},
 		{"/admin/feedback", notFound, notFound, notFound},
 	}
 	readAll := func(when string) {
@@ -207,7 +211,7 @@ func TestRoleMatrix(t *testing.T) {
 	readAll("trial")
 
 	// Only AumKeeper staff reach the platform pages.
-	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/businesses.csv", "/admin/billing", "/admin/feedback"} {
+	for _, path := range []string{"/admin", "/admin/users", "/admin/growth", "/admin/ai-economics", "/admin/hq", "/admin/businesses.csv", "/admin/stores/live.json", "/admin/billing", "/admin/pricing-notice", "/admin/feedback"} {
 		check("platform admin", platformB, http.MethodGet, path, nil, ok)
 	}
 
@@ -229,7 +233,7 @@ func TestRoleMatrix(t *testing.T) {
 	// ...and nothing to change.
 	payments := `SELECT count(*) FROM invoice_payments WHERE invoice_id = $1`
 	paid := count(payments, inv.ID)
-	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments", url.Values{"amount": {"1.00"}, "method": {"cash"}})
+	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments", url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {"matrix-other-business"}})
 	otherB.do(http.MethodPost, "/invoices/"+invoiceID+"/payments/"+paymentID+"/delete", nil)
 	unchanged("A's invoice payments, from business B", paid, payments, inv.ID)
 	invoiceOpen := `SELECT count(*) FROM invoices WHERE id = $1 AND status = 'unpaid'`
@@ -318,10 +322,12 @@ func TestRoleMatrix(t *testing.T) {
 
 	// Invoice payments: each records one; the owner removes the original,
 	// the admin removes the owner's new one.
-	cash := url.Values{"amount": {"1.00"}, "method": {"cash"}}
-	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	cash := func(key string) url.Values {
+		return url.Values{"amount": {"1.00"}, "method": {"cash"}, "requestKey": {key}}
+	}
+	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments", cash("matrix-owner-payment"), "->/invoices?id="+invoiceID+"&done=payment")
 	ownerPayment := lastID(`invoice_payments WHERE invoice_id = $1`, inv.ID)
-	saved("admin", adminB, "/invoices/"+invoiceID+"/payments", cash, "->/invoices?id="+invoiceID+"&done=payment")
+	saved("admin", adminB, "/invoices/"+invoiceID+"/payments", cash("matrix-admin-payment"), "->/invoices?id="+invoiceID+"&done=payment")
 	unchanged("invoice payments after ended-trial payments", paid+2, payments, inv.ID)
 	saved("owner", ownerB, "/invoices/"+invoiceID+"/payments/"+paymentID+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")
 	saved("admin", adminB, "/invoices/"+invoiceID+"/payments/"+ownerPayment+"/delete", nil, "->/invoices?id="+invoiceID+"&done=payment_removed")

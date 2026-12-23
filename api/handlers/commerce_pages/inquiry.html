@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" class="dark-ready">
+<head>
+    {{ template "commerce_head" }}
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ if .Sent }}Request sent{{ else }}Request a quote{{ end }} · {{ .Store.DisplayName }}</title>
+</head>
+<body>
+<main class="commerce-page commerce-narrow">
+    <a class="commerce-link" href="/shop/{{ .Store.Slug }}">Back to {{ .Store.DisplayName }}</a>
+    {{ if .Sent }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Request sent</h1>
+            <p>{{ .Store.DisplayName }} has your request{{ with .Product.Name }} about {{ . }}{{ end }} and will contact you{{ if .Repeat }}. It was already sent, so it wasn't sent twice{{ end }}.</p>
+        </div>
+    </header>
+    <p class="commerce-muted">Nothing was ordered or charged. The business will reply with a quote using the contact details you gave.</p>
+    {{ with .Store.PublicPhone }}<p>To talk now, call <a class="commerce-link" href="tel:{{ . }}">{{ . }}</a>.</p>{{ end }}
+    <a class="commerce-button commerce-secondary commerce-wide" href="/shop/{{ .Store.Slug }}">Back to the store</a>
+    {{ else }}
+    <header class="commerce-heading">
+        <div>
+            <h1>Request a quote</h1>
+            <p>{{ .Product.Name }}{{ with .Product.Variant }} · {{ . }}{{ end }} from {{ .Store.DisplayName }}{{ if .Product.PriceCents }} · listed at {{ money .Product.PriceCents }}{{ end }}</p>
+        </div>
+    </header>
+
+    {{ if .Errors }}
+    <section class="commerce-notice commerce-error" role="alert" aria-labelledby="error-summary" id="inquiry-errors" tabindex="-1">
+        <h2 id="error-summary">Check your details. Nothing was sent.</h2>
+        <ul>{{ range .Errors }}<li><a class="commerce-link" href="#inquiry-{{ .Field }}">{{ .Message }}</a></li>{{ end }}</ul>
+    </section>
+    {{ end }}
+    {{ with .Notice }}<p class="commerce-notice commerce-error" role="alert">{{ . }}</p>{{ end }}
+
+    <form method="post" action="/shop/{{ .Store.Slug }}/ask" class="commerce-card commerce-stack" aria-labelledby="inquiry-heading">
+        <h2 id="inquiry-heading">What do you need?</h2>
+        <p class="commerce-muted commerce-small" id="inquiry-use">Give an email or a phone number, or both. {{ .Store.DisplayName }} uses them only to reply to this request. Nothing is ordered or charged.</p>
+        <input type="hidden" name="product" value="{{ .Product.ID }}">
+        <input type="hidden" name="ticket" value="{{ .Ticket }}">
+        <label class="commerce-field">Describe the job <textarea name="message" required maxlength="2000" rows="5" id="inquiry-message" placeholder="Sizes, quantities, address or timing, anything that helps"{{ if .HasError "message" }} aria-invalid="true"{{ end }}>{{ .Form.Message }}</textarea></label>
+        <label class="commerce-field">Your name <input name="name" required maxlength="100" autocomplete="name" id="inquiry-name" value="{{ .Form.Name }}"{{ if .HasError "name" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Email <input name="email" type="email" maxlength="254" autocomplete="email" id="inquiry-email" value="{{ .Form.Email }}" aria-describedby="inquiry-use"{{ if .HasError "email" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-field">Phone <input name="phone" type="tel" maxlength="40" autocomplete="tel" id="inquiry-phone" value="{{ .Form.Phone }}" aria-describedby="inquiry-use"{{ if .HasError "phone" }} aria-invalid="true"{{ end }}></label>
+        <label class="commerce-sr-only" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+        <button class="commerce-button" type="submit">Send request</button>
+    </form>
+    {{ end }}
+</main>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
+</html>

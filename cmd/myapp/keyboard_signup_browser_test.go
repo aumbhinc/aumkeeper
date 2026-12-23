@@ -199,7 +199,12 @@ func TestKeyboardOnlySignupToFirstSale(t *testing.T) {
 	press("Enter on Continue", kb.Enter)
 	waitPath("onboarding", is("/onboarding"))
 
-	// 3. Set up the business.
+	// 3. Set up the business. New owners see one question (#1204); this
+	// journey takes the "add more details" link to the full form, which
+	// must work from the keyboard too. The quick path has its own test.
+	tabTo("onboarding", "add more details", active(`a[href="/onboarding?details=1"]`))
+	press("Enter opens the full form", kb.Enter)
+	run("full setup form", chromedp.WaitVisible(`#fullName`, chromedp.ByQuery))
 	tabTo("onboarding", "your name", active(`#fullName`))
 	typeKeys("type your name", "Kai Owner")
 	tabTo("onboarding", "business name", active(`#businessName`))
@@ -221,6 +226,10 @@ func TestKeyboardOnlySignupToFirstSale(t *testing.T) {
 	}
 	tabTo("onboarding", "Start using AumKeeper", active(`form[action="/onboarding"] button[type=submit]`))
 	press("Enter starts the workspace", kb.Enter)
+	// The address and hours step (#936) can be skipped from the keyboard.
+	waitPath("business setup", is("/setup/business"))
+	tabTo("business setup", "Skip for now", active(`a[href="/dashboard?welcome=1"]`))
+	press("Enter skips the address and hours", kb.Enter)
 	waitPath("the dashboard", is("/dashboard"))
 
 	// 4. Add the first product from the dashboard.

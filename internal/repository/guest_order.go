@@ -34,6 +34,61 @@ type GuestPickup struct {
 	// Now is the submission time for the pickup hours check; zero means
 	// time.Now(). Tests freeze it.
 	Now time.Time
+	// SlotStart is the pickup time the customer chose. Required when the
+	// store schedules pickup (#531), ignored otherwise.
+	SlotStart time.Time
+	// Note is the customer's optional note for the store (#1302), already
+	// checked to be one line of at most 200 characters.
+	Note string
+}
+
+// MaxCheckoutNote is the longest note a customer can leave at checkout.
+const MaxCheckoutNote = 200
+
+// ErrCheckoutNote refuses a checkout note longer than MaxCheckoutNote or
+// spread over several lines (#1302).
+var ErrCheckoutNote = errors.New("checkout note must be one line of at most 200 characters")
+
+// ValidCheckoutNote reports whether note can go on an order: one line, no
+// control characters, at most MaxCheckoutNote characters. The note goes
+// into the owner's plain-text email and the pickup task, where a line break
+// could pass for a line of its own.
+func ValidCheckoutNote(note string) bool {
+	return utf8.RuneCountInString(note) <= MaxCheckoutNote && !HasUnsafeText(note)
+}
+
+// HasUnsafeText reports whether s holds a character that can make text a
+// customer typed read differently from what they typed, in the owner's
+// plain-text email or a task: a control character, a line or paragraph
+// separator (U+2028, U+2029), or a bidirectional embedding, override or
+// isolate (U+202A–U+202E, U+2066–U+2069) (#1322). Zero-width joiners stay
+// allowed, because emoji use them. Direction marks are removed by
+// StripDirectionMarks first, not refused.
+func HasUnsafeText(s string) bool {
+	return strings.IndexFunc(s, unsafeTextRune) >= 0
+}
+
+// StripDirectionMarks removes the invisible direction marks U+200E, U+200F
+// and U+061C. Some Arabic and Hebrew keyboards and pasted contacts add them
+// without the customer knowing, so checkout removes them rather than
+// refusing a name it can't show the reason for (#1322).
+func StripDirectionMarks(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\u200e' || r == '\u200f' || r == '\u061c' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func unsafeTextRune(r rune) bool {
+	switch {
+	case unicode.IsControl(r), r == '\u2028', r == '\u2029':
+		return true
+	case r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
+		return true
+	}
+	return false
 }
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
@@ -60,10 +115,13 @@ var (
 )
 
 func (g GuestPickup) validate() error {
+	if !ValidCheckoutNote(g.Note) {
+		return ErrCheckoutNote
+	}
 	addr, err := mail.ParseAddress(g.Email)
 	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
-		strings.IndexFunc(g.Name, unicode.IsControl) >= 0 || strings.IndexFunc(g.Phone, unicode.IsControl) >= 0 ||
+		HasUnsafeText(g.Name) || HasUnsafeText(g.Phone) ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
 		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {
@@ -89,9 +147,10 @@ func (g GuestPickup) validate() error {
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
-	g.Name = strings.TrimSpace(g.Name)
+	g.Name = strings.TrimSpace(StripDirectionMarks(g.Name))
 	g.Email = strings.TrimSpace(g.Email)
-	g.Phone = strings.TrimSpace(g.Phone)
+	g.Phone = strings.TrimSpace(StripDirectionMarks(g.Phone))
+	g.Note = strings.TrimSpace(StripDirectionMarks(g.Note))
 	if err := g.validate(); err != nil {
 		return domain.Order{}, err
 	}
@@ -136,8 +195,19 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if err != nil {
 		return domain.Order{}, err
 	}
-	if a := sched.At(at); !a.Open {
+	// A store that schedules pickup (slot settings and hours) takes orders
+	// for any open slot, now or later, unless paused; the slot is checked
+	// and reserved below. Other stores must be open now.
+	slots, err := PickupSlotConfigFor(ctx, tx, g.WorkspaceID)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	scheduled := slots.Enabled() && len(sched.Hours) > 0
+	if a := sched.At(at); !a.Open && (!scheduled || sched.Paused) {
 		return domain.Order{}, &ErrPickupUnavailable{Availability: a}
+	}
+	if scheduled && g.SlotStart.IsZero() {
+		return domain.Order{}, ErrPickupSlotRequired
 	}
 	if err := checkGuestOrderCaps(ctx, tx, g); err != nil {
 		return domain.Order{}, err
@@ -176,6 +246,9 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	default:
 		return domain.Order{}, err
 	}
+	if g.Note != "" {
+		notes += "\nCustomer note: " + g.Note
+	}
 	now := time.Now().UTC()
 	o := domain.Order{WorkspaceID: g.WorkspaceID, CustomerID: customer, ClientToken: g.Token, Status: domain.OrderStatusOpen, OrderDate: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Notes: notes}
 	for _, item := range g.Items {
@@ -193,6 +266,20 @@ func CreateGuestPickup(ctx context.Context, db interface {
 			return domain.Order{}, ErrQuoteChanged
 		}
 	}
+	var slot *domain.PickupSlot
+	if scheduled {
+		sl, err := reservePickupSlot(ctx, tx, store, slots, o.ID, g.SlotStart, at)
+		if err != nil {
+			return domain.Order{}, err
+		}
+		slot = &sl
+		o.PickupSlot = slot
+		line := "Pickup time: " + PickupSlotLabel(sl) + " (store time)"
+		o.Notes += "\n" + line
+		if _, err := tx.Exec(ctx, `UPDATE orders SET notes = notes || $3 WHERE id = $1 AND workspace_id = $2`, o.ID, g.WorkspaceID, "\n"+line); err != nil {
+			return domain.Order{}, fmt.Errorf("note pickup time: %w", err)
+		}
+	}
 	details := store.PickupDetails()
 	o.PickupDetails = &details
 	if _, err := tx.Exec(ctx, `INSERT INTO pickup_workflows (order_id, checkout_email, pickup_details) VALUES ($1, $2, $3)`, o.ID, g.Email, details); err != nil {
@@ -205,6 +292,19 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	}
 	if err := createPickupOrderTask(ctx, tx, o); err != nil {
 		return domain.Order{}, err
+	}
+	if slot != nil {
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
+			o.ID, g.WorkspaceID, "Pickup time "+PickupSlotLabel(*slot)); err != nil {
+			return domain.Order{}, fmt.Errorf("note pickup time on task: %w", err)
+		}
+	}
+	if g.Note != "" {
+		// First on the task, so whoever packs the order reads it (#1302).
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
+			o.ID, g.WorkspaceID, `Customer note: "`+g.Note+`"`); err != nil {
+			return domain.Order{}, fmt.Errorf("note customer note on task: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, err

@@ -17,7 +17,7 @@ const (
 	// TierFree: the manual business operating system, forever, at $0.
 	TierFree Tier = "free"
 	// TierIntelligent: Free plus Aum (the AI assistant), automation and
-	// remote specialist support with the owner's consent ($69/month).
+	// remote support from Aum Influencers with the owner's consent ($69/month).
 	TierIntelligent Tier = "intelligent"
 	// TierSpecialist: Intelligent plus an on-site specialist ($690/week).
 	TierSpecialist Tier = "specialist"
@@ -29,7 +29,7 @@ type Feature string
 const (
 	FeatureAum           Feature = "aum"            // the in-app AI assistant
 	FeatureAutomation    Feature = "automation"     // automated follow-ups and routines
-	FeatureRemoteSupport Feature = "remote_support" // specialist help from afar, with consent
+	FeatureRemoteSupport Feature = "remote_support" // Aum Influencer help from afar, with consent
 	FeatureOnSite        Feature = "on_site"        // a specialist at the business
 )
 
@@ -156,4 +156,17 @@ func Entitle(sub Subscription, intro IntroGrant, now time.Time) Entitlement {
 		return Entitlement{Tier: TierIntelligent, Source: SourceEarlyAccess}
 	}
 	return Entitlement{Tier: TierFree, Source: SourceFree}
+}
+
+// CustomDomainAllowed reports whether a tier includes connecting the shop
+// owner's own domain (epic #1061), and whether setup is managed for them:
+// Intelligent includes one domain, Specialist one with setup help, Free none.
+func CustomDomainAllowed(t Tier) (allowed, managed bool) {
+	switch t {
+	case TierIntelligent:
+		return true, false
+	case TierSpecialist:
+		return true, true
+	}
+	return false, false
 }

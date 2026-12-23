@@ -45,6 +45,10 @@
    background:var(--action,#1e3a8a);color:var(--on-action,#fff);border:3px solid var(--win,#ffc512);box-shadow:0 6px 20px rgba(15,23,42,.22);
    font-size:17px;letter-spacing:.02em;transition:transform var(--dur,200ms) var(--ease,ease)}
  #open:hover{transform:scale(1.05)}
+ /* Tucked (#1263): something the visitor can tap is under the button, so it
+    slides right until only a tab as wide as the 16px page gutter shows. Tapping the
+    tab still opens Aum. */
+ #open.tucked,#open.tucked:hover{transform:translateX(60px)}
  #open .dot{position:absolute;top:2px;right:2px;width:12px;height:12px;border-radius:50%;background:var(--brand,#b0262f);border:2px solid var(--bg,#fff)}
  #open.field::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--action,#1e3a8a);opacity:.35}
  dialog{width:min(420px,94vw);max-height:88dvh;overflow:auto;border:0;border-radius:var(--radius-lg,20px);padding:20px;background:var(--bg,#fff);color:inherit;box-shadow:0 20px 60px rgba(15,23,42,.28)}
@@ -81,7 +85,7 @@
  </style>
  <button id="open" aria-haspopup="dialog" aria-label="Open Aum">Aum<span class="dot" hidden></span></button>
  <dialog aria-labelledby="t">
-  <header><h2 id="t">Aum</h2><button id="close" aria-label="Close Aum">Done</button></header>
+  <header><h2 id="t">Aum</h2><span class="row"><button id="clear" hidden>Clear</button><button id="close" aria-label="Close Aum">Done</button></span></header>
   <p class="ctx" id="ctx"></p>
   <div id="log" role="log" aria-live="polite"></div>
   <div id="draft" hidden>
@@ -120,6 +124,131 @@
   let original = null; // its value when Aum opened
   let busy = null; // AbortController of the request in flight
 
+  // ---- Memory: the conversation follows the person across pages (#904) ----
+  // Kept in this browser tab only (sessionStorage), under the page's
+  // storage scope ("w<business>u<user>", like drafts, #547), so another
+  // account on the same device never sees it. A workspace page removes
+  // other scopes' conversations; signing out removes them all. Field
+  // drafts are never kept. A public-page conversation moves into the
+  // signed-in one only when the sign-in was started from this browser in
+  // the last 30 minutes, and only once (the email link may open a new tab,
+  // so that one copy waits in localStorage). It is adopted only on the page
+  // the sign-in lands on, in the tab that finished it (a one-time mark set
+  // when the sign-in link or code form is sent); any other workspace page,
+  // such as an account that was already signed in, deletes it unused.
+  // Store devices (staff PIN sessions) render no scope, so nothing is kept
+  // there and a store page adopts nothing. Nothing new goes to the server.
+  const scope = /^w\d+u\d+$/.test(script?.dataset.scope || "") ? script.dataset.scope : "";
+  const MEM = "aum.chat.";
+  const HANDOFF = MEM + "handoff";
+  const MAX_ITEMS = 40;
+  const MAX_TEXT = 2000;
+  const HANDOFF_MS = 30 * 60 * 1000;
+  // Set in this tab when the sign-in link or two-factor code is sent; the
+  // next page in the tab is the one the sign-in lands on.
+  const LANDING = "aum.landing";
+  const LANDING_MS = 2 * 60 * 1000;
+  const memKey = mode === "workspace" ? (scope ? MEM + scope : "") : mode === "public" ? MEM + "public" : "";
+  const tab = (() => {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  })();
+  const disk = (() => {
+    try {
+      return localStorage;
+    } catch {
+      return null;
+    }
+  })();
+  function readItems(raw) {
+    try {
+      const v = JSON.parse(raw || "[]");
+      return Array.isArray(v) ? v.filter((i) => i && (typeof i.t === "string" || Array.isArray(i.l))).slice(-MAX_ITEMS) : [];
+    } catch {
+      return [];
+    }
+  }
+  let memory = memKey && tab ? readItems(tab.getItem(memKey)) : [];
+  function saveMemory() {
+    if (!memKey || !tab) return;
+    memory = memory.slice(-MAX_ITEMS);
+    try {
+      if (memory.length) tab.setItem(memKey, JSON.stringify(memory));
+      else tab.removeItem(memKey);
+    } catch {}
+  }
+  function forgetAll() {
+    memory = [];
+    try {
+      for (const k of Object.keys(tab || {})) if (k.startsWith(MEM)) tab.removeItem(k);
+      tab?.removeItem(LANDING);
+      disk?.removeItem(HANDOFF);
+    } catch {}
+  }
+  function remember(item) {
+    if (field || !memKey) return; // drafts for a field are never kept
+    memory.push(item);
+    saveMemory();
+    const c = root.getElementById("clear");
+    if (c) c.hidden = false;
+  }
+  // Read and remove the landing mark on every page, so it is good for the
+  // one page that follows the sign-in and no other.
+  const landed = (() => {
+    try {
+      const at = Number(tab?.getItem(LANDING) || 0);
+      tab?.removeItem(LANDING);
+      return at > 0 && Date.now() >= at && Date.now() - at <= LANDING_MS;
+    } catch {
+      return false;
+    }
+  })();
+  try {
+    // A workspace page keeps only its own person's conversation in this tab.
+    if (mode === "workspace" && tab) {
+      for (const k of Object.keys(tab)) if (k.startsWith(MEM) && k !== memKey) tab.removeItem(k);
+    }
+    const h = JSON.parse(disk?.getItem(HANDOFF) || "null");
+    if (h && (typeof h.at !== "number" || Date.now() - h.at > HANDOFF_MS || Date.now() < h.at)) disk.removeItem(HANDOFF);
+    else if (h && mode === "workspace") {
+      // Once, and only into the account that just signed in, on the page its
+      // sign-in landed on. Any other workspace page (an account that was
+      // already signed in, a store device) deletes it unused.
+      disk.removeItem(HANDOFF);
+      if (landed && scope && !memory.length) {
+        memory = readItems(JSON.stringify(h.items));
+        if (memory.length) memory.push({ t: "You're signed in now. Ask about your business here.", c: "" });
+        saveMemory();
+      }
+    }
+  } catch {}
+  // Signing out forgets every kept conversation; starting a sign-in from a
+  // public page lets that conversation follow the person in.
+  document.addEventListener(
+    "submit",
+    (e) => {
+      const action = e.target?.getAttribute?.("action") || "";
+      if (/\/(auth\/logout|store\/signout)$/.test(action)) forgetAll();
+      else if (/\/auth\/(verify|two-factor)$/.test(action) && mode === "public") {
+        try {
+          tab?.setItem(LANDING, String(Date.now()));
+        } catch {}
+      }
+      else if (/\/auth\/start$/.test(action) && mode === "public") {
+        // The newest sign-in started in this browser owns the handoff: one
+        // started with no conversation removes an earlier person's copy.
+        try {
+          if (memory.length) disk?.setItem(HANDOFF, JSON.stringify({ at: Date.now(), items: memory }));
+          else disk?.removeItem(HANDOFF);
+        } catch {}
+      }
+    },
+    true,
+  );
+
   // ---- Which fields Aum may help with ----
   const SENSITIVE =
     /passw|passcode|(?:^|[^a-z])pin(?:[^a-z]|$)|otp|one.time|credit|debit|card|cc-|cvv|cvc|security.code|secret|token|ssn|social.security|tax.?id|routing|bank|account.number|api.?key|verification/i;
@@ -157,13 +286,45 @@
     open.style.top = open.style.bottom = "";
     const el = document.activeElement;
     // Buttons count only when reached by keyboard, so tapping one doesn't make the button jump.
-    if (!el || el === host || modal.open || !el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) return;
-    const f = el.getBoundingClientRect(), b = open.getBoundingClientRect();
-    if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
-      open.style.top = "12px";
-      open.style.bottom = "auto";
+    if (el && el !== host && !modal.open && el.matches?.("input,select,textarea,[contenteditable],:is(button,a,summary):focus-visible")) {
+      const f = el.getBoundingClientRect(), b = home();
+      if (f.bottom >= b.top && f.top <= b.bottom && f.right >= b.left && f.left <= b.right) {
+        open.classList.remove("tucked");
+        open.style.top = "12px";
+        open.style.bottom = "auto";
+        return;
+      }
     }
+    open.classList.toggle("tucked", !modal.open && coversTappable());
   }
+
+  // Where the round button sits when it isn't tucked: its box less however
+  // far it has slid right now, read from the live transform so a slide still
+  // animating is measured correctly and measuring never untucks it.
+  function home() {
+    const b = open.getBoundingClientRect();
+    let dx = 0;
+    try { dx = new DOMMatrixReadOnly(getComputedStyle(open).transform).m41 || 0; } catch { dx = 0; }
+    return { top: b.top, bottom: b.bottom, left: b.left - dx, right: b.right - dx };
+  }
+  // Is a control the visitor can tap under the button's home spot (#1263)?
+  // On a phone that is usually a store tile's Add button. Samples the centre
+  // and four inset points; the guide itself is skipped.
+  const TAPPABLE = "a[href],button,input:not([type=hidden]),select,textarea,summary,label,[role=button],[contenteditable=true]";
+  function coversTappable() {
+    const b = home(), i = 10;
+    const pts = [[(b.left + b.right) / 2, (b.top + b.bottom) / 2], [b.left + i, b.top + i], [b.right - i, b.top + i], [b.left + i, b.bottom - i], [b.right - i, b.bottom - i]];
+    return pts.some(([x, y]) => {
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+      const under = document.elementsFromPoint(x, y).find((e) => e !== host && !host.contains(e));
+      return !!under?.closest?.(TAPPABLE);
+    });
+  }
+  addEventListener("resize", () => clear(), { passive: true });
+  // The first screen counts too: a store's first Add button can sit under
+  // the button before anyone scrolls. Again once images have moved things.
+  requestAnimationFrame(clear);
+  addEventListener("load", () => clear(), { once: true });
   document.addEventListener("focusout", () => setTimeout(clear));
   let clearing = false;
   addEventListener("scroll", () => {
@@ -210,7 +371,7 @@
   }
 
   // ---- Conversation ----
-  function say(text, who) {
+  function show(text, who) {
     const p = document.createElement("p");
     p.textContent = text;
     if (who) p.className = who;
@@ -218,9 +379,23 @@
     log.scrollTop = log.scrollHeight;
     return p;
   }
-  function links(list) {
-    const safe = (list || []).filter((l) => typeof l?.href === "string" && l.href[0] === "/" && l.href[1] !== "/");
+  function say(text, who, keep = true) {
+    // Problems (no connection, busy, signed out) belong to the moment they
+    // happened, so they are not carried to the next page.
+    if (keep && text && text !== "…" && who !== "bad") remember({ t: String(text).slice(0, MAX_TEXT), c: who === "me" ? "me" : "" });
+    return show(text, who);
+  }
+  function safeLinks(list) {
+    return (list || [])
+      // Same-site paths only: "//" and "/\\" both lead to another site.
+      .filter((l) => typeof l?.href === "string" && l.href[0] === "/" && l.href[1] !== "/" && l.href[1] !== "\\" && typeof l.label === "string")
+      .map((l) => ({ label: l.label.slice(0, 80), href: l.href.slice(0, 300) }))
+      .slice(0, 6);
+  }
+  function links(list, keep = true) {
+    const safe = safeLinks(list);
     if (!safe.length) return;
+    if (keep) remember({ l: safe });
     const p = document.createElement("p");
     for (const l of safe) {
       const a = document.createElement("a");
@@ -238,6 +413,14 @@
     if (!eligible(field) || !field?.isConnected) field = null;
     original = field ? field.value : null;
     log.replaceChildren();
+    // Without a field, pick the conversation up where the person left it.
+    if (!field) {
+      for (const i of memory) {
+        if (Array.isArray(i.l)) links(i.l, false);
+        else show(i.t, i.c === "me" ? "me" : "");
+      }
+    }
+    $("clear").hidden = !!field || !memory.length;
     $("draft").hidden = true;
     $("ctx").textContent = field
       ? "Working on " + label(field) + ". You review before anything changes."
@@ -304,6 +487,28 @@
     closeAum();
   };
 
+  // hold keeps Send off for the wait the provider asked for (#959).
+  let held = 0;
+  function hold(seconds) {
+    const until = Date.now() + Math.min(Math.ceil(seconds), 60) * 1000;
+    clearInterval(held);
+    const send = $("send");
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0) {
+        clearInterval(held);
+        held = 0;
+        send.disabled = false;
+        send.setAttribute("aria-label", "Send");
+        return;
+      }
+      send.disabled = true;
+      send.setAttribute("aria-label", "Send, available in " + left + " seconds");
+    };
+    tick();
+    held = setInterval(tick, 1000);
+  }
+
   async function post(url, body) {
     busy?.abort();
     const call = (busy = new AbortController());
@@ -323,7 +528,7 @@
     } finally {
       clearTimeout(timer);
       thinking.remove();
-      $("send").disabled = false;
+      $("send").disabled = !!held;
     }
   }
 
@@ -351,6 +556,7 @@
   }
 
   async function ask() {
+    if (held) return; // the provider asked us to wait (#959); Send shows it
     const text = q.value.trim();
     if (!text) return q.focus();
     q.value = "";
@@ -359,8 +565,14 @@
     if (!endpoint) return local(text);
     try {
       const res = await post(endpoint, { text });
-      const r = await res.json().catch(() => ({ kind: "error", message: "Something went wrong on our side. Try again." }));
+      // A sign-in that ended is redirected to a page (#906).
+      if (res.redirected) return say("Your sign-in has ended. Reload the page and sign in again.", "bad");
+      const fault = { kind: "error", message: "Something went wrong on our side. Try again." };
+      // Never show a raw error, or nothing at all (#906).
+      let r = await res.json().catch(() => fault);
+      if (!r || !r.kind || (r.kind === "error" && !r.message)) r = fault;
       const p = say(r.message || "", r.kind === "error" || r.kind === "denied" ? "bad" : "");
+      if (r.retry_after > 0) hold(r.retry_after); // provider busy (#959)
       if (!r.message) p.remove();
       const extra = [...(r.links || []), ...(r.profit?.sources || [])];
       if (r.draft?.id) extra.unshift({ label: "Review and confirm", href: "/dashboard?draft=" + encodeURIComponent(r.draft.id) + "#aum" });
@@ -535,6 +747,13 @@
     wakeResume();
   }
 
+  $("clear").onclick = () => {
+    memory = [];
+    saveMemory();
+    log.replaceChildren();
+    $("clear").hidden = true;
+    q.focus();
+  };
   $("privacy").textContent =
     endpoint || ai ? "Aum uses AI, which can be wrong. Leave out private details." : "Local help. Nothing you type is sent.";
 })();

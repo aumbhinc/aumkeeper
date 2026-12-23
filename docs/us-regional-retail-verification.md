@@ -1,6 +1,6 @@
 # U.S. regional retail verification
 
-Release evidence for [#145](https://github.com/aumbhinc/aumkeeper/issues/145) and [#411](https://github.com/aumbhinc/aumkeeper/issues/411). The checks ran on December 12, 2026, using Go 1.27.5 on macOS arm64 and a disposable PostgreSQL 15.2 instance with application migrations applied.
+Release evidence for [#145](https://github.com/aumbhinc/aumkeeper/issues/145) and [#411](https://github.com/aumbhinc/aumkeeper/issues/411). The checks ran on December 12, 2026, using Go 1.27.5 on macOS arm64 (historical evidence: `go.mod` now says Go 1.26.12, so the toolchain differs from the one used here) and a disposable PostgreSQL 15.2 instance with application migrations applied.
 
 The fixtures use a $40.00 item, one customer, and one cash sale per workspace. Rates are synthetic inputs to the existing tax setting. ZIP values exercise formatting and storage.
 

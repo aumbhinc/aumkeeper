@@ -70,6 +70,21 @@ details.days .num{text-align:right}
     <div class="kpi"><div class="label">Overdue today</div><div class="value{{ if $v.OverdueCount }} red{{ end }}">{{ currency $v.Overdue }}</div><div class="sub">{{ $v.OverdueCount }} invoice{{ if ne $v.OverdueCount 1 }}s{{ end }}</div></div>
   </div>
 
+  {{ if $v.MissingCost }}
+  <section id="missing-costs">
+    <div class="sec"><div><h2>Products missing a cost</h2><p>Sales of these products in this period have no cost recorded, so gross profit can't be worked out.</p></div></div>
+    <div class="card">
+      <table style="width:100%;border-collapse:collapse;font-size:15px"><thead><tr><th scope="col" style="text-align:left;padding:6px 14px">Product</th><th scope="col" style="text-align:right;padding:6px 14px">Sale lines without a cost</th><th scope="col" style="text-align:right;padding:6px 14px">Cost today</th></tr></thead>
+      <tbody>{{ range $v.MissingCost }}<tr>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line)">{{ if .URL }}<a href="{{ .URL }}">{{ .Name }}</a>{{ else }}Items not in your product list{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Lines }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ if not .URL }}{{ else if .CostNow }}On file{{ else }}<a href="{{ .URL }}">Add a cost</a>{{ end }}</td>
+      </tr>{{ end }}</tbody></table>
+      <p class="hint" style="padding:6px 14px 12px">{{ if $v.MissingCostMore }}Showing the {{ len $v.MissingCost }} products with the most sales. {{ end }}A cost you add now counts toward new sales. Sales already made keep the cost they had when they were rung up.</p>
+    </div>
+  </section>
+  {{ end }}
+
   {{ if $v.Targets }}
   <section id="targets">
     <div class="sec"><div><h2>Targets</h2><p>Real figures against the numbers you set · <a href="/targets">Manage targets</a></p></div></div>
@@ -80,7 +95,7 @@ details.days .num{text-align:right}
         {{ if .Known }}
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Actual }}</td>
         <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .Percent }}%</td>
-        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Gap }} {{ if .Over }}over{{ else }}to go{{ end }}</td>
+        <td style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ currency .Gap }} {{ if .Over }}over{{ else }}to go{{ end }}{{ if .HasPace }}<div class="sub pace">{{ if .AheadOfPace }}{{ currency .PaceGap }} ahead of pace{{ else }}{{ currency .PaceGap }} behind pace{{ end }}</div>{{ end }}</td>
         {{ else }}
         <td colspan="3" style="padding:9px 14px;border-top:.5px solid var(--line);text-align:right">{{ .StateLabel }}</td>
         {{ end }}
@@ -159,6 +174,34 @@ details.days .num{text-align:right}
         {{ else }}<div class="empty">Nothing is running low.</div>{{ end }}
       </div>
     </section>
+    {{ if $v.WasteShown }}
+    <section class="waste" aria-labelledby="waste-title">
+      <div class="sec"><div><h2 id="waste-title">Damaged, expired or lost</h2><p>Stock taken out in this period, at its cost when it was taken out</p></div><a href="/products">Products</a></div>
+      <div class="card">
+        {{ if $v.Waste }}
+        <ul class="list plain facts">
+          <li class="row-i"><span class="body">Cost of stock taken out{{ if $v.WasteUnknown }} (where a cost is known){{ end }}</span><strong class="num waste-total">{{ currency $v.WasteCost }}</strong></li>
+          <li class="row-i"><span class="body">Units taken out</span><strong class="num">{{ $v.WasteUnits }}</strong></li>
+        </ul>
+        <table>
+          <caption class="sr-only">Damaged, expired or lost stock by product</caption>
+          <thead><tr><th scope="col">Product</th><th class="num" scope="col">Units</th><th class="num" scope="col">Cost</th></tr></thead>
+          <tbody>
+            {{ range $v.Waste }}
+            <tr>
+              <td>{{ .Name }}{{ with .SKU }} <span class="muted">{{ . }}</span>{{ end }}</td>
+              <td class="num">{{ .Units }}{{ with .Unit }} {{ . }}{{ end }}</td>
+              <td class="num">{{ if .CostKnown }}{{ currency .Cost }}{{ else }}Unavailable<br><span class="muted">{{ .Reason }}</span>{{ end }}</td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+        {{ if $v.WasteUnknown }}<p class="hint">{{ $v.WasteUnknown }} product{{ if ne $v.WasteUnknown 1 }}s have{{ else }} has{{ end }} no cost we can show, so {{ if ne $v.WasteUnknown 1 }}they are{{ else }}it is{{ end }} left out of the total.</p>{{ end }}
+        <p class="hint waste-books">This cost is not in gross profit or net profit yet: AumKeeper doesn't record stock write-offs in the books so far. Compare it with your own records.</p>
+        {{ else }}<div class="empty">No stock was marked damaged, expired or lost in this period.</div>{{ end }}
+      </div>
+    </section>
+    {{ end }}
     <section>
       <div class="sec"><h2>Team</h2><a href="/timesheet">Timesheet</a></div>
       <div class="card">

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"aumkeeper/internal/assistant"
 	"aumkeeper/internal/domain"
 	"aumkeeper/internal/render"
 )
@@ -98,6 +99,44 @@ func TestAumEndpoints(t *testing.T) {
 	}
 }
 
+// Ask Aum keeps its conversation in the tab under the page's storage scope
+// (#904): one person in one business, empty on public pages, and escaped.
+func TestAumScope(t *testing.T) {
+	r := featureRenderer(t)
+	for _, tc := range []struct {
+		name    string
+		account render.AccountBar
+		want    string
+	}{
+		{"workspace", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: "w12u34"}, `data-scope="w12u34"`},
+		{"public", render.AccountBar{}, `data-scope=""`},
+		{"escaped", render.AccountBar{Email: "o@example.org", WorkspaceName: "Shop", Scope: `"><b`}, `data-scope="&#34;&gt;&lt;b"`},
+		// A store device (staff PIN sessions) keeps no conversation.
+		{"store", render.AccountBar{Email: "", WorkspaceName: "Shop", Store: true, Scope: "w12s5"}, `data-scope=""`},
+	} {
+		rec := httptest.NewRecorder()
+		r.OK(rec, "home", &render.RenderData{Account: tc.account})
+		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
+			t.Errorf("%s: want %s", tc.name, tc.want)
+		}
+	}
+}
+
+// Staff who sign in with their PIN on a store device have no user id, so a
+// scope built from it ("w12u0") would be shared by every staff member on
+// that device. Each gets their own (#904, #547).
+func TestAccountBarScopeIsPerStaffOnStoreDevices(t *testing.T) {
+	ws := &domain.Workspace{ID: 12}
+	a := accountBar(domain.Account{Workspace: ws, StoreStaffID: 5, User: domain.User{FullName: "A"}})
+	b := accountBar(domain.Account{Workspace: ws, StoreStaffID: 6, User: domain.User{FullName: "B"}})
+	if a.Scope != "w12s5" || b.Scope != "w12s6" {
+		t.Fatalf("store staff scopes = %q, %q; want w12s5, w12s6", a.Scope, b.Scope)
+	}
+	if o := accountBar(domain.Account{Workspace: ws, User: domain.User{ID: 34, Email: "o@example.org"}}); o.Scope != "w12u34" {
+		t.Fatalf("owner scope = %q, want w12u34", o.Scope)
+	}
+}
+
 func guideAsk(h http.HandlerFunc, wsID int) int {
 	req := httptest.NewRequest("POST", "/assistant/guide", strings.NewReader(`{"question":"test"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -162,5 +201,68 @@ func TestGuideLimitsHoldUnderConcurrency(t *testing.T) {
 		if c := guideAsk(h, 2+i); c != 200 {
 			t.Fatalf("other business %d refused (%d): refused calls used the shared count", i, c)
 		}
+	}
+}
+
+// ctxGuide records the workspace context each Guide call received.
+type ctxGuide struct {
+	got []assistant.WorkspaceContext
+	ok  []bool
+}
+
+func (g *ctxGuide) Guide(ctx context.Context, _ string, _ bool) (string, error) {
+	wc, ok := assistant.WorkspaceContextFrom(ctx)
+	g.got, g.ok = append(g.got, wc), append(g.ok, ok)
+	return "ok", nil
+}
+
+func guideAskAs(h http.HandlerFunc, body string, acct *domain.Account) int {
+	req := httptest.NewRequest("POST", "/assistant/guide", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if acct != nil {
+		req = req.WithContext(WithAccount(req.Context(), *acct))
+	}
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	return rec.Code
+}
+
+// Signed-in questions are answered for the session's workspace; signed-out
+// and store-device requests get none, and the body cannot pick a workspace (#900).
+func TestGuideRoutesToTheSessionWorkspace(t *testing.T) {
+	g := new(ctxGuide)
+	h := GuideHandler(g, NewRateLimiter(50, time.Hour), nil)
+	a := &domain.Account{Role: domain.RoleOwner, Workspace: &domain.Workspace{ID: 1, Name: "Shop A", Industry: "retail"}}
+	b := &domain.Account{Role: domain.RoleMember, Workspace: &domain.Workspace{ID: 2, Name: "Shop B"}}
+	store := &domain.Account{StoreStaffID: 9, Role: domain.RoleMember, Workspace: &domain.Workspace{ID: 1, Name: "Shop A"}}
+	q := `{"question":"test"}`
+
+	for _, c := range []int{guideAskAs(h, q, a), guideAskAs(h, q, b), guideAskAs(h, q, nil), guideAskAs(h, q, store)} {
+		if c != 200 {
+			t.Fatalf("status %d", c)
+		}
+	}
+	if len(g.got) != 4 {
+		t.Fatalf("model calls = %d", len(g.got))
+	}
+	if !g.ok[0] || g.got[0].WorkspaceID != 1 || g.got[0].Name != "Shop A" || g.got[0].Role != domain.RoleOwner {
+		t.Errorf("signed-in A got %+v ok=%v", g.got[0], g.ok[0])
+	}
+	if !g.ok[1] || g.got[1].WorkspaceID != 2 || g.got[1].Name != "Shop B" || g.got[1].Industry != "" {
+		t.Errorf("other workspace B got %+v ok=%v: must see only its own", g.got[1], g.ok[1])
+	}
+	if g.ok[2] {
+		t.Errorf("signed-out got workspace context %+v", g.got[2])
+	}
+	if g.ok[3] {
+		t.Errorf("store device got workspace context %+v", g.got[3])
+	}
+
+	// A body that names a workspace is refused and reaches no model.
+	if c := guideAskAs(h, `{"question":"test","workspace":2}`, a); c != 400 {
+		t.Errorf("body workspace: got %d want 400", c)
+	}
+	if len(g.got) != 4 {
+		t.Errorf("refused request reached the model")
 	}
 }

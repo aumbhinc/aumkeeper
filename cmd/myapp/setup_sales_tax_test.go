@@ -55,7 +55,7 @@ func TestSetupSalesTaxRate(t *testing.T) {
 	}
 
 	owner := signedIn("taxed-owner@example.test", strings.Repeat("t", 43))
-	if body := owner.page("/onboarding"); !strings.Contains(body, `id="salesTaxRate"`) || !strings.Contains(body, "never guesses") {
+	if body := owner.page("/onboarding?details=1"); !strings.Contains(body, `id="salesTaxRate"`) || !strings.Contains(body, "never guesses") {
 		t.Fatal("setup page does not offer the optional sales tax rate")
 	}
 	for _, bad := range []string{"31", "-1", "eight", "NaN"} {
@@ -70,14 +70,14 @@ func TestSetupSalesTaxRate(t *testing.T) {
 		}
 	}
 	owner.expect(http.MethodPost, "/onboarding", url.Values{"fullName": {"Tara Owner"}, "businessName": {"Tax Test Shop"}, "state": {"Texas"}, "salesTaxRate": {" 8.25% "}},
-		"/dashboard", "welcome", "1")
+		"/setup/business", "", "")
 	if rate, _ := rateOf("taxed-owner@example.test"); rate != "8.250" {
 		t.Fatalf("sales tax rate after setup: %q, want 8.250", rate)
 	}
 
 	blank := signedIn("untaxed-owner@example.test", strings.Repeat("u", 43))
 	blank.expect(http.MethodPost, "/onboarding", url.Values{"fullName": {"Uma Owner"}, "businessName": {"No Tax Yet"}, "salesTaxRate": {""}},
-		"/dashboard", "welcome", "1")
+		"/setup/business", "", "")
 	if rate, _ := rateOf("untaxed-owner@example.test"); rate != "0.000" {
 		t.Fatalf("blank rate at setup saved %q, want 0.000 (not set)", rate)
 	}

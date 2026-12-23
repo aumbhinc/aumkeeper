@@ -61,7 +61,7 @@ func (h *OnboardingHandler) secondFactor(w http.ResponseWriter, r *http.Request,
 		switch {
 		case err == nil:
 			log.Printf("🔑 second factor accepted")
-			http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+			http.Redirect(w, r, signedInDestination(w, r, "/dashboard"), http.StatusSeeOther)
 			return
 		case errors.Is(err, services.ErrTooManyTries):
 			clearSessionCookie(w, h.secureCookies())
@@ -113,7 +113,9 @@ type TwoFactorHandler struct {
 
 func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
-	if !ok || acct.Workspace == nil || acct.IsStore() {
+	// A platform admin with no business of their own (#889) protects the
+	// account here too (#1118). Everyone else needs a business, as before.
+	if !ok || acct.IsStore() || (acct.Workspace == nil && !acct.PlatformAdmin) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -211,10 +213,16 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		view.SetupKey, view.SetupURI = st.Setup.Key, template.URL(st.Setup.URI)
 	}
 	acct.TwoFactorOn = st.Enabled
-	view.Required = acct.Workspace.RequireTwoFactor && (acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin)
-	view.IsOwner = acct.Role == domain.RoleOwner
-	view.BusinessRequires = acct.Workspace.RequireTwoFactor
-	view.BusinessName = acct.Workspace.Name
+	if acct.Workspace != nil {
+		view.Required = acct.Workspace.RequireTwoFactor && (acct.Role == domain.RoleOwner || acct.Role == domain.RoleAdmin)
+		view.IsOwner = acct.Role == domain.RoleOwner
+		view.BusinessRequires = acct.Workspace.RequireTwoFactor
+		view.BusinessName = acct.Workspace.Name
+	} else {
+		// No business: nothing to require for one, and back goes to the
+		// staff pages instead of a dashboard the account doesn't have.
+		view.NoBusiness = true
+	}
 	status := http.StatusOK
 	if view.Error != "" {
 		status = http.StatusUnprocessableEntity

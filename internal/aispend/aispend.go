@@ -49,6 +49,9 @@ const reservationTTL = 15 * time.Minute
 type LimitError struct {
 	Message  string
 	Platform bool
+	// Retry is true when trying again soon may help: the allowance could
+	// not be checked. A reached cap or a platform pause is not retried.
+	Retry bool
 }
 
 func (e *LimitError) Error() string { return "aispend: " + e.Message }
@@ -255,7 +258,7 @@ func (g *Guard) Reserve(ctx context.Context, feature, model string, estimate int
 	if ws != nil {
 		tier, err := g.Tier(ctx, *ws)
 		if err != nil {
-			return 0, &LimitError{Message: msgUnknown}
+			return 0, &LimitError{Message: msgUnknown, Retry: true}
 		}
 		capMillicents = g.Config.PlanMonthlyCents[tier] * 1000
 		id := ws.ID
@@ -338,4 +341,18 @@ func clip(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// Has reports whether model has a price of its own, exact or by prefix,
+// rather than FallbackPrice.
+func (p Prices) Has(model string) bool {
+	if _, ok := p[model]; ok {
+		return true
+	}
+	for k := range p {
+		if pre, ok := strings.CutSuffix(k, "*"); ok && strings.HasPrefix(model, pre) {
+			return true
+		}
+	}
+	return false
 }

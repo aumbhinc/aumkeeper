@@ -88,14 +88,20 @@ const (
 // says the same command may work if sent again (timeouts, provider errors,
 // a garbled answer).
 type Result struct {
-	Kind    Kind          `json:"kind"`
-	Message string        `json:"message"`
-	Retry   bool          `json:"retry,omitempty"`
-	Sale    *SaleDraft    `json:"sale,omitempty"`
-	Invoice *InvoiceDraft `json:"invoice,omitempty"`
-	Profit  *ProfitQuery  `json:"profit,omitempty"`
+	Kind    Kind   `json:"kind"`
+	Message string `json:"message"`
+	Retry   bool   `json:"retry,omitempty"`
+	// RetryAfter is how many seconds to wait before sending again when
+	// the provider is busy (#959); the page keeps Send off until then.
+	RetryAfter int           `json:"retry_after,omitempty"`
+	Sale       *SaleDraft    `json:"sale,omitempty"`
+	Invoice    *InvoiceDraft `json:"invoice,omitempty"`
+	Profit     *ProfitQuery  `json:"profit,omitempty"`
 	// Links are pages to read next (public answers).
 	Links []Link `json:"links,omitempty"`
+	// Call, set only by RouteProposal, is a checked request to run a tool
+	// through the executor. It never leaves the server.
+	Call *ToolCall `json:"-"`
 }
 
 // SaleDraft is a proposed counter sale. It carries no prices: the order

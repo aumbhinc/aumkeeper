@@ -289,6 +289,18 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	defer tx.Rollback(ctx)
 
+	p, err = updateProductTx(ctx, tx, p, version, by, changes)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Product{}, fmt.Errorf("commit: %w", err)
+	}
+	return p, nil
+}
+
+// updateProductTx is Update inside the caller's transaction.
+func updateProductTx(ctx context.Context, tx pgx.Tx, p domain.Product, version time.Time, by domain.User, changes []string) (domain.Product, error) {
 	if err := checkCodesFree(ctx, tx, p.WorkspaceID, p.ID, 0, append([]string{p.SKU}, p.Barcodes...)); err != nil {
 		return domain.Product{}, err
 	}
@@ -327,9 +339,6 @@ func (r *productRepository) Update(ctx context.Context, p domain.Product, versio
 	}
 	if err := logEvents(ctx, tx, p.WorkspaceID, p.ID, by, changes...); err != nil {
 		return domain.Product{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Product{}, fmt.Errorf("commit: %w", err)
 	}
 	return p, nil
 }
@@ -449,6 +458,11 @@ func (r *productRepository) AdjustStock(ctx context.Context, workspaceID, produc
 		return domain.StockMovement{}, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// Lock the workspace before the product, as a sale does (#544), so a
+	// count or write-off saved beside a sale cannot deadlock with it.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR KEY SHARE`, workspaceID); err != nil {
+		return domain.StockMovement{}, fmt.Errorf("lock workspace: %w", err)
+	}
 	var have int
 	err = tx.QueryRow(ctx, `SELECT stock_quantity FROM products WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
 		workspaceID, productID).Scan(&have)

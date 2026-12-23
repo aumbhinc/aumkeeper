@@ -2,13 +2,15 @@
 
 One inventory. One business. Every sales channel.
 
+**Shopify:** AumKeeper does not integrate with Shopify. It has its own online ordering: a store's catalog sells from its AumKeeper storefront, and orders go to the owner to process (founder decision, December 2026). No code in this repository talks to Shopify. Migration `202612112145_shopify_connections` created two tables, `shopify_connections` and `shopify_product_snapshots`, that no Go code reads or writes (checked 18 Dec 2026). The product import (`/products/import`) reads a product export file that an owner downloads from Shopify or Square and uploads (#1104); it is a file upload that reaches no Shopify or Square account and keeps nothing in sync.
+
 ## Current main inspection
 
 - GET/POST /online-store: merchant settings, manager access required.
 - GET /shop/{slug}: public catalog; GET/POST cart routes registered.
-- GET /shop/{slug}/cart/checkout: pickup preview with disabled contact fields and submit button. No POST checkout route registered.
+- GET /shop/{slug}/cart/checkout: the pickup checkout page. `POST /shop/{slug}/cart/checkout` (guest pickup order submit) is registered only when `STOREFRONT_ORDERS_ENABLED=true` and `CHECKOUT_SIGNING_KEY` is at least 32 bytes (`cmd/myapp/main.go:454-455,587`); without them the page is a preview with ordering off.
 - GET/POST /online-store/products: merchant product publishing, manager access required.
-- Merchant settings explicitly disclose that order submission, online payments and custom domains are unavailable.
+- Merchant settings say "Checkout is in preview" while ordering is off (`api/handlers/commerce_pages/merchant_store.html:14`). Custom domains are covered in [custom-domains.md](custom-domains.md) and are off unless `CUSTOM_DOMAINS_ENABLED=true` (`cmd/myapp/custom_domains.go:20`).
 
 ## Release decision proposed
 
@@ -20,7 +22,7 @@ Launch core SaaS separately from commerce if core commercial gates pass. Treat c
 2. Signed pickup checkout: validate quote, expiry, price, tax, stock and tenant in shared transaction; idempotent replay; no duplicate stock deductions or customers.
 3. Merchant fulfillment: visible channel and pickup status; cancellation releases stock exactly once; customer confirmation after commit.
 4. Financial reconciliation: distinguish unpaid order, payment and revenue; historical cost and tax; no duplicate ledger entries.
-5. Default storefront subdomains: platform-owned wildcard HTTPS, tenant routing and rejection of unverified hosts. Custom hostname onboarding is deferred per [#116](https://github.com/aumbhinc/aumkeeper/issues/116#issuecomment-7559861156).
+5. Default storefront subdomains: platform-owned wildcard HTTPS, tenant routing and rejection of unverified hosts. Custom hostname onboarding is built separately behind `CUSTOM_DOMAINS_ENABLED`; see [custom-domains.md](custom-domains.md).
 6. Release evidence: two isolated tenants, concurrent last-unit checkout, tampered/expired quote, retry, cancellation, end-to-end pickup and financial reconciliation; CI and production smoke test.
 
 Delivery, shipping and online card payments remain separate gates. Picayune G Mart may pilot the workflow but must never be hard-coded. Close #151 only after owner scope approval and verified acceptance evidence. No live order submission enabled by this document.

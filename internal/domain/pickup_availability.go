@@ -147,9 +147,19 @@ func (s PickupSchedule) At(now time.Time) PickupAvailability {
 		return a
 	}
 	inHours := false
-	for _, w := range s.windows(t) {
-		if !t.Before(w.start) && t.Before(w.lastOrder) {
-			a.Open, a.ClosesAt = true, w.end
+	ws := s.windows(t)
+	for i, w := range ws {
+		// An opening that runs straight into the next one (open all day,
+		// or hours entered as two rows that meet at midnight) is one
+		// opening: its last order time is that of the last in the run.
+		// Otherwise an all-day store would refuse orders in the last
+		// minutes of every day.
+		end, last := w.end, w.lastOrder
+		for j := i + 1; j < len(ws) && ws[j].start.Equal(end); j++ {
+			end, last = ws[j].end, ws[j].lastOrder
+		}
+		if !t.Before(w.start) && t.Before(last) {
+			a.Open, a.ClosesAt = true, end
 			ready()
 			return a
 		}
@@ -213,4 +223,37 @@ func PickupWhen(at, now time.Time) string {
 	default:
 		return fmt.Sprintf("on %s at %s", at.Format("Monday, Jan 2"), clock)
 	}
+}
+
+// PickupSlot is one pickup time a customer can choose: Start to End in the
+// store's zone.
+type PickupSlot struct{ Start, End time.Time }
+
+// PickupSlotHorizonDays is how far ahead customers can choose a slot.
+const PickupSlotHorizonDays = 7
+
+// Slots lists the pickup times of slotMinutes that can be chosen at now:
+// inside an opening, on a day that is not closed, ending by closing time,
+// starting at least the prep time from now, and within the next
+// PickupSlotHorizonDays days. A paused store, a store with no hours or a
+// non-positive slot length has none. Capacity is the caller's concern.
+func (s PickupSchedule) Slots(now time.Time, slotMinutes int) []PickupSlot {
+	if s.Paused || len(s.Hours) == 0 || slotMinutes <= 0 {
+		return nil
+	}
+	earliest := now.Add(time.Duration(s.PrepMinutes) * time.Minute)
+	latest := now.AddDate(0, 0, PickupSlotHorizonDays)
+	step := time.Duration(slotMinutes) * time.Minute
+	var out []PickupSlot
+	seen := map[int64]bool{}
+	for _, w := range s.windows(now.In(s.loc())) {
+		for start := w.start; !start.Add(step).After(w.end); start = start.Add(step) {
+			if start.Before(earliest) || !start.Before(latest) || seen[start.Unix()] {
+				continue
+			}
+			seen[start.Unix()] = true
+			out = append(out, PickupSlot{Start: start, End: start.Add(step)})
+		}
+	}
+	return out
 }

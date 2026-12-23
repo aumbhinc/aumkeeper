@@ -307,12 +307,13 @@ section.alt{background:var(--bg-2)}
             <li><a href="/tools/profit-margin-calculator">Profit margin calculator</a></li>
             <li><a href="/about"{{ if eq .Page "about" }} aria-current="page"{{ end }}>About AumKeeper</a></li>
             <li><a href="/help">Help</a></li>
+            <li><a href="/connect"{{ if eq .Page "connect" }} aria-current="page"{{ end }}>AumKeeper Connect</a></li>
           </ul>
         </div>
       </nav>
     </div>
     <div class="footer-bottom">
-      <span>© AumKeeper, Inc.</span>
+      <span>© AumKeeper</span>
       {{ with supportEmail }}<a href="mailto:{{ . }}">Contact support</a>{{ end }}
     </div>
   </div>

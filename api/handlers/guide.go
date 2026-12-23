@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aumkeeper/internal/assistant"
+	"aumkeeper/internal/domain"
 )
 
 type GuideModel interface {
@@ -23,6 +26,13 @@ const GuideBusinessDailyLimit = 100
 // (GuideBusinessDailyLimit a day); budget is the service-wide ceiling. A
 // business over its own limit is refused before the shared count is used.
 func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.HandlerFunc {
+	return GuideHandlerWithGrounding(model, budget, perBusiness, nil)
+}
+
+// GuideHandlerWithGrounding is GuideHandler that also gives a signed-in
+// question the session business's own records, each with its source
+// (#902). Field drafts get the profile only. A nil grounder gives none.
+func GuideHandlerWithGrounding(model GuideModel, budget, perBusiness *RateLimiter, grounder *GuideGrounder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
@@ -41,7 +51,8 @@ func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.Handl
 		}
 		// The route sits behind RequireFeature, which guarantees a workspace.
 		// Without one there is only the shared budget.
-		if acct, ok := AccountFrom(r.Context()); ok && acct.Workspace != nil && perBusiness != nil {
+		acct, signedIn := AccountFrom(r.Context())
+		if signedIn && acct.Workspace != nil && perBusiness != nil {
 			if !perBusiness.Allow("ws:" + strconv.Itoa(acct.Workspace.ID)) {
 				http.Error(w, "Daily limit reached", http.StatusTooManyRequests)
 				return
@@ -53,6 +64,16 @@ func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.Handl
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		// A signed-in question is answered for the session's workspace
+		// (#900). The workspace comes from the session only; the body
+		// cannot name one. Without a workspace the model gets none.
+		if signedIn && acct.Workspace != nil && !acct.IsStore() {
+			ctx = assistant.WithWorkspaceContext(ctx, assistant.WorkspaceContext{
+				WorkspaceID: acct.Workspace.ID, Name: acct.Workspace.Name, Industry: acct.Workspace.Industry,
+				TeamSize: acct.Workspace.TeamSize, State: acct.Workspace.State, TimeZone: acct.Workspace.TimeZone, Role: acct.Role,
+				Facts: groundFacts(ctx, grounder, acct, input.Draft),
+			})
+		}
 		answer, err := model.Guide(ctx, input.Question, input.Draft)
 		if err != nil {
 			http.Error(w, "Guide unavailable", http.StatusServiceUnavailable)
@@ -61,4 +82,11 @@ func GuideHandler(model GuideModel, budget, perBusiness *RateLimiter) http.Handl
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, answer)
 	}
+}
+
+func groundFacts(ctx context.Context, g *GuideGrounder, acct domain.Account, draft bool) []assistant.ContextFact {
+	if g == nil || draft {
+		return nil
+	}
+	return g.Facts(ctx, acct)
 }

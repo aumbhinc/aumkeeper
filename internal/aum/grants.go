@@ -18,8 +18,8 @@ import (
 // needs a new grant, and so a fresh decision by the owner.
 const MaxGrant = 30 * 24 * time.Hour
 
-// Grant is an owner's consent for a human specialist, who is not a member
-// of the business, to run named Aum tools there for a limited time (#643).
+// Grant is an owner's consent for an Aum Influencer (stored as specialist,
+// #1196), not a member, to run named Aum tools for a limited time (#643).
 type Grant struct {
 	ID           int64      `json:"id"`
 	WorkspaceID  int        `json:"workspace_id"`
@@ -66,7 +66,7 @@ func (e *Executor) GrantAccess(ctx context.Context, owner Actor, g Grant) (Grant
 	for _, name := range tools {
 		t, ok := e.Tools.Lookup(name)
 		if !ok || !t.Specialists {
-			return Grant{}, fmt.Errorf("%w: %q cannot be granted to a specialist", ErrBadGrant, name)
+			return Grant{}, fmt.Errorf("%w: %q cannot be granted to an Aum Influencer", ErrBadGrant, name)
 		}
 	}
 	consent := strings.TrimSpace(g.Consent)
@@ -145,6 +145,19 @@ func (s *PGStore) Access(ctx context.Context, workspaceID, userID int, tool stri
 		return 0, nil
 	}
 	return id, err
+}
+
+// Refused records, on the grant's audit trail, that userID was turned away
+// from tool in the workspace because no live grant names it there (#914).
+// It is written against the newest grant of theirs in that workspace that
+// named tool, which by then is revoked or expired; with no such grant
+// there is nothing to record. It never writes outside the workspace.
+func (s *PGStore) Refused(ctx context.Context, workspaceID, userID int, tool string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO aum_access_events (grant_id, workspace_id, actor_id, event, tool)
+		SELECT id, workspace_id, specialist_id, 'refused', $3 FROM aum_access_grants
+		WHERE workspace_id = $1 AND specialist_id = $2 AND $3 = ANY(tools)
+		ORDER BY id DESC LIMIT 1`, workspaceID, userID, tool)
+	return err
 }
 
 // GrantAccess implements Store.

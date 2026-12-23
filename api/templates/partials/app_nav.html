@@ -113,6 +113,11 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
     <a href="/data"{{ if eq $a "data" }} aria-current="page"{{ end }}>{{ icon "box" }}Your data</a>
     <a href="/help">{{ icon "help" }}Help</a>
     <a href="/help#whats-new">{{ icon "calendar" }}What's new</a>
+    {{ if .Account.PlatformAdmin }}
+    <div class="appnav-h">AumKeeper staff</div>
+    <a href="/admin">{{ icon "team" }}Platform admin</a>
+    <a href="/admin/prospects">{{ icon "box" }}Customer stores</a>
+    {{ end }}
   </nav>
   <div class="appnav-foot">
     <button class="appnav-out" type="button" data-feedback-open>{{ icon "message" }}Send feedback</button>
@@ -122,6 +127,7 @@ body:has(.workspace-auth-nav) .appnav-account{display:none}
 </aside>
 
 {{ template "feedback_widget" }}
+{{ if taskTiming }}<script src="/static/js/task-timing.js" defer></script>{{ end }}{{/* TASK_TIMING=on only; the bar shows only during a consented /measure session (#1224) */}}
 {{ if $tabs }}
 <nav class="appnav-tabs" aria-label="Tabs">
   <a href="/dashboard"{{ if eq $a "dashboard" }} aria-current="page"{{ end }}>{{ icon "home" }}Dashboard</a>

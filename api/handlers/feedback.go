@@ -21,7 +21,7 @@ import (
 //	GET  /admin/feedback         the inbox (?status=new|planned|done|declined)
 //	POST /admin/feedback/{id}    status, issue_url, note
 //
-// Mount it behind RequireWorkspace. Only the service's admins see /admin.
+// Mount /admin behind RequireWorkspaceOrPlatformAdmin, the rest behind RequireWorkspace.
 type FeedbackHandler struct {
 	Renderer *render.Renderer
 	Service  *services.FeedbackService // nil without a database

@@ -236,6 +236,54 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /support-access/grant",
+      "surface": "route",
+      "route": "POST /support-access/grant",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
+      "key": "POST /support-access/revoke",
+      "surface": "route",
+      "route": "POST /support-access/revoke",
+      "job": "account-and-data",
+      "service": "repository.Delegation",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner grants or revokes scoped AumKeeper support access."
+    },
+    {
+      "key": "POST /review-business/prices",
+      "surface": "route",
+      "route": "POST /review-business/prices",
+      "job": "storefront",
+      "service": "services.OwnerClaimService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner sets selling prices and turns on online ordering after a claim."
+    },
+    {
+      "key": "POST /review-business/activate",
+      "surface": "route",
+      "route": "POST /review-business/activate",
+      "job": "storefront",
+      "service": "services.OwnerClaimService",
+      "permission": "owner",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Owner sets selling prices and turns on online ordering after a claim."
+    },
+    {
       "key": "POST /onboarding",
       "surface": "form",
       "route": "/onboarding",
@@ -287,7 +335,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "The command bar; also runs supplier_invoice and gross_profit (read only)."
+      "note": "The command bar; also runs supplier_invoice and gross_profit (read only), through the executor (#961)."
     },
     {
       "key": "POST <dynamic> api/static/js/assistant.js#fetch(endpoint)",
@@ -302,7 +350,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "The command bar; also runs supplier_invoice and gross_profit (read only)."
+      "note": "The command bar; also runs supplier_invoice and gross_profit (read only), through the executor (#961)."
     },
     {
       "key": "POST /assistant/drafts/{}",
@@ -338,7 +386,7 @@
       "status": "supported",
       "tool": "record_sale",
       "autonomy": "draft-approve",
-      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status and the read-only reorder_list (#648). The executor rechecks the member and the tool's role."
+      "note": "Runs a registered Aum tool once per Idempotency-Key (#641); today record_sale, sale_draft_status, the read-only reorder_list (#648), the read-only expense_review (#973), business memory: recall_business_context (read) and propose_memory (a suggestion a person confirms, #642), and, for owners and admins, supplier_invoice and gross_profit (#961). Photos go only through their own routes. The executor rechecks the member and the tool's role."
     },
     {
       "key": "POST /assistant/executions/{key}/{action}",
@@ -406,11 +454,11 @@
       "route": "POST /assistant/product-photo",
       "job": "signup-to-first-sale",
       "service": "assistant.Claude",
-      "permission": "signed-in",
+      "permission": "member",
       "status": "supported",
       "tool": "product_photo",
       "autonomy": "draft-approve",
-      "note": "Drafts product fields from a photo; a person saves them on the add product form."
+      "note": "Drafts product fields from a photo through the executor (#961) for owners, admins and members (#962); a person saves them on the add product form."
     },
     {
       "key": "POST /dashboard/first-run/dismiss",
@@ -423,6 +471,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "First-run and lifecycle cards."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/skip",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/skip",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Hides the first-sale tour for this person; progress is kept. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/resume",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/resume",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Brings a skipped first-sale tour back where it was. (#1177)."
+    },
+    {
+      "key": "POST /dashboard/first-sale-tour/report",
+      "surface": "form",
+      "route": "POST /dashboard/first-sale-tour/report",
+      "job": "signup-to-first-sale",
+      "service": "handlers.FirstSaleTourHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Notes that the owner opened their sales after a sale, then goes to the orders list. (#1177)."
     },
     {
       "key": "POST /dashboard/lifecycle",
@@ -602,7 +686,7 @@
       "permission": "owner-admin",
       "autonomy": "read",
       "status": "supported",
-      "note": "The invoice photo endpoint behind the command bar's Invoice photo button."
+      "note": "The invoice photo endpoint behind the command bar's Invoice photo button; runs supplier_invoice through the executor (#961)."
     },
     {
       "key": "POST <dynamic> api/static/js/assistant.js#fetch(btn.getAttribute)",
@@ -642,6 +726,54 @@
       "tool": "",
       "autonomy": "none",
       "note": "A person counts the shelf; recording the count has no tool yet."
+    },
+    {
+      "key": "POST /purchasing/suppliers",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds a supplier (#538)."
+    },
+    {
+      "key": "POST /purchasing/suppliers/{}/archive",
+      "surface": "form",
+      "route": "POST /purchasing/suppliers/{id}/archive",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Archives a supplier; open orders and bills stay (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders",
+      "surface": "form",
+      "route": "POST /purchasing/orders",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Drafts a purchase order, from the reorder list or typed lines (#538)."
+    },
+    {
+      "key": "POST /purchasing/orders/{}",
+      "surface": "form",
+      "route": "POST /purchasing/orders/{id}",
+      "job": "purchasing",
+      "service": "handlers.PurchasingHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Approve, send, cancel, receive, record the supplier bill or pay it (#538). Approving and paying stay a person's decision."
     },
     {
       "key": "POST /pricing-checks",
@@ -726,6 +858,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counting cash in the drawer is physical."
+    },
+    {
+      "key": "POST /cash-opening",
+      "surface": "form",
+      "route": "/cash-opening",
+      "job": "daily-reconciliation",
+      "service": "handlers.CashOpeningHandler",
+      "permission": "owner",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "The owner reviews the cash history before the first drawer day and confirms clearing it to opening balance equity, once (#831)."
     },
     {
       "key": "ANY /executive",
@@ -1718,6 +1862,53 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /products/{}/age",
+      "surface": "form",
+      "route": "/products/",
+      "job": "storefront",
+      "service": "handlers.ProductsHandler",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Sets or clears a product's age limit (#1166); restricting takes it off the online store. An owner's decision, never Aum's."
+    },
+    {
+      "key": "POST /start/photo",
+      "surface": "form",
+      "route": "POST /start/photo",
+      "job": "signup-to-first-sale",
+      "service": "services.ProductService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): saves the photo as a draft product; Aum drafts its details through product_photo."
+    },
+    {
+      "key": "POST /start/review",
+      "surface": "form",
+      "route": "POST /start/review",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Go Online (#1204): the owner's tap publishes the store and item; Aum never publishes."
+    },
+    {
+      "key": "POST /setup/business",
+      "surface": "form",
+      "route": "POST /setup/business",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "POST /online-store",
       "surface": "route",
       "route": "POST /online-store",
@@ -1771,6 +1962,21 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#age-gate",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:owner-decision",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Turns the store's 18+ or 21+ age check on or off (#1166). An owner's decision, never Aum's."
+    },
+    {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#4",
       "surface": "form",
       "paths": [
@@ -1800,6 +2006,34 @@
     },
     {
       "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#6",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#7",
+      "surface": "form",
+      "paths": [
+        "/online-store"
+      ],
+      "route": "POST /online-store",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/merchant_store.html#go-online-form",
       "surface": "form",
       "paths": [
         "/online-store"
@@ -1874,6 +2108,34 @@
       "autonomy": "none"
     },
     {
+      "key": "POST <self> api/handlers/commerce_pages/domain_settings.html#1",
+      "surface": "form",
+      "paths": [
+        "/online-store/domain"
+      ],
+      "route": "POST /online-store/domain",
+      "job": "storefront",
+      "service": "handlers.DomainSettings",
+      "permission": "owner-admin",
+      "status": "blocked:destructive",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST <self> api/handlers/commerce_pages/domain_settings.html#2",
+      "surface": "form",
+      "paths": [
+        "/online-store/domain"
+      ],
+      "route": "POST /online-store/domain",
+      "job": "storefront",
+      "service": "handlers.DomainSettings",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
       "key": "GET /shop/{}",
       "surface": "form",
       "route": "GET /shop/{slug}",
@@ -1896,6 +2158,18 @@
       "tool": "",
       "autonomy": "none",
       "note": "A shopper changes their own cart."
+    },
+    {
+      "key": "POST /shop/{}/age",
+      "surface": "form",
+      "route": "POST /shop/{slug}/age",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A visitor states they meet the store's age check (#1166); their own statement, not an ID check."
     },
     {
       "key": "POST /shop/{slug}/cart/checkout",
@@ -2158,6 +2432,42 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/pricing-notice/send",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/send",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Emails the pricing notice to chosen businesses; needs SEND typed."
+    },
+    {
+      "key": "POST /admin/pricing-notice/test",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/test",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Test notice to the signed-in admin only; records nothing."
+    },
+    {
+      "key": "POST /admin/pricing-notice/sales-test",
+      "surface": "form",
+      "route": "POST /admin/pricing-notice/sales-test",
+      "job": "platform-admin",
+      "service": "handlers.PricingNoticeHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Test message to the sales address; records nothing."
+    },
+    {
       "key": "POST /admin/prospects",
       "surface": "route",
       "route": "POST /admin/prospects",
@@ -2257,6 +2567,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /admin/success/incidents/",
+      "surface": "route",
+      "route": "POST /admin/success/incidents/",
+      "job": "platform-admin",
+      "service": "handlers.AdminHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Founder acknowledges or closes an Aum AI incident (#1201); changes only the incident."
+    },
+    {
       "key": "GET /admin/users",
       "surface": "form",
       "route": "GET /admin/users",
@@ -2346,6 +2668,30 @@
       "note": "Answers questions; changes nothing."
     },
     {
+      "key": "POST /aum/memory",
+      "surface": "route",
+      "route": "POST /aum/memory",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A person saves something for Aum to remember, in their own words. Aum has no tool for this: it can only propose a memory (propose_memory), and a person confirms it. Shared memory needs an owner or admin; private memory is the person's own."
+    },
+    {
+      "key": "POST /aum/memory/{id}/{action}",
+      "surface": "route",
+      "route": "POST /aum/memory/{id}/{action}",
+      "job": "account-and-data",
+      "service": "handlers.AumMemoryHandler",
+      "permission": "member",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Confirm, correct or forget one saved memory. A correction keeps the old version as history; forget deletes the memory and its history. Kept off the assistant on purpose: Aum may not confirm its own proposals or delete what a business told it. Stays available after the Aum month ends."
+    },
+    {
       "key": "POST /assistant/guide",
       "surface": "route",
       "route": "POST /assistant/guide",
@@ -2370,6 +2716,18 @@
       "note": "Counts an anonymous click; no tenant data."
     },
     {
+      "key": "POST /founder-direct",
+      "surface": "form",
+      "route": "POST /founder-direct",
+      "job": "public-site",
+      "service": "handlers.FounderDirect",
+      "permission": "public",
+      "status": "exception:read-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Show configured contact options only after server-side verification."
+    },
+    {
       "key": "POST /growth/event",
       "surface": "script",
       "route": "POST /growth/event",
@@ -2380,6 +2738,42 @@
       "tool": "",
       "autonomy": "none",
       "note": "Counts an anonymous demo or tool event by page; no tenant data, no visitor id (#409)."
+    },
+    {
+      "key": "POST /measure/start",
+      "surface": "route",
+      "route": "POST /measure/start",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Starts a consented task-timing session (#1224); a person gives consent, never Aum."
+    },
+    {
+      "key": "POST /measure/stop",
+      "surface": "route",
+      "route": "POST /measure/stop",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Ends the task-timing session (#1224)."
+    },
+    {
+      "key": "POST /measure/record",
+      "surface": "script",
+      "route": "POST /measure/record",
+      "job": "account-and-data",
+      "service": "handlers.TaskTimingHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Stores one timed attempt during a consented session: participant code, task and numbers only; no tenant data (#1224)."
     },
     {
       "key": "POST <dynamic> api/static/industry-workflow.js#fetch(link.dataset.industryClick)",
@@ -2612,6 +3006,18 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /online-store/design/hero-image",
+      "surface": "form",
+      "route": "POST /online-store/design/hero-image",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Store Studio hero picture (#925): upload or remove, draft only."
+    },
+    {
       "key": "GET /aum/sessions",
       "surface": "form",
       "route": "GET /aum/sessions",
@@ -2622,6 +3028,149 @@
       "tool": "",
       "autonomy": "none",
       "note": "Aum sessions (#950): search and filter a person's own sessions; owners and admins see the business's."
+    },
+    {
+      "key": "POST /aum/sessions/{}/cancel",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/cancel",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Stops an Aum session from the sessions page (#951) through the objective engine. The requester, an owner or an admin."
+    },
+    {
+      "key": "POST /aum/sessions/{}/steps/{}/approve",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Approves a session step that waits for a person (#951). The requester, an owner or an admin; this is the person's approval, not Aum's."
+    },
+    {
+      "key": "POST /aum/sessions/{}/steps/{}/reject",
+      "surface": "form",
+      "route": "POST /aum/sessions/{id}/steps/{ref}/{decision}",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "record_sale",
+      "autonomy": "draft-approve",
+      "note": "Rejects a session step that waits for a person (#951); steps that need it do not run."
+    },
+    {
+      "key": "POST /aum/sessions",
+      "surface": "form",
+      "route": "POST /aum/sessions",
+      "job": "signup-to-first-sale",
+      "service": "handlers.AumSessionsHandler",
+      "permission": "member",
+      "status": "supported",
+      "tool": "reorder_list",
+      "autonomy": "read",
+      "note": "Starts an Aum session from plain words (#969): the planner drafts a plan from its catalog (today reorder_list and expense_review plus approval steps) and the objective engine validates, authorizes and runs it. Nothing is written without a person's approval."
+    },
+    {
+      "key": "POST /unsubscribe/{}",
+      "surface": "route",
+      "route": "POST /unsubscribe/{token}",
+      "job": "customer-follow-up",
+      "service": "handlers.UnsubscribeHandler",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer withdraws promotional consent from an emailed link (#812)."
+    },
+    {
+      "key": "POST /shop/{}/ask",
+      "surface": "form",
+      "route": "POST /shop/{slug}/ask",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "public",
+      "status": "exception:external-consent",
+      "tool": "",
+      "autonomy": "none",
+      "note": "A customer asks a service business for a quote (#1192 WP06)."
+    },
+    {
+      "key": "POST /online-store/inquiries",
+      "surface": "form",
+      "route": "POST /online-store/inquiries",
+      "job": "storefront",
+      "service": "repository.CommerceDB",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none"
+    },
+    {
+      "key": "POST /influencer",
+      "surface": "route",
+      "route": "POST /influencer",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/withdraw",
+      "surface": "route",
+      "route": "POST /influencer/withdraw",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/credentials",
+      "surface": "route",
+      "route": "POST /influencer/credentials",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /influencer/credentials/{}/remove",
+      "surface": "route",
+      "route": "POST /influencer/credentials/{id}/remove",
+      "job": "account-and-data",
+      "service": "handlers.InfluencerHandler",
+      "permission": "signed-in",
+      "status": "blocked:person-only",
+      "tool": "",
+      "autonomy": "none",
+      "note": "An Aum Influencer manages their own registration and declared credentials (#1209). Their own rows only; Aum does not act for them."
+    },
+    {
+      "key": "POST /admin/influencers/credentials/{}/verify",
+      "surface": "route",
+      "route": "POST /admin/influencers/credentials/{id}/verify",
+      "job": "platform-admin",
+      "service": "handlers.AdminInfluencersHandler",
+      "permission": "platform-admin",
+      "status": "exception:platform-admin",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Staff record how an Aum Influencer credential was checked; append-only (#1209)."
     }
   ]
 }

@@ -30,7 +30,9 @@ Tracking: #45.
 
 ## Independent GitHub probe
 
-The Production uptime workflow checks the homepage, liveness and readiness every ten minutes on a best-effort schedule and can be dispatched manually. Failed probes fail the workflow. Configure and verify GitHub failure notifications; this is a supplemental check, not a guaranteed alerting SLA or replacement for a dedicated one-minute monitor. Record a successful manual run and a controlled staging alert test before closing #45.
+The Production uptime workflow checks the homepage, liveness and readiness. It is scheduled every 10 minutes (`.github/workflows/uptime.yml`), but GitHub runs scheduled workflows best effort: it ran 19 times from 9 to 18 Dec 2026 (about twice a day; Actions run history). It can be dispatched manually. Failed probes fail the workflow. Configure and verify GitHub failure notifications; this is a supplemental check, not a guaranteed alerting SLA or replacement for a dedicated one-minute monitor. Record a successful manual run and a controlled staging alert test before closing #45.
+
+When the probe fails after passing before, the same run investigates it as a regression and files one deduplicated issue: see [docs/regression.md](regression.md).
 
 ## When an alert fires
 

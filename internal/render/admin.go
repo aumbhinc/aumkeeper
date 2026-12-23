@@ -4,6 +4,10 @@ package render
 // trials, paying businesses and who needs a follow-up.
 type AdminOverviewView struct {
 	Error string
+	// Admins is how many platform administrator addresses are configured
+	// (ADMIN_EMAILS). The page shows the count, never the addresses, so a
+	// change of administrator can be checked without exposing them.
+	Admins int
 
 	Tiles []AdminTile
 

@@ -320,6 +320,14 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	for i, it := range o.Items {
 		ids[i] = it.ProductID
 	}
+	// Online orders never include age-restricted products (#1164), even
+	// if one were published: the database constraint is the first guard,
+	// this is the second.
+	if pickupSlug != "" {
+		if err := refuseAgeRestricted(ctx, tx, o.WorkspaceID, ids); err != nil {
+			return domain.Order{}, err
+		}
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT id, sku, name, price::float8, wholesale_price::float8, stock_quantity
 		FROM products
@@ -410,10 +418,10 @@ func createOrderWithChannel(ctx context.Context, tx pgx.Tx, o domain.Order, pick
 	}
 
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO orders (workspace_id, number, customer_id, order_date, status, notes, client_token, channel)
-		VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM orders WHERE workspace_id = $1), $2, $3, $4, $5, $6, $7)
+		INSERT INTO orders (workspace_id, number, customer_id, order_date, status, notes, client_token, channel, service)
+		VALUES ($1, (SELECT COALESCE(MAX(number), 0) + 1 FROM orders WHERE workspace_id = $1), $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, number, created_at, updated_at`,
-		o.WorkspaceID, o.CustomerID, o.OrderDate, o.Status, o.Notes, o.ClientToken, orderChannel(pickupSlug),
+		o.WorkspaceID, o.CustomerID, o.OrderDate, o.Status, o.Notes, o.ClientToken, orderChannel(pickupSlug), o.Service,
 	).Scan(&o.ID, &o.Number, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return domain.Order{}, fmt.Errorf("insert order: %w", err)
 	}
@@ -483,7 +491,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 	err := r.repos.DB.QueryRow(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.notes, o.channel, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
+		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
 		       COALESCE(i.id, 0), COALESCE(i.number, 0), pw.pickup_details
 		FROM orders o
@@ -492,7 +500,7 @@ func (r *orderRepository) Get(ctx context.Context, workspaceID, orderID int) (do
 		LEFT JOIN pickup_workflows pw ON pw.order_id = o.id
 		WHERE o.id = $1 AND o.workspace_id = $2`, orderID, workspaceID,
 	).Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
-		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Subtotal, &o.Discount, &o.TaxRate,
+		&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 		&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
 		&o.InvoiceID, &o.InvoiceNumber, &o.PickupDetails)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -640,7 +648,7 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 	rows, err := r.repos.DB.Query(ctx, `
 		SELECT o.id, o.workspace_id, o.number, o.customer_id,
 		       COALESCE(NULLIF(TRIM(c.first_name || ' ' || c.last_name), ''), c.company),
-		       o.order_date, o.status, o.notes, o.channel, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
+		       o.order_date, o.status, o.notes, o.channel, o.service, o.subtotal::float8, o.discount::float8, o.tax_rate::float8,
 		       o.tax::float8, o.total::float8, o.created_at, o.updated_at,
 		       COALESCE(i.id, 0), COALESCE(i.number, 0)
 		FROM orders o
@@ -658,7 +666,7 @@ func (r *orderRepository) list(ctx context.Context, workspaceID, limit int, pick
 	for rows.Next() {
 		var o domain.Order
 		if err := rows.Scan(&o.ID, &o.WorkspaceID, &o.Number, &o.CustomerID, &o.CustomerName,
-			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Subtotal, &o.Discount, &o.TaxRate,
+			&o.OrderDate, &o.Status, &o.Notes, &o.Channel, &o.Service, &o.Subtotal, &o.Discount, &o.TaxRate,
 			&o.Tax, &o.Total, &o.CreatedAt, &o.UpdatedAt,
 			&o.InvoiceID, &o.InvoiceNumber); err != nil {
 			rows.Close()
@@ -741,6 +749,14 @@ func (r *orderRepository) SetStatus(ctx context.Context, workspaceID, orderID in
 // pickup task, and tell an online pickup customer. The caller holds the
 // order row lock and sets the status.
 func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) error {
+	return cancelOrderWith(ctx, tx, workspaceID, orderID, nil)
+}
+
+// cancelOrderWith is cancelOrderTx with an option: when reverse is set, an
+// invoiced order is cancelled too, after its payments are reversed and its
+// invoice voided in the same transaction (#530). The caller must already
+// hold the workspace lock (lockDrawerWorkspace) before the order lock.
+func cancelOrderWith(ctx context.Context, tx pgx.Tx, workspaceID, orderID int, reverse *invoiceReversal) error {
 	var invoiced bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM invoices WHERE order_id = $1 AND status <> 'void')`,
@@ -748,7 +764,12 @@ func cancelOrderTx(ctx context.Context, tx pgx.Tx, workspaceID, orderID int) err
 		return fmt.Errorf("check invoice: %w", err)
 	}
 	if invoiced {
-		return ErrOrderInvoiced
+		if reverse == nil {
+			return ErrOrderInvoiced
+		}
+		if err := reverseOrderInvoices(ctx, tx, workspaceID, orderID, *reverse); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT product_id, SUM(quantity * pack_units)::int FROM order_items

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"aumkeeper/internal/domain"
 )
 
 // ProfitSnapshot measures fulfilled orders using captured catalog costs.
@@ -64,4 +66,45 @@ func readProfit(ctx context.Context, conn db, ws int, from, to time.Time) (Profi
 		return ProfitSnapshot{}, fmt.Errorf("profit snapshot: %w", err)
 	}
 	return p, nil
+}
+
+// readMissingCostProducts lists the products whose fulfilled sale lines in
+// the range have no recorded cost, most lines first (#1294). Lines with no
+// catalog product, or one that is no longer in this workspace, form one row
+// with ProductID 0. It reads only; it never fills in a past cost.
+func readMissingCostProducts(ctx context.Context, conn db, ws int, from, to time.Time) ([]domain.MissingCostProduct, bool, error) {
+	if ws <= 0 || from.After(to) {
+		return nil, false, fmt.Errorf("invalid missing-cost scope or date range")
+	}
+	rows, err := conn.Query(ctx, `
+		SELECT COALESCE(p.id, 0), COALESCE(p.name, ''), COUNT(*), COALESCE(p.cost > 0, false)
+		FROM orders o
+		JOIN order_items i ON i.order_id = o.id
+		LEFT JOIN products p ON p.id = i.product_id AND p.workspace_id = o.workspace_id
+		WHERE o.workspace_id = $1 AND o.status = 'fulfilled'
+		  AND o.order_date BETWEEN $2::date AND $3::date
+		  AND i.unit_cost_snapshot IS NULL
+		GROUP BY p.id, p.name, p.cost
+		ORDER BY COUNT(*) DESC, p.id IS NULL, LOWER(COALESCE(p.name, '')), p.id
+		LIMIT $4`, ws, from.Format("2006-01-02"), to.Format("2006-01-02"), domain.MissingCostLimit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("missing-cost products: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.MissingCostProduct
+	for rows.Next() {
+		var m domain.MissingCostProduct
+		if err := rows.Scan(&m.ProductID, &m.Name, &m.Lines, &m.CostNow); err != nil {
+			return nil, false, fmt.Errorf("scan missing-cost product: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("missing-cost products: %w", err)
+	}
+	more := len(out) > domain.MissingCostLimit
+	if more {
+		out = out[:domain.MissingCostLimit]
+	}
+	return out, more, nil
 }

@@ -16,6 +16,8 @@
         </div>
     </header>
 
+    {{ if .Problem }}<p class="commerce-error" id="problem" role="alert">{{ .Problem }}{{ with .ProblemID }} <a class="commerce-link" href="#product-{{ . }}">Go to the product</a>{{ end }}</p>{{ end }}
+    {{ with .NewInquiries }}<p class="commerce-notice" role="status"><strong>{{ . }} new quote request{{ if ne . 1 }}s{{ end }}.</strong> <a class="commerce-link" href="/online-store/inquiries">Reply to customers</a></p>{{ end }}
     {{ with .Added }}<p class="commerce-notice" role="status">Products added to your online store: {{ . }}.</p>{{ end }}
     {{ if not .Open }}<p class="commerce-notice">Customers can't see these yet. <a href="/online-store">Turn on your store</a>.</p>{{ end }}
     {{ if .Waiting }}
@@ -67,7 +69,8 @@
                 Online price ($)
                 <input id="price-{{ .ID }}" name="price" type="number" inputmode="decimal" min="0" max="9999999999" step="0.01" required value="{{ price .PriceCents }}">
             </label>
-            <input type="hidden" name="pickup" value="on">
+            {{ if or .Pickup (not .Inquiry) }}<input type="hidden" name="pickup" value="on">{{ end }}
+            {{ if .Inquiry }}<input type="hidden" name="inquiry" value="on">{{ end }}
             {{ if .Delivery }}<input type="hidden" name="delivery" value="on">{{ end }}
             {{ if .Shipping }}<input type="hidden" name="shipping" value="on">{{ end }}
             <label class="commerce-check">
@@ -84,5 +87,5 @@
     </div>
     {{ if .Next }}<a class="commerce-link" href="?after={{ .Next }}">More products</a>{{ end }}
 </main>
-<script defer src="/static/js/ask-aum.js?v=5" data-mode="shop"></script></body>
+<script defer src="/static/js/ask-aum.js?v=6" data-mode="shop"></script></body>
 </html>

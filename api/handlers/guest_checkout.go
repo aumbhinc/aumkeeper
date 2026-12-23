@@ -35,6 +35,9 @@ type guestCheckoutView struct {
 	// PickupNotice explains why orders are off now (paused, closed).
 	PickupNotice string
 	PickupReady  string
+	// Slots are the pickup times open to choose, when the store schedules
+	// pickup (#531).
+	Slots []slotChoice
 	// After a refused submit (#528): what was typed, what to fix, and why
 	// the totals need a fresh look.
 	Form    checkoutForm
@@ -42,7 +45,11 @@ type guestCheckoutView struct {
 	Changed string
 }
 
-type checkoutForm struct{ Name, Email, Phone string }
+type checkoutForm struct{ Name, Email, Phone, Slot, Note string }
+
+// slotChoice is one pickup time in the checkout list. Value is the slot's
+// start as RFC 3339 UTC.
+type slotChoice struct{ Value, Label string }
 
 type checkoutFieldError struct{ Field, Message string }
 
@@ -77,7 +84,7 @@ func newGuestCheckout(db repository.CommerceDB, submit bool, signingKeys ...[]by
 		slug := r.PathValue("slug")
 		store, err := repository.PublicStorefront(r.Context(), db, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.NotFound(w, r)
+			StorefrontNotFound(w, r)
 			return
 		}
 		if err != nil {
@@ -163,6 +170,23 @@ func checkoutPage(w http.ResponseWriter, r *http.Request, db repository.Commerce
 	if view.CanSubmit {
 		p := pickupFor(r, db, store)
 		view.CanSubmit, view.PickupNotice, view.PickupReady = p.Open, p.Notice, p.Ready
+		// A store that schedules pickup takes orders for open slots even
+		// while closed now, unless paused. Fail closed if unreadable.
+		slots, cfg, err := repository.OpenPickupSlots(r.Context(), db, store, time.Now())
+		if err != nil {
+			http.Error(w, "Checkout unavailable", http.StatusServiceUnavailable)
+			return view, false
+		}
+		if cfg.Enabled() && len(p.Hours) > 0 && !store.PickupPaused {
+			for _, sl := range slots {
+				view.Slots = append(view.Slots, slotChoice{Value: sl.Start.UTC().Format(time.RFC3339), Label: repository.PickupSlotLabel(sl)})
+			}
+			view.CanSubmit, view.PickupReady = len(view.Slots) > 0, ""
+			view.PickupNotice = ""
+			if !view.CanSubmit {
+				view.PickupNotice = "Every pickup time is taken or closed right now. Check back soon."
+			}
+		}
 	}
 	return view, true
 }

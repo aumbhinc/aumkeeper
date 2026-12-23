@@ -11,11 +11,13 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"aumkeeper/internal/aispend"
+	"aumkeeper/internal/config"
 	"aumkeeper/internal/domain"
 )
 
-// DefaultModel is the Claude model the assistant uses unless configured.
-const DefaultModel = "claude-opus-5-5"
+// DefaultModel is the Claude model the assistant uses unless configured
+// (config.AssistantFromEnv, #901).
+const DefaultModel = config.DefaultAssistantModel
 
 // Claude is the Interpreter backed by the Claude API. It asks for JSON that
 // matches Schema (structured outputs) and returns it unparsed; the Router
@@ -36,14 +38,19 @@ func NewClaude(apiKey, model string, extra ...option.RequestOption) *Claude {
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
 	}
-	// The router's deadline bounds the call; one SDK retry is enough
-	// inside it.
-	opts = append(opts, option.WithMaxRetries(1))
+	opts = append(opts, retryOptions()...)
 	if model == "" {
 		model = DefaultModel
 	}
 	opts = append(opts, extra...)
 	return &Claude{client: anthropic.NewClient(opts...), model: model}
+}
+
+// retryOptions is how every Claude call retries. The router's deadline
+// bounds the call, so one SDK retry is enough inside it, and none when the
+// provider's own retry-after already runs past that deadline (#959).
+func retryOptions() []option.RequestOption {
+	return []option.RequestOption{option.WithMaxRetries(1), option.WithMiddleware(noRetryPastDeadline)}
 }
 
 // Interpret implements Interpreter.
@@ -67,7 +74,7 @@ func (c *Claude) Interpret(ctx context.Context, in Input) (json.RawMessage, erro
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, noteProviderError(err)
 	}
 	switch resp.StopReason {
 	case anthropic.BetaStopReasonRefusal:
