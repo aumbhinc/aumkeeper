@@ -1660,6 +1660,30 @@
       "autonomy": "none"
     },
     {
+      "key": "POST /staffs/import",
+      "surface": "form",
+      "route": "/staffs/import",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Reads an Excel or CSV file and shows what would be added. Saves nothing."
+    },
+    {
+      "key": "POST /staffs/import/save",
+      "surface": "form",
+      "route": "/staffs/import/save",
+      "job": "team-operations",
+      "service": "services.StaffService",
+      "permission": "owner-admin",
+      "status": "blocked:no-typed-tool",
+      "tool": "",
+      "autonomy": "none",
+      "note": "Adds the checked people. Never creates an account or sets pay."
+    },
+    {
       "key": "POST /staffs/quick",
       "surface": "form",
       "route": "POST /staffs/quick",

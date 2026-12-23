@@ -1,0 +1,72 @@
+{{ define "staffimport" }}{{ $v := .StaffImport }}
+<!DOCTYPE html>
+<html lang="en" class="dark-ready">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ .Title }} · AumKeeper</title>
+{{ template "record_form_styles" }}
+<style>
+.staff-import{max-width:760px}
+.staff-import .hint{color:var(--muted);line-height:1.5;margin-top:10px}
+.staff-import .hint a{color:var(--action)}
+.staff-import .big{font-size:1.25rem;font-weight:650}
+.staff-import input[type=file]{height:auto;padding:12px}
+.staff-import .rows{list-style:none;margin:16px 0 0;padding:0}
+.staff-import .rows li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.staff-import .rows .who{min-width:0;overflow-wrap:anywhere}
+.staff-import .rows small{display:block;color:var(--muted);font-size:.875rem;line-height:1.45}
+.staff-import .rows .what{flex:none;max-width:45%;text-align:right;font-size:.875rem;font-weight:600}
+.staff-import .rows .skipped .what{color:var(--muted);font-weight:500}
+.staff-import .same{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:12px}
+.staff-import .same input{width:22px;min-height:22px;height:22px;flex:none}
+.staff-import .form-actions{justify-content:flex-start;margin-top:16px}
+</style>
+{{ template "app_meta" . }}
+</head>
+<body>
+{{ template "app_nav" (dict "Active" "staffs" "Account" .Account "Tabs" false) }}
+<main class="record-form staff-import">
+  <header class="form-header">
+    <h1>{{ if $v.Check }}Check the list{{ else }}Import staff{{ end }}</h1>
+    <a href="{{ if $v.Check }}/staffs/import{{ else }}/addstaff{{ end }}" class="btn">Back</a>
+  </header>
+  {{ with $v.Problem }}<div class="error-msg form-error" role="alert" tabindex="-1">{{ . }}</div>{{ end }}
+
+  {{ if $v.Check }}
+  <form method="POST" action="/staffs/import/save" class="card">
+    <input type="hidden" name="key" value="{{ $v.Key }}">
+    <input type="hidden" name="rows" value="{{ $v.Data }}">
+    <p class="big">{{ $v.Add }} {{ if eq $v.Add 1 }}person{{ else }}people{{ end }} to add{{ if $v.Skip }}, {{ $v.Skip }} skipped{{ end }}</p>
+    <p class="hint">Nothing has been saved yet. Nobody gets a login or any access from this. People already on your list are not changed.</p>
+    {{ if $v.Ignored }}<p class="hint">Columns not imported: {{ range $i, $c := $v.Ignored }}{{ if $i }}, {{ end }}{{ $c }}{{ end }}. Pay and Social Security numbers are never imported.</p>{{ end }}
+    {{ if $v.Same }}<label class="same"><input type="checkbox" name="same" value="1"> Also add {{ if eq $v.Same 1 }}the 1 person{{ else }}the {{ $v.Same }} people{{ end }} who share a name with someone on your list</label>{{ end }}
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary"{{ if not (or $v.Add $v.Same) }} disabled{{ end }}>Add staff</button>
+      <a class="btn" href="/staffs/import">Choose another file</a>
+    </div>
+    <ul class="rows">
+      {{ range $v.Rows }}
+      <li{{ if .Skip }} class="skipped"{{ end }}>
+        <span class="who"><strong>{{ with .Name }}{{ . }}{{ else }}Row {{ .Line }}{{ end }}</strong>
+          {{ if not .Skip }}<small>{{ .Job }}{{ with .Phone }} · {{ . }}{{ end }}{{ with .Email }} · {{ . }}{{ end }}</small>{{ end }}
+          {{ range .Notes }}<small>{{ . }}. You can add it later.</small>{{ end }}</span>
+        <span class="what">{{ with .Skip }}Skipped: {{ . }}{{ else }}Will add{{ end }}</span>
+      </li>
+      {{ end }}
+    </ul>
+  </form>
+  {{ else }}
+  <form method="POST" action="/staffs/import" enctype="multipart/form-data" class="card">
+    <label for="file">Excel or CSV file</label>
+    <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+    <p class="hint">Only a name is needed. We also read job, phone, email and address. Up to {{ $v.Max }} people. You check the list before anything is saved.</p>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">Check the file</button></div>
+  </form>
+  <p class="hint">No file yet? <a href="/staffs/import/template.csv" download>Get a file to fill in</a> or <a href="/addstaff">type the names</a>.</p>
+  {{ end }}
+</main>
+{{ template "record_form_focus" }}
+</body>
+</html>
+{{ end }}

@@ -73,6 +73,7 @@ type RenderData struct {
 	StaffNotice  string
 	StaffError   string
 	QuickStaff   QuickStaffView
+	StaffImport  StaffImportView
 	StaffSummary StaffSummary
 	// StaffCanManage is set for owners and admins.
 	StaffCanManage bool
@@ -1538,6 +1539,23 @@ type QuickStaffView struct {
 }
 
 type QuickStaffRow struct{ Name, Job, Error string }
+
+// StaffImportView is the staff import: choosing a file, then checking it.
+type StaffImportView struct {
+	Problem         string
+	Max             int
+	Check           bool // the list is shown for checking
+	Key, Data       string
+	Add, Skip, Same int
+	Ignored         []string
+	Rows            []StaffImportRow
+}
+
+type StaffImportRow struct {
+	Line                          int
+	Name, Job, Email, Phone, Skip string
+	Notes                         []string
+}
 
 // TasksView is everything the task list and add task pages render.
 type TasksView struct {
