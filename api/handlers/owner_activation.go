@@ -48,7 +48,7 @@ func NewOwnerActivationHandler(pool *pgxpool.Pool) http.Handler {
 			for i, it := range items {
 				row := map[string]any{"ID": it.ProductID, "Name": it.Name, "Category": it.Category, "Published": it.Published, "Price": "", "Ref": "none"}
 				if it.RefCents != nil {
-					row["Ref"] = accountCurrency(acct).Cents(*it.RefCents)
+					row["Ref"] = businessCurrency(r).Cents(*it.RefCents)
 				}
 				if it.PriceCents > 0 {
 					row["Price"] = fmt.Sprintf("%d.%02d", it.PriceCents/100, it.PriceCents%100)

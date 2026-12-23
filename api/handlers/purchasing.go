@@ -141,7 +141,7 @@ func (h *PurchasingHandler) render(w http.ResponseWriter, r *http.Request, statu
 }
 
 func (h *PurchasingHandler) overview(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
-	cur := requestCurrency(r)
+	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
 	v := render.PurchasingView{Error: errMsg, Notice: purchasingNotices[r.URL.Query().Get("done")], Token: newFormToken(),
@@ -320,7 +320,7 @@ func (h *PurchasingHandler) createOrder(w http.ResponseWriter, r *http.Request, 
 // order shows one order. entered carries typed delivery units back after
 // an error.
 func (h *PurchasingHandler) order(w http.ResponseWriter, r *http.Request, id int64, status int, errMsg string, entered map[int64]string) {
-	cur := requestCurrency(r)
+	cur := businessCurrency(r)
 	ctx, ws := r.Context(), workspaceID(r)
 	loc := config.BusinessLocation(ctx, h.Location)
 	o, err := repository.GetPurchaseOrder(ctx, h.Pool, ws, id)
