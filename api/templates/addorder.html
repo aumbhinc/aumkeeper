@@ -632,17 +632,28 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   // A scanned code means a product, or a pack of it.
   const codeMap = new Map();
   // learn makes a tile's product sellable. A product already in the sale
-  // keeps the tile it was added from, so its line can't change by itself.
+  // keeps the tile it was added from, so its line can't change by itself; it
+  // only gains the packs and codes made since.
   const learn = t => {
     const id = t.dataset.id, known = byId.get(id);
-    if (known && (known === t || S.lines.some(l => l.id === id))) return known;
+    if (known === t) return t;
     let sl = {}; try { sl = JSON.parse(t.dataset.sell || "{}"); } catch (e) {}
+    if (known && S.lines.some(l => l.id === id)) {
+      const old = sellOf.get(id);
+      old.k = (old.k || []).concat((sl.k || []).filter(k => !(old.k || []).some(o => o.id === k.id)));
+      learnCodes(t, sl);
+      return known;
+    }
     byId.set(id, t); sellOf.set(id, sl);
     t.addEventListener("click", () => add(id, 1));
+    learnCodes(t, sl);
+    return t;
+  };
+  const learnCodes = (t, sl) => {
+    const id = t.dataset.id;
     if (t.dataset.sku) codeMap.set(t.dataset.sku.toUpperCase(), { id, pack: 0 });
     for (const c of sl.c || []) codeMap.set(c.toUpperCase(), { id, pack: 0 });
     for (const k of sl.k || []) { for (const c of k.c || []) codeMap.set(c.toUpperCase(), { id, pack: k.id }); if (k.s) codeMap.set(k.s.toUpperCase(), { id, pack: k.id }); }
-    return t;
   };
   if (paged) $("lineTiles").content.querySelectorAll(".tile").forEach(learn);
   tiles = [...document.querySelectorAll(".tile")].map(learn);
@@ -761,7 +772,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     const q = prodSearch.value.trim().toLowerCase();
     if (!q) return;
     const code = codeMap.get(prodSearch.value.trim().toUpperCase());
-    if (code) { add(code.id, 1, code.pack); prodSearch.value = ""; filterTiles(); prodSearch.focus(); return; }
+    // With a scan still being looked up, this one waits its turn (paged only).
+    if (code && !pending.length) { add(code.id, 1, code.pack); prodSearch.value = ""; filterTiles(); prodSearch.focus(); return; }
     if (paged) { find(prodSearch.value.trim()); return; }
     const exact = tiles.find(t => t.dataset.name.toLowerCase() === q);
     const vis = visibleTiles();
@@ -807,12 +819,13 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     grid.classList.remove("loading"); markTiles(); showError();
     $("prodNone").hidden = tiles.length > 0; $("prodNoneQ").textContent = prodSearch.value.trim();
     $("tilesCount").textContent = tiles.length ? "Showing " + tiles.length + " of " + Math.max(tiles.length, r.found) + " products" : "";
-    $("tilesMore").hidden = !gridNext;
+    $("tilesMore").hidden = !gridNext; $("tilesMore").disabled = false;
     return fresh;
   };
   const stopGrid = () => { clearTimeout(gridTimer); if (gridCall) gridCall.abort(); gridCall = null; $("tilesMore").disabled = false; };
   const loadGrid = async more => {
     stopGrid();
+    if (gridKey() !== shownFor) more = false; // the next page is of what's shown
     const ctl = gridCall = new AbortController(), key = gridKey();
     $("tilesMore").disabled = true;
     try {
@@ -831,29 +844,51 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const reloadGrid = () => {
     stopGrid();
     if (gridKey() === shownFor) { grid.classList.remove("loading"); return; }
-    grid.classList.add("loading"); gridTimer = setTimeout(() => loadGrid(false), 250);
+    grid.classList.add("loading"); $("tilesMore").disabled = true; gridTimer = setTimeout(() => loadGrid(false), 250);
   };
   // Enter on something the page doesn't know: the server looks it up. A
   // scanner may type the next code before the answer, so the text is left
   // selected for the next code to replace, and lookups are done in order.
-  let looking = 0, lookups = Promise.resolve(), lastFind = "", typedSince = true;
+  // pending are the lookups not yet answered: the sale can't be charged, saved
+  // or parked until there are none, and one taken off the list does nothing.
+  const pending = [];
+  let lookups = Promise.resolve(), lastFind = "", typedSince = true;
+  const pendingChanged = () => { refresh(); if (S.view === "pay") renderPay(); };
   const find = text => {
-    if (!typedSince && text === lastFind && looking) return; // Enter pressed twice
-    lastFind = text; typedSince = false; stopGrid();
+    if (!typedSince && text === lastFind && pending.length) return; // Enter pressed twice
+    lastFind = text; typedSince = false; stopGrid(); $("tilesMore").disabled = true;
     if (prodSearch.value.trim() === text) prodSearch.select();
-    looking++; refresh();
-    lookups = lookups.then(() => lookUp(text)).finally(() => { looking--; refresh(); });
+    const job = { text, ctl: null };
+    pending.push(job); pendingChanged();
+    lookups = lookups.then(() => lookUp(job)).finally(() => {
+      const i = pending.indexOf(job);
+      if (i >= 0) { pending.splice(i, 1); pendingChanged(); }
+    });
   };
-  const lookUp = async text => {
+  // The sale the scans were for is gone: none may land in the next one. It
+  // returns what was still being looked up.
+  const dropLookups = () => {
+    const jobs = pending.splice(0);
+    jobs.forEach(j => { if (j.ctl) j.ctl.abort(); });
+    lookups = Promise.resolve(); missed.length = 0;
+    if (!paged) return [];
+    if (jobs.length && !typedSince && prodSearch.value.trim() === lastFind) prodSearch.value = "";
+    showError(); filterTiles(); if (jobs.length) pendingChanged();
+    return jobs.map(j => j.text);
+  };
+  const lookUp = async job => {
+    const text = job.text, dropped = () => !pending.includes(job);
     // mine: the box still holds this text and nothing was typed since.
     const mine = () => !typedSince && prodSearch.value.trim() === text;
     const done = () => { if (mine()) { prodSearch.value = ""; prodSearch.focus(); } filterTiles(); };
+    const get = query => fetchTiles(query, job.ctl = new AbortController());
+    if (dropped()) return;
     try {
-      let r = await fetchTiles({ q: text });
-      const code = codeMap.get(text.toUpperCase());
+      let code = codeMap.get(text.toUpperCase()), r;
+      if (!code) { r = await get({ q: text }); if (dropped()) return; code = codeMap.get(text.toUpperCase()); }
       if (code) { add(code.id, 1, code.pack); done(); return; }
       const exact = r.tiles.find(t => t.dataset.name.toLowerCase() === text.toLowerCase());
-      if (!exact && cat) r = await fetchTiles({ q: text, category: cat });
+      if (!exact && cat) { r = await get({ q: text, category: cat }); if (dropped()) return; }
       const pick = exact || (r.found === 1 ? r.tiles[0] : null);
       if (pick) { add(pick.dataset.id, 1); done(); return; }
       if (mine()) showTiles(r, gridKey(), false); else filterTiles();
@@ -861,6 +896,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       toast(r.found + " products match" + (mine() ? ". Pick one." : " “" + text + "”, so none was added."), !mine());
       if (mine()) tiles[0].focus();
     } catch (e) {
+      if (dropped()) return;
       missed.push(text); showError(); toast("“" + text + "” was not added. Check your connection.", true);
       done();
     }
@@ -1063,7 +1099,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
 
   // What still stops the sale, in the order a cashier would fix it.
   const blocker = () => {
-    if (looking) return "Still looking up a product";
+    if (pending.length) return "Still looking up a product";
     if (!S.lines.length) return "Add a product to start";
     if (P.lines.some(x => x.short)) return "Not enough stock for an item";
     if (P.lineErr || P.odErr) return "Fix the discount";
@@ -1112,7 +1148,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   const disarmClear = () => { clearArmed = false; $("clearSale").textContent = "Clear"; clearTimeout(clearTimer); };
   $("clearSale").addEventListener("click", () => {
     if (!clearArmed) { clearArmed = true; $("clearSale").textContent = "Tap again to clear"; clearTimer = setTimeout(disarmClear, 3000); return; }
-    disarmClear();
+    disarmClear(); dropLookups();
     S.lines = []; S.orderDisc = ""; S.exempt = false; S.tenders = []; $("noteInput").value = ""; $("serviceInput").value = ""; setDate("");
     S.walkIn = true; S.custId = ""; showCust();
     $("token").value = newToken();
@@ -1279,9 +1315,9 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     $("change").hidden = !ch; $("changeAmt").textContent = fmt(ch);
     $("tender").hidden = !r;
     document.querySelector(".methods").hidden = !r;
-    const ready = !r && (S.tenders.length > 0 || P.total === 0);
+    const ready = !r && (S.tenders.length > 0 || P.total === 0) && !pending.length;
     $("complete").setAttribute("aria-disabled", String(!ready || S.sending));
-    $("complete").textContent = S.sending ? "Completing…" : ready ? "Complete sale" + (ch ? " · give " + fmt(ch) + " change" : "") : "Add payment to complete";
+    $("complete").textContent = S.sending ? "Completing…" : pending.length ? "Looking up a product…" : ready ? "Complete sale" + (ch ? " · give " + fmt(ch) + " change" : "") : "Add payment to complete";
     $("payLater").hidden = !r;
     renderQuick();
   };
@@ -1310,6 +1346,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   };
   const send = action => {
     if (S.sending || form.inert) return;
+    if (pending.length) { toast(blocker(), true); return; }
     S.sending = true; saveDraft(); fill(action);
     if (action === "charge") {
       renderPay();
@@ -1414,7 +1451,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     }
   }
   const clearRecoveredCart = () => {
-    dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = ""; $("serviceInput").value = "";
+    dropLookups(); dropDraft(); S.lines = []; S.orderDisc = ""; S.exempt = false; S.walkIn = true; S.custId = ""; $("noteInput").value = ""; $("serviceInput").value = "";
     setDate(""); $("token").value = newToken(); showCust(); render();
   };
 
@@ -1475,7 +1512,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
   });
   $("parkGo").addEventListener("click", async () => {
     if (!S.lines.length || S.sending) return;
-    if (looking) { toast(blocker(), true); return; }
+    if (pending.length) { toast(blocker(), true); return; }
     const go = $("parkGo"); go.disabled = true;
     const cart = {
       walk_in: S.walkIn, customer_id: S.walkIn ? 0 : (parseInt(S.custId, 10) || 0), level: S.level || "retail",
@@ -1487,6 +1524,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       const r = await parkedCall("POST", "/addorder/parked", { label: $("parkLabel").value, cart });
       if (!r.ok) { parkNote(r.data.message || "That sale couldn't be parked. Try again."); return; }
       $("parkLabel").value = ""; openPark(false);
+      sayDropped(dropLookups());
       clearRecoveredCart(); $("restored").hidden = true;
       parkNote(r.data.message || "Sale parked.");
       loadParked(); prodSearch.focus({ preventScroll: true });
@@ -1496,7 +1534,10 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
       go.disabled = false;
     }
   });
+  const sayDropped = texts => { if (texts.length) toast("Not added: " + texts.join(", ") + ". Scan it again.", true); };
   const resumeParked = async (id, btn, products) => {
+    if (keptDraft) { parkNote("Open the sale that was in progress, or start over, before resuming this one."); return; }
+    if (pending.length) { parkNote("Still looking up a product. Park or finish the sale in progress first, then resume this one."); return; }
     if (S.lines.length) { parkNote("Park or finish the sale in progress first, then resume this one."); return; }
     btn.disabled = true;
     let r;
@@ -1505,6 +1546,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     btn.disabled = false;
     if (!r) { parkNote("That didn't go through. Check your connection and try again."); return; }
     if (!r.ok || !r.data.resumed) { parkNote(r.data.message || "That parked sale is not available."); loadParked(); return; }
+    sayDropped(dropLookups());
     const c = r.data.resumed.cart || {};
     S.lines = (c.lines || []).map(l => ({ id: String(l.id), pack: l.pack || 0, qty: Math.min(MAX, l.qty), disc: canDiscount ? (l.disc || "") : "" }))
       .filter(l => byId.has(l.id) && (!l.pack || packOf(product(l.id), l.pack)));
@@ -1537,6 +1579,7 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     loadParked();
   };
   $("discardDraft").addEventListener("click", () => {
+    keptDraft = null; form.inert = false;
     clearRecoveredCart(); $("restored").hidden = true; prodSearch.focus();
   });
   const checkRecovery = async () => {
@@ -1579,8 +1622,8 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 6px;
     notice.hidden = false; form.inert = true; check.hidden = true; discard.hidden = true;
     status.textContent = "Opening the sale that was in progress…";
     try { await ensure(keptDraft.lines.map(l => l.id)); } catch (e) {
-      status.textContent = "We couldn’t open the sale that was in progress. It is still saved; check your connection.";
-      check.hidden = false; return;
+      status.textContent = "We couldn’t open the sale that was in progress. It is still saved. Check your connection and try again, or start over without it.";
+      check.hidden = false; discard.hidden = false; return;
     }
     const d = keptDraft; keptDraft = null;
     notice.hidden = true; form.inert = false; discard.hidden = false; status.textContent = "We kept the sale that was in progress.";

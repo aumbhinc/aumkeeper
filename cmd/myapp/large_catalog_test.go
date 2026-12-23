@@ -109,6 +109,20 @@ func newLargeCatalog(t *testing.T, ctx context.Context, dbURL, schema string, n 
 	return s
 }
 
+func (s largeCatalog) addVariant(t *testing.T, ctx context.Context, name, variant, code string) int {
+	t.Helper()
+	var id int
+	if err := s.pool.QueryRow(ctx, `WITH f AS (INSERT INTO product_families (workspace_id, name) VALUES ($1, $2)
+			ON CONFLICT (workspace_id, lower(name)) DO UPDATE SET name = EXCLUDED.name RETURNING id),
+		p AS (INSERT INTO products (workspace_id, sku, name, price, stock_quantity, family_id, variant)
+			SELECT $1, 'V-' || $4::text, $2, 5, 9, f.id, $3 FROM f RETURNING id)
+		INSERT INTO product_codes (workspace_id, product_id, kind, code) SELECT $1, p.id, 'barcode', $4 FROM p RETURNING product_id`,
+		s.ws, name, variant, code).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 var itemID = regexp.MustCompile(`class="(?:item|tile)[^"]*"\s+data-id="(\d+)"`)
 
 func itemIDs(html string) []int {
@@ -293,6 +307,17 @@ func TestLargeCatalogPages(t *testing.T) {
 		}
 	})
 
+	t.Run("a variant is found by the name its tile shows", func(t *testing.T) {
+		large := s.addVariant(t, ctx, "Zinnia seeds", "Large", "049000099981")
+		s.addVariant(t, ctx, "Zinnia seeds", "Larger", "049000099982")
+		if got := itemIDs(s.owner.page("/addorder/products?q=" + url.QueryEscape("zinnia seeds · Large"))); len(got) != 2 || got[0] != large {
+			t.Errorf("found %v, want %d first of two", got, large)
+		}
+		if got := itemIDs(s.owner.page("/addorder/products?q=" + url.QueryEscape("beer ·"))); len(got) != 0 {
+			t.Errorf("a product without a variant is found by a dot its tile doesn't show: %v", got)
+		}
+	})
+
 	t.Run("bad requests", func(t *testing.T) {
 		for _, path := range []string{"/addorder/products?ids=", "/addorder/products?ids=1,x", "/addorder/products?ids=1" + strings.Repeat(",1", services.ProductPage)} {
 			if rec := s.owner.do(http.MethodGet, path, nil); rec.Code != http.StatusBadRequest {
@@ -341,84 +366,107 @@ func TestSmallCatalogIsSentWhole(t *testing.T) {
 	}
 }
 
-// On a phone with 10,000 products: scan, search, reload and park a sale of
-// products that aren't on the page, lose the connection, and take payment;
-// then find, page and open products on the products page.
-func TestLargeCatalogInBrowser(t *testing.T) {
+// largeCatalogTill is a browser signed in to a large catalog's owner.
+type largeCatalogTill struct {
+	largeCatalog
+	t    *testing.T
+	base string
+	ctx  context.Context // the browser's
+	// down fails the new endpoints, as a lost connection would; delay holds
+	// them up by that long, so a scanner is ahead of the answers.
+	down  atomic.Bool
+	delay atomic.Int64
+}
+
+func newLargeCatalogTill(t *testing.T, schema string, n int, viewport chromedp.Action) *largeCatalogTill {
+	t.Helper()
 	dbURL, chrome := needBrowser(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "http://" + ln.Addr().String()
-	t.Setenv("BASE_URL", base)
-	ctx := context.Background()
-	s := newLargeCatalog(t, ctx, dbURL, "e2e_large_catalog", 10000)
-
-	// down fails the new endpoints, as a lost connection would; slow holds
-	// them up, so a scanner is ahead of the answers.
-	var down, slow atomic.Bool
+	b := &largeCatalogTill{t: t, base: "http://" + ln.Addr().String()}
+	t.Setenv("BASE_URL", b.base)
+	b.largeCatalog = newLargeCatalog(t, context.Background(), dbURL, schema, n)
 	t.Chdir("../..")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/products/rows" || r.URL.Path == "/addorder/products" {
-			if down.Load() {
+			if b.down.Load() {
 				http.Error(w, "down", http.StatusBadGateway)
 				return
 			}
-			if slow.Load() {
-				time.Sleep(400 * time.Millisecond)
-			}
+			time.Sleep(time.Duration(b.delay.Load()))
 		}
-		s.app.ServeHTTP(w, r)
+		b.app.ServeHTTP(w, r)
 	}))
 	srv.Listener.Close()
 	srv.Listener = ln
 	srv.Start()
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	allocCtx, cancelAlloc := chromeAllocator(ctx, chrome)
-	defer cancelAlloc()
+	allocCtx, cancelAlloc := chromeAllocator(context.Background(), chrome)
+	t.Cleanup(cancelAlloc)
 	bctx, cancel := newChrome(t, allocCtx)
-	defer cancel()
-	bctx, cancelT := context.WithTimeout(bctx, 120*time.Second)
-	defer cancelT()
+	t.Cleanup(cancel)
+	bctx, cancelT := context.WithTimeout(bctx, 180*time.Second)
+	t.Cleanup(cancelT)
+	b.ctx = bctx
 	chromedp.ListenTarget(bctx, func(ev any) {
 		if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
 			t.Errorf("script error: %s", e.ExceptionDetails.Error())
 		}
 	})
-	run := func(what string, actions ...chromedp.Action) {
-		t.Helper()
-		if err := chromedp.Run(bctx, actions...); err != nil {
-			t.Fatalf("%s: %v", what, err)
-		}
+	b.run(t, "sign in", viewport,
+		network.SetCookie("aumkeeper_session", b.owner.token).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true))
+	return b
+}
+
+func (b *largeCatalogTill) run(t *testing.T, what string, actions ...chromedp.Action) {
+	t.Helper()
+	if err := chromedp.Run(b.ctx, actions...); err != nil {
+		t.Fatalf("%s: %v", what, err)
 	}
-	wait := func(what, expr string) {
-		t.Helper()
-		if err := chromedp.Run(bctx, chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
-			var state string
-			_ = chromedp.Run(bctx, chromedp.Evaluate(`document.querySelector("main").innerText.slice(0, 1500)`, &state))
-			t.Fatalf("%s: %v\n%s", what, err, state)
-		}
+}
+
+func (b *largeCatalogTill) wait(t *testing.T, what, expr string) {
+	t.Helper()
+	if err := chromedp.Run(b.ctx, chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+		var state string
+		_ = chromedp.Run(b.ctx, chromedp.Evaluate(`location.pathname + "\n" + document.querySelector("main").innerText.slice(0, 1500)`, &state))
+		t.Fatalf("%s: %v\n%s", what, err, state)
 	}
-	keys := func(text string) chromedp.Action { return chromedp.SendKeys("#prodSearch", text, chromedp.ByQuery) }
-	// cart is the lines as "name=quantity", in order.
-	const cart = `[...document.querySelectorAll("#cart .line")].map(l => l.querySelector(".t").textContent + "=" + l.querySelector("input").value).join("|")`
+}
+
+// scan types into the product box, as a scanner does when text ends in \r.
+func scan(text string) chromedp.Action {
+	return chromedp.SendKeys("#prodSearch", text, chromedp.ByQuery)
+}
+
+// cart is the sale's lines as "name=quantity", in order.
+const cart = `[...document.querySelectorAll("#cart .line")].map(l => l.querySelector(".t").textContent + "=" + l.querySelector("input").value).join("|")`
+
+// On a phone with 10,000 products: scan, search, reload and park a sale of
+// products that aren't on the page, lose the connection, and take payment;
+// then find, page and open products on the products page.
+func TestLargeCatalogInBrowser(t *testing.T) {
+	s := newLargeCatalogTill(t, "e2e_large_catalog", 10000, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile))
+	ctx, base, down := context.Background(), s.base, &s.down
+	run := func(what string, actions ...chromedp.Action) { t.Helper(); s.run(t, what, actions...) }
+	wait := func(what, expr string) { t.Helper(); s.wait(t, what, expr) }
+	keys := scan
 
 	run("open the sale page",
-		chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile),
-		network.SetCookie("aumkeeper_session", s.owner.token).WithDomain("127.0.0.1").WithPath("/").WithHTTPOnly(true),
 		chromedp.Navigate(base+"/addorder"),
 		chromedp.WaitVisible(`.tile`, chromedp.ByQuery))
 	wait("the first page of tiles", `document.querySelectorAll(".tile").length === 100 && !document.querySelector('.tile[data-name^="Zebra"]')`)
 
 	// Three scans typed without waiting for an answer: a case, the bottle,
 	// and another product. Then the same bottle again.
-	slow.Store(true)
+	s.delay.Store(int64(400 * time.Millisecond))
 	run("scan", keys("049000099994\r"), keys("049000099991\r"), keys("049000099992\r"))
 	wait("no charge while a scan is looked up", `document.getElementById("barCharge").getAttribute("aria-disabled") === "true"`)
 	wait("every scan is in the sale", cart+` === "Zebra ginger beer · Case of 12=1|Zebra ginger beer=1|Zinnia seeds=1"`)
-	slow.Store(false)
+	s.delay.Store(0)
 	run("scan a known product", keys("049000099991\r"))
 	wait("the scan adds one more", cart+` === "Zebra ginger beer · Case of 12=1|Zebra ginger beer=2|Zinnia seeds=1"`)
 
@@ -489,4 +537,158 @@ func TestLargeCatalogInBrowser(t *testing.T) {
 	down.Store(false)
 	run("try again", chromedp.Evaluate(`document.getElementById("rows-more").click()`, nil))
 	wait("the list is back", `document.getElementById("rows-error").hidden && document.querySelectorAll(".item").length === 100`)
+}
+
+// What a cashier may do while a scan is still being looked up, or after a
+// lookup failed (the review of issue 1391).
+func TestLargeCatalogPendingScansInBrowser(t *testing.T) {
+	ctx := context.Background()
+	s := newLargeCatalogTill(t, "e2e_large_pending", 400, chromedp.EmulateViewport(1280, 900))
+	s.addVariant(t, ctx, "Zinnia seeds", "Large", "049000099981")
+	s.addVariant(t, ctx, "Zinnia seeds", "Larger", "049000099982")
+	const (
+		zebra, zinnia = "049000099991", "049000099992"
+		first         = `document.querySelector('.tile[data-sku="S-1"]').click();`
+		firstLine     = "Convenience product number 00001=1"
+		moreOff       = `document.getElementById("tilesMore").disabled`
+	)
+	js := func(t *testing.T, what, script string) {
+		t.Helper()
+		s.run(t, what, chromedp.Evaluate(`(() => { `+script+` })()`, nil))
+	}
+	check := func(t *testing.T, what, expr string) {
+		t.Helper()
+		var ok bool
+		s.run(t, what, chromedp.Evaluate(expr, &ok))
+		if !ok {
+			t.Errorf("not so: %s", what)
+		}
+	}
+	// fresh opens an empty sale; lookups then take as long as delay.
+	fresh := func(t *testing.T, delay time.Duration) {
+		t.Helper()
+		s.down.Store(false)
+		s.delay.Store(0)
+		s.run(t, "open the sale page", chromedp.Navigate(s.base+"/orders"), chromedp.Evaluate(`localStorage.clear()`, nil),
+			chromedp.Navigate(s.base+"/addorder"), chromedp.WaitVisible(".tile", chromedp.ByQuery))
+		s.delay.Store(int64(delay))
+	}
+	orders := func(t *testing.T) (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM orders WHERE workspace_id = $1`, s.ws).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// The answer to a scan made just before is in by now, wanted or not.
+	const slow = 1200 * time.Millisecond
+	answered := chromedp.Sleep(slow + 600*time.Millisecond)
+
+	t.Run("a paid sale can't be completed until the scan is in it", func(t *testing.T) {
+		fresh(t, 2*time.Second)
+		js(t, "pay the first product", first+`document.getElementById("charge").click(); document.querySelector("#quick button").click();`)
+		s.run(t, "scan", scan(zinnia+"\r"))
+		js(t, "try every way to complete", `const c = document.getElementById("complete"); c.click();
+			c.setAttribute("aria-disabled", "false"); c.click();
+			for (const o of [{ key: "F9" }, { key: "Enter", ctrlKey: true }]) document.body.dispatchEvent(new KeyboardEvent("keydown", { ...o, bubbles: true, cancelable: true }));`)
+		s.wait(t, "the scan is added and more is due", cart+` === "`+firstLine+`|Zinnia seeds=1" && document.getElementById("dueLabel").textContent === "Still to pay"
+			&& document.getElementById("complete").getAttribute("aria-disabled") === "true"`)
+		if n := orders(t); n != 0 {
+			t.Fatalf("%d orders were recorded without the scanned product", n)
+		}
+		js(t, "pay the rest", `document.querySelector("#quick button").click(); document.getElementById("complete").click();`)
+		s.run(t, "the receipt", chromedp.WaitVisible("#print", chromedp.ByQuery))
+		var lines int
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.workspace_id = $1`, s.ws).Scan(&lines); err != nil {
+			t.Fatal(err)
+		}
+		if lines != 2 {
+			t.Errorf("the sale has %d lines, want 2", lines)
+		}
+	})
+
+	t.Run("Clear drops a pending scan", func(t *testing.T) {
+		fresh(t, slow)
+		js(t, "add one", first)
+		s.run(t, "scan", scan(zinnia+"\r"))
+		js(t, "clear", `const c = document.getElementById("clearSale"); c.click(); c.click();`)
+		s.run(t, "wait for the answer", answered)
+		check(t, "the next sale is empty, and so is the box", cart+` === "" && document.getElementById("prodSearch").value === ""`)
+		s.delay.Store(0)
+		s.run(t, "scan for the next customer", scan(zebra+"\r"))
+		s.wait(t, "only their product", cart+` === "Zebra ginger beer=1"`)
+	})
+
+	t.Run("a parked sale is not resumed into a pending scan", func(t *testing.T) {
+		fresh(t, 0)
+		js(t, "park one", first+`document.getElementById("parkSale").click(); document.getElementById("parkGo").click();`)
+		s.wait(t, "parked", `document.querySelectorAll("#parkedList li").length === 1 && !document.querySelector("#cart .line")`)
+		s.delay.Store(int64(slow))
+		s.run(t, "scan", scan(zinnia+"\r"))
+		js(t, "resume", `document.querySelector("#parkedList button").click();`)
+		s.run(t, "wait for the answer", answered)
+		check(t, "the scan is its own sale and the other stays parked", cart+` === "Zinnia seeds=1" && document.querySelectorAll("#parkedList li").length === 1`)
+
+		// A scan made while the resume is on its way is not added either.
+		fresh(t, slow)
+		s.wait(t, "listed", `document.querySelectorAll("#parkedList li").length === 1`)
+		js(t, "hold the resume", `const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith("/resume")) await new Promise(r => setTimeout(r, 700)); return f(u, o); };
+			document.querySelector("#parkedList button").click();`)
+		s.run(t, "scan", scan(zinnia+"\r"), answered)
+		check(t, "the resumed sale is as it was parked", cart+` === "`+firstLine+`"`)
+	})
+
+	t.Run("a pack made since the page loaded is added as that pack", func(t *testing.T) {
+		fresh(t, 0)
+		s.run(t, "scan the bottle", scan(zebra+"\r"))
+		s.wait(t, "the bottle", cart+` === "Zebra ginger beer=1"`)
+		if _, err := s.pool.Exec(ctx, `WITH k AS (INSERT INTO product_packs (workspace_id, product_id, name, units, price, active)
+				VALUES ($1, $2, 'Six-pack', 6, 60, true) RETURNING id)
+			INSERT INTO product_codes (workspace_id, product_id, pack_id, kind, code) SELECT $1, $2, k.id, 'barcode', '049000099971' FROM k`, s.ws, s.zebra); err != nil {
+			t.Fatal(err)
+		}
+		s.run(t, "scan the new pack", scan("049000099971\r"))
+		s.wait(t, "the pack is its own line", cart+` === "Zebra ginger beer=1|Zebra ginger beer · Six-pack=1" && document.getElementById("sTotal").textContent === "$72.50"`)
+	})
+
+	t.Run("a variant's shown name is found", func(t *testing.T) {
+		fresh(t, 0)
+		s.run(t, "type it", scan("Zinnia seeds · Large\r"))
+		s.wait(t, "that variant", cart+` === "Zinnia seeds · Large=1"`)
+	})
+
+	t.Run("scans are added in order", func(t *testing.T) {
+		fresh(t, slow)
+		s.run(t, "scan an unknown and a known product", scan(zinnia+"\r"), scan("S-1\r"))
+		s.wait(t, "both, in order", cart+`.split("|").length === 2`)
+		check(t, "the order scanned", cart+` === "Zinnia seeds=1|`+firstLine+`"`)
+	})
+
+	t.Run("Show more can't cancel a search", func(t *testing.T) {
+		fresh(t, 0)
+		js(t, "type and tap Show more at once", `const q = document.getElementById("prodSearch"); q.value = "zebra"; q.dispatchEvent(new Event("input"));
+			window.wasOff = `+moreOff+`; document.getElementById("tilesMore").click();`)
+		check(t, "Show more is off while the search waits", `window.wasOff`)
+		s.wait(t, "the search is shown", `document.querySelectorAll(".tile").length === 1 && document.querySelector(".tile").dataset.name === "Zebra ginger beer"`)
+		js(t, "clear the search", `document.querySelector(".catalog .search .clear").click();`)
+		s.wait(t, "the first page, and Show more is back", `document.querySelectorAll(".tile").length === 100 && !`+moreOff)
+		js(t, "show more", `document.getElementById("tilesMore").click();`)
+		s.wait(t, "two pages", `document.querySelectorAll(".tile").length === 200`)
+	})
+
+	t.Run("a kept sale that can't be opened can be left", func(t *testing.T) {
+		fresh(t, 0)
+		s.run(t, "scan", scan(zinnia+"\r"))
+		s.wait(t, "in the sale", cart+` === "Zinnia seeds=1"`)
+		s.down.Store(true)
+		s.run(t, "reload offline", chromedp.Reload())
+		s.wait(t, "it says so", `!document.getElementById("verifyDraft").hidden`)
+		s.run(t, "start over", chromedp.Click("#discardDraft", chromedp.ByQuery))
+		s.wait(t, "the form works", `!document.getElementById("orderForm").inert && document.getElementById("restored").hidden`)
+		js(t, "sell something", first)
+		s.wait(t, "a new sale", cart+` === "`+firstLine+`"`)
+		s.down.Store(false)
+		s.run(t, "reload", chromedp.Reload())
+		s.wait(t, "the new sale is the one kept", cart+` === "`+firstLine+`"`)
+	})
 }

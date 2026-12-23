@@ -84,9 +84,12 @@ func (r *productRepository) Search(ctx context.Context, workspaceID int, q Produ
 			(SELECT string_agg(a.key || ': ' || a.value, ' ') FROM jsonb_each_text(p.attributes) a))`
 		if q.ForSale {
 			codes += ` AND (c.pack_id IS NULL OR k.active)`
-			words = `concat_ws(' ', p.name, p.sku, p.category, p.brand, f.name, p.variant, p.part_number)`
+			// shown is the name as the sale page writes it for a variant.
+			shown := `(p.name || ' · ' || p.variant)`
+			words = `concat_ws(' ', p.name, p.sku, p.category, p.brand, f.name, p.variant, p.part_number,
+				CASE WHEN p.variant <> '' THEN ` + shown + ` END)`
 			order = `(upper(p.sku) = upper(` + t + `) OR p.id IN (` + codes + ` AND upper(c.code) = upper(` + t + `))) DESC,
-				(lower(p.name) = lower(` + t + `)) DESC, `
+				(lower(p.name) = lower(` + t + `) OR lower(` + shown + `) = lower(` + t + `)) DESC, `
 		}
 		where = append(where, `(strpos(lower(`+words+`), lower(`+t+`)) > 0
 			OR p.id IN (`+codes+` AND strpos(lower(c.code), lower(`+t+`)) > 0))`)
