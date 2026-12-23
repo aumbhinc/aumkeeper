@@ -170,7 +170,7 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 		SELECT id, workspace_id, COALESCE(employee_code, ''), first_name,
 		       COALESCE(middle_name, ''), last_name, job_role, email,
 		       COALESCE(phone_number, ''), status, created_at, updated_at,
-		       COALESCE(wage, 0) <= 0 OR COALESCE(payment_frequency, '') = ''
+		       COALESCE(wage, 0) <= 0 OR COALESCE(payment_frequency, '') = '', COALESCE(user_id, 0)
 		FROM staff
 		WHERE workspace_id = $1
 		ORDER BY COALESCE(NULLIF(last_name, ''), first_name), first_name, id
@@ -186,7 +186,7 @@ func (r *staffRepository) List(ctx context.Context, workspaceID int) ([]domain.S
 		if err := rows.Scan(
 			&s.ID, &s.WorkspaceID, &s.EmployeeCode, &s.FirstName, &s.MiddleName,
 			&s.LastName, &s.Role, &s.Email, &s.PhoneNumber,
-			&s.Status, &s.CreatedAt, &s.UpdatedAt, &s.PayMissing,
+			&s.Status, &s.CreatedAt, &s.UpdatedAt, &s.PayMissing, &s.UserID,
 		); err != nil {
 			return nil, fmt.Errorf("scan staff: %w", err)
 		}

@@ -128,12 +128,13 @@ func (s *StaffService) ListStaff(ctx context.Context, workspaceID int) ([]domain
 	return s.repo.List(ctx, workspaceID)
 }
 
-// staffRequestKey ties the form's one-time key to what was typed: sending
-// the same form twice adds one person, and changing the name and sending it
-// again adds another.
+// staffRequestKey ties the form's one-time key to everything typed: sending
+// the same form twice adds one person. Changing anything and sending it
+// again adds another, so a corrected wage is never quietly dropped.
 func staffRequestKey(s domain.Staff) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%q", []string{
 		s.RequestKey, s.FirstName, s.MiddleName, s.LastName, s.Role, s.Email, s.PhoneNumber,
+		s.Street, s.City, s.State, s.ZipCode, itoa(s.DependentClaims), fmt.Sprint(s.Wage), s.PaymentFrequency, s.Comments,
 	})))
 	return hex.EncodeToString(sum[:])
 }

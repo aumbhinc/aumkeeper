@@ -50,6 +50,9 @@ type Staff struct {
 	// says nothing about the amount; only show it to people who manage pay.
 	PayMissing bool
 
+	// UserID is the login linked to this record, set by List; 0 for none.
+	UserID int
+
 	// System timestamps
 	CreatedAt time.Time
 	UpdatedAt time.Time
