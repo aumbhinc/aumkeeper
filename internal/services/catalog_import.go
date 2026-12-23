@@ -21,6 +21,11 @@ const (
 	// (NUMERIC(12,2)); MaxImportStock the largest opening stock (#1285).
 	MaxImportAmount = 9999999999.99
 	MaxImportStock  = 1000000000
+	// MaxImportDescription is the longest product description kept, in
+	// characters: the same as the online store's own description. Shopify
+	// copies a product's description onto every variant row, so without a
+	// cap a 1 MB file could write hundreds of megabytes.
+	MaxImportDescription = 2000
 )
 
 // Outcomes of one spreadsheet row.
@@ -175,6 +180,7 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 	seenCode := map[string]bool{}
 
 	out := ImportPreview{Source: t.source, Ignored: t.ignored, Notes: t.notes}
+	cutDescriptions := 0
 	for i, rec := range body {
 		row := ImportRow{Line: t.lines[i]}
 		cell := func(field string) string {
@@ -196,6 +202,10 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		p := domain.Product{
 			WorkspaceID: workspaceID, Name: row.Name, SKU: row.SKU, Brand: cell("brand"), Category: cell("category"), Description: cell("description"), Unit: cell("unit"), Status: domain.ProductStatusActive,
+		}
+		if cut, ok := cutRunes(p.Description, MaxImportDescription); ok {
+			p.Description = strings.TrimSpace(cut)
+			cutDescriptions++
 		}
 		if st := cell("status"); st != "" {
 			p.Status = st
@@ -284,6 +294,10 @@ func (s *ProductService) PlanImport(ctx context.Context, workspaceID int, src []
 		}
 		out.Rows = append(out.Rows, row)
 	}
+	if cutDescriptions > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%d %s longer than 2,000 characters, so only the first 2,000 are kept.",
+			cutDescriptions, plural(cutDescriptions, "description was", "descriptions were")))
+	}
 	return out, nil
 }
 
@@ -332,4 +346,16 @@ func importMoney(v, label string) (float64, string) {
 		return 0, label + " is too large. Check the amount."
 	}
 	return f, ""
+}
+
+// cutRunes returns the first n characters of s, and whether it cut any.
+func cutRunes(s string, n int) (string, bool) {
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j], true
+		}
+		i++
+	}
+	return s, false
 }
