@@ -69,8 +69,10 @@ func TestAddStaffWithOnlyAName(t *testing.T) {
 
 	// The form carries a key and asks for nothing but the name.
 	page := do(owner, http.MethodGet, "/addstaff", nil).Body.String()
-	if !strings.Contains(page, `name="formKey" value="`) || strings.Count(page, " required") != 1 {
-		t.Errorf("the add form should have a key and one required field, has %d", strings.Count(page, " required"))
+	_, form, _ := strings.Cut(page, `id="newStaffForm"`)
+	form, _, _ = strings.Cut(form, "</form>")
+	if n := strings.Count(form, " required"); !strings.Contains(form, `name="formKey" value="`) || n != 1 {
+		t.Errorf("the add form should have a key and one required field, has %d", n)
 	}
 
 	// Several people without an email fit in one business.
