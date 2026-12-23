@@ -54,7 +54,41 @@ var ErrCheckoutNote = errors.New("checkout note must be one line of at most 200 
 // into the owner's plain-text email and the pickup task, where a line break
 // could pass for a line of its own.
 func ValidCheckoutNote(note string) bool {
-	return utf8.RuneCountInString(note) <= MaxCheckoutNote && strings.IndexFunc(note, unicode.IsControl) < 0
+	return utf8.RuneCountInString(note) <= MaxCheckoutNote && !HasUnsafeText(note)
+}
+
+// HasUnsafeText reports whether s holds a character that can make text a
+// customer typed read differently from what they typed, in the owner's
+// plain-text email or a task: a control character, a line or paragraph
+// separator (U+2028, U+2029), or a bidirectional embedding, override or
+// isolate (U+202A–U+202E, U+2066–U+2069) (#1322). Zero-width joiners stay
+// allowed, because emoji use them. Direction marks are removed by
+// StripDirectionMarks first, not refused.
+func HasUnsafeText(s string) bool {
+	return strings.IndexFunc(s, unsafeTextRune) >= 0
+}
+
+// StripDirectionMarks removes the invisible direction marks U+200E, U+200F
+// and U+061C. Some Arabic and Hebrew keyboards and pasted contacts add them
+// without the customer knowing, so checkout removes them rather than
+// refusing a name it can't show the reason for (#1322).
+func StripDirectionMarks(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\u200e' || r == '\u200f' || r == '\u061c' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func unsafeTextRune(r rune) bool {
+	switch {
+	case unicode.IsControl(r), r == '\u2028', r == '\u2029':
+		return true
+	case r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
+		return true
+	}
+	return false
 }
 
 // GuestOrderCaps limits online pickup orders over the last hour, counting
@@ -87,7 +121,7 @@ func (g GuestPickup) validate() error {
 	addr, err := mail.ParseAddress(g.Email)
 	if g.WorkspaceID <= 0 || g.Slug == "" || len(g.Token) < 32 || len(g.Token) > 64 ||
 		strings.TrimSpace(g.Name) == "" || utf8.RuneCountInString(g.Name) > 100 ||
-		strings.IndexFunc(g.Name, unicode.IsControl) >= 0 || strings.IndexFunc(g.Phone, unicode.IsControl) >= 0 ||
+		HasUnsafeText(g.Name) || HasUnsafeText(g.Phone) ||
 		err != nil || addr.Address != g.Email || len(g.Email) > 254 ||
 		strings.TrimSpace(g.Phone) == "" || len(g.Phone) > 40 ||
 		g.ExpectedCents < 0 || g.ExpectedCents > 999999999999 || g.ExpectedTax < 0 || g.ExpectedTax > g.ExpectedCents || len(g.UnitPrices) != len(g.Items) || len(g.Items) == 0 || len(g.Items) > 50 {
@@ -113,9 +147,10 @@ func (g GuestPickup) validate() error {
 func CreateGuestPickup(ctx context.Context, db interface {
 	Begin(context.Context) (pgx.Tx, error)
 }, g GuestPickup) (domain.Order, error) {
-	g.Name = strings.TrimSpace(g.Name)
+	g.Name = strings.TrimSpace(StripDirectionMarks(g.Name))
 	g.Email = strings.TrimSpace(g.Email)
-	g.Phone = strings.TrimSpace(g.Phone)
+	g.Phone = strings.TrimSpace(StripDirectionMarks(g.Phone))
+	g.Note = strings.TrimSpace(StripDirectionMarks(g.Note))
 	if err := g.validate(); err != nil {
 		return domain.Order{}, err
 	}
@@ -267,7 +302,7 @@ func CreateGuestPickup(ctx context.Context, db interface {
 	if g.Note != "" {
 		// First on the task, so whoever packs the order reads it (#1302).
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET notes = $3 || ' · ' || notes WHERE pickup_order_id = $1 AND workspace_id = $2`,
-			o.ID, g.WorkspaceID, "Customer note: "+g.Note); err != nil {
+			o.ID, g.WorkspaceID, `Customer note: "`+g.Note+`"`); err != nil {
 			return domain.Order{}, fmt.Errorf("note customer note on task: %w", err)
 		}
 	}
