@@ -1282,6 +1282,8 @@ func buildRoutesWithMailer(renderer *render.Renderer, pool *pgxpool.Pool, mailer
 		mux.Handle("POST /admin/prospects/{id}/import-delfina", prospects)
 		mux.Handle("GET /admin/prospects/{id}/preview", prospects)
 		mux.Handle("GET /admin/prospects/{id}/edit", prospects)
+		mux.Handle("GET /admin/prospects/{id}/design", prospects)
+		mux.Handle("POST /admin/prospects/{id}/design", prospects)
 		mux.Handle("POST /admin/prospects/{id}/info", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/edit", prospects)
 		mux.Handle("POST /admin/prospects/{id}/items/{item}/remove", prospects)

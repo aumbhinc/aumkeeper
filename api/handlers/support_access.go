@@ -84,10 +84,12 @@ var supportAccessTmpl = mustProspectTemplate(`<p class="note"><a href="/dashboar
 <p>You can let AumKeeper staff help set up {{.Name}} for a limited time. They can never publish your store, change selling prices, turn on ordering or create orders. You can stop it at any time.</p>
 {{if .D}}<p role="status"><strong>Access is on</strong> for {{range .D.Scopes}}{{.}} {{end}}until {{.D.ExpiresAt.Format "2006-01-02 15:04"}} UTC.</p>
 <form method="post" action="/support-access/revoke"><button>Revoke access now</button></form>
+{{if .D.Has "design"}}<p><a href="/online-store/design">Review the design draft in Store Studio</a></p>{{end}}
 {{else}}<p role="status">Access is off.</p>{{end}}
 <h2>Give access</h2><form method="post" action="/support-access/grant">
 <label><input type="checkbox" name="scope" value="info" style="width:auto;min-height:24px"> Business info and opening hours</label>
 <label><input type="checkbox" name="scope" value="catalog" style="width:auto;min-height:24px"> Menu items (names, descriptions, reference prices)</label>
+<label><input type="checkbox" name="scope" value="design" style="width:auto;min-height:24px"> Website design, as a draft (you review it and publish it yourself)</label>
 <label>For how long<select name="days" style="font:inherit;min-height:44px"><option value="7">7 days</option><option value="30">30 days</option></select></label>
 <label><input type="checkbox" name="confirm" value="yes" required style="width:auto;min-height:24px"> I understand AumKeeper staff can edit these parts of my business until access ends</label>
 <button>Give access</button></form>
