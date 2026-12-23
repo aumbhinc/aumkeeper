@@ -103,6 +103,7 @@ var exportOmitted = map[string]string{
 	"storefront_studio_hero_images": "pictures",
 
 	// AumKeeper's own bookkeeping and each person's own settings.
+	"admin_removal_audit":      "log of AumKeeper staff's removal reviews (#1120)",
 	"cash_drawer_ledger_days":  "a marker of which drawer days are already in the journals",
 	"digest_prefs":             "each person's own email choices",
 	"digest_sends":             "log of AumKeeper's summary emails",
