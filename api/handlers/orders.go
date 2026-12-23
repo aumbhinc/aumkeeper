@@ -348,14 +348,17 @@ func (h *OrdersHandler) add(w http.ResponseWriter, r *http.Request) {
 }
 
 // differsFromPlaced says how a sale sent again differs from the order its
-// one-time key placed, as render.OrderReceipt.Warn, or "" when it doesn't.
-// Payments are compared by method, each as the amount kept: the cash handed
-// over and the change don't matter, nor does the order they were entered in.
+// one-time key placed (sentMore and so on), or "" when it doesn't. Payments
+// are compared by method, each as the amount kept: the cash handed over and
+// the change don't matter, nor does the order they were entered in.
 func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent domain.Order, sale services.SaleInput, charge bool) string {
 	placed, err := h.Orders.GetOrder(r.Context(), workspaceID(r), orderID)
 	if err != nil {
 		log.Println("❌ GetOrder error:", err)
-		return "check"
+		return sentCheck
+	}
+	if state := saleStateOf(placed); state == saleCancelled || state == saleGivenBack {
+		return sentGone
 	}
 	type sold struct{ product, pack int }
 	left := map[sold]int{}
@@ -371,16 +374,16 @@ func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent dom
 	}
 	switch {
 	case more && fewer:
-		return "mixed"
+		return sentMixed
 	case more:
-		return "more"
+		return sentMore
 	case fewer:
-		return "fewer"
+		return sentFewer
 	case !charge:
 		return ""
 	}
 	if state, _ := paymentState(placed.Total, placed.Paid()); state != "paid" {
-		return "unpaid"
+		return sentUnpaid
 	}
 	cents := map[string]int64{}
 	for _, p := range placed.Payments {
@@ -389,12 +392,17 @@ func (h *OrdersHandler) differsFromPlaced(r *http.Request, orderID int, sent dom
 	for _, p := range sale.Payments {
 		cents[p.Method] -= domain.Cents(p.Amount)
 	}
+	differs, total := "", int64(0)
 	for _, c := range cents {
+		total += c
 		if c != 0 {
-			return "tender"
+			differs = sentTender
 		}
 	}
-	return ""
+	if total != 0 {
+		return sentAmount
+	}
+	return differs
 }
 
 // receipt shows a placed order as a receipt (GET /orders/{id}/receipt):
@@ -507,13 +515,8 @@ func (h *OrdersHandler) receiptWithReversal(w http.ResponseWriter, r *http.Reque
 		rc.QuoteTotal = domain.Dollars(quote.NetCents + quote.TaxCents)
 	}
 	rc.Again = r.URL.Query().Get("again") != ""
-	switch v := r.URL.Query().Get("again"); v {
-	case "more", "fewer", "mixed", "tender", "check":
-		rc.Warn = v
-	case "unpaid":
-		if rc.PaymentState != "paid" { // it may have been paid since
-			rc.Warn = v
-		}
+	if account, ok := AccountFrom(r.Context()); quote == nil {
+		rc.Warn = receiptWarning(o, r.URL.Query().Get("again"), !ok || account.CanManageTeam(), rc.ReturnToken != "")
 	}
 	signalled := false
 	if acct, ok := AccountFrom(r.Context()); ok && r.Method == http.MethodGet {

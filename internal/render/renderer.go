@@ -949,6 +949,15 @@ type OrdersView struct {
 	Receipt OrderReceipt
 }
 
+// ReceiptWarning says how the sale just sent differs from the one recorded,
+// and what to do about it: a title, a sentence or two at a time, and a link to
+// where it is done when that isn't the receipt itself.
+type ReceiptWarning struct {
+	Title      string
+	Text       []string
+	Href, Link string
+}
+
 // OrderReceipt is a placed order shown as a receipt.
 type OrderReceipt struct {
 	// JustSold: this receipt is the landing page of a counter sale that was
@@ -973,12 +982,8 @@ type OrderReceipt struct {
 	// Again is set when the same sale was sent twice: it was charged once.
 	Again bool
 	// Warn is set with Again when what was sent again is not what was
-	// recorded, for example because another tab recorded the sale first:
-	// "more" (items sent that are not on the order), "fewer" (the order has
-	// items not sent), "mixed" (both), "unpaid" (the same items, but the
-	// order is not paid), "tender" (paid another way or another amount) or
-	// "check" (they could not be compared).
-	Warn          string
+	// recorded, for example because another tab recorded the sale first.
+	Warn          *ReceiptWarning
 	ReturnToken   string
 	CanVoid       bool
 	ReturnItems   []ReceiptReturnItem

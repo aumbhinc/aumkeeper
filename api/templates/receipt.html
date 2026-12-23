@@ -38,7 +38,7 @@ a{color:inherit;text-decoration:none}
 .again{border-radius:14px;background:var(--fill);padding:12px 14px;margin-bottom:16px;font-size:15px}
 .again.warn{background:color-mix(in srgb,var(--problem) 10%,var(--surface));color:var(--text);border:1px solid var(--problem)}
 .again.warn>strong{color:var(--problem);font-size:17px}
-.again.warn p{margin:8px 0 0}
+.again.warn p{margin:6px 0 0}
 .again.warn .secondary{margin-top:12px}
 .actions{display:grid;gap:8px;margin-bottom:20px}
 .primary{min-height:56px;border:0;border-radius:14px;background:var(--action);color:var(--on-action);font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
@@ -88,34 +88,10 @@ kbd{font:600 12px/1 ui-monospace,Menlo,monospace;padding:3px 6px;border-radius:6
 {{ $rc := .Orders.Receipt }}{{ $o := $rc.Order }}
 <main class="wrap">
   {{ with $rc.Warn }}
-  {{/* What was just sent is not what this receipt shows (issue 1413). Say what
-       is recorded, and what to do about the difference and no more. */}}
-  {{ $manager := $.Account.CanManageCash }}{{ $paid := eq $rc.PaymentState "paid" }}
   <div class="again warn" id="not-recorded" role="alert" tabindex="-1">
-    {{ if eq $o.Status "cancelled" }}
-    <strong>{{ $o.Code }} was cancelled, so what you just rang up is not recorded.</strong>
-    <p>Ring it up again as a new sale.</p>
-    {{ else }}
-    {{ if eq . "more" }}<strong>Some of what you just rang up was not recorded.</strong>
-    <p>{{ $o.Code }} was recorded before, with only the items below. Ring up what is missing from it as a new sale.</p>
-    {{ else if eq . "fewer" }}<strong>{{ $o.Code }} has more on it than you just rang up.</strong>
-    <p>It was recorded before, with all the items below. Check them against what the customer is taking.</p>
-    {{ else if eq . "mixed" }}<strong>{{ $o.Code }} is not the same as what you just rang up.</strong>
-    <p>It was recorded before, with only the items below. Ring up what is missing from it as a new sale, and check for items the customer is not taking.</p>
-    {{ else if eq . "tender" }}<strong>{{ $o.Code }} was already paid, but not as you just entered it.</strong>
-    {{ else if eq . "check" }}<strong>{{ $o.Code }} was already recorded.</strong>
-    <p>It may not be the same as what you just rang up. Check the items and payment below.</p>
-    {{ else }}<strong>Already on {{ $o.Code }}, not {{ if eq $rc.PaymentState "partial" }}fully {{ end }}paid.</strong>
-    <p>Don’t ring it up again.</p>
-    {{ end }}
-    <p>{{ if $paid }}Recorded as {{ range $i, $p := $rc.Payments }}{{ if $i }} and {{ end }}{{ .Method }}, <b class="num">{{ currency .Amount }}</b>{{ else }}<b class="num">{{ currency $o.Total }}</b>, nothing to pay{{ end }}.
-      {{ if eq . "tender" }}Check whether the customer paid twice, and give back what they paid too much. If they paid only once, {{ if $manager }}correct the payment on its invoice{{ else }}ask an owner or admin to correct the payment{{ end }}.
-      {{ else }}Check the amount you took against it.{{ if or (eq . "fewer") (eq . "mixed") }} If the customer was charged too much, {{ if $manager }}use Refund or void below{{ else }}ask an owner or admin for a refund{{ end }}.{{ end }}{{ end }}
-      {{ else }}<b class="num">{{ currency $rc.Paid }}</b> of <b class="num">{{ currency $o.Total }}</b> is recorded as paid. If you took money for it, {{ if not $manager }}ask an owner or admin to record the payment{{ else if $o.InvoiceID }}record the payment on its invoice{{ else }}open the order, create its invoice and record the payment there{{ end }}.{{ end }}</p>
-    {{ if and $manager (or (not $paid) (eq . "tender")) }}
-    {{ if $o.InvoiceID }}<a class="secondary" href="/invoices?id={{ $o.InvoiceID }}">Open {{ $o.InvoiceCode }}</a>{{ else }}<a class="secondary" href="/orders?id={{ $o.ID }}">Open {{ $o.Code }}</a>{{ end }}
-    {{ end }}
-    {{ end }}
+    <strong>{{ .Title }}</strong>
+    {{ range .Text }}<p>{{ . }}</p>
+    {{ end }}{{ if .Href }}<a class="secondary" href="{{ .Href }}">{{ .Link }}</a>{{ end }}
   </div>
   {{ end }}
   <div class="done">
