@@ -303,7 +303,7 @@ type menuWord struct {
 }
 
 var (
-	menuToken = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|(?:us|ca|c|au|a|nz|hk|sg|mx|r)\$|[\p{L}\p{M}]+|[$€£₹]`)
+	menuToken = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|(?:us|ca|c|au|a|nz|hk|sg|mx|nt|r)\$|[\p{L}\p{M}]+|[$€£₹]`)
 	// notMoney follow a figure that counts or measures something.
 	notMoney = map[string]bool{"cal": true, "cals": true, "kcal": true, "calories": true, "pc": true, "pcs": true, "piece": true, "pieces": true,
 		"oz": true, "lb": true, "lbs": true, "g": true, "mg": true, "kg": true, "ml": true, "l": true, "ct": true, "count": true, "inch": true, "in": true, "am": true, "pm": true, "min": true, "x": true}
@@ -315,7 +315,7 @@ var (
 	// moneyMark is every mark or code a price is printed with, and the
 	// currency it stands for. "$" and "rs" are used by several.
 	moneyMark = map[string]string{"$": "$", "rs": "rs", "रु": "rs", "रू": "rs", "€": "eur", "eur": "eur", "£": "gbp", "gbp": "gbp", "₹": "inr", "inr": "inr", "npr": "npr",
-		"usd": "usd", "us$": "usd", "cad": "cad", "ca$": "cad", "c$": "cad", "aud": "aud", "au$": "aud", "a$": "aud", "sgd": "sgd", "sg$": "sgd", "s$": "sgd", "nzd": "nzd", "nz$": "nzd", "hkd": "hkd", "hk$": "hkd", "mxn": "mxn", "mx$": "mxn", "brl": "brl", "r$": "brl"}
+		"usd": "usd", "us$": "usd", "cad": "cad", "ca$": "cad", "c$": "cad", "aud": "aud", "au$": "aud", "a$": "aud", "sgd": "sgd", "sg$": "sgd", "s$": "sgd", "nzd": "nzd", "nz$": "nzd", "hkd": "hkd", "hk$": "hkd", "mxn": "mxn", "mx$": "mxn", "brl": "brl", "r$": "brl", "twd": "twd", "nt$": "twd"}
 	menuQuiet = strings.NewReplacer("'", "", "’", "", "®", "", "™", "", "\u00ad", "")
 )
 
@@ -354,14 +354,16 @@ func pageCurrency(marks, named []string, model string) string {
 	case len(shown) == 1 && (shown[0] == "$" || shown[0] == "rs"):
 		// Which dollar, or which rupee? "All prices in CAD" may stand
 		// anywhere on the page.
-		of := []string{"usd", "cad", "aud", "nzd", "hkd", "sgd", "mxn", "brl"}
+		of := []string{"usd", "cad", "aud", "nzd", "hkd", "sgd", "mxn", "brl", "twd"}
 		if shown[0] == "rs" {
 			of = []string{"npr", "inr"}
 		}
 		named = slices.DeleteFunc(slices.Clone(named), func(code string) bool { return !slices.Contains(of, code) })
 		switch {
-		case len(named) == 1:
+		case len(named) == 1 && (says == named[0] || says == "" && model == "" || says == shown[0]):
 			return strings.ToUpper(named[0])
+		case len(named) == 1:
+			return strings.ToUpper(model + " or " + named[0]) // they disagree
 		case len(named) > 1 && !slices.Contains(named, says):
 			return strings.ToUpper(strings.Join(named, " or "))
 		case model != "" && says != shown[0]:
@@ -376,6 +378,10 @@ func pageCurrency(marks, named []string, model string) string {
 		if other := shown[1-slices.Index(shown, "rs")]; other == "npr" || other == "inr" {
 			shown = []string{other}
 		}
+	}
+	if len(shown) == 1 && says != "" && says != "$" && says != "rs" && says != shown[0] {
+		shown = append(shown, says)
+		byCode[says] = model
 	}
 	for n, code := range shown {
 		shown[n] = strings.ToUpper(byCode[code])

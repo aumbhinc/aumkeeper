@@ -161,7 +161,8 @@ func TestMenuCurrency(t *testing.T) {
 		{"Burger $25.00. All prices in CAD", "CAD", "CAD"}, {"Burger $25.00", "", "$"}, {"Burger $25.00", "USD", "USD"},
 		{"Burger $25.00 Tea €3.00", "$", "$ + €"}, {"Burger Rs. 25.00", "NPR", "NPR"}, {"Burger 25.00", "€", "€"}, {"Burger 25.00", "", ""},
 		{"Burger CAD $25.00", "$", "CAD"}, {"All prices in CAD\nBurger $25.00", "$", "CAD"}, {"Burger CAD$25.00", "$", "CAD"}, {"Burger A$25.00", "$", "A$"},
-		{"Burger S$25.00", "$", "S$"}, {"USD CAD EUR\nBurger $25.00", "$", "USD OR CAD"}, {"USD CAD EUR\nBurger $25.00", "USD", "USD"}, {"Prices in USD\nBurger $25.00", "$", "USD"},
+		{"In Canadian dollars. USD accepted at par.\nBurger $25.00", "CAD", "CAD OR USD"}, {"Burger $25.00 (18.00 USD)", "CAD", "USD + CAD"}, {"Burger 25.00 €", "GBP", "€ + GBP"},
+		{"Burger NT$25.00", "$", "NT$"}, {"Burger S$25.00", "$", "S$"}, {"USD CAD EUR\nBurger $25.00", "$", "USD OR CAD"}, {"USD CAD EUR\nBurger $25.00", "USD", "USD"}, {"Prices in USD\nBurger $25.00", "$", "USD"},
 	} {
 		d := checkMenu(t, `{"currency":"`+c.model+`","items":[{"name":"Burger","category":"","price":"25.00","description":"","variants":[]}]}`, domain.MenuSource{Text: c.page})
 		if d.Currency != c.want || d.Items[0].Price != "25.00" {
