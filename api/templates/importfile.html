@@ -105,6 +105,7 @@
     {{ if $v.Units }}<p>Adds {{ $v.Units }} units of opening stock, worth {{ currency $v.Value }} at cost. To leave stock out, set Stock on hand to “Don't import”.</p>{{ end }}
     {{ with $v.Source }}<p>Read as a <strong>{{ . }}</strong>. Each variant becomes its own product.</p>{{ end }}
     {{ range $v.Notes }}<p class="hint">{{ . }}</p>{{ end }}
+    {{ if not $v.Sheet }}<p><strong>Compare the products, units and value above, and the prices below, with your own list.</strong> In a CSV file, a missing or extra comma can move a number into the wrong column.</p>{{ end }}
     <p class="hint">Nothing has been added yet. Products you already have are not changed, and nothing goes on your online store.</p>
     <form method="post" action="/products/import/{{ $v.ID }}/start" class="actions">
       <input type="hidden" name="revision" value="{{ $v.Revision }}">

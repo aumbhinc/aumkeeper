@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -88,10 +89,10 @@ func TestGet(t *testing.T) {
 // A page written to be slow is read as fast as any other: the time grows with
 // its size, not with its square (review of #1404).
 func TestTextIsLinear(t *testing.T) {
-	for _, bit := range []string{"<svg><!---->", "<svg>", "<script>", "<!--", "<", "<a ", "</svg", "<title><style>", "&amp", "<svg></svg"} {
+	for _, bit := range []string{"<svg><!---->", "<svg>", "<script>", "<!--", "<", "<a ", "</svg", "<title><style>", "&amp", "<svg></svg", "x\n", "&\n", "a<p>", "\n", "4<sup>99</sup>"} {
 		page := []byte(strings.Repeat(bit, MaxBytes/len(bit)))
 		began := time.Now()
-		Text(page)
+		Text(page, 120_000)
 		if took := time.Since(began); took > 20*time.Second {
 			t.Errorf("10 MB of %q took %s", bit, took)
 		}
@@ -99,7 +100,7 @@ func TestTextIsLinear(t *testing.T) {
 }
 
 func TestTextKeepsPrices(t *testing.T) {
-	if got := Text([]byte("<P>Under <$5: Tea</P><svg>Mug $3")); got != "Under <$5: Tea\nMug $3" {
+	if got := Text([]byte("<P>Under <$5: Tea</P><svg>Mug $3"), 1000); got != "Under <$5: Tea\nMug $3" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -107,8 +108,50 @@ func TestTextKeepsPrices(t *testing.T) {
 func TestText(t *testing.T) {
 	got := Text([]byte(`<html><head><title>x</title><script>var a="<p>no</p>"</script></head><body><!-- hidden 9.99 --><nav>Home</nav>
 <h2>Sides</h2><p>Mac <b>&amp;</b> Cheese<br>$3.49</p><style>p{}</style><svg><text>no</text></svg>
-<script type="application/ld+json">{"name":"Fries","price":"2.99"}</script></body>`))
+<script type="application/ld+json">{"name":"Fries","price":"2.99"}</script></body>`), 1000)
 	if want := "Home\nSides\nMac & Cheese\n$3.49\n{\"name\":\"Fries\",\"price\":\"2.99\"}"; got != want {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A 10 MB page of tiny lines must not take hundreds of megabytes: several can
+// be read at once on a 1 GB machine (review of #1404).
+func TestTextMemory(t *testing.T) {
+	for _, bit := range []string{"x\n", "&\n", "a<p>", "\n", "x"} {
+		page := []byte(strings.Repeat(bit, MaxBytes/len(bit)))
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		if got := Text(page, 120_000); len(got) > 121_000 {
+			t.Errorf("%q: %d bytes kept", bit, len(got))
+		}
+		runtime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 60 {
+			t.Errorf("%q: %d MB allocated for a 10 MB page", bit, mb)
+		}
+	}
+}
+
+func TestTextWordsAndCents(t *testing.T) {
+	for page, want := range map[string]string{
+		"<b>T</b>ea <span>hot</span><span>$2</span>": "Tea hot $2",
+		"Burger $4<sup>99</sup><p>Fries":             "Burger $4.99\nFries",
+		"Tea&nbsp;&amp;  Toast<br>50&cent;":          "Tea & Toast\n50¢",
+	} {
+		if got := Text([]byte(page), 1000); got != want {
+			t.Errorf("%q: %q, want %q", page, got, want)
+		}
+	}
+}
+
+func TestRedirectDoesNotPassTheAddressOn(t *testing.T) {
+	referer := "unset"
+	next := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { referer = r.Header.Get("Referer") }))
+	defer next.Close()
+	first := httptest.NewServer(http.RedirectHandler(next.URL, http.StatusFound))
+	defer first.Close()
+	f := Fetcher{allow: func(netip.AddrPort) bool { return true }}
+	if _, err := f.Get(context.Background(), first.URL+"/menu?token=SECRET"); err != nil || referer != "" {
+		t.Errorf("referer %q, %v", referer, err)
 	}
 }

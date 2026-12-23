@@ -206,7 +206,7 @@ func TestSameCurrency(t *testing.T) {
 	for _, c := range []struct {
 		mark, code string
 		want       bool
-	}{{"$", "USD", true}, {"US$", "USD", true}, {"usd", "USD", true}, {"", "NPR", true}, {"Rs.", "NPR", true}, {"NPR", "NPR", true}, {"$", "NPR", false}, {"€", "USD", false}, {"Rs", "USD", false}} {
+	}{{"$", "USD", true}, {"US$", "USD", true}, {"usd", "USD", true}, {"", "NPR", true}, {"Rs.", "NPR", true}, {"NPR", "NPR", true}, {"$", "NPR", false}, {"€", "USD", false}, {"Rs", "USD", false}, {"रु.", "NPR", true}, {"रु", "USD", false}} {
 		if got := sameCurrency(c.mark, c.code); got != c.want {
 			t.Errorf("%q in %s: %v", c.mark, c.code, got)
 		}
@@ -310,6 +310,13 @@ func TestMenuPricesNeedConfirming(t *testing.T) {
 	both[0] = MenuEdit{Keep: true, Name: "Tea", Price: "0"}
 	if got := strings.Join(status(both, true), ","); got != "draft,active" {
 		t.Errorf("a price of nothing: %s", got)
+	}
+	for _, odd := range []string{"12.345", "0.004", "1_0", "1e1", "0x10", "4,50"} {
+		both[0] = MenuEdit{Keep: true, Name: "Tea", Price: odd}
+		status(both, true)
+		if review, err := s.Review(ctx, i); err != nil || review.Rows[0].Outcome != ImportError {
+			t.Errorf("%q was taken as a price: %+v", odd, review.Rows[0])
+		}
 	}
 	// The release before menus must hand a menu back, not guess at it.
 	if _, err := unpackFile(i.File); err == nil {
