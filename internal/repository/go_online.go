@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"aumkeeper/internal/domain"
@@ -31,6 +32,12 @@ func GoOnlineReviewVersion(ctx context.Context, db StorefrontQueryer, workspaceI
 		FROM products p WHERE p.workspace_id = $1 AND p.id = $2
 	`, workspaceID, productID).Scan(&v)
 	return v, err
+}
+
+// ReviewedStoreClosed reports whether a GoOnlineReviewVersion was read while
+// the store existed and was switched off, so going online would open it.
+func ReviewedStoreClosed(version string) bool {
+	return strings.HasSuffix(version, ".false")
 }
 
 // ReviewedItem is the owner's approved review form.

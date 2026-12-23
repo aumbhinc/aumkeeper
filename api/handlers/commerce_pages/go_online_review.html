@@ -49,6 +49,7 @@
             {{ with index .Errors "price" }}<span class="commerce-error">{{ . }}</span>{{ end }}
         </label>
         <p class="commerce-muted">Customers can see this item and ask you about it. Online buying turns on later, once you add pickup details and stock.</p>
+        {{ if .StoreClosed }}<p class="commerce-notice" role="status"><strong>Your store is switched off.</strong> Going online opens the store again to customers, not just this item.</p>{{ end }}
         <button class="commerce-button go-live">Go online</button>
     </form>
 </main>
